@@ -9,7 +9,7 @@ import {AppMainContent} from '@/app/components/AppMainContent.tsx';
 import {ProjectHeaderControls} from '@/shared/components/ProjectHeaderControls.tsx';
 import {ProjectTimelinePicker} from '@/shared/components/ProjectTimelineSelectors.tsx';
 import {TasksPaneSurface,TasksPaneChatSlot} from '@/features/tasks/components/TasksPane/components/TasksPaneSurface.tsx';
-import {TourChatPanel} from '@/tools/video-editor/components/AgentChat/TourChatPanel.tsx';
+import {IdleChatPanel} from '@/tools/video-editor/components/AgentChat/TourChatPanel.tsx';
 import {EditorRuntimeProvider} from '@/tools/video-editor/contexts/EditorRuntimeProvider.tsx';
 import {PUBLIC_ASTRID_ELEMENT_HOST} from '@/pages/Home/astrid-public-host.tsx';
 import {PUBLIC_TIMELINE_SERVICE_HOOKS} from '@/tools/video-editor/runtime/timelineHostServiceHooks.ts';
@@ -86,7 +86,11 @@ function Frame({workspace,chat,onController}:{workspace:DemoWorkspace;chat:Astri
   <AppMainContent headerContent={controls} tasksPaneReserve={reserve} contentStyle={{marginRight:reserve,willChange:'margin, padding'}} isEditorRoute isFullEditorSurface navigationMode="tools" showProjectControls={false} settingsDisabled nonEditorMainClassName="" mainLabel="Astrid demonstration">
    <TimelineEditorShellCore timelineId={workspace.timelineId} isOnEditorPage showHeader={false} previewNavigationControls={<ProjectTimelinePicker projects={[]} timelines={[]} projectId={workspace.id} timelineId={workspace.timelineId} projectName={workspace.projectName} timelineName={workspace.timelineName} onSelectProject={noOp} onSelectTimeline={noOp} disabled showProjectSelector={false} showProjectLabel={false}/>} renderTimeline={renderTimeline}/>
   </AppMainContent>
-  {chat!==false&&<div style={{position:'fixed',top:0,bottom:0,right:0,width:reserve,zIndex:40}}><TasksPaneSurface role="complementary" aria-label="Task and chat pane"><TasksPaneChatSlot>{chat??<TourChatPanel/>}</TasksPaneChatSlot></TasksPaneSurface></div>}
+  {chat!==false&&<div className="pointer-events-none fixed inset-y-0 right-0 z-40 p-3" style={{width:reserve}}>
+   <TasksPaneSurface role="complementary" aria-label="Task and chat pane" className="overflow-hidden rounded-lg border border-sidebar-border">
+    <TasksPaneChatSlot>{chat??<IdleChatPanel/>}</TasksPaneChatSlot>
+   </TasksPaneSurface>
+  </div>}
   <ControlBridge onController={onController}/>
  </AppFrame>;
 }

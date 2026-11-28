@@ -79,7 +79,14 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
     for(const schema of Object.keys(view.lanes??{})){if(schema===TRANSCRIPT_SCHEMA_REF)throw Error('Transcript fixture is owned by workspace profiles');schemas.add(schema);}
     for(const schema of schemas)dataKindItemsHost.replaceTransient(schema,view.lanes?.[schema]??[]);
    },
-   seek(seconds){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.pause();player.seek(seconds);},
+   seek(seconds){
+    const {playback,ops}=state();
+    const player=playback.previewRef.current;
+    if(!player)throw Error('Preview not ready');
+    player.pause();
+    // A directed seek moves the editor playhead immediately, like a timeline click.
+    ops.onClickTimeArea(seconds);
+   },
    selectClip(id){state().ops.selectClip(id);},
    focus:setFocus,currentTime:()=>state().playback.currentTime,
   };

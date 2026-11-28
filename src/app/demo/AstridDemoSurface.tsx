@@ -23,6 +23,7 @@ import type {VideoEditorScopedServices} from '@/tools/video-editor/browser/scope
 import {TourSpotlight} from '@/tools/video-editor/tour/runner/TourSpotlight.tsx';
 import type {SpotlightRect} from '@/tools/video-editor/tour/runner/useSpotlightRects.ts';
 import {createDemoProvider,type DemoWorkspace} from './fixture.ts';
+import {normalizeTranscriptSource,TRANSCRIPT_SCHEMA_REF} from '@/tools/video-editor/data/typed/adaptTranscript.ts';
 
 export type DemoFocus={box:SpotlightRect;opacity:number}|null;
 export interface DemoView {
@@ -53,8 +54,9 @@ const noOp=()=>{};
 const renderTimeline=(actions:TimelineEditorRenderActions)=><TimelineEditorCoreBody hostObservations={PUBLIC_TIMELINE_OBSERVATIONS} {...actions}/>;
 
 /** Narrow controller over the already mounted native store. The director never owns a second editor. */
-function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onController']}){
+function ControlBridge({workspace,onController}:{workspace:DemoWorkspace;onController:AstridDemoSurfaceProps['onController']}){
  const store=useTimelineStoreApi();const [focus,setFocus]=useState<DemoFocus>(null);
+ const words=useMemo(()=>Object.entries(workspace.profiles??{}).flatMap(([assetId,profile])=>normalizeTranscriptSource({assetId,segments:profile.transcript?.segments??[]})),[workspace]);
  useLayoutEffect(()=>{
   const schemas=new Set<string>();
   const state=()=>store.getState();
@@ -66,7 +68,10 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
     ops.setSelectedRightPanelId(view.panel);
     ops.setShowDataLanes(view.transcript||Boolean(Object.keys(view.lanes??{}).length));
     ops.setShowTranscriptLane(view.transcript);
-    for(const schema of Object.keys(view.lanes??{}))schemas.add(schema);
+    // The real TranscriptPanel consumes normalized source items, not raw profile segments.
+    // Seed the existing transient plane once per view; the native lane assembly deduplicates the matching profile.
+    dataKindItemsHost.replaceTransient(TRANSCRIPT_SCHEMA_REF,words);
+    for(const schema of Object.keys(view.lanes??{})){if(schema===TRANSCRIPT_SCHEMA_REF)throw Error('Transcript fixture is owned by workspace profiles');schemas.add(schema);}
     for(const schema of schemas)dataKindItemsHost.replaceTransient(schema,view.lanes?.[schema]??[]);
    },
    seek(seconds){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.pause();player.seek(seconds);},
@@ -74,7 +79,7 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
    focus:setFocus,currentTime:()=>state().playback.currentTime,
   };
   onController(api);return()=>onController(null);
- },[store,onController]);
+ },[store,onController,words]);
  return focus&&focus.opacity>0?createPortal(<div aria-hidden style={{opacity:focus.opacity,pointerEvents:'none'}}><TourSpotlight rects={[focus.box]} clickable={null} reducedMotion animate={false}/></div>,document.body):null;
 }
 
@@ -86,7 +91,7 @@ function Frame({workspace,chat,onController}:{workspace:DemoWorkspace;chat:Astri
    <TimelineEditorShellCore timelineId={workspace.timelineId} isOnEditorPage showHeader={false} previewNavigationControls={<ProjectTimelinePicker projects={[]} timelines={[]} projectId={workspace.id} timelineId={workspace.timelineId} projectName={workspace.projectName} timelineName={workspace.timelineName} onSelectProject={noOp} onSelectTimeline={noOp} disabled showProjectSelector={false} showProjectLabel={false}/>} renderTimeline={renderTimeline}/>
   </AppMainContent>
   {chat!==false&&<div style={{position:'fixed',top:0,bottom:0,right:0,width:reserve,zIndex:40}}><TasksPaneSurface role="complementary" aria-label="Task and chat pane"><TasksPaneChatSlot>{chat??<TourChatPanel/>}</TasksPaneChatSlot></TasksPaneSurface></div>}
-  <ControlBridge onController={onController}/>
+  <ControlBridge workspace={workspace} onController={onController}/>
  </AppFrame>;
 }
 

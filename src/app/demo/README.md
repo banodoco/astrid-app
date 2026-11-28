@@ -1,0 +1,6 @@
+# Full App browser demo (candidate)
+Import `mountAstridDemo` from `@/app/demo/index.tsx` in a dedicated browser document built with Astrid App's Vite configuration. Supply a fixture workspace and trusted local extension objects. The same real AppFrame, AppMainContent, ProjectHeaderControls, TimelineEditorShellCore, TimelineEditorCoreBody, native player and TourSpotlight render the demo. This follows BrowserTourEditor and the homepage's in-memory provider pattern. No installed app route, public homepage posture, extension admission gate, or live Runtime is changed.
+ 
+The controller selects native panel/layout and transient lane data, seeks/selects through the real timeline store, and moves the existing spotlight. It deliberately does not create a nested Remotion editor or expose arbitrary code execution. Only one whole-App demo document is supported because theme/pane state and portal layers are document-wide. The workspace identity and trusted extension list are immutable for one mount; dispose/remount to reset. All project documents, object bytes and timeline preferences are isolated. Existing read-only homepage still receives no extensions.
+ 
+This is a source candidate pending browser qualification. The marketing showcase exercises it from a dedicated Vite page, with no App source patching or fake Runtime server.

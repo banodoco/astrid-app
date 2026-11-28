@@ -6,4 +6,6 @@ The controller selects native panels, layouts and transient lane data, seeks and
 
 Use `chat: false` to omit the chat pane for a capture. For an interactive preview, enable `chatToggle: true` to show a header button. Together, these options start the preview with chat hidden and let the viewer restore it.
 
+Set `dark: false` to start a demo in light mode. Enable `themeToggle: true` to add a header theme control for an interactive preview. The demo uses the native App palette and a fixed sky without saving a theme setting.
+
 The extension showcase qualified this mount locally in Chromium across eleven destinations and a full 728-frame render. [Showcase launcher and verification](https://github.com/banodoco/astrid-marketing/tree/main/projects/astrid-extension-showcase/importable)

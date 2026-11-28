@@ -8,8 +8,8 @@ export type {DemoWorkspace} from './fixture.ts';
 
 /** Importable App-owned mount entry. The caller owns a dedicated browser document,
  * pinned assets, and the external capture clock; no server-backed workspace. */
-export function mountAstridDemo(container:Element,props:Omit<AstridDemoSurfaceProps,'onController'>&{dark?:boolean}){
- applyAppTheme((props.dark??true)?1:0);
+export function mountAstridDemo(container:Element,props:Omit<AstridDemoSurfaceProps,'onController'>){
+ applyAppTheme((props.dark??true)?1:0,{rememberForBoot:false});
  const root=createRoot(container);let controller:DemoController|null=null;let closed=false;
  root.render(<AstridDemoSurface {...props} onController={value=>{controller=value;}}/>);
  return {

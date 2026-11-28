@@ -5,6 +5,7 @@ import {MemoryRouter} from 'react-router-dom';
 import type {AstridExtension,DataKindSourceItem} from '@astrid/editor-sdk';
 import {Button} from '@/shared/components/ui/button.tsx';
 import {TooltipProvider} from '@/shared/components/ui/tooltip.tsx';
+import {applyAppTheme} from '@/shared/hooks/core/useAppTheme.ts';
 import {AppFrame} from '@/app/components/AppFrame.tsx';
 import {AppMainContent} from '@/app/components/AppMainContent.tsx';
 import {ProjectHeaderControls} from '@/shared/components/ProjectHeaderControls.tsx';
@@ -50,6 +51,10 @@ export interface AstridDemoSurfaceProps {
  chat?:ReactNode|false;
  /** Show a header control for the chat pane. Pass chat:false to start hidden. */
  chatToggle?:boolean;
+ /** Initial theme. Dark is the default for demos. */
+ dark?:boolean;
+ /** Show a header control for switching between light and dark. */
+ themeToggle?:boolean;
 }
 const effects=createVideoEditorEffectCatalog();
 const sequences=createVideoEditorSequenceComponentCatalog();
@@ -83,19 +88,26 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
  return focus&&focus.opacity>0?createPortal(<div aria-hidden style={{opacity:focus.opacity,pointerEvents:'none'}}><TourSpotlight rects={[focus.box]} clickable={null} reducedMotion animate={false}/></div>,document.body):null;
 }
 
-function Frame({workspace,chat,chatToggle,onController}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'onController'>){
+function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'dark'|'themeToggle'|'onController'>){
  const chatId=useId();
  const [chatOpen,setChatOpen]=useState(chat!==false);
+ const [darkMode,setDarkMode]=useState(dark);
+ useLayoutEffect(()=>applyAppTheme(darkMode?1:0,{rememberForBoot:false}),[darkMode]);
  const showChat=chatToggle?chatOpen:chat!==false;
  const reserve=showChat?CHAT_PANE_WIDTH:'0px';
  const chatContent=(chat===false?undefined:chat)??<IdleChatPanel/>;
  const controls=<>
   <ProjectHeaderControls projects={[]} projectId={workspace.id} projectName={workspace.projectName} onSelectProject={noOp} selectedProject={null} pickerDisabled actionsDisabled showDialogs={false}/>
-  {chatToggle&&<Button type="button" variant="ghost" size="sm" className="ml-auto shrink-0" aria-expanded={showChat} aria-controls={chatId} onClick={()=>setChatOpen(open=>!open)}>
-   {showChat?'Hide chat':'Show chat'}
-  </Button>}
+  {(themeToggle||chatToggle)&&<div className="ml-auto flex shrink-0 items-center gap-1">
+   {themeToggle&&<Button type="button" variant="ghost" size="sm" onClick={()=>setDarkMode(current=>!current)}>
+    {darkMode?'Light mode':'Dark mode'}
+   </Button>}
+   {chatToggle&&<Button type="button" variant="ghost" size="sm" aria-expanded={showChat} aria-controls={chatId} onClick={()=>setChatOpen(open=>!open)}>
+    {showChat?'Hide chat':'Show chat'}
+   </Button>}
+  </div>}
  </>;
- return <AppFrame fullEditor>
+ return <AppFrame fullEditor fixedSkyHour={darkMode?0:12}>
   <AppMainContent headerContent={controls} tasksPaneReserve={reserve} contentStyle={{marginRight:reserve,willChange:'margin, padding'}} isEditorRoute isFullEditorSurface navigationMode="tools" showProjectControls={false} settingsDisabled nonEditorMainClassName="" mainLabel="Astrid demonstration">
    <TimelineEditorShellCore timelineId={workspace.timelineId} isOnEditorPage showHeader={false} previewNavigationControls={<ProjectTimelinePicker projects={[]} timelines={[]} projectId={workspace.id} timelineId={workspace.timelineId} projectName={workspace.projectName} timelineName={workspace.timelineName} onSelectProject={noOp} onSelectTimeline={noOp} disabled showProjectSelector={false} showProjectLabel={false}/>} renderTimeline={renderTimeline}/>
   </AppMainContent>
@@ -128,7 +140,7 @@ export function AstridDemoSurface(props:AstridDemoSurfaceProps){
  useEffect(()=>()=>queryClient.clear(),[queryClient]);
  return <QueryClientProvider client={queryClient}><TooltipProvider><MemoryRouter initialEntries={['/tools/video-editor']}>
   <EditorRuntimeProvider astridElementHost={PUBLIC_ASTRID_ELEMENT_HOST} hostServices={services} dataProvider={provider} timelineId={workspace.timelineId} timelineName={workspace.timelineName} effectCatalog={effects} sequenceComponentCatalog={sequences} timelineServices={PUBLIC_TIMELINE_SERVICE_HOOKS} runtime={{assetResolver:provider,exporter:null,hostContext:{projectId:workspace.id}}} extensions={extensions} extensionStateRepository={null} enableMutationServices enableLiveServices={false} enableRenderExport={false} timelineOverlaysEnabled>
-   <Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} onController={props.onController}/>
+   <Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} dark={props.dark} themeToggle={props.themeToggle} onController={props.onController}/>
   </EditorRuntimeProvider>
  </MemoryRouter></TooltipProvider></QueryClientProvider>;
 }

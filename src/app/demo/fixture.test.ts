@@ -1,6 +1,15 @@
 import {describe,it,expect} from 'vitest';
-import {createDemoDocuments,createDemoObjects} from './fixture.ts';
+import {createDemoDocuments,createDemoObjects,createDemoProvider} from './fixture.ts';
+import {TRANSCRIPT_SCHEMA_REF} from '@/tools/video-editor/data/typed/adaptTranscript.ts';
 describe('isolated demo fixture services',()=>{
+ it('seeds canonical transcript items rather than the host-owned transient projection',async()=>{
+  const p=createDemoProvider({id:'p',projectName:'P',timelineId:'t',timelineName:'T',seed:{config:{output:{resolution:'1280x720',fps:24,file:'demo.mp4'},tracks:[],clips:[]}},profiles:{film:{transcript:{segments:[{start:0,end:2,text:'Native words'}]}}}});
+  const loaded=await p.loadTimeline('t');
+  const items=loaded.bundle?.itemsBySchemaRef[TRANSCRIPT_SCHEMA_REF];
+  expect(items).toHaveLength(1);
+  expect(items?.[0]).toMatchObject({sourceArtifactRef:{assetId:'film'},payload:{text:'Native words'}});
+  expect(p.persistenceEnabled).toBe(false);
+ });
  it('keeps independent document scopes and checks version conflicts',async()=>{
   const a=createDemoDocuments('a'),b=createDemoDocuments('b');
   let calls=0;const stop=a.onChange(()=>calls++);

@@ -2,6 +2,7 @@ import type { CreativeProjectDocument, ProjectDocumentSurface } from '@/sdk/cont
 import type { AssetProfile } from '@/tools/video-editor/data/AssetResolver.ts';
 import type { ProjectObjectStorage } from '@/sdk/video/assets/projectObjects.ts';
 import { InMemoryDataProvider, type InMemoryTimelineSeed } from '@/tools/video-editor/lib/browser-runtime.ts';
+import { normalizeTranscriptSource, TRANSCRIPT_SCHEMA_REF } from '@/tools/video-editor/data/typed/adaptTranscript.ts';
 
 export interface DemoWorkspace {
   id: string;
@@ -48,7 +49,15 @@ export function createDemoObjects():ProjectObjectStorage {
  * preference persistence is disabled, as in onboarding. */
 export function createDemoProvider(workspace:DemoWorkspace){
  const profiles=clone(workspace.profiles??{});
- const provider=new InMemoryDataProvider({timelines:{[workspace.timelineId]:clone(workspace.seed)},resolveAssetUrl:file=>file});
+ const seed=clone(workspace.seed);
+ // Profiles are raw media evidence. The native panel reads normalized source items
+ // in TimelineData, so seed the ordinary validated bundle, not the transient
+ // project-transcript cache (which the real transcript host owns and refreshes).
+ const words=Object.entries(profiles).flatMap(([assetId,profile])=>normalizeTranscriptSource({assetId,segments:profile.transcript?.segments??[]}));
+ if(words.length&&!seed.bundle?.itemsBySchemaRef[TRANSCRIPT_SCHEMA_REF]){
+  seed.bundle={schema_version:1,...seed.bundle,itemsBySchemaRef:{...seed.bundle?.itemsBySchemaRef,[TRANSCRIPT_SCHEMA_REF]:words}};
+ }
+ const provider=new InMemoryDataProvider({timelines:{[workspace.timelineId]:seed},resolveAssetUrl:file=>file});
  return Object.assign(provider,{
   persistenceEnabled:false as const,
   supportsDirectAssetUpload:false as const,

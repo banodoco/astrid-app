@@ -4,4 +4,6 @@ Import `mountAstridDemo` from `@/app/demo/index.tsx` in a dedicated browser docu
 
 The controller selects native panels, layouts and transient lane data, seeks and selects through the timeline store, and moves the existing spotlight. Use one whole-App demo per document because the theme, panes and portals are document-wide. Dispose and remount to reset the workspace and trusted extensions. Project documents, object bytes and timeline preferences are isolated within the fixture host.
 
+Use `chat: false` to omit the chat pane for a capture. For an interactive preview, enable `chatToggle: true` to show a header button. Together, these options start the preview with chat hidden and let the viewer restore it.
+
 The extension showcase qualified this mount locally in Chromium across eleven destinations and a full 728-frame render. [Showcase launcher and verification](https://github.com/banodoco/astrid-marketing/tree/main/projects/astrid-extension-showcase/importable)

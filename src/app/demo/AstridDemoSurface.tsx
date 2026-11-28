@@ -1,8 +1,9 @@
-import {useEffect,useLayoutEffect,useMemo,useState,type ReactNode} from 'react';
+import {useEffect,useId,useLayoutEffect,useMemo,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter} from 'react-router-dom';
 import type {AstridExtension,DataKindSourceItem} from '@astrid/editor-sdk';
+import {Button} from '@/shared/components/ui/button.tsx';
 import {TooltipProvider} from '@/shared/components/ui/tooltip.tsx';
 import {AppFrame} from '@/app/components/AppFrame.tsx';
 import {AppMainContent} from '@/app/components/AppMainContent.tsx';
@@ -47,10 +48,13 @@ export interface AstridDemoSurfaceProps {
  onController(controller:DemoController|null):void;
  /** Optional native chat presentation; no live chat transport is mounted. */
  chat?:ReactNode|false;
+ /** Show a header control for the chat pane. Pass chat:false to start hidden. */
+ chatToggle?:boolean;
 }
 const effects=createVideoEditorEffectCatalog();
 const sequences=createVideoEditorSequenceComponentCatalog();
 const noOp=()=>{};
+const CHAT_PANE_WIDTH='300px';
 const renderTimeline=(actions:TimelineEditorRenderActions)=><TimelineEditorCoreBody hostObservations={PUBLIC_TIMELINE_OBSERVATIONS} {...actions}/>;
 
 /** Narrow controller over the already mounted native store. The director never owns a second editor. */
@@ -79,16 +83,25 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
  return focus&&focus.opacity>0?createPortal(<div aria-hidden style={{opacity:focus.opacity,pointerEvents:'none'}}><TourSpotlight rects={[focus.box]} clickable={null} reducedMotion animate={false}/></div>,document.body):null;
 }
 
-function Frame({workspace,chat,onController}:{workspace:DemoWorkspace;chat:AstridDemoSurfaceProps['chat'];onController:AstridDemoSurfaceProps['onController']}){
- const reserve=chat===false?'0px':'300px';
- const controls=<ProjectHeaderControls projects={[]} projectId={workspace.id} projectName={workspace.projectName} onSelectProject={noOp} selectedProject={null} pickerDisabled actionsDisabled showDialogs={false}/>;
+function Frame({workspace,chat,chatToggle,onController}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'onController'>){
+ const chatId=useId();
+ const [chatOpen,setChatOpen]=useState(chat!==false);
+ const showChat=chatToggle?chatOpen:chat!==false;
+ const reserve=showChat?CHAT_PANE_WIDTH:'0px';
+ const chatContent=(chat===false?undefined:chat)??<IdleChatPanel/>;
+ const controls=<>
+  <ProjectHeaderControls projects={[]} projectId={workspace.id} projectName={workspace.projectName} onSelectProject={noOp} selectedProject={null} pickerDisabled actionsDisabled showDialogs={false}/>
+  {chatToggle&&<Button type="button" variant="ghost" size="sm" className="ml-auto shrink-0" aria-expanded={showChat} aria-controls={chatId} onClick={()=>setChatOpen(open=>!open)}>
+   {showChat?'Hide chat':'Show chat'}
+  </Button>}
+ </>;
  return <AppFrame fullEditor>
   <AppMainContent headerContent={controls} tasksPaneReserve={reserve} contentStyle={{marginRight:reserve,willChange:'margin, padding'}} isEditorRoute isFullEditorSurface navigationMode="tools" showProjectControls={false} settingsDisabled nonEditorMainClassName="" mainLabel="Astrid demonstration">
    <TimelineEditorShellCore timelineId={workspace.timelineId} isOnEditorPage showHeader={false} previewNavigationControls={<ProjectTimelinePicker projects={[]} timelines={[]} projectId={workspace.id} timelineId={workspace.timelineId} projectName={workspace.projectName} timelineName={workspace.timelineName} onSelectProject={noOp} onSelectTimeline={noOp} disabled showProjectSelector={false} showProjectLabel={false}/>} renderTimeline={renderTimeline}/>
   </AppMainContent>
-  {chat!==false&&<div className="pointer-events-none fixed inset-y-0 right-0 z-40 p-3" style={{width:reserve}}>
-   <TasksPaneSurface role="complementary" aria-label="Task and chat pane" className="overflow-hidden rounded-lg border border-sidebar-border">
-    <TasksPaneChatSlot>{chat??<IdleChatPanel/>}</TasksPaneChatSlot>
+  {(chatToggle||showChat)&&<div hidden={!showChat} className="pointer-events-none fixed inset-y-0 right-0 z-40 p-3" style={{width:CHAT_PANE_WIDTH}}>
+   <TasksPaneSurface id={chatId} role="complementary" aria-label="Task and chat pane" className="overflow-hidden rounded-lg border border-sidebar-border">
+    <TasksPaneChatSlot>{chatContent}</TasksPaneChatSlot>
    </TasksPaneSurface>
   </div>}
   <ControlBridge onController={onController}/>
@@ -115,7 +128,7 @@ export function AstridDemoSurface(props:AstridDemoSurfaceProps){
  useEffect(()=>()=>queryClient.clear(),[queryClient]);
  return <QueryClientProvider client={queryClient}><TooltipProvider><MemoryRouter initialEntries={['/tools/video-editor']}>
   <EditorRuntimeProvider astridElementHost={PUBLIC_ASTRID_ELEMENT_HOST} hostServices={services} dataProvider={provider} timelineId={workspace.timelineId} timelineName={workspace.timelineName} effectCatalog={effects} sequenceComponentCatalog={sequences} timelineServices={PUBLIC_TIMELINE_SERVICE_HOOKS} runtime={{assetResolver:provider,exporter:null,hostContext:{projectId:workspace.id}}} extensions={extensions} extensionStateRepository={null} enableMutationServices enableLiveServices={false} enableRenderExport={false} timelineOverlaysEnabled>
-   <Frame workspace={workspace} chat={props.chat} onController={props.onController}/>
+   <Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} onController={props.onController}/>
   </EditorRuntimeProvider>
  </MemoryRouter></TooltipProvider></QueryClientProvider>;
 }

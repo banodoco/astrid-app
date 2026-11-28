@@ -26,7 +26,7 @@ function normalizeName(value: unknown, key: string): string | undefined {
     : humanName;
 }
 
-function getRegistryName(entry: AssetRegistryEntry | undefined): string | undefined {
+export function getTimelineAssetDisplayName(entry: AssetRegistryEntry | undefined): string | undefined {
   if (!entry) return undefined;
   const metadata = record(entry.metadata);
   const values = [entry as Record<string, unknown>, metadata, record(metadata?.provenance)];
@@ -103,7 +103,7 @@ export function deriveTimelineClipDisplayNames(
     labels.set(
       clip.id,
       (useExplicitLabel ? explicitLabel : undefined)
-        ?? getRegistryName(entry)
+        ?? getTimelineAssetDisplayName(entry)
         ?? `${kindNames[kind]} ${ordinals[kind]}`,
     );
   }

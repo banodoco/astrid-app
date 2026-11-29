@@ -26,6 +26,7 @@ import {TourSpotlight} from '@/tools/video-editor/tour/runner/TourSpotlight.tsx'
 import type {SpotlightRect} from '@/tools/video-editor/tour/runner/useSpotlightRects.ts';
 import {createDemoProvider,type DemoWorkspace} from './fixture.ts';
 import {TRANSCRIPT_SCHEMA_REF} from '@/tools/video-editor/data/typed/adaptTranscript.ts';
+import {DemoPreviewCaptureContext,type DemoPreviewCaptureSlot,type DemoPreviewSnapshot} from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
 
 export type DemoFocus={box:SpotlightRect;opacity:number}|null;
 export interface DemoView {
@@ -45,6 +46,9 @@ export interface DemoController {
  selectClip(id:string):void;
  focus(value:DemoFocus):void;
  currentTime():number;
+ /** Present only when demo capture observation was explicitly enabled. */
+ observePreview?():DemoPreviewSnapshot|null;
+ flushPreview?():boolean;
 }
 export interface AstridDemoSurfaceProps {
  workspace:DemoWorkspace;
@@ -58,6 +62,8 @@ export interface AstridDemoSurfaceProps {
  dark?:boolean;
  /** Show a header control for switching between light and dark. */
  themeToggle?:boolean;
+ /** Recorder-only preview observation and paused delivery flush; default off. */
+ captureObservation?:boolean;
 }
 const effects=createVideoEditorEffectCatalog();
 const sequences=createVideoEditorSequenceComponentCatalog();
@@ -66,7 +72,7 @@ const CHAT_PANE_WIDTH='300px';
 const renderTimeline=(actions:TimelineEditorRenderActions)=><TimelineEditorCoreBody hostObservations={PUBLIC_TIMELINE_OBSERVATIONS} {...actions}/>;
 
 /** Narrow controller over the already mounted native store. The director never owns a second editor. */
-function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onController']}){
+function ControlBridge({onController,capture}:{onController:AstridDemoSurfaceProps['onController'];capture:DemoPreviewCaptureSlot|null}){
  const store=useTimelineStoreApi();const [focus,setFocus]=useState<DemoFocus>(null);
  const patches=useRef(new Map<string,string>());const schemas=useRef(new Set<string>());
  useLayoutEffect(()=>{
@@ -108,13 +114,14 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
    },
    selectClip(id){state().ops.selectClip(id);},
    focus:setFocus,currentTime:()=>state().playback.currentTime,
+   ...(capture?{observePreview:()=>capture.current?.observe()??null,flushPreview:()=>capture.current?.flush()??false}:{}),
   };
   onController(api);return()=>onController(null);
- },[store,onController]);
+ },[store,onController,capture]);
  return focus&&focus.opacity>0?createPortal(<div aria-hidden style={{opacity:focus.opacity,pointerEvents:'none'}}><TourSpotlight rects={[focus.box]} clickable={null} reducedMotion animate={false}/></div>,document.body):null;
 }
 
-function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'dark'|'themeToggle'|'onController'>){
+function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController,capture}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'dark'|'themeToggle'|'onController'>&{capture:DemoPreviewCaptureSlot|null}){
  const chatId=useId();
  const [chatOpen,setChatOpen]=useState(chat!==false);
  const [darkMode,setDarkMode]=useState(dark);
@@ -142,7 +149,7 @@ function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController}:Pi
     <TasksPaneChatSlot>{chatContent}</TasksPaneChatSlot>
    </TasksPaneSurface>
   </div>}
-  <ControlBridge onController={onController}/>
+  <ControlBridge onController={onController} capture={capture}/>
  </AppFrame>;
 }
 
@@ -153,6 +160,8 @@ export function AstridDemoSurface(props:AstridDemoSurfaceProps){
  const [provider]=useState(()=>createDemoProvider(workspace));
  const [queryClient]=useState(()=>new QueryClient({defaultOptions:{queries:{retry:false}}}));
  const [extensions]=useState(()=>[...props.extensions]);
+ const [captureSlot]=useState<DemoPreviewCaptureSlot>(()=>({current:null}));
+ const capture=props.captureObservation?captureSlot:null;
  const services=useMemo<VideoEditorScopedServices>(()=>({
   contract:'astrid.video-editor.scoped-services.v1',
   scope:{instanceId:'demo:'+workspace.id,projectId:workspace.id,timelineId:workspace.timelineId},
@@ -166,7 +175,7 @@ export function AstridDemoSurface(props:AstridDemoSurfaceProps){
  useEffect(()=>()=>queryClient.clear(),[queryClient]);
  return <QueryClientProvider client={queryClient}><TooltipProvider><MemoryRouter initialEntries={['/tools/video-editor']}>
   <EditorRuntimeProvider astridElementHost={PUBLIC_ASTRID_ELEMENT_HOST} hostServices={services} dataProvider={provider} timelineId={workspace.timelineId} timelineName={workspace.timelineName} effectCatalog={effects} sequenceComponentCatalog={sequences} timelineServices={PUBLIC_TIMELINE_SERVICE_HOOKS} runtime={{assetResolver:provider,exporter:null,hostContext:{projectId:workspace.id}}} extensions={extensions} extensionStateRepository={null} enableMutationServices enableLiveServices={false} enableRenderExport={false} timelineOverlaysEnabled>
-   <Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} dark={props.dark} themeToggle={props.themeToggle} onController={props.onController}/>
+   <DemoPreviewCaptureContext.Provider value={capture}><Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} dark={props.dark} themeToggle={props.themeToggle} onController={props.onController} capture={capture}/></DemoPreviewCaptureContext.Provider>
   </EditorRuntimeProvider>
  </MemoryRouter></TooltipProvider></QueryClientProvider>;
 }

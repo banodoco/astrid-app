@@ -2282,10 +2282,18 @@ test('LM-5 upload reload custody: real timeline drops hold browser and App reloa
     // Now no upload is pending. The same App control really reloads, with no
     // browser confirmation. The parked refusal is terminal, not a live upload.
     await page.unroute(buildRoute);
+    // The refusal toast sits above the bottom-right Reload button and takes
+    // pointer events. Move away so its ordinary timeout can expire, then
+    // wait for it to disappear before a normal, actionable click.
+    await page.mouse.move(0, 0);
+    await expect(page.getByText('Failed to save asset', { exact: true })).toBeHidden(CEILING);
     await sniff.expectClean(page, seed3.timelineId);
-    const loaded = page.waitForEvent('load', CEILING);
-    await reload.click();
-    await loaded;
+    await expect(reload).toBeVisible();
+    await expect(reload).toBeEnabled();
+    expect(first.terminal).toBe('finished');
+    expect(second.terminal).toBe('finished');
+    expect(await browserWarns()).toBe(false);
+    await Promise.all([page.waitForEvent('load', CEILING), reload.click()]);
     expect(await noReloadFlag(page)).toBeUndefined();
     await expectConnected(page);
     await openSeededTimeline(page, harness);

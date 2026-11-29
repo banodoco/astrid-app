@@ -91,7 +91,7 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
     const ops=state().timelineOps;if(!ops)throw Error('Demo timeline not ready');const validation=ops.validate(patch);
     if(!validation.valid)throw Error(`Invalid patch: ${validation.diagnostics.map(d=>d.message).join('; ')}`);
     const preview=ops.preview(patch);
-    const errors=preview.diagnostics.filter(d=>d.severity==='error');
+    const errors=preview.diagnostics.filter(d=>d.severity==='error'||d.code==='timeline-patch/asset-not-implemented');
     if(!preview.fullyPreviewable||errors.length)throw Error(`Patch cannot be applied: ${preview.diagnostics.map(d=>d.message).join('; ')}`);
     ops.apply(patch);
     patches.current.set(id,signature);

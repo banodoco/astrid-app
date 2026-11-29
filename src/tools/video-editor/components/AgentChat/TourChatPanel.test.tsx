@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { AgentChatPanel as AgentChatPanelWithoutProvider } from './AgentChat';
+import { IdleChatPanel } from './TourChatPanel.tsx';
 import { RuntimeConnectionProvider } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { AstridBridgeTransport } from '@/integrations/astrid/transport.ts';
 import {
@@ -259,6 +260,19 @@ describe('TourChatPanel (AgentChatPanel during the editor tour)', () => {
     requestRawSpy.mockRestore();
     delete (window as { matchMedia?: unknown }).matchMedia;
     vi.useRealTimers();
+  });
+
+  it('keeps the demo composer empty and leaves tour state alone even during the compose beat', () => {
+    startAtCompose();
+    render(<IdleChatPanel />);
+    advance(10_000);
+
+    expect(screen.getByRole('button', { name: 'Chat: New chat' })).toBeInTheDocument();
+    expect(composer()).toHaveValue('');
+    expect(sendButton()).toBeDisabled();
+    expect(chatReady()).toBe(false);
+    expect(getPaneLockHolds()).toEqual({});
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('swaps in before the real chat: no session hook mounts and no bridge call is made while the tour runs', () => {

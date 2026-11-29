@@ -329,8 +329,8 @@ export function TimeOfDayControl({ compact = false }: { compact?: boolean }) {
 }
 
 /** The same live sky used by Brightness, painted behind the app shell. */
-export function AppSkyBackground() {
+export function AppSkyBackground({ fixedHour }: { fixedHour?: number } = {}) {
   const { hours } = useTimeOfDayTheme();
   const visibility = useSkyPreviewVisibility();
-  return <TimeOfDaySky hours={hours} visibility={visibility} variant="background" className="pointer-events-none opacity-50" />;
+  return <TimeOfDaySky hours={fixedHour ?? hours} visibility={fixedHour === undefined ? visibility : undefined} variant="background" className="pointer-events-none opacity-50" />;
 }

@@ -886,6 +886,33 @@ describe('VideoEditorProvider', () => {
     expect(services.agentChat.unregisterTimeline).toHaveBeenCalled();
   });
 
+  it('keeps project-pack discovery out of a scoped fixture editor', () => {
+    const services: VideoEditorScopedServices = {
+      contract: 'astrid.video-editor.scoped-services.v1',
+      scope: { instanceId: 'fixture-editor', projectId: 'fixture-project', timelineId: 'fixture-timeline' },
+      shots: { shots: [], isLoading: false, error: null, refetchShots: vi.fn() },
+      mediaLightbox: { Lightbox: () => null, loadGenerationForLightbox: vi.fn(async () => null) },
+      agentChat: { registerTimeline: vi.fn(), unregisterTimeline: vi.fn() },
+      toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+      telemetry: { log: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    };
+    const provider: DataProvider = { loadTimeline: vi.fn(), saveTimeline: vi.fn(), loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn() };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+        <EditorRuntimeProvider astridElementHost={fixtureAstridElementHost} dataProvider={provider}
+          timelineId="fixture-timeline" hostServices={services} enableLiveServices={false}>
+          <span>Fixture editor</span>
+        </EditorRuntimeProvider>
+      </MemoryRouter></QueryClientProvider>);
+      expect(screen.getByText('Fixture editor')).toBeInTheDocument();
+      expect(services.agentChat.registerTimeline).toHaveBeenCalled();
+      expect(fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packs/project-elements'))).toEqual([]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('keeps same-project full/dialog registration and renderer ownership through update, close, reopen and authority change', async () => {
     const provider: DataProvider = { loadTimeline: vi.fn(), saveTimeline: vi.fn(), loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn() };
     const runtimes = new Map<string, ReturnType<typeof useVideoEditorRuntime>>();

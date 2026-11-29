@@ -9,3 +9,7 @@ Use `chat: false` to omit the chat pane for a capture. For an interactive previe
 Set `dark: false` to start a demo in light mode. Enable `themeToggle: true` to add a header theme control for an interactive preview. The demo uses the native App palette and a fixed sky without saving a theme setting.
 
 The extension showcase qualified this mount locally in Chromium across eleven destinations and a full 728-frame render. [Showcase launcher and verification](https://github.com/banodoco/astrid-marketing/tree/main/projects/astrid-extension-showcase/importable)
+
+`contract` exposes version `1` and the supported controller method names. `applyPatch(id, patch)` validates and applies a public `TimelinePatch`; repeating the same id and content is a no-op, while a different patch with that id throws. Failed patches do not consume their id. `play()` and `pause()` control the native player; `seek()` pauses before moving the playhead.
+
+`readTimelineArchive(blob)` reads an `.astrid` archive in the browser without Runtime. It returns the manifest, timeline, transcript records, media metadata and ZIP entries (including media blobs), after checking metadata, ZIP CRCs and each media SHA-256.

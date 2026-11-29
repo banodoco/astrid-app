@@ -1,8 +1,8 @@
-import {useEffect,useId,useLayoutEffect,useMemo,useState,type ReactNode} from 'react';
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter} from 'react-router-dom';
-import type {AstridExtension,DataKindSourceItem} from '@astrid/editor-sdk';
+import type {AstridExtension,DataKindSourceItem,TimelinePatch} from '@astrid/editor-sdk';
 import {Button} from '@/shared/components/ui/button.tsx';
 import {TooltipProvider} from '@/shared/components/ui/tooltip.tsx';
 import {applyAppTheme} from '@/shared/hooks/core/useAppTheme.ts';
@@ -38,6 +38,9 @@ export interface DemoView {
 export interface DemoController {
  ready():boolean;
  setView(view:DemoView):void;
+ applyPatch(id:string,patch:TimelinePatch):void;
+ play():void;
+ pause():void;
  seek(seconds:number):void;
  selectClip(id:string):void;
  focus(value:DemoFocus):void;
@@ -65,20 +68,36 @@ const renderTimeline=(actions:TimelineEditorRenderActions)=><TimelineEditorCoreB
 /** Narrow controller over the already mounted native store. The director never owns a second editor. */
 function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onController']}){
  const store=useTimelineStoreApi();const [focus,setFocus]=useState<DemoFocus>(null);
+ const patches=useRef(new Map<string,string>());const schemas=useRef(new Set<string>());
  useLayoutEffect(()=>{
-  const schemas=new Set<string>();
   const state=()=>store.getState();
   const api:DemoController={
-   ready:()=>Boolean(state().data.data&&state().playback.previewRef.current&&state().dataKindItemsHost),
+   ready:()=>Boolean(state().data.data&&state().playback.previewRef.current&&state().dataKindItemsHost&&state().timelineOps),
    setView(view){
     const {ops,dataKindItemsHost}=state();if(!dataKindItemsHost)throw Error('Demo timeline not ready');
     ops.setRightPanelLayoutSlot('host:properties',view.layout);
     ops.setSelectedRightPanelId(view.panel);
     ops.setShowDataLanes(view.transcript||Boolean(Object.keys(view.lanes??{}).length));
     ops.setShowTranscriptLane(view.transcript);
-    for(const schema of Object.keys(view.lanes??{})){if(schema===TRANSCRIPT_SCHEMA_REF)throw Error('Transcript fixture is owned by workspace profiles');schemas.add(schema);}
-    for(const schema of schemas)dataKindItemsHost.replaceTransient(schema,view.lanes?.[schema]??[]);
+    for(const schema of Object.keys(view.lanes??{})){if(schema===TRANSCRIPT_SCHEMA_REF)throw Error('Transcript fixture is owned by workspace profiles');schemas.current.add(schema);}
+    for(const schema of schemas.current)dataKindItemsHost.replaceTransient(schema,view.lanes?.[schema]??[]);
    },
+   applyPatch(id,patch){
+    if(typeof id!=='string'||!id)throw Error('Patch id must be non-empty');
+    const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,canonical(item)])):value;
+    const signature=JSON.stringify(canonical(patch));
+    const previous=patches.current.get(id);
+    if(previous!==undefined){if(previous!==signature)throw Error(`Conflicting patch id: ${id}`);return;}
+    const ops=state().timelineOps;if(!ops)throw Error('Demo timeline not ready');const validation=ops.validate(patch);
+    if(!validation.valid)throw Error(`Invalid patch: ${validation.diagnostics.map(d=>d.message).join('; ')}`);
+    const preview=ops.preview(patch);
+    const errors=preview.diagnostics.filter(d=>d.severity==='error'||d.code==='timeline-patch/asset-not-implemented');
+    if(!preview.fullyPreviewable||errors.length)throw Error(`Patch cannot be applied: ${preview.diagnostics.map(d=>d.message).join('; ')}`);
+    ops.apply(patch);
+    patches.current.set(id,signature);
+   },
+   play(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.play();},
+   pause(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.pause();},
    seek(seconds){
     const {playback,ops}=state();
     const player=playback.previewRef.current;

@@ -12,7 +12,7 @@ import { AgentChatPanel as AgentChatPanelWithoutProvider } from './AgentChat';
 import { RuntimeConnectionProvider, useRuntimeConnection } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { BRIDGE_CONTRACT_VERSION_MISMATCH_CODE, BridgeContractError } from '@/tools/video-editor/data/bridgeContract.ts';
 import { RUNTIME_CONNECTION_COPY } from '@/shared/components/RuntimeConnection/copy.ts';
-import { flushDraftsBeforeReload } from '@/shared/lib/updates/draftSafeReload.ts';
+import { captureDraftReloadWitness, flushDraftsBeforeReload } from '@/shared/lib/updates/draftSafeReload.ts';
 import { RuntimeAuthorityContext } from '@/app/runtime/runtimeAuthority';
 import { RuntimeDataProvider } from '@/integrations/runtime/dataProvider';
 import type { PreparedMediaImport } from '@/tools/video-editor/data/AssetResolver';
@@ -1428,8 +1428,12 @@ describe('AgentChat', () => {
 
   function deferredUpload() {
     let resolve!: (receipt: PreparedMediaImport) => void;
-    const promise = new Promise<PreparedMediaImport>((done) => { resolve = done; });
-    return { promise, resolve };
+    let reject!: (error: Error) => void;
+    const promise = new Promise<PreparedMediaImport>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
   }
 
   async function mountUploadChat(state: ReturnType<typeof createState>, runtimeProjectId = 'project-1') {
@@ -1585,6 +1589,102 @@ describe('AgentChat', () => {
     } finally {
       cleanup();
       prepare.mockRestore();
+    }
+  });
+
+  it('holds both reload paths for overlapping queued files until attachment or failure, including after chat unmount', async () => {
+    const files = [
+      new File(['a'], 'first.png', { type: 'image/png' }),
+      new File(['b'], 'fails.mp4', { type: 'video/mp4' }),
+      new File(['c'], 'queued.png', { type: 'image/png' }),
+      new File(['d'], 'last.mp4', { type: 'video/mp4' }),
+    ];
+    const gates = files.map(() => deferredUpload());
+    const prepare = vi.spyOn(RuntimeDataProvider.prototype, 'prepareMediaImport')
+      .mockImplementation((file) => gates[files.indexOf(file)].promise);
+    const label = (file: File) => `Chat attachment: ${file.name}: Upload in progress`;
+    const browserWarns = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const expectPending = async (pending: File[]) => {
+      expect(browserWarns()).toBe(pending.length > 0);
+      for (const intent of ['update', 'reload'] as const) {
+        if (pending.length === 0) {
+          expect((await flushDraftsBeforeReload(intent))()).toBe(true);
+        } else {
+          expect(captureDraftReloadWitness(intent)()).toBe(false);
+          // The real shared guard must name EVERY pending file, including
+          // queued ones, and no file that already settled.
+          const error = await flushDraftsBeforeReload(intent).then(
+            () => '',
+            (cause: unknown) => cause instanceof Error ? cause.message : String(cause),
+          );
+          for (const file of files) {
+            if (pending.includes(file)) expect(error).toContain(label(file));
+            else expect(error).not.toContain(label(file));
+          }
+        }
+      }
+    };
+    __resetSelectionStoreForTests();
+    const cleanup = await mountUploadChat(createState());
+    let unmounted = false;
+    try {
+      const textbox = await getInput();
+      await expectPending([]);
+      const earlierReload = await flushDraftsBeforeReload('reload');
+
+      fireEvent.drop(textbox, { dataTransfer: { files: files.slice(0, 2), types: ['Files'] } });
+      expect(earlierReload()).toBe(false);
+      expect(prepare.mock.calls.map(([file]) => file)).toEqual(files.slice(0, 2));
+      await expectPending(files.slice(0, 2));
+
+      // Second intake while both shared limiter slots are occupied.
+      fireEvent.drop(textbox, { dataTransfer: { files: files.slice(2), types: ['Files'] } });
+      expect(prepare.mock.calls.map(([file]) => file)).toEqual(files.slice(0, 2));
+      await expectPending(files);
+
+      await act(async () => { gates[0].resolve(uploadReceipt(files[0])); });
+      await waitFor(() => expect(prepare.mock.calls.map(([file]) => file)).toEqual(files.slice(0, 3)));
+      expect(screen.getByText('first.png — Done')).toBeInTheDocument();
+      expect(__getSelectionStateForTests().gallery.gallerySelectionMap.get('generation-first.png')).toEqual({
+        url: 'https://runtime.test/first.png',
+        mediaType: 'image',
+        generationId: 'generation-first.png',
+        variantId: 'variant-first.png',
+      });
+      await expectPending(files.slice(1));
+
+      await act(async () => { gates[1].reject(new Error('Transfer failed')); });
+      await waitFor(() => expect(prepare.mock.calls.map(([file]) => file)).toEqual(files));
+      expect(screen.getByText('fails.mp4 — Failed: Transfer failed')).toBeInTheDocument();
+      expect(__getSelectionStateForTests().gallery.selectedGalleryIds.has('generation-fails.mp4')).toBe(false);
+      await expectPending(files.slice(2));
+
+      cleanup();
+      unmounted = true;
+      // Neither unmount nor settling just one retained operation releases the other.
+      await expectPending(files.slice(2));
+      await act(async () => { gates[2].resolve(uploadReceipt(files[2])); });
+      await waitFor(async () => { await expectPending(files.slice(3)); });
+      expect(__getSelectionStateForTests().gallery.selectedGalleryIds.size).toBe(0);
+
+      await act(async () => { gates[3].reject(new Error('Detached transfer failed')); });
+      await waitFor(async () => { await expectPending([]); });
+      expect(earlierReload()).toBe(false);
+      expect(__getSelectionStateForTests().gallery.selectedGalleryIds.size).toBe(0);
+    } finally {
+      // Drain even queued transfers after a failed assertion; don't reset the
+      // reload guard to manufacture an unblocked witness.
+      await act(async () => { gates.forEach((gate, index) => gate.resolve(uploadReceipt(files[index]))); });
+      try {
+        await waitFor(async () => { await expectPending([]); });
+      } finally {
+        if (!unmounted) cleanup();
+        prepare.mockRestore();
+      }
     }
   });
 

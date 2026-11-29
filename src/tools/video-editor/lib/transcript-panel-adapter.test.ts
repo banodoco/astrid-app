@@ -58,6 +58,14 @@ describe('transcript panel adapter', () => {
     expect(listeners.size).toBe(0);
   });
 
+  it('shows the authored media name for a transcript whose source is stored under an opaque URL', () => {
+    const { adapter, publish, getData } = setup();
+    publish({ ...getData(), registry: { assets: {
+      a: { file: '/assets/abc123.mp4', type: 'video/mp4', metadata: { filename: 'Lantern Valley flight.mp4' } },
+    } } });
+    expect(adapter.getMediaChoices()).toEqual([{ assetId: 'a', kind: 'video', label: 'Lantern Valley flight.mp4' }]);
+  });
+
   it('refreshes all repeated occurrences atomically after correction and clears stale word alignment after segment replacement', () => {
     const { adapter, items, publish, getData, originalClips, seek } = setup();
     const old = adapter.getSnapshot();

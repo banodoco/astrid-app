@@ -22,7 +22,7 @@ vi.mock('@/pages/Home/publicAstridSkyRender', async (importOriginal) => {
 const setNow = (hour: number) => vi.setSystemTime(new Date(2026, 9, 3, hour, 0));
 
 import { useDarkMode } from './useDarkMode';
-import { useAppTheme, useApplyAppTheme } from './useAppTheme';
+import { applyAppTheme, useAppTheme, useApplyAppTheme } from './useAppTheme';
 
 describe('the app theme', () => {
   let faviconLink: HTMLLinkElement;
@@ -94,5 +94,18 @@ describe('the app theme', () => {
 
     act(() => result.current.setDarkMode(false));
     expect(result.current.darkMode).toBe(false);
+  });
+
+  it('can paint a preview without writing the boot palette or its theme setting', () => {
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      applyAppTheme(1, { rememberForBoot: false });
+      expect(document.documentElement).toHaveClass('dark');
+      applyAppTheme(0, { rememberForBoot: false });
+      expect(document.documentElement).not.toHaveClass('dark');
+      expect(storage).not.toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
   });
 });

@@ -9,6 +9,7 @@ import { updatedLine } from '@/shared/lib/updates/liveUpdate.ts';
 import { installerUpdateFailed, installerUpdateLine, pageLocalUpdate } from '@/shared/lib/updates/updateOperation.ts';
 import type { InstallerUpdateView } from '@/shared/lib/updates/useInstallerUpdate.ts';
 import { useUnderEditorTour } from './useUnderEditorTour.ts';
+import { updateAvailableVersionLine } from '@/shared/lib/updates/releaseVersion.ts';
 
 type LocalUpdateState = ReturnType<ReturnType<typeof pageLocalUpdate>['getSnapshot']>;
 
@@ -45,6 +46,7 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
   const seen = useRef<{ fingerprint: string; epoch: number } | null>(null);
 
   const current = operation.releaseStatus;
+  const displayedStatus = current ?? page?.status;
   const decision = current ? resolveUpdate({ ...current.resolution, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason }) : page?.resolution ?? null;
   const attention = updateAttention(operation, localState, decision);
   // A ref, not state: the epoch moves during render without scheduling another one.
@@ -77,7 +79,7 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
       : <>
         {decision.card === 'update'
           ? <div className="space-y-1"><span className="font-medium">{dot}{decision.title}</span><p className="text-muted-foreground">{decision.body}</p></div>
-          : <span>{dot}Update available: Release {current?.servedRelease ?? page?.status.servedRelease}</span>}
+          : <span>{dot}{updateAvailableVersionLine(displayedStatus?.servedRelease, displayedStatus?.versions)}</span>}
         <UpdateResolutionActions resolution={decision} operation={operation} />
       </>}
   </div>;

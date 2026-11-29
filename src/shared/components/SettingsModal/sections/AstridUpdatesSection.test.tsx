@@ -17,6 +17,7 @@ import { ASTRID_STATUS_COPY } from './astridStatusCopy.ts';
 import { pageUpdateOperation } from '@/shared/lib/updates/updateOperation.ts';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
 import { INSTALLER_UPDATE_REASON_MESSAGES } from '@/integrations/runtime/installerUpdateReasons.ts';
+import renderedManifest from '@/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
 
 beforeEach(() => {
   vi.unstubAllEnvs();
@@ -36,6 +37,41 @@ beforeEach(() => {
 });
 
 describe('Astrid Updates Settings section', () => {
+  it.each([false, true])('shows the served version and installed version (local=%s)', async (local) => {
+    if (local) {
+      originMock.value = '';
+      vi.stubEnv('VITE_ASTRID_LOCAL_UPDATE_STATUS', '1');
+    }
+    const served = renderedManifest;
+    const check = local ? localCheckMock : hostedCheckMock;
+    check.mockResolvedValue({
+      release: 15, app: 'installed', servedRelease: served.release, servedApp: served.app.sha, behind: true,
+      version: served.version, versions: served.versions,
+      resolution: { installedRelease: 15, servedRelease: served.release, releaseBehind: true },
+    });
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+    expect(await within(section).findByText('Update available: Astrid 0.1.0')).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole('button', { name: 'Diagnostics' }));
+    expect(within(section).getByText('Installed')).toBeInTheDocument();
+    expect(within(section).getByText('0.0.15')).toBeInTheDocument();
+  });
+
+  it.each([false, true])('shows the current version when up to date (local=%s)', async (local) => {
+    if (local) {
+      originMock.value = '';
+      vi.stubEnv('VITE_ASTRID_LOCAL_UPDATE_STATUS', '1');
+    }
+    const served = renderedManifest;
+    (local ? localCheckMock : hostedCheckMock).mockResolvedValue({
+      release: served.release, app: served.app.sha, servedRelease: served.release, servedApp: served.app.sha, behind: false,
+      version: served.version, versions: served.versions,
+      resolution: { installedRelease: served.release, servedRelease: served.release, releaseBehind: false },
+    });
+    render(<AstridUpdatesSection isOpen />);
+    expect(await screen.findByText('Astrid is up to date (0.1.0)')).toBeInTheDocument();
+  });
+
   it('shows the report-backed last result and expandable update log', async () => {
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
@@ -83,7 +119,7 @@ describe('Astrid Updates Settings section', () => {
     hostedCheckMock.mockResolvedValue({ release: 10, app: 'app-a', servedRelease: 11, servedApp: 'app-b', behind: true, resolution: { installedRelease: 10, servedRelease: 11, releaseBehind: true } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 11')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: an earlier version')).toBeInTheDocument();
     expect(readStatusMock).toHaveBeenCalledOnce();
     expect(hostedCheckMock).toHaveBeenCalledOnce();
     expect(within(section).getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
@@ -110,7 +146,7 @@ describe('Astrid Updates Settings section', () => {
     hostedCheckMock.mockResolvedValue({ release: 10, app: 'current', servedRelease: 11, servedApp: 'served', behind: true, resolution: { installedRelease: 10, servedRelease: 11, releaseBehind: true } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 11')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: an earlier version')).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
     expect(within(section).getByText('Run it yourself')).toBeInTheDocument();
     expect(localCheckMock).not.toHaveBeenCalled();
@@ -121,7 +157,7 @@ describe('Astrid Updates Settings section', () => {
     hostedCheckMock.mockResolvedValue({ release: 3, app: 'current', servedRelease: 4, servedApp: 'served', behind: true, resolution: { installedRelease: 3, servedRelease: 4, releaseBehind: true } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 4')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: an earlier version')).toBeInTheDocument();
     expect(within(section).getByText('Update in Pinokio')).toBeInTheDocument();
     expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
   });
@@ -132,7 +168,7 @@ describe('Astrid Updates Settings section', () => {
     localCheckMock.mockResolvedValue({ release: 3, app: 'local', servedRelease: 4, servedApp: 'served', behind: true, resolution: { installedRelease: 3, servedRelease: 4, releaseBehind: true } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 4')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: an earlier version')).toBeInTheDocument();
     // The releases come only from the launcher. The Runtime's health is read for its instance (a finished update shows
     // live, UR-15l-3 a8), but never its installer status route nor the hosted release check.
     expect(localCheckMock).toHaveBeenCalled();
@@ -148,7 +184,7 @@ describe('Astrid Updates Settings section', () => {
     localCheckMock.mockResolvedValue({ release: 3, app: 'local', servedRelease: 4, servedApp: 'served', behind: true, resolution: { installedRelease: 3, servedRelease: 4, releaseBehind: true } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 4')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: an earlier version')).toBeInTheDocument();
     expect(within(section).queryByRole('button', { name: 'Update now' })).toBeNull();
     expect(within(section).getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
     expect(within(section).getByText('Run it yourself')).toBeInTheDocument();
@@ -188,7 +224,7 @@ describe('Astrid Updates Settings section', () => {
     hostedCheckMock.mockResolvedValue({ release: 10, app: 'current', servedRelease: 12, servedApp: 'served', behind: true, resolution: { installedRelease: 10, servedRelease: 12, requiredRelease: 11, requiredReason: 'Security fix', releaseBehind: true } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 12')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: an earlier version')).toBeInTheDocument();
     expect(within(section).getByText('This update is required: Security fix')).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
     // Settings is where Details leads, so the section does not link to itself.
@@ -217,7 +253,7 @@ describe('Astrid Updates Settings section', () => {
     hostedCheckMock.mockResolvedValue({ release: 1, app: 'served-app-build', servedRelease: 1, servedApp: 'served-app-build', behind: false, resolution: { installedRelease: 1, servedRelease: 1, releaseBehind: false } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Astrid is up to date (Release 1)')).toBeInTheDocument();
+    expect(await within(section).findByText('Astrid is up to date (an earlier version)')).toBeInTheDocument();
     expect(within(section).queryByText(/^Last result:/)).toBeNull();
     expect(within(section).getByRole('button', { name: 'Check for updates' })).toBeInTheDocument();
     fireEvent.click(within(section).getByRole('button', { name: 'Diagnostics' }));
@@ -236,7 +272,7 @@ describe('Astrid Updates Settings section', () => {
     hostedCheckMock.mockResolvedValue({ release: 1, app: 'served-app-build', servedRelease: 1, servedApp: 'served-app-build', behind: false, resolution: { installedRelease: 1, servedRelease: 1, releaseBehind: false } });
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Astrid is up to date (Release 1)')).toBeInTheDocument();
+    expect(await within(section).findByText('Astrid is up to date (an earlier version)')).toBeInTheDocument();
     fireEvent.click(within(section).getByRole('button', { name: 'Diagnostics' }));
     // The log shows only once the report has loaded, so the missing result line is not just an early read.
     expect(await within(section).findByText('transaction line')).toBeInTheDocument();

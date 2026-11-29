@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Download, Loader2, X } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useResolvedGalleryProject } from '@/app/runtime/useResolvedGalleryProject';
+import { importFilesToGenerations, type FileImportResult } from '@/features/gallery/lib/importFilesToGenerations';
 import type { GenerationRow } from '@/domains/generation/types/index.ts';
 import { sessionAgentId, type LocalAgentId } from '@/integrations/astrid/localAgents.ts';
 import { useRuntimeConnection } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
@@ -10,7 +13,7 @@ import { Button } from '@/shared/components/ui/button.tsx';
 import { downloadBlobAsFile } from '@/shared/runtime/browserDownloadRuntime.ts';
 import { conversationExportFilename, formatConversationExport, type ConversationExportTurn } from '@/shared/components/conversation/conversationExport.ts';
 import { useAgentChatBridge, useAgentChatActionsRegistry, type AgentChatActionsHandlers } from '@/shared/contexts/AgentChatContext.tsx';
-import { composerClearAttachments, composerRemoveAttachment } from '@/shared/state/selectionStore.ts';
+import { composerClearAttachments, composerRemoveAttachment, useSelectionStore } from '@/shared/state/selectionStore.ts';
 import { useCurrentAttachmentSet } from '@/shared/state/currentAttachmentSet.ts';
 import { usePanesStore } from '@/shared/state/panesStore.ts';
 import {
@@ -65,6 +68,12 @@ import { presentEditorRequests } from '../../runtime/editorRequestPresentation';
 import { useDraftSafeReload } from '@/shared/lib/updates/draftSafeReload.ts';
 
 export { buildRenderedTurns, type RenderedTurn, type ToolCallPair } from './buildRenderedTurns';
+
+type ComposerFileImport = { id: number; name: string } & (
+  | { status: 'pending' }
+  | { status: 'failed'; error: string }
+  | { status: 'done'; generationId: string }
+);
 
 type QueuedMessage = {
   id: string;
@@ -223,6 +232,21 @@ function AvailableAgentChatPanel({
     clearPendingComposerPrompt,
   } = useAgentChatBridge();
   const projectId = editorContext?.projectId ?? null;
+  const galleryProject = useResolvedGalleryProject();
+  // The gallery and the composer must address the same canonical Runtime project.
+  // Never import using a route slug or into a different project than the chat.
+  const runtimeProjectId = galleryProject.runtimeAuthority && galleryProject.projectId === projectId
+    ? galleryProject.projectId
+    : null;
+  const uploadScopeRef = useRef(runtimeProjectId);
+  uploadScopeRef.current = runtimeProjectId;
+  const queryClient = useQueryClient();
+  const appendGalleryItems = useSelectionStore((state) => state.selectGalleryItems);
+  const selectedGalleryIds = useSelectionStore((state) => state.gallery.selectedGalleryIds);
+  const [fileImports, setFileImports] = useState<ComposerFileImport[]>([]);
+  const nextUploadIdRef = useRef(0);
+  const pendingUploadIdsRef = useRef(new Set<number>());
+  const hasPendingUploads = fileImports.some((item) => item.status === 'pending');
   const sessions = useAgentSessions(timelineId, projectId);
   const localAgents = useLocalAgents();
   const refetchLocalAgents = localAgents.refetch;
@@ -559,9 +583,10 @@ function AvailableAgentChatPanel({
   );
   const { clips, summary } = useCurrentAttachmentSet();
 
+  const sendFromVoiceRef = useRef<(text: string) => void>(() => undefined);
   const voice = useAgentVoice({
     onTranscription: (text) => {
-      if (isPanelMountedRef.current) void handleSend(text);
+      if (isPanelMountedRef.current) sendFromVoiceRef.current(text);
     },
   });
   // Stable ref so registered handlers always invoke the current voice closure
@@ -654,6 +679,73 @@ function AvailableAgentChatPanel({
   const currentSetupRequest = setupRequest?.sessionId === activeSessionId ? setupRequest : null;
   const showSetupCard = writableChat && (currentSetupRequest !== null || (!activeSessionId && !hasAvailableProjectSession && Boolean(localAgents.data) && !defaultAgentReady));
   const inputDisabled = agentBroken || showSetupCard || startingAgent !== null || configurationFailed || isFollower || !hasProject || !activeSessionId || isCancelled || voice.isRecording || voice.isProcessing;
+  const attachDisabled = inputDisabled || !runtimeProjectId;
+  const handleAttachFiles = async (files: File[]) => {
+    if (attachDisabled || !runtimeProjectId || !files.length) return;
+    const batch = files.map((file): ComposerFileImport => ({
+      id: ++nextUploadIdRef.current,
+      name: file.name,
+      status: 'pending',
+    }));
+    // LM-5 registration belongs here, once per file at intake, BEFORE the helper
+    // can start or queue any transfer. Pending IDs also close the same-event Send race.
+    batch.forEach((item) => pendingUploadIdsRef.current.add(item.id));
+    setFileImports((previous) => [...previous, ...batch]);
+
+    const settle = (result: FileImportResult) => {
+      const item = batch[result.index];
+      if (!item || !pendingUploadIdsRef.current.has(item.id)) return;
+      let terminal: ComposerFileImport;
+      try {
+        if (result.status === 'failed') throw result.error;
+        if (!isPanelMountedRef.current || uploadScopeRef.current !== runtimeProjectId) {
+          throw new Error('The chat project changed before the import could be attached.');
+        }
+        if (!result.generationId || !result.variantId || !result.url
+          || !/^(image|video)(\/|$)/.test(result.mediaType)) {
+          throw new Error('Runtime returned incomplete attachment metadata.');
+        }
+        // Runtime gallery cards use the generation ID as their item ID. Append
+        // idempotently, rather than replace or toggle, and preserve timeline picks.
+        appendGalleryItems([{
+          id: result.generationId,
+          url: result.url,
+          mediaType: result.mediaType,
+          generationId: result.generationId,
+          variantId: result.variantId,
+        }], { append: true });
+        terminal = { id: item.id, name: item.name, status: 'done', generationId: result.generationId };
+      } catch (error) {
+        terminal = {
+          id: item.id,
+          name: item.name,
+          status: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+      // LM-5 release belongs here, exactly once after failure or successful
+      // attachment (including a completion after unmount), not at slot release.
+      pendingUploadIdsRef.current.delete(item.id);
+      if (isPanelMountedRef.current) {
+        setFileImports((previous) => previous.map((row) => row.id === item.id ? terminal : row));
+      }
+    };
+
+    try {
+      const results = await importFilesToGenerations(files, {
+        runtimeProjectId,
+        queryClient,
+        onProgress: (progress) => {
+          if (progress.status !== 'pending') settle(progress);
+        },
+      });
+      // Idempotent fallback for a result whose progress notification was missed.
+      results.forEach(settle);
+    } catch (error) {
+      // A batch-level error (e.g. gallery refresh) must not undo completed siblings.
+      files.forEach((file, index) => settle({ file, index, status: 'failed', reason: 'import-failed', error }));
+    }
+  };
   // A prefilled prompt is a draft, never sent. It never overwrites an unsent draft: it goes after it. The cursor
   // lands at the end, so the user continues the sentence. Focus waits for an enabled composer: focus() on a disabled
   // textarea does nothing, and a click can arrive while the composer is still locked (starting, no session yet).
@@ -982,7 +1074,8 @@ function AvailableAgentChatPanel({
 
   const handleSend = useCallback(async (rawText?: string) => {
     const text = (rawText ?? draft).trim();
-    if (!text || !activeSessionId || !hasProject || composerLockedRef.current) return;
+    if (!text || !activeSessionId || !hasProject || composerLockedRef.current
+      || hasPendingUploads || pendingUploadIdsRef.current.size > 0) return;
 
     const attachments: AgentTurnAttachment[] = clips.map((clip) => ({
       clipId: clip.clipId,
@@ -1010,6 +1103,7 @@ function AvailableAgentChatPanel({
       attachments,
     };
     composerClearAttachments();
+    setFileImports((previous) => previous.filter((item) => item.status !== 'done'));
 
     if (
       sendingRef.current
@@ -1027,7 +1121,8 @@ function AvailableAgentChatPanel({
     try { await sendNow(item); } catch {
       // The durable queue and visible recovery retain the failed submission.
     }
-  }, [activeSessionId, clips, draft, hasProject, isProcessing, isFollower, optimisticMessage, queue, sendMessage.isPending, sendNow]);
+  }, [activeSessionId, clips, draft, hasProject, hasPendingUploads, isProcessing, isFollower, optimisticMessage, queue, sendMessage.isPending, sendNow]);
+  sendFromVoiceRef.current = (text) => { void handleSend(text); };
 
   useEffect(() => {
     if (
@@ -1599,6 +1694,34 @@ function AvailableAgentChatPanel({
           </div>
         )}
 
+        {fileImports.some((item) => item.status !== 'done' || selectedGalleryIds.has(item.generationId)) && (
+          <ul aria-label="File attachments" className="mb-2 space-y-1 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+            {fileImports.map((item) => {
+              if (item.status === 'done' && !selectedGalleryIds.has(item.generationId)) return null;
+              return (
+                <li key={item.id} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 break-all" aria-live="polite">
+                    {item.name} — {item.status === 'pending' ? 'Pending' : item.status === 'done' ? 'Done' : `Failed: ${item.error}`}
+                  </span>
+                  {item.status === 'pending' && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin" />}
+                  {item.status === 'failed' && (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="h-6 w-6 shrink-0"
+                      aria-label={`Remove failed attachment ${item.name}`}
+                      onClick={() => setFileImports((previous) => previous.filter((row) => row.id !== item.id))}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
         {voice.isRecording && (
           <div className="mb-2 flex items-center justify-between rounded-lg bg-red-500/10 px-3 py-2 text-sm">
             <div className="flex items-center gap-2 text-red-400">
@@ -1675,6 +1798,8 @@ function AvailableAgentChatPanel({
           rows={isExpanded ? 8 : 4}
           placeholder={inputPlaceholder}
           inputDisabled={inputDisabled}
+          onAttachFiles={(files) => { void handleAttachFiles(files); }}
+          attachDisabled={attachDisabled}
           voice={CHAT_VOICE_ENABLED ? {
             isRecording: voice.isRecording,
             onToggle: () => voice.isRecording ? voice.stopRecording() : voice.startRecording(),
@@ -1682,7 +1807,7 @@ function AvailableAgentChatPanel({
             micDisabled: agentBroken || showSetupCard || startingAgent !== null || configurationFailed || isFollower || !hasProject || !activeSessionId || isCancelled || voice.isProcessing || sendMessage.isPending,
           } : undefined}
           onSend={() => void handleSend()}
-          sendDisabled={agentBroken || showSetupCard || startingAgent !== null || configurationFailed || isFollower || !hasProject || !draft.trim() || !activeSessionId || isCancelled}
+          sendDisabled={agentBroken || showSetupCard || startingAgent !== null || configurationFailed || isFollower || !hasProject || !draft.trim() || !activeSessionId || isCancelled || hasPendingUploads}
           onStop={showKillSwitch ? stopAgent : undefined}
           stopDisabled={cancelSession.isPending}
         />

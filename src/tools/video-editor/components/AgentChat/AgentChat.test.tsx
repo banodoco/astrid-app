@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientContext, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useSyncExternalStore, type ComponentProps } from 'react';
+import { useContext, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import type { AgentTurn } from '@/tools/video-editor/types/agent-session';
 import { BridgeRouteError } from '@/integrations/astrid/transport.ts';
 import { CHAT_VOICE_ENABLED } from '@/tools/video-editor/hooks/chatVoice.ts';
@@ -13,6 +13,10 @@ import { RuntimeConnectionProvider, useRuntimeConnection } from '@/integrations/
 import { BRIDGE_CONTRACT_VERSION_MISMATCH_CODE, BridgeContractError } from '@/tools/video-editor/data/bridgeContract.ts';
 import { RUNTIME_CONNECTION_COPY } from '@/shared/components/RuntimeConnection/copy.ts';
 import { flushDraftsBeforeReload } from '@/shared/lib/updates/draftSafeReload.ts';
+import { RuntimeAuthorityContext } from '@/app/runtime/runtimeAuthority';
+import { RuntimeDataProvider } from '@/integrations/runtime/dataProvider';
+import type { PreparedMediaImport } from '@/tools/video-editor/data/AssetResolver';
+import { __getSelectionStateForTests, __resetSelectionStoreForTests, setTimelineClipData } from '@/shared/state/selectionStore';
 
 // A tiny store standing in for the bridge's pending composer prompt, so a test can click a draft button twice.
 const composerPrompt = vi.hoisted(() => {
@@ -86,10 +90,20 @@ vi.mock('@/tools/video-editor/hooks/useAgentSession', () => ({
   useTakeOverSession: (...args: unknown[]) => mocks.useTakeOverSession(...args),
 }));
 
-vi.mock('@/shared/state/selectionStore', () => ({
-  composerRemoveAttachment: (...args: unknown[]) => mocks.composerRemoveAttachment(...args),
-  composerClearAttachments: (...args: unknown[]) => mocks.composerClearAttachments(...args),
-}));
+vi.mock('@/shared/state/selectionStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/state/selectionStore')>();
+  return {
+    ...actual,
+    composerRemoveAttachment: (...args: Parameters<typeof actual.composerRemoveAttachment>) => {
+      mocks.composerRemoveAttachment(...args);
+      actual.composerRemoveAttachment(...args);
+    },
+    composerClearAttachments: () => {
+      mocks.composerClearAttachments();
+      actual.composerClearAttachments();
+    },
+  };
+});
 
 vi.mock('@/shared/state/currentAttachmentSet', () => ({
   useCurrentAttachmentSet: (...args: unknown[]) => mocks.useCurrentAttachmentSet(...args),
@@ -273,9 +287,12 @@ function mockFromState(state: ReturnType<typeof createState>) {
   mocks.useAgentVoice.mockImplementation(() => state.voice);
 }
 
-// The chat reads the runtime connection context, so every render mounts it (same component identity across rerenders).
+// The chat reads Runtime connection and QueryClient contexts. Preserve an existing
+// client for tests with their own query observers; otherwise keep one per mount.
 function AgentChatPanel(props: ComponentProps<typeof AgentChatPanelWithoutProvider>) {
-  return <RuntimeConnectionProvider gated={false}><AgentChatPanelWithoutProvider {...props} /></RuntimeConnectionProvider>;
+  const inheritedClient = useContext(QueryClientContext);
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }));
+  return <QueryClientProvider client={inheritedClient ?? client}><RuntimeConnectionProvider gated={false}><AgentChatPanelWithoutProvider {...props} /></RuntimeConnectionProvider></QueryClientProvider>;
 }
 
 function renderAgentChat(isExpanded = false) {
@@ -1397,6 +1414,196 @@ describe('AgentChat', () => {
     }));
   });
 
+  function uploadReceipt(file: File): PreparedMediaImport {
+    return {
+      provider: 'runtime',
+      project: 'project-1',
+      importOperationId: `operation-${file.name}`,
+      generationId: `generation-${file.name}`,
+      variantId: `variant-${file.name}`,
+      assetId: `sha256:${file.name}`,
+      entry: { file: `https://runtime.test/${file.name}`, type: file.type },
+    };
+  }
+
+  function deferredUpload() {
+    let resolve!: (receipt: PreparedMediaImport) => void;
+    const promise = new Promise<PreparedMediaImport>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  async function mountUploadChat(state: ReturnType<typeof createState>, runtimeProjectId = 'project-1') {
+    mockFromState(state);
+    const previousAttachmentHook = mocks.useCurrentAttachmentSet.getMockImplementation()!;
+    const actual = await vi.importActual<typeof import('@/shared/state/currentAttachmentSet')>('@/shared/state/currentAttachmentSet');
+    mocks.useCurrentAttachmentSet.mockImplementation(actual.useCurrentAttachmentSet);
+    const view = render(
+      <RuntimeAuthorityContext.Provider value={{ runtimeAuthority: true, runtimeProjectId }}>
+        <AgentChatPanel />
+      </RuntimeAuthorityContext.Provider>,
+    );
+    return () => {
+      view.unmount();
+      mocks.useCurrentAttachmentSet.mockImplementation(previousAttachmentHook);
+      __resetSelectionStoreForTests();
+    };
+  }
+
+  it.each(['picker', 'drop'] as const)('imports three files via %s and sends all gallery attachments without replacing or toggling existing picks', async (intake) => {
+    const files = [
+      new File(['one'], 'one.png', { type: 'image/png' }),
+      new File(['two'], 'two.mp4', { type: 'video/mp4' }),
+      new File(['three'], 'three.jpg', { type: 'image/jpeg' }),
+    ];
+    const gates = files.map(() => deferredUpload());
+    const prepare = vi.spyOn(RuntimeDataProvider.prototype, 'prepareMediaImport')
+      .mockImplementation((file) => gates[files.indexOf(file)].promise);
+    __resetSelectionStoreForTests();
+    setTimelineClipData([createTimelineClip('existing-timeline')]);
+    __getSelectionStateForTests().selectTimelineClip('existing-timeline');
+    __getSelectionStateForTests().selectGalleryItems([
+      { id: 'existing-gallery', generationId: 'existing-gallery', variantId: 'existing-variant', url: 'https://runtime.test/existing.png', mediaType: 'image/png' },
+      // A previously selected Runtime generation must not be toggled away when its import settles.
+      { id: 'generation-one.png', generationId: 'generation-one.png', variantId: 'old-variant', url: 'https://runtime.test/old-one.png', mediaType: 'image/png' },
+    ], { append: true });
+    const state = createState();
+    const cleanup = await mountUploadChat(state);
+    try {
+      const textbox = await getInput();
+      fireEvent.change(textbox, { target: { value: 'Use all these files' } });
+      const send = screen.getByRole('button', { name: 'Send' });
+      expect(send).toBeEnabled();
+      const attach = screen.getByRole('button', { name: 'Attach' });
+      expect(attach).toBeEnabled();
+      const picker = screen.getByLabelText('Attach images or videos') as HTMLInputElement;
+      expect(picker).toHaveAttribute('multiple');
+      expect(picker).toHaveAttribute('accept', 'image/*,video/*');
+
+      if (intake === 'picker') {
+        const click = vi.spyOn(picker, 'click');
+        fireEvent.click(attach);
+        expect(click).toHaveBeenCalledOnce();
+        click.mockRestore();
+        fireEvent.change(picker, { target: { files } });
+      } else {
+        fireEvent.drop(textbox, { dataTransfer: { files, types: ['Files'] } });
+      }
+
+      // All three are pending even while the third waits for a shared slot.
+      files.forEach((file) => expect(screen.getByText(`${file.name} — Pending`)).toBeInTheDocument());
+      expect(prepare).toHaveBeenCalledTimes(2);
+      expect(send).toBeDisabled();
+      fireEvent.click(send);
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      const { onTranscription } = mocks.useAgentVoice.mock.calls.at(-1)![0];
+      act(() => onTranscription('alternate send while importing'));
+      expect(state.sendMessage.mutateAsync).not.toHaveBeenCalled();
+      expect(textbox).toHaveValue('Use all these files');
+
+      await act(async () => { gates[1].resolve(uploadReceipt(files[1])); });
+      await waitFor(() => expect(prepare).toHaveBeenCalledTimes(3));
+      expect(screen.getByText('two.mp4 — Done')).toBeInTheDocument();
+      expect(screen.getByText('three.jpg — Pending')).toBeInTheDocument();
+      expect(send).toBeDisabled();
+      fireEvent.keyDown(textbox, { key: 'Enter' });
+      expect(state.sendMessage.mutateAsync).not.toHaveBeenCalled();
+
+      await act(async () => {
+        gates[0].resolve(uploadReceipt(files[0]));
+        gates[2].resolve(uploadReceipt(files[2]));
+      });
+      await waitFor(() => expect(send).toBeEnabled());
+      files.forEach((file) => {
+        expect(prepare).toHaveBeenCalledWith(file, { filename: file.name, mediaType: file.type });
+        expect(screen.getByText(`${file.name} — Done`)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: `remove-generation-${file.name}` })).toBeInTheDocument();
+      });
+      expect(screen.getByRole('button', { name: 'remove-existing-timeline' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'remove-existing-gallery' })).toBeInTheDocument();
+
+      fireEvent.click(send);
+      await waitFor(() => expect(state.sendMessage.mutateAsync).toHaveBeenCalledOnce());
+      const { input } = state.sendMessage.mutateAsync.mock.calls[0][0];
+      expect(input.message).toBe('Use all these files');
+      expect(input.attachments).toHaveLength(5);
+      expect(input.attachments).toEqual(expect.arrayContaining([
+        expect.objectContaining({ clipId: 'existing-timeline', isTimelineBacked: true }),
+        expect.objectContaining({ clipId: 'existing-gallery', generationId: 'existing-gallery', variantId: 'existing-variant' }),
+        ...files.map((file) => expect.objectContaining({
+          clipId: `generation-${file.name}`,
+          generationId: `generation-${file.name}`,
+          variantId: `variant-${file.name}`,
+          url: `https://runtime.test/${file.name}`,
+          mediaType: file.type.startsWith('video/') ? 'video' : 'image',
+          isTimelineBacked: false,
+        })),
+      ]));
+    } finally {
+      await act(async () => { gates.forEach((gate, index) => gate.resolve(uploadReceipt(files[index]))); });
+      cleanup();
+      prepare.mockRestore();
+    }
+  });
+
+  it('refuses unsupported files, shows a removable failed import, and sends the successful sibling despite an outstanding failure row', async () => {
+    const files = [
+      new File(['ok'], 'ok.png', { type: 'image/png' }),
+      new File(['broken'], 'broken.mp4', { type: 'video/mp4' }),
+      new File(['text'], 'notes.txt', { type: 'text/plain' }),
+    ];
+    const prepare = vi.spyOn(RuntimeDataProvider.prototype, 'prepareMediaImport')
+      .mockImplementation(async (file) => {
+        if (file === files[1]) throw new Error('Transfer failed');
+        return uploadReceipt(file);
+      });
+    __resetSelectionStoreForTests();
+    const state = createState();
+    const cleanup = await mountUploadChat(state);
+    try {
+      const textbox = await getInput();
+      fireEvent.change(textbox, { target: { value: 'Use the good file' } });
+      fireEvent.drop(textbox, { dataTransfer: { files, types: ['Files'] } });
+
+      await screen.findByText('broken.mp4 — Failed: Transfer failed');
+      expect(screen.getByText('notes.txt — Failed: Unsupported file type: notes.txt')).toBeInTheDocument();
+      expect(prepare.mock.calls.map(([file]) => file)).toEqual(files.slice(0, 2));
+      expect(screen.queryByRole('button', { name: 'remove-generation-broken.mp4' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'remove-generation-notes.txt' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove failed attachment broken.mp4' }));
+      expect(screen.queryByText('broken.mp4 — Failed: Transfer failed')).toBeNull();
+      expect(screen.getByText('notes.txt — Failed: Unsupported file type: notes.txt')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+      expect(screen.getByRole('button', { name: 'remove-generation-ok.png' })).toBeInTheDocument();
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(state.sendMessage.mutateAsync).toHaveBeenCalledOnce());
+      expect(state.sendMessage.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+        input: expect.objectContaining({
+          message: 'Use the good file',
+          attachments: [expect.objectContaining({ generationId: 'generation-ok.png', variantId: 'variant-ok.png', url: 'https://runtime.test/ok.png' })],
+        }),
+      }));
+    } finally {
+      cleanup();
+      prepare.mockRestore();
+    }
+  });
+
+  it('does not start a composer file import in another Runtime project', async () => {
+    const prepare = vi.spyOn(RuntimeDataProvider.prototype, 'prepareMediaImport');
+    __resetSelectionStoreForTests();
+    const cleanup = await mountUploadChat(createState(), 'different-project');
+    try {
+      const textbox = await getInput();
+      expect(screen.getByRole('button', { name: 'Attach' })).toBeDisabled();
+      fireEvent.drop(textbox, { dataTransfer: { files: [new File(['x'], 'x.png', { type: 'image/png' })], types: ['Files'] } });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(screen.queryByRole('list', { name: 'File attachments' })).toBeNull();
+    } finally {
+      cleanup();
+      prepare.mockRestore();
+    }
+  });
+
   it('allows typing while processing and queues without sending immediately', async () => {
     const state = createState();
     state.activeSessionData.status = 'processing';
@@ -2241,11 +2448,14 @@ describe('local Astrid update flag', () => {
     const { localServiceOutOfDate } = useRuntimeConnection();
     return <span data-testid="out-of-date">{String(localServiceOutOfDate)}</span>;
   }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const page = () => (
-    <RuntimeConnectionProvider gated={false}>
-      <AgentChatPanelWithoutProvider isExpanded />
-      <OutOfDateProbe />
-    </RuntimeConnectionProvider>
+    <QueryClientProvider client={client}>
+      <RuntimeConnectionProvider gated={false}>
+        <AgentChatPanelWithoutProvider isExpanded />
+        <OutOfDateProbe />
+      </RuntimeConnectionProvider>
+    </QueryClientProvider>
   );
 
   it('does not mark malformed local chat payloads as out of date', async () => {

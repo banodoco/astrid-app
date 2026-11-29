@@ -1,7 +1,7 @@
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import type { ComponentProps, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { forwardRef, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import { PreviewAudioFailureProvider } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { PreviewAudioFailureNotice } from './PreviewAudioFailureNotice.tsx';
@@ -21,6 +21,8 @@ import { previewRevisionLabel, previewUnavailableLabel, type PreviewRevision } f
 import { isEditableTarget } from '@/tools/video-editor/lib/coordinate-utils.ts';
 import { isActivatableTarget } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { PreviewTransport } from './PreviewTransport.tsx';
+import {DemoPreviewCaptureContext} from './demoCaptureContext.ts';
+import {getClipTimelineDuration} from '@/tools/video-editor/lib/config-utils.ts';
 import { PREVIEW_FULLSCREEN_ATTRIBUTE, usePreviewFullscreen } from './usePreviewFullscreen.ts';
 import {
   getPreviewPlaybackPreferences,
@@ -162,6 +164,8 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 ) {
   const runtime = useOptionalVideoEditorRuntime();
   const playerRef = useRef<PlayerRef>(null);
+  const captureSlot=useContext(DemoPreviewCaptureContext);
+  const lastFrameEvent=useRef<number|null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const playbackIntentRef = useRef<'playing' | 'paused'>('paused');
   const activeSeekFrameRef = useRef<number | null>(null);
@@ -315,6 +319,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     }
 
     const onFrameUpdate = (event: { detail: { frame: number } }) => {
+      lastFrameEvent.current=event.detail.frame;
       onTimeUpdate(event.detail.frame / metadata.fps);
     };
     const onPlay = () => setIsPlaying(true);
@@ -330,6 +335,25 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       player.removeEventListener('pause', onPause);
     };
   }, [markEventsEffect, metadata.fps, onTimeUpdate]);
+
+  // The optional bridge is owned by the demo host; absent provider means the
+  // ordinary player, debounce and transport paths are completely unchanged.
+  useLayoutEffect(()=>{
+    if(!captureSlot)return;
+    const capture={
+      observe(){
+        const player=playerRef.current;if(!player)return null;
+        return {frame:player.getCurrentFrame(),lastFrameEvent:lastFrameEvent.current,generation:configGenerationRef.current,deliveredGeneration:delivery.generation,
+          clips:deferredConfig.clips.map(clip=>({id:clip.id,track:clip.track,at:clip.at,duration:getClipTimelineDuration(clip),...(clip.asset?{asset:clip.asset}:{})}))};
+      },
+      flush(){
+        if(playerRef.current?.isPlaying())return false;
+        flushDeferredDelivery({config,revision:previewRevisionRef.current,generation:configGenerationRef.current},0);
+        return true;
+      },
+    };
+    captureSlot.current=capture;return()=>{if(captureSlot.current===capture)captureSlot.current=null;};
+  },[captureSlot,config,delivery.generation,flushDeferredDelivery,deferredConfig]);
 
   const requestSeek = useCallback((targetFrame: number) => {
     // Player.seekTo is the only authoritative editor seek path. The one-frame

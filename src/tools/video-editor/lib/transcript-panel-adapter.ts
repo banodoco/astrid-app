@@ -13,6 +13,7 @@ import {
   selectTranscriptSource,
 } from '../data/typed/transcriptProjection.ts';
 import { getPlayableAssetKind } from './timeline-asset-plans.ts';
+import { getTimelineAssetDisplayName } from './clipDisplayNames.ts';
 import type { TimelineData } from './timeline-data.ts';
 import type { SourceFrozenDataItem } from '../data/typed/envelope.ts';
 import type { CreativeAssetReadSurface } from '@/sdk/context.ts';
@@ -127,7 +128,7 @@ export function createTranscriptPanelAdapter(input: {
         const entry = data.registry?.assets[assetId];
         const kind = getPlayableAssetKind(entry);
         if (kind !== 'audio' && kind !== 'video') return [];
-        return [{ assetId, kind, label: input.assets?.get(assetId)?.file || entry?.file || assetId }];
+        return [{ assetId, kind, label: getTimelineAssetDisplayName(entry) ?? (input.assets?.get(assetId)?.file || entry?.file || assetId) }];
       });
     },
     ...(input.editText ? { editText: input.editText } : {}),

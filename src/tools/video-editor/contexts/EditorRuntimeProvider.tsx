@@ -269,8 +269,13 @@ function EditorRuntimeProviderInstance({
 
   const effectiveExtensions = useMemo(() => enableMutationServices ? extensions : [], [enableMutationServices, extensions]);
   const effectivePackageStateEntries = useMemo(() => enableMutationServices ? packageStateEntries : [], [enableMutationServices, packageStateEntries]);
+  // Bind optional provider ports once, just like the routed editor. Browser hosts
+  // can now supply real extension document/profile behavior without a Runtime.
+  const loadAssetProfile = useMemo(() => dataProvider.loadAssetProfile?.bind(dataProvider), [dataProvider]);
   const assembly = useEditorRuntimeAssembly({
     extensions: effectiveExtensions,
+    documents: enableMutationServices ? dataProvider.documents : undefined,
+    loadAssetProfile: enableMutationServices ? loadAssetProfile : undefined,
     packageStateEntries: effectivePackageStateEntries,
     hostProcessManager: enableMutationServices ? hostProcessManager : undefined,
     enableLiveData: enableLiveServices,

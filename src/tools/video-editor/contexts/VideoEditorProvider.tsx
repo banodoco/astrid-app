@@ -269,31 +269,41 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
   // Scope the project elements the preview actually renders: the canonical composition expands placed shots into the
   // clips (and element refs) that the authoring config only holds as shots.
   const renderedClips = useVideoEditorPreviewComposition(resolvedConfig).config?.clips ?? resolvedClips;
-  const admission = useSyncExternalStore(subscribeAdmittedElements, getAdmittedElementSelection, getAdmittedElementSelection);
-  const packRefsKey = JSON.stringify(renderedClips.flatMap(clip=>{
-    const ref=clip.elementRef;
-    if(!ref?.packId)return [];
-    const builtIn=astridElementHost?.descriptors.some(entry=>!entry.componentPath.startsWith('external/')&&entry.id===ref.id&&entry.kind===ref.kind&&entry.packId===ref.packId&&entry.revision===ref.revision);
-    return builtIn?[]:[ref];
-  }));
-  useEffect(()=>{
-    if(!project.projectId)return;
-    setAdmittedElementScope(project.projectId,JSON.parse(packRefsKey));
+  const usesInstalledElementHost = astridElementHost === INSTALLED_ASTRID_ELEMENT_HOST;
+  const getAdmission = usesInstalledElementHost ? getAdmittedElementSelection : getNoProjectElementAdmission;
+  const admission = useSyncExternalStore(
+    usesInstalledElementHost ? subscribeAdmittedElements : subscribeToNoProjectElementAdmission,
+    getAdmission,
+    getAdmission,
+  );
+  const packRefsKey = usesInstalledElementHost ? JSON.stringify(renderedClips.flatMap((clip) => {
+    const ref = clip.elementRef;
+    if (!ref?.packId) return [];
+    const builtIn = INSTALLED_ASTRID_ELEMENT_HOST.descriptors.some((entry) => (
+      !entry.componentPath.startsWith('external/') && entry.id === ref.id && entry.kind === ref.kind
+      && entry.packId === ref.packId && entry.revision === ref.revision
+    ));
+    return builtIn ? [] : [ref];
+  })) : '[]';
+  useEffect(() => {
+    // The installed host owns Runtime pack discovery. Injected hosts own their own catalog.
+    if (!usesInstalledElementHost || !project.projectId) return;
+    setAdmittedElementScope(project.projectId, JSON.parse(packRefsKey));
     void refreshAdmittedElements();
-  },[project.projectId,packRefsKey]);
+  }, [usesInstalledElementHost, project.projectId, packRefsKey]);
 
   const elementContext = useMemo(() => buildAstridAgentElementContext({
-    admittedElements: admittedCatalogEntries(project.projectId ?? undefined),
+    admittedElements: usesInstalledElementHost ? admittedCatalogEntries(project.projectId ?? undefined) : [],
     savedElements: getPinnedTimelineElementDescriptors(resolvedClips, resolvedConfig?.app),
     effects: effectCatalog.effects,
-    astridEffects: astridElementHost === INSTALLED_ASTRID_ELEMENT_HOST ? ASTRID_EFFECT_CATALOG : [],
-    astridAnimations: astridElementHost === INSTALLED_ASTRID_ELEMENT_HOST ? ASTRID_ANIMATION_CATALOG : [],
+    astridEffects: usesInstalledElementHost ? ASTRID_EFFECT_CATALOG : [],
+    astridAnimations: usesInstalledElementHost ? ASTRID_ANIMATION_CATALOG : [],
     sequences: sequenceCatalog.components,
     // This is the generated, checked-in projection of Astrid's rendering-pack
     // manifests. The runtime remains authoritative for validation/export;
     // the projection keeps agent and editor vocabulary aligned for effects,
     // animations, and transitions.
-    astridTransitions: astridElementHost === INSTALLED_ASTRID_ELEMENT_HOST ? ASTRID_TRANSITION_CATALOG : [],
+    astridTransitions: usesInstalledElementHost ? ASTRID_TRANSITION_CATALOG : [],
     clips: [...selectedClipIds]
       .map((clipId) => resolvedClips.find((clip) => clip.id === clipId))
       .filter((clip): clip is NonNullable<typeof clip> => Boolean(clip))
@@ -309,7 +319,7 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
           ? 'child-shot' as const
           : 'parent-timeline' as const,
       })),
-  }), [admission, project.projectId, astridElementHost, effectCatalog.effects, selectedClipIds, sequenceCatalog.components, resolvedClips, resolvedConfig?.app]);
+  }), [admission, project.projectId, usesInstalledElementHost, effectCatalog.effects, selectedClipIds, sequenceCatalog.components, resolvedClips, resolvedConfig?.app]);
   // Catalog/selection updates must not replace the authority's private draft
   // registry while an ACP turn is still using this adapter.
   const ownedElementAdapter = useMemo(() => {
@@ -386,6 +396,8 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
 }
 
 const EMPTY_RESOLVED_CLIPS: never[] = [];
+const getNoProjectElementAdmission = () => null;
+const subscribeToNoProjectElementAdmission = () => () => {};
 
 function InnerProvider({
   children,

@@ -66,6 +66,7 @@ import { useEditorTourRunning } from '@/shared/state/editorTourStore.ts';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors.ts';
 import { presentEditorRequests } from '../../runtime/editorRequestPresentation';
 import { useDraftSafeReload } from '@/shared/lib/updates/draftSafeReload.ts';
+import { registerPendingUpload } from '@/shared/lib/updates/draftSafeReload';
 
 export { buildRenderedTurns, type RenderedTurn, type ToolCallPair } from './buildRenderedTurns';
 
@@ -245,7 +246,7 @@ function AvailableAgentChatPanel({
   const selectedGalleryIds = useSelectionStore((state) => state.gallery.selectedGalleryIds);
   const [fileImports, setFileImports] = useState<ComposerFileImport[]>([]);
   const nextUploadIdRef = useRef(0);
-  const pendingUploadIdsRef = useRef(new Set<number>());
+  const pendingUploadsRef = useRef(new Map<number, () => void>());
   const hasPendingUploads = fileImports.some((item) => item.status === 'pending');
   const sessions = useAgentSessions(timelineId, projectId);
   const localAgents = useLocalAgents();
@@ -687,14 +688,18 @@ function AvailableAgentChatPanel({
       name: file.name,
       status: 'pending',
     }));
-    // LM-5 registration belongs here, once per file at intake, BEFORE the helper
-    // can start or queue any transfer. Pending IDs also close the same-event Send race.
-    batch.forEach((item) => pendingUploadIdsRef.current.add(item.id));
+    // Register every file before the helper can start or queue any transfer.
+    // These owners follow the operation, not the mounted chat component.
+    batch.forEach((item) => {
+      pendingUploadsRef.current.set(item.id, registerPendingUpload(`Chat attachment: ${item.name}`));
+    });
     setFileImports((previous) => [...previous, ...batch]);
 
     const settle = (result: FileImportResult) => {
       const item = batch[result.index];
-      if (!item || !pendingUploadIdsRef.current.has(item.id)) return;
+      if (!item) return;
+      const release = pendingUploadsRef.current.get(item.id);
+      if (!release) return;
       let terminal: ComposerFileImport;
       try {
         if (result.status === 'failed') throw result.error;
@@ -723,9 +728,10 @@ function AvailableAgentChatPanel({
           error: error instanceof Error ? error.message : String(error),
         };
       }
-      // LM-5 release belongs here, exactly once after failure or successful
-      // attachment (including a completion after unmount), not at slot release.
-      pendingUploadIdsRef.current.delete(item.id);
+      // Release exactly once after attachment or terminal failure, even when
+      // the chat unmounted while the transfer was in flight. Never on cleanup.
+      pendingUploadsRef.current.delete(item.id);
+      release();
       if (isPanelMountedRef.current) {
         setFileImports((previous) => previous.map((row) => row.id === item.id ? terminal : row));
       }
@@ -1075,7 +1081,7 @@ function AvailableAgentChatPanel({
   const handleSend = useCallback(async (rawText?: string) => {
     const text = (rawText ?? draft).trim();
     if (!text || !activeSessionId || !hasProject || composerLockedRef.current
-      || hasPendingUploads || pendingUploadIdsRef.current.size > 0) return;
+      || hasPendingUploads || pendingUploadsRef.current.size > 0) return;
 
     const attachments: AgentTurnAttachment[] = clips.map((clip) => ({
       clipId: clip.clipId,

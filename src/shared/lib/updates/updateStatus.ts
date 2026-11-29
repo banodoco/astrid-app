@@ -2,8 +2,9 @@ import type { InstallerUpdateHealth } from '@/integrations/runtime/client.ts';
 import type { UpdateResolutionInput } from './resolveUpdate.ts';
 import { APP_BUILD, fetchBuildInfo } from './appBuildWatch.ts';
 import { installedReleaseOf, isReleaseNumber } from './installedRelease.ts';
+import { readVersionMetadata, type ReleaseVersionMetadata } from './releaseVersion.ts';
 
-export interface UpdateStatus {
+export interface UpdateStatus extends ReleaseVersionMetadata {
   readonly release: number;
   readonly app: string;
   readonly servedRelease: number;
@@ -49,6 +50,7 @@ export async function checkHostedUpdate(health: InstallerUpdateHealth, fetchImpl
   const managedBy = health.identity?.managed_by;
   return {
     release: installedRelease, app, servedRelease, servedApp: build.app, behind,
+    ...readVersionMetadata(manifest),
     managedBy: typeof managedBy === 'string' ? managedBy : null,
     resolution: { installedRelease, servedRelease,
       ...(requiredRelease === undefined ? {} : { requiredRelease, requiredReason }),
@@ -72,6 +74,7 @@ export async function checkLocalUpdate(fetchImpl: typeof fetch = fetch): Promise
   // The launcher says why an install cannot update itself (today only "source"); keep it so the one line can explain it.
   const updateReason = body.reason === 'source' ? 'source' as const : undefined;
   return { release, app: body.app, servedRelease, servedApp: body.servedApp, behind: body.behind, managedBy: null, selfUpdate: body.self_update === true,
+    ...readVersionMetadata(body),
     resolution: { installedRelease: release, servedRelease, ...(requiredRelease === undefined ? {} : { requiredRelease, requiredReason }), releaseBehind: body.behind,
       ...(updateReason ? { updateReason } : {}) } };
 }

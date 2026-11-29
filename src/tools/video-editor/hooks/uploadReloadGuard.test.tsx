@@ -8,6 +8,8 @@ import {
 } from '@/shared/lib/updates/draftSafeReload';
 import type { AssetResolver } from '../data/AssetResolver';
 import { useAssetOperations } from './useAssetOperations';
+import { handleFileDrop, type ParkedDrop } from '../lib/external-drop-utils';
+import type { TimelineData } from '../lib/timeline-data';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -90,5 +92,143 @@ describe('upload operation reload custody', () => {
     await again;
     expect(pending.current).toBe(0);
     expect(browserWarns()).toBe(false);
+  });
+});
+
+type DropArgs = Parameters<typeof handleFileDrop>[0];
+type Generation = Awaited<ReturnType<DropArgs['uploadImageGeneration']>>;
+
+function timelineDrop(files: File[], overrides: Partial<DropArgs> = {}) {
+  const dataRef = { current: {
+    head: { projectId: 'project', timelineId: 'timeline' },
+    tracks: [{ id: 'V1', kind: 'visual', label: 'Visual' }],
+    rows: [{ id: 'V1', actions: [] }],
+    registry: { assets: {} },
+    config: { clips: [] },
+    meta: {},
+  } as unknown as TimelineData };
+  const pendingOpsRef = { current: 0 };
+  const parked: ParkedDrop[] = [];
+  const dropAsset = vi.fn<DropArgs['dropAsset']>(() => true);
+  const onDropSettled = vi.fn();
+  const args: DropArgs = {
+    files, dataRef, pendingOpsRef,
+    dropPosition: { time: 2, trackId: 'V1', isNewTrack: false } as DropArgs['dropPosition'],
+    insertAtTop: false, selectedTrackId: null,
+    applyEdit: vi.fn(),
+    invalidateAssetRegistry: vi.fn(async () => undefined),
+    resolveAssetUrl: vi.fn(async (file: string) => file),
+    registerGenerationAsset: vi.fn(),
+    prepareGenerationAsset: vi.fn(() => ({
+      assetKey: 'asset', mediaType: 'image', durationSeconds: null,
+      entry: { file: 'clip.png' }, source: 'registered',
+    })),
+    uploadImageGeneration: vi.fn(),
+    uploadVideoGeneration: vi.fn(),
+    dropAsset, onDropParked: drop => parked.push(drop), onDropSettled,
+    onAssetDropError: vi.fn(),
+    ...overrides,
+  };
+  return { args, pendingOpsRef, parked, dropAsset, onDropSettled, run: () => handleFileDrop(args) };
+}
+
+const imageFile = (name: string) => new File(['image'], name, { type: 'image/png' });
+const generation = { generationId: 'generation', variantType: 'image', imageUrl: 'https://example.com/clip.png' } as Generation;
+
+describe('detached local timeline drop custody', () => {
+  beforeEach(resetDraftReloadGuardsForTest);
+  afterEach(resetDraftReloadGuardsForTest);
+
+  it('outlives dispatch, holds during placement and until both attempts settle, and re-arms on parked retry', async () => {
+    const first = deferred<Generation>();
+    const second = deferred<Generation>();
+    const retry = deferred<Generation>();
+    const s = timelineDrop([imageFile('first.png'), imageFile('second.png')], {
+      uploadImageGeneration: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(retry.promise),
+    });
+    s.dropAsset.mockImplementation(() => {
+      expect(browserWarns(), 'placement still owns the upload').toBe(true);
+      return true;
+    });
+
+    const dispatch = s.run();
+    expect(browserWarns()).toBe(true);
+    await expect(dispatch).resolves.toBe(true);
+    expect(s.pendingOpsRef.current).toBe(2);
+    await expectHeld();
+
+    first.resolve(generation);
+    await waitFor(() => expect(s.pendingOpsRef.current).toBe(1));
+    expect(s.dropAsset).toHaveBeenCalledOnce();
+    await expectHeld();
+
+    second.reject(new Error('terminal upload failure'));
+    await waitFor(() => expect(s.pendingOpsRef.current).toBe(0));
+    expect(s.parked).toHaveLength(1);
+    expect(s.parked[0].reason).toBe('terminal upload failure');
+    expect(browserWarns()).toBe(false);
+    expect((await flushDraftsBeforeReload('update'))()).toBe(true);
+
+    const retried = s.parked[0].tryAgain();
+    expect(browserWarns()).toBe(true);
+    await expectHeld();
+    retry.resolve(generation);
+    await retried;
+    expect(s.dropAsset).toHaveBeenCalledTimes(2);
+    expect(s.onDropSettled).toHaveBeenCalledWith(s.parked[0].id);
+    expect(browserWarns()).toBe(false);
+    expect((await flushDraftsBeforeReload('reload'))()).toBe(true);
+  });
+
+  it('guards queued files before the first direct preparation and releases early refusal', async () => {
+    type Prepared = Awaited<ReturnType<NonNullable<DropArgs['prepareAssetUpload']>>>;
+    const first = deferred<Prepared>();
+    const locator = deferred<string>();
+    const refused = imageFile('unsupported.png');
+    const s = timelineDrop([new File(['audio'], 'first.mp3', { type: 'audio/mpeg' }), refused], {
+      directAssetUploadAllFiles: true,
+      mediaImportForImageVideo: false,
+      prepareAssetUpload: vi.fn(() => first.promise),
+      resolveAssetUrl: vi.fn(() => locator.promise),
+    });
+    s.dropAsset.mockImplementation(() => {
+      expect(browserWarns()).toBe(true);
+      return true;
+    });
+    const dispatch = s.run();
+    await expectHeld();
+    expect(s.args.prepareAssetUpload).toHaveBeenCalledOnce();
+    expect(s.args.onAssetDropError).not.toHaveBeenCalled();
+    first.resolve({ assetId: 'audio', entry: { file: 'first.mp3', type: 'audio/mpeg' } });
+    await waitFor(() => expect(s.args.resolveAssetUrl).toHaveBeenCalledOnce());
+    await expectHeld();
+    locator.resolve('https://example.com/first.mp3');
+    await dispatch;
+    expect(s.dropAsset).toHaveBeenCalledOnce();
+    expect(s.args.onAssetDropError).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'This editor backend does not support Runtime image/video imports',
+    }));
+    expect(s.args.uploadImageGeneration).not.toHaveBeenCalled();
+    expect(browserWarns()).toBe(false);
+    expect((await flushDraftsBeforeReload('reload'))()).toBe(true);
+  });
+
+  it('releases unstarted queued files on an exceptional exit without releasing the detached attempt', async () => {
+    const active = deferred<Generation>();
+    const s = timelineDrop([imageFile('active.png'), imageFile('throws.png'), imageFile('unstarted.png')], {
+      uploadImageGeneration: vi.fn(() => active.promise),
+      applyEdit: vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => {
+        throw new Error('unexpected setup failure');
+      }),
+    });
+    // First skeleton creation and the second skeleton creation are synchronous.
+    // Force the second file setup to throw, while the first detached attempt runs.
+    await expect(s.run()).rejects.toThrow('unexpected setup failure');
+    expect(s.args.uploadImageGeneration).toHaveBeenCalledOnce();
+    await expectHeld();
+    active.resolve(generation);
+    await waitFor(() => expect(s.pendingOpsRef.current).toBe(0));
+    expect(browserWarns()).toBe(false);
+    expect((await flushDraftsBeforeReload('update'))()).toBe(true);
   });
 });

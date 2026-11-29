@@ -81,6 +81,37 @@ const TourChatHeader = memo(function TourChatHeader() {
   );
 });
 
+function EmptyTourChat({ coarsePointer }: { coarsePointer: boolean }) {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center py-8 text-center text-sm text-muted-foreground">
+      <p>✨ I can do almost anything</p>
+      {CHAT_VOICE_ENABLED && (coarsePointer
+        ? <p className="mt-1 text-xs">Tap the mic to talk</p>
+        : <p className="mt-1 text-xs">Press <kbd className="rounded border border-border px-1 py-0.5 text-[10px]">Cmd+Shift+R</kbd> to talk</p>)}
+      <p className="mt-4 flex items-center gap-1.5 rounded-md border border-border/70 px-2 py-1 text-[11px] [@media(pointer:coarse)]:text-xs">
+        <AgentIcon agent="astrid" className="h-3 w-3 shrink-0" />
+        {agentNames.astrid} · default model
+      </p>
+    </div>
+  );
+}
+
+/** The native chat presentation for demos that do not script a conversation. */
+export function IdleChatPanel() {
+  const [coarsePointer] = useState(() => window.matchMedia?.('(pointer: coarse)').matches === true);
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      <TourChatHeader />
+      <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+        <EmptyTourChat coarsePointer={coarsePointer} />
+      </div>
+      <div className="border-t border-border/70 px-3 py-3">
+        <AgentChatComposer value="" readOnly rows={4} placeholder={coarsePointer ? COARSE_PLACEHOLDER : IDLE_PLACEHOLDER} voice={CHAT_VOICE_ENABLED ? NO_VOICE : undefined} onSend={NO_OP} sendDisabled />
+      </div>
+    </div>
+  );
+}
+
 /** The scripted chat shown in place of the real one while the first-run tour runs. */
 export function TourChatPanel({ isExpanded = false }: { isExpanded?: boolean }) {
   const runId = useEditorTour((state) => state.runId);
@@ -235,18 +266,7 @@ export function TourChatPanel({ isExpanded = false }: { isExpanded?: boolean }) 
     <div className="flex h-full w-full flex-col overflow-hidden" {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.chatPane }}>
       <TourChatHeader />
       <div ref={scrollContainerRef} onScroll={onScroll} {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.chatTranscript }} className="flex-1 overflow-y-auto overscroll-contain px-4 py-3">
-        {renderedTurns.length === 0 && (
-          <div className="flex min-h-full flex-col items-center justify-center py-8 text-center text-sm text-muted-foreground">
-            <p>✨ I can do almost anything</p>
-            {CHAT_VOICE_ENABLED && (coarsePointer
-              ? <p className="mt-1 text-xs">Tap the mic to talk</p>
-              : <p className="mt-1 text-xs">Press <kbd className="rounded border border-border px-1 py-0.5 text-[10px]">Cmd+Shift+R</kbd> to talk</p>)}
-            <p className="mt-4 flex items-center gap-1.5 rounded-md border border-border/70 px-2 py-1 text-[11px] [@media(pointer:coarse)]:text-xs">
-              <AgentIcon agent="astrid" className="h-3 w-3 shrink-0" />
-              {agentNames.astrid} · default model
-            </p>
-          </div>
-        )}
+        {renderedTurns.length === 0 && <EmptyTourChat coarsePointer={coarsePointer} />}
         <div ref={scrollContentRef} className="flex flex-col gap-2.5">
           {earlier.map(renderTurn)}
           {(said.length > 0 || thinking) && (

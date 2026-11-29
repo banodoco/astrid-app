@@ -46,11 +46,12 @@ export function appThemeDarkness(time: AppThemeTime, now = new Date()): number {
 
 /** Paints the app for a darkness: every design token, the dark class its components key off, and the
  *  browser's own chrome. */
-export function applyAppTheme(darkness: number): void {
+export function applyAppTheme(darkness: number, { rememberForBoot = true } = {}): void {
   const root = document.documentElement;
   for (const [name, value] of Object.entries(duskTokens(darkness))) root.style.setProperty(name, value);
   root.classList.toggle('dark', themeForDarkness(darkness) === 'dark');
   syncThemeColorToBackground();
+  if (!rememberForBoot) return;
   // index.html paints its boot layer (paper and running mink) in these colours before any CSS loads, for an hour
   // after `at`; an older (or missing) entry makes it work the colours out from the time of day instead.
   try {

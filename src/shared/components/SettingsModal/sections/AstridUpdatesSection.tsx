@@ -101,7 +101,7 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
       setStatus(next);
       // On the same-origin page the install type comes from the identity this status was read with, not the operation's health.
       const reportedType = local ? pageInstallType(next.managedBy, connection.managedByPinokio) : installType;
-      setResolution(resolveUpdate({ ...next.resolution, compatibility: compatibilityFor(reportedType), installType: reportedType, updateNowAvailable: false, selfUpdate: operation.status?.self_update ?? next.selfUpdate, updateReason: operation.updateReason }, 'settings'));
+      setResolution(resolveUpdate({ ...next.resolution, versions: next.versions, compatibility: compatibilityFor(reportedType), installType: reportedType, updateNowAvailable: false, selfUpdate: operation.status?.self_update ?? next.selfUpdate, updateReason: operation.updateReason }, 'settings'));
       setState('ready');
     } catch {
       setStatus(null);
@@ -145,7 +145,7 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
   // The status being shown carries the Runtime identity it was read from, so the install type does not wait for the operation's health.
   const statusInstallType = currentStatus ? pageInstallType(currentStatus.managedBy, connection.managedByPinokio) : installType;
   const compatibility = compatibilityFor(statusInstallType);
-  const currentResolution = currentStatus ? resolveUpdate({ ...currentStatus.resolution, pageStale, compatibility, installType: statusInstallType, updateNowAvailable: operation.available || statusInstallType === 'fully-local' && currentStatus.selfUpdate === true, selfUpdate: operation.status?.self_update ?? currentStatus.selfUpdate, updateReason: operation.updateReason }, 'settings') : resolution;
+  const currentResolution = currentStatus ? resolveUpdate({ ...currentStatus.resolution, versions: currentStatus.versions, pageStale, compatibility, installType: statusInstallType, updateNowAvailable: operation.available || statusInstallType === 'fully-local' && currentStatus.selfUpdate === true, selfUpdate: operation.status?.self_update ?? currentStatus.selfUpdate, updateReason: operation.updateReason }, 'settings') : resolution;
   // Settings reads one vocabulary: the live status. The report contributes only a finished operation's outcome, and only
   // when the live status has none. Recovery and an idle Astrid ("none") are never a result line.
   const reportResult = diagnostics.match(/^Last update result: (.*)$/m)?.[1]?.trim();
@@ -164,7 +164,7 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
   const repairCommand = detectPlatform() === 'windows' ? ASTRID_COMMANDS.windows : ASTRID_COMMANDS.macLinux;
   // An old Astrid with no newer release to name (a source checkout has none) is titled by its card instead.
   const releaseLine = currentStatus && (!compatibility || statusInstallType !== 'source' && currentStatus.servedRelease > currentStatus.release);
-  const statusLine = (operation.updated && !operation.pending ? updatedLine(operation.updated) : null)
+  const statusLine = (operation.updated && !operation.pending ? updatedLine(operation.updated, currentStatus?.versions) : null)
     || operationMessage
     || (state === 'checking' ? 'Checking for updates…'
       : state === 'error' ? error
@@ -190,7 +190,7 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
     : diagnostics.match(/(?:Installer transaction log|Installer log \([^)\n]*\)):\n([\s\S]*?)\n(?:Retained back-end copies|Program versions on disk):/)?.[1]?.trim() ?? '';
   // The installer's receipt from the last run (often a terminal run) that left Astrid behind: not updated, failed,
   // rolled back, out of disk space or two copies running. A failed in-app update already shows its own repair above.
-  const lastRun = state === 'ready' && !installerUpdateFailed(operation) ? lastRunNotice(lastRunFromReport(diagnostics), currentStatus?.release, currentStatus?.servedRelease) : null;
+  const lastRun = state === 'ready' && !installerUpdateFailed(operation) ? lastRunNotice(lastRunFromReport(diagnostics), currentStatus?.release, currentStatus?.servedRelease, currentStatus?.versions) : null;
 
   const appBuild = currentStatus?.app || APP_BUILD;
 

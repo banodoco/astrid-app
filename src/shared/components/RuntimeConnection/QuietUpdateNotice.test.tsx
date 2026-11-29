@@ -192,6 +192,30 @@ describe('required notice while an update is under way', () => {
     }
   });
 
+  it.each([
+    [renderedManifest.versions, 'Astrid updated: 0.0.15 → 0.1.0'],
+    [{ '16': '0.1.0' }, 'Astrid updated: an earlier version → 0.1.0'],
+  ] as const)('shows version labels on a finished update', async (versions, line) => {
+    await requiredPage({ updated: { from: 15, to: 16, until: Date.now() + 8000 }, releaseStatus: {
+      release: 16, servedRelease: 16, versions, resolution: { installedRelease: 16, servedRelease: 16 },
+    } });
+    const { QuietUpdateNotice: Notice } = await import('./QuietUpdateNotice.tsx');
+    render(<Notice connection={{ isConnected: true, managedByPinokio: false } as never} />);
+    expect(await screen.findByTestId('update-finished-notice')).toHaveTextContent(line);
+  });
+
+  it('names the versions on the required too-old card from page status alone', async () => {
+    const mount = await requiredPage({});
+    hostedCheckMock.mockResolvedValue({
+      release: 1, app: 'app-a', servedRelease: 16, servedApp: 'app-b', behind: true,
+      versions: renderedManifest.versions,
+      resolution: { installedRelease: 1, servedRelease: 16, requiredRelease: 15, requiredReason: 'security fix', releaseBehind: true },
+    });
+    const { notice } = await mount();
+    expect(within(notice).getByText('Astrid 0.1.0 is ready')).toBeVisible();
+    expect(within(notice).getByText(/You have 0\.0\.1\. Versions before 0\.0\.10/)).toBeInTheDocument();
+  });
+
   it('stays collapsed while idle, and again after a remount', async () => {
     const mount = await requiredPage({});
     for (const pass of ['first mount', 'remount']) {

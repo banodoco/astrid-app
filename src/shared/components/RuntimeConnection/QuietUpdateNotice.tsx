@@ -47,7 +47,9 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
 
   const current = operation.releaseStatus;
   const displayedStatus = current ?? page?.status;
-  const decision = current ? resolveUpdate({ ...current.resolution, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason }) : page?.resolution ?? null;
+  const decision = current ? resolveUpdate({ ...current.resolution, versions: current.versions, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason }) : page?.resolution.updateReason === 'self-update-too-old'
+    ? resolveUpdate({ ...page.status.resolution, versions: page.status.versions, installType: 'installer', updateNowAvailable: false })
+    : page?.resolution ?? null;
   const attention = updateAttention(operation, localState, decision);
   // A ref, not state: the epoch moves during render without scheduling another one.
   if (seen.current?.fingerprint !== attention.fingerprint) seen.current = { fingerprint: attention.fingerprint, epoch: (seen.current?.epoch ?? 0) + 1 };
@@ -55,7 +57,7 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
   // An update that just finished under this page says so briefly, then the page is simply up to date.
   if (operation.updated) {
     return <div role="status" data-testid="update-finished-notice" className="fixed bottom-4 left-4 z-[100110] max-w-[min(28rem,calc(100%-2rem))] rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground shadow-md">
-      <span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />{updatedLine(operation.updated)}
+      <span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />{updatedLine(operation.updated, displayedStatus?.versions)}
     </div>;
   }
   if (pageStale || !decision || (decision.card !== 'notice' && decision.card !== 'update')) return null;

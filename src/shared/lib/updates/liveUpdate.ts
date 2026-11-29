@@ -4,7 +4,9 @@
  * onto the restarted Astrid. Storage can be unavailable (private windows, previews); then only the live case is seen.
  */
 
-/** How long "Astrid updated: Release N → Release M" stays before the normal up-to-date state. */
+import { versionLabel, type ReleaseVersionMetadata } from './releaseVersion.ts';
+
+/** How long the update-finished version notice stays before the normal up-to-date state. */
 export const UPDATED_NOTICE_MS = 8000;
 
 const SEEN_KEY = 'astrid.update.seen';
@@ -56,8 +58,8 @@ export function activeTransition(now = Date.now()): UpdatedTransition | null {
   return { from: value.from, to: value.to, until: value.until };
 }
 
-export function updatedLine(transition: Pick<UpdatedTransition, 'from' | 'to'>): string {
-  return `Astrid updated: Release ${transition.from} → Release ${transition.to}`;
+export function updatedLine(transition: Pick<UpdatedTransition, 'from' | 'to'>, versions?: ReleaseVersionMetadata['versions']): string {
+  return `Astrid updated: ${versionLabel(transition.from, versions)} → ${versionLabel(transition.to, versions)}`;
 }
 
 /** Test pages start with an empty tab. */

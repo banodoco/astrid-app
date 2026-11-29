@@ -12,6 +12,7 @@ import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection
 import { resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
 import { loadLocalPageStatus, localUpdateStatus, pageInstallType } from '@/shared/lib/updates/pageUpdateStatus.ts';
 import { checkHostedUpdate, type UpdateStatus } from '@/shared/lib/updates/updateStatus.ts';
+import { updateAvailableVersionLine, versionLabel } from '@/shared/lib/updates/releaseVersion.ts';
 import { APP_BUILD } from '@/shared/lib/updates/appBuildWatch.ts';
 import { useInstallerUpdate } from '@/shared/lib/updates/useInstallerUpdate.ts';
 import { installerOutcomeMessage, installerUpdateFailed, installerUpdateLine } from '@/shared/lib/updates/updateOperation.ts';
@@ -169,9 +170,9 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
       : state === 'error' ? error
         : currentResolution?.card === 'newer' ? currentResolution.body
           : updateAvailable && currentResolution?.updateReason === 'self-update-too-old' && currentResolution.title ? currentResolution.title
-          : updateAvailable && currentStatus && releaseLine ? `Update available: Release ${currentStatus.servedRelease}`
+          : updateAvailable && currentStatus && releaseLine ? updateAvailableVersionLine(currentStatus.servedRelease, currentStatus.versions)
             : updateAvailable && currentResolution?.title ? currentResolution.title
-            : currentStatus ? `Astrid is up to date (Release ${currentStatus.release})` : 'Astrid is up to date');
+            : currentStatus ? `Astrid is up to date (${versionLabel(currentStatus.release, currentStatus.versions)})` : 'Astrid is up to date');
   // A plain release notice only restates the status line; a required or schema reason, or a Runtime's update reason, is the detail.
   const releaseNotice = currentResolution?.card === 'notice' && !currentResolution.updateReason;
   // A Runtime reason is already the status line, so its sentence is not repeated as the detail.
@@ -232,7 +233,7 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
     >
       <dl className="space-y-1.5">
         {/* The status line names the installed release when Astrid is up to date; with an update it names the new one. */}
-        {updateAvailable && currentStatus && <SettingsValue label="Installed" value={`Release ${currentStatus.release}`} />}
+        {updateAvailable && currentStatus && <SettingsValue label="Installed" value={versionLabel(currentStatus.release, currentStatus.versions)} />}
         <SettingsValue label="App build" value={appBuild ? shortBuild(appBuild) : '—'} title={appBuild || undefined} />
       </dl>
       {logText && <SettingsDetail title="Update log">

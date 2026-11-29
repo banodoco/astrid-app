@@ -46,14 +46,14 @@ Your clone is the editor's code. Edit it while the dev server runs to see change
 
 ## Develop the app
 
-Use Node.js 20.19 or newer in the Node 20 release line and install the repository's dependencies. Start the app with an official Astrid installation, or a compatible `astrid-runtime` available on `PATH`:
+Use Node.js 20.19 or newer in the Node 20 release line and install the repository's dependencies. The Remotion renderer used by `render` and `visualize` in astrid-agent pins exactly Node.js 20.19.4 and npm 10.8.2. Start the app with an official Astrid installation, or a compatible `astrid-runtime` available on `PATH`:
 
 ```sh
 npm install
 npm run dev:local
 ```
 
-The launcher attaches to a compatible Runtime or starts one, then prints the URL to open. Press Ctrl-C to stop the app and any Runtime it started. To select an existing workspace and checkout explicitly:
+The launcher attaches to a compatible Runtime or starts one, then prints the URL to open. Press Ctrl-C to stop the app and any Runtime it started. The agent chat panel is off in a source setup; start with `npm run dev:local -- --acp` or set `ASTRID_APP_ACP_ENABLED=1` to enable it. Until then, `/api/astrid/acp/*` returns 503 as expected. To select an existing workspace and checkout explicitly:
 
 ```sh
 npm run dev:local -- --data-root <path> --runtime <astrid-runtime-checkout> --astrid <astrid-agent-checkout>

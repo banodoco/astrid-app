@@ -228,7 +228,45 @@ describe('dev-local Runtime options', () => {
   it('requires an explicit Python override when a selected Runtime checkout lacks its venv', () => {
     const checkout = mkdtempSync(join(tmpdir(), 'astrid-runtime-no-venv-test-'));
     temporaryDirectories.push(checkout);
-    assert.throws(() => resolveRuntimeCommand({ runtimeCheckout: checkout }), /no \.venv\/bin\/python/);
+    assert.throws(() => resolveRuntimeCommand({ runtimeCheckout: checkout, virtualEnv: '' }), /no \.venv\/bin\/python/);
+  });
+
+  it('uses the activated virtualenv when the checkouts have no venv of their own', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'astrid-runtime-shared-venv-test-'));
+    const virtualEnv = mkdtempSync(join(tmpdir(), 'astrid-shared-venv-test-'));
+    temporaryDirectories.push(checkout, virtualEnv);
+    mkdirSync(join(virtualEnv, 'bin'), { recursive: true });
+    writeFileSync(join(virtualEnv, 'bin', 'python'), '');
+    assert.deepEqual(resolveRuntimeCommand({ runtimeCheckout: checkout, virtualEnv }), {
+      command: join(virtualEnv, 'bin', 'python'), args: ['-m', 'astrid_runtime.cli'], cwd: checkout,
+    });
+    // A checkout venv still wins over the activated virtualenv.
+    mkdirSync(join(checkout, '.venv', 'bin'), { recursive: true });
+    writeFileSync(join(checkout, '.venv', 'bin', 'python'), '');
+    assert.deepEqual(resolveRuntimeCommand({ runtimeCheckout: checkout, virtualEnv }), {
+      command: join(checkout, '.venv', 'bin', 'python'), args: ['-m', 'astrid_runtime.cli'], cwd: checkout,
+    });
+  });
+
+  it('names VIRTUAL_ENV in the error when no checkout or activated virtualenv has Python', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'astrid-runtime-stale-venv-test-'));
+    temporaryDirectories.push(checkout);
+    assert.throws(() => resolveRuntimeCommand({
+      runtimeCheckout: checkout, virtualEnv: join(checkout, 'missing-venv'),
+    }), /VIRTUAL_ENV.*ASTRID_RUNTIME_PYTHON/);
+  });
+
+  it('uses the activated virtualenv Scripts\\python.exe on Windows', () => {
+    assert.deepEqual(resolveRuntimeCommand({
+      runtimeCheckout: 'C:\\Users\\Ada\\Runtime',
+      platform: 'win32',
+      virtualEnv: 'C:\\Users\\Ada\\venv',
+      exists: (path) => path === 'C:\\Users\\Ada\\venv\\Scripts\\python.exe',
+    }), {
+      command: 'C:\\Users\\Ada\\venv\\Scripts\\python.exe',
+      args: ['-m', 'astrid_runtime.cli'],
+      cwd: 'C:\\Users\\Ada\\Runtime',
+    });
   });
 });
 const TEST_DATA_ENV_KEYS = [

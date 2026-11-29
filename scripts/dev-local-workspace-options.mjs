@@ -106,7 +106,7 @@ export function parseDevLocalWorkspaceArgs(args, env = {}) {
 }
 
 /** Resolve the Runtime CLI invocation without a shell, preserving explicit Python selection. */
-export function resolveRuntimeCommand({ runtimeCheckout, runtimePython, astridCheckout, dataRoot, sourceManifest, platform = process.platform, exists = existsSync } = {}) {
+export function resolveRuntimeCommand({ runtimeCheckout, runtimePython, astridCheckout, dataRoot, sourceManifest, virtualEnv = process.env.VIRTUAL_ENV, platform = process.platform, exists = existsSync } = {}) {
   const checkout = runtimeCheckout?.trim();
   const python = runtimePython?.trim();
   if (python) {
@@ -128,10 +128,15 @@ export function resolveRuntimeCommand({ runtimeCheckout, runtimePython, astridCh
       return { command: astridPython, args: ['-m', 'astrid_runtime.cli'], cwd: checkout };
     }
     const checkoutPython = venvPython(checkout);
-    if (!exists(checkoutPython)) {
-      throw new Error(`Runtime checkout has no .venv/${scriptsDirectory}/${executable}: ${checkoutPython}; set ASTRID_RUNTIME_PYTHON to an explicit Python executable`);
+    if (exists(checkoutPython)) {
+      return { command: checkoutPython, args: ['-m', 'astrid_runtime.cli'], cwd: checkout };
     }
-    return { command: checkoutPython, args: ['-m', 'astrid_runtime.cli'], cwd: checkout };
+    // A shared, activated virtualenv (for example one created by `python -m venv` and sourced in this shell) serves checkouts without their own .venv.
+    const activePython = virtualEnv?.trim() ? (path?.join ?? join)(virtualEnv.trim(), scriptsDirectory, executable) : null;
+    if (activePython && exists(activePython)) {
+      return { command: activePython, args: ['-m', 'astrid_runtime.cli'], cwd: checkout };
+    }
+    throw new Error(`Runtime checkout has no .venv/${scriptsDirectory}/${executable}: ${checkoutPython}${activePython ? `, and VIRTUAL_ENV has no ${scriptsDirectory}/${executable}: ${activePython}` : ''}; set ASTRID_RUNTIME_PYTHON to an explicit Python executable or activate a virtualenv (VIRTUAL_ENV)`);
   }
   // The official installer keeps Python off PATH and records it in the Runtime's source profile.
   const paths = platform === 'win32' ? win32 : { join, isAbsolute };

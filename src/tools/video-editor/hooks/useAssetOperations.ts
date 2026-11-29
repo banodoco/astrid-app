@@ -1,3 +1,4 @@
+import { registerPendingUpload } from '@/shared/lib/updates/draftSafeReload';
 import { canonicalJsonStringify } from '../data/typed/timelineBundle.ts';
 import type { OwnedRegistryMutation } from './useTimelineCommit.ts';
 import type { TimelineSaveTarget } from './useTimelinePersistence.ts';
@@ -71,6 +72,7 @@ export function useAssetOperations(
   }, [patchRegistry, resolveAssetUrl]);
 
   const uploadAsset = useCallback(async (file: File) => {
+    const release = registerPendingUpload(`Upload ${file.name}`);
     pendingOpsRef.current += 1;
     try {
       const result = await prepareUpload(file);
@@ -78,10 +80,18 @@ export function useAssetOperations(
       return result;
     } finally {
       pendingOpsRef.current -= 1;
+      release();
     }
   }, [commitRegistryEntry, pendingOpsRef, prepareUpload]);
 
-  const prepareAssetUpload = prepareUpload;
+  const prepareAssetUpload = useCallback(async (file: File) => {
+    const release = registerPendingUpload(`Prepare upload ${file.name}`);
+    try {
+      return await prepareUpload(file);
+    } finally {
+      release();
+    }
+  }, [prepareUpload]);
 
   const registrationsRef = useRef(new WeakMap<object, Map<number, Map<string, {
     signature: string;

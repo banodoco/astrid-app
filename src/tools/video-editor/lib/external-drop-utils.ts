@@ -1,4 +1,5 @@
 import type { DragEvent, MutableRefObject } from 'react';
+import { registerPendingUpload } from '@/shared/lib/updates/draftSafeReload';
 import type { GenerationDropData } from '@/shared/lib/dnd/dragDrop.ts';
 import { getDragType } from '@/shared/lib/dnd/dragDrop.ts';
 import { createAutoScroller } from '@/tools/video-editor/lib/auto-scroll.ts';
@@ -311,264 +312,280 @@ export async function handleFileDrop({
   let forceNewTrack = dropPosition.isNewTrack;
   let timeOffset = 0;
 
-  for (const file of files) {
-    const kind = inferFileDropKind(file);
-    let compatibleTrackId = forceNewTrack
-      ? null
-      : getCompatibleTrackId(dataRef.current.tracks, targetTrackId, kind, selectedTrackId);
-    const isImageVideo = isImageFile(file) || isVideoFile(file);
-    const managedImageTrackId = directAssetUploadAllFiles && mediaImportForImageVideo
-      && files.length === 1 && isImageFile(file)
-      ? dropPosition.pointerTrackId
-      : undefined;
-    if (managedImageTrackId) {
-      targetTrackId = managedImageTrackId;
-      compatibleTrackId = managedImageTrackId;
-      forceNewTrack = false;
-    }
-
-    // A direct host without Runtime media-import capability must not fall
-    // through to browser storage, local materialization, or a legacy
-    // generation writer. Keep this before track/skeleton/registry mutation.
-    if (isImageVideo && directAssetUploadAllFiles && !mediaImportForImageVideo) {
-      onAssetDropError?.(new Error('This editor backend does not support Runtime image/video imports'));
-      continue;
-    }
-
-    // Runtime rejects objects above this boundary. Check before creating a
-    // temporary uploading clip so an oversized local file is side-effect free.
-    if (isImageVideo && mediaImportForImageVideo && file.size > RUNTIME_MEDIA_IMPORT_MAX_BYTES) {
+  // Register every file at intake, including files queued behind a direct upload.
+  // A detached attempt takes ownership of its own registration; the loop only
+  // releases registrations it still owns (including unstarted files on error).
+  const uploads = files.map(file => ({ file, release: registerPendingUpload(`Timeline upload ${file.name}`) }));
+  const unclaimed = new Set(uploads.map(upload => upload.release));
+  try {
+    for (const { file, release } of uploads) {
       try {
-        assertRuntimeMediaImportSize(file);
-      } catch (error) {
-        onAssetDropError?.(error);
-      }
-      continue;
-    }
-
-    // Runtime image/video drops go through the canonical media-import
-    // settlement so the gallery generation and the timeline placement share
-    // one catalog identity. Other file kinds can still use the provider's
-    // generic prepared-object path.
-    if (directAssetUploadAllFiles && !isImageVideo) {
-      try {
-        if (!prepareAssetUpload) {
-          throw new Error('This editor backend does not support prepared asset placement');
+        const kind = inferFileDropKind(file);
+        let compatibleTrackId = forceNewTrack
+          ? null
+          : getCompatibleTrackId(dataRef.current.tracks, targetTrackId, kind, selectedTrackId);
+        const isImageVideo = isImageFile(file) || isVideoFile(file);
+        const managedImageTrackId = directAssetUploadAllFiles && mediaImportForImageVideo
+          && files.length === 1 && isImageFile(file)
+          ? dropPosition.pointerTrackId
+          : undefined;
+        if (managedImageTrackId) {
+          targetTrackId = managedImageTrackId;
+          compatibleTrackId = managedImageTrackId;
+          forceNewTrack = false;
         }
-        const result = await prepareAssetUpload(file);
-        const sourceReference = getAssetResolutionToken(result.entry);
-        if (!sourceReference) throw new Error('Uploaded asset has no file locator or media identity');
-        await resolveAssetUrl(sourceReference);
-        const playableKind = getPlayableAssetKind(result.entry);
-        if (!playableKind) throw new Error('Uploaded asset is not playable media');
-        const preparedAsset: TimelineProvisionedAsset = {
-          assetKey: result.assetId,
-          mediaType: playableKind,
-          durationSeconds: result.entry.duration ?? null,
-          entry: result.entry,
-          source: 'registered',
-        };
-        const placed = dropAsset(
-          result.assetId,
-          compatibleTrackId ?? targetTrackId,
-          dropPosition.time + timeOffset,
-          forceNewTrack,
-          forceNewTrack ? insertAtTop : false,
-          preparedAsset,
-        );
-        if (!placed) {
-          throw new Error('The timeline drop target changed before the prepared asset was placed');
-        }
-        void invalidateAssetRegistry();
 
-        if (!forceNewTrack || !dataRef.current) {
-          timeOffset += estimateAssetDuration(result.entry, kind);
+        // A direct host without Runtime media-import capability must not fall
+        // through to browser storage, local materialization, or a legacy
+        // generation writer. Keep this before track/skeleton/registry mutation.
+        if (isImageVideo && directAssetUploadAllFiles && !mediaImportForImageVideo) {
+          onAssetDropError?.(new Error('This editor backend does not support Runtime image/video imports'));
           continue;
         }
 
-        const createdTrackId = compatibleTrackId
-          ?? (insertAtTop ? dataRef.current.tracks[0]?.id : dataRef.current.tracks[dataRef.current.tracks.length - 1]?.id);
-        if (createdTrackId) {
-          targetTrackId = createdTrackId;
+        // Runtime rejects objects above this boundary. Check before creating a
+        // temporary uploading clip so an oversized local file is side-effect free.
+        if (isImageVideo && mediaImportForImageVideo && file.size > RUNTIME_MEDIA_IMPORT_MAX_BYTES) {
+          try {
+            assertRuntimeMediaImportSize(file);
+          } catch (error) {
+            onAssetDropError?.(error);
+          }
+          continue;
         }
-        forceNewTrack = false;
-        timeOffset += estimateAssetDuration(result.entry, kind);
-        continue;
-      } catch (error) {
-        console.error('[drop] Upload failed:', error);
-        onAssetDropError?.(error);
-      }
-      continue;
-    }
 
-    // Generic files have no generation-upload fallback. Fail before creating
-    // a track or a skeleton when the provider cannot prepare a placement-owned
-    // asset, so unsupported preparation stays side-effect free.
-    if (!isImageFile(file) && !isVideoFile(file) && !prepareAssetUpload) {
-      onAssetDropError?.(new Error('This editor backend does not support prepared asset placement'));
-      continue;
-    }
+        // Runtime image/video drops go through the canonical media-import
+        // settlement so the gallery generation and the timeline placement share
+        // one catalog identity. Other file kinds can still use the provider's
+        // generic prepared-object path.
+        if (directAssetUploadAllFiles && !isImageVideo) {
+          try {
+            if (!prepareAssetUpload) {
+              throw new Error('This editor backend does not support prepared asset placement');
+            }
+            const result = await prepareAssetUpload(file);
+            const sourceReference = getAssetResolutionToken(result.entry);
+            if (!sourceReference) throw new Error('Uploaded asset has no file locator or media identity');
+            await resolveAssetUrl(sourceReference);
+            const playableKind = getPlayableAssetKind(result.entry);
+            if (!playableKind) throw new Error('Uploaded asset is not playable media');
+            const preparedAsset: TimelineProvisionedAsset = {
+              assetKey: result.assetId,
+              mediaType: playableKind,
+              durationSeconds: result.entry.duration ?? null,
+              entry: result.entry,
+              source: 'registered',
+            };
+            const placed = dropAsset(
+              result.assetId,
+              compatibleTrackId ?? targetTrackId,
+              dropPosition.time + timeOffset,
+              forceNewTrack,
+              forceNewTrack ? insertAtTop : false,
+              preparedAsset,
+            );
+            if (!placed) {
+              throw new Error('The timeline drop target changed before the prepared asset was placed');
+            }
+            void invalidateAssetRegistry();
 
-    if (!compatibleTrackId) {
-      compatibleTrackId = createTrackForDrop(dataRef, kind, insertAtTop)?.trackId ?? null;
-    }
+            if (!forceNewTrack || !dataRef.current) {
+              timeOffset += estimateAssetDuration(result.entry, kind);
+              continue;
+            }
 
-    if (!compatibleTrackId || !dataRef.current) {
-      continue;
-    }
-
-    const clipTime = dropPosition.time + timeOffset;
-    timeOffset += defaultClipDuration;
-    // A save landing during the upload moves the head, and that must not cancel the drop: the clip is placed on the
-    // document as it is now. The drop is abandoned only when it no longer has a place: another timeline, or its
-    // target track is gone.
-    const dropTimeline = { projectId: dataRef.current.head?.projectId, timelineId: dataRef.current.head?.timelineId };
-    const dropTrackId: string = compatibleTrackId;
-    const currentDropData = () => {
-      const current = dataRef.current;
-      return current && current.head?.projectId === dropTimeline.projectId && current.head?.timelineId === dropTimeline.timelineId
-        && current.rows.some((row) => row.id === dropTrackId) ? current : null;
-    };
-
-    const skeletonId = `uploading-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const skeletonMeta: ClipMeta = {
-      asset: `uploading:${file.name}`,
-      track: compatibleTrackId,
-      clipType: kind === 'audio' ? 'media' : 'hold',
-      hold: kind === 'audio' ? undefined : defaultClipDuration,
-      from: kind === 'audio' ? 0 : undefined,
-      to: kind === 'audio' ? defaultClipDuration : undefined,
-    };
-    const skeletonAction: TimelineAction = {
-      id: skeletonId,
-      start: clipTime,
-      end: clipTime + defaultClipDuration,
-      effectId: `effect-${skeletonId}`,
-    };
-
-    const nextRows = dataRef.current.rows.map((row) =>
-      row.id === compatibleTrackId
-        ? { ...row, actions: [...row.actions, skeletonAction] }
-        : row,
-    );
-    applyEdit({
-      type: 'rows',
-      rows: nextRows,
-      metaUpdates: { [skeletonId]: skeletonMeta },
-    }, { save: false });
-
-    // The placeholder is this drop's own temporary row entry: it goes whenever the drop ends without placing
-    // the clip, including when the head moved meanwhile (a save landing during the upload).
-    const removeSkeleton = () => {
-      const current = dataRef.current;
-      if (!current) {
-        return;
-      }
-      applyEdit({
-        type: 'rows',
-        rows: removeAction(current.rows, skeletonId),
-        metaDeletes: [skeletonId],
-      }, { save: false });
-    };
-
-    // The upload finished but the drop has no place any more: say so, and take the placeholder away.
-    const abandonDrop = () => {
-      removeSkeleton();
-      onDropSettled?.(skeletonId);
-      onAssetDropError?.(new Error('The timeline changed while this file uploaded; drop it again.'));
-    };
-
-    // One attempt at uploading and placing this file. It resolves to nothing when the clip was placed (or the
-    // drop had no place any more and said so), and to the plain reason when the file was not added: the
-    // placeholder then stays, parked, until Try again succeeds or the user discards it.
-    const attempt = async (): Promise<string | undefined> => {
-      let declinedBecause: string | undefined;
-      const place = (preparedAsset: TimelineProvisionedAsset, trackId: string | undefined) =>
-        dropAsset(preparedAsset.assetKey, trackId, clipTime, false, false, preparedAsset, skeletonId,
-          (message) => { declinedBecause = message; })
-          ? undefined
-          : declinedBecause ?? NOT_PLACED_REASON;
-
-      if (isImageFile(file)) {
-        const generationData = await uploadImageGeneration(file);
-        if (!currentDropData()) {
-          abandonDrop();
-          return undefined;
+            const createdTrackId = compatibleTrackId
+              ?? (insertAtTop ? dataRef.current.tracks[0]?.id : dataRef.current.tracks[dataRef.current.tracks.length - 1]?.id);
+            if (createdTrackId) {
+              targetTrackId = createdTrackId;
+            }
+            forceNewTrack = false;
+            timeOffset += estimateAssetDuration(result.entry, kind);
+            continue;
+          } catch (error) {
+            console.error('[drop] Upload failed:', error);
+            onAssetDropError?.(error);
+          }
+          continue;
         }
-        const preparedAsset = prepareGenerationForDrop(generationData, dataRef, registerGenerationAsset, prepareGenerationAsset);
-        if (!preparedAsset) return NOT_PREPARED_REASON;
-        const preparedManagedImageTrackId = files.length === 1 && preparedAsset.mediaSelection
-          ? dropPosition.pointerTrackId
-          : undefined;
-        return place(preparedAsset, preparedManagedImageTrackId ?? compatibleTrackId ?? undefined);
-      }
 
-      if (isVideoFile(file)) {
-        const generationData = await uploadVideoGeneration(file);
-        if (!currentDropData()) {
-          abandonDrop();
-          return undefined;
+        // Generic files have no generation-upload fallback. Fail before creating
+        // a track or a skeleton when the provider cannot prepare a placement-owned
+        // asset, so unsupported preparation stays side-effect free.
+        if (!isImageFile(file) && !isVideoFile(file) && !prepareAssetUpload) {
+          onAssetDropError?.(new Error('This editor backend does not support prepared asset placement'));
+          continue;
         }
-        const preparedAsset = prepareGenerationForDrop(generationData, dataRef, registerGenerationAsset, prepareGenerationAsset);
-        if (!preparedAsset) return NOT_PREPARED_REASON;
-        return place(preparedAsset, compatibleTrackId ?? undefined);
-      }
 
-      // Preparation is required for placement: the compound editor command
-      // owns registry + clip persistence.
-      if (!prepareAssetUpload) {
-        throw new Error('This editor backend does not support prepared asset placement');
-      }
-      const result = await prepareAssetUpload(file);
-      const sourceReference = getAssetResolutionToken(result.entry);
-      if (!sourceReference) throw new Error('Uploaded asset has no file locator or media identity');
-      await resolveAssetUrl(sourceReference);
-      const playableKind = getPlayableAssetKind(result.entry);
-      if (!playableKind) throw new Error('Uploaded asset is not playable media');
-      const preparedAsset: TimelineProvisionedAsset = {
-        assetKey: result.assetId,
-        mediaType: playableKind,
-        durationSeconds: result.entry.duration ?? null,
-        entry: result.entry,
-        source: 'registered',
-      };
-      const reason = place(preparedAsset, compatibleTrackId ?? undefined);
-      void invalidateAssetRegistry();
-      return reason;
-    };
-
-    // A drop that is not added never vanishes: the placeholder stays on the timeline, labelled with the plain
-    // reason, and the drop is offered as Try again / Discard (the retained File is uploaded and placed again).
-    const parkAs = (reason: string) => {
-      const current = dataRef.current;
-      if (current?.meta?.[skeletonId]) {
-        applyEdit({ type: 'rows', rows: current.rows,
-          metaUpdates: { [skeletonId]: { ...skeletonMeta, asset: `uploading:${file.name} (not added: ${reason})` } } }, { save: false });
-      }
-      onDropParked?.({ id: skeletonId, fileName: file.name, reason, tryAgain: run, discard: () => {
-        removeSkeleton();
-        onDropSettled?.(skeletonId);
-      } });
-    };
-    const run = async (): Promise<void> => {
-      pendingOpsRef.current += 1;
-      try {
-        const current = dataRef.current;
-        if (current?.meta?.[skeletonId]) {
-          applyEdit({ type: 'rows', rows: current.rows, metaUpdates: { [skeletonId]: skeletonMeta } }, { save: false });
+        if (!compatibleTrackId) {
+          compatibleTrackId = createTrackForDrop(dataRef, kind, insertAtTop)?.trackId ?? null;
         }
-        const reason = await attempt();
-        if (reason === undefined) onDropSettled?.(skeletonId);
-        else parkAs(reason);
-      } catch (error) {
-        console.error('[drop] Upload failed:', error);
-        onAssetDropError?.(error);
-        parkAs(error instanceof Error && error.message ? error.message : 'The upload failed.');
+
+        if (!compatibleTrackId || !dataRef.current) {
+          continue;
+        }
+
+        const clipTime = dropPosition.time + timeOffset;
+        timeOffset += defaultClipDuration;
+        // A save landing during the upload moves the head, and that must not cancel the drop: the clip is placed on the
+        // document as it is now. The drop is abandoned only when it no longer has a place: another timeline, or its
+        // target track is gone.
+        const dropTimeline = { projectId: dataRef.current.head?.projectId, timelineId: dataRef.current.head?.timelineId };
+        const dropTrackId: string = compatibleTrackId;
+        const currentDropData = () => {
+          const current = dataRef.current;
+          return current && current.head?.projectId === dropTimeline.projectId && current.head?.timelineId === dropTimeline.timelineId
+            && current.rows.some((row) => row.id === dropTrackId) ? current : null;
+        };
+
+        const skeletonId = `uploading-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const skeletonMeta: ClipMeta = {
+          asset: `uploading:${file.name}`,
+          track: compatibleTrackId,
+          clipType: kind === 'audio' ? 'media' : 'hold',
+          hold: kind === 'audio' ? undefined : defaultClipDuration,
+          from: kind === 'audio' ? 0 : undefined,
+          to: kind === 'audio' ? defaultClipDuration : undefined,
+        };
+        const skeletonAction: TimelineAction = {
+          id: skeletonId,
+          start: clipTime,
+          end: clipTime + defaultClipDuration,
+          effectId: `effect-${skeletonId}`,
+        };
+
+        const nextRows = dataRef.current.rows.map((row) =>
+          row.id === compatibleTrackId
+            ? { ...row, actions: [...row.actions, skeletonAction] }
+            : row,
+        );
+        applyEdit({
+          type: 'rows',
+          rows: nextRows,
+          metaUpdates: { [skeletonId]: skeletonMeta },
+        }, { save: false });
+
+        // The placeholder is this drop's own temporary row entry: it goes whenever the drop ends without placing
+        // the clip, including when the head moved meanwhile (a save landing during the upload).
+        const removeSkeleton = () => {
+          const current = dataRef.current;
+          if (!current) {
+            return;
+          }
+          applyEdit({
+            type: 'rows',
+            rows: removeAction(current.rows, skeletonId),
+            metaDeletes: [skeletonId],
+          }, { save: false });
+        };
+
+        // The upload finished but the drop has no place any more: say so, and take the placeholder away.
+        const abandonDrop = () => {
+          removeSkeleton();
+          onDropSettled?.(skeletonId);
+          onAssetDropError?.(new Error('The timeline changed while this file uploaded; drop it again.'));
+        };
+
+        // One attempt at uploading and placing this file. It resolves to nothing when the clip was placed (or the
+        // drop had no place any more and said so), and to the plain reason when the file was not added: the
+        // placeholder then stays, parked, until Try again succeeds or the user discards it.
+        const attempt = async (): Promise<string | undefined> => {
+          let declinedBecause: string | undefined;
+          const place = (preparedAsset: TimelineProvisionedAsset, trackId: string | undefined) =>
+            dropAsset(preparedAsset.assetKey, trackId, clipTime, false, false, preparedAsset, skeletonId,
+              (message) => { declinedBecause = message; })
+              ? undefined
+              : declinedBecause ?? NOT_PLACED_REASON;
+
+          if (isImageFile(file)) {
+            const generationData = await uploadImageGeneration(file);
+            if (!currentDropData()) {
+              abandonDrop();
+              return undefined;
+            }
+            const preparedAsset = prepareGenerationForDrop(generationData, dataRef, registerGenerationAsset, prepareGenerationAsset);
+            if (!preparedAsset) return NOT_PREPARED_REASON;
+            const preparedManagedImageTrackId = files.length === 1 && preparedAsset.mediaSelection
+              ? dropPosition.pointerTrackId
+              : undefined;
+            return place(preparedAsset, preparedManagedImageTrackId ?? compatibleTrackId ?? undefined);
+          }
+
+          if (isVideoFile(file)) {
+            const generationData = await uploadVideoGeneration(file);
+            if (!currentDropData()) {
+              abandonDrop();
+              return undefined;
+            }
+            const preparedAsset = prepareGenerationForDrop(generationData, dataRef, registerGenerationAsset, prepareGenerationAsset);
+            if (!preparedAsset) return NOT_PREPARED_REASON;
+            return place(preparedAsset, compatibleTrackId ?? undefined);
+          }
+
+          // Preparation is required for placement: the compound editor command
+          // owns registry + clip persistence.
+          if (!prepareAssetUpload) {
+            throw new Error('This editor backend does not support prepared asset placement');
+          }
+          const result = await prepareAssetUpload(file);
+          const sourceReference = getAssetResolutionToken(result.entry);
+          if (!sourceReference) throw new Error('Uploaded asset has no file locator or media identity');
+          await resolveAssetUrl(sourceReference);
+          const playableKind = getPlayableAssetKind(result.entry);
+          if (!playableKind) throw new Error('Uploaded asset is not playable media');
+          const preparedAsset: TimelineProvisionedAsset = {
+            assetKey: result.assetId,
+            mediaType: playableKind,
+            durationSeconds: result.entry.duration ?? null,
+            entry: result.entry,
+            source: 'registered',
+          };
+          const reason = place(preparedAsset, compatibleTrackId ?? undefined);
+          void invalidateAssetRegistry();
+          return reason;
+        };
+
+        // A drop that is not added never vanishes: the placeholder stays on the timeline, labelled with the plain
+        // reason, and the drop is offered as Try again / Discard (the retained File is uploaded and placed again).
+        const parkAs = (reason: string) => {
+          const current = dataRef.current;
+          if (current?.meta?.[skeletonId]) {
+            applyEdit({ type: 'rows', rows: current.rows,
+              metaUpdates: { [skeletonId]: { ...skeletonMeta, asset: `uploading:${file.name} (not added: ${reason})` } } }, { save: false });
+          }
+          onDropParked?.({ id: skeletonId, fileName: file.name, reason, tryAgain: () => run(), discard: () => {
+            removeSkeleton();
+            onDropSettled?.(skeletonId);
+          } });
+        };
+        const run = async (releaseAttempt = registerPendingUpload(`Timeline upload ${file.name}`)): Promise<void> => {
+          pendingOpsRef.current += 1;
+          try {
+            const current = dataRef.current;
+            if (current?.meta?.[skeletonId]) {
+              applyEdit({ type: 'rows', rows: current.rows, metaUpdates: { [skeletonId]: skeletonMeta } }, { save: false });
+            }
+            const reason = await attempt();
+            if (reason === undefined) onDropSettled?.(skeletonId);
+            else parkAs(reason);
+          } catch (error) {
+            console.error('[drop] Upload failed:', error);
+            onAssetDropError?.(error);
+            parkAs(error instanceof Error && error.message ? error.message : 'The upload failed.');
+          } finally {
+            pendingOpsRef.current -= 1;
+            releaseAttempt();
+          }
+        };
+        // The detached attempt, not the drop handler, now owns this registration.
+        unclaimed.delete(release);
+        void run(release);
       } finally {
-        pendingOpsRef.current -= 1;
+        if (unclaimed.delete(release)) release();
       }
-    };
-    void run();
+    }
+  } finally {
+    for (const release of unclaimed) release();
   }
 
   return true;

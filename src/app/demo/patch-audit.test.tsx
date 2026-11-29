@@ -17,7 +17,11 @@ it('reports actual applied, duplicate, conflict and failed outcomes only when op
  act(()=>expect(controller.applyPatch('one',structuredClone(patch))).toEqual({id:'one',outcome:'duplicate'}));
  expect(()=>controller.applyPatch('one',{...patch,operations:[]})).toThrow(/conflict/i);
  expect(()=>controller.applyPatch('bad',{version:999999,operations:[]})).toThrow();
- expect(controller.readPatchAudit?.()).toEqual([{id:'one',outcome:'applied'},{id:'one',outcome:'duplicate'},{id:'one',outcome:'conflict',error:'Conflicting patch id: one'},expect.objectContaining({id:'bad',outcome:'failed'})]);
+ const retry={version:0,operations:[{op:'track.add' as const,target:'retry-track',payload:{kind:'visual'}}]};
+ act(()=>expect(controller.applyPatch('bad',retry)).toEqual({id:'bad',outcome:'applied'}));
+ act(()=>expect(controller.applyPatch('bad',structuredClone(retry))).toEqual({id:'bad',outcome:'duplicate'}));
+ expect(store.getState().data.data?.config.tracks.filter(track=>track.id==='retry-track')).toHaveLength(1);
+ expect(controller.readPatchAudit?.()).toEqual([{id:'one',outcome:'applied'},{id:'one',outcome:'duplicate'},{id:'one',outcome:'conflict',error:'Conflicting patch id: one'},expect.objectContaining({id:'bad',outcome:'failed'}),{id:'bad',outcome:'applied'},{id:'bad',outcome:'duplicate'}]);
  expect(store.getState().data.data?.config.tracks.filter(track=>track.id==='track-1')).toHaveLength(1);
  act(()=>mount!.dispose());container.remove();
 });

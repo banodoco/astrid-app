@@ -829,7 +829,6 @@ export function VideoEditorRuntimeContent({
     moveClipToRow: editor.moveClipToRow,
     applyResolvedClipMove: editor.applyResolvedClipMove,
     createTrackAndMoveClip: editor.createTrackAndMoveClip,
-    uploadFiles: editor.uploadFiles,
     applyEdit: editor.applyEdit,
     commands: editor.commands,
     patchRegistry: editor.patchRegistry,

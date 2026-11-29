@@ -65,7 +65,6 @@ export type TimelineQueryClient = ReturnType<typeof useQueryClient>;
 export type TimelineUploadAsset = (
   file: File,
 ) => Promise<{ assetId: string; entry: AssetRegistryEntry }>;
-export type TimelineUploadFiles = (files: File[]) => Promise<void>;
 export type TimelineInvalidateAssetRegistry = () => Promise<void>;
 export type TimelineReloadFromServer = (options?: { clearDraft?: boolean; preserveDraft?: boolean; discardRefusedSave?: boolean; recoverySnapshot?: import('@/tools/video-editor/data/timelineDraftIndexedDb.ts').TimelineDraftRecord | null }) => Promise<void>;
 export type TimelineRetrySaveAfterConflict = () => Promise<void>;

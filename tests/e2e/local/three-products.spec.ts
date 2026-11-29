@@ -2181,8 +2181,11 @@ test('LM-5 upload reload custody: real timeline drops hold browser and App reloa
     await page.route(buildRoute, async route => {
       await route.fulfill({ status: 200, json: { app: 'lm5-reload-custody-witness', release: 16 } });
     });
-    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
     const banner = page.getByRole('status').filter({ hasText: 'Editor updated' });
+    await expect.poll(async () => {
+      await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+      return banner.isVisible();
+    }, CEILING).toBe(true);
     const reload = banner.getByRole('button', { name: 'Reload', exact: true });
     const expectAppHeld = async () => {
       await reload.click();

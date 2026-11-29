@@ -119,7 +119,7 @@ function timelineDrop(files: File[], overrides: Partial<DropArgs> = {}) {
     invalidateAssetRegistry: vi.fn(async () => undefined),
     resolveAssetUrl: vi.fn(async (file: string) => file),
     registerGenerationAsset: vi.fn(),
-    prepareGenerationAsset: vi.fn(() => ({
+    prepareGenerationAsset: vi.fn<NonNullable<DropArgs['prepareGenerationAsset']>>(() => ({
       assetKey: 'asset', mediaType: 'image', durationSeconds: null,
       entry: { file: 'clip.png' }, source: 'registered',
     })),
@@ -133,7 +133,10 @@ function timelineDrop(files: File[], overrides: Partial<DropArgs> = {}) {
 }
 
 const imageFile = (name: string) => new File(['image'], name, { type: 'image/png' });
-const generation = { generationId: 'generation', variantType: 'image', imageUrl: 'https://example.com/clip.png' } as Generation;
+const generation: Generation = {
+  generationId: 'generation', variantType: 'image', imageUrl: 'https://example.com/clip.png',
+  metadata: { content_type: 'image/png', original_filename: 'clip.png' },
+};
 
 describe('detached local timeline drop custody', () => {
   beforeEach(resetDraftReloadGuardsForTest);
@@ -198,6 +201,8 @@ describe('detached local timeline drop custody', () => {
     const dispatch = s.run();
     await expectHeld();
     expect(s.args.prepareAssetUpload).toHaveBeenCalledOnce();
+    // The second file has not started or been refused yet, but owns custody.
+    await expect(flushDraftsBeforeReload('update')).rejects.toThrow('Timeline upload unsupported.png');
     expect(s.args.onAssetDropError).not.toHaveBeenCalled();
     first.resolve({ assetId: 'audio', entry: { file: 'first.mp3', type: 'audio/mpeg' } });
     await waitFor(() => expect(s.args.resolveAssetUrl).toHaveBeenCalledOnce());
@@ -226,6 +231,7 @@ describe('detached local timeline drop custody', () => {
     await expect(s.run()).rejects.toThrow('unexpected setup failure');
     expect(s.args.uploadImageGeneration).toHaveBeenCalledOnce();
     await expectHeld();
+    await expect(flushDraftsBeforeReload('reload')).rejects.toThrow(/^Timeline upload active\.png: Upload in progress[^;]*$/);
     active.resolve(generation);
     await waitFor(() => expect(s.pendingOpsRef.current).toBe(0));
     expect(browserWarns()).toBe(false);

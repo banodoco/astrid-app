@@ -1,0 +1,83 @@
+# Selectors: Vitest test file paths, e.g. src/example.test.tsx.
+# App CI pins ubuntu-24.04: its Playwright Chromium is unsupported on ubuntu-latest.
+# Focused proof: one final commit trailer, `Proof: <selector> [<selector> ...]`.
+# Separate selectors with spaces; no commands, options, quoting, or shell syntax.
+# Dispatch: choose the workflow ref, optionally supply ref (refs/heads/...) and
+# selectors; nonempty selectors override the selected commit's trailer.
+# Each selector runs separately; a missing match or zero executed cases fails.
+name: Focused proof
+on:
+  push:
+    branches: ["task/**"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Optional branch ref (refs/heads/...); default is the selected workflow ref"
+        required: false
+        type: string
+      selectors:
+        description: "Space-separated test selectors; default is the head commit Proof trailer"
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'banodoco/astrid-app'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ASTRID_AGENT_CHECKOUT: ${{ github.workspace }}/astrid-agent
+    steps:
+      - name: Validate requested ref
+        id: ref
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          if [ -n "$REQUESTED_REF" ]; then
+            case "$REQUESTED_REF" in refs/heads/*) ;; *) exit 1 ;; esac
+            git check-ref-format "$REQUESTED_REF"
+            echo "ref=$REQUESTED_REF" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$EVENT_SHA" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ref.outputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read the Agent and Runtime pins from the App manifest
+        id: pins
+        run: |
+          node -e '
+            const m = require("./public/install-manifest.json");
+            const agent = m.agent?.sha, runtime = m.runtime?.sha;
+            for (const sha of [agent, runtime]) if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error(`manifest pin is not a full SHA: ${sha}`);
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `agent_sha=${agent}\nruntime_sha=${runtime}\n`);'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - run: npm ci --legacy-peer-deps
+      - name: Check out the pinned Agent for the P1 corpus
+        uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-agent
+          ref: ${{ steps.pins.outputs.agent_sha }}
+          path: astrid-agent
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+      - name: Run focused proof
+        env:
+          PROOF_SELECTORS: ${{ inputs.selectors }}
+          REPORT_DIR: ${{ runner.temp }}/focused-proof
+        run: python3 .github/focused-proof.py
+      - name: Upload per-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: focused-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/focused-proof/*.xml
+          if-no-files-found: warn

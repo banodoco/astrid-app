@@ -5,6 +5,10 @@ import '@/index.css';
 export {AstridDemoSurface} from './AstridDemoSurface.tsx';
 export type {AstridDemoSurfaceProps,DemoController,DemoView,DemoFocus} from './AstridDemoSurface.tsx';
 export type {DemoWorkspace} from './fixture.ts';
+export {readTimelineArchive} from '@/tools/video-editor/lib/timeline-archive-reader.ts';
+
+/** Versioned capability list for external demo launchers. */
+export const contract={version:1,methods:['ready','setView','applyPatch','play','pause','seek','selectClip','focus','currentTime']} as const;
 
 /** Importable App-owned mount entry. The caller owns a dedicated browser document,
  * pinned assets, and the external capture clock; no server-backed workspace. */

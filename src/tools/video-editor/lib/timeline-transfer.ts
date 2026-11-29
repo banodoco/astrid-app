@@ -3,7 +3,9 @@ import { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import type { Task } from '@/integrations/runtime/generated.ts';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
 import { getBridgeTaskClient } from '@/integrations/astrid/bridgeTaskReads.ts';
-import { writeStoredZip, readStoredZip, verifyStoredZipEntry, type StoredZipProgress } from './timeline-transfer-zip.ts';
+import { writeStoredZip, type StoredZipProgress } from './timeline-transfer-zip.ts';
+import { readTimelineArchive } from './timeline-archive-reader.ts';
+export { readTimelineArchive } from './timeline-archive-reader.ts';
 
 const INLINE_MANIFEST_LIMIT = 256 * 1024;
 const INLINE_COMMIT_LIMIT = 768 * 1024;
@@ -294,13 +296,6 @@ function xhrUpload(projectId: string, digest: string, filename: string, mediaTyp
   });
 }
 
-function jsonEntry(entries: Awaited<ReturnType<typeof readStoredZip>>, name: string): Promise<Record<string, unknown>> {
-  const entry = entries.find((item) => item.name === name);
-  if (!entry) throw new Error(`Archive is missing ${name}.`);
-  if (entry.size > MAX_JSON_ENTRY) throw new Error(`${name} is larger than the 64 MiB transfer limit.`);
-  return verifyStoredZipEntry(entry).then(() => entry.blob.text()).then((text) => parseJson(text, name));
-}
-
 function manifestForCheck(manifest: Record<string, unknown>): Record<string, unknown> {
   return { format: manifest.format, elements: manifest.elements };
 }
@@ -340,44 +335,6 @@ function effectNames(values: unknown[]): string[] {
 async function uploadJson(client: TaskClient, projectId: string, blob: Blob, filename: string): Promise<string> {
   const uploaded = await client.ingestProjectObject(projectId, blob, 'application/json', filename);
   return uploaded.object_id;
-}
-
-function validateArchiveEntries(entries: Awaited<ReturnType<typeof readStoredZip>>, manifest: Record<string, unknown>): { media: Array<Record<string, unknown>>; transcriptNames: string[] } {
-  if (!Array.isArray(manifest.media) || !Array.isArray(manifest.transcripts) || !Array.isArray(manifest.elements)) throw new Error('Manifest media, transcripts, and elements must be arrays.');
-  const media = manifest.media.map((item, index) => asRecord(item, `Manifest media item ${index}`));
-  const transcriptNames = manifest.transcripts.map((name) => {
-    if (typeof name !== 'string' || !/^transcripts\/[0-9a-f]{64}\.[A-Za-z0-9_.%~-]+\.json$/.test(name)) throw new Error('Manifest contains an invalid transcript entry name.');
-    return name;
-  });
-  if (new Set(transcriptNames).size !== transcriptNames.length) throw new Error('Manifest contains duplicate transcript entries.');
-  const expected = new Set(['manifest.json', 'timeline.json']);
-  const mediaNames = new Set<string>();
-  for (const item of media) {
-    const digest = mediaDigest(item.sha256);
-    const size = item.size;
-    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) throw new Error(`Invalid declared size for ${digest}.`);
-    const name = `media/${digest.slice(7)}`;
-    if (mediaNames.has(name)) throw new Error(`Manifest contains duplicate media entry ${name}.`);
-    mediaNames.add(name);
-    expected.add(name);
-  }
-  for (const name of transcriptNames) expected.add(name);
-  const byName = new Map(entries.map((entry) => [entry.name, entry]));
-  if (byName.size !== entries.length) throw new Error('Archive contains duplicate entries.');
-  for (const entry of entries) if (!expected.has(entry.name)) throw new Error(`Archive contains an unlisted entry: ${entry.name}.`);
-  for (const name of expected) if (!byName.has(name)) throw new Error(`Archive is missing ${name}.`);
-  let metadataBytes = 0;
-  for (const name of ['manifest.json', 'timeline.json', ...transcriptNames]) {
-    const entry = byName.get(name)!;
-    if (entry.size > MAX_JSON_ENTRY) throw new Error(`${name} is larger than the 64 MiB transfer limit.`);
-    metadataBytes += entry.size;
-    if (metadataBytes > MAX_JSON_ENTRY) throw new Error('Combined manifest, timeline, and transcript metadata exceeds 64 MiB.');
-  }
-  for (const item of media) {
-    const name = `media/${mediaDigest(item.sha256).slice(7)}`;
-    if (byName.get(name)!.size !== Number(item.size)) throw new Error(`Archive entry ${name} has the wrong size.`);
-  }
-  return { media, transcriptNames };
 }
 
 function validatePreparedMedia(prepared: Record<string, unknown>, manifestMedia: Array<Record<string, unknown>>, importedTranscripts: Array<Record<string, unknown>>): void {
@@ -433,31 +390,7 @@ export async function importTimelineArchive(file: File, projectId: string, optio
   try {
     const client = options.client ?? new AstridRuntimeClient();
     const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-    const entries = await readStoredZip(file);
-    const manifest = await jsonEntry(entries, 'manifest.json');
-    if (manifest.format !== 'astrid.timeline/1') {
-      const version = /^astrid\.timeline\/(\d+)$/.exec(String(manifest.format))?.[1];
-      if (version && Number(version) > 1) throw new Error('This timeline was made with a newer Astrid format. Update Astrid to open it.');
-      throw new Error("This file isn't an Astrid timeline, or it's damaged.");
-    }
-    const { media, transcriptNames } = validateArchiveEntries(entries, manifest);
-    const manifestEntry = entries.find((item) => item.name === 'manifest.json')!;
-    const timelineEntry = entries.find((item) => item.name === 'timeline.json')!;
-    await verifyStoredZipEntry(manifestEntry);
-    await verifyStoredZipEntry(timelineEntry);
-    for (const name of transcriptNames) await verifyStoredZipEntry(entries.find((item) => item.name === name)!);
-    const timeline = await jsonEntry(entries, 'timeline.json');
-    const transcripts: Array<Record<string, unknown>> = [];
-    for (const name of transcriptNames) {
-      const entry = entries.find((item) => item.name === name)!;
-      const content = parseJson(await entry.blob.text(), entry.name);
-      const identity = /^transcripts\/([0-9a-f]{64})\.([A-Za-z0-9_.%~-]+)\.json$/.exec(name)!;
-      if (content.schema !== 'media.transcript/v1' || typeof content.media_id !== 'string' || mediaIdentity(content.media_id) !== identity[1]
-        || typeof content.source_id !== 'string' || !content.source_id || safeTranscriptSource(content.source_id) !== identity[2]) {
-        throw new Error(`Transcript ${name} does not match its media and source identity.`);
-      }
-      transcripts.push({ kind: 'media.transcript', content });
-    }
+    const { entries, manifest, timeline, transcripts, media } = await readTimelineArchive(file);
     const payloadBlob = jsonBlob({ timeline, transcripts });
     if (payloadBlob.size > MAX_JSON_ENTRY) throw new Error('Import payload exceeds 64 MiB.');
     const elements = Array.isArray(manifest.elements) ? manifest.elements : [];
@@ -490,7 +423,6 @@ export async function importTimelineArchive(file: File, projectId: string, optio
       const size = item.size as number;
       const entry = entries.find((candidate) => candidate.name === `media/${digest.slice(7)}`);
       if (!entry) throw new Error(`Archive is missing media/${digest.slice(7)}.`);
-      await verifyStoredZipEntry(entry);
       if (!managedDigests.has(digest.slice(7))) {
         missing.push({ digest, size, filename: String(item.original_name ?? digest.slice(7)), mediaType: typeof item.media_type === 'string' ? item.media_type : 'application/octet-stream', blob: entry.blob });
         totalUpload += size;

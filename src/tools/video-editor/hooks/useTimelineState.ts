@@ -128,7 +128,6 @@ function useTimelineEditorContextValue({
   clipEditing,
   externalDrop,
   trackManagement,
-  uploadFiles,
   applyEdit,
   commands,
   patchRegistry,
@@ -170,7 +169,6 @@ function useTimelineEditorContextValue({
   clipEditing: ClipEditingHook;
   externalDrop: ExternalDropHook;
   trackManagement: TimelineTrackManagementHook;
-  uploadFiles: ReturnType<typeof useAssetOperations>['uploadFiles'];
   applyEdit: ReturnType<typeof useTimelineSave>['applyEdit'];
   commands: TimelineEditorCommands;
   patchRegistry: ReturnType<typeof useTimelineSave>['patchRegistry'];
@@ -285,7 +283,6 @@ function useTimelineEditorContextValue({
     moveClipToRow: trackManagement.moveClipToRow,
     applyResolvedClipMove: trackManagement.applyResolvedClipMove,
     createTrackAndMoveClip: trackManagement.createTrackAndMoveClip,
-    uploadFiles,
     applyEdit,
     commands,
     patchRegistry,
@@ -370,7 +367,6 @@ function useTimelineEditorContextValue({
     moveSelectedClipsToTrack,
     trackScaleMap,
     unpatchRegistry,
-    uploadFiles,
   ]);
 }
 
@@ -834,7 +830,6 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
   const {
     registerAsset,
     prepareAssetUpload,
-    uploadFiles,
     invalidateAssetRegistry,
   } = assetOperations;
   const selectedProjectId = runtime.hostContext?.projectId ?? runtime.project.projectId;
@@ -1074,7 +1069,6 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     clipEditing,
     externalDrop,
     trackManagement,
-    uploadFiles,
     applyEdit,
     commands: timelineCommands,
     patchRegistry,
@@ -1210,7 +1204,6 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     moveClipToRow: editor.moveClipToRow,
     applyResolvedClipMove: editor.applyResolvedClipMove,
     createTrackAndMoveClip: editor.createTrackAndMoveClip,
-    uploadFiles: editor.uploadFiles,
     applyEdit: editor.applyEdit,
     commands: timelineCommands,
     patchRegistry: editor.patchRegistry,

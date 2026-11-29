@@ -50,7 +50,7 @@ function VideoEditorAssetPanelSurfaceComponent({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const latestRuntime = useRef(runtime);
   latestRuntime.current = runtime;
-  const { setAssetPanelState, uploadFiles, transcriptHost } = useTimelineEditorOps();
+  const { setAssetPanelState, transcriptHost } = useTimelineEditorOps();
   const panelVideo = useMemo(() => {
     // Rebuild the adapter when the host instance is replaced; TranscriptPanel
     // reruns project-source lookups when its adapter identity changes.
@@ -103,7 +103,6 @@ function VideoEditorAssetPanelSurfaceComponent({
         showHidden={preferences.assetPanel.showHidden}
         hidden={preferences.assetPanel.hidden}
         setPanelState={setAssetPanelState}
-        onUploadFiles={uploadFiles}
         registry={data.registry.assets}
       />
     </div>

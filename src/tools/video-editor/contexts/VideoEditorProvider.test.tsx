@@ -268,7 +268,6 @@ vi.mock('@/tools/video-editor/hooks/useTimelineState', () => ({
       moveSelectedClipsToTrack: vi.fn(),
       moveClipToRow: vi.fn(),
       createTrackAndMoveClip: vi.fn(),
-      uploadFiles: vi.fn(),
       applyEdit: vi.fn(),
       patchRegistry: vi.fn(),
       unpatchRegistry: vi.fn(),

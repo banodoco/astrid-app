@@ -120,7 +120,6 @@ function createAssetPanelProps(overrides: Partial<ComponentProps<typeof AssetPan
     showHidden: false,
     hidden: [],
     setPanelState: vi.fn(),
-    onUploadFiles: vi.fn(),
     registry: {},
     ...overrides,
   };
@@ -446,10 +445,8 @@ describe('AssetPanel — M6: source badges', () => {
 
     render(<AssetPanel {...props} />);
 
-    // The badge "Upload" appears alongside the "Upload" button text.
-    // Use getAllByText and ensure the badge span is among them.
-    const uploadElements = screen.getAllByText('Upload');
-    // The badge is a <span> (not a <button>), and the button is a <button>
+    // Ensure the Upload badge is a blue span.
+    const uploadElements = screen.queryAllByText('Upload');
     const badgeSpan = uploadElements.find(
       (el) => el.tagName === 'SPAN' && el.className.includes('bg-blue-'),
     );
@@ -477,9 +474,8 @@ describe('AssetPanel — M6: source badges', () => {
     // No Generated/External/Upload badge either
     expect(screen.queryByText('Generated')).not.toBeInTheDocument();
     expect(screen.queryByText('External')).not.toBeInTheDocument();
-    // "Upload" text appears only as the button label, not as a badge
-    const uploadElements = screen.getAllByText('Upload');
-    // All should be buttons (the upload button), no badge spans
+    const uploadElements = screen.queryAllByText('Upload');
+    // No Upload badge spans
     const badgeUploads = uploadElements.filter(
       (el) => el.tagName === 'SPAN',
     );

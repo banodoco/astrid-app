@@ -3,7 +3,7 @@ import type { OwnedRegistryMutation } from './useTimelineCommit.ts';
 import type { TimelineSaveTarget } from './useTimelinePersistence.ts';
 import type { QueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, type MutableRefObject } from 'react';
-import { assetRegistryQueryKey, timelineQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
+import { assetRegistryQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
 import {
   prepareAssetWithResolver,
   transcodeAssetWithResolver,
@@ -171,46 +171,6 @@ export function useAssetOperations(
     return promise;
   }, [registrationOwner, pendingOpsRef, queryClient, resolveAssetUrl, timelineId]);
 
-  const uploadFiles = useCallback(async (files: File[]) => {
-    if (!patchRegistry) {
-      throw new Error('The mounted timeline save owner is unavailable for asset registration');
-    }
-
-    pendingOpsRef.current += 1;
-    try {
-      // Complete all byte/metadata preparation before handing registry changes
-      // to the save owner, so one asset-panel batch remains one ordered queue.
-      const preparedResults = await Promise.allSettled(files.map(prepareAssetUpload));
-      let firstPreparationError: unknown;
-      preparedResults.forEach((result) => {
-        if (result.status !== 'fulfilled' && firstPreparationError === undefined) {
-          firstPreparationError = result.reason;
-        }
-      });
-      for (const result of preparedResults) {
-        if (result.status !== 'fulfilled') {
-          continue;
-        }
-        try {
-          await commitRegistryEntry(result.value.assetId, result.value.entry);
-        } catch (error) {
-          if (firstPreparationError === undefined) {
-            firstPreparationError = error;
-          }
-        }
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: timelineQueryKey(timelineId) }),
-        queryClient.invalidateQueries({ queryKey: assetRegistryQueryKey(timelineId) }),
-      ]);
-      if (firstPreparationError !== undefined) {
-        throw firstPreparationError;
-      }
-    } finally {
-      pendingOpsRef.current -= 1;
-    }
-  }, [commitRegistryEntry, patchRegistry, pendingOpsRef, prepareAssetUpload, queryClient, timelineId]);
-
   const invalidateAssetRegistry = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: assetRegistryQueryKey(timelineId) });
   }, [queryClient, timelineId]);
@@ -219,7 +179,6 @@ export function useAssetOperations(
     uploadAsset,
     prepareAssetUpload,
     registerAsset,
-    uploadFiles,
     invalidateAssetRegistry,
   };
 }

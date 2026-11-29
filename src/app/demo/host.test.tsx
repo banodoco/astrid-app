@@ -1,10 +1,10 @@
-import {act,waitFor} from '@testing-library/react';
+import {act,render,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {webcrypto,createHash} from 'node:crypto';
 import {forwardRef,useEffect} from 'react';
 import {useTimelineStoreApi} from '@/tools/video-editor/hooks/timelineStore.ts';
 import {writeStoredZip} from '@/tools/video-editor/lib/timeline-transfer-zip.ts';
-import {mountAstridDemo,contract,readTimelineArchive} from './index.tsx';
+import {mountAstridDemo,contract,readTimelineArchive,AstridDemoSurface,type DemoController} from './index.tsx';
 
 const player=vi.hoisted(()=>({playing:false,play(){this.playing=true;},pause(){this.playing=false;},seek:vi.fn()}));
 let store:ReturnType<typeof useTimelineStoreApi>;
@@ -57,6 +57,52 @@ it('controls the native store and player, reads archives offline and cleans up t
  expect(document.querySelector('[data-editor-tour-shield]')).not.toBeNull();
  const read=await readTimelineArchive(await archive());expect(read.media).toHaveLength(2);expect(read.transcripts).toHaveLength(1);expect(read.timeline.clips).toHaveLength(2);
  await expect(readTimelineArchive(await archive(true))).rejects.toThrow(/SHA-256/);
- expect(fetchMock.mock.calls.filter(([input])=>/\/(api|v1)\//.test(String(input)))).toHaveLength(0);
+ expect(fetchMock.mock.calls.filter(([input])=>/\/(api|v1)\//.test(input instanceof Request?input.url:String(input)))).toHaveLength(0);
  act(()=>mount!.dispose());expect(mount!.controller).toBeNull();expect(document.querySelector('[data-editor-tour-shield]')).toBeNull();container.remove();
+});
+
+it('rejects partial compiler errors and unsupported operations without consuming ids, across callback changes',async()=>{
+ const workspace={id:'p',projectName:'P',timelineId:'t',timelineName:'T',seed:{config:{output:{resolution:'1280x720',fps:24,file:'demo.mp4'},tracks:[],clips:[]}}};
+ let controller:DemoController|null=null;
+ const assign=(value:DemoController|null)=>{controller=value;};
+ const view=render(<AstridDemoSurface workspace={workspace} extensions={[]} chat={false} onController={assign}/>);
+ await waitFor(()=>expect(controller?.ready()).toBe(true));
+ const first={version:0,operations:[{op:'clip.add' as const,target:'clip',payload:{track:'V1',at:0,clipType:'hold',hold:2}}]};
+ act(()=>controller!.applyPatch('first',first));
+ await waitFor(()=>expect(store.getState().data.data?.config.clips.some(clip=>clip.id==='clip')).toBe(true));
+ const mixed={version:0,operations:[{op:'track.add' as const,target:'atomic',payload:{kind:'visual'}},first.operations[0]!]};
+ expect(()=>controller!.applyPatch('mixed',mixed)).toThrow(/already exists/);
+ expect(store.getState().data.data?.config.tracks.some(track=>track.id==='atomic')).toBe(false);
+ expect(()=>controller!.applyPatch('reserved',{version:0,operations:[{op:'track.add',target:'atomic',payload:{kind:'visual'}},{op:'clip.split',target:'clip'}]})).toThrow();
+ expect(store.getState().data.data?.config.tracks.some(track=>track.id==='atomic')).toBe(false);
+ act(()=>controller!.applyPatch('mixed',{version:0,operations:[mixed.operations[0]!]}));
+ const reassign=(value:DemoController|null)=>{controller=value;};
+ view.rerender(<AstridDemoSurface workspace={workspace} extensions={[]} chat={false} onController={reassign}/>);
+ expect(()=>controller!.applyPatch('first',{version:0,operations:[{op:'clip.remove',target:'clip'}]})).toThrow(/conflict/i);
+ act(()=>controller!.applyPatch('first',first));
+ expect(store.getState().data.data?.config.clips.filter(clip=>clip.id==='clip')).toHaveLength(1);
+ view.unmount();
+});
+
+it('hashes boundary lengths and multi-megabyte media with bounded reads and rejects orphan transcripts',async()=>{
+ const sizes=[0,55,56,63,64,65,1024*1024+65];
+ const values=sizes.map(size=>'x'.repeat(size));
+ const hashes=values.map(value=>createHash('sha256').update(value).digest('hex'));
+ async function makeZip(orphan=false){
+  const name=`transcripts/${hashes[1]}.whisper.json`;
+  const entries=[{name:'manifest.json',value:JSON.stringify({format:'astrid.timeline/1',elements:[],media:values.map((value,i)=>({sha256:hashes[i],size:value.length})).filter((_,i)=>!orphan||i!==1),transcripts:[name]})},
+   {name:'timeline.json',value:'{}'},
+   ...values.flatMap((value,i)=>orphan&&i===1?[]:[{name:`media/${hashes[i]}`,value}]),
+   {name,value:JSON.stringify({schema:'media.transcript/v1',media_id:hashes[1],source_id:'whisper'})}];
+  const chunks:Uint8Array[]=[];
+  await writeStoredZip(entries.map(({name,value})=>{const data=new TextEncoder().encode(value);return {name,size:data.length,stream:()=>new ReadableStream({start(c){c.enqueue(data);c.close();}})};}),new WritableStream({write(chunk){chunks.push(chunk.slice());}}));
+  return new Blob(chunks);
+ }
+ const good=await makeZip(),orphan=await makeZip(true);
+ const original=Blob.prototype.arrayBuffer;
+ const readSpy=vi.spyOn(Blob.prototype,'arrayBuffer').mockImplementation(function(this:Blob){if(this.size>1024*1024)throw Error('unbounded read');return original.call(this);});
+ try {
+  expect((await readTimelineArchive(good)).media).toHaveLength(sizes.length);
+  await expect(readTimelineArchive(orphan)).rejects.toThrow(/undeclared media/);
+ } finally {readSpy.mockRestore();}
 });

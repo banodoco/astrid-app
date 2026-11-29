@@ -7,7 +7,7 @@ const download = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/runtime/browserDownloadRuntime.ts', () => ({ downloadBlobAsFile: download }));
 beforeEach(() => download.mockClear());
 
-const mediaSha = '1259712effce7c4944e9b98ffea25d90f722a1acc85b2eb714f1f2c572b9dbe7';
+const mediaSha = 'b'.repeat(64);
 const artifactDigest = 'sha256:' + 'a'.repeat(64);
 
 function preparedJson(media = true) {

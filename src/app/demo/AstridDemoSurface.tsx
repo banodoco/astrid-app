@@ -1,4 +1,4 @@
-import {useEffect,useId,useLayoutEffect,useMemo,useState,type ReactNode} from 'react';
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter} from 'react-router-dom';
@@ -68,9 +68,8 @@ const renderTimeline=(actions:TimelineEditorRenderActions)=><TimelineEditorCoreB
 /** Narrow controller over the already mounted native store. The director never owns a second editor. */
 function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onController']}){
  const store=useTimelineStoreApi();const [focus,setFocus]=useState<DemoFocus>(null);
+ const patches=useRef(new Map<string,string>());const schemas=useRef(new Set<string>());
  useLayoutEffect(()=>{
-  const schemas=new Set<string>();
-  const patches=new Map<string,string>();
   const state=()=>store.getState();
   const api:DemoController={
    ready:()=>Boolean(state().data.data&&state().playback.previewRef.current&&state().dataKindItemsHost&&state().timelineOps),
@@ -80,19 +79,22 @@ function ControlBridge({onController}:{onController:AstridDemoSurfaceProps['onCo
     ops.setSelectedRightPanelId(view.panel);
     ops.setShowDataLanes(view.transcript||Boolean(Object.keys(view.lanes??{}).length));
     ops.setShowTranscriptLane(view.transcript);
-    for(const schema of Object.keys(view.lanes??{})){if(schema===TRANSCRIPT_SCHEMA_REF)throw Error('Transcript fixture is owned by workspace profiles');schemas.add(schema);}
-    for(const schema of schemas)dataKindItemsHost.replaceTransient(schema,view.lanes?.[schema]??[]);
+    for(const schema of Object.keys(view.lanes??{})){if(schema===TRANSCRIPT_SCHEMA_REF)throw Error('Transcript fixture is owned by workspace profiles');schemas.current.add(schema);}
+    for(const schema of schemas.current)dataKindItemsHost.replaceTransient(schema,view.lanes?.[schema]??[]);
    },
    applyPatch(id,patch){
     if(typeof id!=='string'||!id)throw Error('Patch id must be non-empty');
     const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,canonical(item)])):value;
     const signature=JSON.stringify(canonical(patch));
-    const previous=patches.get(id);
+    const previous=patches.current.get(id);
     if(previous!==undefined){if(previous!==signature)throw Error(`Conflicting patch id: ${id}`);return;}
     const ops=state().timelineOps;if(!ops)throw Error('Demo timeline not ready');const validation=ops.validate(patch);
     if(!validation.valid)throw Error(`Invalid patch: ${validation.diagnostics.map(d=>d.message).join('; ')}`);
+    const preview=ops.preview(patch);
+    const errors=preview.diagnostics.filter(d=>d.severity==='error');
+    if(!preview.fullyPreviewable||errors.length)throw Error(`Patch cannot be applied: ${preview.diagnostics.map(d=>d.message).join('; ')}`);
     ops.apply(patch);
-    patches.set(id,signature);
+    patches.current.set(id,signature);
    },
    play(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.play();},
    pause(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.pause();},

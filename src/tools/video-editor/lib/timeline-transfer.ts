@@ -3,8 +3,8 @@ import { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import type { Task } from '@/integrations/runtime/generated.ts';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
 import { getBridgeTaskClient } from '@/integrations/astrid/bridgeTaskReads.ts';
-import { writeStoredZip, type StoredZipProgress } from './timeline-transfer-zip.ts';
-import { readTimelineArchive } from './timeline-archive-reader.ts';
+import { writeStoredZip, verifyStoredZipEntry, type StoredZipProgress } from './timeline-transfer-zip.ts';
+import { readTimelineArchiveMetadata } from './timeline-archive-reader.ts';
 export { readTimelineArchive } from './timeline-archive-reader.ts';
 
 const INLINE_MANIFEST_LIMIT = 256 * 1024;
@@ -390,7 +390,7 @@ export async function importTimelineArchive(file: File, projectId: string, optio
   try {
     const client = options.client ?? new AstridRuntimeClient();
     const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-    const { entries, manifest, timeline, transcripts, media } = await readTimelineArchive(file);
+    const { entries, manifest, timeline, transcripts, media } = await readTimelineArchiveMetadata(file);
     const payloadBlob = jsonBlob({ timeline, transcripts });
     if (payloadBlob.size > MAX_JSON_ENTRY) throw new Error('Import payload exceeds 64 MiB.');
     const elements = Array.isArray(manifest.elements) ? manifest.elements : [];
@@ -423,6 +423,7 @@ export async function importTimelineArchive(file: File, projectId: string, optio
       const size = item.size as number;
       const entry = entries.find((candidate) => candidate.name === `media/${digest.slice(7)}`);
       if (!entry) throw new Error(`Archive is missing media/${digest.slice(7)}.`);
+      await verifyStoredZipEntry(entry);
       if (!managedDigests.has(digest.slice(7))) {
         missing.push({ digest, size, filename: String(item.original_name ?? digest.slice(7)), mediaType: typeof item.media_type === 'string' ? item.media_type : 'application/octet-stream', blob: entry.blob });
         totalUpload += size;

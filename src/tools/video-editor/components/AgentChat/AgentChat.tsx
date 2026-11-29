@@ -65,8 +65,7 @@ import { TourChatPanel } from './TourChatPanel';
 import { useEditorTourRunning } from '@/shared/state/editorTourStore.ts';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors.ts';
 import { presentEditorRequests } from '../../runtime/editorRequestPresentation';
-import { useDraftSafeReload } from '@/shared/lib/updates/draftSafeReload.ts';
-import { registerPendingUpload } from '@/shared/lib/updates/draftSafeReload';
+import { registerPendingUpload, useDraftSafeReload } from '@/shared/lib/updates/draftSafeReload';
 
 export { buildRenderedTurns, type RenderedTurn, type ToolCallPair } from './buildRenderedTurns';
 

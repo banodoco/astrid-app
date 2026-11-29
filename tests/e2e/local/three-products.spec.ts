@@ -2147,33 +2147,83 @@ test('LM-5 upload reload custody: real timeline drops hold browser and App reloa
   // Delay two independent real import requests before forwarding. The first
   // reaches Runtime unchanged; the second gets a terminal refusal at the wire.
   const imports = /\/media-imports$/;
-  const held: Route[] = [];
-  const releases: Array<() => void> = [];
+  const firstName = file.name;
+  const secondName = 'lm5-second.png';
+  type HeldImport = {
+    request: Request;
+    released: boolean;
+    release: () => void;
+    terminal?: 'finished' | 'failed';
+  };
+  const held = new Map<string, HeldImport>();
+  const unexpectedImports: string[] = [];
+  const markTerminal = (request: Request, terminal: HeldImport['terminal']) => {
+    for (const attempt of held.values()) {
+      if (attempt.request === request) attempt.terminal = terminal;
+    }
+  };
+  const onFinished = (request: Request) => markTerminal(request, 'finished');
+  const onFailed = (request: Request) => markTerminal(request, 'failed');
+  page.on('requestfinished', onFinished);
+  page.on('requestfailed', onFailed);
   await page.route(imports, async route => {
-    if (route.request().method() !== 'POST') { await route.continue(); return; }
-    const index = held.length;
-    await new Promise<void>(resolve => { held.push(route); releases.push(resolve); });
-    if (index === 0) await route.continue();
+    const request = route.request();
+    if (request.method() !== 'POST') { await route.continue(); return; }
+    const name = request.headers()['x-original-name'] ?? '(missing filename)';
+    if ((name !== firstName && name !== secondName) || held.has(name)) {
+      unexpectedImports.push(name);
+      await route.abort('failed');
+      return;
+    }
+    await new Promise<void>(resolve => {
+      const attempt: HeldImport = {
+        request, released: false,
+        release: () => { attempt.released = true; resolve(); },
+      };
+      held.set(name, attempt);
+    });
+    if (name === firstName) await route.continue();
     else await route.fulfill({
       status: 413, contentType: 'application/json',
       body: JSON.stringify({ code: 'payload_too_large', message: 'LM-5 terminal upload refusal', request_id: 'lm5-refusal' }),
     });
   });
+  const expectRequestHeld = (name: string) => {
+    const attempt = held.get(name);
+    expect(attempt, `real import request for ${name}`).toBeDefined();
+    expect(attempt!.released, `${name} has not been forwarded or refused`).toBe(false);
+    expect(attempt!.terminal, `${name} has neither completed nor failed`).toBeUndefined();
+    expect(unexpectedImports).toEqual([]);
+  };
   try {
     await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, 0, THREE_PRODUCTS_REFERENCE_AT, firstAt);
-    await expect.poll(() => held.length, CEILING).toBe(1);
-    await dropFileOnTimeline(page, { ...file, name: 'lm5-second.png' }, seed3.appClipId, seed3.transitionClipId, 0, THREE_PRODUCTS_REFERENCE_AT, secondAt);
-    await expect.poll(() => held.length, CEILING).toBe(2);
+    await expect.poll(() => held.has(firstName), CEILING).toBe(true);
+    await dropFileOnTimeline(page, { ...file, name: secondName }, seed3.appClipId, seed3.transitionClipId, 0, THREE_PRODUCTS_REFERENCE_AT, secondAt);
+    await expect.poll(() => held.has(secondName), CEILING).toBe(true);
+    expect(held.size).toBe(2);
+    expectRequestHeld(firstName);
+    expectRequestHeld(secondName);
+    const first = held.get(firstName)!;
+    const second = held.get(secondName)!;
+    const firstKey = first.request.headers()['idempotency-key'];
+    const secondKey = second.request.headers()['idempotency-key'];
+    expect(firstKey).toBeTruthy();
+    expect(secondKey).toBeTruthy();
+    expect(secondKey).not.toBe(firstKey);
     expect(await browserWarns()).toBe(true);
 
     // Native browser reload: the real Chromium confirmation is dismissed,
     // leaving both uploads and the original document alive.
-    const prompted = page.waitForEvent('dialog', CEILING);
-    await page.evaluate(() => { window.setTimeout(() => window.location.reload(), 0); });
-    const dialog = await prompted;
-    expect(dialog.type()).toBe('beforeunload');
-    await dialog.dismiss();
-    expect(await noReloadFlag(page)).toBe(true);
+    const expectNativeReloadHeld = async () => {
+      const prompted = page.waitForEvent('dialog', CEILING);
+      await page.evaluate(() => { window.setTimeout(() => window.location.reload(), 0); });
+      const dialog = await prompted;
+      const kind = dialog.type();
+      await dialog.dismiss();
+      expect(kind).toBe('beforeunload');
+      expect(await noReloadFlag(page)).toBe(true);
+    };
+    await expectNativeReloadHeld();
 
     // Advertise a different served build only to exercise the mounted App's
     // own reload button. Do not replace the reload guard or the import client.
@@ -2187,28 +2237,45 @@ test('LM-5 upload reload custody: real timeline drops hold browser and App reloa
       return banner.isVisible();
     }, CEILING).toBe(true);
     const reload = banner.getByRole('button', { name: 'Reload', exact: true });
-    const expectAppHeld = async () => {
+    const expectAppHeld = async (names: string[], settled: string[] = []) => {
       await reload.click();
-      await expect(banner.getByRole('alert')).toContainText('Upload in progress', CEILING);
+      const alert = banner.getByRole('alert');
+      for (const name of names) {
+        await expect(alert).toContainText(`Timeline upload ${name}: Upload in progress`, CEILING);
+      }
+      for (const name of settled) {
+        await expect(alert).not.toContainText(`Timeline upload ${name}: Upload in progress`, CEILING);
+      }
       await expect(reload).toBeEnabled();
       expect(await noReloadFlag(page)).toBe(true);
     };
-    await expectAppHeld();
+    await expectAppHeld([firstName, secondName]);
+    expectRequestHeld(firstName);
+    expectRequestHeld(secondName);
 
-    const firstResponse = page.waitForResponse(response => response.request().method() === 'POST'
-      && imports.test(new URL(response.url()).pathname), CEILING);
-    releases[0]();
+    const firstResponse = page.waitForResponse(response => response.request() === first.request, CEILING);
+    first.release();
     expect((await firstResponse).status()).toBe(201);
-    // Wait for real placement, not just the upload response: the first
-    // placeholder is gone and the App's native publication reached Runtime.
+    await expect.poll(() => first.terminal, CEILING).toBe('finished');
+    // Wait for real placement, not just the upload response: the App's
+    // native publication must reach Runtime before checking the second owner.
     await expect.poll(async () => (await history(harness, seed3)).items.filter(entry =>
       entry.source?.via === 'app' && !original.items.some(old => old.publication_id === entry.publication_id)).length, CEILING).toBe(1);
-    await expect(page.locator('.clip-action[data-clip-id^="uploading-"]')).toHaveCount(1, CEILING);
+    // Canonical publication can replace transient rows. A rendered skeleton
+    // is not evidence of an in-flight request: track that exact File's
+    // intercepted POST and verify the remaining guard by its own label.
+    expectRequestHeld(secondName);
     expect(await browserWarns()).toBe(true);
-    await expectAppHeld();
+    await expectNativeReloadHeld();
+    await expectAppHeld([secondName], [firstName]);
+    expectRequestHeld(secondName);
 
-    releases[1]();
+    const secondResponse = page.waitForResponse(response => response.request() === second.request, CEILING);
+    second.release();
+    expect((await secondResponse).status()).toBe(413);
+    await expect.poll(() => second.terminal, CEILING).toBe('finished');
     await expect(page.getByText(/lm5-second\.png was not added:/)).toBeVisible(CEILING);
+    expect(unexpectedImports).toEqual([]);
     await expect.poll(browserWarns, CEILING).toBe(false);
     expect(await noReloadFlag(page)).toBe(true);
 
@@ -2227,8 +2294,10 @@ test('LM-5 upload reload custody: real timeline drops hold browser and App reloa
       && !original.items.some(old => old.publication_id === entry.publication_id))).toHaveLength(1);
     await sniff.expectClean(page, seed3.timelineId);
   } finally {
-    for (const release of releases) release();
+    for (const attempt of held.values()) attempt.release();
     await page.unroute(imports);
+    page.off('requestfinished', onFinished);
+    page.off('requestfailed', onFailed);
   }
 });
 

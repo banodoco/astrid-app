@@ -2100,6 +2100,135 @@ test('M2 ordinary extension batch: move and hold, Agent label, lost ACK, restart
   await sniff.expectClean(reopened, seed3.timelineId);
 });
 
+test('LM-5 upload reload custody: real timeline drops hold browser and App reload until final settlement', async ({ page, harness, astrid, seed3 }) => {
+  const sniff = new TokenSniff(secretsOf(harness, astrid));
+  await sniff.attach(page);
+  captureBoundedBrowserEvidence(page);
+  await openCommandTimeline(page, harness, seed3);
+  journey.facts.sameRealm = await expectSameRealm(page, harness, astrid);
+  const original = await history(harness, seed3);
+
+  // Use the same mounted timeline calibration and real File drop as the M2 case.
+  // A small valid image exercises the supported native placement path without
+  // depending on the separately tracked video-placement failure (#252).
+  const file = {
+    name: 'lm5-first.png',
+    type: 'image/png',
+    bytesBase64: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGP4EKDxnxLMMGrAqAGjBgwXAwCCv2cf+oH0twAAAABJRU5ErkJggg==',
+  };
+  const firstAt = 20;
+  const secondAt = 30;
+  const zoom = page.getByRole('button', { name: 'Zoom out timeline', exact: true });
+  const firstClip = page.locator(`.clip-action[data-clip-id="${seed3.appClipId}"]`).first();
+  const reference = page.locator(`.clip-action[data-clip-id="${seed3.transitionClipId}"]`).first();
+  const wrapper = page.locator('.timeline-wrapper').first();
+  await expect(firstClip).toBeVisible();
+  await expect(reference).toBeVisible();
+  await expect(wrapper).toBeVisible();
+  // The click also supplies the sticky user activation Chromium requires for
+  // the native beforeunload confirmation, unlike a synthetic DragEvent.
+  for (let i = 0; i < 6; i++) {
+    await zoom.click();
+    const [first, other, area] = await Promise.all([firstClip.boundingBox(), reference.boundingBox(), wrapper.boundingBox()]);
+    if (!first || !other || !area) throw new Error('Cannot measure upload custody drop viewport');
+    const scale = (other.x - first.x) / THREE_PRODUCTS_REFERENCE_AT;
+    expect(scale).toBeGreaterThan(0);
+    if (first.x + (secondAt + 2.5) * scale <= area.x + area.width) break;
+  }
+
+  const browserWarns = () => page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  await expect.poll(browserWarns, CEILING).toBe(false);
+  await plantNoReloadFlag(page);
+
+  // Delay two independent real import requests before forwarding. The first
+  // reaches Runtime unchanged; the second gets a terminal refusal at the wire.
+  const imports = /\/media-imports$/;
+  const held: Route[] = [];
+  const releases: Array<() => void> = [];
+  await page.route(imports, async route => {
+    if (route.request().method() !== 'POST') { await route.continue(); return; }
+    const index = held.length;
+    await new Promise<void>(resolve => { held.push(route); releases.push(resolve); });
+    if (index === 0) await route.continue();
+    else await route.fulfill({
+      status: 413, contentType: 'application/json',
+      body: JSON.stringify({ code: 'payload_too_large', message: 'LM-5 terminal upload refusal', request_id: 'lm5-refusal' }),
+    });
+  });
+  try {
+    await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, 0, THREE_PRODUCTS_REFERENCE_AT, firstAt);
+    await expect.poll(() => held.length, CEILING).toBe(1);
+    await dropFileOnTimeline(page, { ...file, name: 'lm5-second.png' }, seed3.appClipId, seed3.transitionClipId, 0, THREE_PRODUCTS_REFERENCE_AT, secondAt);
+    await expect.poll(() => held.length, CEILING).toBe(2);
+    expect(await browserWarns()).toBe(true);
+
+    // Native browser reload: the real Chromium confirmation is dismissed,
+    // leaving both uploads and the original document alive.
+    const prompted = page.waitForEvent('dialog', CEILING);
+    await page.evaluate(() => { window.setTimeout(() => window.location.reload(), 0); });
+    const dialog = await prompted;
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+    expect(await noReloadFlag(page)).toBe(true);
+
+    // Advertise a different served build only to exercise the mounted App's
+    // own reload button. Do not replace the reload guard or the import client.
+    const buildRoute = '**/build.json';
+    await page.route(buildRoute, async route => {
+      await route.fulfill({ status: 200, json: { app: 'lm5-reload-custody-witness', release: 16 } });
+    });
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    const banner = page.getByRole('status').filter({ hasText: 'Editor updated' });
+    const reload = banner.getByRole('button', { name: 'Reload', exact: true });
+    const expectAppHeld = async () => {
+      await reload.click();
+      await expect(banner.getByRole('alert')).toContainText('Upload in progress', CEILING);
+      await expect(reload).toBeEnabled();
+      expect(await noReloadFlag(page)).toBe(true);
+    };
+    await expectAppHeld();
+
+    const firstResponse = page.waitForResponse(response => response.request().method() === 'POST'
+      && imports.test(new URL(response.url()).pathname), CEILING);
+    releases[0]();
+    expect((await firstResponse).status()).toBe(201);
+    // Wait for real placement, not just the upload response: the first
+    // placeholder is gone and the App's native publication reached Runtime.
+    await expect.poll(async () => (await history(harness, seed3)).items.filter(entry =>
+      entry.source?.via === 'app' && !original.items.some(old => old.publication_id === entry.publication_id)).length, CEILING).toBe(1);
+    await expect(page.locator('.clip-action[data-clip-id^="uploading-"]')).toHaveCount(1, CEILING);
+    expect(await browserWarns()).toBe(true);
+    await expectAppHeld();
+
+    releases[1]();
+    await expect(page.getByText(/lm5-second\.png was not added:/)).toBeVisible(CEILING);
+    await expect.poll(browserWarns, CEILING).toBe(false);
+    expect(await noReloadFlag(page)).toBe(true);
+
+    // Now no upload is pending. The same App control really reloads, with no
+    // browser confirmation. The parked refusal is terminal, not a live upload.
+    await page.unroute(buildRoute);
+    await sniff.expectClean(page, seed3.timelineId);
+    const loaded = page.waitForEvent('load', CEILING);
+    await reload.click();
+    await loaded;
+    expect(await noReloadFlag(page)).toBeUndefined();
+    await expectConnected(page);
+    await openSeededTimeline(page, harness);
+    const after = await history(harness, seed3);
+    expect(after.items.filter(entry => entry.source?.via === 'app'
+      && !original.items.some(old => old.publication_id === entry.publication_id))).toHaveLength(1);
+    await sniff.expectClean(page, seed3.timelineId);
+  } finally {
+    for (const release of releases) release();
+    await page.unroute(imports);
+  }
+});
+
 test('M2 real mounted manual video drop: Runtime selection refusal is closed, native ADD recovers exactly, and undo preserves opaque data', async ({ page, context, harness, astrid, seed3 }) => {
   const sniff = new TokenSniff(secretsOf(harness, astrid));
   await sniff.attach(page);

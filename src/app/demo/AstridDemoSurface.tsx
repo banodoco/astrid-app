@@ -36,10 +36,13 @@ export interface DemoView {
  /** Transient fixture source data, keyed by the registered schema, never saved. */
  lanes?:Readonly<Record<string,readonly DataKindSourceItem[]>>;
 }
+export type DemoPatchAudit={id:string;outcome:'applied'|'duplicate'|'conflict'|'failed';error?:string};
 export interface DemoController {
  ready():boolean;
  setView(view:DemoView):void;
- applyPatch(id:string,patch:TimelinePatch):void;
+ applyPatch(id:string,patch:TimelinePatch):DemoPatchAudit|void;
+ /** Present only with explicit demo patch auditing. */
+ readPatchAudit?():readonly DemoPatchAudit[];
  play():void;
  pause():void;
  seek(seconds:number):void;
@@ -64,6 +67,8 @@ export interface AstridDemoSurfaceProps {
  themeToggle?:boolean;
  /** Recorder-only preview observation and paused delivery flush; default off. */
  captureObservation?:boolean;
+ /** Recorder-only patch outcomes; default off. */
+ patchAudit?:boolean;
 }
 const effects=createVideoEditorEffectCatalog();
 const sequences=createVideoEditorSequenceComponentCatalog();
@@ -72,9 +77,9 @@ const CHAT_PANE_WIDTH='300px';
 const renderTimeline=(actions:TimelineEditorRenderActions)=><TimelineEditorCoreBody hostObservations={PUBLIC_TIMELINE_OBSERVATIONS} {...actions}/>;
 
 /** Narrow controller over the already mounted native store. The director never owns a second editor. */
-function ControlBridge({onController,capture}:{onController:AstridDemoSurfaceProps['onController'];capture:DemoPreviewCaptureSlot|null}){
+function ControlBridge({onController,capture,patchAudit}:{onController:AstridDemoSurfaceProps['onController'];capture:DemoPreviewCaptureSlot|null;patchAudit:boolean}){
  const store=useTimelineStoreApi();const [focus,setFocus]=useState<DemoFocus>(null);
- const patches=useRef(new Map<string,string>());const schemas=useRef(new Set<string>());
+ const patches=useRef(new Map<string,string>());const audit=useRef<DemoPatchAudit[]>([]);const schemas=useRef(new Set<string>());
  useLayoutEffect(()=>{
   const state=()=>store.getState();
   const api:DemoController={
@@ -89,19 +94,23 @@ function ControlBridge({onController,capture}:{onController:AstridDemoSurfacePro
     for(const schema of schemas.current)dataKindItemsHost.replaceTransient(schema,view.lanes?.[schema]??[]);
    },
    applyPatch(id,patch){
-    if(typeof id!=='string'||!id)throw Error('Patch id must be non-empty');
-    const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,canonical(item)])):value;
-    const signature=JSON.stringify(canonical(patch));
-    const previous=patches.current.get(id);
-    if(previous!==undefined){if(previous!==signature)throw Error(`Conflicting patch id: ${id}`);return;}
-    const ops=state().timelineOps;if(!ops)throw Error('Demo timeline not ready');const validation=ops.validate(patch);
-    if(!validation.valid)throw Error(`Invalid patch: ${validation.diagnostics.map(d=>d.message).join('; ')}`);
-    const preview=ops.preview(patch);
-    const errors=preview.diagnostics.filter(d=>d.severity==='error'||d.code==='timeline-patch/asset-not-implemented');
-    if(!preview.fullyPreviewable||errors.length)throw Error(`Patch cannot be applied: ${preview.diagnostics.map(d=>d.message).join('; ')}`);
-    ops.apply(patch);
-    patches.current.set(id,signature);
+    const record=(outcome:DemoPatchAudit['outcome'],error?:unknown)=>{if(!patchAudit)return;const item:DemoPatchAudit={id,outcome,...(error===undefined?{}:{error:error instanceof Error?error.message:String(error)})};audit.current.push(item);return {...item};};
+    let conflictRecorded=false;
+    try{
+     if(typeof id!=='string'||!id)throw Error('Patch id must be non-empty');
+     const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,canonical(item)])):value;
+     const signature=JSON.stringify(canonical(patch));
+     const previous=patches.current.get(id);
+     if(previous!==undefined){if(previous!==signature){const error=Error(`Conflicting patch id: ${id}`);record('conflict',error);conflictRecorded=true;throw error;}return record('duplicate');}
+     const ops=state().timelineOps;if(!ops)throw Error('Demo timeline not ready');const validation=ops.validate(patch);
+     if(!validation.valid)throw Error(`Invalid patch: ${validation.diagnostics.map(d=>d.message).join('; ')}`);
+     const preview=ops.preview(patch);
+     const errors=preview.diagnostics.filter(d=>d.severity==='error'||d.code==='timeline-patch/asset-not-implemented');
+     if(!preview.fullyPreviewable||errors.length)throw Error(`Patch cannot be applied: ${preview.diagnostics.map(d=>d.message).join('; ')}`);
+     ops.apply(patch);patches.current.set(id,signature);return record('applied');
+    }catch(error){if(!conflictRecorded)record('failed',error);throw error;}
    },
+   ...(patchAudit?{readPatchAudit:()=>audit.current.map(item=>({...item}))}:{}),
    play(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.play();},
    pause(){const player=state().playback.previewRef.current;if(!player)throw Error('Preview not ready');player.pause();},
    seek(seconds){
@@ -117,11 +126,11 @@ function ControlBridge({onController,capture}:{onController:AstridDemoSurfacePro
    ...(capture?{observePreview:()=>capture.current?.observe()??null,flushPreview:()=>capture.current?.flush()??false}:{}),
   };
   onController(api);return()=>onController(null);
- },[store,onController,capture]);
+ },[store,onController,capture,patchAudit]);
  return focus&&focus.opacity>0?createPortal(<div aria-hidden style={{opacity:focus.opacity,pointerEvents:'none'}}><TourSpotlight rects={[focus.box]} clickable={null} reducedMotion animate={false}/></div>,document.body):null;
 }
 
-function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController,capture}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'dark'|'themeToggle'|'onController'>&{capture:DemoPreviewCaptureSlot|null}){
+function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController,capture,patchAudit}:Pick<AstridDemoSurfaceProps,'workspace'|'chat'|'chatToggle'|'dark'|'themeToggle'|'onController'>&{capture:DemoPreviewCaptureSlot|null;patchAudit:boolean}){
  const chatId=useId();
  const [chatOpen,setChatOpen]=useState(chat!==false);
  const [darkMode,setDarkMode]=useState(dark);
@@ -149,7 +158,7 @@ function Frame({workspace,chat,chatToggle,dark=true,themeToggle,onController,cap
     <TasksPaneChatSlot>{chatContent}</TasksPaneChatSlot>
    </TasksPaneSurface>
   </div>}
-  <ControlBridge onController={onController} capture={capture}/>
+  <ControlBridge onController={onController} capture={capture} patchAudit={patchAudit}/>
  </AppFrame>;
 }
 
@@ -175,7 +184,7 @@ export function AstridDemoSurface(props:AstridDemoSurfaceProps){
  useEffect(()=>()=>queryClient.clear(),[queryClient]);
  return <QueryClientProvider client={queryClient}><TooltipProvider><MemoryRouter initialEntries={['/tools/video-editor']}>
   <EditorRuntimeProvider astridElementHost={PUBLIC_ASTRID_ELEMENT_HOST} hostServices={services} dataProvider={provider} timelineId={workspace.timelineId} timelineName={workspace.timelineName} effectCatalog={effects} sequenceComponentCatalog={sequences} timelineServices={PUBLIC_TIMELINE_SERVICE_HOOKS} runtime={{assetResolver:provider,exporter:null,hostContext:{projectId:workspace.id}}} extensions={extensions} extensionStateRepository={null} enableMutationServices enableLiveServices={false} enableRenderExport={false} timelineOverlaysEnabled>
-   <DemoPreviewCaptureContext.Provider value={capture}><Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} dark={props.dark} themeToggle={props.themeToggle} onController={props.onController} capture={capture}/></DemoPreviewCaptureContext.Provider>
+   <DemoPreviewCaptureContext.Provider value={capture}><Frame workspace={workspace} chat={props.chat} chatToggle={props.chatToggle} dark={props.dark} themeToggle={props.themeToggle} onController={props.onController} capture={capture} patchAudit={props.patchAudit===true}/></DemoPreviewCaptureContext.Provider>
   </EditorRuntimeProvider>
  </MemoryRouter></TooltipProvider></QueryClientProvider>;
 }

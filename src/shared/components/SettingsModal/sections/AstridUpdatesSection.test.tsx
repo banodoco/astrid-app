@@ -450,25 +450,36 @@ describe('Updates repair entry for a direct install', () => {
 describe("Hannah's state: Release 1 after a finished storage move, Release 10 served", () => {
   // The Runtime's own report for this state (astrid-runtime tests/fixtures/field_states.json, rendered by diagnostics_report).
   const fixture = (name: string) => readFileSync(path.resolve(__dirname, '../../../lib/updates/__fixtures__', `${name}.diagnostics.txt`), 'utf8');
-  const hannah = { release: 1, app: 'current', servedRelease: 10, servedApp: 'served', behind: true, resolution: { installedRelease: 1, servedRelease: 10, releaseBehind: true } };
+  const hannah = { release: 1, app: 'current', servedRelease: 10, servedApp: 'served', behind: true, versions: renderedManifest.versions, resolution: { installedRelease: 1, servedRelease: 10, releaseBehind: true } };
   const serve = (report: string) => vi.stubGlobal('fetch', vi.fn((input: string | URL | Request) => Promise.resolve(new Response(JSON.stringify(
     String(input) === '/build.json' ? { app: 'served-app-build', release: 10 } : { report }), { status: 200, headers: { 'Content-Type': 'application/json' } }))));
 
-  it('shows Release 10 is ready with the too-old copy and the one command, never the generic line', async () => {
+  it('shows Astrid 0.0.10 is ready with the too-old copy and the one command, never the generic line', async () => {
     readStatusMock.mockResolvedValue({ health: { status: 'ok', release: 1, identity: { managed_by: null, release: 1 } } });
     statusMock.value = { available: true, state: 'none' };
     serve(fixture('hannah-before-receipt'));
     hostedCheckMock.mockResolvedValue(hannah);
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Release 10 is ready')).toBeInTheDocument();
-    expect(within(section).getByText(/^You have Release 1\. Releases before 10 can't update from this page, so this one update needs a command\. It keeps your projects\./)).toBeInTheDocument();
+    expect(await within(section).findByText('Astrid 0.0.10 is ready')).toBeInTheDocument();
+    expect(within(section).getByText(/^You have 0\.0\.1\. Versions before 0\.0\.10 can't update from this page, so this one update needs a command\. It keeps your projects\./)).toBeInTheDocument();
     expect(within(section).getByText(/Open Terminal, paste the command, press Return\./)).toBeInTheDocument();
     expect(within(section).getByText(installCommand('update'))).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
     expect(section.textContent).not.toContain("Astrid can't update itself on this computer");
     // No receipt from an installer before UR-15a: nothing claims the last update did nothing.
     expect(within(section).queryByText("The last update didn't install anything")).toBeNull();
+  });
+
+  it('uses the earlier-version fallback when the served manifest has no version metadata', async () => {
+    readStatusMock.mockResolvedValue({ health: { status: 'ok', release: 1, identity: { managed_by: null, release: 1 } } });
+    statusMock.value = { available: true, state: 'none' };
+    serve(fixture('hannah-before-receipt'));
+    hostedCheckMock.mockResolvedValue({ ...hannah, versions: undefined });
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+    expect(await within(section).findByText('An earlier version is ready')).toBeInTheDocument();
+    expect(within(section).getByText(/^You have an earlier version\. This version of Astrid can't update from this page/)).toBeInTheDocument();
   });
 
   it('says the last update did nothing and points to Download diagnostics when the receipt is not-updated', async () => {
@@ -479,7 +490,7 @@ describe("Hannah's state: Release 1 after a finished storage move, Release 10 se
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
     expect(await within(section).findByText("The last update didn't install anything")).toBeInTheDocument();
-    expect(within(section).getByText(/^Astrid is still Release 1; Release 10 is available\. This is a problem in Astrid, not something you did\. Your projects are safe\./)).toBeInTheDocument();
+    expect(within(section).getByText(/^Astrid is still 0\.0\.1; 0\.0\.10 is available\. This is a problem in Astrid, not something you did\. Your projects are safe\./)).toBeInTheDocument();
     expect(within(section).getAllByRole('button', { name: 'Download diagnostics' })).toHaveLength(2);
     expect(within(section).getByRole('button', { name: 'Copy command (try again)' })).toBeInTheDocument();
     expect(section.textContent).not.toContain("Astrid can't update itself on this computer");
@@ -496,14 +507,14 @@ describe("Hannah's state: Release 1 after a finished storage move, Release 10 se
     hostedCheckMock.mockResolvedValue(hannah);
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    await within(section).findByText('Release 10 is ready');
+    await within(section).findByText('Astrid 0.0.10 is ready');
     fireEvent.click(within(section).getByRole('button', { name: 'Diagnostics' }));
     expect(await within(section).findByText('new label line')).toBeInTheDocument();
   });
 });
 
 describe('receipts from terminal runs: each has its row, Download diagnostics and the right command', () => {
-  const behind = { release: 10, app: 'current', servedRelease: 11, servedApp: 'served', behind: true, resolution: { installedRelease: 10, servedRelease: 11, releaseBehind: true } };
+  const behind = { release: 10, app: 'current', servedRelease: 11, servedApp: 'served', behind: true, versions: renderedManifest.versions, resolution: { installedRelease: 10, servedRelease: 11, releaseBehind: true } };
   const receipt = (fields: Record<string, unknown>) => `Astrid diagnostics\nLast installer run (last-run.json): ${JSON.stringify({ format: 'astrid-last-run/v1', mode: 'update', start: 10, still: 10, target: 11, exit_code: 1, ...fields })}\nLast update result: none\n`;
   const serve = (report: string) => vi.stubGlobal('fetch', vi.fn((input: string | URL | Request) => Promise.resolve(new Response(JSON.stringify(
     String(input) === '/build.json' ? { app: 'served-app-build', release: 11 } : { report }), { status: 200, headers: { 'Content-Type': 'application/json' } }))));
@@ -520,8 +531,8 @@ describe('receipts from terminal runs: each has its row, Download diagnostics an
   const repairLine = ASTRID_COMMANDS.macLinux;
 
   it.each([
-    ['failed', { kind: 'failed', reason: 'error' }, "The update to Release 11 didn't finish", /^Astrid is still Release 10 and your projects are unchanged\. Reason: the update stopped with an error\.$/, 'Copy command (try again)', installCommand('update')],
-    ['rolled-back', { kind: 'rolled-back', reason: 'error' }, "The update to Release 11 didn't finish", /^Astrid went back to Release 10 and your projects are unchanged\. Reason: the new version didn't start\.$/, 'Copy command (try again)', installCommand('update')],
+    ['failed', { kind: 'failed', reason: 'error' }, "The update to 0.0.11 didn't finish", /^Astrid is still 0\.0\.10 and your projects are unchanged\. Reason: the update stopped with an error\.$/, 'Copy command (try again)', installCommand('update')],
+    ['rolled-back', { kind: 'rolled-back', reason: 'error' }, "The update to 0.0.11 didn't finish", /^Astrid went back to 0\.0\.10 and your projects are unchanged\. Reason: the new version didn't start\.$/, 'Copy command (try again)', installCommand('update')],
     ['disk-full', { kind: 'not-updated', reason: 'disk-space', exit_code: 3 }, 'Not enough disk space to update', /Free up space, then try again\.$/, 'Copy command (try again)', installCommand('update')],
     ['two copies', { kind: 'not-updated', reason: 'other-runtime-running', exit_code: 3 }, 'Two copies of Astrid are running', /^An older copy of Astrid started again alongside this one\./, 'Copy repair command', repairLine],
   ] as const)('%s', async (_name, fields, title, body, label, command) => {

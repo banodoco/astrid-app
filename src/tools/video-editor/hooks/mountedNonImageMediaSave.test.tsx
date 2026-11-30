@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest';
 import { createFakeIndexedDB } from 'fake-indexeddb';
 import { acceptedCommit, fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
 import type { CommitRequest, MediaSelection } from '@/integrations/runtime/timeline-commit-types.ts';
+import { ApiError } from '@/integrations/runtime/generated.ts';
+import { captureDraftReloadWitness, flushDraftsBeforeReload } from '@/shared/lib/updates/draftSafeReload';
 import { VideoEditorRuntimeProvider, type VideoEditorRuntimeContextValue } from '../contexts/VideoEditorRuntimeContext.tsx';
 import { createCommitOutbox, toOutboxJson } from '../commands/commitOutbox.ts';
 import { createLocalSaveSession } from '../commands/localSaveSession.ts';
@@ -22,7 +24,7 @@ import { useDragCoordinator } from './useDragCoordinator.ts';
 vi.mock('@/shared/lib/media/videoMetadata.ts', async original => ({
   ...await original<typeof import('@/shared/lib/media/videoMetadata.ts')>(),
   // The real browser cases, not jsdom, prove decoding of valid media.
-  extractVideoMetadata: vi.fn(async (file: File) => ({ duration_seconds: 2.5, file_size: file.size })),
+  extractVideoMetadata: vi.fn(async (file: File) => ({ duration_seconds: file.name === 'collision.webm' ? 12 : 2.5, file_size: file.size })),
 }));
 
 const scope = { realmId: 'realm', actorId: 'actor', projectId: 'project-commit', timelineId: 'timeline-commit' };
@@ -32,29 +34,41 @@ function displayHead(basis: TimelineCommandBasis) {
     headRevisionId: basis.head.revisionId, headPublicationId: basis.head.publicationId };
 }
 
-it.each(['video', 'audio'] as const)('mounts, verifies, saves and reopens a dropped %s through native ADD', async kind => {
+async function mountedNonImageSave(kind: 'video' | 'audio', scenario: 'ordinary' | 'verified-refusal' | 'collision' = 'ordinary') {
+  const collision = scenario === 'collision';
+  const definitiveRefusal = scenario !== 'ordinary';
+  const duration = collision ? 12 : 2.5;
   const track = kind === 'video' ? 'V1' : 'A1';
   const mediaType = kind === 'video' ? 'video/webm' : 'audio/wav';
-  const file = new File(['mounted fixture bytes'], kind === 'video' ? 'clip.webm' : 'clip.wav', { type: mediaType });
+  const file = new File(['mounted fixture bytes'], collision ? 'collision.webm' : kind === 'video' ? 'clip.webm' : 'clip.wav', { type: mediaType });
   const media: MediaSelection = Object.freeze({ asset: 'import-' + kind,
     generation_id: 'generation-' + kind, variant_id: 'variant-' + kind,
     object_id: 'sha256:' + 'a'.repeat(64), catalog_digest: 'sha256:' + 'b'.repeat(64) });
   const entry = { file: media.object_id, media_id: media.object_id, type: mediaType,
-    generationId: media.generation_id, variantId: media.variant_id, duration: 2.5 };
+    generationId: media.generation_id, variantId: media.variant_id, duration };
   const prepareMediaImport = vi.fn(async () => ({ provider: 'runtime', project: scope.projectId,
     importOperationId: 'operation-' + kind, assetId: media.asset,
     generationId: media.generation_id, variantId: media.variant_id, entry, mediaSelection: media }));
   let refuseSelection = true;
+  let releaseVerification: (() => void) | undefined;
+  let verificationGate: Promise<void> | undefined;
   const getProjectVerifiedMedia = vi.fn(async (_project: string, _selection: MediaSelection) => {
-    if (refuseSelection) throw new Error('selected media is not a managed project generation/variant/object');
-    return { selection: media, media_type: mediaType, size: file.size, duration_seconds: 2.5 };
+    if (refuseSelection) {
+      if (definitiveRefusal) throw new ApiError(404, 'not_found', 'selected media is not a managed project generation/variant/object');
+      throw new Error('selected media is not a managed project generation/variant/object');
+    }
+    await verificationGate;
+    return { selection: media, media_type: mediaType, size: file.size, duration_seconds: duration };
   });
   const config = createDefaultTimelineConfig();
   config.tracks = [{ id: 'V1', kind: 'visual', label: 'V1' }, { id: 'A1', kind: 'audio', label: 'A1' }];
-  config.clips = [];
-  const registry: AssetRegistry = { assets: {} };
+  config.clips = collision
+    ? [{ id: 'occupied', track: 'V1', at: 18, clipType: 'hold', hold: 5, asset: 'existing-image' }]
+    : [];
+  if (collision) config.tracks.push({ id: 'S1', kind: 'visual', label: 'S1' });
+  const registry: AssetRegistry = { assets: collision ? { 'existing-image': { file: 'existing.png', type: 'image/png' } } : {} };
   const seed = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' });
-  seed.data.canonical_document.parent_revision.payload = { config, clips: [], registry, occurrences: [], opaque: { keep: [null, false] } };
+  seed.data.canonical_document.parent_revision.payload = { config, clips: structuredClone(config.clips), registry, occurrences: [], opaque: { keep: [null, false] } };
   seed.data.canonical_document.parent_revision.content_digest = fixtureDigest(seed.data.canonical_document.parent_revision.payload);
   const initial: TimelineCommandBasis = { head: initialHead, canonicalDocument: seed.data.canonical_document };
   let durable = structuredClone(initial);
@@ -66,12 +80,13 @@ it.each(['video', 'audio'] as const)('mounts, verifies, saves and reopens a drop
     expect(request.commands).toHaveLength(1);
     const command = request.commands[0];
     expect(command).toMatchObject({ op: 'clip.add-media', select: 'parent', args: { media, row: {
-      track, asset: media.asset, clipType: 'media', hold: 2.5, from: 0, to: 2.5, speed: 1,
+      track, asset: media.asset, clipType: 'media', hold: duration, from: 0, to: duration, speed: 1,
     } } });
     expect(request.base_revision_id).toBe('r0');
     expect(request.base_publication_id).toBe('p0');
     expect(key).toEqual(expect.any(String));
     const row = structuredClone(command.args.row) as TimelineClip;
+    if (collision) expect(row.at).toBe(23);
     const next = structuredClone(durable.canonicalDocument);
     const payload = next.parent_revision.payload;
     const nextConfig = payload.config as TimelineConfig;
@@ -79,7 +94,7 @@ it.each(['video', 'audio'] as const)('mounts, verifies, saves and reopens a drop
     payload.clips = structuredClone(nextConfig.clips);
     (payload.registry as AssetRegistry).assets[media.asset] = {
       media_id: media.object_id, type: kind, generationId: media.generation_id,
-      variantId: media.variant_id, duration: 2.5,
+      variantId: media.variant_id, duration,
     };
     next.parent_revision.revision_id = 'r1';
     next.parent_revision.content_digest = fixtureDigest(payload);
@@ -134,21 +149,50 @@ it.each(['video', 'audio'] as const)('mounts, verifies, saves and reopens a drop
   }, { wrapper });
   mounted.result.current.coordinator.editAreaRef.current = area;
   try {
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 384, clientY: kind === 'audio' ? 72 : 30,
+    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: collision ? 864 : 384, clientY: kind === 'audio' ? 72 : 30,
       currentTarget: { dataset: {} }, dataTransfer: { types: ['Files'], files: [file],
         items: [{ kind: 'file', type: mediaType }], getData: () => '' } } as unknown as React.DragEvent<HTMLDivElement>;
+    if (collision) {
+      // The browser trace's V1 has an existing 18–23s clip. The generic 5s
+      // ghost at 20s would route to S1; native media must keep the pointer lane.
+      const ghost = mounted.result.current.coordinator.update({ clientX: 864, clientY: 30, sourceKind: 'visual' });
+      expect(ghost).toMatchObject({ pointerTrackId: 'V1', trackId: 'S1', time: 20 });
+    }
     await act(async () => { mounted.result.current.drop.onTimelineDragOver(event); await mounted.result.current.drop.onTimelineDrop(event); });
     await waitFor(() => expect(mounted.result.current.drop.parkedDrops).toHaveLength(1));
-    expect(prepareMediaImport).toHaveBeenCalledWith(file, { filename: file.name, mediaType, durationSeconds: 2.5 });
+    expect(prepareMediaImport).toHaveBeenCalledWith(file, { filename: file.name, mediaType, durationSeconds: duration });
     expect(getProjectVerifiedMedia).toHaveBeenCalledWith(scope.projectId, media);
     expect(getProjectVerifiedMedia.mock.calls[0][1]).toBe(media);
     expect(captures).toHaveLength(0);
     expect(send).not.toHaveBeenCalled();
     expect(durable).toEqual(initial);
-    expect(mounted.result.current.commit.dataRef.current!.rows.flatMap(row => row.actions)
-      .filter(action => action.id.startsWith('uploading-'))).toHaveLength(1);
+    if (definitiveRefusal) {
+      expect(mounted.result.current.commit.dataRef.current!.rows.flatMap(row => row.actions)
+        .filter(action => action.id.startsWith('uploading-'))).toHaveLength(0);
+      expect(mounted.result.current.commit.pendingOpsRef.current).toBe(0);
+      expect(captureDraftReloadWitness('reload')()).toBe(true);
+    } else {
+      expect(mounted.result.current.commit.dataRef.current!.rows.flatMap(row => row.actions)
+        .filter(action => action.id.startsWith('uploading-'))).toHaveLength(1);
+    }
     refuseSelection = false;
-    await act(async () => { await mounted.result.current.drop.parkedDrops[0].tryAgain(); });
+    if (definitiveRefusal) {
+      verificationGate = new Promise<void>(resolve => { releaseVerification = resolve; });
+      let retry!: Promise<void>;
+      act(() => { retry = mounted.result.current.drop.parkedDrops[0].tryAgain(); });
+      try {
+        await waitFor(() => expect(getProjectVerifiedMedia).toHaveBeenCalledTimes(2));
+        expect(mounted.result.current.commit.pendingOpsRef.current).toBe(1);
+        expect(mounted.result.current.commit.dataRef.current!.rows.find(row => row.id === track)?.actions
+          .filter(action => action.id.startsWith('uploading-'))).toHaveLength(1);
+        expect(captureDraftReloadWitness('reload')()).toBe(false);
+        await expect(flushDraftsBeforeReload('reload')).rejects.toThrow('Upload in progress');
+      } finally {
+        await act(async () => { releaseVerification?.(); await retry; });
+      }
+    } else {
+      await act(async () => { await mounted.result.current.drop.parkedDrops[0].tryAgain(); });
+    }
     await Promise.all(captures);
     expect(captures).toHaveLength(1);
     expect(mounted.result.current.drop.parkedDrops).toHaveLength(0);
@@ -172,9 +216,18 @@ it.each(['video', 'audio'] as const)('mounts, verifies, saves and reopens a drop
     const fresh = renderHook(() => useTimelineCommit({ initialData: reopened, eventBus: new TimelineEventBus(),
       lastSavedSignatureRef: { current: reopened.stableSignature } }));
     try {
-      expect(fresh.result.current.dataRef.current!.config.clips).toEqual([expect.objectContaining(row)]);
-      expect(fresh.result.current.dataRef.current!.rows.find(item => item.id === track)?.actions)
-        .toEqual([expect.objectContaining({ id: row.id })]);
+      if (collision) {
+        expect(fresh.result.current.dataRef.current!.config.clips).toEqual([
+          expect.objectContaining({ id: 'occupied', track: 'V1', at: 18, hold: 5 }), expect.objectContaining(row),
+        ]);
+        expect(fresh.result.current.dataRef.current!.rows.find(item => item.id === 'S1')?.actions).toEqual([]);
+        expect(fresh.result.current.dataRef.current!.rows.find(item => item.id === track)?.actions)
+          .toEqual([expect.objectContaining({ id: 'occupied' }), expect.objectContaining({ id: row.id })]);
+      } else {
+        expect(fresh.result.current.dataRef.current!.config.clips).toEqual([expect.objectContaining(row)]);
+        expect(fresh.result.current.dataRef.current!.rows.find(item => item.id === track)?.actions)
+          .toEqual([expect.objectContaining({ id: row.id })]);
+      }
       expect(fresh.result.current.dataRef.current!.registry.assets[media.asset]).toMatchObject({
         media_id: media.object_id, generationId: media.generation_id, variantId: media.variant_id,
       });
@@ -185,4 +238,16 @@ it.each(['video', 'audio'] as const)('mounts, verifies, saves and reopens a drop
     await session.dispose();
     timeline.remove();
   }
+}
+
+it.each(['video', 'audio'] as const)('mounts, verifies, saves and reopens a dropped %s through native ADD', async kind => {
+  await mountedNonImageSave(kind);
+});
+
+it.each(['video', 'audio'] as const)('removes a definitively refused %s row while retaining guarded retry and native save', async kind => {
+  await mountedNonImageSave(kind, 'verified-refusal');
+});
+
+it('keeps native video on its V1 pointer lane when the generic ghost redirects to S1', async () => {
+  await mountedNonImageSave('video', 'collision');
 });

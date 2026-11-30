@@ -497,7 +497,7 @@ export interface UseExternalDropResult {
   onTimelineDragOver: (event: React.DragEvent<HTMLDivElement>) => void;
   onTimelineDragLeave: (event: React.DragEvent<HTMLDivElement>) => void;
   onTimelineDrop: (event: React.DragEvent<HTMLDivElement>) => void;
-  /** Dropped files that were not added: each keeps its placeholder until Try again places it or Discard removes it. */
+  /** Dropped files that were not added: retry/discard stays available even if a verified refusal removes the provisional row. */
   parkedDrops: ParkedDrop[];
 }
 

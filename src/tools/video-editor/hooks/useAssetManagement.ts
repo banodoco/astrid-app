@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { DataProvider } from '@/tools/video-editor/data/DataProvider.ts';
 import type { MediaSelection, VerifiedMedia } from '@/integrations/runtime/timeline-commit-types.ts';
+import { ApiError } from '@/integrations/runtime/generated.ts';
 import { snapToFrameGrid } from '@/tools/video-editor/lib/time-grid.ts';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { GenerationDropData } from '@/shared/lib/dnd/dragDrop.ts';
@@ -186,6 +187,9 @@ const DECLINED_DETAIL: Record<string, string> = {
 export const fileNotAddedMessage = (reason: string): string =>
   `The file was not added to the timeline. ${DECLINED_DETAIL[reason] ?? reason}`;
 
+/** A definitive selection refusal is not a clip, but the dropped File can still be retried. */
+export class NonImageSelectionRefused extends Error {}
+
 /** Prepare a local non-image drop with the same catalog identity that native ADD will use.
  * This is a read-only verification of the import, not a new selection or registry write.
  */
@@ -225,14 +229,24 @@ export async function prepareVerifiedNonImageDrop(
     || !media.generation_id || !media.variant_id
     || !/^sha256:[0-9a-f]{64}$/.test(media.object_id)
     || !/^sha256:[0-9a-f]{64}$/.test(media.catalog_digest)) {
-    throw new Error('The imported media does not have an exact selection in this project');
+    throw new NonImageSelectionRefused('The imported media does not have an exact selection in this project');
   }
-  const verified = await reader.getProjectVerifiedMedia(projectId, media);
+  let verified: VerifiedMedia;
+  try {
+    verified = await reader.getProjectVerifiedMedia(projectId, media);
+  } catch (error) {
+    // A Runtime not_found for the exact verified selection is a definitive
+    // refusal, not an unavailable transport or an uncertain import ACK.
+    if (error instanceof ApiError && error.status === 404 && error.code === 'not_found') {
+      throw new NonImageSelectionRefused(error.message);
+    }
+    throw error;
+  }
   if (canonicalJsonStringify(verified.selection) !== canonicalJsonStringify(media)
     || verified.media_type.split('/')[0] !== kind || verified.size !== file.size
     || typeof verified.duration_seconds !== 'number'
     || !Number.isFinite(verified.duration_seconds) || verified.duration_seconds <= 0) {
-    throw new Error('The verified project media does not match the imported file');
+    throw new NonImageSelectionRefused('The verified project media does not match the imported file');
   }
   const entry = {
     ...imported.entry, type: verified.media_type, duration: verified.duration_seconds,

@@ -24,7 +24,7 @@ import {
   type TimelineData,
 } from '@/tools/video-editor/lib/timeline-data.ts';
 import { getAssetResolutionToken } from '@/tools/video-editor/lib/asset-registry.ts';
-import type { UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
+import { NonImageSelectionRefused, type UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
 import type { TimelineProvisionedAsset } from '@/tools/video-editor/commands/provisioning.ts';
 import type { DragCoordinator } from '@/tools/video-editor/hooks/useDragCoordinator.ts';
 import type {
@@ -298,7 +298,7 @@ export async function handleFileDrop({
   mediaImportForImageVideo?: boolean;
   prepareNonImageDrop?: (file: File, kind: 'video' | 'audio', projectId: string | undefined) => Promise<TimelineProvisionedAsset>;
   onAssetDropError?: (error: unknown) => void;
-  /** A dropped file was not added: its placeholder stays and this is how the user retries or discards it. */
+  /** A dropped file was not added: retain its File for retry/discard, even when a verified refusal removes its placeholder. */
   onDropParked?: (drop: ParkedDrop) => void;
   /** A parked drop ended (placed, or discarded): stop offering it. */
   onDropSettled?: (id: string) => void;
@@ -336,6 +336,18 @@ export async function handleFileDrop({
         if (managedImageTrackId) {
           targetTrackId = managedImageTrackId;
           compatibleTrackId = managedImageTrackId;
+          forceNewTrack = false;
+        }
+        // The generic five-second ghost can resolve a collision by moving to
+        // a different visual lane (including a shot-owned lane). The verified
+        // ADD must instead plan its real duration on the intended compatible
+        // pointer lane; the mounted planner can snap there or refuse.
+        const nonImagePointer = managedNonImage && !dropPosition.isReject && dropPosition.plan?.valid !== false && dropPosition.pointerTrackId
+          ? dataRef.current.tracks.find(track => track.id === dropPosition.pointerTrackId && track.kind === kind)
+          : undefined;
+        if (nonImagePointer) {
+          targetTrackId = nonImagePointer.id;
+          compatibleTrackId = nonImagePointer.id;
           forceNewTrack = false;
         }
 
@@ -429,7 +441,8 @@ export async function handleFileDrop({
           continue;
         }
 
-        const clipTime = dropPosition.time + timeOffset;
+        const clipTime = (nonImagePointer && nonImagePointer.id !== dropPosition.trackId
+          ? dropPosition.plan?.pointerTime ?? dropPosition.time : dropPosition.time) + timeOffset;
         timeOffset += defaultClipDuration;
         // A save landing during the upload moves the head, and that must not cancel the drop: the clip is placed on the
         // document as it is now. The drop is abandoned only when it no longer has a place: another timeline, or its
@@ -558,11 +571,16 @@ export async function handleFileDrop({
           return reason;
         };
 
-        // A drop that is not added never vanishes: the placeholder stays on the timeline, labelled with the plain
-        // reason, and the drop is offered as Try again / Discard (the retained File is uploaded and placed again).
-        const parkAs = (reason: string) => {
+        // Park the File and the plain reason independently of the provisional
+        // row. An unavailable upload keeps its labelled row; a definitive
+        // verified-selection refusal must leave no phantom timeline clip.
+        let hiddenRefusedPlaceholder = false;
+        const parkAs = (reason: string, hideRefusedPlaceholder = false) => {
           const current = dataRef.current;
-          if (current?.meta?.[skeletonId]) {
+          if (hideRefusedPlaceholder) {
+            hiddenRefusedPlaceholder = true;
+            removeSkeleton();
+          } else if (current?.meta?.[skeletonId]) {
             applyEdit({ type: 'rows', rows: current.rows,
               metaUpdates: { [skeletonId]: { ...skeletonMeta, asset: `uploading:${file.name} (not added: ${reason})` } } }, { save: false });
           }
@@ -574,6 +592,21 @@ export async function handleFileDrop({
         const run = async (releaseAttempt = registerPendingUpload(`Timeline upload ${file.name}`)): Promise<void> => {
           pendingOpsRef.current += 1;
           try {
+            if (hiddenRefusedPlaceholder) {
+              const current = currentDropData();
+              if (!current) {
+                abandonDrop();
+                return;
+              }
+              // A retry is an active upload again. Restore only this drop's
+              // original transient action in its retained project/track.
+              if (!current.meta?.[skeletonId] && !current.rows.some(row => row.actions.some(action => action.id === skeletonId))) {
+                applyEdit({ type: 'rows', rows: current.rows.map(row => row.id === dropTrackId
+                  ? { ...row, actions: [...row.actions, skeletonAction] } : row),
+                  metaUpdates: { [skeletonId]: skeletonMeta } }, { save: false });
+              }
+              hiddenRefusedPlaceholder = false;
+            }
             const current = dataRef.current;
             if (current?.meta?.[skeletonId]) {
               applyEdit({ type: 'rows', rows: current.rows, metaUpdates: { [skeletonId]: skeletonMeta } }, { save: false });
@@ -584,7 +617,8 @@ export async function handleFileDrop({
           } catch (error) {
             console.error('[drop] Upload failed:', error);
             onAssetDropError?.(error);
-            parkAs(error instanceof Error && error.message ? error.message : 'The upload failed.');
+            parkAs(error instanceof Error && error.message ? error.message : 'The upload failed.',
+              Boolean(managedNonImage && error instanceof NonImageSelectionRefused));
           } finally {
             pendingOpsRef.current -= 1;
             releaseAttempt();

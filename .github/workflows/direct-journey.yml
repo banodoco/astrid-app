@@ -354,7 +354,10 @@ jobs:
           set -euo pipefail
           allow=config/testing/direct-journey-expected-failures.json
           if [[ -n "$CASE_TITLE" ]]; then
-            jq -e --arg title "$CASE_TITLE"               '[.. | objects | select(.title? == $title and has("tests")) | .tests[]] | length == 1' "$REPORT" >/dev/null
+            jq -e --arg title "$CASE_TITLE" '
+              [.. | objects | select(has("title") and has("tests")) | . as $spec
+               | .tests[] | select(has("results")) | $spec.title] == [$title]
+            ' "$REPORT" >/dev/null
             selected_allow="$RUNNER_TEMP/three-products-selected-allowlist.json"
             jq --arg title "$CASE_TITLE" '."three-products" |= map(select(.title == $title))' "$allow" > "$selected_allow"
             allow="$selected_allow"

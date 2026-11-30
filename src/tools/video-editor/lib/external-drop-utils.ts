@@ -138,7 +138,7 @@ export function removeAction(rows: TimelineData['rows'], actionId: string) {
 
 export function inferFileDropKind(file: File): TrackKind {
   const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-  return ['.mp3', '.wav', '.aac', '.m4a'].includes(extension) ? 'audio' : 'visual';
+  return file.type.startsWith('audio/') || ['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac'].includes(extension) ? 'audio' : 'visual';
 }
 
 export function isImageFile(file: File): boolean {
@@ -274,6 +274,7 @@ export async function handleFileDrop({
   dropAsset,
   directAssetUploadAllFiles = false,
   mediaImportForImageVideo = false,
+  prepareNonImageDrop,
   onAssetDropError,
   onDropParked,
   onDropSettled,
@@ -295,6 +296,7 @@ export async function handleFileDrop({
   dropAsset: UseAssetManagementResult['handleAssetDrop'];
   directAssetUploadAllFiles?: boolean;
   mediaImportForImageVideo?: boolean;
+  prepareNonImageDrop?: (file: File, kind: 'video' | 'audio', projectId: string | undefined) => Promise<TimelineProvisionedAsset>;
   onAssetDropError?: (error: unknown) => void;
   /** A dropped file was not added: its placeholder stays and this is how the user retries or discards it. */
   onDropParked?: (drop: ParkedDrop) => void;
@@ -325,6 +327,8 @@ export async function handleFileDrop({
           ? null
           : getCompatibleTrackId(dataRef.current.tracks, targetTrackId, kind, selectedTrackId);
         const isImageVideo = isImageFile(file) || isVideoFile(file);
+        const managedNonImage = prepareNonImageDrop && !isImageFile(file)
+          && (kind === 'audio' || isVideoFile(file));
         const managedImageTrackId = directAssetUploadAllFiles && mediaImportForImageVideo
           && files.length === 1 && isImageFile(file)
           ? dropPosition.pointerTrackId
@@ -345,7 +349,7 @@ export async function handleFileDrop({
 
         // Runtime rejects objects above this boundary. Check before creating a
         // temporary uploading clip so an oversized local file is side-effect free.
-        if (isImageVideo && mediaImportForImageVideo && file.size > RUNTIME_MEDIA_IMPORT_MAX_BYTES) {
+        if ((isImageVideo || managedNonImage) && mediaImportForImageVideo && file.size > RUNTIME_MEDIA_IMPORT_MAX_BYTES) {
           try {
             assertRuntimeMediaImportSize(file);
           } catch (error) {
@@ -358,7 +362,7 @@ export async function handleFileDrop({
         // settlement so the gallery generation and the timeline placement share
         // one catalog identity. Other file kinds can still use the provider's
         // generic prepared-object path.
-        if (directAssetUploadAllFiles && !isImageVideo) {
+        if (directAssetUploadAllFiles && !isImageVideo && !managedNonImage) {
           try {
             if (!prepareAssetUpload) {
               throw new Error('This editor backend does not support prepared asset placement');
@@ -412,7 +416,7 @@ export async function handleFileDrop({
         // Generic files have no generation-upload fallback. Fail before creating
         // a track or a skeleton when the provider cannot prepare a placement-owned
         // asset, so unsupported preparation stays side-effect free.
-        if (!isImageFile(file) && !isVideoFile(file) && !prepareAssetUpload) {
+        if (!managedNonImage && !isImageFile(file) && !isVideoFile(file) && !prepareAssetUpload) {
           onAssetDropError?.(new Error('This editor backend does not support prepared asset placement'));
           continue;
         }
@@ -496,6 +500,15 @@ export async function handleFileDrop({
               (message) => { declinedBecause = message; })
               ? undefined
               : declinedBecause ?? NOT_PLACED_REASON;
+
+          if (managedNonImage && prepareNonImageDrop) {
+            const preparedAsset = await prepareNonImageDrop(file, kind === 'audio' ? 'audio' : 'video', dropTimeline.projectId);
+            if (!currentDropData()) {
+              abandonDrop();
+              return undefined;
+            }
+            return place(preparedAsset, dropTrackId);
+          }
 
           if (isImageFile(file)) {
             const generationData = await uploadImageGeneration(file);

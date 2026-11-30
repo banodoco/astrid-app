@@ -1,4 +1,7 @@
 import { useCallback } from 'react';
+import type { DataProvider } from '@/tools/video-editor/data/DataProvider.ts';
+import type { MediaSelection, VerifiedMedia } from '@/integrations/runtime/timeline-commit-types.ts';
+import { snapToFrameGrid } from '@/tools/video-editor/lib/time-grid.ts';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { GenerationDropData } from '@/shared/lib/dnd/dragDrop.ts';
 import { normalizeAndPresentError } from '@/shared/lib/errorHandling/runtimeError.ts';
@@ -17,6 +20,7 @@ import {
 } from '@/tools/video-editor/data/AssetResolver.ts';
 import type { TimelineProvisionedAsset } from '@/tools/video-editor/commands/provisioning.ts';
 import {
+  roundTimelineTime,
   type TimelineData,
 } from '@/tools/video-editor/lib/timeline-data.ts';
 import {
@@ -182,6 +186,64 @@ const DECLINED_DETAIL: Record<string, string> = {
 export const fileNotAddedMessage = (reason: string): string =>
   `The file was not added to the timeline. ${DECLINED_DETAIL[reason] ?? reason}`;
 
+/** Prepare a local non-image drop with the same catalog identity that native ADD will use.
+ * This is a read-only verification of the import, not a new selection or registry write.
+ */
+export async function prepareVerifiedNonImageDrop(
+  provider: DataProvider,
+  projectId: string | undefined,
+  file: File,
+  kind: 'video' | 'audio',
+): Promise<TimelineProvisionedAsset> {
+  if (!projectId || !provider.prepareMediaImport) {
+    throw new Error('Local media drop requires a selected Runtime project');
+  }
+  const reader = provider as DataProvider & {
+    getProjectVerifiedMedia?: (project: string, selection: MediaSelection) => Promise<VerifiedMedia>;
+  };
+  if (typeof reader.getProjectVerifiedMedia !== 'function') {
+    throw new Error('This editor backend cannot verify project media');
+  }
+  assertRuntimeMediaImportSize(file);
+  // The existing video element metadata probe can read audio-only resources
+  // too; only duration is needed. It uses an object URL, not a whole-file read.
+  const { duration_seconds: duration } = await extractVideoMetadata(file);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('The media has no readable duration');
+  const extension = file.name.split('.').at(-1)?.toLowerCase();
+  const mediaType = file.type.startsWith(kind + '/') ? file.type
+    : kind === 'video' ? (extension === 'webm' ? 'video/webm' : 'video/mp4')
+      : extension === 'wav' ? 'audio/wav' : extension === 'aac' ? 'audio/aac'
+        : extension === 'm4a' ? 'audio/mp4' : extension === 'ogg' ? 'audio/ogg'
+          : extension === 'flac' ? 'audio/flac' : 'audio/mpeg';
+  const imported = await provider.prepareMediaImport(file, {
+    filename: file.name, mediaType, durationSeconds: duration,
+  });
+  const media = imported.mediaSelection;
+  if (imported.provider !== 'runtime' || imported.project !== projectId || !media
+    || media.asset !== imported.assetId || media.generation_id !== imported.generationId
+    || media.variant_id !== imported.variantId || media.object_id !== imported.entry.media_id
+    || !media.generation_id || !media.variant_id
+    || !/^sha256:[0-9a-f]{64}$/.test(media.object_id)
+    || !/^sha256:[0-9a-f]{64}$/.test(media.catalog_digest)) {
+    throw new Error('The imported media does not have an exact selection in this project');
+  }
+  const verified = await reader.getProjectVerifiedMedia(projectId, media);
+  if (canonicalJsonStringify(verified.selection) !== canonicalJsonStringify(media)
+    || verified.media_type.split('/')[0] !== kind || verified.size !== file.size
+    || typeof verified.duration_seconds !== 'number'
+    || !Number.isFinite(verified.duration_seconds) || verified.duration_seconds <= 0) {
+    throw new Error('The verified project media does not match the imported file');
+  }
+  const entry = {
+    ...imported.entry, type: verified.media_type, duration: verified.duration_seconds,
+    generationId: imported.generationId, variantId: imported.variantId,
+    ...(kind === 'video' && Number.isInteger(verified.width) && Number.isInteger(verified.height)
+      && verified.width! > 0 && verified.height! > 0 ? { resolution: `${verified.width}x${verified.height}` } : {}),
+  };
+  return { assetKey: imported.assetId, mediaType: kind, durationSeconds: verified.duration_seconds,
+    entry, source: 'registered', mediaSelection: media };
+}
+
 export function useAssetManagement({
   store,
   dataRef,
@@ -317,7 +379,12 @@ export function useAssetManagement({
       insertAtTop,
       removeClipId,
     });
-    if (removeClipId !== undefined && prepared.mediaType === 'image' && prepared.mediaSelection) {
+    if (removeClipId !== undefined && prepared.mediaSelection) {
+      const nonImage = prepared.mediaType !== 'image';
+      const assetKind = prepared.mediaType === 'audio' ? 'audio' : 'visual';
+      if (nonImage && (!selectedProjectId || current.head?.projectId !== selectedProjectId
+        || typeof prepared.durationSeconds !== 'number' || !Number.isFinite(prepared.durationSeconds)
+        || prepared.durationSeconds <= 0)) return decline('media-selection-invalid', 'provisioned-asset');
       let media = prepared.mediaSelection;
       let existing = current.registry.assets[prepared.assetKey];
       const composition = current.config.app?.canonicalComposition as {
@@ -337,7 +404,7 @@ export function useAssetManagement({
       // Agent's clip.add-media is the authority on the document itself.
       const tracks = current.tracks.filter(track => track.id === trackId);
       if (tracks.length !== 1 || current.rows.filter(row => row.id === trackId).length !== 1) return decline('track-missing', 'preserved_track_unavailable');
-      if (tracks[0].kind !== 'visual' || tracks[0].role === 'source') return decline('track-unsuitable', 'preserved_track_unavailable');
+      if (tracks[0].kind !== assetKind || tracks[0].role === 'source') return decline('track-unsuitable', 'preserved_track_unavailable');
       if (['active', 'enabled'].some(key => Reflect.get(tracks[0], key) === false)
         || ['disabled', 'hidden', 'deleted'].some(key => Reflect.get(tracks[0], key) === true)) return decline('track-hidden-or-disabled', 'preserved_track_unavailable');
       if (!Number.isFinite(time) || time < 0) return decline('time-invalid', 'The drop position is not valid.');
@@ -352,7 +419,11 @@ export function useAssetManagement({
       // no other fields); the Agent refuses any other binding as dependency_changed. Otherwise take a new key.
       const exactBinding = (entry: typeof existing) => {
         if (!entry) return false;
-        const expected: Record<string, unknown> = { media_id: media.object_id, type: 'image' };
+        const expected: Record<string, unknown> = { media_id: media.object_id, type: prepared.mediaType };
+        if (nonImage) {
+          expected.duration = prepared.durationSeconds;
+          if (prepared.mediaType === 'video' && prepared.entry.resolution) expected.resolution = prepared.entry.resolution;
+        }
         if (media.generation_id) expected.generationId = media.generation_id;
         if (media.variant_id) expected.variantId = media.variant_id;
         // The upload's own entry already in the local registry is this session's earlier drop of the same
@@ -364,7 +435,9 @@ export function useAssetManagement({
         const suffix = media.object_id.slice('sha256:'.length, 'sha256:'.length + 12);
         let key = `${prepared.assetKey}-${suffix}`;
         for (let n = 2; current.registry.assets[key] && !exactBinding(current.registry.assets[key]); n++) key = `${prepared.assetKey}-${suffix}-${n}`;
-        prepared = { ...prepared, assetKey: key, mediaSelection: { ...media, asset: key } };
+        // A native parent birth can use a separate row alias. Do not
+        // rewrite the non-image Runtime selection after its verified read.
+        prepared = { ...prepared, assetKey: key, mediaSelection: nonImage ? media : { ...media, asset: key } };
         media = prepared.mediaSelection!;
         existing = current.registry.assets[key];
       }
@@ -389,12 +462,34 @@ export function useAssetManagement({
       // A2 still owns the semantic command, original basis and durable save.
       const local = { ...current,
         rows: current.rows.map(row => ({ ...row, actions: row.actions.filter(action => action.id !== effectiveRemoveClipId) })) };
-      const target = planAssetDropTarget({ current: local, assetKind: 'visual', trackId,
-        selectedTrackId: getSelectedTrackId(), time, duration: 5 });
+      const duration = nonImage ? prepared.durationSeconds! : 5;
+      const target = planAssetDropTarget({ current: local, assetKind, trackId,
+        selectedTrackId: getSelectedTrackId(), time, duration });
       if (!target.ok || target.trackId !== trackId || target.preparedCurrent !== local) return declined('placement');
+      let start = target.snappedTime ?? time;
+      let clipSpanSeconds: number | undefined;
+      let hold: number | undefined;
+      if (nonImage) {
+        const fps = current.output.fps;
+        if (!Number.isFinite(fps) || fps <= 0) return declined('placement');
+        start = snapToFrameGrid(start, fps);
+        // Match rowsToConfig's frame grid without rounding past the
+        // verified source duration.
+        let frames = Math.floor(duration * fps);
+        const span = () => roundTimelineTime(roundTimelineTime(start + frames / fps) - roundTimelineTime(start));
+        if (span() > duration) frames--;
+        hold = span();
+        if (frames < 1 || hold <= 0 || hold > duration) return declined('placement');
+        clipSpanSeconds = frames / fps;
+      }
       const edit = buildAssetDropEdit({ current: local, assetKey: prepared.assetKey, assetEntry: playableEntry,
-        trackId: target.trackId, time: target.snappedTime ?? time });
+        trackId: target.trackId, time: start, clipSpanSeconds });
       if (!edit) return declined('placement');
+      if (nonImage) {
+        // The mounted row serializer preserves explicit source fields on held
+        // clips. Agent ADD requires both hold and a matching source window.
+        Object.assign(edit.metaUpdates[edit.clipId], { hold, from: 0, to: hold, speed: 1 });
+      }
       getApplyEdit()({ type: 'rows', rows: edit.rows, metaUpdates: edit.metaUpdates,
         metaDeletes: effectiveRemoveClipId ? [effectiveRemoveClipId] : [],
         clipOrderOverride: edit.clipOrderOverride,

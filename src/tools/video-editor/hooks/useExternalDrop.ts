@@ -20,7 +20,7 @@ import {
 } from '@/tools/video-editor/lib/timeline-asset-plans.ts';
 import type { DragCoordinator } from '@/tools/video-editor/hooks/useDragCoordinator.ts';
 import { buildAssetDropEdit } from '@/tools/video-editor/lib/timeline-asset-plans.ts';
-import type { UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
+import { prepareVerifiedNonImageDrop, type UseAssetManagementResult } from '@/tools/video-editor/hooks/useAssetManagement.ts';
 import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import type {
   TimelineApplyEdit,
@@ -83,6 +83,7 @@ async function dispatchTimelineDrop({
   dropAsset,
   directAssetUploadAllFiles,
   mediaImportForImageVideo,
+  prepareNonImageDrop,
   onAssetDropError,
   onDropParked,
   onDropSettled,
@@ -106,6 +107,7 @@ async function dispatchTimelineDrop({
   dropAsset: UseAssetManagementResult['handleAssetDrop'];
   directAssetUploadAllFiles: boolean;
   mediaImportForImageVideo: boolean;
+  prepareNonImageDrop?: (file: File, kind: 'video' | 'audio', projectId: string | undefined) => ReturnType<typeof prepareVerifiedNonImageDrop>;
   onAssetDropError?: (error: unknown) => void;
   onDropParked?: (drop: ParkedDrop) => void;
   onDropSettled?: (id: string) => void;
@@ -143,6 +145,7 @@ async function dispatchTimelineDrop({
     dropAsset,
     directAssetUploadAllFiles,
     mediaImportForImageVideo,
+    prepareNonImageDrop,
     onAssetDropError,
     onDropParked,
     onDropSettled,
@@ -494,7 +497,7 @@ export interface UseExternalDropResult {
   onTimelineDragOver: (event: React.DragEvent<HTMLDivElement>) => void;
   onTimelineDragLeave: (event: React.DragEvent<HTMLDivElement>) => void;
   onTimelineDrop: (event: React.DragEvent<HTMLDivElement>) => void;
-  /** Dropped files that were not added: each keeps its placeholder until Try again places it or Discard removes it. */
+  /** Dropped files that were not added: retry/discard stays available even if a verified refusal removes the provisional row. */
   parkedDrops: ParkedDrop[];
 }
 
@@ -716,6 +719,9 @@ export function useExternalDrop({
       dropAsset,
       directAssetUploadAllFiles,
       mediaImportForImageVideo,
+      prepareNonImageDrop: directAssetUploadAllFiles && mediaImportForImageVideo
+        ? (file, kind, projectId) => prepareVerifiedNonImageDrop(runtime.provider, projectId, file, kind)
+        : undefined,
       onAssetDropError: (error) => {
         runtime.toast.error('Failed to save asset', {
           ...(error instanceof Error && error.message ? { description: error.message } : {}),
@@ -746,6 +752,7 @@ export function useExternalDrop({
     mediaImportForImageVideo,
     isManagedImageFileDrag,
     runtime.timelineEditability,
+    runtime.provider,
     runtime.toast,
     shots,
     finalVideoMap,

@@ -2309,12 +2309,95 @@ test('LM-5 upload reload custody: real timeline drops hold browser and App reloa
   }
 });
 
+// Each LM-4 case has its own worker fixture pool (as with nativeNoneTest
+// below), hence a new harness/realm and the ordinary three-products seed.
+// The one-worker config serializes access to the well-known door port.
+// Distinct worker fixture values prevent either successful or failed
+// publications in one case from becoming another case's setup.
+function isolatedLm4Test(caseId: 'M2' | 'video' | 'audio') {
+  return test.extend<object, { lm4FixtureCase: string; seed3: ThreeProductsSeed }>({
+    lm4FixtureCase: [caseId, { scope: 'worker' }],
+    seed3: [async ({ harness, lm4FixtureCase }, use) => {
+      if (harness.attachment) throw new Error(`LM-4 ${lm4FixtureCase} requires a fresh owned Runtime realm`);
+      await use(await harness.seedThreeProducts());
+    }, { scope: 'worker', timeout: 240_000 }],
+  });
+}
+
+type Lm4AnchorRow = { id: string; track: string; at: number; from: number; to: number; speed: number; hold?: number };
+type Lm4ParentFixture = {
+  first: Lm4AnchorRow;
+  reference: Lm4AnchorRow;
+  rows: Lm4AnchorRow[];
+  tracks: Array<Record<string, unknown>>;
+  occurrences: Array<{ occurrence_id: string; shot_id: string; track?: string; placement?: { track?: string } }>;
+};
+
+// Check the actual canonical read, not a declared fixture constant or
+// a count of whatever the preceding journey left in the browser.
+function lm4PristineParent(harness: DirectHarness, seed: ThreeProductsSeed, baseline: HistoryPage, raw: Record<string, any>): Lm4ParentFixture {
+  expect(harness.attachment, 'LM-4 must own its fresh realm').toBeNull();
+  expect(seed.timelineId).toBe(harness.seed.timelineId);
+  expect(baseline.head.revision_id, 'LM-4 must start at its own native seed publication').toBe(seed.headRevisionId);
+  expect(raw.revision_id).toBe(baseline.head.revision_id);
+  const rows = raw.payload.clips as Lm4AnchorRow[];
+  expect(rows, 'only the two original parent anchors, no prior drops').toHaveLength(2);
+  expect(raw.payload.config.clips).toEqual(rows);
+  const first = rows.find(row => row.id === seed.appClipId);
+  const reference = rows.find(row => row.id === seed.transitionClipId);
+  expect(first).toMatchObject({ id: seed.appClipId, track: 'V1', at: 0, from: 0, to: 3, speed: 1 });
+  expect(reference).toMatchObject({ id: seed.transitionClipId, track: 'V1', at: THREE_PRODUCTS_REFERENCE_AT, from: 0, to: 3, speed: 1 });
+  // This seed has literal trim windows; do not silently interpret an
+  // unexpected held, retimed or projected row as the original anchor.
+  expect(first!.hold).toBeUndefined();
+  expect(reference!.hold).toBeUndefined();
+  const tracks = raw.payload.config.tracks as Lm4ParentFixture['tracks'];
+  const occurrences = raw.payload.occurrences as Lm4ParentFixture['occurrences'];
+  expect(occurrences).toHaveLength(1);
+  expect(occurrences[0]).toMatchObject({ occurrence_id: seed.occurrenceId, shot_id: seed.shotId, track: 'S1' });
+  return { first: first!, reference: reference!, rows, tracks, occurrences };
+}
+
+// The real external-drop preview is five seconds wide; leave room for
+// both that preview and the complete decoded source on the chosen lane.
+// All parent rows were independently checked against the pristine seed.
+function lm4FreeRunway(harness: DirectHarness, seed: ThreeProductsSeed, baseline: HistoryPage, fixture: Lm4ParentFixture,
+  trackId: 'V1' | 'A1', start: number, previewDuration: number, sourceDuration: number) {
+  const lanes = fixture.tracks.filter(track => track.id === trackId);
+  expect(lanes).toHaveLength(1);
+  expect(lanes[0]).toMatchObject({ id: trackId, label: trackId, kind: trackId === 'A1' ? 'audio' : 'visual' });
+  expect(lanes[0].role ?? 'output').toBe('output');
+  expect(['active', 'enabled'].some(key => lanes[0][key] === false)
+    || ['disabled', 'hidden', 'deleted'].some(key => lanes[0][key] === true)).toBe(false);
+  expect(fixture.occurrences.some(occurrence => occurrence.track === trackId || occurrence.placement?.track === trackId),
+    'LM-4 must use a parent-owned lane, not a shot lane').toBe(false);
+  expect(Number.isFinite(start) && start >= 0 && Number.isFinite(sourceDuration) && sourceDuration > 0,
+    'finite drop start and actual decoded source duration').toBe(true);
+  const end = start + Math.max(previewDuration, sourceDuration);
+  const intervals = fixture.rows.filter(row => row.track === trackId)
+    .map(row => ({ id: row.id, start: row.at, end: row.at + (row.to - row.from) / row.speed }));
+  expect(intervals.filter(row => row.start < end && start < row.end),
+    `LM-4 needs the entire free interval [${start}, ${end}) on ${trackId}`).toEqual([]);
+  journey.facts = { ...journey.facts, lm4Fixture: {
+    realmId: harness.realmId, projectId: harness.seed.projectId, timelineId: seed.timelineId, head: baseline.head,
+    anchors: [{ id: fixture.first.id, at: fixture.first.at }, { id: fixture.reference.id, at: fixture.reference.at }],
+    trackId, runway: { start, end, previewDuration, sourceDuration }, occupied: intervals,
+  } };
+}
+
+// A lexical alias retains the exact test(...) title required by the
+// known-failure registry, without adding a describe prefix or a new marker.
+{
+const test = isolatedLm4Test('M2');
 test('M2 real mounted manual video drop: Runtime selection refusal is closed, native ADD recovers exactly, and undo preserves opaque data', async ({ page, context, harness, astrid, seed3 }) => {
   const sniff = new TokenSniff(secretsOf(harness, astrid));
   await sniff.attach(page);
   captureBoundedBrowserEvidence(page);
   await harness.enableTimelineAuthoring(ASTRID_PYTHON);
   await openCommandTimeline(page, harness, seed3);
+
+  const pristine = await history(harness, seed3);
+  const fixture = lm4PristineParent(harness, seed3, pristine, await revisionBody(harness, pristine.head.revision_id));
 
   // Main's external-drop coordinator centers its five-second preview. Keep
   // the original 22.5s pointer (left edge 20s) and prepare the mounted
@@ -2340,8 +2423,8 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
       timelineWrapper.boundingBox(),
     ]);
     if (!dropBox || !referenceBox || !wrapperBox) throw new Error('Cannot measure prepared manual-drop viewport');
-    const pixelsPerSecond = (referenceBox.x - dropBox.x) / THREE_PRODUCTS_REFERENCE_AT;
-    return { dropBox, wrapperBox, pixelsPerSecond, centeredPointerX: dropBox.x + manualDropPointerAt * pixelsPerSecond };
+    const pixelsPerSecond = (referenceBox.x - dropBox.x) / (fixture.reference.at - fixture.first.at);
+    return { dropBox, wrapperBox, pixelsPerSecond, centeredPointerX: dropBox.x + (manualDropPointerAt - fixture.first.at) * pixelsPerSecond };
   };
   let viewport = await measureDropViewport();
   for (let zoomClicks = 0; zoomClicks < 6; zoomClicks += 1) {
@@ -2390,7 +2473,11 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   expect(fileProbe.width).toBeGreaterThan(0);
   expect(fileProbe.height).toBeGreaterThan(0);
   const original = await history(harness, seed3);
+  expect(original, 'the pristine seed must still be the current publication before the refused drop').toEqual(pristine);
+  lm4FreeRunway(harness, seed3, original, fixture, 'V1',
+    manualDropPointerAt - manualDropDurationSeconds / 2, manualDropDurationSeconds, fileProbe.duration);
   const baselineClipCount = await page.locator('.clip-action').count();
+  expect(baselineClipCount, 'two parent anchors and the single shot block').toBe(3);
   const mediaReads: URL[] = [];
   const onMediaRequest = (request: Request) => {
     const url = new URL(request.url());
@@ -2410,7 +2497,7 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
     url.searchParams.set('object_id', `${originalObjectId!.slice(0, -1)}${lastHex === '0' ? '1' : '0'}`);
     await route.continue({ url: url.toString() });
   });
-  await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, 0, THREE_PRODUCTS_REFERENCE_AT, manualDropPointerAt);
+  await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, fixture.first.at, fixture.reference.at, manualDropPointerAt);
   const wrongImported = await wrongImportResponse;
   expect(wrongImported.status(), await wrongImported.text()).toBe(201);
   // The import above succeeds. Everything from the verified-selection read below depends on the missing behaviour:
@@ -2439,7 +2526,7 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   const importResponse = page.waitForResponse((response) => response.request().method() === 'POST' && /\/media-imports$/.test(new URL(response.url()).pathname), CEILING);
   const selectionResponse = page.waitForResponse((response) => response.request().method() === 'GET' && /\/media-selection\?/.test(new URL(response.url()).pathname + new URL(response.url()).search), CEILING);
   const verifiedResponse = page.waitForResponse((response) => response.request().method() === 'GET' && /\/media-selection\/verified\?/.test(new URL(response.url()).pathname + new URL(response.url()).search), CEILING);
-  await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, 0, THREE_PRODUCTS_REFERENCE_AT, manualDropPointerAt);
+  await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, fixture.first.at, fixture.reference.at, manualDropPointerAt);
   const imported = await importResponse;
   expect(imported.status()).toBe(201);
   const importedBody = await imported.json() as { data: Record<string, any> };
@@ -2565,19 +2652,20 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   journey.facts = { ...journey.facts, nativeSelection: selected, addedClipId, addedAsset, refusedStatus: wrongVerified.status(), exactRetryKey: addPost.key, renderer: 'not started', legacySaveCount: wire.legacy.length };
   await sniff.expectClean(reopened, seed3.timelineId);
 });
+}
 
 // LM-4 positive acceptance is separate from M2's retained expected-failure
 // disposition. Run with the card's grep on the actual three-product tuple.
 for (const kind of ['video', 'audio'] as const) {
+  const test = isolatedLm4Test(kind);
   test(`LM-4 non-image drop save and reopen: ${kind}`, async ({ page, harness, astrid, seed3 }) => {
     const sniff = new TokenSniff(secretsOf(harness, astrid));
     await sniff.attach(page);
     await openCommandTimeline(page, harness, seed3);
     const before = await history(harness, seed3);
     const raw = await revisionBody(harness, before.head.revision_id);
-    const originalRows = raw.payload.clips as Array<{ id: string; track: string; at: number }>;
-    const first = originalRows.find(row => row.id === seed3.appClipId)!;
-    const reference = originalRows.find(row => row.id === seed3.transitionClipId)!;
+    const fixture = lm4PristineParent(harness, seed3, before, raw);
+    const { first, reference } = fixture;
     const expectedTrack = kind === 'video' ? 'V1' : 'A1';
     let bytes: Uint8Array;
     let mime: string;
@@ -2636,6 +2724,9 @@ for (const kind of ['video', 'audio'] as const) {
       await page.getByRole('button', { name: 'Zoom out timeline', exact: true }).click();
     }
     if (!point) throw new Error('LM-4 target time is outside the viewport');
+    expect(await currentHead(harness), 'the pristine seed must still be current before the positive drop').toBe(before.head.revision_id);
+    lm4FreeRunway(harness, seed3, before, fixture, expectedTrack, pointerAt - 5 / 2, 5, browserDuration);
+    await expect(page.locator('.clip-action')).toHaveCount(3, CEILING);
     const legacy: string[] = [];
     const onRequest = (request: Request) => { if (request.method() === 'POST' && SAVES.test(new URL(request.url()).pathname)) legacy.push(request.url()); };
     page.on('request', onRequest);

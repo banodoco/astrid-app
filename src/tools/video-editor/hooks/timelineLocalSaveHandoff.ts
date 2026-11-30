@@ -753,6 +753,8 @@ export function createTimelineLocalSaveHandoff(options: {
             refuseEdit("This media was not picked from the project's media, so it cannot be placed. Import the media again.");
           }
           const duplicateVideo = Boolean(prepared.afterClipId && prepared.asset.mediaType === 'video');
+          const nonImageDrop = !duplicateVideo && (prepared.asset.mediaType === 'video' || prepared.asset.mediaType === 'audio');
+          const targetKind = prepared.asset.mediaType === 'audio' ? 'audio' : 'visual';
           // File drops may remove only their transient uploading action. The
           // command caller separately proves that the action exists locally;
           // this handoff still refuses authored IDs and non-drop removals.
@@ -760,7 +762,7 @@ export function createTimelineLocalSaveHandoff(options: {
             && (duplicateVideo || !prepared.removeClipId.startsWith('uploading-')))
             || (!duplicateVideo && prepared.afterClipId) || prepared.replaceClipId || prepared.removeClipIds?.length
             || prepared.pinnedShotGroupsOverride
-            || (!duplicateVideo && prepared.asset.mediaType !== 'image')) {
+            || (!duplicateVideo && !nonImageDrop && prepared.asset.mediaType !== 'image')) {
             refuseEdit('Only an image can be added to a visual track this way. Use Add media instead.');
           }
           const config = configBefore as Record<string, OutboxJson>;
@@ -774,13 +776,27 @@ export function createTimelineLocalSaveHandoff(options: {
           // The editor serializes clips grouped by track, so the new clip is not necessarily last.
           // Find it by its command id; the Runtime appends it, and the retained rows keep stored order.
           const row = nextClips.find(clip => object(clip) && clip.id === gestureBasis.clipId);
+          // Retain the malformed upstream video-preview refusal. Only a
+          // literal native source window with a positive hold is admitted.
+          if (nonImageDrop && (!object(row)
+            || typeof row.hold !== 'number' || !Number.isFinite(row.hold) || row.hold <= 0
+            || row.from !== 0 || row.to !== row.hold || row.speed !== 1
+            || (row.clipType !== 'media' && row.clipType !== prepared.asset.mediaType)
+            || typeof prepared.asset.durationSeconds !== 'number'
+            || !Number.isFinite(prepared.asset.durationSeconds) || row.hold > prepared.asset.durationSeconds
+            || prepared.asset.entry.duration !== prepared.asset.durationSeconds
+            || prepared.asset.entry.media_id !== media.object_id
+            || prepared.asset.entry.generationId !== media.generation_id
+            || prepared.asset.entry.variantId !== media.variant_id)) {
+            refuseEdit('Only an image can be added without an exact non-image source window. Use Add media instead.');
+          }
           const retainedRows = duplicateVideo ? nextClips : nextClips.filter(clip => clip !== row);
           const tracks = config.tracks;
           const nextTracks = nextConfig.tracks;
           const newTrack = object(row) && Array.isArray(tracks) && Array.isArray(nextTracks)
             && !tracks.some(track => object(track) && track.id === row.track)
             ? nextTracks.find(track => object(track) && track.id === row.track) : undefined;
-          const visualTrack = object(row) && Array.isArray(nextTracks)
+          const targetTrack = object(row) && Array.isArray(nextTracks)
             && nextTracks.filter(track => object(track) && track.id === row.track);
           if (!object(row) || row.id !== gestureBasis.clipId || row.asset !== prepared.asset.assetKey
             || clips.some(clip => object(clip) && clip.id === row.id)
@@ -791,8 +807,10 @@ export function createTimelineLocalSaveHandoff(options: {
             || !same({ ...nextConfig, clips, tracks }, config)
             || (newTrack ? duplicateVideo || !sameRowsById(nextTracks.filter(track => track !== newTrack), tracks)
               : !sameRowsById(nextTracks, tracks))
-            || !visualTrack || visualTrack.length !== 1 || !object(visualTrack[0])
-            || visualTrack[0].kind !== 'visual' || (visualTrack[0].role ?? 'output') !== 'output') {
+            || !targetTrack || targetTrack.length !== 1 || !object(targetTrack[0])
+            || targetTrack[0].kind !== targetKind || (targetTrack[0].role ?? 'output') !== 'output'
+            || (nonImageDrop && (['active', 'enabled'].some(key => Reflect.get(targetTrack[0] as object, key) === false)
+              || ['disabled', 'hidden', 'deleted'].some(key => Reflect.get(targetTrack[0] as object, key) === true)))) {
             refuseEdit('Adding media would change more than one clip. Choose an existing visual track and try again.');
           }
           if (Array.isArray(parent.occurrences) && parent.occurrences.some(occurrence => object(occurrence)

@@ -2566,6 +2566,137 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   await sniff.expectClean(reopened, seed3.timelineId);
 });
 
+// LM-4 positive acceptance is separate from M2's retained expected-failure
+// disposition. Run with the card's grep on the actual three-product tuple.
+for (const kind of ['video', 'audio'] as const) {
+  test(`LM-4 non-image drop save and reopen: ${kind}`, async ({ page, harness, astrid, seed3 }) => {
+    const sniff = new TokenSniff(secretsOf(harness, astrid));
+    await sniff.attach(page);
+    await openCommandTimeline(page, harness, seed3);
+    const before = await history(harness, seed3);
+    const raw = await revisionBody(harness, before.head.revision_id);
+    const originalRows = raw.payload.clips as Array<{ id: string; track: string; at: number }>;
+    const first = originalRows.find(row => row.id === seed3.appClipId)!;
+    const reference = originalRows.find(row => row.id === seed3.transitionClipId)!;
+    const expectedTrack = kind === 'video' ? 'V1' : 'A1';
+    let bytes: Uint8Array;
+    let mime: string;
+    if (kind === 'video') {
+      const response = await harness.runtimeFetch(`/v1/objects/${encodeURIComponent(harness.seed.video.objectId)}`);
+      expect(response.status).toBe(200);
+      bytes = new Uint8Array(await response.arrayBuffer());
+      expect(harness.seed.video.decodable).toBe(true);
+      expect(sha256Hex(bytes)).toBe(harness.seed.video.digest);
+      mime = harness.seed.video.mediaType;
+    } else {
+      // Two seconds of valid PCM WAV, not a made-up byte string or size.
+      const sampleRate = 48000, samples = sampleRate * 2;
+      const wav = Buffer.alloc(44 + samples * 2);
+      wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4);
+      wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+      wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(sampleRate, 24); wav.writeUInt32LE(sampleRate * 2, 28);
+      wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+      wav.write('data', 36); wav.writeUInt32LE(samples * 2, 40);
+      for (let i = 0; i < samples; i++) wav.writeInt16LE(Math.round(4096 * Math.sin(2 * Math.PI * 440 * i / sampleRate)), 44 + 2 * i);
+      bytes = new Uint8Array(wav);
+      mime = 'audio/wav';
+    }
+    const file = { name: kind === 'video' ? 'lm4-positive.webm' : 'lm4-positive.wav', type: mime, bytesBase64: Buffer.from(bytes).toString('base64') };
+    const browserDuration = await page.evaluate(async ({ name, type, bytesBase64 }) => {
+      const blob = new File([Uint8Array.from(atob(bytesBase64), c => c.charCodeAt(0))], name, { type });
+      const media = document.createElement(type.startsWith('audio/') ? 'audio' : 'video');
+      const url = URL.createObjectURL(blob);
+      try {
+        return await new Promise<number>((resolve, reject) => {
+          media.preload = 'metadata';
+          media.onloadedmetadata = () => resolve(media.duration);
+          media.onerror = () => reject(new Error('LM-4 fixture is not decodable'));
+          media.src = url;
+        });
+      } finally { URL.revokeObjectURL(url); }
+    }, file);
+    expect(browserDuration).toBeGreaterThan(0);
+    const firstClip = page.locator(`.clip-action[data-clip-id="${first.id}"]`).first();
+    const referenceClip = page.locator(`.clip-action[data-clip-id="${reference.id}"]`).first();
+    const wrapper = page.locator('.timeline-wrapper').first();
+    const row = page.locator(`[data-row-id="${expectedTrack}"]`).first();
+    await expect(firstClip).toBeVisible();
+    await expect(referenceClip).toBeVisible();
+    await expect(row).toBeVisible();
+    const pointerAt = Math.max(first.at, reference.at) + 7.5;
+    let point: { x: number; y: number } | undefined;
+    for (let clicks = 0; clicks <= 6; clicks++) {
+      const [a, b, w, target] = await Promise.all([firstClip.boundingBox(), referenceClip.boundingBox(), wrapper.boundingBox(), row.boundingBox()]);
+      if (!a || !b || !w || !target || first.at === reference.at) throw new Error('LM-4 could not measure the target lane');
+      const scale = (b.x - a.x) / (reference.at - first.at);
+      const x = a.x + (pointerAt - first.at) * scale;
+      expect(scale).toBeGreaterThan(0);
+      if (x >= w.x && x <= w.x + w.width) { point = { x, y: target.y + target.height / 2 }; break; }
+      await page.getByRole('button', { name: 'Zoom out timeline', exact: true }).click();
+    }
+    if (!point) throw new Error('LM-4 target time is outside the viewport');
+    const legacy: string[] = [];
+    const onRequest = (request: Request) => { if (request.method() === 'POST' && SAVES.test(new URL(request.url()).pathname)) legacy.push(request.url()); };
+    page.on('request', onRequest);
+    const imported = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/media-imports'), CEILING);
+    const selected = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/media-selection'), CEILING);
+    const verified = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/media-selection/verified'), CEILING);
+    const committed = page.waitForResponse(r => r.request().method() === 'POST' && COMMITS.test(new URL(r.url()).pathname), CEILING);
+    await page.evaluate(({ file: { name, type, bytesBase64 }, point: { x, y } }) => {
+      const target = document.querySelector<HTMLElement>('.timeline-wrapper');
+      if (!target) throw new Error('Mounted timeline wrapper is missing');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob(bytesBase64), c => c.charCodeAt(0))], name, { type }));
+      for (const event of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(event,
+        { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: transfer }));
+    }, { file, point });
+    const importResponse = await imported;
+    expect(importResponse.status(), await importResponse.text()).toBe(201);
+    const importBody = await importResponse.json() as { data: Record<string, any> };
+    const selectionResponse = await selected;
+    expect(selectionResponse.status()).toBe(200);
+    const pin = await selectionResponse.json();
+    const verifyResponse = await verified;
+    expect(verifyResponse.status(), await verifyResponse.text()).toBe(200);
+    const verifiedBody = await verifyResponse.json();
+    expect(verifiedBody.selection).toEqual(pin);
+    expect(pin).toMatchObject({ asset: importBody.data.asset_id, generation_id: importBody.data.generation_id,
+      variant_id: importBody.data.variant_id, object_id: sha256Hex(bytes) });
+    expect(importBody.data.entry).toMatchObject({ size: bytes.length, media_type: mime, object_id: sha256Hex(bytes) });
+    const requestUrl = new URL(verifyResponse.request().url());
+    for (const key of ['asset', 'generation_id', 'variant_id', 'object_id', 'catalog_digest']) expect(requestUrl.searchParams.get(key)).toBe(pin[key]);
+    const commitResponse = await committed;
+    expect(commitResponse.status(), await commitResponse.text()).toBe(200);
+    const request = commitResponse.request().postDataJSON() as CommitRequest;
+    expect(request.commands).toHaveLength(1);
+    const command = request.commands[0];
+    expect(command).toMatchObject({ op: 'clip.add-media', select: 'parent', args: { media: pin, row: { track: expectedTrack, clipType: 'media', from: 0, speed: 1 } } });
+    const placed = command.args.row as Record<string, any>;
+    expect(placed.hold).toBeGreaterThan(0);
+    expect(placed.to).toBe(placed.hold);
+    expect(placed.hold).toBeLessThanOrEqual(verifiedBody.duration_seconds);
+    const acceptedResponse = await commitResponse.json() as CommitAcceptedMutation;
+    const revision = await revisionState(harness, seed3, acceptedResponse.data.accepted_revision_id);
+    expect(revision.parentClips[placed.id]).toMatchObject(placed);
+    expect(Object.values(revision.parentClips).filter(clip => clip.id === placed.id)).toHaveLength(1);
+    await expect.poll(async () => (await commandOutboxes(page, seed3.timelineId)).every(owner => !owner.pending && !owner.intents.length), CEILING).toBe(true);
+    await expect(page.locator(`.clip-action[data-clip-id="${placed.id}"]`)).toBeVisible();
+    await sniff.navigate(page, () => page.reload({ waitUntil: 'commit' }));
+    await expectConnected(page);
+    await openSeededTimeline(page, harness);
+    await expect(page.locator(`.clip-action[data-clip-id="${placed.id}"]`)).toBeVisible();
+    const reopened = await revisionState(harness, seed3, await currentHead(harness));
+    expect(reopened.parentClips[placed.id]).toMatchObject(placed);
+    expect(Object.values(reopened.parentClips).filter(clip => clip.id === placed.id)).toHaveLength(1);
+    await expectOpaqueDataKept(harness, seed3);
+    expect(legacy).toEqual([]);
+    page.off('request', onRequest);
+    journey.facts = { ...journey.facts, kind, mediaSelection: pin, placedId: placed.id, bytes: bytes.length, durable: true };
+    await sniff.expectClean(page, seed3.timelineId);
+  });
+}
+
 test('M1 real dependency conflict retains B original guards and pending identity', async ({ page, harness, astrid, seed3 }) => {
   const sniff = new TokenSniff(secretsOf(harness, astrid));
   await sniff.attach(page);

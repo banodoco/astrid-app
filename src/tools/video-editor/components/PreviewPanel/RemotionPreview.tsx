@@ -635,12 +635,16 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       container.dataset.astridPreviewFrameReady = 'true';
     };
     const inspectDecodedFrame = () => {
-      if (readyFrame === null && container.querySelector('[data-preview-decoded-frame="true"]')) {
+      // Video clips publish their decoded-frame marker. ReadinessImage publishes
+      // its decoded state on the image itself, so still-only timelines need that
+      // signal to release the same first-frame cover.
+      if (readyFrame === null && (container.querySelector('[data-preview-decoded-frame="true"]')
+        || container.querySelector('img[data-media-state="ready"]'))) {
         readyFrame = requestAnimationFrame(markPreviewFrameReady);
       }
     };
     const observer = new MutationObserver(inspectDecodedFrame);
-    observer.observe(container, {childList: true, subtree: true, attributes: true, attributeFilter: ['data-preview-decoded-frame']});
+    observer.observe(container, {childList: true, subtree: true, attributes: true, attributeFilter: ['data-preview-decoded-frame', 'data-media-state']});
     inspectDecodedFrame();
     return () => {
       observer.disconnect();

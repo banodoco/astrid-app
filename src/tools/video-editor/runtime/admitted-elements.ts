@@ -83,15 +83,18 @@ export async function refreshAdmittedElements(
   const requestedReadiness = {...readiness, phase: 'loading' as const, error: null, failures: {}};
   publishReadiness(requestedReadiness);
   let timeout: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
+  const startDeadline = () => new Promise<never>((_, reject) => {
     timeout = setTimeout(() => {
       reject(new Error('Preview pack loading timed out. Check the local connection and inspect/admit the project pack, then reload the editor.'));
       controller.abort();
     }, ADMITTED_ELEMENT_LOAD_TIMEOUT_MS);
   });
+  let deadline = startDeadline();
   let importFailures: Record<string, string> = {};
   try {
     const list = await Promise.race([readList(), deadline]);
+    clearTimeout(timeout);
+    deadline = startDeadline();
     if (request !== generation) return current;
     if (!list) {
       publishReadiness({...requestedReadiness, phase:'ready', legacy: []});

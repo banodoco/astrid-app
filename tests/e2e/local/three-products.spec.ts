@@ -2397,7 +2397,10 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   await openCommandTimeline(page, harness, seed3);
 
   const pristine = await history(harness, seed3);
-  const fixture = lm4PristineParent(harness, seed3, pristine, await revisionBody(harness, pristine.head.revision_id));
+  const rawPristine = await revisionBody(harness, pristine.head.revision_id);
+  const fixture = lm4PristineParent(harness, seed3, pristine, rawPristine);
+  const fps = rawPristine.payload.config.output.fps as number;
+  expect(Number.isFinite(fps) && fps > 0).toBe(true);
 
   // Main's external-drop coordinator centers its five-second preview. Keep
   // the original 22.5s pointer (left edge 20s) and prepare the mounted
@@ -2482,6 +2485,101 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   await expect(page.locator(`[data-shot-group-key="${seed3.occurrenceId}:S1:"]`)).toBeVisible(CEILING);
   const baselineClipCount = await page.locator('.clip-action').count();
   expect(baselineClipCount, 'two parent clip bodies; the S1 occurrence is a separate overlay').toBe(2);
+  // A fractional synthetic DragEvent clientX is truncated by Chromium.
+  // Choose an actual integer pixel in the 20s nearest-frame cell, not a
+  // fixed offset. The CSS slot positions and the visible anchor rectangles
+  // independently witness the scale; the edit area's origin and scroll
+  // are the ones used by computeDropPosition. If no integer is representable
+  // at this zoom, use the normal zoom control and scroll to the intended time.
+  const dropAtManualFrame = async (phase: 'refusal' | 'native-add') => {
+    const intendedStart = manualDropPointerAt - manualDropDurationSeconds / 2;
+    expect(Number.isInteger(intendedStart * fps)).toBe(true);
+    const measure = async (recenter = false, send = false) => {
+      const result = await page.evaluate(({ firstId, referenceId, firstAt, referenceAt, pointerAt, preview, fps, recenter, file, occupied, sourceDuration }) => {
+        const wrapper = document.querySelector<HTMLElement>('.timeline-wrapper');
+        const grid = wrapper?.querySelector<HTMLElement>('.timeline-canvas-edit-area');
+        const first = grid?.querySelector<HTMLElement>('.clip-action[data-clip-id="' + firstId + '"][data-row-id="V1"]');
+        const reference = grid?.querySelector<HTMLElement>('.clip-action[data-clip-id="' + referenceId + '"][data-row-id="V1"]');
+        const firstSlot = first?.closest<HTMLElement>('[data-action-id="' + firstId + '"][data-row-id="V1"]');
+        const referenceSlot = reference?.closest<HTMLElement>('[data-action-id="' + referenceId + '"][data-row-id="V1"]');
+        if (!wrapper || !grid || !first || !reference || !firstSlot || !referenceSlot) throw new Error('M2 calibration anchors are missing');
+        const labelWidth = Number.parseFloat(getComputedStyle(grid).getPropertyValue('--label-width'));
+        const firstLeft = Number.parseFloat(firstSlot.style.left);
+        const referenceLeft = Number.parseFloat(referenceSlot.style.left);
+        const scale = (referenceLeft - firstLeft) / (referenceAt - firstAt);
+        const gridBox = grid.getBoundingClientRect();
+        const visibleLeft = Math.max(0, gridBox.left + labelWidth);
+        const visibleRight = Math.min(window.innerWidth, gridBox.left + grid.clientWidth);
+        if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(labelWidth) || visibleRight <= visibleLeft)
+          throw new Error('M2 cannot calibrate the actual viewport scale');
+        if (recenter) grid.scrollLeft += gridBox.left + labelWidth - grid.scrollLeft + pointerAt * scale - (visibleLeft + visibleRight) / 2;
+        const origin = gridBox.left + labelWidth - grid.scrollLeft;
+        const a = first.getBoundingClientRect(), b = reference.getBoundingClientRect();
+        const anchorScale = (b.left - a.left) / (referenceAt - firstAt);
+        const ideal = origin + pointerAt * scale;
+        const anchorIdeal = a.left + (pointerAt - firstAt) * anchorScale;
+        // A small subpixel layout margin is a guard, not an adjustment to the
+        // event. The integer must lie strictly inside both measured cells.
+        const margin = 1 / 16;
+        const lower = Math.max(ideal - scale / (2 * fps), anchorIdeal - anchorScale / (2 * fps), visibleLeft);
+        const upper = Math.min(ideal + scale / (2 * fps), anchorIdeal + anchorScale / (2 * fps), visibleRight);
+        const lowInteger = Math.ceil(lower + margin), highInteger = Math.floor(upper - margin);
+        const clientX = lowInteger <= highInteger ? Math.max(lowInteger, Math.min(highInteger, Math.round(ideal))) : null;
+        const clientY = Math.round(a.top + a.height / 2);
+        const oldDeliveredX = new DragEvent('drop', { clientX: anchorIdeal }).clientX;
+        const startFor = (x: number) => (x - origin) / scale - preview / 2;
+        const rawStart = clientX === null ? null : startFor(clientX);
+        const frame = rawStart === null ? null : Math.round(rawStart * fps);
+        const intendedFrame = Math.round((pointerAt - preview / 2) * fps);
+        const anchorsAgree = anchorScale > 0 && Math.abs(a.left - (origin + firstAt * scale)) <= margin
+          && Math.abs(b.left - (origin + referenceAt * scale)) <= margin;
+        const laneHit = clientX !== null && clientY > gridBox.top && clientY < Math.min(gridBox.bottom, window.innerHeight)
+          && Boolean(document.elementFromPoint(clientX, clientY)?.closest('[data-row-id="V1"]'));
+        // Keep clear of the existing planner's 8px edge-snap window and
+        // check the entire actual preview/source span before any gesture.
+        const free = rawStart !== null && occupied.every(row => (rawStart + Math.max(preview, sourceDuration) <= row.start || rawStart >= row.end)
+          && [row.start, row.end].every(edge => Math.abs(edge - rawStart) * scale > 8));
+        const legal = clientX !== null && anchorsAgree && laneHit && free && frame === intendedFrame;
+        const delivered: Array<{ type: string; clientX: number; clientY: number }> = [];
+        if (file && legal) {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([Uint8Array.from(atob(file.bytesBase64), c => c.charCodeAt(0))], file.name, { type: file.type }));
+          const record = (event: DragEvent) => delivered.push({ type: event.type, clientX: event.clientX, clientY: event.clientY });
+          wrapper.addEventListener('dragover', record, true);
+          wrapper.addEventListener('drop', record, true);
+          try {
+            for (const type of ['dragover', 'drop']) {
+              const event = new DragEvent(type, { bubbles: true, cancelable: true, clientX: clientX!, clientY, dataTransfer: transfer });
+              if (event.clientX !== clientX || event.clientY !== clientY) throw new Error('M2 integer input did not survive DragEvent construction');
+              wrapper.dispatchEvent(event);
+            }
+          } finally {
+            wrapper.removeEventListener('dragover', record, true);
+            wrapper.removeEventListener('drop', record, true);
+          }
+        }
+        return { gridLeft: gridBox.left, gridWidth: grid.clientWidth, scrollLeft: grid.scrollLeft, labelWidth, origin,
+          firstLeft, referenceLeft, firstX: a.left, referenceX: b.left, scale, anchorScale, ideal, anchorIdeal,
+          oldDeliveredX, oldRawStart: startFor(oldDeliveredX), oldFrame: Math.round(startFor(oldDeliveredX) * fps),
+          fps, lower, upper, clientX, clientY, rawStart, frame, intendedFrame, anchorsAgree, laneHit, free, legal, delivered };
+      }, { firstId: seed3.appClipId, referenceId: seed3.transitionClipId, firstAt: fixture.first.at, referenceAt: fixture.reference.at,
+        pointerAt: manualDropPointerAt, preview: manualDropDurationSeconds, fps, recenter, file: send ? file : null,
+        occupied: fixture.rows.filter(row => row.track === 'V1').map(row => ({ start: row.at, end: row.at + (row.to - row.from) / row.speed })),
+        sourceDuration: fileProbe.duration });
+      const previous = (journey.facts.m2Calibration ?? []) as unknown[];
+      journey.facts = { ...journey.facts, m2Calibration: [...previous, { phase, send, ...result }] };
+      return result;
+    };
+    let measured = await measure();
+    for (let clicks = 0; !measured.legal && clicks < 4; clicks++) {
+      await page.getByRole('button', { name: 'Zoom in timeline', exact: true }).click();
+      measured = await measure(true);
+    }
+    expect(measured.legal, 'M2 needs a legal integer clientX in the intended frame before dispatch').toBe(true);
+    const delivered = await measure(false, true);
+    expect(delivered.legal, 'M2 must still have a legal coordinate at delivery').toBe(true);
+    expect(delivered.delivered).toEqual(['dragover', 'drop'].map(type => ({ type, clientX: delivered.clientX, clientY: delivered.clientY })));
+  };
   const mediaReads: URL[] = [];
   const onMediaRequest = (request: Request) => {
     const url = new URL(request.url());
@@ -2501,7 +2599,7 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
     url.searchParams.set('object_id', `${originalObjectId!.slice(0, -1)}${lastHex === '0' ? '1' : '0'}`);
     await route.continue({ url: url.toString() });
   });
-  await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, fixture.first.at, fixture.reference.at, manualDropPointerAt);
+  await dropAtManualFrame('refusal');
   const wrongImported = await wrongImportResponse;
   expect(wrongImported.status(), await wrongImported.text()).toBe(201);
   // The import above succeeds. Everything from the verified-selection read below depends on the missing behaviour:
@@ -2530,7 +2628,7 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   const importResponse = page.waitForResponse((response) => response.request().method() === 'POST' && /\/media-imports$/.test(new URL(response.url()).pathname), CEILING);
   const selectionResponse = page.waitForResponse((response) => response.request().method() === 'GET' && /\/media-selection\?/.test(new URL(response.url()).pathname + new URL(response.url()).search), CEILING);
   const verifiedResponse = page.waitForResponse((response) => response.request().method() === 'GET' && /\/media-selection\/verified\?/.test(new URL(response.url()).pathname + new URL(response.url()).search), CEILING);
-  await dropFileOnTimeline(page, file, seed3.appClipId, seed3.transitionClipId, fixture.first.at, fixture.reference.at, manualDropPointerAt);
+  await dropAtManualFrame('native-add');
   const imported = await importResponse;
   expect(imported.status()).toBe(201);
   const importedBody = await imported.json() as { data: Record<string, any> };

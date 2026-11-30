@@ -193,6 +193,28 @@ describe('atomic admitted host refresh', () => {
     }
   });
 
+  it('allows the list read and bundle imports their own load budget', async () => {
+    vi.useFakeTimers();
+    try {
+      host.setAdmittedElementScope('project', [ref('old')]);
+      const pendingList = deferred<ProjectElementList>();
+      const pendingBundle = deferred<ProjectElementComponent>();
+      const loading = host.refreshAdmittedElements(() => pendingList.promise, () => pendingBundle.promise);
+
+      await vi.advanceTimersByTimeAsync(host.ADMITTED_ELEMENT_LOAD_TIMEOUT_MS - 1_000);
+      pendingList.resolve(list('project', digestOf('6'), [entry('old', digestOf('6'))]));
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(host.ADMITTED_ELEMENT_LOAD_TIMEOUT_MS - 1_000);
+      pendingBundle.resolve(Blocks);
+      await loading;
+
+      expect(host.getAdmittedElementReadiness()).toMatchObject({ phase: 'ready', error: null });
+      expect(host.admittedComponent(ref('old'))).toBe(Blocks);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the activated build and records an error for a list for another project or a changed realm', async () => {
     host.setAdmittedElementScope('project', [ref('old')]);
     await host.refreshAdmittedElements(async () => list('project', digestOf('a'), [entry('old', digestOf('1'))]), async () => Blocks);

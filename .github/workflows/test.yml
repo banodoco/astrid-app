@@ -233,10 +233,21 @@ jobs:
       # Browser-backed unit tests launch Playwright's Chromium from the default cache.
       - name: Install Playwright Chromium
         run: npx playwright install chromium
-      - run: npm test
+      - run: |
+          npm run test:app -- --reporter=default --reporter=./config/testing/skipGuardReporter.ts --reporter=json --outputFile.json="${{ runner.temp }}/vitest-app.json" && npm run test:node
         env:
           ASTRID_AGENT_CHECKOUT: ${{ github.workspace }}/astrid-agent
-      - run: npm run test:sdk-boundary
+      - run: npm run test:sdk-boundary -- --reporter=default --reporter=./config/testing/skipGuardReporter.ts --reporter=json --outputFile.json="${{ runner.temp }}/vitest-sdk-boundary.json"
+      - name: Upload vitest JSON reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-json-reports
+          path: |
+            ${{ runner.temp }}/vitest-app.json
+            ${{ runner.temp }}/vitest-sdk-boundary.json
+          if-no-files-found: warn
+          retention-days: 14
 
   # The release tooling is macOS-only by design (lockf broker, BSD ps eww, darwin-pinned attestation), so the vitest job
   # declares these cases as skipped (config/testing/skipRegistry.mjs: macos-release-process-containment, macos-lockf-broker)

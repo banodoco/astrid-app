@@ -2476,8 +2476,12 @@ test('M2 real mounted manual video drop: Runtime selection refusal is closed, na
   expect(original, 'the pristine seed must still be the current publication before the refused drop').toEqual(pristine);
   lm4FreeRunway(harness, seed3, original, fixture, 'V1',
     manualDropPointerAt - manualDropDurationSeconds / 2, manualDropDurationSeconds, fileProbe.duration);
+  await expect(page.locator(`.clip-action[data-clip-id="${seed3.appClipId}"][data-row-id="V1"]`)).toBeVisible(CEILING);
+  await expect(page.locator(`.clip-action[data-clip-id="${seed3.transitionClipId}"][data-row-id="V1"]`)).toBeVisible(CEILING);
+  await expect(page.locator('[data-shot-group-key]')).toHaveCount(1, CEILING);
+  await expect(page.locator(`[data-shot-group-key="${seed3.occurrenceId}:S1:"]`)).toBeVisible(CEILING);
   const baselineClipCount = await page.locator('.clip-action').count();
-  expect(baselineClipCount, 'two parent anchors and the single shot block').toBe(3);
+  expect(baselineClipCount, 'two parent clip bodies; the S1 occurrence is a separate overlay').toBe(2);
   const mediaReads: URL[] = [];
   const onMediaRequest = (request: Request) => {
     const url = new URL(request.url());
@@ -2726,7 +2730,11 @@ for (const kind of ['video', 'audio'] as const) {
     if (!point) throw new Error('LM-4 target time is outside the viewport');
     expect(await currentHead(harness), 'the pristine seed must still be current before the positive drop').toBe(before.head.revision_id);
     lm4FreeRunway(harness, seed3, before, fixture, expectedTrack, pointerAt - 5 / 2, 5, browserDuration);
-    await expect(page.locator('.clip-action')).toHaveCount(3, CEILING);
+    await expect(page.locator(`.clip-action[data-clip-id="${seed3.appClipId}"][data-row-id="V1"]`)).toBeVisible(CEILING);
+    await expect(page.locator(`.clip-action[data-clip-id="${seed3.transitionClipId}"][data-row-id="V1"]`)).toBeVisible(CEILING);
+    await expect(page.locator('[data-shot-group-key]')).toHaveCount(1, CEILING);
+    await expect(page.locator(`[data-shot-group-key="${seed3.occurrenceId}:S1:"]`)).toBeVisible(CEILING);
+    await expect(page.locator('.clip-action')).toHaveCount(2, CEILING);
     const legacy: string[] = [];
     const onRequest = (request: Request) => { if (request.method() === 'POST' && SAVES.test(new URL(request.url()).pathname)) legacy.push(request.url()); };
     page.on('request', onRequest);

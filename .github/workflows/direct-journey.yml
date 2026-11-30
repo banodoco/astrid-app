@@ -26,6 +26,20 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
+      app_ref:
+        description: Optional exact App commit for the isolated proof checkout
+        required: false
+        type: string
+      three_products_case:
+        description: Select one LM-4 case or keep the whole journey
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - m2
+          - video
+          - audio
       runtime_ref:
         description: Optional Runtime SHA or ref for both journey jobs; empty uses the App manifest's pin
         required: false
@@ -36,11 +50,12 @@ on:
         type: string
 
 concurrency:
-  group: direct-journey-${{ github.event.pull_request.number || github.ref }}
+  group: direct-journey-${{ github.event.pull_request.number || github.ref }}-${{ inputs.three_products_case || 'all' }}
   cancel-in-progress: true
 
 jobs:
   direct-journey:
+    if: ${{ !inputs.three_products_case || inputs.three_products_case == 'all' }}
     runs-on: ubuntu-24.04
     steps:
       # The harness finds the Runtime at ../astrid-runtime and Agent at ../astrid-agent,
@@ -48,6 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         id: app-checkout
         with:
+          ref: ${{ inputs.app_ref }}
           path: astrid-app
       - name: Read the Agent and Runtime pins from the App manifest
         id: pins
@@ -199,7 +215,7 @@ jobs:
   three-products:
     runs-on: ubuntu-24.04
     concurrency:
-      group: three-products-${{ github.ref }}
+      group: three-products-${{ github.ref }}-${{ inputs.three_products_case || 'all' }}
       cancel-in-progress: true
     steps:
       # The harness finds Astrid at ../astrid-agent (ASTRID_CHECKOUT overrides) and the Runtime at ../astrid-runtime,
@@ -207,6 +223,7 @@ jobs:
       - uses: actions/checkout@v4
         id: app-checkout
         with:
+          ref: ${{ inputs.app_ref }}
           path: astrid-app
       - name: Read the Agent and Runtime pins from the App manifest
         id: pins
@@ -286,6 +303,21 @@ jobs:
           npx playwright install --with-deps chromium chrome
           sudo apt-get install -y --no-install-recommends ffmpeg
 
+      - name: Select the isolated browser case
+        id: selected-case
+        env:
+          CASE_KIND: ${{ inputs.three_products_case }}
+        run: |
+          set -euo pipefail
+          case "$CASE_KIND" in
+            ''|all) title='' ;;
+            m2) title='M2 real mounted manual video drop: Runtime selection refusal is closed, native ADD recovers exactly, and undo preserves opaque data' ;;
+            video) title='LM-4 non-image drop save and reopen: video' ;;
+            audio) title='LM-4 non-image drop save and reopen: audio' ;;
+            *) exit 2 ;;
+          esac
+          printf 'title=%s\n' "$title" >> "$GITHUB_OUTPUT"
+
       - name: Run the three-product journey
         working-directory: astrid-app
         env:
@@ -302,7 +334,13 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/three-products.json
           PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/three-products-results
           NODE_OPTIONS: --max-old-space-size=4096
-        run: npm run test:e2e:three-products -- --reporter=json,list,./config/testing/playwrightSkipGuard.ts
+          CASE_TITLE: ${{ steps.selected-case.outputs.title }}
+        run: |
+          args=(--reporter=json,list,./config/testing/playwrightSkipGuard.ts)
+          if [[ -n "$CASE_TITLE" ]]; then
+            args+=(--grep "${CASE_TITLE}$")
+          fi
+          npm run test:e2e:three-products -- "${args[@]}"
 
       # Pass rule (R-9, same as the direct journey): every case must pass except the named expected failures in config/testing/direct-journey-expected-failures.json (exactly those, each failing as expected). Durations are
       # written to three-products-summary.json and recorded, never judged (R-10).
@@ -311,7 +349,17 @@ jobs:
         working-directory: astrid-app
         env:
           REPORT: ${{ runner.temp }}/three-products.json
-        run: jq -f config/testing/direct-journey-outcome.jq --arg job three-products --slurpfile allow config/testing/direct-journey-expected-failures.json "$REPORT"
+          CASE_TITLE: ${{ steps.selected-case.outputs.title }}
+        run: |
+          set -euo pipefail
+          allow=config/testing/direct-journey-expected-failures.json
+          if [[ -n "$CASE_TITLE" ]]; then
+            jq -e --arg title "$CASE_TITLE"               '[.. | objects | select(.title? == $title and has("tests")) | .tests[]] | length == 1' "$REPORT" >/dev/null
+            selected_allow="$RUNNER_TEMP/three-products-selected-allowlist.json"
+            jq --arg title "$CASE_TITLE" '."three-products" |= map(select(.title == $title))' "$allow" > "$selected_allow"
+            allow="$selected_allow"
+          fi
+          jq -f config/testing/direct-journey-outcome.jq --arg job three-products --slurpfile allow "$allow" "$REPORT"
 
       - name: Collect artifacts
         if: ${{ !cancelled() }}

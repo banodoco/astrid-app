@@ -47,12 +47,15 @@ export function getSourceClipTiming(data: TimelineData | null, action: TimelineA
   const duration = typeof assetDuration === 'number' && Number.isFinite(assetDuration) && assetDuration > 0
     ? assetDuration : undefined;
   const implicitOut = from + (action.end - action.start) * speed;
-  const to = clip.to ?? (duration === undefined ? implicitOut : Math.min(duration, implicitOut));
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return undefined;
+  const authoredOut = clip.to ?? implicitOut;
+  if (!Number.isFinite(from) || !Number.isFinite(authoredOut)) return undefined;
+  const to = Math.min(authoredOut, duration ?? Infinity);
+  if (to <= from) return undefined;
   const sourceDuration = to - from;
-  const playableDuration = Math.min(hold ?? sourceDuration, sourceDuration);
+  const intendedDuration = hold ?? (clip.to === undefined ? sourceDuration : authoredOut - from);
+  const playableDuration = Math.min(intendedDuration, sourceDuration);
   if (!Number.isFinite(playableDuration) || playableDuration <= 0) return undefined;
-  const hasOverhang = hold !== undefined && hold - sourceDuration >= speed / (2 * data.output.fps);
+  const hasOverhang = intendedDuration - sourceDuration >= speed / (2 * data.output.fps);
   return { from, to, playableDuration, speed, duration, isVideo, hasHold, hasOverhang };
 }
 

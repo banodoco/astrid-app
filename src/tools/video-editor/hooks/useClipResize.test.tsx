@@ -711,6 +711,25 @@ describe('useClipResize — naming a single-clip trim for the local save', () =>
     expect(retime.mock.calls[0][1]?.gestureBasis).toMatchObject({ patch: { from: 0, to: 4, hold: 2, speed: 2 / 3 } });
   });
 
+  it.each([undefined, 7])('keeps resize within the readable source of a legacy clip with hold %s', (hold) => {
+    const clip = { id: 'video-1', at: 5, clipType: 'media' as const, from: 1, to: 8, hold };
+    const data = makeData({
+      groupClipIds: [],
+      freeClips: [clip],
+      registryAssets: { 'asset-video': { type: 'video/mp4', duration: 5 } },
+    });
+
+    const trim = resizeFree(data, clip.id, 'left', 8);
+    expect(trim.mock.calls[0][1]?.gestureBasis).toMatchObject({
+      patch: { from: 1, to: 5, ...(hold === undefined ? {} : { hold: 4 }) },
+    });
+
+    const retime = resizeFree(data, clip.id, 'right', 14, { clipId: clip.id, minimumDuration: 7, maximumSpeed: 1 });
+    expect(retime.mock.calls[0][1]?.gestureBasis).toMatchObject({
+      patch: { from: 1, to: 5, speed: 4 / 9, ...(hold === undefined ? {} : { hold: 4 }) },
+    });
+  });
+
   it('retimes a fixed source range and restores the entry rate across separate drags', () => {
     const assets = { 'asset-video': { type: 'video/mp4', duration: 2 } };
     const original = { id: 'video-1', at: 5, clipType: 'media' as const, from: 0, to: 2, hold: 2, speed: 0.5 };

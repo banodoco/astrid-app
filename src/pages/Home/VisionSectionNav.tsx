@@ -4,21 +4,25 @@ const SECTIONS = [
   { id: 'astrid-vision-manifesto', label: 'Vision' },
   { id: 'astrid-vision-pillars', label: 'Pillars' },
   { id: 'astrid-vision-standards', label: 'Principles' },
+  { id: 'astrid-vision-roadmap', label: 'Roadmap' },
   { id: 'astrid-vision-contribute', label: 'Help' },
 ] as const;
 
 /** On wide screens this is a small editorial side rail; on phones it becomes
  * a compact horizontal strip rather than covering the reading column. */
-export function VisionSectionNav({ reducedMotion, includeHelp }: {
+export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = false }: {
   reducedMotion: boolean;
   includeHelp: boolean;
+  includeRoadmap?: boolean;
 }) {
   const [activeId, setActiveId] = useState<string>(SECTIONS[0].id);
   const navRef = useRef<HTMLElement>(null);
   const pendingJumpRef = useRef<string | null>(null);
   const finishJumpRef = useRef<() => void>(() => {});
   const jumpFallbackRef = useRef<number | undefined>(undefined);
-  const sections = useMemo(() => SECTIONS.filter(section => includeHelp || section.id !== 'astrid-vision-contribute'), [includeHelp]);
+  const sections = useMemo(() => SECTIONS.filter(section =>
+    (includeHelp || section.id !== 'astrid-vision-contribute') &&
+    (includeRoadmap || section.id !== 'astrid-vision-roadmap')), [includeHelp, includeRoadmap]);
 
   useEffect(() => {
     let frame = 0;

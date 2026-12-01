@@ -13,6 +13,7 @@ import { VisionDetailDialog } from './VisionDetailDialog';
 import { VisionDialog } from './VisionDialog';
 import { VisionPrincipleSigil } from './VisionPrincipleSigil';
 import { VisionSectionNav } from './VisionSectionNav';
+import { VisionRoadmap } from './VisionRoadmap';
 import { aspirationsForSubject, type VisionSubject } from './visionHierarchy';
 import type { PublicVisionContent } from './publicVisionContent';
 import './PublicAstridVision.css';
@@ -523,7 +524,7 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
           <span className="astrid-vision-brand-name">Astrid</span>
         </a>
         {content && <VisionSectionNav reducedMotion={reducedMotion}
-          includeHelp={true} />}
+          includeHelp={true} includeRoadmap={!!content.roadmap} />}
       </header>
 
       <section id="astrid-vision-manifesto" className="astrid-vision-manifesto" aria-labelledby="astrid-vision-title">
@@ -636,6 +637,7 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
           ))}
         </ol>
       </section>
+      {content.roadmap && <VisionRoadmap milestones={content.roadmap} projects={content.projects} />}
 
       </>)}
       {content && selectedSubject && (
@@ -717,7 +719,7 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
         <section className="astrid-vision-contribute" id="astrid-vision-contribute"
           aria-labelledby="astrid-vision-contribute-title">
           <div className="astrid-vision-contribute-copy" data-reveal>
-            <p className="astrid-vision-eyebrow" data-index="04">Help</p>
+            <p className="astrid-vision-eyebrow" data-index={content.roadmap ? "05" : "04"}>Help</p>
             <h2 id="astrid-vision-contribute-title">Want to help build Astrid?</h2>
             <MarkdownText value={contributionIntro} />
             {content.vision.agentPrompt ? (

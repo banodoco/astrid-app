@@ -57,7 +57,7 @@ export function roadmapVisionFixture(): PublicVisionContent {
   const value = visionFixture();
   const base = 'https://github.com/banodoco/astrid-dev/blob/' + value.source.revision + '/';
   value.roadmap = [...Array.from({ length: 9 }, (_, i) => '0.' + (i + 1)), '1.0'].map((version, index) => ({
-    version, title: index === 0 ? 'Dependable' : index === 1 ? 'Proven and fast' : 'Future milestone ' + version,
+    version, title: ['Dependable foundations', 'Proven and fast', 'Extensible foundations', 'Cloud activation', 'Second modality: image', 'Additional primitives', 'Connected workspace', 'Build your own foundations', 'Share creative workspaces', 'Open creative ecosystem'][index],
     aimMarkdown: 'The intended creative outcome for ' + version + '.', proofMarkdown: 'A repeatable creative journey.',
     githubUrl: base + 'strategy.md#version-' + version.replace('.', ''),
     releases: (index === 0 ? [12, 13, 14, 15, 16] : index === 1 ? [17, 18] : []).map(number => ({

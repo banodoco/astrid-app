@@ -56,27 +56,26 @@
   bottom: 0;
   left: 0;
   right: 0;
-  border-left: 1px solid color-mix(in oklab, var(--astrid-line) 58%, transparent);
 }
 .astrid-roadmap-interval:nth-of-type(even)::before {
   background: color-mix(in oklab, var(--astrid-paper) 46%, transparent);
-}
-.astrid-roadmap-interval:last-child::before {
-  border-right: 1px solid color-mix(in oklab, var(--astrid-line) 58%, transparent);
 }
 .astrid-roadmap-interval[data-has-releases]::before {
   background: color-mix(in oklab, var(--astrid-accent) 3%, var(--astrid-panel));
 }
 .astrid-roadmap-interval[data-current-interval]::before {
   background: color-mix(in oklab, var(--astrid-accent) 12%, var(--astrid-panel));
-  border-color: color-mix(in oklab, var(--astrid-accent) 35%, var(--astrid-line));
 }
-.astrid-roadmap-interval[data-current-interval]::after {
+.astrid-roadmap-interval::after {
   content: '';
   position: absolute;
   pointer-events: none;
   z-index: 1;
   inset: var(--line-y) 0 auto;
+  height: 19px;
+  border-right: 1px solid color-mix(in oklab, var(--astrid-line) 75%, transparent);
+}
+.astrid-roadmap-interval[data-current-interval]::after {
   border-top: 1px solid color-mix(in oklab, var(--astrid-accent) 65%, var(--astrid-line));
 }
 .astrid-roadmap-origin,
@@ -268,6 +267,7 @@
   background: var(--astrid-accent);
   color: var(--astrid-panel);
 }
+.astrid-vision-roadmap button { -webkit-tap-highlight-color: transparent; }
 .astrid-vision-roadmap button:focus-visible {
   outline: 2px solid var(--astrid-accent);
   outline-offset: -2px;
@@ -362,18 +362,29 @@
   }
   .astrid-roadmap-interval { height: 80px; flex: none; }
   .astrid-roadmap-interval[data-release-count="1"],
-  .astrid-roadmap-interval[data-release-count="3"] { height: 132px; }
-  .astrid-roadmap-interval[data-release-count="2"] { height: 190px; }
+  .astrid-roadmap-interval[data-release-count="3"] { height: 120px; }
+  .astrid-roadmap-interval[data-release-count="2"] { height: 168px; }
   .astrid-roadmap-interval::before {
     top: 0;
     bottom: 0;
     left: 0;
     right: 0;
     border: 0;
-    border-top: 1px solid color-mix(in oklab, var(--astrid-line) 30%, transparent);
   }
-  .astrid-roadmap-interval:last-child::before { border-right: 0; }
+  .astrid-roadmap-interval:nth-of-type(even)::before {
+    background: linear-gradient(90deg, color-mix(in oklab, var(--astrid-paper) 70%, transparent) 0 42px, transparent 76px);
+  }
+  .astrid-roadmap-interval[data-has-releases]::before {
+    background: linear-gradient(90deg, color-mix(in oklab, var(--astrid-accent) 4%, var(--astrid-panel)) 0 42px, transparent 76px);
+  }
+  .astrid-roadmap-interval[data-current-interval]::before {
+    background: linear-gradient(90deg, color-mix(in oklab, var(--astrid-accent) 15%, var(--astrid-panel)) 0 42px, transparent 76px);
+  }
+  .astrid-roadmap-interval::after { display: none; }
   .astrid-roadmap-interval[data-current-interval]::after {
+    display: block;
+    height: auto;
+    border-right: 0;
     inset: 0 auto 0 var(--rail-x);
     border-top: 0;
     border-left: 1px solid var(--astrid-accent);

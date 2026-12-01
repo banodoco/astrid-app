@@ -28,6 +28,9 @@ on:
       - "src/tools/video-editor/tour/card/TourCard.test.tsx"
       - "tests/e2e/public-astrid-vision-polish.spec.ts"
       - "src/pages/Home/PublicAstridVision.tsx"
+      - "src/pages/Home/VisionRoadmap.tsx"
+      - "src/pages/Home/VisionRoadmap.css"
+      - "tests/e2e/public-astrid-vision-roadmap.spec.ts"
       - "src/pages/Home/PublicAstridVision.css"
       - "src/pages/Home/VisionDetailDialog.tsx"
       - "src/pages/Home/VisionDialog.tsx"
@@ -77,7 +80,7 @@ jobs:
       - name: Check production vision canary syntax
         run: node --check scripts/quality/check-public-vision-production.mjs
       - name: Check changed vision code
-        run: npx eslint src/pages/Home/PublicAstridCallouts.tsx src/pages/Home/PublicAstridSky.tsx src/pages/Home/publicAstridSkySession.ts src/pages/Home/PublicAstridSite.tsx src/pages/Home/publicAstridNavigation.ts src/shared/components/PixelUnderline.tsx src/tools/video-editor/tour/card/TourCard.tsx src/pages/Home/VisionDialog.tsx src/pages/Home/PublicAstridVision.tsx src/pages/Home/VisionDetailDialog.tsx src/pages/Home/VisionPrincipleSigil.tsx src/pages/Home/VisionSectionNav.tsx src/pages/Home/visionHierarchy.ts src/pages/Home/publicVisionContent.ts src/pages/Home/publicAstridShare.ts --max-warnings 0
+        run: npx eslint src/pages/Home/PublicAstridCallouts.tsx src/pages/Home/PublicAstridSky.tsx src/pages/Home/publicAstridSkySession.ts src/pages/Home/PublicAstridSite.tsx src/pages/Home/publicAstridNavigation.ts src/shared/components/PixelUnderline.tsx src/tools/video-editor/tour/card/TourCard.tsx src/pages/Home/VisionDialog.tsx src/pages/Home/PublicAstridVision.tsx src/pages/Home/VisionDetailDialog.tsx src/pages/Home/VisionPrincipleSigil.tsx src/pages/Home/VisionSectionNav.tsx src/pages/Home/VisionRoadmap.tsx src/pages/Home/visionHierarchy.ts src/pages/Home/publicVisionContent.ts src/pages/Home/publicAstridShare.ts --max-warnings 0
       - name: Preserve public page lifecycle and share metadata
         run: npx vitest run --config config/testing/vitest.config.ts src/pages/Home/PublicAstridSite.lifecycle.test.tsx src/test/viteShareMeta.test.ts src/pages/Home/PublicAstridCallouts.scheduling.test.tsx
       - name: Verify shared pixel emphasis and tour feedback
@@ -91,6 +94,33 @@ jobs:
       - name: Install Chromium and WebKit for focused browser validation
         id: browsers
         run: npx playwright install --with-deps chromium webkit
+      # Proof-only checkout for the coordinated first roadmap PR. Production continues
+      # reading only the existing vision-published feed. Remove this conditional witness
+      # once the Dev exporter is integrated and its published feed carries roadmap.
+      - name: Checkout exact Dev roadmap source for candidate screenshots
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/vision-roadmap'
+        uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-dev
+          ref: 5a490baab57d84ce774acf915574709027b7138f
+          path: .vision-roadmap-source
+          persist-credentials: false
+      - name: Export real candidate roadmap feed
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/vision-roadmap'
+        working-directory: .vision-roadmap-source
+        run: |
+          bash env/otto-setup.sh
+          python3 scripts/export_public_vision.py --output "$RUNNER_TEMP/roadmap-vision.json"
+          echo "PUBLIC_VISION_FEED_FILE=$RUNNER_TEMP/roadmap-vision.json" >> "$GITHUB_ENV"
+      - name: Verify and capture the roadmap in the actual App
+        run: npx playwright test --config playwright.config.ts tests/e2e/public-astrid-vision-roadmap.spec.ts --project=chromium-desktop --output=test-results/roadmap --reporter=line
+      - name: Upload focused roadmap screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: astrid-roadmap-screenshots
+          path: test-results/vision-captures/roadmap-*
+          if-no-files-found: warn
       - name: Verify vision content on desktop and phone
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/vision-captures/chromium-results.json

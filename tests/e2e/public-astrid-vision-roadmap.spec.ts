@@ -38,7 +38,7 @@ test('releases lead into their milestone, with compact hover and keyboard detail
     .toHaveAttribute('href', '#astrid-vision-roadmap');
   await expect(roadmap.locator('.astrid-roadmap-version')).toHaveText(['0.0', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1.0']);
   const group = roadmap.getByRole('button', { name: '5 releases toward 0.1' });
-  const first = roadmap.getByRole('button', { name: 'Version 0.1: Dependable' });
+  const first = roadmap.getByRole('button', { name: 'Version 0.1: Dependable foundations' });
   const second = roadmap.getByRole('button', { name: 'Version 0.2: Proven and fast' });
   const r17 = roadmap.getByRole('button', { name: /^Release 17:/ });
   const r18 = roadmap.getByRole('button', { name: /^Release 18:/ });
@@ -97,6 +97,8 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(details(page).getByRole('heading', { name: 'How we will prove it' })).toBeVisible();
   await expectWithinViewport(page, details(page));
   await expect(details(page)).toContainText('The intended creative outcome for 0.1.');
+  await expect(details(page).getByRole('heading', { name: 'Dependable foundations' })).toBeVisible();
+  await expect(details(page).getByRole('link', { name: 'Read milestone in strategy' })).toHaveAttribute('href', /strategy\.md#version-01$/);
   await page.keyboard.press('Escape');
   await expect(details(page)).toHaveCount(0);
 
@@ -124,7 +126,12 @@ test('scrolling a long release list stays stable when release hover details chan
   const baseRelease = milestone.releases[0];
   // A larger historical group exercises overflow, independently of today's feed size.
   milestone.releases = Array.from({ length: 20 }, (_, i) => ({
-    ...baseRelease, number: 100 + i, title: 'Historical release ' + (100 + i),
+    ...baseRelease, number: i + 1, title: 'Historical release ' + (i + 1),
+    githubUrl: baseRelease.githubUrl.replace(/\d+\.md$/, (i + 1) + '.md'),
+  }));
+  feed.roadmap![1].releases = feed.roadmap![1].releases.map((release, i) => ({
+    ...release, number: 21 + i,
+    githubUrl: release.githubUrl.replace(/\d+\.md$/, (21 + i) + '.md'),
   }));
   const roadmap = await showRoadmap(page, feed);
   await roadmap.getByRole('button', { name: '20 releases toward 0.1' }).hover();
@@ -146,6 +153,7 @@ test('scrolling a long release list stays stable when release hover details chan
     const r = row.getBoundingClientRect();
     return { x: r.left + 20, y: r.top + r.height / 2, scroll: el.scrollTop };
   });
+  await page.mouse.move(position.x - 18, position.y);
   await page.mouse.move(position.x, position.y);
   await expect(releaseDetails(page)).toBeVisible();
   expect(await list.evaluate(el => el.scrollTop)).toBeCloseTo(position.scroll, 0);

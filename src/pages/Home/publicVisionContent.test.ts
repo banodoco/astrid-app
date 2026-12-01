@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parsePublicVisionContent } from './publicVisionContent';
-import { visionFixture, legacyVisionFixture } from '../../../tests/fixtures/public-vision';
+import { visionFixture, legacyVisionFixture, roadmapVisionFixture } from '../../../tests/fixtures/public-vision';
 
 const sha = 'a'.repeat(40);
 const blob = 'https://github.com/banodoco/astrid-dev/blob/' + sha + '/';
@@ -156,5 +156,32 @@ describe('aspiration references in schema v1', () => {
     expect(() => parsePublicVisionContent(candidate)).toThrow(/disagree/);
     const moved = visionFixture(); moved.gaps[0].aspiration = 'pillar:tools/agency';
     expect(() => parsePublicVisionContent(moved)).toThrow(/disagree/);
+  });
+});
+
+describe('roadmap feed contract', () => {
+  it('accepts old snapshots and the ordered roadmap with both release group sizes', () => {
+    expect(parsePublicVisionContent(visionFixture()).roadmap).toBeUndefined();
+    const roadmap = parsePublicVisionContent(roadmapVisionFixture()).roadmap!;
+    expect(roadmap.map(item => item.version)).toEqual(['0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1.0']);
+    expect(roadmap[0].releases.map(item => item.number)).toEqual([12, 13, 14, 15, 16]);
+    expect(roadmap[1].releases.map(item => item.number)).toEqual([17, 18]);
+  });
+  it('refuses duplicated, out-of-order, misplaced and unpinned releases', () => {
+    const duplicate = roadmapVisionFixture();
+    duplicate.roadmap![1].releases[0].number = 16;
+    expect(() => parsePublicVisionContent(duplicate)).toThrow(/roadmap/);
+    const order = roadmapVisionFixture();
+    order.roadmap!.reverse();
+    expect(() => parsePublicVisionContent(order)).toThrow(/roadmap/);
+    const misplaced = roadmapVisionFixture();
+    misplaced.roadmap![0].releases[0].kind = 'minor';
+    expect(() => parsePublicVisionContent(misplaced)).toThrow(/roadmap/);
+    const unpinned = roadmapVisionFixture();
+    unpinned.roadmap![0].releases[0].githubUrl = 'https://github.com/banodoco/astrid-dev/blob/main/releases/12.md';
+    expect(() => parsePublicVisionContent(unpinned)).toThrow(/roadmap/);
+    const unknown = roadmapVisionFixture();
+    unknown.roadmap![0].targetedProjectIds = ['99-unknown'];
+    expect(() => parsePublicVisionContent(unknown)).toThrow(/roadmap/);
   });
 });

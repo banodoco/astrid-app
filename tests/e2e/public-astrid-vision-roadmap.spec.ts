@@ -41,9 +41,20 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   expect(await center(r18)).toBeLessThan(await center(second));
   await expect(details(page)).toHaveCount(0);
   await expect(roadmap.getByRole('button', { name: /^Release 12:/ })).toHaveCount(0);
+  await expect(roadmap.locator('.astrid-roadmap-milestone .astrid-roadmap-focus > span')).toHaveCount(20);
+  await expect(roadmap.locator('.astrid-roadmap-footer')).toHaveCount(0);
+  expect(await roadmap.locator('.astrid-vision-section-head').evaluate(el => getComputedStyle(el).borderBottomWidth)).toBe('0px');
+  expect(await roadmap.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
 
   await group.hover();
   await expect(details(page).getByRole('heading', { name: '5 releases' })).toBeVisible();
+  expect(await roadmap.evaluate(el => Number(getComputedStyle(el).zIndex))).toBeGreaterThan(await page.locator('#astrid-vision-contribute').evaluate(el => Number(getComputedStyle(el).zIndex)));
+  expect(await details(page).evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const x = Math.min(window.innerWidth - 1, rect.left + rect.width / 2);
+    const y = Math.min(window.innerHeight - 1, rect.top + 16);
+    return el.contains(document.elementFromPoint(x, y));
+  })).toBe(true);
   await expect(details(page).locator('.astrid-roadmap-release-row a')).toHaveText([
     'R12 — Release 12 outcome ↗', 'R13 — Release 13 outcome ↗', 'R14 — Release 14 outcome ↗',
     'R15 — Release 15 outcome ↗', 'R16 — Release 16 outcome ↗',

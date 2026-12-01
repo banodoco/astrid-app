@@ -12,6 +12,30 @@ type OpenTarget = { target: Target; anchor: HTMLButtonElement; pinned: boolean; 
 const keyFor = (target: Target) => target.kind + ':' +
   (target.kind === 'release' ? target.release.number : target.milestone.version);
 
+// Presentation-only, two-line labels for the current authored milestone names.
+// Full titles, goals, proof and links always come from the strategy feed.
+const ROADMAP_LABELS: Record<string, readonly [string, string]> = {
+  'Dependable': ['Dependable', 'foundations'],
+  'Proven and fast': ['Proven', 'and fast'],
+  'Extensible foundations': ['Extensible', 'foundations'],
+  'Cloud': ['Cloud', 'activation'],
+  'Image': ['Second modality', 'image'],
+  'Creative primitives': ['Creative', 'primitives'],
+  'Connected creative workspace': ['Connected', 'workspace'],
+  'Create your own foundations': ['Build your own', 'foundations'],
+  'Share creative workspaces': ['Share creative', 'workspaces'],
+  'An open creative ecosystem': ['Open creative', 'ecosystem'],
+};
+
+function MilestoneLabel({ title }: { title: string }) {
+  const words = title.split(' ');
+  const split = Math.ceil(words.length / 2);
+  const lines = ROADMAP_LABELS[title] ?? [words.slice(0, split).join(' '), words.slice(split).join(' ')];
+  return <span className="astrid-roadmap-focus" aria-hidden="true">
+    <span>{lines[0]}</span><span>{lines[1] || '\u00a0'}</span>
+  </span>;
+}
+
 function ReleaseMark({ release }: { release: PublicVisionRoadmapRelease }) {
   return <span aria-hidden="true" className="astrid-roadmap-mark" data-kind={release.kind} data-state={release.state} />;
 }
@@ -94,7 +118,7 @@ export function VisionRoadmap({ milestones, projects }: {
     cancelClose();
     closeTimer.current = window.setTimeout(() => {
       if (!active.current?.pinned) dismiss();
-    }, 220);
+    }, 380);
   };
   const show = (target: Target, anchor: HTMLButtonElement, pinned: boolean) => {
     cancelClose();
@@ -192,17 +216,17 @@ export function VisionRoadmap({ milestones, projects }: {
       <p className="astrid-vision-eyebrow" data-index="04">Roadmap</p>
       <h2 id="astrid-vision-roadmap-title">Our path to 1.0</h2>
     </div>
-    <div className="astrid-roadmap-scroll" onScroll={() => dismiss()}>
+    <div className="astrid-roadmap-scroll" role="region" aria-label="Roadmap timeline" onScroll={() => dismiss()}>
       <div className="astrid-roadmap-track">
         <div className="astrid-roadmap-origin">
-          <span className="astrid-roadmap-focus">Start</span>
+          <MilestoneLabel title="Starting point" />
           <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
           <span className="astrid-roadmap-version">0.0</span>
         </div>
         {milestones.map(milestone => {
           const target: Target = { kind: 'milestone', milestone };
           const releases = milestone.releases;
-          return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version}>
+          return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version} data-has-releases={releases.length > 0 || undefined}>
             {releases.length > 2 ? <button type="button" className="astrid-roadmap-group"
               aria-label={releases.length + ' releases toward ' + milestone.version}
               {...bindings({ kind: 'group', milestone })}>
@@ -221,18 +245,13 @@ export function VisionRoadmap({ milestones, projects }: {
               data-current={milestone.version === milestones.find(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'))?.version || undefined}
               aria-label={'Version ' + milestone.version + ': ' + milestone.title}
               {...bindings(target)}>
-              <span className="astrid-roadmap-focus">{milestone.title}</span>
+              <MilestoneLabel title={milestone.title} />
               <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
               <span className="astrid-roadmap-version">{milestone.version}</span>
             </button>
           </div>;
         })}
       </div>
-    </div>
-    <div className="astrid-roadmap-footer">
-      <span><i className="astrid-roadmap-mark" data-kind="patch" /> Patch <i className="astrid-roadmap-mark" data-kind="minor" /> Minor <i className="astrid-roadmap-mark" data-kind="major" /> Major</span>
-      <span className="astrid-roadmap-desktop-hint">Direction, not dates. Hover or click to explore.</span>
-      <span className="astrid-roadmap-mobile-hint">Swipe to explore → · Tap for details</span>
     </div>
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" style={{ left: open.left, top: open.top }}

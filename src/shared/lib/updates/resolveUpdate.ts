@@ -1,5 +1,6 @@
 import type { RuntimeCompatibilityError } from '@/integrations/runtime/client.ts';
 import { FIRST_SELF_UPDATE_RELEASE, INSTALLER_UPDATE_REASON_MESSAGES, type InstallerUpdateReason } from '@/integrations/runtime/installerUpdateReasons.ts';
+import { versionLabel, type ReleaseVersionMetadata } from './releaseVersion.ts';
 import { SOURCE_SCHEMA_MISMATCH_ACTION } from '../../../integrations/runtime/runtime-update-contract.mjs';
 
 export type UpdateAction = {
@@ -30,6 +31,7 @@ export interface UpdateResolutionInput {
   readonly compatibility?: Pick<RuntimeCompatibilityError, 'kind' | 'detail'>;
   readonly installedRelease?: number;
   readonly servedRelease?: number;
+  readonly versions?: ReleaseVersionMetadata['versions'];
   readonly requiredRelease?: number;
   readonly requiredReason?: string;
   readonly releaseBehind?: boolean;
@@ -107,10 +109,15 @@ export function resolveUpdate(input: UpdateResolutionInput, context: ActionConte
   // notice, and Settings shows the command.
   if (selfUpdateTooOld(input)) {
     const required = input.requiredRelease !== undefined && input.installedRelease! < input.requiredRelease;
+    const served = versionLabel(input.servedRelease, input.versions);
+    const firstSelfUpdate = versionLabel(FIRST_SELF_UPDATE_RELEASE, input.versions);
+    const explanation = INSTALLER_UPDATE_REASON_MESSAGES['self-update-too-old'].replace(
+      `Releases before ${FIRST_SELF_UPDATE_RELEASE}`, firstSelfUpdate === 'an earlier version' ? 'This version of Astrid' : `Versions before ${firstSelfUpdate}`,
+    );
     return {
       card: required ? 'update' : 'notice',
-      title: `Release ${input.servedRelease} is ready`,
-      body: `${required ? `This update is required: ${input.requiredReason ?? 'A required update is available.'} ` : ''}You have Release ${input.installedRelease}. ${INSTALLER_UPDATE_REASON_MESSAGES['self-update-too-old']}`,
+      title: served === 'an earlier version' ? 'An earlier version is ready' : `Astrid ${served} is ready`,
+      body: `${required ? `This update is required: ${input.requiredReason ?? 'A required update is available.'} ` : ''}You have ${versionLabel(input.installedRelease, input.versions)}. ${explanation}`,
       ...(required ? COMMAND_ACTIONS : updateActions(input, context, true)),
       updateReason: 'self-update-too-old',
       ...(required ? { required: true as const } : {}),

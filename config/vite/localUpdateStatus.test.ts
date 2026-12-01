@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLocalUpdateStatusPlugin, localUpdateBehind, validLocalStatusRequest } from './localUpdateStatus.ts';
+import renderedManifest from '../../src/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -78,6 +79,21 @@ describe('local update status endpoint boundary', () => {
       vi.stubGlobal('fetch', servedFetch('0000000000000000000000000000000000000000'));
       const notAncestor = await run();
       expect(notAncestor.body).toMatchObject({ behind: true, requiredRelease: 5 });
+      expect(notAncestor.body).not.toHaveProperty('versions');
+
+      await writeFile(manifestPath, JSON.stringify({ release: 15 }));
+      vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+        const url = String(input);
+        if (url === 'https://astrid.haus/build.json') return new Response(JSON.stringify({ app: localHead, release: renderedManifest.release }));
+        if (url === 'https://astrid.haus/install-manifest.json') return new Response(JSON.stringify(renderedManifest));
+        throw new Error(`Unexpected fetch ${url}`);
+      }));
+      const rendered = await run();
+      expect(rendered.response.statusCode).toBe(200);
+      expect(rendered.body).toMatchObject({
+        release: 15, servedRelease: 16, behind: true, version: '0.1.0', versions: renderedManifest.versions,
+        requiredRelease: renderedManifest.required.release, requiredReason: renderedManifest.required.reason,
+      });
     } finally {
       if (originalFlag === undefined) delete process.env.ASTRID_LOCAL_UPDATE_STATUS;
       else process.env.ASTRID_LOCAL_UPDATE_STATUS = originalFlag;

@@ -18,27 +18,25 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 const keyFor = (target: Target) => target.kind + ':' +
   (target.kind === 'release' ? target.release.number : target.milestone.version);
 
-// Presentation-only, two-line labels for the current authored milestone names.
-// Full titles, goals, proof and links always come from the strategy feed.
-const ROADMAP_LABELS: Record<string, readonly [string, string]> = {
-  'Dependable': ['Dependable', 'foundations'],
-  'Proven and fast': ['Proven', 'and fast'],
-  'Extensible foundations': ['Extensible', 'foundations'],
-  'Cloud': ['Cloud', 'activation'],
-  'Image': ['Second modality', 'image'],
-  'Creative primitives': ['Creative', 'primitives'],
-  'Connected creative workspace': ['Connected', 'workspace'],
-  'Create your own foundations': ['Build your own', 'foundations'],
-  'Share creative workspaces': ['Share creative', 'workspaces'],
-  'An open creative ecosystem': ['Open creative', 'ecosystem'],
+// Break the canonical title into two lines without changing its words.
+const ROADMAP_BREAKS: Record<string, number> = {
+  'Dependable foundations': 1,
+  'Proven and fast': 1,
+  'Extensible foundations': 1,
+  'Cloud activation': 1,
+  'Second modality image': 2,
+  'Creative primitives': 1,
+  'Connected workspace': 1,
+  'Build your own foundations': 3,
+  'Share creative workspaces': 2,
+  'Open creative ecosystem': 2,
 };
 
 function MilestoneLabel({ title }: { title: string }) {
   const words = title.split(' ');
-  const split = Math.ceil(words.length / 2);
-  const lines = ROADMAP_LABELS[title] ?? [words.slice(0, split).join(' '), words.slice(split).join(' ')];
+  const split = ROADMAP_BREAKS[title] ?? Math.ceil(words.length / 2);
   return <span className="astrid-roadmap-focus" aria-hidden="true">
-    <span>{lines[0]}</span><span>{lines[1] || '\u00a0'}</span>
+    <span>{words.slice(0, split).join(' ')}</span><span>{words.slice(split).join(' ') || '\u00a0'}</span>
   </span>;
 }
 
@@ -53,7 +51,7 @@ function ReleaseRow({ release, selected, onHover, onActivate }: {
   onActivate: (event: MouseEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
 }) {
   return <li className="astrid-roadmap-release-row">
-    <button type="button" className="astrid-roadmap-release-open" aria-expanded={selected}
+    <button type="button" className="astrid-roadmap-release-open" data-state={release.state} aria-expanded={selected}
       aria-controls={selected ? 'astrid-roadmap-release-details' : undefined}
       onPointerEnter={event => onHover(event, release)}
       onClick={event => onActivate(event, release)}>
@@ -116,7 +114,6 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
     </>}
     {target.kind === 'milestone' && <>
       <ProjectLinks ids={milestone.targetedProjectIds} projects={projects} title="Targeted projects · not allocated" />
-      <a className="astrid-roadmap-source" href={milestone.githubUrl} target="_blank" rel="noreferrer">Read milestone in strategy ↗</a>
     </>}
   </>;
 }
@@ -382,7 +379,7 @@ export function VisionRoadmap({ milestones, projects }: {
     </div>
     <div ref={scroll} className="astrid-roadmap-scroll" role="region" aria-label="Roadmap timeline" onScroll={() => { if (active.current) dismiss(); }}>
       <div className="astrid-roadmap-track">
-        <div className="astrid-roadmap-origin">
+        <div className="astrid-roadmap-origin" data-progress="complete">
           <VisionRoadmapSigil version="0.0" />
           <MilestoneLabel title="Starting point" />
           <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
@@ -391,16 +388,19 @@ export function VisionRoadmap({ milestones, projects }: {
         {milestones.map(milestone => {
           const target: Target = { kind: 'milestone', milestone };
           const releases = milestone.releases;
+          const complete = releases.some(release => release.kind !== 'patch' && release.state === 'Final');
+          const progress = complete ? 'complete' : milestone.version === nextMilestone?.version ? 'current' : 'future';
           return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version} data-has-releases={releases.length > 0 || undefined}
-            data-current-interval={milestone.version === nextMilestone?.version || undefined}
+            data-progress={progress}
+            data-current-interval={progress === 'current' || undefined}
             data-release-count={Math.min(releases.length, 3)}>
-            {releases.length > 2 ? <button type="button" className="astrid-roadmap-group"
+            {releases.length > 2 ? <button type="button" className="astrid-roadmap-group" data-progress={progress}
               aria-label={releases.length + ' releases toward ' + milestone.version}
               {...bindings({ kind: 'group', milestone })}>
               <span>{releases.length}</span>
               <small>releases</small>
             </button> : releases.map((release, index) =>
-              <button type="button" key={release.number} className="astrid-roadmap-release" data-release-index={index}
+              <button type="button" key={release.number} className="astrid-roadmap-release" data-release-index={index} data-state={release.state}
                 style={{ '--release-position': ((index + 1) / (releases.length + 1) * 100) + '%' } as CSSProperties}
                 aria-label={'Release ' + release.number + ': ' + release.title + ', toward ' + milestone.version}
                 {...bindings({ kind: 'release', milestone, release })}>
@@ -408,8 +408,9 @@ export function VisionRoadmap({ milestones, projects }: {
                 <small>R{release.number}</small>
               </button>)}
             <button type="button" className="astrid-roadmap-milestone"
-              data-final={releases.some(release => release.kind !== 'patch' && release.state === 'Final') || undefined}
-              data-current={milestone.version === nextMilestone?.version || undefined}
+              data-progress={progress}
+              data-final={complete || undefined}
+              data-current={progress === 'current' || undefined}
               aria-label={'Version ' + milestone.version + ': ' + milestone.title}
               {...bindings(target)}>
               <VisionRoadmapSigil version={milestone.version} />
@@ -450,6 +451,9 @@ export function VisionRoadmap({ milestones, projects }: {
       }}>
       <button type="button" className="astrid-roadmap-close" aria-label="Close roadmap details" onClick={() => dismiss(true)}>×</button>
       <RoadmapDetails target={open.target} projects={projectMap} selectedRelease={secondary?.release.number} {...releaseBindings} />
+      {open.target.kind === 'milestone' && <div className="astrid-roadmap-strategy-footer">
+        <a href={open.target.milestone.githubUrl} target="_blank" rel="noreferrer" aria-label="Read milestone in strategy">Strategy ↗</a>
+      </div>}
     </div>}
     {open && secondary && <div ref={releasePopover} id="astrid-roadmap-release-details" role="region" aria-label="Release details"
       className="astrid-roadmap-popover astrid-roadmap-secondary"

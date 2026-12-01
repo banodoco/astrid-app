@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { PublicVisionMilestone, PublicVisionProject, PublicVisionRoadmapRelease } from './publicVisionContent';
 import { VisionRoadmapSigil } from './VisionRoadmapSigil';
@@ -8,7 +8,12 @@ type Target =
   | { kind: 'milestone'; milestone: PublicVisionMilestone }
   | { kind: 'group'; milestone: PublicVisionMilestone }
   | { kind: 'release'; milestone: PublicVisionMilestone; release: PublicVisionRoadmapRelease };
-type OpenTarget = { target: Target; anchor: HTMLButtonElement; pinned: boolean; left: number; top: number };
+type Interaction = 'hover' | 'tap' | 'keyboard';
+type OpenTarget = { target: Target; anchor: HTMLButtonElement; mode: Interaction };
+type OpenRelease = { release: PublicVisionRoadmapRelease; anchor: HTMLButtonElement; mode: Interaction };
+const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+const canHover = () => !isPhone() && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 
 const keyFor = (target: Target) => target.kind + ':' +
   (target.kind === 'release' ? target.release.number : target.milestone.version);
@@ -41,13 +46,26 @@ function ReleaseMark({ release }: { release: PublicVisionRoadmapRelease }) {
   return <span aria-hidden="true" className="astrid-roadmap-mark" data-kind={release.kind} data-state={release.state} />;
 }
 
-function ReleaseRow({ release }: { release: PublicVisionRoadmapRelease }) {
+function ReleaseRow({ release, selected, onHover, onActivate }: {
+  release: PublicVisionRoadmapRelease;
+  selected: boolean;
+  onHover: (event: PointerEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
+  onActivate: (event: MouseEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
+}) {
   return <li className="astrid-roadmap-release-row">
-    <ReleaseMark release={release} />
-    <div>
-      <a href={release.githubUrl} target="_blank" rel="noreferrer">R{release.number} — {release.title} ↗</a>
-      <span className="astrid-roadmap-meta">{release.kind} · {release.state === 'Final' ? 'Final brief' : 'Draft'}</span>
-    </div>
+    <button type="button" className="astrid-roadmap-release-open" aria-expanded={selected}
+      aria-controls={selected ? 'astrid-roadmap-release-details' : undefined}
+      onPointerEnter={event => onHover(event, release)}
+      onClick={event => onActivate(event, release)}>
+      <ReleaseMark release={release} />
+      <span className="astrid-roadmap-release-copy">
+        <span>R{release.number} — {release.title}</span>
+        <span className="astrid-roadmap-meta">{release.kind} · {release.state === 'Final' ? 'Final brief' : 'Draft'}</span>
+      </span>
+      <span className="astrid-roadmap-release-chevron" aria-hidden="true">›</span>
+    </button>
+    <a className="astrid-roadmap-release-link" href={release.githubUrl} target="_blank" rel="noreferrer"
+      aria-label={'Read release ' + release.number + ' brief'}>↗</a>
   </li>;
 }
 
@@ -66,7 +84,13 @@ function ProjectLinks({ ids, projects, title }: {
   </div> : null;
 }
 
-function RoadmapDetails({ target, projects }: { target: Target; projects: Map<string, PublicVisionProject> }) {
+function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onReleaseActivate }: {
+  target: Target;
+  projects: Map<string, PublicVisionProject>;
+  selectedRelease?: number;
+  onReleaseHover: (event: PointerEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
+  onReleaseActivate: (event: MouseEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
+}) {
   const milestone = target.milestone;
   if (target.kind === 'release') {
     const release = target.release;
@@ -89,7 +113,8 @@ function RoadmapDetails({ target, projects }: { target: Target; projects: Map<st
     {milestone.releases.length > 0 && <>
       <h4>{target.kind === 'group' ? 'In release order' : 'Releases toward ' + milestone.version}</h4>
       <ol className="astrid-roadmap-release-list">{milestone.releases.map(release =>
-        <ReleaseRow key={release.number} release={release} />)}</ol>
+        <ReleaseRow key={release.number} release={release} selected={selectedRelease === release.number}
+          onHover={onReleaseHover} onActivate={onReleaseActivate} />)}</ol>
     </>}
     {target.kind === 'milestone' && <>
       <ProjectLinks ids={milestone.targetedProjectIds} projects={projects} title="Targeted projects · not allocated" />
@@ -103,113 +128,225 @@ export function VisionRoadmap({ milestones, projects }: {
   milestones: PublicVisionMilestone[]; projects: PublicVisionProject[];
 }) {
   const root = useRef<HTMLElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const popover = useRef<HTMLDivElement>(null);
+  const releasePopover = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | undefined>(undefined);
-  const [open, setOpen] = useState<OpenTarget | null>(null);
+  const releaseTimer = useRef<number | undefined>(undefined);
   const active = useRef<OpenTarget | null>(null);
-  const cancelClose = () => window.clearTimeout(closeTimer.current);
-  const dismiss = (restoreFocus = false) => {
+  const activeRelease = useRef<OpenRelease | null>(null);
+  const pointer = useRef('');
+  const [open, setOpen] = useState<OpenTarget | null>(null);
+  const [secondary, setSecondary] = useState<OpenRelease | null>(null);
+  const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 60 });
+
+  function cancelClose() {
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+  }
+  function cancelReleaseClose() {
+    window.clearTimeout(releaseTimer.current);
+    releaseTimer.current = undefined;
+  }
+  function closeRelease(restoreFocus = false) {
+    cancelReleaseClose();
+    const previous = activeRelease.current;
+    activeRelease.current = null;
+    setSecondary(null);
+    if (restoreFocus) window.requestAnimationFrame(() => previous?.anchor.focus({ preventScroll: true }));
+  }
+  function dismiss(restoreFocus = false) {
     cancelClose();
+    closeRelease();
     const previous = active.current;
     active.current = null;
     setOpen(null);
-    if (restoreFocus) previous?.anchor.focus();
-  };
-  const deferClose = () => {
-    cancelClose();
+    if (restoreFocus) previous?.anchor.focus({ preventScroll: true });
+  }
+  function deferClose() {
+    if (active.current?.mode !== 'hover' || closeTimer.current !== undefined) return;
     closeTimer.current = window.setTimeout(() => {
-      if (!active.current?.pinned) dismiss();
-    }, 380);
-  };
-  const show = (target: Target, anchor: HTMLButtonElement, pinned: boolean) => {
+      closeTimer.current = undefined;
+      if (active.current?.mode === 'hover') dismiss();
+    }, 280);
+  }
+  function deferReleaseClose() {
+    if (activeRelease.current?.mode !== 'hover' || releaseTimer.current !== undefined) return;
+    releaseTimer.current = window.setTimeout(() => {
+      releaseTimer.current = undefined;
+      if (activeRelease.current?.mode === 'hover') closeRelease();
+    }, 240);
+  }
+  function show(target: Target, anchor: HTMLButtonElement, mode: Interaction) {
     cancelClose();
-    const section = root.current?.getBoundingClientRect();
-    if (!section) return;
-    const rect = anchor.getBoundingClientRect();
-    const width = Math.min(380, section.width);
-    const left = Math.max(0, Math.min(section.width - width, rect.left + rect.width / 2 - section.left - width / 2));
-    // Align below the full label row, without covering adjacent release targets.
-    const track = root.current?.querySelector('.astrid-roadmap-track')?.getBoundingClientRect();
-    const top = (track?.bottom ?? rect.bottom) - section.top - 8;
-    const next = { target, anchor, pinned, left, top };
+    if (active.current && keyFor(active.current.target) === keyFor(target) && active.current.mode === mode) return;
+    closeRelease();
+    const next = { target, anchor, mode };
     active.current = next;
     setOpen(next);
-  };
-  const hover = (event: PointerEvent<HTMLButtonElement>, target: Target) => {
-    if (event.pointerType === 'mouse' && window.matchMedia('(min-width: 761px) and (hover: hover)').matches) {
-      if (active.current?.pinned && keyFor(active.current.target) === keyFor(target)) {
-        cancelClose();
-        return;
-      }
-      show(target, event.currentTarget, false);
-    }
-  };
-  const click = (event: MouseEvent<HTMLButtonElement>, target: Target) => {
-    if (active.current?.pinned && keyFor(active.current.target) === keyFor(target)) {
+  }
+  function showRelease(release: PublicVisionRoadmapRelease, anchor: HTMLButtonElement, mode: Interaction) {
+    cancelClose();
+    cancelReleaseClose();
+    if (activeRelease.current?.release.number === release.number && activeRelease.current.mode === mode) return;
+    const next = { release, anchor, mode };
+    activeRelease.current = next;
+    setSecondary(next);
+  }
+  function activate(event: MouseEvent<HTMLButtonElement>, target: Target) {
+    // A mouse click does not pin a transient hover card. Touch and keyboard
+    // are explicit toggles, independent of the browser's synthetic hover.
+    const mode: Interaction = event.detail === 0 ? 'keyboard'
+      : pointer.current === 'touch' || pointer.current === 'pen' || !canHover() ? 'tap' : 'hover';
+    if (mode !== 'hover' && active.current?.mode !== 'hover' &&
+        active.current && keyFor(active.current.target) === keyFor(target)) {
       dismiss();
       return;
     }
-    show(target, event.currentTarget, true);
-    if (event.detail === 0) window.requestAnimationFrame(() => popover.current?.querySelector('button')?.focus());
-  };
+    show(target, event.currentTarget, mode);
+    if (mode === 'keyboard') window.requestAnimationFrame(() => popover.current?.querySelector<HTMLButtonElement>('.astrid-roadmap-close')?.focus({ preventScroll: true }));
+  }
+  function activateRelease(event: MouseEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) {
+    const mode: Interaction = event.detail === 0 ? 'keyboard'
+      : pointer.current === 'touch' || pointer.current === 'pen' || !canHover() ? 'tap' : 'hover';
+    if (mode !== 'hover' && activeRelease.current?.release.number === release.number) {
+      closeRelease(true);
+      return;
+    }
+    showRelease(release, event.currentTarget, mode);
+    if (mode === 'keyboard') window.requestAnimationFrame(() => releasePopover.current?.querySelector<HTMLButtonElement>('.astrid-roadmap-close')?.focus({ preventScroll: true }));
+  }
+
+  // Fixed, measured cards use viewport coordinates rather than the bottom
+  // of the section. Flip above when needed and cap the internal scroll area.
+  useLayoutEffect(() => {
+    const card = popover.current;
+    if (!card || !open || isPhone()) return;
+    const margin = 12;
+    const gap = 8;
+    const viewportWidth = document.documentElement.clientWidth;
+    const header = document.querySelector('.astrid-vision-bar')?.getBoundingClientRect();
+    const topLimit = Math.min(window.innerHeight / 3, Math.max(margin, (header?.bottom ?? 0) + gap));
+    const bottomLimit = window.innerHeight - margin;
+    const maxHeight = Math.max(80, bottomLimit - topLimit);
+    const anchor = open.anchor.getBoundingClientRect();
+    const reserve = open.target.kind !== 'release' && open.target.milestone.releases.length > 0;
+    const width = Math.min(380, reserve ? Math.floor((viewportWidth - 2 * margin - gap) / 2) : viewportWidth - 2 * margin);
+    const childWidth = Math.min(340, Math.floor((viewportWidth - 2 * margin - gap) / 2));
+    card.style.width = width + 'px';
+    card.style.maxHeight = Math.min(520, maxHeight) + 'px';
+    const desired = card.getBoundingClientRect().height;
+    const center = anchor.left + anchor.width / 2;
+    let left = clamp(center - width / 2, margin, viewportWidth - width - margin);
+    // Keep room for a second, independent release card without moving the
+    // primary card when a row is hovered.
+    const side = center < viewportWidth / 2 ? 'right' : 'left';
+    if (reserve) left = side === 'right'
+      ? clamp(left, margin, viewportWidth - margin - width - childWidth - gap)
+      : clamp(left, margin + childWidth + gap, viewportWidth - margin - width);
+    const below = bottomLimit - anchor.bottom - gap;
+    const above = anchor.top - gap - topLimit;
+    const useBelow = below >= desired || below >= above;
+    const space = Math.max(0, useBelow ? below : above);
+    // Extremely short viewports still get an internally scrolling card.
+    const heightLimit = Math.min(520, maxHeight, Math.max(160, space));
+    card.style.maxHeight = heightLimit + 'px';
+    const height = card.getBoundingClientRect().height;
+    const top = clamp(useBelow ? anchor.bottom + gap : anchor.top - gap - height,
+      topLimit, bottomLimit - height);
+    card.style.left = left + 'px';
+    card.style.top = top + 'px';
+    card.style.visibility = 'visible';
+    const child = releasePopover.current;
+    if (child && secondary) {
+      child.style.width = childWidth + 'px';
+      child.style.maxHeight = Math.min(520, maxHeight) + 'px';
+      const childHeight = child.getBoundingClientRect().height;
+      const childLeft = side === 'right' ? left + width + gap : left - childWidth - gap;
+      const row = secondary.anchor.getBoundingClientRect();
+      child.style.left = clamp(childLeft, margin, viewportWidth - childWidth - margin) + 'px';
+      child.style.top = clamp(row.top, topLimit, bottomLimit - childHeight) + 'px';
+      child.style.visibility = 'visible';
+    }
+  }, [open, secondary]);
 
   useEffect(() => {
+    const element = scroll.current;
+    if (!element) return;
+    const measure = () => {
+      const max = Math.max(0, Math.round(element.scrollWidth - element.clientWidth));
+      setOverflow({ max, value: clamp(Math.round(element.scrollLeft), 0, max),
+        thumb: Math.max(40, Math.round(element.clientWidth * element.clientWidth / Math.max(1, element.scrollWidth))) });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    element.addEventListener('scroll', measure, { passive: true });
+    return () => { observer.disconnect(); element.removeEventListener('scroll', measure); };
+  }, []);
+
+  useEffect(() => {
+    const contains = (element: HTMLElement | null | undefined, target: EventTarget | null) =>
+      target instanceof Node && !!element?.contains(target);
     const outside = (event: globalThis.PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) {
-        window.clearTimeout(closeTimer.current);
-        active.current = null;
-        setOpen(null);
-      }
+      pointer.current = event.pointerType;
+      const node = event.target;
+      const marker = node instanceof Element && node.closest('.astrid-roadmap-milestone, .astrid-roadmap-release, .astrid-roadmap-group');
+      if (!contains(popover.current, node) && !contains(releasePopover.current, node) &&
+          !(marker && root.current?.contains(marker))) dismiss();
+    };
+    const move = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== 'mouse' || !active.current) return;
+      const node = event.target;
+      const overPrimary = contains(popover.current, node);
+      const overSecondary = contains(releasePopover.current, node);
+      if (contains(active.current.anchor, node) || overPrimary || overSecondary) cancelClose();
+      else deferClose();
+      if (overSecondary || contains(activeRelease.current?.anchor, node)) cancelReleaseClose();
+      else if (overPrimary) deferReleaseClose();
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !active.current) return;
-      window.clearTimeout(closeTimer.current);
-      const anchor = active.current.anchor;
-      active.current = null;
-      setOpen(null);
-      anchor.focus();
+      if (activeRelease.current) closeRelease(true);
+      else dismiss(true);
     };
-    const resize = () => {
-      window.clearTimeout(closeTimer.current);
-      active.current = null;
-      setOpen(null);
-    };
-    // A rapid pointer move out of the roadmap may cross an overlapping sibling
-    // without delivering a leave to the original marker. Close transient cards.
-    const move = (event: globalThis.PointerEvent) => {
-      const current = active.current;
-      if (!current || current.pinned) return;
-      const node = event.target as Node;
-      if (current.anchor.contains(node) || popover.current?.contains(node)) {
-        window.clearTimeout(closeTimer.current);
-        return;
-      }
-      if (!root.current?.contains(node)) {
-        window.clearTimeout(closeTimer.current);
-        active.current = null;
-        setOpen(null);
-      }
-    };
+    // A page scroll invalidates an anchored card. Scrolling inside either
+    // detail card is independent and must not dismiss it.
+    const pageScroll = () => { if (active.current) dismiss(); };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerdown', outside);
     window.addEventListener('keydown', escape);
-    window.addEventListener('resize', resize);
+    window.addEventListener('resize', pageScroll);
+    window.addEventListener('scroll', pageScroll, { passive: true });
     return () => {
-      window.clearTimeout(closeTimer.current);
+      cancelClose();
+      cancelReleaseClose();
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerdown', outside);
       window.removeEventListener('keydown', escape);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', pageScroll);
+      window.removeEventListener('scroll', pageScroll);
     };
+    // Event handlers operate on live refs, not render-time state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const bindings = (target: Target) => ({
     'aria-expanded': !!open && keyFor(open.target) === keyFor(target),
     'aria-controls': open && keyFor(open.target) === keyFor(target) ? 'astrid-roadmap-details' : undefined,
-    onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => hover(event, target),
+    onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'mouse' && canHover()) show(target, event.currentTarget, 'hover');
+    },
     onPointerLeave: deferClose,
-    onClick: (event: MouseEvent<HTMLButtonElement>) => click(event, target),
+    onClick: (event: MouseEvent<HTMLButtonElement>) => activate(event, target),
   });
+  const releaseBindings = {
+    onReleaseHover: (event: PointerEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => {
+      if (event.pointerType === 'mouse' && canHover()) showRelease(release, event.currentTarget, 'hover');
+    },
+    onReleaseActivate: activateRelease,
+  };
   const projectMap = new Map(projects.map(project => [project.id, project]));
   // A roadmap stage is not a claim about the installed product's semantic version.
   const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'));
@@ -221,7 +358,7 @@ export function VisionRoadmap({ milestones, projects }: {
       <p className="astrid-vision-eyebrow" data-index="04">Roadmap</p>
       <h2 id="astrid-vision-roadmap-title">Our path to 1.0</h2>
     </div>
-    <div className="astrid-roadmap-scroll" role="region" aria-label="Roadmap timeline" onScroll={() => dismiss()}>
+    <div ref={scroll} className="astrid-roadmap-scroll" role="region" aria-label="Roadmap timeline" onScroll={() => { if (active.current) dismiss(); }}>
       <div className="astrid-roadmap-track">
         <div className="astrid-roadmap-origin">
           <VisionRoadmapSigil version="0.0" />
@@ -241,7 +378,7 @@ export function VisionRoadmap({ milestones, projects }: {
               <span>{releases.length}</span>
               <small>releases</small>
             </button> : releases.map((release, index) =>
-              <button type="button" key={release.number} className="astrid-roadmap-release"
+              <button type="button" key={release.number} className="astrid-roadmap-release" data-release-index={index}
                 style={{ '--release-position': ((index + 1) / (releases.length + 1) * 100) + '%' } as CSSProperties}
                 aria-label={'Release ' + release.number + ': ' + release.title + ', toward ' + milestone.version}
                 {...bindings({ kind: 'release', milestone, release })}>
@@ -263,17 +400,34 @@ export function VisionRoadmap({ milestones, projects }: {
         })}
       </div>
     </div>
+    {overflow.max > 0 && <div className="astrid-roadmap-scroll-control">
+      <span aria-hidden="true">‹</span>
+      <input type="range" min={0} max={overflow.max} value={overflow.value}
+        aria-label="Scroll roadmap horizontally"
+        style={{ '--scroll-thumb': overflow.thumb + 'px' } as CSSProperties}
+        onChange={event => { if (scroll.current) scroll.current.scrollLeft = Number(event.currentTarget.value); }} />
+      <span aria-hidden="true">›</span>
+    </div>}
     <div className="astrid-roadmap-stage">
       <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current state</span>
       <span className="astrid-roadmap-stage-value">{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</span>
-      {nextMilestone && <span className="astrid-roadmap-stage-next">{nextMilestone.title} is next</span>}
     </div>
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
-      className="astrid-roadmap-popover" style={{ left: open.left, top: open.top }}
+      className="astrid-roadmap-popover" data-covered={!!secondary || undefined}
       onPointerEnter={cancelClose} onPointerLeave={deferClose}
       onFocusCapture={cancelClose}>
       <button type="button" className="astrid-roadmap-close" aria-label="Close roadmap details" onClick={() => dismiss(true)}>×</button>
-      <RoadmapDetails target={open.target} projects={projectMap} />
+      <RoadmapDetails target={open.target} projects={projectMap} selectedRelease={secondary?.release.number} {...releaseBindings} />
+    </div>}
+    {open && secondary && <div ref={releasePopover} id="astrid-roadmap-release-details" role="region" aria-label="Release details"
+      className="astrid-roadmap-popover astrid-roadmap-secondary"
+      onPointerEnter={() => { cancelClose(); cancelReleaseClose(); }}
+      onPointerLeave={() => { deferClose(); deferReleaseClose(); }}
+      onFocusCapture={() => { cancelClose(); cancelReleaseClose(); }}>
+      <button type="button" className="astrid-roadmap-back" onClick={() => closeRelease(true)}>‹ Back</button>
+      <button type="button" className="astrid-roadmap-close" aria-label="Close release details" onClick={() => dismiss(true)}>×</button>
+      <RoadmapDetails target={{ kind: 'release', milestone: open.target.milestone, release: secondary.release }}
+        projects={projectMap} {...releaseBindings} />
     </div>}
   </section>;
 }

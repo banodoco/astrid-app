@@ -50,7 +50,7 @@ describe('source checkout Runtime with a served required release', () => {
 
     const section = screen.getByRole('region', { name: 'Updates' });
     // The Settings release row shows the identity it read, so its check has finished; let the page-level loads settle too.
-    expect(await within(section).findByText(/Astrid is up to date \(Release 0\)/)).toBeInTheDocument();
+    expect(await within(section).findByText(/Astrid is up to date \(an earlier version\)/)).toBeInTheDocument();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 
     expect(screen.queryByTestId('quiet-update-notice')).not.toBeInTheDocument();

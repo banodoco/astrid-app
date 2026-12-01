@@ -513,7 +513,7 @@
      slots. Every version interval retains identical height. */
   .astrid-roadmap-interval[data-release-count="2"] .astrid-roadmap-release {
     min-width: 58px;
-    height: 34px;
+    height: 44px;
     gap: 6px;
     padding: 0 9px;
     border: 1px solid var(--astrid-line);

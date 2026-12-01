@@ -288,6 +288,7 @@ export const rowsToConfig = (
   tracks: TrackDefinition[],
   pinnedShotGroups?: TimelineConfig['pinnedShotGroups'],
   extras?: Pick<TimelineConfig, 'clips' | 'theme' | 'theme_overrides' | 'generation_defaults' | 'app'>,
+  options?: { preserveAuthoredLabels?: boolean },
 ): TimelineConfig => {
   const actionMap = new Map<string, TimelineAction>();
   const trackActionIds: Record<string, string[]> = Object.fromEntries(tracks.map((track) => [track.id, []]));
@@ -330,6 +331,11 @@ export const rowsToConfig = (
       const roundedEnd = roundTimelineTime(snapToFrameGrid(action.end, fps));
 
       const authoredClip = authoredClips.get(clipId);
+      // Timing-only trims must not clear an authored label as a side effect of
+      // the display-name cleanup that ordinary rows edits can perform.
+      const legacyDerivedLabel = !options?.preserveAuthoredLabels && authoredClip
+        && Object.prototype.hasOwnProperty.call(authoredClip, 'label')
+        && clipMeta.label === undefined && clipMeta.displayName === authoredClip.label;
       if (authoredClip) {
         const originalMeta = getDefaultClipMeta(authoredClip);
         const unchangedMeta = (Object.keys(originalMeta) as (keyof ClipMeta)[]).every((field) =>
@@ -343,10 +349,7 @@ export const rowsToConfig = (
             at: action.start === authoredClip.at ? authoredClip.at : roundedStart,
             track: track.id,
           };
-          if (Object.prototype.hasOwnProperty.call(authoredClip, 'label')
-            && clipMeta.label === undefined && clipMeta.displayName === authoredClip.label) {
-            delete retained.label;
-          }
+          if (legacyDerivedLabel) delete retained.label;
           retainedClips.set(clipId, retained);
         }
       }
@@ -387,12 +390,6 @@ export const rowsToConfig = (
         keyframes: clipMeta.keyframes,
       };
 
-      // A raw label equal to the current display name is a legacy derived
-      // value; do not resurrect it after the assembly policy has healed it.
-      const legacyDerivedLabel = authoredClip
-        && Object.prototype.hasOwnProperty.call(authoredClip, 'label')
-        && clipMeta.label === undefined
-        && clipMeta.displayName === authoredClip.label;
       if (authoredClip && Object.prototype.hasOwnProperty.call(authoredClip, 'label') && !legacyDerivedLabel) {
         nextClip.label = authoredClip.label;
       } else if (!authoredClip && clipMeta.label !== undefined) {

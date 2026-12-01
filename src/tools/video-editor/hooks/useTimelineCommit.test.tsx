@@ -140,6 +140,50 @@ describe('useTimelineCommit — delete-shot / auto-restore regression', () => {
     __resetSelectionStoreForTests();
   });
 
+  it('saves a left-edge rows trim without clearing authored labels that match derived names', async () => {
+    const opening = { id: 'opening', at: 0, track: 'V1', clipType: 'media', asset: 'picture', from: 0,
+      to: 4.125, hold: 4.125, speed: 1, label: 'Video 1' };
+    const sibling = { ...opening, id: 'sibling', at: 4.125, from: 4.125, to: 5.125, hold: 1, label: 'Video 2' };
+    const config: TimelineConfig = { output: { resolution: '1920x1080', fps: 24, file: 'out.mp4' },
+      tracks: [{ id: 'V1', kind: 'visual', label: 'Picture' }], clips: [opening, sibling] };
+    const registry = { assets: { picture: { file: '/opaque-id', type: 'video/mp4' } } };
+    const revision = { revision_id: 'r0', publication_id: 'p0' };
+    const document = acceptedCommit(revision, revision, { children: false }).data.canonical_document;
+    document.parent_revision.payload = { config, registry };
+    document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
+    const head = { projectId: document.project_id, timelineId: document.timeline_id, headRevisionId: 'r0', headPublicationId: 'p0' };
+    const initialData = await buildTimelineData(withDefaultTimelineOutput(config), registry, async file => file, 1, undefined, head);
+    expect(initialData.meta.opening).toMatchObject({ label: undefined, displayName: 'Video 1' });
+    expect(initialData.meta.sibling).toMatchObject({ label: undefined, displayName: 'Video 2' });
+
+    const basis = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document };
+    const scope = { realmId: 'realm', actorId: 'actor', projectId: head.projectId, timelineId: head.timelineId };
+    const outboxes = createCommitOutbox({ indexedDB: createFakeIndexedDB(), exclusiveLock: async (_key, work) => work() });
+    const session = await createLocalSaveSession({ scope, initial: basis, document: toOutboxJson(document), outboxes,
+      send: vi.fn(), loadLatest: vi.fn(), prepareDisplay: vi.fn(), changed: vi.fn() });
+    const source = { config: initialData.config, registry: initialData.registry, head };
+    const handoff = createTimelineLocalSaveHandoff({ initial: basis, source, session, adopted: vi.fn() });
+    const eventBus = new TimelineEventBus();
+    const saves: Promise<void>[] = [];
+    eventBus.on('scheduleSave', (next, options) => {
+      saves.push(handoff.capture({ config: next.config, registry: next.registry, head }, options?.gestureBasis));
+    });
+    const { result, unmount } = renderHook(() => useTimelineCommit({
+      eventBus, lastSavedSignatureRef: { current: '' }, initialData,
+    }));
+    try {
+      const rows = structuredClone(initialData.rows);
+      rows[0].actions[0].start = 0.25;
+      const patch = { hold: 3.875 };
+      act(() => result.current.applyEdit({ type: 'rows', rows, metaUpdates: { opening: patch } },
+        { gestureBasis: { ...source, kind: 'trim', clipId: opening.id, patch } }));
+      expect(saves).toHaveLength(1);
+      await Promise.all(saves);
+      expect(session.getDocument().parent_revision.payload.config.clips)
+        .toEqual([{ ...opening, at: 0.25, hold: 3.875 }, sibling]);
+    } finally { unmount(); await session.dispose(); }
+  });
+
   it.each([undefined, 'Authored title', 'p1-video.mp4'])('splits the original raw seed without authoring display defaults (label %s)', async (label) => {
     const clip = {
       id: 'p1-chain-source', at: 0, track: 'V1', clipType: 'media', asset: 'p1-video', from: 0, to: 8, speed: 1, hold: 8,

@@ -106,6 +106,43 @@ const configById = (config: TimelineConfig): unknown => ({ ...config,
   ...(Array.isArray(config.tracks) ? { tracks: byRowId(config.tracks) } : {}) });
 const sameConfig = (a: TimelineConfig, b: TimelineConfig) => same(authoredJson(configById(a)), authoredJson(configById(b)));
 
+// Rows serialization can materialize legacy placement defaults during a trim.
+// Compare and write the timing edit against the verified view before those
+// defaults. A different fit, geometry change or other track field still fails.
+function trimWithoutPlacementDefaults(before: TimelineConfig, next: TimelineConfig): TimelineConfig {
+  if (!before.tracks || !next.tracks || before.tracks.every(track => track.app?.scaleAppliesToPositionedClips === true
+    && track.app.clipPlacementVersion === 1)) return next;
+  const { findings } = normalizeClipPlacementWithFindings(before as unknown as Parameters<typeof normalizeClipPlacementWithFindings>[0]);
+  const defaultFit = new Map(findings.flatMap(finding =>
+    finding.kind === 'explicit-fit' ? [[finding.clipId, finding] as const] : []));
+  const markerTracks = new Set(findings.flatMap(finding => finding.kind === 'markers' ? [finding.trackId] : []));
+  const previousTracks = new Map(before.tracks.map(track => [track.id, track]));
+  return {
+    ...next,
+    clips: next.clips.map(clip => {
+      const finding = defaultFit.get(clip.id);
+      if (!finding || finding.trackId !== clip.track || clip.fit !== finding.after) return clip;
+      const { fit: _placementDefault, ...rest } = clip;
+      return rest;
+    }),
+    tracks: next.tracks.map(track => {
+      if (!markerTracks.has(track.id) || !object(track.app)) return track;
+      const previous = previousTracks.get(track.id)?.app;
+      const app = { ...track.app };
+      for (const [key, value] of [['scaleAppliesToPositionedClips', true], ['clipPlacementVersion', 1]] as const) {
+        if (app[key] !== value) continue;
+        if (previous?.[key] === undefined) delete app[key];
+        else app[key] = previous[key];
+      }
+      if (previous === undefined && Object.keys(app).length === 0) {
+        const { app: _placementDefaults, ...rest } = track;
+        return rest;
+      }
+      return { ...track, app };
+    }),
+  };
+}
+
 /**
  * Why an edit that names no gesture cannot be saved on a document with shots, or undefined when it can.
  * The write only touches the parent's config and registry (the shot closure is cloned untouched), so the
@@ -563,7 +600,9 @@ export function createTimelineLocalSaveHandoff(options: {
         if (topLevelClips && !source.config.clips.length
           && Array.isArray(parent.clips) && parent.clips.length) refuse('parent clips are not present in the mounted source');
         const baseline = appearanceChanged ? placementBaseline(configBefore, configSource as TimelineConfig) : configBefore;
-        payload.config = changes(baseline, configSource, next.config, ['config'], gestureBasis?.kind === 'element') as Record<string, OutboxJson>;
+        const nextConfig = gestureBasis?.kind === 'trim'
+          ? trimWithoutPlacementDefaults(authoringSource.config, next.config) : next.config;
+        payload.config = changes(baseline, configSource, nextConfig, ['config'], gestureBasis?.kind === 'element') as Record<string, OutboxJson>;
         // A gesture never reorders rows: write them in the stored order. A dropped clip goes last (the
         // Runtime appends it); a new track keeps the position the editor gave it.
         const editorTracks = (payload.config as Record<string, OutboxJson>).tracks;
@@ -662,8 +701,8 @@ export function createTimelineLocalSaveHandoff(options: {
           const id = gestureBasis.clipId;
           const known = new Set(authoringSource.config.clips.map(clip => clip.id));
           const origin = authoringSource.config.clips.filter(clip => clip.id === id);
-          const edited = next.config.clips.filter(clip => clip.id === id);
-          const created = next.config.clips.filter(clip => !known.has(clip.id));
+          const edited = nextConfig.clips.filter(clip => clip.id === id);
+          const created = nextConfig.clips.filter(clip => !known.has(clip.id));
           if (origin.length !== 1 || edited.length !== 1) refuse('gesture selected clip has no unique authored binding', 'gesture-clip-ambiguous');
           // A clip that belongs to a pinned shot group is owned by the shots it pins; which of them a trim or
           // split reaches is not mapped, so that case is refused. Every other clip row is the parent's alone.
@@ -690,7 +729,7 @@ export function createTimelineLocalSaveHandoff(options: {
           // A single-clip trim changes only its own clip: `resolveOverlaps` (lib/resolve-overlaps.ts), which the
           // drag-trim path runs, treats siblings as fixed and shortens the trimmed clip itself.
           expected.config.clips = [...expected.config.clips.map(clip => clip.id === id ? edited[0] : clip), ...created];
-          if (!sameConfig(expected.config, next.config)
+          if (!sameConfig(expected.config, nextConfig)
             || !same(authoredJson(expected.registry), authoredJson(next.registry))
             || !same(expected.bundle, next.bundle)) refuseEdit(`This ${gestureBasis.kind} would change more than the clip you selected. Try it again.`);
         }

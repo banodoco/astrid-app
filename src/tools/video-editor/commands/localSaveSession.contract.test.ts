@@ -17,9 +17,38 @@ vi.mock('@/integrations/runtime/generated-contract-metadata.ts', async (importOr
 afterEach(() => { fixture.overrides = {}; });
 
 describe('qualified full-v2 generated contracts at the local save boundary', () => {
+  it('saves a newly inserted audio row through the generated document patch contract', async () => {
+    const env = environment();
+    const session = await env.mount();
+    const after = structuredClone(env.pair.document);
+    const parent = after.parent_revision.payload;
+    const track = { id: 'A2', kind: 'audio', label: 'Music 2' };
+    const tracks = [...env.pair.config.tracks, track];
+    parent.config = { ...env.pair.config, tracks };
+    parent.tracks = tracks;
+    env.send.mockResolvedValue(env.accepted(after, { revisionId: 'r1', publicationId: 'p1' }));
+
+    await session.appendDocument({
+      before: env.pair.document, after,
+      roots: [{ ref: 'parent', revisionId: h0.revisionId, contentDigest: env.pair.document.parent_revision.content_digest }],
+      label: 'Add audio track', step: { id: 'new-audio-row', label: 'Add audio track', intent: 'Add a row', tags: [] },
+    });
+    await session.flush();
+    expect(env.send).toHaveBeenCalledOnce();
+    const request = env.send.mock.calls[0][0];
+    expect(request.commands).toEqual([expect.objectContaining({
+      op: 'doc.patch',
+      created: ['parent/track:A2'],
+      args: { changes: [expect.objectContaining({ op: 'list.insert', ref: 'parent', path: ['tracks'], id: 'A2', value: track })] },
+    })]);
+    expect(request.steps?.[0].patch).toEqual(request.commands[0].args.changes);
+    expect(session.getState().status).toBe('saved');
+    await session.dispose();
+  });
+
   it.each([
-    ['actual D39', {}],
-    // The round-1b digest is no longer accepted by supportsFullV2Commit; only the current generated contract is.
+    ['current generated Runtime', {}],
+    ['previous D39 Runtime', { SCHEMA_DIGEST: 'sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2' }],
   ])('sends document and semantic saves with complete v2 metadata using %s', async (_name, overrides) => {
     fixture.overrides = overrides;
     expect(supportsFullV2Commit()).toBe(true);

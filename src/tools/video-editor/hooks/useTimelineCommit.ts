@@ -334,6 +334,7 @@ export function useTimelineCommit({
     meta: Record<string, ClipMeta>,
     clipOrder: ClipOrderMap,
     registryOverride?: TimelineData['registry'],
+    preserveAuthoredLabels = false,
   ) => {
     // Soft-tag model: cohesion is a property of edit operations, not data shape.
     // rowsToConfig receives the untouched pinnedShotGroups from the current config;
@@ -347,6 +348,7 @@ export function useTimelineCommit({
       current.tracks,
       current.config.pinnedShotGroups,
       current.config,
+      { preserveAuthoredLabels },
     ), meta);
     const config = preserveAuthoredClipExtensions(current.config, materializedConfig);
 
@@ -530,6 +532,7 @@ export function useTimelineCommit({
         nextMeta,
         mutation.clipOrderOverride ?? buildTrackClipOrder(current.tracks, current.clipOrder, mutation.metaDeletes),
         mutation.registryOverride,
+        options?.gestureBasis?.kind === 'trim',
       );
       const nextData = mutation.pinnedShotGroupsOverride === undefined
         ? baseNextData

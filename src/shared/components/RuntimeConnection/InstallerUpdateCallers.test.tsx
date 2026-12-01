@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { agentSessionQueryKey } from '@/tools/video-editor/hooks/useAgentSession.ts';
+import renderedManifest from '@/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
 
 const harness = vi.hoisted(() => ({
   auth: { isAuthenticated: true },
@@ -87,7 +88,7 @@ beforeEach(() => {
     } else if (url === '/build.json') {
       body = { app: 'served-build', release: 11 };
     } else if (url === '/install-manifest.json') {
-      body = { release: 11, ...(harness.manifestRequired ? { required: { release: 11, reason: 'Security fix' } } : {}) };
+      body = { release: 11, version: renderedManifest.versions['11'], versions: Object.fromEntries(Object.entries(renderedManifest.versions).filter(([release]) => Number(release) <= 11)), ...(harness.manifestRequired ? { required: { release: 11, reason: 'Security fix' } } : {}) };
     } else if (url.includes('/v1/diagnostics')) {
       body = { report: 'Last update result: none\nInstaller transaction log:\n\nRetained back-end copies: 0 bytes' };
     } else {
@@ -214,7 +215,7 @@ describe('installer update callers', () => {
       <AstridUpdatesSection isOpen />
     </>);
 
-    await screen.findAllByText('Update available: Release 11');
+    await screen.findAllByText('Update available: Astrid 0.0.11');
     const statusReads = calls().filter((call) => call.url.endsWith('/v1/update/status'));
     expect(statusReads.length).toBeGreaterThan(0);
     expect(statusReads.every((call) => call.method === 'GET')).toBe(true);
@@ -336,7 +337,7 @@ describe('installer update callers', () => {
       fireEvent.click(update);
       await waitFor(() => expect(calls().filter((call) => call.url.endsWith('/v1/update') && call.method === 'POST')).toHaveLength(1));
     }
-    else await screen.findAllByText('Update available: Release 11');
+    else await screen.findAllByText('Update available: Astrid 0.0.11');
     if (!statusReadable) expect(calls().some((call) => call.url.endsWith('/v1/update/status'))).toBe(false);
     expect(screen.queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
     const postCount = calls().filter((call) => call.url.endsWith('/v1/update') && call.method === 'POST').length;
@@ -408,7 +409,7 @@ describe('installer update callers', () => {
       return new Response('{}', { status: 200 });
     }));
     render(<AstridUpdatesSection isOpen />);
-    await screen.findAllByText('Update available: Release 11');
+    await screen.findAllByText('Update available: an earlier version');
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
   });

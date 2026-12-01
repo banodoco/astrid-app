@@ -5,6 +5,7 @@ import { connectionFor } from './connectionFixture.ts';
 import { LOCAL_UPDATE_COMMAND } from './copy.ts';
 import { RuntimeConnectionPanel } from './RuntimeConnectionPanel.tsx';
 import { pageLocalUpdate } from '@/shared/lib/updates/updateOperation.ts';
+import renderedManifest from '@/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
 
 const { connectionMock, localCheckMock, originMock } = vi.hoisted(() => ({
   connectionMock: { value: null as unknown },
@@ -52,12 +53,12 @@ afterEach(() => {
 
 describe('fully-local update guidance', () => {
   it('shows the local update command without a Settings updater', async () => {
-    localCheckMock.mockResolvedValue({ release: 3, app: 'local', servedRelease: 4, servedApp: 'served', behind: true, resolution: { installedRelease: 3, servedRelease: 4, releaseBehind: true } });
+    localCheckMock.mockResolvedValue({ release: 3, app: 'local', servedRelease: 4, servedApp: 'served', behind: true, version: renderedManifest.versions['4'], versions: Object.fromEntries(Object.entries(renderedManifest.versions).filter(([release]) => Number(release) <= 4)), resolution: { installedRelease: 3, servedRelease: 4, releaseBehind: true } });
     stubFetch();
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
 
-    expect(await within(section).findByText('Update available: Release 4')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: Astrid 0.0.4')).toBeInTheDocument();
     expect(within(section).queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
     expect(within(section).getByRole('code')).toHaveTextContent(LOCAL_UPDATE_COMMAND);
   });
@@ -111,7 +112,7 @@ describe('fully-local update guidance', () => {
       render(<AstridUpdatesSection isOpen />);
       const section = screen.getByRole('region', { name: 'Updates' });
 
-      expect(await within(section).findByText('Update available: Release 4')).toBeInTheDocument();
+      expect(await within(section).findByText('Update available: an earlier version')).toBeInTheDocument();
       expect(within(section).queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
       expect(within(section).getByRole('code')).toHaveTextContent(LOCAL_UPDATE_COMMAND);
     });

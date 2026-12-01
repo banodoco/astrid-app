@@ -21,11 +21,15 @@ vi.mock('@/shared/contexts/AuthContext.tsx', () => ({ useAuthSafe: () => ({ isAu
 // A local page reaches its Runtime same-origin through the Vite proxy: there is no separate Runtime origin.
 vi.mock('@/integrations/runtime/connection.ts', () => ({ runtimeOrigin: () => '', runtimeApiBase: () => '/api/runtime' }));
 // The launcher's status: astrid.haus serves Release 11; the checkout is whatever the update left it on.
-vi.mock('@/shared/lib/updates/updateStatus.ts', () => ({
-  checkHostedUpdate: vi.fn(async () => { hostedCheck.calls += 1; throw new Error('a local page never reads the hosted status'); }),
-  checkLocalUpdate: vi.fn(async () => ({ release: runtime.release, app: `checkout-r${runtime.release}`, servedRelease: 11, servedApp: 'served-r11', behind: runtime.release < 11,
-    managedBy: null, selfUpdate: true, resolution: { installedRelease: runtime.release, servedRelease: 11, releaseBehind: runtime.release < 11 } })),
-}));
+vi.mock('@/shared/lib/updates/updateStatus.ts', async () => {
+  const { default: renderedManifest } = await import('@/shared/lib/updates/__fixtures__/rendered-install-manifest.json');
+  const versions = Object.fromEntries(Object.entries(renderedManifest.versions).filter(([release]) => Number(release) <= 11));
+  return {
+    checkHostedUpdate: vi.fn(async () => { hostedCheck.calls += 1; throw new Error('a local page never reads the hosted status'); }),
+    checkLocalUpdate: vi.fn(async () => ({ release: runtime.release, app: `checkout-r${runtime.release}`, servedRelease: 11, servedApp: 'served-r11', behind: runtime.release < 11,
+      managedBy: null, selfUpdate: true, version: renderedManifest.versions['11'], versions, resolution: { installedRelease: runtime.release, servedRelease: 11, releaseBehind: runtime.release < 11 } })),
+  };
+});
 
 import { AstridUpdatesSection } from '@/shared/components/SettingsModal/sections/AstridUpdatesSection.tsx';
 import { QuietUpdateNotice } from './QuietUpdateNotice.tsx';
@@ -66,14 +70,14 @@ describe('an open local page while Astrid updates from Release 10 to 11', () => 
   it('Settings: shows "Astrid updated", then the up-to-date copy, with no user action', async () => {
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 11')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: Astrid 0.0.11')).toBeInTheDocument();
 
     finishUpdate();
     await advance(POLL_MS + 100);
-    expect(within(section).getByRole('status')).toHaveTextContent('Astrid updated: Release 10 → Release 11');
+    expect(within(section).getByRole('status')).toHaveTextContent('Astrid updated: 0.0.10 → 0.0.11');
 
     await advance(UPDATED_NOTICE_MS + 100);
-    expect(within(section).getByRole('status')).toHaveTextContent('Astrid is up to date (Release 11)');
+    expect(within(section).getByRole('status')).toHaveTextContent('Astrid is up to date (0.0.11)');
     expect(within(section).queryByText(/Update available/)).toBeNull();
     // The Runtime's own installer status (a source checkout) is not this page's update path.
     expect(within(section).queryByText(/can't update itself|cannot update itself/i)).toBeNull();
@@ -82,11 +86,11 @@ describe('an open local page while Astrid updates from Release 10 to 11', () => 
 
   it('the page: the update card becomes "Astrid updated", then goes away', async () => {
     render(<QuietUpdateNotice connection={connectionMock.value as RuntimeConnectionValue} />);
-    expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent('Update available: Release 11');
+    expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent('Update available: Astrid 0.0.11');
 
     finishUpdate();
     await advance(POLL_MS + 100);
-    expect(screen.getByTestId('update-finished-notice')).toHaveTextContent('Astrid updated: Release 10 → Release 11');
+    expect(screen.getByTestId('update-finished-notice')).toHaveTextContent('Astrid updated: 0.0.10 → 0.0.11');
     expect(screen.queryByTestId('quiet-update-notice')).toBeNull();
 
     await advance(UPDATED_NOTICE_MS + 100);
@@ -101,6 +105,6 @@ describe('an open local page while Astrid updates from Release 10 to 11', () => 
     runtime.instance = 'instance-r10-again';
     await advance(POLL_MS + 100);
     expect(screen.queryByTestId('update-finished-notice')).toBeNull();
-    expect(screen.getByTestId('quiet-update-notice')).toHaveTextContent('Update available: Release 11');
+    expect(screen.getByTestId('quiet-update-notice')).toHaveTextContent('Update available: Astrid 0.0.11');
   });
 });

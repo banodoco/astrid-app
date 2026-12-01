@@ -37,7 +37,6 @@ import type {
   TimelineSetSelectedTrackId,
   TimelineStartRender,
   TimelineUnpatchRegistry,
-  TimelineUploadFiles,
 } from '@/tools/video-editor/hooks/timeline-state-types.ts';
 import type { ClipTab, EditorPreferences, RightPanelLayoutSlot } from '@/tools/video-editor/hooks/useEditorPreferences.ts';
 import type { RenderStatus } from '@/tools/video-editor/hooks/useRenderState.ts';
@@ -162,7 +161,6 @@ export interface TimelineEditorOpsContextValue {
   moveClipToRow: TimelineTrackManagementHook['moveClipToRow'];
   applyResolvedClipMove: TimelineTrackManagementHook['applyResolvedClipMove'];
   createTrackAndMoveClip: TimelineTrackManagementHook['createTrackAndMoveClip'];
-  uploadFiles: TimelineUploadFiles;
   /** Host-only transcript mutations; canonical references never enter extension props. */
   transcriptHost?: TranscriptPanelHost;
   applyEdit: TimelineApplyEdit;

@@ -277,7 +277,6 @@ function createInitialOpsSlice(): TimelineEditorOpsContextValue {
   const moveClipToRow: TimelineEditorOpsContextValue['moveClipToRow'] = opsUnavailable('moveClipToRow');
   const applyResolvedClipMove: TimelineEditorOpsContextValue['applyResolvedClipMove'] = opsUnavailable('applyResolvedClipMove');
   const createTrackAndMoveClip: TimelineEditorOpsContextValue['createTrackAndMoveClip'] = opsUnavailable('createTrackAndMoveClip');
-  const uploadFiles: TimelineEditorOpsContextValue['uploadFiles'] = opsUnavailable('uploadFiles');
   const applyEdit: TimelineEditorOpsContextValue['applyEdit'] = opsUnavailable('applyEdit');
   const commands: TimelineEditorOpsContextValue['commands'] = {
     buildAddMediaCommand: () => null,
@@ -338,7 +337,6 @@ function createInitialOpsSlice(): TimelineEditorOpsContextValue {
     moveClipToRow,
     applyResolvedClipMove,
     createTrackAndMoveClip,
-    uploadFiles,
     applyEdit,
     commands,
     patchRegistry,

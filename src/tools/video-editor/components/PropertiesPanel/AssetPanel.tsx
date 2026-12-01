@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import { getGenerationDropData, getDragType } from '@/shared/lib/dnd/dragDrop.ts';
@@ -11,7 +11,6 @@ import {
   ImageIcon,
   Music2,
   Search,
-  Upload,
   AlertTriangle,
   Clock,
   CheckCircle2,
@@ -53,7 +52,6 @@ interface AssetPanelProps {
   showHidden: boolean;
   hidden: string[];
   setPanelState: (patch: { showAll?: boolean; showHidden?: boolean; hidden?: string[] }) => void;
-  onUploadFiles: (files: File[]) => Promise<void>;
   registry?: Record<string, AssetRegistryEntry>;
   /** Pre-computed search provider results for merging with built-in metadata filtering. */
   searchResults?: readonly SearchProviderResultEnvelope[] | null;
@@ -88,11 +86,9 @@ export default function AssetPanel({
   showHidden,
   hidden,
   setPanelState,
-  onUploadFiles,
   registry,
   searchResults,
 }: AssetPanelProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isGenerationDragOver, setIsGenerationDragOver] = useState(false);
   const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [metadataSearchText, setMetadataSearchText] = useState('');
@@ -280,39 +276,6 @@ export default function AssetPanel({
           registerGenerationAsset(generationData);
         }}
       >
-        <div className="rounded-lg border border-dashed border-border bg-muted/30 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-medium text-foreground">Upload assets</div>
-              <div className="text-[11px] text-muted-foreground">Videos, audio, and images land in the private timeline bucket.</div>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              className="gap-1"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Upload
-            </Button>
-          </div>
-          <Input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(event) => {
-              const files = Array.from(event.target.files ?? []);
-              if (files.length === 0) {
-                return;
-              }
-
-              void onUploadFiles(files);
-              event.target.value = '';
-            }}
-          />
-        </div>
-
         {/* Metadata search input (conditional) */}
         {showMetadataSearch && (
           <div className="relative">

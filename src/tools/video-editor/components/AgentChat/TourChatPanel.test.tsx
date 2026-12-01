@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AgentChatPanel as AgentChatPanelWithoutProvider } from './AgentChat';
 import { IdleChatPanel } from './TourChatPanel.tsx';
 import { RuntimeConnectionProvider } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
@@ -55,7 +56,8 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext', () => ({
   useVideoEditorRuntime: (...args: unknown[]) => mocks.useVideoEditorRuntime(...args),
 }));
 
-vi.mock('@/shared/state/selectionStore', () => ({
+vi.mock('@/shared/state/selectionStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/shared/state/selectionStore')>()),
   composerRemoveAttachment: (...args: unknown[]) => mocks.composerRemoveAttachment(...args),
   composerClearAttachments: (...args: unknown[]) => mocks.composerClearAttachments(...args),
 }));
@@ -131,9 +133,11 @@ function mockRealChatHooks() {
   }));
 }
 
-// The real chat reads the runtime connection context, so every render mounts it (same identity across rerenders).
+// The live chat mounts on tour exit. Supply its real provider boundaries as in the
+// application, with one query client per mount (no live session hooks during the tour).
 function AgentChatPanel(props: ComponentProps<typeof AgentChatPanelWithoutProvider>) {
-  return <RuntimeConnectionProvider gated={false}><AgentChatPanelWithoutProvider {...props} /></RuntimeConnectionProvider>;
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }));
+  return <QueryClientProvider client={client}><RuntimeConnectionProvider gated={false}><AgentChatPanelWithoutProvider {...props} /></RuntimeConnectionProvider></QueryClientProvider>;
 }
 
 const ACT1 = EDITOR_TOUR_SCRIPT.acts[1];
@@ -254,12 +258,17 @@ describe('TourChatPanel (AgentChatPanel during the editor tour)', () => {
   });
 
   afterEach(() => {
-    act(() => exitEditorTour());
-    fetchSpy.mockRestore();
-    requestJsonSpy.mockRestore();
-    requestRawSpy.mockRestore();
-    delete (window as { matchMedia?: unknown }).matchMedia;
-    vi.useRealTimers();
+    try {
+      act(() => exitEditorTour());
+    } finally {
+      // A failure while mounting the live chat must not leak reduced-motion
+      // or timer state into a later tour animation test.
+      fetchSpy.mockRestore();
+      requestJsonSpy.mockRestore();
+      requestRawSpy.mockRestore();
+      delete (window as { matchMedia?: unknown }).matchMedia;
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the demo composer empty and leaves tour state alone even during the compose beat', () => {
@@ -277,16 +286,24 @@ describe('TourChatPanel (AgentChatPanel during the editor tour)', () => {
 
   it('swaps in before the real chat: no session hook mounts and no bridge call is made while the tour runs', () => {
     act(() => startEditorTour());
-    render(<AgentChatPanel />);
+    // The scripted panel itself must not need a live chat's QueryClient.
+    const view = render(<RuntimeConnectionProvider gated={false}><AgentChatPanelWithoutProvider /></RuntimeConnectionProvider>);
+    try {
+      for (const spy of SESSION_HOOK_SPIES) expect(spy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(requestJsonSpy).not.toHaveBeenCalled();
+      expect(requestRawSpy).not.toHaveBeenCalled();
 
-    for (const spy of SESSION_HOOK_SPIES) expect(spy).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(requestJsonSpy).not.toHaveBeenCalled();
-    expect(requestRawSpy).not.toHaveBeenCalled();
-
-    expect(composer()).not.toBeNull();
-    expect(sendButton()).not.toBeNull();
-    expect(transcript()).not.toBeNull();
+      expect(composer()).not.toBeNull();
+      expect(sendButton()).not.toBeNull();
+      expect(transcript()).not.toBeNull();
+      expect(screen.queryByRole('button', { name: 'Attach' })).toBeNull();
+      expect(screen.queryByLabelText('Attach images or videos')).toBeNull();
+    } finally {
+      // This deliberately provider-free witness covers only the active tour.
+      // The separate exit case mounts the live chat with its normal providers.
+      view.unmount();
+    }
   });
 
   it('holds the Tasks pane locked while mounted, saving nothing, and gives it back on unmount', () => {

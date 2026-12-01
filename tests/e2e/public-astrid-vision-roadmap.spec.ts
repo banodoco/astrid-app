@@ -43,6 +43,11 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(roadmap.getByRole('button', { name: /^Release 12:/ })).toHaveCount(0);
   await expect(roadmap.locator('.astrid-roadmap-milestone .astrid-roadmap-focus > span')).toHaveCount(20);
   await expect(roadmap.locator('.astrid-roadmap-footer')).toHaveCount(0);
+  await expect(roadmap.locator('.astrid-roadmap-sigil')).toHaveCount(11);
+  await expect(roadmap.locator('.astrid-roadmap-stage')).toContainText('0.0 → 0.1');
+  await expect(roadmap.locator('.astrid-roadmap-interval[data-current-interval]')).toHaveAttribute('data-version', '0.1');
+  const interval = roadmap.locator('.astrid-roadmap-interval').first();
+  expect(await interval.evaluate(el => [getComputedStyle(el, '::before').left, getComputedStyle(el, '::before').right])).toEqual(['0px', '0px']);
   expect(await roadmap.locator('.astrid-vision-section-head').evaluate(el => getComputedStyle(el).borderBottomWidth)).toBe('0px');
   expect(await roadmap.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
 
@@ -78,11 +83,13 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(details(page)).toHaveCount(0);
 });
 
-test('phone roadmap scrolls inside its own section and opens details by tap', async ({ page }) => {
+test('phone roadmap follows the vertical page flow and opens details by tap', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const roadmap = await showRoadmap(page, roadmapVisionFixture());
   const scroll = roadmap.locator('.astrid-roadmap-scroll');
-  expect(await scroll.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await scroll.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  const boxes = await roadmap.locator('.astrid-roadmap-version').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
+  expect(boxes.every((top, index) => !index || top > boxes[index - 1])).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   const group = roadmap.getByRole('button', { name: '5 releases toward 0.1' });
   await group.click();
@@ -92,7 +99,7 @@ test('phone roadmap scrolls inside its own section and opens details by tap', as
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
   await details(page).getByRole('button', { name: 'Close roadmap details' }).click();
   await expect(details(page)).toHaveCount(0);
-  await scroll.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await roadmap.getByRole('button', { name: /^Version 1.0:/ }).scrollIntoViewIfNeeded();
   await expect(roadmap.getByRole('button', { name: /^Version 1.0:/ })).toBeInViewport();
 });
 
@@ -122,5 +129,6 @@ for (const state of ['rest', 'release-group', 'milestone', 'individual-release',
       await expect(details(page)).toBeVisible();
     }
     await page.screenshot({ path: folder + '/' + prefix + '-' + state + '.png', animations: 'disabled' });
+    if (state === 'phone-rest') await roadmap.screenshot({ path: folder + '/' + prefix + '-phone-full-timeline.png', animations: 'disabled' });
   });
 }

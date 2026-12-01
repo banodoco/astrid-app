@@ -19,10 +19,12 @@ vi.mock('@/integrations/runtime/client.ts', () => ({ AstridRuntimeClient: class 
 vi.mock('@/shared/contexts/AuthContext.tsx', () => ({ useAuthSafe: () => ({ isAuthenticated: true, authError: null }) }));
 vi.mock('@/integrations/runtime/connection.ts', () => ({ runtimeOrigin: () => 'https://astrid.test', runtimeApiBase: () => 'http://127.0.0.1:17340/api/runtime' }));
 // The served manifest is Release 11; the installed release is whatever the live Runtime reports.
-vi.mock('@/shared/lib/updates/updateStatus.ts', () => {
+vi.mock('@/shared/lib/updates/updateStatus.ts', async () => {
+  const { default: renderedManifest } = await import('@/shared/lib/updates/__fixtures__/rendered-install-manifest.json');
+  const versions = Object.fromEntries(Object.entries(renderedManifest.versions).filter(([release]) => Number(release) <= 11));
   const status = (health: { identity?: { release?: number } }) => {
     const release = health.identity?.release ?? 0;
-    return { release, app: 'app', servedRelease: 11, servedApp: 'app', behind: release < 11, managedBy: null,
+    return { release, app: 'app', servedRelease: 11, servedApp: 'app', behind: release < 11, managedBy: null, version: renderedManifest.versions['11'], versions,
       resolution: { installedRelease: release, servedRelease: 11, releaseBehind: release < 11 } };
   };
   return { checkHostedUpdate: vi.fn(async (health: { identity?: { release?: number } }) => status(health)), checkLocalUpdate: vi.fn() };
@@ -65,24 +67,24 @@ describe('an open page while Astrid updates from Release 10 to 11', () => {
   it('Settings: shows "Astrid updated", then the up-to-date copy, with no user action', async () => {
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(section).findByText('Update available: Release 11')).toBeInTheDocument();
+    expect(await within(section).findByText('Update available: Astrid 0.0.11')).toBeInTheDocument();
 
     finishUpdate();
     await advance(POLL_MS + 100);
-    expect(within(section).getByRole('status')).toHaveTextContent('Astrid updated: Release 10 → Release 11');
+    expect(within(section).getByRole('status')).toHaveTextContent('Astrid updated: 0.0.10 → 0.0.11');
 
     await advance(UPDATED_NOTICE_MS + 100);
-    expect(within(section).getByRole('status')).toHaveTextContent('Astrid is up to date (Release 11)');
+    expect(within(section).getByRole('status')).toHaveTextContent('Astrid is up to date (0.0.11)');
     expect(within(section).queryByText(/Update available/)).toBeNull();
   });
 
   it('the page: the update card becomes "Astrid updated", then goes away', async () => {
     render(<QuietUpdateNotice connection={connectionMock.value as RuntimeConnectionValue} />);
-    expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent('Update available: Release 11');
+    expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent('Update available: Astrid 0.0.11');
 
     finishUpdate();
     await advance(POLL_MS + 100);
-    expect(screen.getByTestId('update-finished-notice')).toHaveTextContent('Astrid updated: Release 10 → Release 11');
+    expect(screen.getByTestId('update-finished-notice')).toHaveTextContent('Astrid updated: 0.0.10 → 0.0.11');
     expect(screen.queryByTestId('quiet-update-notice')).toBeNull();
 
     await advance(UPDATED_NOTICE_MS + 100);
@@ -96,6 +98,6 @@ describe('an open page while Astrid updates from Release 10 to 11', () => {
     runtime.instance = 'instance-r10-again';
     await advance(POLL_MS + 100);
     expect(screen.queryByTestId('update-finished-notice')).toBeNull();
-    expect(screen.getByTestId('quiet-update-notice')).toHaveTextContent('Update available: Release 11');
+    expect(screen.getByTestId('quiet-update-notice')).toHaveTextContent('Update available: Astrid 0.0.11');
   });
 });

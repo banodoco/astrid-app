@@ -1471,7 +1471,7 @@ export class RuntimeDataProvider implements DataProvider {
   }
 
   async prepareAsset(file: File, options: UploadAssetOptions): Promise<UploadedAssetResult> {
-    // AssetPanel and external drops use this seam. User media must take the
+    // External drops use this seam. User media must take the
     // same validated host import/catalog operation as gallery imports.
     const prepared = await this.prepareMediaImportAtBoundary(file, {
       filename: options.filename ?? file.name,

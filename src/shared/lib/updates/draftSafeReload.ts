@@ -49,6 +49,28 @@ export function registerDraftSafeReloadGuard(guard: DraftSafeReloadGuard): () =>
   };
 }
 
+/**
+ * Hold both reload paths for a queued or active upload. Register before work
+ * starts and dispose only when the operation (including placement) settles.
+ * This owner is independent of the lifetime of any mounted component.
+ */
+export function registerPendingUpload(label: string): () => void {
+  let pending = true;
+  const unregister = registerDraftSafeReloadGuard({
+    label,
+    flush: async () => {
+      if (pending) throw new Error('Upload in progress. Wait for it to finish before reloading.');
+    },
+    isDirty: () => pending,
+    retainUnresolved: true,
+  });
+  return () => {
+    if (!pending) return;
+    pending = false;
+    unregister();
+  };
+}
+
 /** Flush every draft owner, including retained unmounted work. Failures keep the page open. */
 export async function flushDraftsBeforeReload(intent: 'update' | 'reload' = 'update'): Promise<() => boolean> {
   const mutation = mutationVersion;

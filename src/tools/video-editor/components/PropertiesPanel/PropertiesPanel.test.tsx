@@ -251,7 +251,6 @@ function createEditorOps() {
     patchRegistry: vi.fn(),
     registerAsset: vi.fn(),
     setAssetPanelState: vi.fn(),
-    uploadFiles: vi.fn(),
   };
 }
 

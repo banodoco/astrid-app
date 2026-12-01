@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { PublicVisionMilestone, PublicVisionProject, PublicVisionRoadmapRelease } from './publicVisionContent';
+import { VisionRoadmapSigil } from './VisionRoadmapSigil';
 import './VisionRoadmap.css';
 
 type Target =
@@ -129,7 +130,7 @@ export function VisionRoadmap({ milestones, projects }: {
     const left = Math.max(0, Math.min(section.width - width, rect.left + rect.width / 2 - section.left - width / 2));
     // Align below the full label row, without covering adjacent release targets.
     const track = root.current?.querySelector('.astrid-roadmap-track')?.getBoundingClientRect();
-    const top = (track?.bottom ?? rect.bottom) - section.top + 6;
+    const top = (track?.bottom ?? rect.bottom) - section.top - 8;
     const next = { target, anchor, pinned, left, top };
     active.current = next;
     setOpen(next);
@@ -210,6 +211,10 @@ export function VisionRoadmap({ milestones, projects }: {
     onClick: (event: MouseEvent<HTMLButtonElement>) => click(event, target),
   });
   const projectMap = new Map(projects.map(project => [project.id, project]));
+  // A roadmap stage is not a claim about the installed product's semantic version.
+  const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'));
+  const nextMilestone = nextIndex < 0 ? undefined : milestones[nextIndex];
+  const currentStage = nextIndex < 0 ? milestones.at(-1)?.version ?? '0.0' : nextIndex === 0 ? '0.0' : milestones[nextIndex - 1].version;
 
   return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap" data-details-open={!!open || undefined} aria-labelledby="astrid-vision-roadmap-title">
     <div className="astrid-vision-section-head" data-reveal>
@@ -219,6 +224,7 @@ export function VisionRoadmap({ milestones, projects }: {
     <div className="astrid-roadmap-scroll" role="region" aria-label="Roadmap timeline" onScroll={() => dismiss()}>
       <div className="astrid-roadmap-track">
         <div className="astrid-roadmap-origin">
+          <VisionRoadmapSigil version="0.0" />
           <MilestoneLabel title="Starting point" />
           <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
           <span className="astrid-roadmap-version">0.0</span>
@@ -242,16 +248,23 @@ export function VisionRoadmap({ milestones, projects }: {
               </button>)}
             <button type="button" className="astrid-roadmap-milestone"
               data-final={releases.some(release => release.kind !== 'patch' && release.state === 'Final') || undefined}
-              data-current={milestone.version === milestones.find(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'))?.version || undefined}
+              data-current={milestone.version === nextMilestone?.version || undefined}
               aria-label={'Version ' + milestone.version + ': ' + milestone.title}
               {...bindings(target)}>
+              <VisionRoadmapSigil version={milestone.version} />
               <MilestoneLabel title={milestone.title} />
               <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
               <span className="astrid-roadmap-version">{milestone.version}</span>
+              <span aria-hidden="true" className="astrid-roadmap-more">+</span>
             </button>
           </div>;
         })}
       </div>
+    </div>
+    <div className="astrid-roadmap-stage">
+      <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current roadmap stage</span>
+      <span className="astrid-roadmap-stage-value">{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</span>
+      {nextMilestone && <span className="astrid-roadmap-stage-next">{nextMilestone.title} is next</span>}
     </div>
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" style={{ left: open.left, top: open.top }}

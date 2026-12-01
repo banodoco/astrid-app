@@ -232,7 +232,9 @@ export function VisionRoadmap({ milestones, projects }: {
         {milestones.map(milestone => {
           const target: Target = { kind: 'milestone', milestone };
           const releases = milestone.releases;
-          return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version} data-has-releases={releases.length > 0 || undefined}>
+          return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version} data-has-releases={releases.length > 0 || undefined}
+            data-current-interval={milestone.version === nextMilestone?.version || undefined}
+            data-release-count={Math.min(releases.length, 3)}>
             {releases.length > 2 ? <button type="button" className="astrid-roadmap-group"
               aria-label={releases.length + ' releases toward ' + milestone.version}
               {...bindings({ kind: 'group', milestone })}>
@@ -262,7 +264,7 @@ export function VisionRoadmap({ milestones, projects }: {
       </div>
     </div>
     <div className="astrid-roadmap-stage">
-      <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current roadmap stage</span>
+      <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current state</span>
       <span className="astrid-roadmap-stage-value">{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</span>
       {nextMilestone && <span className="astrid-roadmap-stage-next">{nextMilestone.title} is next</span>}
     </div>

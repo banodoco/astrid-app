@@ -66,15 +66,16 @@ function ReleaseRow({ release, selected, onHover, onActivate }: {
   </li>;
 }
 
-function ProjectLinks({ ids, projects, title }: {
-  ids: string[]; projects: Map<string, PublicVisionProject>; title: string;
+function ProjectLinks({ ids, projects, title, targeted = false }: {
+  ids: string[]; projects: Map<string, PublicVisionProject>; title: string; targeted?: boolean;
 }) {
   const linked = ids.flatMap(id => {
     const project = projects.get(id);
     return project ? [project] : [];
   });
-  return linked.length ? <div className="astrid-roadmap-projects">
+  return linked.length ? <div className="astrid-roadmap-projects" data-targeted={targeted || undefined}>
     <h4>{title}</h4>
+    {targeted && <p className="astrid-roadmap-target-note">Strategic targets, not allocated to a release.</p>}
     <ul>{linked.map(project => <li key={project.id}>
       <a href={project.githubUrl} target="_blank" rel="noreferrer">{project.title} ↗</a>
     </li>)}</ul>
@@ -114,7 +115,7 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
           onHover={onReleaseHover} onActivate={onReleaseActivate} />)}</ol>
     </>}
     {target.kind === 'milestone' && <>
-      <ProjectLinks ids={milestone.targetedProjectIds} projects={projects} title="Targeted projects · not allocated" />
+      <ProjectLinks ids={milestone.targetedProjectIds} projects={projects} title={'Targeted projects (' + milestone.targetedProjectIds.length + ')'} targeted />
     </>}
   </>;
 }
@@ -136,7 +137,7 @@ export function VisionRoadmap({ milestones, projects }: {
   const primaryPlacement = useRef<{ side: 'left' | 'right'; topLimit: number; bottomLimit: number; childWidth: number } | null>(null);
   const [open, setOpen] = useState<OpenTarget | null>(null);
   const [secondary, setSecondary] = useState<OpenRelease | null>(null);
-  const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 60 });
+  const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 100 });
 
   function cancelClose() {
     window.clearTimeout(closeTimer.current);
@@ -222,7 +223,9 @@ export function VisionRoadmap({ milestones, projects }: {
     primaryPlacement.current = null;
     const card = popover.current;
     if (!card || !open) return;
-    if (isPhone()) { card.scrollTop = 0; return; }
+    const body = card.querySelector<HTMLElement>('.astrid-roadmap-detail-body');
+    if (body) body.scrollTop = 0;
+    if (isPhone()) return;
     const margin = 12;
     const gap = 8;
     const viewportWidth = document.documentElement.clientWidth;
@@ -259,7 +262,6 @@ export function VisionRoadmap({ milestones, projects }: {
     card.style.top = top + 'px';
     card.style.visibility = 'visible';
     primaryPlacement.current = { side, topLimit, bottomLimit, childWidth };
-    card.scrollTop = 0;
   }, [open]);
 
   // A secondary release must never resize, remeasure or reset the primary
@@ -281,7 +283,8 @@ export function VisionRoadmap({ milestones, projects }: {
     child.style.left = clamp(left, margin, document.documentElement.clientWidth - childWidth - margin) + 'px';
     child.style.top = clamp(row.top, topLimit, bottomLimit - height) + 'px';
     child.style.visibility = 'visible';
-    child.scrollTop = 0;
+    const body = child.querySelector<HTMLElement>('.astrid-roadmap-detail-body');
+    if (body) body.scrollTop = 0;
   }, [secondary]);
 
   useEffect(() => {
@@ -290,7 +293,7 @@ export function VisionRoadmap({ milestones, projects }: {
     const measure = () => {
       const max = Math.max(0, Math.round(element.scrollWidth - element.clientWidth));
       setOverflow({ max, value: clamp(Math.round(element.scrollLeft), 0, max),
-        thumb: Math.max(40, Math.round(element.clientWidth * element.clientWidth / Math.max(1, element.scrollWidth))) });
+        thumb: Math.min(100, 100 * element.clientWidth / Math.max(1, element.scrollWidth)) });
     };
     measure();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
@@ -413,12 +416,21 @@ export function VisionRoadmap({ milestones, projects }: {
               data-final={complete || undefined}
               data-current={progress === 'current' || undefined}
               aria-label={'Version ' + milestone.version + ': ' + milestone.title}
+              aria-describedby={releases.length || milestone.targetedProjectIds.length ? 'astrid-roadmap-summary-' + milestone.version : undefined}
               {...bindings(target)}>
               <VisionRoadmapSigil version={milestone.version} />
               <MilestoneLabel title={milestone.title} />
               <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
               <span className="astrid-roadmap-version">{milestone.version}</span>
               <span aria-hidden="true" className="astrid-roadmap-more">+</span>
+              {(releases.length > 0 || milestone.targetedProjectIds.length > 0) && <span
+                className="astrid-roadmap-summary" id={'astrid-roadmap-summary-' + milestone.version}>
+                {releases.length > 0 && <span className="astrid-roadmap-release-count">{releases.length} {releases.length === 1 ? 'release' : 'releases'}</span>}
+                {milestone.targetedProjectIds.length > 0 && <span className="astrid-roadmap-target-count"
+                  aria-label={milestone.targetedProjectIds.length + ' targeted projects, not allocated to releases'}>
+                  {milestone.targetedProjectIds.length} <span className="astrid-roadmap-target-word">project </span>{milestone.targetedProjectIds.length === 1 ? 'target' : 'targets'}
+                </span>}
+              </span>}
             </button>
           </div>;
         })}
@@ -428,7 +440,7 @@ export function VisionRoadmap({ milestones, projects }: {
       <span aria-hidden="true">‹</span>
       <input type="range" min={0} max={overflow.max} value={overflow.value}
         aria-label="Scroll roadmap horizontally"
-        style={{ '--scroll-thumb': overflow.thumb + 'px' } as CSSProperties}
+        style={{ '--scroll-thumb': overflow.thumb + '%' } as CSSProperties}
         onChange={event => { if (scroll.current) scroll.current.scrollLeft = Number(event.currentTarget.value); }} />
       <span aria-hidden="true">›</span>
     </div>}
@@ -439,19 +451,21 @@ export function VisionRoadmap({ milestones, projects }: {
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" data-covered={!!secondary || undefined}
       onPointerEnter={cancelClose} onPointerLeave={deferClose}
-      onFocusCapture={cancelClose}
-      onScroll={() => {
-        primaryScrollTime.current = performance.now();
-        cancelClose();
-        if (activeRelease.current?.mode === 'hover') closeRelease();
-      }}
-      onWheel={() => {
-        primaryScrollTime.current = performance.now();
-        cancelClose();
-        if (activeRelease.current?.mode === 'hover') closeRelease();
-      }}>
+      onFocusCapture={cancelClose}>
       <button type="button" className="astrid-roadmap-close" aria-label="Close roadmap details" onClick={() => dismiss(true)}>×</button>
-      <RoadmapDetails target={open.target} projects={projectMap} selectedRelease={secondary?.release.number} {...releaseBindings} />
+      <div className="astrid-roadmap-detail-body"
+        onScroll={() => {
+          primaryScrollTime.current = performance.now();
+          cancelClose();
+          if (activeRelease.current?.mode === 'hover') closeRelease();
+        }}
+        onWheel={() => {
+          primaryScrollTime.current = performance.now();
+          cancelClose();
+          if (activeRelease.current?.mode === 'hover') closeRelease();
+        }}>
+        <RoadmapDetails target={open.target} projects={projectMap} selectedRelease={secondary?.release.number} {...releaseBindings} />
+      </div>
       {open.target.kind === 'milestone' && <div className="astrid-roadmap-strategy-footer">
         <a href={open.target.milestone.githubUrl} target="_blank" rel="noreferrer" aria-label="Read milestone in strategy">Strategy ↗</a>
       </div>}
@@ -462,8 +476,10 @@ export function VisionRoadmap({ milestones, projects }: {
       onPointerLeave={() => { deferClose(); deferReleaseClose(); }}
       onFocusCapture={() => { cancelClose(); cancelReleaseClose(); }}>
       <button type="button" className="astrid-roadmap-close" aria-label="Close release details" onClick={() => closeRelease(true)}>×</button>
-      <RoadmapDetails target={{ kind: 'release', milestone: open.target.milestone, release: secondary.release }}
-        projects={projectMap} {...releaseBindings} />
+      <div className="astrid-roadmap-detail-body">
+        <RoadmapDetails target={{ kind: 'release', milestone: open.target.milestone, release: secondary.release }}
+          projects={projectMap} {...releaseBindings} />
+      </div>
     </div>}
   </section>;
 }

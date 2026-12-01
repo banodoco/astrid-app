@@ -64,8 +64,6 @@ function ReleaseRow({ release, selected, onHover, onActivate }: {
       </span>
       <span className="astrid-roadmap-release-chevron" aria-hidden="true">›</span>
     </button>
-    <a className="astrid-roadmap-release-link" href={release.githubUrl} target="_blank" rel="noreferrer"
-      aria-label={'Read release ' + release.number + ' brief'}>↗</a>
   </li>;
 }
 
@@ -136,6 +134,8 @@ export function VisionRoadmap({ milestones, projects }: {
   const active = useRef<OpenTarget | null>(null);
   const activeRelease = useRef<OpenRelease | null>(null);
   const pointer = useRef('');
+  const primaryScrollTime = useRef(-Infinity);
+  const primaryPlacement = useRef<{ side: 'left' | 'right'; topLimit: number; bottomLimit: number; childWidth: number } | null>(null);
   const [open, setOpen] = useState<OpenTarget | null>(null);
   const [secondary, setSecondary] = useState<OpenRelease | null>(null);
   const [overflow, setOverflow] = useState({ max: 0, value: 0, thumb: 60 });
@@ -181,6 +181,7 @@ export function VisionRoadmap({ milestones, projects }: {
     cancelClose();
     if (active.current && keyFor(active.current.target) === keyFor(target) && active.current.mode === mode) return;
     closeRelease();
+    primaryScrollTime.current = -Infinity;
     const next = { target, anchor, mode };
     active.current = next;
     setOpen(next);
@@ -220,8 +221,10 @@ export function VisionRoadmap({ milestones, projects }: {
   // Fixed, measured cards use viewport coordinates rather than the bottom
   // of the section. Flip above when needed and cap the internal scroll area.
   useLayoutEffect(() => {
+    primaryPlacement.current = null;
     const card = popover.current;
-    if (!card || !open || isPhone()) return;
+    if (!card || !open) return;
+    if (isPhone()) { card.scrollTop = 0; return; }
     const margin = 12;
     const gap = 8;
     const viewportWidth = document.documentElement.clientWidth;
@@ -257,18 +260,31 @@ export function VisionRoadmap({ milestones, projects }: {
     card.style.left = left + 'px';
     card.style.top = top + 'px';
     card.style.visibility = 'visible';
+    primaryPlacement.current = { side, topLimit, bottomLimit, childWidth };
+    card.scrollTop = 0;
+  }, [open]);
+
+  // A secondary release must never resize, remeasure or reset the primary
+  // card's scroll area. Its position depends on the settled primary geometry.
+  useLayoutEffect(() => {
     const child = releasePopover.current;
-    if (child && secondary) {
-      child.style.width = childWidth + 'px';
-      child.style.maxHeight = Math.min(520, maxHeight) + 'px';
-      const childHeight = child.getBoundingClientRect().height;
-      const childLeft = side === 'right' ? left + width + gap : left - childWidth - gap;
-      const row = secondary.anchor.getBoundingClientRect();
-      child.style.left = clamp(childLeft, margin, viewportWidth - childWidth - margin) + 'px';
-      child.style.top = clamp(row.top, topLimit, bottomLimit - childHeight) + 'px';
-      child.style.visibility = 'visible';
-    }
-  }, [open, secondary]);
+    const parent = popover.current;
+    const placement = primaryPlacement.current;
+    if (!child || !parent || !secondary || !placement || isPhone()) return;
+    const { side, topLimit, bottomLimit, childWidth } = placement;
+    const margin = 12;
+    const gap = 8;
+    const rect = parent.getBoundingClientRect();
+    child.style.width = childWidth + 'px';
+    child.style.maxHeight = Math.min(520, Math.max(80, bottomLimit - topLimit)) + 'px';
+    const height = child.getBoundingClientRect().height;
+    const row = secondary.anchor.getBoundingClientRect();
+    const left = side === 'right' ? rect.right + gap : rect.left - childWidth - gap;
+    child.style.left = clamp(left, margin, document.documentElement.clientWidth - childWidth - margin) + 'px';
+    child.style.top = clamp(row.top, topLimit, bottomLimit - height) + 'px';
+    child.style.visibility = 'visible';
+    child.scrollTop = 0;
+  }, [secondary]);
 
   useEffect(() => {
     const element = scroll.current;
@@ -348,7 +364,8 @@ export function VisionRoadmap({ milestones, projects }: {
   });
   const releaseBindings = {
     onReleaseHover: (event: PointerEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => {
-      if (event.pointerType === 'mouse' && canHover()) showRelease(release, event.currentTarget, 'hover');
+      if (event.pointerType === 'mouse' && canHover() &&
+          performance.now() - primaryScrollTime.current > 160) showRelease(release, event.currentTarget, 'hover');
     },
     onReleaseActivate: activateRelease,
   };
@@ -420,7 +437,17 @@ export function VisionRoadmap({ milestones, projects }: {
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" data-covered={!!secondary || undefined}
       onPointerEnter={cancelClose} onPointerLeave={deferClose}
-      onFocusCapture={cancelClose}>
+      onFocusCapture={cancelClose}
+      onScroll={() => {
+        primaryScrollTime.current = performance.now();
+        cancelClose();
+        if (activeRelease.current?.mode === 'hover') closeRelease();
+      }}
+      onWheel={() => {
+        primaryScrollTime.current = performance.now();
+        cancelClose();
+        if (activeRelease.current?.mode === 'hover') closeRelease();
+      }}>
       <button type="button" className="astrid-roadmap-close" aria-label="Close roadmap details" onClick={() => dismiss(true)}>×</button>
       <RoadmapDetails target={open.target} projects={projectMap} selectedRelease={secondary?.release.number} {...releaseBindings} />
     </div>}
@@ -429,8 +456,7 @@ export function VisionRoadmap({ milestones, projects }: {
       onPointerEnter={() => { cancelClose(); cancelReleaseClose(); }}
       onPointerLeave={() => { deferClose(); deferReleaseClose(); }}
       onFocusCapture={() => { cancelClose(); cancelReleaseClose(); }}>
-      <button type="button" className="astrid-roadmap-back" onClick={() => closeRelease(true)}>‹ Back</button>
-      <button type="button" className="astrid-roadmap-close" aria-label="Close release details" onClick={() => dismiss(true)}>×</button>
+      <button type="button" className="astrid-roadmap-close" aria-label="Close release details" onClick={() => closeRelease(true)}>×</button>
       <RoadmapDetails target={{ kind: 'release', milestone: open.target.milestone, release: secondary.release }}
         projects={projectMap} {...releaseBindings} />
     </div>}

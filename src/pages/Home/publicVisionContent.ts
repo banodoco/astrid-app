@@ -198,7 +198,8 @@ export function parsePublicVisionContent(value: unknown): PublicVisionContent {
               !validIds(milestone.targetedProjectIds) ||
               !milestone.targetedProjectIds.every(id => knownProjects.has(id)) ||
               !Array.isArray(milestone.releases)) return false;
-          return milestone.releases.every((release, releaseIndex) => {
+          const releases = milestone.releases;
+          return releases.every((release, releaseIndex) => {
             if (!isRecord(release) || typeof release.number !== 'number' ||
                 !Number.isSafeInteger(release.number) || release.number <= lastNumber ||
                 !nonempty(release.title) || !nonempty(release.highlightMarkdown) ||
@@ -207,7 +208,7 @@ export function parsePublicVisionContent(value: unknown): PublicVisionContent {
                 !validIds(release.projectIds) ||
                 release.githubUrl !== sourceBlob + 'releases/' + release.number + '.md') return false;
             if (release.kind !== 'patch' &&
-                (releaseIndex !== milestone.releases.length - 1 ||
+                (releaseIndex !== releases.length - 1 ||
                  release.kind !== (milestone.version === '1.0' ? 'major' : 'minor'))) return false;
             lastNumber = release.number;
             return true;

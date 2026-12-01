@@ -59,6 +59,11 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(roadmap.locator('.astrid-roadmap-stage')).toContainText('0.0 → 0.1');
   await expect(roadmap.locator('.astrid-roadmap-stage')).not.toContainText('is next');
   await expect(roadmap.locator('.astrid-roadmap-interval[data-current-interval]')).toHaveAttribute('data-version', '0.1');
+  await expect(first.locator('.astrid-roadmap-focus')).toHaveCSS('font-weight', '700');
+  await expect(roadmap.locator('.astrid-roadmap-origin .astrid-roadmap-focus')).toHaveCSS('font-weight', '400');
+  await expect(second.locator('.astrid-roadmap-target-count')).toBeVisible();
+  await expect(second.locator('.astrid-roadmap-target-count')).toContainText('1');
+  await expect(second.locator('.astrid-roadmap-release-count')).not.toBeVisible();
   const interval = roadmap.locator('.astrid-roadmap-interval').first();
   expect(await interval.evaluate(el => [getComputedStyle(el, '::before').left, getComputedStyle(el, '::before').right])).toEqual(['0px', '0px']);
   expect(await roadmap.locator('.astrid-vision-section-head').evaluate(el => getComputedStyle(el).borderBottomWidth)).toBe('0px');
@@ -98,7 +103,15 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expectWithinViewport(page, details(page));
   await expect(details(page)).toContainText('The intended creative outcome for 0.1.');
   await expect(details(page).getByRole('heading', { name: 'Dependable foundations' })).toBeVisible();
-  await expect(details(page).getByRole('link', { name: 'Read milestone in strategy' })).toHaveAttribute('href', /strategy\.md#version-01$/);
+  const strategy = details(page).getByRole('link', { name: 'Read milestone in strategy' });
+  await expect(strategy).toHaveAttribute('href', /strategy\.md#version-01$/);
+  const panelBox = (await details(page).boundingBox())!;
+  const linkBox = (await strategy.boundingBox())!;
+  const closeBox = (await details(page).getByRole('button', { name: 'Close roadmap details' }).boundingBox())!;
+  expect(Math.abs(panelBox.x + panelBox.width - linkBox.x - linkBox.width)).toBeLessThan(3);
+  expect(Math.abs(panelBox.y + panelBox.height - linkBox.y - linkBox.height)).toBeLessThan(3);
+  expect(Math.abs(panelBox.x + panelBox.width - closeBox.x - closeBox.width)).toBeLessThan(3);
+  expect(Math.abs(panelBox.y - closeBox.y)).toBeLessThan(3);
   await page.keyboard.press('Escape');
   await expect(details(page)).toHaveCount(0);
 
@@ -135,7 +148,7 @@ test('scrolling a long release list stays stable when release hover details chan
   }));
   const roadmap = await showRoadmap(page, feed);
   await roadmap.getByRole('button', { name: '20 releases toward 0.1' }).hover();
-  const list = details(page);
+  const list = details(page).locator('.astrid-roadmap-detail-body');
   await expect(list).toBeVisible();
   expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
   await list.hover();
@@ -168,22 +181,25 @@ test('phone roadmap follows the vertical page flow and opens details by tap', as
   const roadmap = await showRoadmap(page, roadmapVisionFixture());
   const scroll = roadmap.locator('.astrid-roadmap-scroll');
   expect(await scroll.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  const boxes = await roadmap.locator('.astrid-roadmap-version').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
-  expect(boxes.every((top, index) => !index || top > boxes[index - 1])).toBe(true);
-  const distances = boxes.slice(1).map((top, index) => top - boxes[index]);
-  expect(Math.max(...distances) - Math.min(...distances)).toBeLessThan(2);
-  const current = roadmap.locator('.astrid-roadmap-interval[data-current-interval]');
-  expect(await current.evaluate(el => getComputedStyle(el, '::before').backgroundImage)).toBe('none');
-  expect(await current.evaluate(el => [getComputedStyle(el, '::before').left, getComputedStyle(el, '::before').right])).toEqual(['0px', '0px']);
+  const cards = roadmap.locator('.astrid-roadmap-milestone');
+  await expect(cards).toHaveCount(10);
+  const boxes = await cards.evaluateAll(elements => elements.map(el => {
+    const rect = el.getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom, height: rect.height };
+  }));
+  expect(boxes.every((box, index) => !index || box.top >= boxes[index - 1].bottom)).toBe(true);
+  expect(Math.max(...boxes.slice(1).map((box, index) => box.top - boxes[index].bottom))).toBeLessThan(10);
+  expect(boxes.reduce((sum, box) => sum + box.height, 0)).toBeLessThan(900);
   await expect(details(page)).toHaveCount(0);
-  const card = roadmap.locator('.astrid-roadmap-milestone').first();
-  expect(await card.evaluate(el => {
-    const surface = getComputedStyle(el, '::before');
-    return surface.backgroundColor !== 'rgba(0, 0, 0, 0)' && surface.borderRadius !== '0px';
-  })).toBe(true);
+  const card = cards.first();
+  await expect(card).toHaveCSS('border-radius', '8px');
+  await expect(card.locator('.astrid-roadmap-release-count')).toHaveText('5 releases');
+  await expect(cards.nth(1).locator('.astrid-roadmap-release-count')).toHaveText('2 releases');
+  await expect(cards.nth(1).locator('.astrid-roadmap-target-count')).toContainText('1');
+  await expect(roadmap.getByRole('button', { name: '5 releases toward 0.1' })).toHaveCount(0);
+  await expect(roadmap.getByRole('button', { name: /^Release 17:/ })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
-  const group = roadmap.getByRole('button', { name: '5 releases toward 0.1' });
-  await group.click();
+  await card.click();
   await expect(details(page)).toBeVisible();
   await expectWithinViewport(page, details(page));
   await details(page).getByRole('button', { name: /^R16 / }).click();
@@ -205,6 +221,10 @@ test('tablet exposes an explicit horizontal scroll control and keeps cards insid
   const roadmap = await showRoadmap(page, roadmapVisionFixture());
   const range = roadmap.getByRole('slider', { name: 'Scroll roadmap horizontally' });
   await expect(range).toBeVisible();
+  const expectedThumb = await roadmap.locator('.astrid-roadmap-scroll').evaluate(el => 100 * el.clientWidth / el.scrollWidth);
+  const actualThumb = await range.evaluate(el => Number.parseFloat(el.style.getPropertyValue('--scroll-thumb')));
+  expect(actualThumb).toBeCloseTo(expectedThumb, 4);
+  expect(actualThumb).toBeGreaterThan(50);
   await range.focus();
   await page.keyboard.press('End');
   await expect.poll(() => roadmap.locator('.astrid-roadmap-scroll').evaluate(el => Math.abs(el.scrollWidth - el.clientWidth - el.scrollLeft))).toBeLessThan(2);
@@ -229,8 +249,8 @@ for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 
     const prefix = 'roadmap-' + info.project.name;
     writeFileSync(folder + '/' + prefix + '-source.json', JSON.stringify(feed.source, null, 2));
     await roadmap.evaluate((element, offset) => window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - offset), phone ? 100 : 180);
-    const target = state.endsWith('release-group') || state.endsWith('release-drilldown') ? roadmap.locator('.astrid-roadmap-group').first()
-      : state.endsWith('individual-release') ? roadmap.locator('.astrid-roadmap-release').first()
+    const target = state.endsWith('release-group') || state.endsWith('release-drilldown') ? roadmap.locator(phone ? '.astrid-roadmap-milestone' : '.astrid-roadmap-group').first()
+      : state.endsWith('individual-release') ? roadmap.locator(phone ? '.astrid-roadmap-milestone' : '.astrid-roadmap-release').nth(phone ? 1 : 0)
       : state.endsWith('future-milestone') || state.endsWith('future') ? roadmap.locator('.astrid-roadmap-milestone').last()
       : state.endsWith('milestone') ? roadmap.locator('.astrid-roadmap-milestone').first() : null;
     if (target) {
@@ -238,8 +258,8 @@ for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 
       if (phone) await target.click();
       else await target.hover();
       await expect(details(page)).toBeVisible();
-      if (state.endsWith('release-drilldown')) {
-        const row = details(page).getByRole('button', { name: /^R16 / });
+      if (state.endsWith('release-drilldown') || (phone && state.endsWith('individual-release'))) {
+        const row = details(page).getByRole('button', { name: phone && state.endsWith('individual-release') ? /^R17 / : /^R16 / });
         if (phone) await row.click();
         else await row.hover();
         await expect(releaseDetails(page)).toBeVisible();

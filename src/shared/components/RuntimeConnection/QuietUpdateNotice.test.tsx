@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAppEventListener } from '@/shared/lib/typedEvents.ts';
 import { ASTRID_STATUS_COPY } from '@/shared/components/SettingsModal/sections/astridStatusCopy.ts';
 import { INSTALLER_UPDATE_REASON_MESSAGES } from '@/integrations/runtime/installerUpdateReasons.ts';
+import renderedManifest from '@/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
 
 const { readStatusMock, hostedCheckMock, localCheckMock } = vi.hoisted(() => ({ readStatusMock: vi.fn(), hostedCheckMock: vi.fn(), localCheckMock: vi.fn() }));
 vi.mock('@/integrations/runtime/client.ts', () => ({ AstridRuntimeClient: class { readInstallerUpdateHealth = async () => (await readStatusMock()).health; } }));
@@ -31,13 +32,27 @@ describe('quiet Update available notice', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(readStatusMock).toHaveBeenCalledOnce();
     expect(hostedCheckMock).toHaveBeenCalledOnce();
-    expect(screen.getByTestId('quiet-update-notice')).toHaveTextContent('Update available: Release 4');
+    expect(screen.getByTestId('quiet-update-notice')).toHaveTextContent('Update available: an earlier version');
     fireEvent.click(screen.getByRole('button', { name: 'See updates' }));
     expect(onOpen).toHaveBeenCalledWith({ tab: 'updates' });
     expect(window.location.search).toContain('settings=updates');
     expect(window.location.hash).toBe('#edit');
     await act(async () => { view.rerender(<Capture id="remounted" />); });
     expect(readStatusMock).toHaveBeenCalledOnce();
+  });
+
+  it('shows the rendered manifest version on the notice', async () => {
+    const served = renderedManifest;
+    readStatusMock.mockResolvedValue({ health: { status: 'ok', release: 15 } });
+    hostedCheckMock.mockResolvedValue({
+      release: 15, app: 'installed', servedRelease: served.release, servedApp: served.app.sha, behind: true,
+      version: served.version, versions: served.versions,
+      resolution: { installedRelease: 15, servedRelease: served.release, releaseBehind: true },
+    });
+    vi.resetModules();
+    const { QuietUpdateNotice: VersionNotice } = await import('./QuietUpdateNotice.tsx');
+    render(<VersionNotice connection={{ isConnected: true, managedByPinokio: false } as never} />);
+    expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent('Update available: Astrid 0.1.0');
   });
 
   it('offers a Pinokio Astrid only Pinokio\u2019s Update in the bottom-left notice', async () => {
@@ -175,6 +190,30 @@ describe('required notice while an update is under way', () => {
       expect(within(notice).getByText(line)).toBeVisible();
       view.unmount();
     }
+  });
+
+  it.each([
+    [renderedManifest.versions, 'Astrid updated: 0.0.15 → 0.1.0'],
+    [{ '16': '0.1.0' }, 'Astrid updated: an earlier version → 0.1.0'],
+  ] as const)('shows version labels on a finished update', async (versions, line) => {
+    await requiredPage({ updated: { from: 15, to: 16, until: Date.now() + 8000 }, releaseStatus: {
+      release: 16, servedRelease: 16, versions, resolution: { installedRelease: 16, servedRelease: 16 },
+    } });
+    const { QuietUpdateNotice: Notice } = await import('./QuietUpdateNotice.tsx');
+    render(<Notice connection={{ isConnected: true, managedByPinokio: false } as never} />);
+    expect(await screen.findByTestId('update-finished-notice')).toHaveTextContent(line);
+  });
+
+  it('names the versions on the required too-old card from page status alone', async () => {
+    const mount = await requiredPage({});
+    hostedCheckMock.mockResolvedValue({
+      release: 1, app: 'app-a', servedRelease: 16, servedApp: 'app-b', behind: true,
+      versions: renderedManifest.versions,
+      resolution: { installedRelease: 1, servedRelease: 16, requiredRelease: 15, requiredReason: 'security fix', releaseBehind: true },
+    });
+    const { notice } = await mount();
+    expect(within(notice).getByText('Astrid 0.1.0 is ready')).toBeVisible();
+    expect(within(notice).getByText(/You have 0\.0\.1\. Versions before 0\.0\.10/)).toBeInTheDocument();
   });
 
   it('stays collapsed while idle, and again after a remount', async () => {

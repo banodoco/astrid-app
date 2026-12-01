@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import type { Plugin } from 'vite';
+import { readVersionMetadata, type ReleaseVersionMetadata } from '../../src/shared/lib/updates/releaseVersion.ts';
 
 const execFileAsync = promisify(execFile);
 const STATUS_PATH = '/__astrid/local-update-status';
@@ -32,18 +33,19 @@ function readLocalRelease(raw: string): number {
 
 // The required update is published on astrid.haus, not in the checkout: a checkout pinned with --require
 // carries required.release <= its own release, so only the served manifest can require an update.
-function servedRequirement(raw: unknown, servedRelease: number): { requiredRelease?: number; requiredReason?: string } {
+function servedRequirement(raw: unknown, servedRelease: number): ReleaseVersionMetadata & { requiredRelease?: number; requiredReason?: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Astrid install manifest response was invalid');
-  const manifest = raw as { release?: unknown; required?: unknown };
+  const manifest = raw as Record<string, unknown>;
   const release = manifest.release === undefined ? 0 : manifest.release;
   if (release !== servedRelease) throw new Error('Astrid install manifest release does not match build.json');
-  if (manifest.required === undefined) return {};
+  const metadata = readVersionMetadata(manifest);
+  if (manifest.required === undefined) return metadata;
   if (!manifest.required || typeof manifest.required !== 'object' || Array.isArray(manifest.required)) throw new Error('Astrid install manifest required update was invalid');
   const required = manifest.required as { release?: unknown; reason?: unknown };
   if (!Number.isSafeInteger(required.release) || (required.release as number) < 0 || typeof required.reason !== 'string' || !required.reason) {
     throw new Error('Astrid install manifest required update was invalid');
   }
-  return { requiredRelease: required.release as number, requiredReason: required.reason };
+  return { ...metadata, requiredRelease: required.release as number, requiredReason: required.reason };
 }
 
 export function localUpdateBehind(servedRelease: number, checkoutRelease: number, servedAppIsAncestor: boolean): boolean {
@@ -151,7 +153,7 @@ function localUpdateStatusMiddleware(server: { config: { root: string } }, portO
       return;
     }
 
-    let requirement: { requiredRelease?: number; requiredReason?: string };
+    let requirement: ReturnType<typeof servedRequirement>;
     try {
       requirement = servedRequirement(JSON.parse(installManifestBody) as unknown, served.release);
     } catch {

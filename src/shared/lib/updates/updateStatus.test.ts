@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { checkHostedUpdate, checkLocalUpdate } from './updateStatus.ts';
+import { versionLabel } from './releaseVersion.ts';
+import renderedManifest from './__fixtures__/rendered-install-manifest.json';
 
 const health = (release?: number) => ({ status: 'ok', protocol: 'workspace.v1', schema_digest: 'digest', runtime_epoch: 1, runtime_session_id: 's', runtime_instance_id: 'i', ...(release === undefined ? {} : { release }) }) as never;
 function response(value: unknown, status = 200) {
@@ -7,6 +9,45 @@ function response(value: unknown, status = 200) {
 }
 
 describe('update status queries', () => {
+  it('carries the rendered manifest versions for hosted and local launcher status', async () => {
+    const served = renderedManifest;
+    const hosted = await checkHostedUpdate(health(15), vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: served.app.sha, release: served.release }))
+      .mockResolvedValueOnce(response(served)));
+    const local = await checkLocalUpdate(vi.fn<typeof fetch>().mockResolvedValueOnce(response({
+      app: 'local-head', servedApp: served.app.sha, release: 15, servedRelease: served.release,
+      behind: true, version: served.version, versions: served.versions,
+      requiredRelease: served.required.release, requiredReason: served.required.reason,
+    })));
+    for (const status of [hosted, local]) {
+      expect(status).toMatchObject({ release: 15, servedRelease: 16, behind: true, version: '0.1.0', versions: served.versions });
+      expect(versionLabel(status.release, status.versions)).toBe('0.0.15');
+      expect(versionLabel(status.servedRelease, status.versions)).toBe('0.1.0');
+      expect(versionLabel(0, status.versions)).toBe('an earlier version');
+      expect(status.resolution).toMatchObject({ installedRelease: 15, servedRelease: 16, requiredRelease: 15 });
+    }
+  });
+
+  it('keeps old manifests usable without inventing labels', async () => {
+    const hosted = await checkHostedUpdate(health(3), vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
+      .mockResolvedValueOnce(response({ release: 4 })));
+    const local = await checkLocalUpdate(vi.fn<typeof fetch>().mockResolvedValueOnce(response({
+      app: 'local-head', servedApp: 'served-head', release: 3, servedRelease: 4, behind: true,
+    })));
+    for (const status of [hosted, local]) {
+      expect(status.behind).toBe(true);
+      expect(status.versions).toBeUndefined();
+      expect(status.version).toBeUndefined();
+      expect(versionLabel(status.release, status.versions)).toBe('an earlier version');
+    }
+  });
+
+  it('does not display malformed version labels or infer a version from the release integer', () => {
+    expect(versionLabel(16, { '16': 'not a version' })).toBe('an earlier version');
+    expect(versionLabel(15, { '16': '0.1.0' })).toBe('an earlier version');
+  });
+
   it('uses zero for an absent installed release and queries the live build and manifest without cache', async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))

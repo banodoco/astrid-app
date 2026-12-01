@@ -9,9 +9,19 @@ import { VideoEditorRuntimeProvider, type VideoEditorRuntimeContextValue } from 
 import type { AstridElementHost } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 import { getAdmittedElementReadiness, refreshAdmittedElements, setAdmittedElementScope } from '@/tools/video-editor/runtime/admitted-elements.ts';
 
-vi.mock('@/tools/video-editor/compositions/TimelineRenderer', () => ({
-  TimelineRenderer: () => null,
-}));
+const imageReadinessMock = vi.hoisted(() => ({ enabled: false }));
+
+vi.mock('@/tools/video-editor/compositions/TimelineRenderer', async () => {
+  const React = await import('react');
+  return {
+    TimelineRenderer: () => {
+      const [ready, setReady] = React.useState(false);
+      return imageReadinessMock.enabled
+        ? React.createElement('img', { 'data-media-state': ready ? 'ready' : 'pending', onLoad: () => setReady(true) })
+        : null;
+    },
+  };
+});
 
 const playerListeners = new Map<string, Set<(...args: any[]) => void>>();
 const playerPropsHistory: Array<{ config: ResolvedTimelineConfig; durationInFrames?: number; moveToBeginningWhenEnded?: boolean; astridElementHost?: AstridElementHost; numberOfSharedAudioTags?: number; inputKeys?: string[] }> = [];
@@ -159,6 +169,7 @@ describe('RemotionPreview', () => {
     playerListeners.clear();
     playerPropsHistory.length = 0;
     playerHandles.length = 0;
+    imageReadinessMock.enabled = false;
   });
 
   afterEach(() => {
@@ -181,6 +192,25 @@ describe('RemotionPreview', () => {
     await act(async()=>{await refreshAdmittedElements(async()=>null);});
     expect(screen.getByTestId('mock-player')).toBe(player);
     expect(player.parentElement).not.toHaveStyle({visibility:'hidden'});
+  });
+
+  it('marks an image-only timeline ready after its still decodes and paints', async () => {
+    imageReadinessMock.enabled = true;
+    const playerContainerRef = createRef<HTMLDivElement>();
+    render(<RemotionPreview config={makeConfig('still-only')} onTimeUpdate={vi.fn()} playerContainerRef={playerContainerRef} />);
+
+    const image = document.querySelector('img[data-media-state]');
+    expect(image).toHaveAttribute('data-media-state', 'pending');
+    expect(playerContainerRef.current).not.toHaveAttribute('data-astrid-preview-frame-ready', 'true');
+
+    await act(async () => {
+      image!.dispatchEvent(new Event('load'));
+      await Promise.resolve();
+    });
+    await act(async () => { vi.advanceTimersByTime(20); });
+
+    expect(image).toHaveAttribute('data-media-state', 'ready');
+    expect(playerContainerRef.current).toHaveAttribute('data-astrid-preview-frame-ready', 'true');
   });
 
   it('reveals the unavailable preview and an actionable diagnostic after a genuine pack failure', async () => {

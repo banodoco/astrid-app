@@ -85,31 +85,31 @@ test('phone roadmap scrolls inside its own section and opens details by tap', as
   await expect(roadmap.getByRole('button', { name: /^Version 1.0:/ })).toBeInViewport();
 });
 
-test('capture the real Vision page using the published or exact candidate Dev feed', async ({ page }, info) => {
-  const file = process.env.PUBLIC_VISION_FEED_FILE;
-  const feed = file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
-    : await (await page.request.get(FEED)).json() as PublicVisionContent;
-  test.skip(!feed.roadmap, 'The older published feed does not carry the roadmap yet.');
-  await page.setViewportSize({ width: 1440, height: 1100 });
-  const roadmap = await showRoadmap(page, feed);
-  mkdirSync(folder, { recursive: true });
-  const prefix = 'roadmap-' + info.project.name;
-  writeFileSync(folder + '/' + prefix + '-source.json', JSON.stringify(feed.source, null, 2));
-  await roadmap.evaluate(element => window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - 260));
-  await page.screenshot({ path: folder + '/' + prefix + '-rest.png', animations: 'disabled' });
-  const group = roadmap.locator('.astrid-roadmap-group').first();
-  if (await group.count()) {
-    await group.hover();
-    await expect(details(page)).toBeVisible();
-    await page.screenshot({ path: folder + '/' + prefix + '-release-group.png', animations: 'disabled' });
-    await page.mouse.move(1, 1);
-    await expect(details(page)).toHaveCount(0);
-  }
-  await roadmap.locator('.astrid-roadmap-milestone').first().hover();
-  await expect(details(page)).toBeVisible();
-  await page.screenshot({ path: folder + '/' + prefix + '-milestone.png', animations: 'disabled' });
-  await page.keyboard.press('Escape');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await roadmap.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: folder + '/' + prefix + '-phone.png', animations: 'disabled' });
-});
+// Separate captures so a failed assertion in one state never withholds the others.
+for (const state of ['rest', 'release-group', 'milestone', 'individual-release', 'future-milestone',
+  'phone-rest', 'phone-release-group', 'phone-milestone', 'phone-individual-release', 'phone-future'] as const) {
+  test('capture real Vision roadmap: ' + state, async ({ page }, info) => {
+    const file = process.env.PUBLIC_VISION_FEED_FILE;
+    const feed = file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
+      : await (await page.request.get(FEED)).json() as PublicVisionContent;
+    test.skip(!feed.roadmap, 'The older published feed does not carry the roadmap yet.');
+    const phone = state.startsWith('phone-');
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 1100 });
+    const roadmap = await showRoadmap(page, feed);
+    mkdirSync(folder, { recursive: true });
+    const prefix = 'roadmap-' + info.project.name;
+    writeFileSync(folder + '/' + prefix + '-source.json', JSON.stringify(feed.source, null, 2));
+    await roadmap.evaluate((element, offset) => window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - offset), phone ? 100 : 180);
+    const target = state.endsWith('release-group') ? roadmap.locator('.astrid-roadmap-group').first()
+      : state.endsWith('individual-release') ? roadmap.locator('.astrid-roadmap-release').first()
+      : state.endsWith('future-milestone') || state.endsWith('future') ? roadmap.locator('.astrid-roadmap-milestone').last()
+      : state.endsWith('milestone') ? roadmap.locator('.astrid-roadmap-milestone').first() : null;
+    if (target) {
+      await target.scrollIntoViewIfNeeded();
+      if (phone) await target.click();
+      else await target.hover();
+      await expect(details(page)).toBeVisible();
+    }
+    await page.screenshot({ path: folder + '/' + prefix + '-' + state + '.png', animations: 'disabled' });
+  });
+}

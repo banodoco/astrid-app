@@ -103,13 +103,15 @@ export function VisionRoadmap({ milestones, projects }: {
     const rect = anchor.getBoundingClientRect();
     const width = Math.min(380, section.width);
     const left = Math.max(0, Math.min(section.width - width, rect.left + rect.width / 2 - section.left - width / 2));
-    const top = rect.bottom - section.top + 6;
+    // Align below the full label row, without covering adjacent release targets.
+    const track = root.current?.querySelector('.astrid-roadmap-track')?.getBoundingClientRect();
+    const top = (track?.bottom ?? rect.bottom) - section.top + 6;
     const next = { target, anchor, pinned, left, top };
     active.current = next;
     setOpen(next);
   };
   const hover = (event: PointerEvent<HTMLButtonElement>, target: Target) => {
-    if (event.pointerType === 'mouse') {
+    if (event.pointerType === 'mouse' && window.matchMedia('(min-width: 761px) and (hover: hover)').matches) {
       if (active.current?.pinned && keyFor(active.current.target) === keyFor(target)) {
         cancelClose();
         return;
@@ -147,11 +149,29 @@ export function VisionRoadmap({ milestones, projects }: {
       active.current = null;
       setOpen(null);
     };
+    // A rapid pointer move out of the roadmap may cross an overlapping sibling
+    // without delivering a leave to the original marker. Close transient cards.
+    const move = (event: globalThis.PointerEvent) => {
+      const current = active.current;
+      if (!current || current.pinned) return;
+      const node = event.target as Node;
+      if (current.anchor.contains(node) || popover.current?.contains(node)) {
+        window.clearTimeout(closeTimer.current);
+        return;
+      }
+      if (!root.current?.contains(node)) {
+        window.clearTimeout(closeTimer.current);
+        active.current = null;
+        setOpen(null);
+      }
+    };
+    window.addEventListener('pointermove', move);
     window.addEventListener('pointerdown', outside);
     window.addEventListener('keydown', escape);
     window.addEventListener('resize', resize);
     return () => {
       window.clearTimeout(closeTimer.current);
+      window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerdown', outside);
       window.removeEventListener('keydown', escape);
       window.removeEventListener('resize', resize);
@@ -167,7 +187,7 @@ export function VisionRoadmap({ milestones, projects }: {
   });
   const projectMap = new Map(projects.map(project => [project.id, project]));
 
-  return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap" aria-labelledby="astrid-vision-roadmap-title">
+  return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap" data-details-open={!!open || undefined} aria-labelledby="astrid-vision-roadmap-title">
     <div className="astrid-vision-section-head" data-reveal>
       <p className="astrid-vision-eyebrow" data-index="04">Roadmap</p>
       <h2 id="astrid-vision-roadmap-title">Our path to 1.0</h2>
@@ -211,7 +231,8 @@ export function VisionRoadmap({ milestones, projects }: {
     </div>
     <div className="astrid-roadmap-footer">
       <span><i className="astrid-roadmap-mark" data-kind="patch" /> Patch <i className="astrid-roadmap-mark" data-kind="minor" /> Minor <i className="astrid-roadmap-mark" data-kind="major" /> Major</span>
-      <span>Direction, not dates. Hover or tap to explore.</span>
+      <span className="astrid-roadmap-desktop-hint">Direction, not dates. Hover or click to explore.</span>
+      <span className="astrid-roadmap-mobile-hint">Swipe to explore → · Tap for details</span>
     </div>
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" style={{ left: open.left, top: open.top }}

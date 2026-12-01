@@ -6,6 +6,18 @@ import type { PublicVisionContent } from '../../src/pages/Home/publicVisionConte
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
 const details = (page: Page) => page.getByRole('region', { name: 'Roadmap details' });
+const releaseDetails = (page: Page) => page.getByRole('region', { name: 'Release details', exact: true });
+
+async function expectWithinViewport(page: Page, selector: ReturnType<Page['locator']>) {
+  const rect = await selector.boundingBox();
+  expect(rect).not.toBeNull();
+  const viewport = page.viewportSize()!;
+  expect(rect!.x).toBeGreaterThanOrEqual(0);
+  expect(rect!.y).toBeGreaterThanOrEqual(0);
+  expect(rect!.x + rect!.width).toBeLessThanOrEqual(viewport.width + 1);
+  expect(rect!.y + rect!.height).toBeLessThanOrEqual(viewport.height + 1);
+}
+
 
 async function showRoadmap(page: Page, feed: PublicVisionContent) {
   await page.route(FEED, route => route.fulfill({ json: feed }));
@@ -45,6 +57,7 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(roadmap.locator('.astrid-roadmap-footer')).toHaveCount(0);
   await expect(roadmap.locator('.astrid-roadmap-sigil')).toHaveCount(11);
   await expect(roadmap.locator('.astrid-roadmap-stage')).toContainText('0.0 → 0.1');
+  await expect(roadmap.locator('.astrid-roadmap-stage')).not.toContainText('is next');
   await expect(roadmap.locator('.astrid-roadmap-interval[data-current-interval]')).toHaveAttribute('data-version', '0.1');
   const interval = roadmap.locator('.astrid-roadmap-interval').first();
   expect(await interval.evaluate(el => [getComputedStyle(el, '::before').left, getComputedStyle(el, '::before').right])).toEqual(['0px', '0px']);
@@ -60,18 +73,36 @@ test('releases lead into their milestone, with compact hover and keyboard detail
     const y = Math.min(window.innerHeight - 1, rect.top + 16);
     return el.contains(document.elementFromPoint(x, y));
   })).toBe(true);
-  await expect(details(page).locator('.astrid-roadmap-release-row a')).toHaveText([
-    'R12 — Release 12 outcome ↗', 'R13 — Release 13 outcome ↗', 'R14 — Release 14 outcome ↗',
-    'R15 — Release 15 outcome ↗', 'R16 — Release 16 outcome ↗',
+  await expect(details(page).locator('.astrid-roadmap-release-copy > span:first-child')).toHaveText([
+    'R12 — Release 12 outcome', 'R13 — Release 13 outcome', 'R14 — Release 14 outcome',
+    'R15 — Release 15 outcome', 'R16 — Release 16 outcome',
   ]);
-  await expect(details(page).getByRole('link', { name: /^R16 / })).toHaveAttribute('href', /\/releases\/16\.md$/);
+  await expect(details(page).getByRole('link', { name: 'Read release 16 brief' })).toHaveAttribute('href', /\/releases\/16\.md$/);
+  await expectWithinViewport(page, details(page));
+  await details(page).getByRole('button', { name: /^R16 / }).hover();
+  await expect(releaseDetails(page)).toBeVisible();
+  await expect(releaseDetails(page)).toContainText('The intended release highlight.');
+  await expectWithinViewport(page, releaseDetails(page));
+  await releaseDetails(page).getByRole('link', { name: /Read release brief/ }).hover();
+  await expect(releaseDetails(page)).toBeVisible();
+  await expect(details(page)).toBeVisible();
   await page.mouse.move(1, 1);
+  await expect(releaseDetails(page)).toHaveCount(0);
   await expect(details(page)).toHaveCount(0);
 
   await first.hover();
   await expect(details(page).getByRole('heading', { name: 'How we will prove it' })).toBeVisible();
+  await expectWithinViewport(page, details(page));
   await expect(details(page)).toContainText('The intended creative outcome for 0.1.');
   await page.keyboard.press('Escape');
+  await expect(details(page)).toHaveCount(0);
+
+  // The full lower milestone cell is a hit target, not only the plus icon.
+  const secondBox = await second.boundingBox();
+  await second.hover({ position: { x: 8, y: secondBox!.height - 10 } });
+  await expect(details(page).getByRole('heading', { name: 'Proven and fast' })).toBeVisible();
+  await expectWithinViewport(page, details(page));
+  await page.mouse.move(1, 1);
   await expect(details(page)).toHaveCount(0);
 
   await r17.focus();
@@ -90,35 +121,60 @@ test('phone roadmap follows the vertical page flow and opens details by tap', as
   expect(await scroll.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   const boxes = await roadmap.locator('.astrid-roadmap-version').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
   expect(boxes.every((top, index) => !index || top > boxes[index - 1])).toBe(true);
+  const distances = boxes.slice(1).map((top, index) => top - boxes[index]);
+  expect(Math.max(...distances) - Math.min(...distances)).toBeLessThan(2);
+  const current = roadmap.locator('.astrid-roadmap-interval[data-current-interval]');
+  expect(await current.evaluate(el => getComputedStyle(el, '::before').backgroundImage)).toBe('none');
+  expect(await current.evaluate(el => [getComputedStyle(el, '::before').left, getComputedStyle(el, '::before').right])).toEqual(['0px', '0px']);
+  await expect(details(page)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   const group = roadmap.getByRole('button', { name: '5 releases toward 0.1' });
   await group.click();
   await expect(details(page)).toBeVisible();
-  const bounds = await details(page).boundingBox();
-  expect(bounds!.x).toBeGreaterThanOrEqual(0);
-  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
+  await expectWithinViewport(page, details(page));
+  await details(page).getByRole('button', { name: /^R16 / }).click();
+  await expect(releaseDetails(page)).toBeVisible();
+  await expect(details(page)).not.toBeVisible();
+  await expectWithinViewport(page, releaseDetails(page));
+  await releaseDetails(page).getByRole('button', { name: 'Back' }).click();
+  await expect(details(page)).toBeVisible();
   await details(page).getByRole('button', { name: 'Close roadmap details' }).click();
   await expect(details(page)).toHaveCount(0);
   await roadmap.getByRole('button', { name: /^Version 1.0:/ }).scrollIntoViewIfNeeded();
   await expect(roadmap.getByRole('button', { name: /^Version 1.0:/ })).toBeInViewport();
+  await expect(details(page)).toHaveCount(0);
+});
+
+test('tablet exposes an explicit horizontal scroll control and keeps cards inside the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 768 });
+  const roadmap = await showRoadmap(page, roadmapVisionFixture());
+  const range = roadmap.getByRole('slider', { name: 'Scroll roadmap horizontally' });
+  await expect(range).toBeVisible();
+  await range.focus();
+  await page.keyboard.press('End');
+  await expect.poll(() => roadmap.locator('.astrid-roadmap-scroll').evaluate(el => Math.abs(el.scrollWidth - el.clientWidth - el.scrollLeft))).toBeLessThan(2);
+  await page.keyboard.press('Home');
+  await expect.poll(() => roadmap.locator('.astrid-roadmap-scroll').evaluate(el => el.scrollLeft)).toBeLessThan(2);
+  await roadmap.getByRole('button', { name: '5 releases toward 0.1' }).hover();
+  await expectWithinViewport(page, details(page));
 });
 
 // Separate captures so a failed assertion in one state never withholds the others.
-for (const state of ['rest', 'release-group', 'milestone', 'individual-release', 'future-milestone',
-  'phone-rest', 'phone-release-group', 'phone-milestone', 'phone-individual-release', 'phone-future'] as const) {
+for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 'individual-release', 'future-milestone', 'tablet-rest',
+  'phone-rest', 'phone-release-group', 'phone-release-drilldown', 'phone-milestone', 'phone-individual-release', 'phone-future'] as const) {
   test('capture real Vision roadmap: ' + state, async ({ page }, info) => {
     const file = process.env.PUBLIC_VISION_FEED_FILE;
     const feed = file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
       : await (await page.request.get(FEED)).json() as PublicVisionContent;
     test.skip(!feed.roadmap, 'The older published feed does not carry the roadmap yet.');
     const phone = state.startsWith('phone-');
-    await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 1100 });
+    await page.setViewportSize(phone ? { width: 390, height: 844 } : state === 'tablet-rest' ? { width: 900, height: 900 } : { width: 1440, height: 1000 });
     const roadmap = await showRoadmap(page, feed);
     mkdirSync(folder, { recursive: true });
     const prefix = 'roadmap-' + info.project.name;
     writeFileSync(folder + '/' + prefix + '-source.json', JSON.stringify(feed.source, null, 2));
     await roadmap.evaluate((element, offset) => window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - offset), phone ? 100 : 180);
-    const target = state.endsWith('release-group') ? roadmap.locator('.astrid-roadmap-group').first()
+    const target = state.endsWith('release-group') || state.endsWith('release-drilldown') ? roadmap.locator('.astrid-roadmap-group').first()
       : state.endsWith('individual-release') ? roadmap.locator('.astrid-roadmap-release').first()
       : state.endsWith('future-milestone') || state.endsWith('future') ? roadmap.locator('.astrid-roadmap-milestone').last()
       : state.endsWith('milestone') ? roadmap.locator('.astrid-roadmap-milestone').first() : null;
@@ -127,6 +183,12 @@ for (const state of ['rest', 'release-group', 'milestone', 'individual-release',
       if (phone) await target.click();
       else await target.hover();
       await expect(details(page)).toBeVisible();
+      if (state.endsWith('release-drilldown')) {
+        const row = details(page).getByRole('button', { name: /^R16 / });
+        if (phone) await row.click();
+        else await row.hover();
+        await expect(releaseDetails(page)).toBeVisible();
+      }
     }
     await page.screenshot({ path: folder + '/' + prefix + '-' + state + '.png', animations: 'disabled' });
     if (state === 'phone-rest') await roadmap.screenshot({ path: folder + '/' + prefix + '-phone-full-timeline.png', animations: 'disabled' });

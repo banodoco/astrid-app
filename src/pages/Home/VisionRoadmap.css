@@ -322,6 +322,7 @@
   width: min(380px, calc(100vw - 24px));
   max-height: min(520px, calc(100dvh - 24px));
   overflow: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--astrid-line) transparent;
@@ -388,9 +389,7 @@
 .astrid-roadmap-release-copy .astrid-roadmap-meta { margin-top: 2px; }
 .astrid-roadmap-release-chevron { color: var(--astrid-muted); font-size: 19px; line-height: 1; }
 .astrid-roadmap-release-open[aria-expanded="true"] { background: color-mix(in oklab, var(--astrid-accent) 8%, var(--astrid-panel)); color: var(--astrid-accent); border-radius: 4px; }
-.astrid-roadmap-release-link { flex: none; padding: 10px 4px; font-size: 15px; }
 .astrid-roadmap-secondary { z-index: 13; }
-.astrid-roadmap-back { border: 0; background: none; padding: 0 0 10px; color: var(--astrid-accent); font: inherit; cursor: pointer; }
 .astrid-roadmap-projects li { padding: 4px 0; }
 .astrid-roadmap-source { display: inline-block; margin-top: 12px; }
 
@@ -459,34 +458,53 @@
   }
   .astrid-roadmap-origin { top: var(--vertical-gutter); }
   .astrid-roadmap-milestone { top: 100%; }
+  /* Opaque milestone cards sit above the incoming/outgoing interval seam.
+     The rail remains continuous outside the card, so its shading never
+     bisects the milestone's version, insignia, or title. */
+  .astrid-roadmap-origin::before,
+  .astrid-roadmap-milestone::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 5px 8px 5px 41px;
+    background: var(--astrid-panel);
+    border: 1px solid var(--astrid-line);
+    border-radius: 7px;
+  }
+  .astrid-roadmap-milestone[data-current]::before,
+  .astrid-roadmap-milestone[aria-expanded="true"]::before {
+    border-color: color-mix(in oklab, var(--astrid-accent) 48%, var(--astrid-line));
+  }
   .astrid-roadmap-checkpoint {
     top: calc(50% - 6px);
     left: calc(var(--rail-x) - 6px);
   }
   .astrid-roadmap-version {
-    inset: 0 auto 0 46px;
+    inset: 0 auto 0 51px;
     display: flex;
     align-items: center;
     font-size: 14px;
   }
   .astrid-roadmap-sigil {
-    top: calc(50% - 12px);
-    left: 88px;
-    width: 24px;
-    height: 24px;
+    top: calc(50% - 10.5px);
+    left: 86px;
+    width: 21px;
+    height: 21px;
   }
   .astrid-roadmap-focus {
-    inset: 0 27px 0 122px;
+    inset: 0 34px 0 115px;
     height: auto;
-    align-items: flex-start;
-    justify-content: center;
-    font-size: 14px;
+    display: block;
+    align-content: center;
+    font-size: 13px;
+    line-height: 1.24;
   }
-  .astrid-roadmap-focus > span { white-space: normal; }
+  .astrid-roadmap-focus > span { display: inline; white-space: normal; }
+  .astrid-roadmap-focus > span + span::before { content: ' '; }
   .astrid-roadmap-more {
     top: calc(50% - 8px);
     left: auto;
-    right: 10px;
+    right: 16px;
     width: 16px;
     height: 16px;
   }
@@ -543,14 +561,13 @@
     overscroll-behavior: contain;
   }
   .astrid-roadmap-popover h3 { font-size: 26px; }
-  .astrid-roadmap-popover[data-covered] { display: none; }
+  .astrid-roadmap-popover[data-covered] { visibility: hidden; pointer-events: none; }
   .astrid-roadmap-release-open { min-height: 44px; }
-  .astrid-roadmap-release-link { padding-inline: 10px; }
 }
 @media (max-width: 365px) {
-  .astrid-roadmap-focus { left: 111px; right: 24px; font-size: 13px; }
-  .astrid-roadmap-sigil { left: 81px; width: 22px; height: 22px; }
-  .astrid-roadmap-version { left: 43px; font-size: 12px; }
+  .astrid-roadmap-focus { left: 103px; right: 32px; font-size: 12px; }
+  .astrid-roadmap-sigil { left: 77px; width: 19px; height: 19px; top: calc(50% - 9.5px); }
+  .astrid-roadmap-version { left: 48px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .astrid-roadmap-sigil { transition: none; }

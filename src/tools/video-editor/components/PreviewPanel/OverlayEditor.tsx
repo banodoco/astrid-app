@@ -682,7 +682,7 @@ function OverlayEditorComponent({
               {editingClipId === overlay.actionId && overlay.behavior.supportsInlineTextEdit ? (
               <textarea
                 data-inline-text-editor="true"
-                className="h-full w-full resize-none rounded border border-[color:var(--video-editor-accent-border-strong)] bg-[var(--video-editor-stage-control-bg-strong)] p-2 text-[color:var(--video-editor-stage-fg)] outline-none"
+                className="h-full w-full resize-none select-text rounded border border-[color:var(--video-editor-accent-border-strong)] bg-[var(--video-editor-stage-control-bg-strong)] p-2 text-[color:var(--video-editor-stage-fg)] outline-none"
                 value={editText}
                 style={{
                   fontSize: scaledFontSize,
@@ -702,7 +702,7 @@ function OverlayEditorComponent({
               <div
                 role="button"
                 tabIndex={0}
-                className={`group relative h-full w-full rounded text-left transition motion-reduce:transition-none ${isSelected ? 'border border-[color:var(--video-editor-accent-border-strong)] bg-[var(--video-editor-accent-bg)] shadow-[0_0_0_1px_var(--video-editor-accent-border)]' : 'border border-transparent hover:border-[color:var(--video-editor-stage-hover-border)]'}`}
+                className={`group relative h-full w-full rounded text-left transition motion-reduce:transition-none ${isSelected ? 'border border-[color:var(--video-editor-accent-border-strong)] shadow-[0_0_0_1px_var(--video-editor-accent-border)]' : 'border border-transparent hover:border-[color:var(--video-editor-stage-hover-border)]'}`}
                 style={{ touchAction: previewTouchAction }}
                 aria-label={isSelected ? `Selected overlay ${overlay.label}` : `Select overlay ${overlay.label}`}
                 aria-pressed={isSelected}

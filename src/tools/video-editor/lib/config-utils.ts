@@ -41,7 +41,7 @@ export const getClipTimelineDuration = (clip: TimelineClip): number => {
 };
 
 export const getSanitizedMediaTrimProps = (
-  clip: Pick<TimelineClip, 'from' | 'to'>,
+  clip: Pick<TimelineClip, 'from' | 'to' | 'hold' | 'speed'>,
   fps: number,
 ): { trimBefore: number; trimAfter?: number } => {
   const trimBeforeSeconds = typeof clip.from === 'number' && Number.isFinite(clip.from)
@@ -51,10 +51,20 @@ export const getSanitizedMediaTrimProps = (
     ? clip.to
     : undefined;
 
-  return {
-    trimBefore: secondsToFrames(trimBeforeSeconds, fps),
-    ...(trimAfterSeconds === undefined ? {} : { trimAfter: secondsToFrames(trimAfterSeconds, fps) }),
-  };
+  const trimBefore = secondsToFrames(trimBeforeSeconds, fps);
+  if (trimAfterSeconds === undefined) return { trimBefore };
+  const trimAfter = secondsToFrames(trimAfterSeconds, fps);
+  const speed = getCanonicalClipPlaybackRate(clip.speed);
+  const sourceDuration = trimAfterSeconds - trimBeforeSeconds;
+  const frameCount = Math.max(1, secondsToFrames((clip.hold ?? sourceDuration) / speed, fps));
+  const lastSample = (frameCount - 1) * speed;
+  // Fractional frames keep slow motion on its exact source interval. A
+  // coarse trim can otherwise shift or even drop a valid last sample.
+  if (speed < 1 || trimAfter <= trimBefore
+    || (lastSample >= trimAfter - trimBefore && lastSample < sourceDuration * fps)) {
+    return { trimBefore: trimBeforeSeconds * fps, trimAfter: trimAfterSeconds * fps };
+  }
+  return { trimBefore, trimAfter };
 };
 
 export const getSanitizedPlaybackRate = (speed: TimelineClip['speed']): number => {

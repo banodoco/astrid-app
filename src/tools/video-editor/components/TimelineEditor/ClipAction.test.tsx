@@ -190,6 +190,24 @@ describe('ClipAction', () => {
     expect(props.onCreateShotFromSelection).toHaveBeenCalledTimes(1);
   });
 
+  it('enters Retime from the single-clip context menu', () => {
+    mockUseWaveformData();
+    const onEnterRetime = vi.fn();
+    const props = buildProps({ onEnterRetime });
+    const { container, rerender } = render(<ClipAction {...props} />);
+    const clip = container.querySelector('[data-clip-id="clip-1"]') as HTMLElement;
+
+    fireEvent.contextMenu(clip);
+    expect(screen.queryByRole('button', { name: 'Retime' })).toBeNull();
+
+    rerender(<ClipAction {...props} selectedClipIds={['clip-1']} />);
+    fireEvent.contextMenu(clip);
+    fireEvent.click(screen.getByRole('button', { name: 'Retime' }));
+
+    expect(onEnterRetime).toHaveBeenCalledWith('clip-1');
+    expect(screen.queryByRole('button', { name: 'Retime' })).toBeNull();
+  });
+
   it('shows create animation sequence for single and multi-clip context menus', () => {
     mockUseWaveformData();
     const onOpenSequenceCreator = vi.fn();

@@ -1,7 +1,7 @@
-import { __resetSelectionStoreForTests, userSelectTimelineItems, getSelectedTimelineDataItems, type TimelineDataItemRef } from '@/shared/state/selectionStore';
+import { __resetSelectionStoreForTests, userSelectTimelineItems, userSelectTimelineClips, getSelectedTimelineDataItems, type TimelineDataItemRef } from '@/shared/state/selectionStore';
 // @vitest-environment jsdom
-import React, { useMemo, useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import React, { createRef, useMemo, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TimelineCanvas } from '@/tools/video-editor/components/TimelineEditor/TimelineCanvas';
 import { AI_GENERATION_DRAFT, EFFECT_OR_ANIMATION_DRAFT, EXTENSION_DRAFT } from '@/tools/video-editor/components/TimelineEditor/TimelineCreateTools';
@@ -21,7 +21,7 @@ import {
 import { createCommandRegistry, type CommandRegistry } from '@/tools/video-editor/runtime/commandRegistry';
 import type { TimelinePostprocessShaderMetadata, TrackDefinition } from '@/tools/video-editor/types';
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter';
-import type { TimelineAction, TimelineRow } from '@/tools/video-editor/types/timeline-canvas';
+import type { TimelineAction, TimelineCanvasHandle, TimelineRow } from '@/tools/video-editor/types/timeline-canvas';
 import type {
   AstridExtension,
   ResolvedTimelineOverlayDescriptor,
@@ -337,6 +337,7 @@ function renderStatefulPinnedGroupCanvas(params: {
 }
 
 function renderCanvas(params?: {
+  timelineRef?: React.RefObject<TimelineCanvasHandle>;
   allowEmpty?: boolean;
   interactionStateRef?: React.MutableRefObject<{ drag: boolean; resize: boolean }>;
   dataRef?: { current: unknown };
@@ -403,6 +404,7 @@ function renderCanvas(params?: {
   const timelineRows = params?.rows ?? [params?.row ?? row];
   useTimelineMutableAdaptersMock.mockReturnValue({
     dataRef,
+    previewRef: { current: null },
     pendingOpsRef: { current: 0 },
     interactionStateRef: params?.interactionStateRef ?? { current: createInteractionState() },
     selectedClipIdsRef: { current: new Set<string>() },
@@ -417,6 +419,7 @@ function renderCanvas(params?: {
 
   const canvas = (
     <TimelineCanvas
+      ref={params?.timelineRef}
       rows={timelineRows}
       tracks={trackDefinitions}
       deviceClass={params?.deviceClass ?? 'desktop'}
@@ -550,6 +553,43 @@ describe('TimelineCanvas DOM contract', () => {
     expect(editArea.getAttribute(TOUCH_GESTURE_MODE_ATTR)).toBe(
       resolveArmedTouchGesture('phone', 'move'),
     );
+  });
+
+  it('follows the playhead only when enabled and the clip extent exceeds the viewport', async () => {
+    const timelineRef = createRef<TimelineCanvasHandle>();
+    const { container } = renderCanvas({ timelineRef, startLeft: 40 });
+    const editArea = container.querySelector(EDIT_AREA_SELECTOR) as HTMLElement;
+    Object.defineProperty(editArea, 'clientWidth', { configurable: true, value: 240 });
+    // The full content still scrolls when the authored two seconds fit.
+    Object.defineProperty(editArea, 'scrollWidth', { configurable: true, value: 600 });
+    fireEvent.scroll(editArea);
+    expect(screen.queryByRole('button', { name: 'Follow playhead' })).toBeNull();
+
+    Object.defineProperty(editArea, 'clientWidth', { configurable: true, value: 140 });
+    fireEvent.scroll(editArea);
+    const follow = screen.getByRole('button', { name: 'Follow playhead' });
+    expect(follow).toHaveAttribute('aria-pressed', 'false');
+    expect(follow).toHaveAttribute('title', 'Follow playhead');
+    expect(follow).toHaveTextContent(/^$/);
+    expect(follow.closest('[data-testid="timeline-ruler"]')).toBeInTheDocument();
+
+    editArea.scrollLeft = 10;
+    act(() => timelineRef.current?.setTime(1.5));
+    expect(editArea.scrollLeft).toBe(10);
+
+    fireEvent.click(follow);
+    expect(follow).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(editArea.scrollLeft).toBe(100));
+
+    act(() => timelineRef.current?.setTime(2));
+    await waitFor(() => expect(editArea.scrollLeft).toBe(150));
+
+    fireEvent.click(follow);
+    expect(follow).toHaveAttribute('aria-pressed', 'false');
+    editArea.scrollLeft = 35;
+    act(() => timelineRef.current?.setTime(1));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(editArea.scrollLeft).toBe(35);
   });
 
   it('holds the desktop tool cluster in the footer row under the tracks, so no button floats over a track', () => {
@@ -1275,12 +1315,44 @@ describe('TimelineCanvas resize pending ops', () => {
     expect(getActionRender).toHaveBeenCalledWith(action, row, 200);
   });
 
+  it('offers Retime after extending beyond the source end and exits on Escape', () => {
+    const asset = { type: 'video/mp4', duration: 2 };
+    const dataRef = {
+      current: {
+        output: { fps: 24 },
+        meta: {
+          'clip-1': { track: 'V1', clipType: 'media', asset: 'asset-1', from: 0, to: 2 },
+        },
+        tracks: [track],
+        resolvedConfig: { registry: { 'asset-1': asset } },
+        registry: { assets: { 'asset-1': asset } },
+      },
+    };
+    const { rightHandle } = renderCanvas({
+      dataRef,
+      onSelectClips: (ids) => userSelectTimelineClips(ids, { additive: false }),
+    });
+    if (!rightHandle) throw new Error('expected right handle');
+
+    fireEvent.pointerDown(rightHandle, { button: 0, pointerId: 7, clientX: 200 });
+    fireEvent.pointerMove(rightHandle, { pointerId: 7, clientX: 350 });
+    expect(screen.queryByRole('button', { name: 'Slow down to extend' })).toBeNull();
+    fireEvent.pointerUp(rightHandle, { pointerId: 7, clientX: 350, clientY: 60 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Slow down to extend' }));
+    expect(screen.getByText('Retime · 100%')).toBeInTheDocument();
+    const exit = screen.getByRole('button', { name: 'Exit Retime mode' });
+    fireEvent.keyDown(exit, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Exit Retime mode' })).toBeNull();
+  });
+
   it('clamps right-edge audio resize preview to the source duration and clears the ring on resize end', () => {
     const audioTrack: TrackDefinition = { id: 'A1', kind: 'audio', label: 'A1' };
     const audioAction: TimelineAction = { id: 'clip-1', start: 0, end: 2, effectId: 'effect-clip-1' };
     const audioRow: TimelineRow = { id: 'A1', actions: [audioAction] };
     const dataRef = {
       current: {
+        output: { fps: 24 },
         meta: {
           'clip-1': { track: 'A1', clipType: 'media', asset: 'asset-1', from: 1, speed: 1 },
         },
@@ -1338,6 +1410,7 @@ describe('TimelineCanvas resize pending ops', () => {
     const audioRow: TimelineRow = { id: 'A1', actions: [audioAction] };
     const dataRef = {
       current: {
+        output: { fps: 24 },
         meta: {
           'clip-1': { track: 'A1', clipType: 'media', asset: 'asset-1', from: 1, speed: 1 },
         },

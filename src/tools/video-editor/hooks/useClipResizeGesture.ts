@@ -11,6 +11,7 @@ import {
   ROW_ID_DATASET_KEY,
 } from '@/tools/video-editor/lib/timeline-dom.ts';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
+import type { ClipRetimeMode } from '@/tools/video-editor/lib/source-clip-resize.ts';
 import type { TimelineAction, TimelineRow } from '@/tools/video-editor/types/timeline-canvas.ts';
 import type { ClipEdgeResizeEndTarget, ClipEdgeResizeSession } from '@/tools/video-editor/hooks/useClipResize.ts';
 import {
@@ -71,6 +72,8 @@ interface UseClipResizeGestureLatest {
   pixelsPerSecond: number;
   minDuration: number;
   hardDurationSeconds?: number;
+  retimeMode?: ClipRetimeMode;
+  onSourceLimitExceeded?: (offer: { clipId: string; clientX: number; clientY: number }) => void;
 }
 
 export interface UseClipResizeGestureArgs extends UseClipResizeGestureLatest {
@@ -102,6 +105,8 @@ export const useClipResizeGesture = ({
   pixelsPerSecond,
   minDuration,
   hardDurationSeconds,
+  retimeMode,
+  onSourceLimitExceeded,
 }: UseClipResizeGestureArgs): UseClipResizeGestureResult => {
   const storeData = useTimelineEditorDataSafe();
   const storeOps = useTimelineEditorOpsSafe();
@@ -141,6 +146,8 @@ export const useClipResizeGesture = ({
     pixelsPerSecond,
     minDuration,
     hardDurationSeconds,
+    retimeMode,
+    onSourceLimitExceeded,
   });
   latestRef.current = {
     gestureOwner: effectiveGestureOwner,
@@ -158,6 +165,8 @@ export const useClipResizeGesture = ({
     pixelsPerSecond,
     minDuration,
     hardDurationSeconds,
+    retimeMode,
+    onSourceLimitExceeded,
   };
 
   useEffect(() => {
@@ -174,9 +183,11 @@ export const useClipResizeGesture = ({
     const endSession = ({
       cancelled,
       clientX,
+      clientY,
     }: {
       cancelled: boolean;
       clientX?: number;
+      clientY?: number;
     }) => {
       const currentState = getActiveState();
       if (!currentState) {
@@ -203,16 +214,23 @@ export const useClipResizeGesture = ({
               latestRef.current.pixelToTime,
               latestRef.current.pixelsPerSecond,
               latestRef.current.minDuration,
-            ).updates
-          : getPreviewUpdatesFromSnapshot(
-              currentState.session,
-              resizePreviewStore.getSnapshot(),
-            );
+            )
+          : undefined;
         latestRef.current.onClipEdgeResizeEnd?.({
           session: currentState.session,
-          updates: preview,
+          updates: preview?.updates ?? getPreviewUpdatesFromSnapshot(currentState.session, resizePreviewStore.getSnapshot()),
           cancelled,
         });
+        if (preview?.sourceLimitExceeded && clientX !== undefined && clientY !== undefined) {
+          const edge = preview.updates.find(update => update.clipId === currentState.session.clipId);
+          const edgeTime = currentState.session.edge === 'left' ? edge?.start : edge?.end;
+          latestRef.current.onSourceLimitExceeded?.({
+            clipId: currentState.session.clipId,
+            clientX: edgeTime === undefined ? clientX
+              : latestRef.current.timeToPixel(edgeTime) + currentState.session.cursorOffsetPx,
+            clientY,
+          });
+        }
         clearResizePreview(resizePreviewStore, previewIds);
         setResizeClampedActionId(null);
       }
@@ -253,6 +271,7 @@ export const useClipResizeGesture = ({
         edge,
         effectiveDataRef,
         latestRef.current.hardDurationSeconds,
+        latestRef.current.retimeMode,
       );
       if (!resolved) {
         return;
@@ -267,6 +286,8 @@ export const useClipResizeGesture = ({
         cursorOffsetPx: event.clientX - latestRef.current.timeToPixel(resolved.initialBoundaryTime),
         initialBoundaryTime: resolved.initialBoundaryTime,
         context: resolved.context,
+        retimeMode: resolved.context.kind === 'free' && latestRef.current.retimeMode?.clipId === clipId
+          ? latestRef.current.retimeMode : undefined,
         siblingTimes: resolved.siblingTimes,
         startClientX: event.clientX,
         claimedGestureOwner: false,
@@ -340,7 +361,7 @@ export const useClipResizeGesture = ({
         if (currentState.phase === 'pending') {
           latestRef.current.onSelectClips?.([currentState.session.clipId]);
         }
-        endSession({ cancelled: false, clientX: upEvent.clientX });
+        endSession({ cancelled: false, clientX: upEvent.clientX, clientY: upEvent.clientY });
       };
 
       const handlePointerCancel = (cancelEvent: PointerEvent) => {
@@ -365,9 +386,15 @@ export const useClipResizeGesture = ({
     const handleBlur = () => {
       endSession({ cancelled: true });
     };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && getActiveState()?.session.retimeMode) {
+        endSession({ cancelled: true });
+      }
+    };
 
     const effectController = new AbortController();
     document.addEventListener('pointerdown', handlePointerDown, { signal: effectController.signal });
+    document.addEventListener('keydown', handleEscape, { signal: effectController.signal });
     window.addEventListener('blur', handleBlur, { signal: effectController.signal });
     return () => {
       endSession({ cancelled: true });

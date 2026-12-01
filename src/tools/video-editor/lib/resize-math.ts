@@ -31,6 +31,10 @@ export interface FreeClipEdgeResizeContext {
   initialEnd: number;
   minStart?: number;
   maxEnd?: number;
+  fps?: number;
+  /** Source-limited extension can offer an explicit retime if there is timeline room. */
+  offerRetimeAt?: number;
+  minimumDuration?: number;
 }
 
 export interface GroupClipEdgeResizeContext {
@@ -108,7 +112,7 @@ const applyFreeClipEdgeMove = (
       dir: edge,
       initial: { start: context.initialStart, end: context.initialEnd },
       proposedBoundary: newBoundaryTime,
-      minimumDuration: MIN_CLIP_EDGE_RESIZE_DURATION,
+      minimumDuration: context.minimumDuration ?? MIN_CLIP_EDGE_RESIZE_DURATION,
       minimumStart: context.minStart ?? 0,
     });
 
@@ -122,13 +126,13 @@ const applyFreeClipEdgeMove = (
     dir: edge,
     initial: { start: context.initialStart, end: context.initialEnd },
     proposedBoundary: newBoundaryTime,
-    minimumDuration: MIN_CLIP_EDGE_RESIZE_DURATION,
+    minimumDuration: context.minimumDuration ?? MIN_CLIP_EDGE_RESIZE_DURATION,
   });
 
   let end = resized.end;
   let wasClamped = resized.wasClamped;
   if (typeof context.maxEnd === 'number') {
-    const maximumEnd = Math.max(context.initialStart + MIN_CLIP_EDGE_RESIZE_DURATION, context.maxEnd);
+    const maximumEnd = Math.max(context.initialStart + (context.minimumDuration ?? MIN_CLIP_EDGE_RESIZE_DURATION), context.maxEnd);
     if (end > maximumEnd) {
       end = maximumEnd;
       wasClamped = true;

@@ -22,6 +22,7 @@ import {
 } from '@astrid/editor-sdk';
 import { BUILTIN_CLIP_TYPES } from '@/sdk/video/timeline/clipTypes.ts';
 import type { ResolvedTimelineClip, ResolvedTimelineConfig, TimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { getAudioTracks } from '@/tools/video-editor/lib/editor-utils.ts';
 import {
   scanTimelineLiveBindings,
   type TimelineLiveBindingRecord,
@@ -450,9 +451,11 @@ export function scanExportConfig(
       clipTypeRegistrySnapshot,
     );
 
+    const audioTrackIds = new Set(getAudioTracks(config).map((track) => track.id));
     for (const clip of config.clips) {
       scanClip(
         clip,
+        audioTrackIds.has(clip.track),
         allKnown,
         diagnostics,
         findings,
@@ -1032,6 +1035,7 @@ function pushLiveBindingFindingAndBlocker(
 
 function scanClip(
   clip: ResolvedTimelineClip,
+  onAudioTrack: boolean,
   known: AllKnownIds,
   diagnostics: ExportDiagnostic[],
   findings: CapabilityFinding[],
@@ -1047,6 +1051,8 @@ function scanClip(
 ): void {
   // ---- clip type -----------------------------------------------------------
   if (clip.clipType) {
+    // AudioTrack renders native Runtime audio by track kind and asset type.
+    const nativeAudioAdmitted = clip.clipType === 'audio' && onAudioTrack;
     const isManagedShot = clip.clipType === 'shot';
     const isManagedRuntimeClip = isManagedRuntimeClipType(clip.clipType);
     const shotParams = clip.params;
@@ -1095,7 +1101,7 @@ function scanClip(
       });
     }
     // 1) Built-in / trusted clip types — fast path, no registry scan needed.
-    else if (managedRuntimeClipAdmitted || known.clipTypes.has(clip.clipType) || pinnedAstridElementAdmitted) {
+    else if (nativeAudioAdmitted || managedRuntimeClipAdmitted || known.clipTypes.has(clip.clipType) || pinnedAstridElementAdmitted) {
       // Known built-in — pass through to effect/transition scanning.
     }
     // 2) Check the clip-type registry snapshot for contributed clip types.

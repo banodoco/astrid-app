@@ -774,6 +774,33 @@ describe('scanExportConfig — unknown clip type', () => {
   const builtIn = collectBuiltInKnownIds();
   const extIds = collectExtensionDeclaredIds([]);
 
+  it('admits native Runtime audio on an audio track for browser export', () => {
+    const config = makeConfig([makeClip('music', {
+      clipType: 'audio',
+      track: 'A1',
+      asset: 'music-source',
+      assetEntry: { src: '/music.wav', type: 'audio/wav' },
+      from: 0,
+      to: 4,
+      hold: 4,
+      speed: 1,
+    })]);
+    config.tracks.push({ id: 'A1', kind: 'audio', label: 'Music' });
+
+    const result = scanExportConfig(config, builtIn, extIds);
+
+    expect(result.diagnostics).toEqual([]);
+    expect(result.unknownClipTypes).toEqual([]);
+    expect(result.hasBlockingErrors).toBe(false);
+  });
+
+  it('blocks native audio outside an audio track', () => {
+    const result = scanExportConfig(makeConfig([makeClip('music', { clipType: 'audio' })]), builtIn, extIds);
+
+    expect(result.unknownClipTypes).toEqual(['audio']);
+    expect(result.hasBlockingErrors).toBe(true);
+  });
+
   it('emits error diagnostic for truly unknown clip type', () => {
     const config = makeConfig([makeClip('c1', { clipType: 'alien-format' })]);
     const result = scanExportConfig(config, builtIn, extIds);

@@ -21,7 +21,7 @@ import React, {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { type DragEndEvent, useSensors } from '@dnd-kit/core';
-import { FolderPlus, Sparkles } from 'lucide-react';
+import { Crosshair, FolderPlus, Sparkles, Timer } from 'lucide-react';
 import type { Shot } from '@/domains/generation/types/index.ts';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import { usePortalMousedownGuard } from '@/shared/hooks/usePortalMousedownGuard.ts';
@@ -56,8 +56,10 @@ import { TimelineDurationGuide } from '@/tools/video-editor/components/TimelineE
 import { VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { EDITOR_TOUR_ANCHORS, EDITOR_TOUR_ANCHOR_ATTRIBUTE } from '@/tools/video-editor/tour/anchors.ts';
 import type { TimelineGhostEntry } from '@/tools/video-editor/types/timeline-canvas.ts';
+import { getCanonicalClipPlaybackRate } from '@/tools/video-editor/lib/timeline-domain.ts';
+import { canRetimeClip, type ClipRetimeMode } from '@/tools/video-editor/lib/source-clip-resize.ts';
 import { useClipResizeGesture } from '@/tools/video-editor/hooks/useClipResizeGesture.ts';
-import { shotGroupEndSeconds, shotGroupVideoKey, type ShotGroup } from '@/tools/video-editor/hooks/useShotGroups.ts';
+import { maxShotGroupEndSeconds, shotGroupEndSeconds, shotGroupVideoKey, type ShotGroup } from '@/tools/video-editor/hooks/useShotGroups.ts';
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 import { useTimelineEditorDataSafe, useTimelineMutableAdapters } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useDataLanePlane } from '@/tools/video-editor/data-kinds/useDataLanes.ts';
@@ -80,6 +82,7 @@ import {
 import {
   clampTimelineScaleWidth,
   computeTimelineExtent,
+  maxClipEndSeconds,
 } from '@/tools/video-editor/lib/timeline-scale.ts';
 import { createTimelineOverlayGeometry } from '@astrid/editor-sdk';
 import { createTimelineOverlayStores } from '@/tools/video-editor/lib/timeline-overlay-stores.ts';
@@ -87,6 +90,7 @@ import {
   type ResizeDir,
 } from '@/tools/video-editor/lib/resize-math.ts';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
+import { useFollowTimelinePlayhead } from '@/tools/video-editor/hooks/useFollowTimelinePlayhead.ts';
 import { useTimelineScale } from '@/tools/video-editor/hooks/useTimelineScale.ts';
 import { useRenderBudget } from '@/shared/dev/useRenderBudget.ts';
 import {
@@ -113,6 +117,11 @@ import {
   type ResizeOverride,
 } from './timeline-canvas-constants.ts';
 
+export interface ClipRetimeControls {
+  isRetiming: boolean;
+  onEnterRetime?: (clipId: string) => void;
+}
+
 export interface TimelineCanvasProps {
   rows: TimelineRow[];
   tracks: TrackDefinition[];
@@ -130,7 +139,7 @@ export interface TimelineCanvasProps {
   minScaleCount: number;
   maxScaleCount: number;
   selectedTrackId: string | null;
-  getActionRender?: (action: TimelineAction, row: TimelineRow, width: number) => ReactNode;
+  getActionRender?: (action: TimelineAction, row: TimelineRow, width: number, retime?: ClipRetimeControls) => ReactNode;
   getActionPaintLayer?: (action: TimelineAction, row: TimelineRow) => 'overlay' | 'selected' | undefined;
   /** Selects action kinds that need vertical hit-target lanes when their minimum widths overlap. */
   shouldStackOverlappingActions?: (action: TimelineAction, row: TimelineRow) => boolean;
@@ -214,6 +223,7 @@ export interface TimelineCanvasProps {
 /** The pinned footer row that holds the desktop create tools is at least one 24px button (`TimelineCreateTools`)
  *  plus 4px above and below tall, so the buttons take layout space instead of covering a track. */
 const TOOL_CLUSTER_FOOTER_HEIGHT_PX = 24 + 4 * 2;
+const FOLLOW_PLAYHEAD_CONTROL_WIDTH = 28;
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 const MENU_VIEWPORT_MARGIN = 8;
@@ -419,6 +429,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   const timeRef = useRef(0);
   const playRateRef = useRef(1);
   const pendingCenterClipIdRef = useRef<string | null>(null);
+  const [followPlayhead, setFollowPlayhead] = useState(false);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -430,6 +441,10 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   const runtime = useContext(VideoEditorRuntimeContext);
   const commandRegistry = runtime?.commandRegistry;
   const extensions = runtime?.extensionRuntime?.extensions ?? [];
+  // Reactive selection from the module-level selection store (the adapter's
+  // selectedClipIdsRef is a render-lagging mirror updated in a layout effect;
+  // reading it during render would publish stale selection).
+  const timelineSelection = useTimelineSelectionStore(runtime?.agentSelectionOwner);
   useRenderDiagnostic('TimelineCanvas');
 
   const setScrollContainer = useCallback((node: HTMLDivElement | null) => {
@@ -516,6 +531,84 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     : RESIZE_HANDLE_WIDTH;
   const touchGestureMode = resolveArmedTouchGesture(deviceClass, interactionMode);
   const minDuration = MIN_ACTION_WIDTH_PX / pixelsPerSecond;
+  const [retimeMode, setRetimeMode] = useState<ClipRetimeMode & { timelineId?: string }>();
+  const [retimeOffer, setRetimeOffer] = useState<{ clipId: string; clientX: number; clientY: number }>();
+  const retimeOfferButtonRef = useRef<HTMLButtonElement>(null);
+  const retimeData = mountedEditorData?.data ?? dataRef.current;
+  const { selectedClipIds: retimeSelection, selectedDataItems: retimeDataSelection } = timelineSelection;
+  const retimeEnabled = !readOnly && Boolean(onClipEdgeResizeEnd)
+    && retimeSelection.size < 2 && retimeDataSelection.length === 0;
+  const canRetime = useCallback((action: TimelineAction) => (
+    retimeEnabled
+    && !shotGroups.some((group) => group.clipIds.includes(action.id))
+    && canRetimeClip(retimeData, action)
+  ), [retimeEnabled, retimeData, shotGroups]);
+  const activeRetime = retimeMode?.timelineId === runtime?.timelineId
+    && retimeMode && retimeSelection.has(retimeMode.clipId)
+    && rows.some((row) => row.actions.some((action) => action.id === retimeMode.clipId && canRetime(action)))
+    ? retimeMode
+    : undefined;
+  const activeRetimeOffer = retimeOffer
+    && rows.some((row) => row.actions.some((action) => action.id === retimeOffer.clipId && canRetime(action)))
+    ? retimeOffer
+    : undefined;
+
+  const enterRetime = useCallback((clipId: string) => {
+    const clipRow = rows.find((row) => row.actions.some((candidate) => candidate.id === clipId));
+    const action = clipRow?.actions.find((candidate) => candidate.id === clipId);
+    if (!action || !canRetime(action)) return;
+    onSelectClips?.([clipId]);
+    setRetimeOffer(undefined);
+    setRetimeMode({
+      clipId,
+      minimumDuration: action.end - action.start,
+      maximumSpeed: getCanonicalClipPlaybackRate(retimeData?.meta?.[clipId]?.speed),
+      timelineId: runtime?.timelineId,
+    });
+  }, [canRetime, onSelectClips, retimeData, rows, runtime?.timelineId]);
+
+  useEffect(() => {
+    if (retimeMode && !activeRetime) setRetimeMode(undefined);
+    if (retimeOffer && !activeRetimeOffer) setRetimeOffer(undefined);
+  }, [activeRetime, activeRetimeOffer, retimeMode, retimeOffer]);
+
+  useEffect(() => {
+    if (!activeRetime && !activeRetimeOffer) return;
+
+    const dismissOffer = (event: PointerEvent) => {
+      if (!retimeOfferButtonRef.current?.contains(event.target as Node)) setRetimeOffer(undefined);
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const shell = runtime?.shellRootRef?.current;
+      if (shell && event.target instanceof Node && !shell.contains(event.target)
+        && !retimeOfferButtonRef.current?.contains(event.target)) return;
+      event.preventDefault();
+      setRetimeOffer(undefined);
+      setRetimeMode(undefined);
+    };
+    document.addEventListener('keydown', handleEscape);
+    if (activeRetimeOffer) {
+      retimeOfferButtonRef.current?.focus({ preventScroll: true });
+      document.addEventListener('pointerdown', dismissOffer);
+    }
+    return () => {
+      document.removeEventListener('keydown', handleEscape);
+      document.removeEventListener('pointerdown', dismissOffer);
+    };
+  }, [activeRetime, activeRetimeOffer, runtime?.shellRootRef]);
+
+  const renderAction = useCallback((action: TimelineAction, row: TimelineRow, width: number) => {
+    const isRetiming = action.id === activeRetime?.clipId;
+    if (isRetiming) return getActionRender?.(action, row, width, { isRetiming: true });
+    if (canRetime(action)) {
+      return getActionRender?.(action, row, width, { isRetiming: false, onEnterRetime: enterRetime });
+    }
+    return getActionRender?.(action, row, width);
+  }, [activeRetime?.clipId, canRetime, enterRetime, getActionRender]);
+  const retimeSpeed = getCanonicalClipPlaybackRate(
+    activeRetime && retimeData?.meta?.[activeRetime.clipId]?.speed,
+  );
   const { resizePreviewSnapshot, resizeClampedActionId } = useClipResizeGesture({
     timelineWrapperRef: scrollContainerRef,
     dataRef,
@@ -534,6 +627,8 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     pixelsPerSecond,
     minDuration,
     hardDurationSeconds,
+    retimeMode: activeRetime,
+    onSourceLimitExceeded: retimeEnabled ? setRetimeOffer : undefined,
   });
   const actionHeight = Math.max(12, rowHeight - ACTION_VERTICAL_MARGIN * 2);
   // Only the same visible lanes that DataLaneList mounts may affect viewport
@@ -638,6 +733,21 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     minScaleCount,
     maxScaleCount: effectiveMaxScaleCount,
   });
+  // The ruler's trailing runway and data lanes can be wider than the playable timeline.
+  const playableEnd = useMemo(() => Math.max(
+    maxClipEndSeconds(rows),
+    maxShotGroupEndSeconds(shotGroups),
+  ), [rows, shotGroups]);
+  const canFollowPlayhead = viewportWidth > startLeft
+    && timeToPixel(playableEnd) > viewportWidth;
+  const requestPlayheadFollow = useFollowTimelinePlayhead({
+    enabled: canFollowPlayhead && followPlayhead && !isDragging && gestureOwner === 'none',
+    scrollContainerRef,
+    timeRef,
+    timeToPixel,
+    viewportWidth,
+    labelWidth: startLeft,
+  });
   const scrollDataLaneItemIntoView = useCallback((timelineStart: number, timelineEnd: number) => {
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -680,10 +790,6 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     extentStart: 0,
     extentEnd: Math.max(0, pixelToTime(totalWidth)),
   }), [pixelToTime, scale, scaleWidth, startLeft, totalWidth]);
-  // Reactive selection from the module-level selection store (the adapter's
-  // selectedClipIdsRef is a render-lagging mirror updated in a layout effect;
-  // reading it during render would publish stale selection).
-  const timelineSelection = useTimelineSelectionStore(runtime?.agentSelectionOwner);
   const overlaySelectedClipIds = selectedClipIdsRef.current;
   const overlaySelection = useMemo(() => Object.freeze({
     selectedClipIds: overlaySelectedClipIds,
@@ -1012,6 +1118,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   const handleSetTime = useCallback((time: number) => {
     timeRef.current = Math.max(0, time);
     syncCursor(timeRef.current);
+    requestPlayheadFollow();
     overlayStores.playhead.set(timeRef.current, false);
     // Provider-owned TimelineViewStore: keep `ctx.creative.timelineView`
     // playhead fresh for renderer-independent commands (B key etc.). The
@@ -1020,7 +1127,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     runtime?.timelineViewStore?.publish({
       playhead: { time: timeRef.current, isPlaying },
     });
-  }, [overlayStores.playhead, previewRef, runtime, syncCursor]);
+  }, [overlayStores.playhead, previewRef, requestPlayheadFollow, runtime, syncCursor]);
 
   useEffect(() => {
     syncCursor();
@@ -1199,6 +1306,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   }, [pixelsPerSecond, startLeft]);
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    if (retimeOffer) setRetimeOffer(undefined);
     setHoveredShotGroupKey(null);
     const nextMetrics = {
       scrollLeft: event.currentTarget.scrollLeft,
@@ -1268,6 +1376,22 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         unusedTrackCount={unusedTrackCount}
         onClearUnusedTracks={isTouch ? undefined : onClearUnusedTracks}
         compactLabels={isTouch}
+        gutterAction={canFollowPlayhead && (
+          <button
+            type="button"
+            aria-label="Follow playhead"
+            aria-pressed={followPlayhead}
+            title="Follow playhead"
+            style={{ width: FOLLOW_PLAYHEAD_CONTROL_WIDTH }}
+            className={cn(
+              'pointer-events-auto grid h-full shrink-0 cursor-pointer place-items-center rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+              followPlayhead ? 'text-[var(--video-editor-accent-text-soft)]' : 'text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => setFollowPlayhead((previous) => !previous)}
+          >
+            <Crosshair className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       />
       <div
         ref={setRulerOverlayRoot}
@@ -1298,6 +1422,39 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
           <span className="shrink-0 uppercase tracking-[0.12em]">Postprocess</span>
           <span className="truncate text-foreground/90">{postprocessShader.label ?? postprocessShader.shaderId}</span>
         </button>
+      )}
+      {activeRetime && (
+        <div className="absolute right-2 top-1 z-30 flex items-center gap-2 rounded-md border border-amber-400/60 bg-card px-2 text-[11px] text-foreground shadow-sm">
+          <Timer className="h-3 w-3 text-amber-400" aria-hidden="true" />
+          <span role="status">Retime · {Math.round(retimeSpeed * 100)}%</span>
+          <button
+            type="button"
+            className="rounded px-1.5 py-0.5 font-medium hover:bg-accent"
+            aria-label="Exit Retime mode"
+            title="Exit Retime mode (Esc)"
+            onClick={() => setRetimeMode(undefined)}
+          >
+            Done
+          </button>
+        </div>
+      )}
+      {activeRetimeOffer && createPortal(
+        <button
+          ref={retimeOfferButtonRef}
+          type="button"
+          className="fixed z-50 flex w-48 max-w-[calc(100vw-16px)] items-center gap-2 rounded-md border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg hover:bg-accent"
+          style={{
+            left: Math.max(8, Math.min(activeRetimeOffer.clientX, window.innerWidth - 200)),
+            top: Math.max(8, Math.min(activeRetimeOffer.clientY + 8, window.innerHeight - 48)),
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={() => enterRetime(activeRetimeOffer.clipId)}
+        >
+          <Timer className="h-4 w-4" aria-hidden="true" />
+          Slow down to extend
+        </button>,
+        document.body,
       )}
       <ShotGroupLabels
         positionedShotGroups={positionedShotGroups}
@@ -1437,7 +1594,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
             resizeClampedActionId={resizeClampedActionId}
             rowResizePreview={rowResizePreview}
             resizeHandleWidth={resizeHandleWidth}
-            getActionRender={getActionRender}
+            getActionRender={renderAction}
             getActionPaintLayer={getActionPaintLayer}
             shouldStackOverlappingActions={shouldStackOverlappingActions}
             onSelectTrack={onSelectTrack}
@@ -1514,6 +1671,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
           contentPortalRoot={contentOverlayRoot}
           rulerPortalRoot={rulerOverlayRoot}
           rulerStripRoot={rulerOverlayStrip}
+          rulerGutterInset={canFollowPlayhead ? FOLLOW_PLAYHEAD_CONTROL_WIDTH : 0}
           scrollContainer={overlayScrollContainer}
           geometry={overlayGeometry}
           stores={overlayStores}

@@ -102,7 +102,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: banodoco/astrid-dev
-          ref: 5a490baab57d84ce774acf915574709027b7138f
+          ref: 6dfa9736f314eca79f2d5b59f8016eff246721f0
           path: .vision-roadmap-source
           persist-credentials: false
       - name: Export real candidate roadmap feed

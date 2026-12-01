@@ -1608,6 +1608,18 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
             data-testid="timeline-extension-content-overlay-root"
             className="pointer-events-none absolute inset-0 z-20"
           />
+          <div
+            ref={cursorRef}
+            aria-hidden="true"
+            data-testid="timeline-playhead"
+            className="pointer-events-none absolute left-0 top-0 z-[5] bg-[var(--video-editor-accent-border-strong)] shadow-[0_0_10px_var(--video-editor-accent-shadow)]"
+            style={{
+              width: CURSOR_WIDTH,
+              height: rowLayout.totalHeight,
+              clipPath: 'inset(0 -10px)',
+              transform: `translateX(${startLeft}px)`,
+            }}
+          />
         </div>
         {/* Footer: + Video / + Audio split buttons and the desktop create tools, outside the grid background div.
             The tools are in the layout flow, below the last row, so no track is ever under a button. */}
@@ -1655,16 +1667,6 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
             ) : null}
           </div>
         </div>
-        <div
-          ref={cursorRef}
-          data-testid="timeline-playhead"
-          className="pointer-events-none absolute left-0 top-0 z-[5] bg-[var(--video-editor-accent-border-strong)] shadow-[0_0_10px_var(--video-editor-accent-shadow)]"
-          style={{
-            width: CURSOR_WIDTH,
-            height: scrollContentHeight,
-            transform: `translateX(${startLeft}px)`,
-          }}
-        />
       </div>
       {runtime?.timelineOverlaysEnabled === true && ops && (
         <TimelineExtensionOverlayHost

@@ -1,0 +1,115 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { roadmapVisionFixture } from '../fixtures/public-vision';
+import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
+
+const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
+const folder = 'test-results/vision-captures';
+const details = (page: Page) => page.getByRole('region', { name: 'Roadmap details' });
+
+async function showRoadmap(page: Page, feed: PublicVisionContent) {
+  await page.route(FEED, route => route.fulfill({ json: feed }));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+  const roadmap = page.locator('#astrid-vision-roadmap');
+  await expect(roadmap).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await roadmap.scrollIntoViewIfNeeded();
+  return roadmap;
+}
+
+test('releases lead into their milestone, with compact hover and keyboard details', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const roadmap = await showRoadmap(page, roadmapVisionFixture());
+  expect(await roadmap.evaluate(element => element.previousElementSibling?.id)).toBe('astrid-vision-standards');
+  await expect(page.getByRole('navigation', { name: 'Vision page sections' }).getByRole('link', { name: /Roadmap$/ }))
+    .toHaveAttribute('href', '#astrid-vision-roadmap');
+  await expect(roadmap.locator('.astrid-roadmap-version')).toHaveText(['0.0', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1.0']);
+  const group = roadmap.getByRole('button', { name: '5 releases toward 0.1' });
+  const first = roadmap.getByRole('button', { name: 'Version 0.1: Dependable' });
+  const second = roadmap.getByRole('button', { name: 'Version 0.2: Proven and fast' });
+  const r17 = roadmap.getByRole('button', { name: /^Release 17:/ });
+  const r18 = roadmap.getByRole('button', { name: /^Release 18:/ });
+  const center = async (target: ReturnType<Page['locator']>) => {
+    const box = await target.boundingBox();
+    return box!.x + box!.width / 2;
+  };
+  expect(await center(roadmap.locator('.astrid-roadmap-origin'))).toBeLessThan(await center(group));
+  expect(await center(group)).toBeLessThan(await center(first));
+  expect(await center(first)).toBeLessThan(await center(r17));
+  expect(await center(r17)).toBeLessThan(await center(r18));
+  expect(await center(r18)).toBeLessThan(await center(second));
+  await expect(details(page)).toHaveCount(0);
+  await expect(roadmap.getByRole('button', { name: /^Release 12:/ })).toHaveCount(0);
+
+  await group.hover();
+  await expect(details(page).getByRole('heading', { name: '5 releases' })).toBeVisible();
+  await expect(details(page).locator('.astrid-roadmap-release-row a')).toHaveText([
+    'R12 — Release 12 outcome ↗', 'R13 — Release 13 outcome ↗', 'R14 — Release 14 outcome ↗',
+    'R15 — Release 15 outcome ↗', 'R16 — Release 16 outcome ↗',
+  ]);
+  await expect(details(page).getByRole('link', { name: /^R16 / })).toHaveAttribute('href', /\/releases\/16\.md$/);
+  await page.mouse.move(1, 1);
+  await expect(details(page)).toHaveCount(0);
+
+  await first.hover();
+  await expect(details(page).getByRole('heading', { name: 'How we will prove it' })).toBeVisible();
+  await expect(details(page)).toContainText('The intended creative outcome for 0.1.');
+  await page.keyboard.press('Escape');
+  await expect(details(page)).toHaveCount(0);
+
+  await r17.focus();
+  await page.keyboard.press('Enter');
+  await expect(details(page)).toContainText('The intended release highlight.');
+  await expect(details(page).getByRole('link', { name: /Read release brief/ })).toHaveAttribute('href', /\/releases\/17\.md$/);
+  await page.keyboard.press('Escape');
+  await expect(r17).toBeFocused();
+  await expect(details(page)).toHaveCount(0);
+});
+
+test('phone roadmap scrolls inside its own section and opens details by tap', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const roadmap = await showRoadmap(page, roadmapVisionFixture());
+  const scroll = roadmap.locator('.astrid-roadmap-scroll');
+  expect(await scroll.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  const group = roadmap.getByRole('button', { name: '5 releases toward 0.1' });
+  await group.click();
+  await expect(details(page)).toBeVisible();
+  const bounds = await details(page).boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
+  await details(page).getByRole('button', { name: 'Close roadmap details' }).click();
+  await expect(details(page)).toHaveCount(0);
+  await scroll.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await expect(roadmap.getByRole('button', { name: /^Version 1.0:/ })).toBeInViewport();
+});
+
+test('capture the real Vision page using the published or exact candidate Dev feed', async ({ page }, info) => {
+  const file = process.env.PUBLIC_VISION_FEED_FILE;
+  const feed = file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
+    : await (await page.request.get(FEED)).json() as PublicVisionContent;
+  test.skip(!feed.roadmap, 'The older published feed does not carry the roadmap yet.');
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const roadmap = await showRoadmap(page, feed);
+  mkdirSync(folder, { recursive: true });
+  const prefix = 'roadmap-' + info.project.name;
+  writeFileSync(folder + '/' + prefix + '-source.json', JSON.stringify(feed.source, null, 2));
+  await roadmap.evaluate(element => window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - 260));
+  await page.screenshot({ path: folder + '/' + prefix + '-rest.png', animations: 'disabled' });
+  const group = roadmap.locator('.astrid-roadmap-group').first();
+  if (await group.count()) {
+    await group.hover();
+    await expect(details(page)).toBeVisible();
+    await page.screenshot({ path: folder + '/' + prefix + '-release-group.png', animations: 'disabled' });
+    await page.mouse.move(1, 1);
+    await expect(details(page)).toHaveCount(0);
+  }
+  await roadmap.locator('.astrid-roadmap-milestone').first().hover();
+  await expect(details(page)).toBeVisible();
+  await page.screenshot({ path: folder + '/' + prefix + '-milestone.png', animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await roadmap.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: folder + '/' + prefix + '-phone.png', animations: 'disabled' });
+});

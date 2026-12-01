@@ -54,6 +54,7 @@ function ReleaseRow({ release, selected, onHover, onActivate }: {
     <button type="button" className="astrid-roadmap-release-open" data-state={release.state} aria-expanded={selected}
       aria-controls={selected ? 'astrid-roadmap-release-details' : undefined}
       onPointerEnter={event => onHover(event, release)}
+      onPointerMove={event => onHover(event, release)}
       onClick={event => onActivate(event, release)}>
       <ReleaseMark release={release} />
       <span className="astrid-roadmap-release-copy">

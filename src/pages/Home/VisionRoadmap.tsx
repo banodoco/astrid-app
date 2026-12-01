@@ -279,11 +279,16 @@ export function VisionRoadmap({ milestones, projects }: {
         thumb: Math.max(40, Math.round(element.clientWidth * element.clientWidth / Math.max(1, element.scrollWidth))) });
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(element);
+    if (element.firstElementChild) observer?.observe(element.firstElementChild);
     element.addEventListener('scroll', measure, { passive: true });
-    return () => { observer.disconnect(); element.removeEventListener('scroll', measure); };
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      element.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
   }, []);
 
   useEffect(() => {

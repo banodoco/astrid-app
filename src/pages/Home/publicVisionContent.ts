@@ -58,6 +58,24 @@ export interface PublicVisionProject {
   primaryGapId?: string | null;
   githubUrl: string;
 }
+export interface PublicVisionRoadmapRelease {
+  number: number;
+  title: string;
+  kind: 'patch' | 'minor' | 'major';
+  state: 'Draft' | 'Final';
+  highlightMarkdown: string;
+  githubUrl: string;
+  projectIds: string[];
+}
+export interface PublicVisionMilestone {
+  version: string;
+  title: string;
+  aimMarkdown: string;
+  proofMarkdown: string;
+  githubUrl: string;
+  releases: PublicVisionRoadmapRelease[];
+  targetedProjectIds: string[];
+}
 export interface PublicVisionContent {
   schemaVersion: 1;
   source: { repository: string; revision: string };
@@ -66,6 +84,8 @@ export interface PublicVisionContent {
   principles: PublicVisionPrinciple[];
   gaps: PublicVisionGap[];
   projects: PublicVisionProject[];
+  /** Optional for cached schema-v1 snapshots published before the roadmap. */
+  roadmap?: PublicVisionMilestone[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -161,6 +181,39 @@ export function parsePublicVisionContent(value: unknown): PublicVisionContent {
         elements.some((ref, index) => ref !== gap.appliesTo[index])) {
       throw new Error('Aspiration relationships disagree with their vision elements');
     }
+  }
+  if (value.roadmap !== undefined) {
+    const versions = [...Array.from({ length: 9 }, (_, i) => '0.' + (i + 1)), '1.0'];
+    const knownProjects = new Set(projects.map(project => project.id));
+    const validIds = (ids: unknown): ids is string[] => Array.isArray(ids) &&
+      ids.every(id => typeof id === 'string' && /^[0-9]+-[a-z0-9-]+$/.test(id)) &&
+      new Set(ids).size === ids.length;
+    let lastNumber = 0;
+    if (!Array.isArray(value.roadmap) || value.roadmap.length !== versions.length ||
+        !value.roadmap.every((milestone, index) => {
+          if (!isRecord(milestone) || milestone.version !== versions[index] ||
+              !nonempty(milestone.title) || !nonempty(milestone.aimMarkdown) ||
+              !nonempty(milestone.proofMarkdown) ||
+              milestone.githubUrl !== sourceBlob + 'strategy.md#version-' + versions[index].replace('.', '') ||
+              !validIds(milestone.targetedProjectIds) ||
+              !milestone.targetedProjectIds.every(id => knownProjects.has(id)) ||
+              !Array.isArray(milestone.releases)) return false;
+          const releases = milestone.releases;
+          return releases.every((release, releaseIndex) => {
+            if (!isRecord(release) || typeof release.number !== 'number' ||
+                !Number.isSafeInteger(release.number) || release.number <= lastNumber ||
+                !nonempty(release.title) || !nonempty(release.highlightMarkdown) ||
+                !['patch', 'minor', 'major'].includes(String(release.kind)) ||
+                !['Draft', 'Final'].includes(String(release.state)) ||
+                !validIds(release.projectIds) ||
+                release.githubUrl !== sourceBlob + 'releases/' + release.number + '.md') return false;
+            if (release.kind !== 'patch' &&
+                (releaseIndex !== releases.length - 1 ||
+                 release.kind !== (milestone.version === '1.0' ? 'major' : 'minor'))) return false;
+            lastNumber = release.number;
+            return true;
+          });
+        })) throw new Error('Invalid public vision roadmap');
   }
   return value as unknown as PublicVisionContent;
 }

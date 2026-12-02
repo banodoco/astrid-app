@@ -51,3 +51,20 @@ export function legacyVisionFixture(): PublicVisionContent {
   for (const gap of value.gaps) { delete gap.aspiration; delete gap.supportingAspirations; }
   return value;
 }
+
+/** A deterministic contract fixture; never used by the production roadmap. */
+export function roadmapVisionFixture(): PublicVisionContent {
+  const value = visionFixture();
+  const base = 'https://github.com/banodoco/astrid-dev/blob/' + value.source.revision + '/';
+  value.roadmap = [...Array.from({ length: 9 }, (_, i) => '0.' + (i + 1)), '1.0'].map((version, index) => ({
+    version, title: ['Dependable foundations', 'Proven and fast', 'Extensible foundations', 'Cloud activation', 'Second modality: image', 'Additional primitives', 'Connected workspace', 'Build your own foundations', 'Share creative workspaces', 'Open creative ecosystem'][index],
+    aimMarkdown: 'The intended creative outcome for ' + version + '.', proofMarkdown: 'A repeatable creative journey.',
+    githubUrl: base + 'strategy.md#version-' + version.replace('.', ''),
+    releases: (index === 0 ? [12, 13, 14, 15, 16] : index === 1 ? [17, 18] : []).map(number => ({
+      number, title: 'Release ' + number + ' outcome', kind: number === 16 || number === 18 ? 'minor' : 'patch',
+      state: number < 16 ? 'Final' : 'Draft', highlightMarkdown: 'The intended release highlight.',
+      githubUrl: base + 'releases/' + number + '.md', projectIds: [value.projects[0].id],
+    })), targetedProjectIds: index === 1 ? [value.projects[1].id] : [],
+  }));
+  return value;
+}

@@ -457,7 +457,6 @@ export function VisionRoadmap({ milestones, projects }: {
         onScroll={() => {
           primaryScrollTime.current = performance.now();
           cancelClose();
-          if (activeRelease.current?.mode === 'hover') closeRelease();
         }}
         onWheel={() => {
           primaryScrollTime.current = performance.now();

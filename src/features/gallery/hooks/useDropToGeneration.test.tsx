@@ -9,6 +9,10 @@ const useResolvedGalleryProjectMock = vi.fn();
 const toastErrorMock = vi.fn();
 const normalizeAndPresentErrorMock = vi.fn();
 
+vi.mock('@/shared/lib/media/videoMetadata', () => ({
+  extractVideoMetadata: async () => ({ duration_seconds: 2.5 }),
+}));
+
 vi.mock('@/app/runtime/useResolvedGalleryProject', () => ({
   useResolvedGalleryProject: (...args: unknown[]) => useResolvedGalleryProjectMock(...args),
 }));
@@ -105,6 +109,7 @@ describe('useDropToGeneration', () => {
     expect(runtimePrepareMediaImportMock).toHaveBeenNthCalledWith(2, videoFile, {
       filename: 'clip.mp4',
       mediaType: 'video/mp4',
+      durationSeconds: 2.5,
     });
     expect(invalidateQueriesSpy).toHaveBeenCalledWith({
       queryKey: ['runtime', 'unified-generations', 'project', 'runtime-project-id'],

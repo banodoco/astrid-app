@@ -18,6 +18,11 @@ import { RuntimeDataProvider } from '@/integrations/runtime/dataProvider';
 import type { PreparedMediaImport } from '@/tools/video-editor/data/AssetResolver';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, setTimelineClipData } from '@/shared/state/selectionStore';
 
+vi.mock('@/shared/lib/media/videoMetadata', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/shared/lib/media/videoMetadata')>(),
+  extractVideoMetadata: async () => ({ duration_seconds: 2.5 }),
+}));
+
 // A tiny store standing in for the bridge's pending composer prompt, so a test can click a draft button twice.
 const composerPrompt = vi.hoisted(() => {
   let value: string | null = null;
@@ -1495,7 +1500,7 @@ describe('AgentChat', () => {
 
       // All three are pending even while the third waits for a shared slot.
       files.forEach((file) => expect(screen.getByText(`${file.name} — Pending`)).toBeInTheDocument());
-      expect(prepare).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
       expect(send).toBeDisabled();
       fireEvent.click(send);
       fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
@@ -1507,6 +1512,7 @@ describe('AgentChat', () => {
       await act(async () => { gates[1].resolve(uploadReceipt(files[1])); });
       await waitFor(() => expect(prepare).toHaveBeenCalledTimes(3));
       expect(screen.getByText('two.mp4 — Done')).toBeInTheDocument();
+      expect(screen.getByText('3 images, 1 video attached')).toBeInTheDocument();
       expect(screen.getByText('three.jpg — Pending')).toBeInTheDocument();
       expect(send).toBeDisabled();
       fireEvent.keyDown(textbox, { key: 'Enter' });
@@ -1517,8 +1523,13 @@ describe('AgentChat', () => {
         gates[2].resolve(uploadReceipt(files[2]));
       });
       await waitFor(() => expect(send).toBeEnabled());
+      expect(screen.getByText('4 images, 1 video attached')).toBeInTheDocument();
       files.forEach((file) => {
-        expect(prepare).toHaveBeenCalledWith(file, { filename: file.name, mediaType: file.type });
+        expect(prepare).toHaveBeenCalledWith(file, {
+          filename: file.name,
+          mediaType: file.type,
+          ...(file.type.startsWith('video/') ? { durationSeconds: 2.5 } : {}),
+        });
         expect(screen.getByText(`${file.name} — Done`)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: `remove-generation-${file.name}` })).toBeInTheDocument();
       });
@@ -1638,7 +1649,7 @@ describe('AgentChat', () => {
 
       fireEvent.drop(textbox, { dataTransfer: { files: files.slice(0, 2), types: ['Files'] } });
       expect(earlierReload()).toBe(false);
-      expect(prepare.mock.calls.map(([file]) => file)).toEqual(files.slice(0, 2));
+      await waitFor(() => expect(prepare.mock.calls.map(([file]) => file)).toEqual(files.slice(0, 2)));
       await expectPending(files.slice(0, 2));
 
       // Second intake while both shared limiter slots are occupied.

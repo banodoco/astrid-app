@@ -6,6 +6,9 @@ import type { Event, ManagedOutput, Task as RuntimeTask } from '@/integrations/r
 import type { AgentTaskLink } from '@/tools/video-editor/runtime/agentTaskLinks';
 import { RuntimeActivityDock } from './RuntimeActivityDock';
 
+type DockOptions = Partial<Pick<React.ComponentProps<typeof RuntimeActivityDock>,
+  'actionFailures' | 'exportedTo' | 'isExportTaskPending' | 'isHistoryOpen' | 'isPinned' | 'onExportManagedOutput' | 'timelineId'>>;
+
 const runtimeClientMock = vi.hoisted(() => ({ listTaskEvents: vi.fn(), listManagedOutputs: vi.fn() }));
 vi.mock('@/integrations/runtime/client.ts', () => ({
   AstridRuntimeClient: class {
@@ -57,13 +60,14 @@ function dockElement(
   links: AgentTaskLink[] = [],
   onOpenHistory = vi.fn(),
   requestedTaskInspection?: { taskId: string; anchor: { top: number; right: number } },
-  options: { isPinned?: boolean; isHistoryOpen?: boolean } = {},
+  options: DockOptions = {},
 ) {
   return <RuntimeActivityDock
     projectId="project-1" timelineId={null} tasks={tasks} links={links} isLoading={false} error={null} actionError={null}
-    isPinned={options.isPinned ?? false} isHistoryOpen={options.isHistoryOpen ?? false} onTogglePinned={vi.fn()} onToggleHistory={vi.fn()} onOpenHistory={onOpenHistory} onCancelTask={cancelTask} onRetryTask={vi.fn()}
+    actionFailures={{}} exportedTo={{}} isPinned={false} isHistoryOpen={false} onTogglePinned={vi.fn()} onToggleHistory={vi.fn()} onOpenHistory={onOpenHistory} onCancelTask={cancelTask} onRetryTask={vi.fn()}
     isTaskActionPending={() => false} onExportManagedOutput={vi.fn()} isExportTaskPending={() => false}
     requestedTaskInspection={requestedTaskInspection} onTaskInspectionRequestHandled={vi.fn()}
+    {...options}
   />;
 }
 
@@ -72,7 +76,7 @@ function renderDock(
   links: AgentTaskLink[] = [],
   onOpenHistory = vi.fn(),
   requestedTaskInspection?: { taskId: string; anchor: { top: number; right: number } },
-  options: { isPinned?: boolean; isHistoryOpen?: boolean } = {},
+  options: DockOptions = {},
 ) {
   return render(dockElement(tasks, links, onOpenHistory, requestedTaskInspection, options));
 }
@@ -123,7 +127,7 @@ describe('RuntimeActivityDock', () => {
     const toggleHistory = vi.fn();
     render(<RuntimeActivityDock
       projectId="project-1" timelineId={null} tasks={[task('done-task', 'generation.generate_image', { state: 'succeeded' })]}
-      links={[]} isLoading={false} isPinned={false} isHistoryOpen={false} error={null} actionError={null}
+      links={[]} isLoading={false} isPinned={false} isHistoryOpen={false} error={null} actionError={null} actionFailures={{}} exportedTo={{}}
       onTogglePinned={vi.fn()} onToggleHistory={toggleHistory} onOpenHistory={vi.fn()} onCancelTask={cancelTask}
       onRetryTask={vi.fn()} isTaskActionPending={() => false} onExportManagedOutput={vi.fn()} isExportTaskPending={() => false}
     />);
@@ -133,7 +137,7 @@ describe('RuntimeActivityDock', () => {
 
   it('keeps the task history toggle available while task history is loading', () => {
     render(<RuntimeActivityDock
-      projectId="project-1" timelineId={null} tasks={[]} links={[]} isLoading isPinned={false} isHistoryOpen={false} error={null} actionError={null}
+      projectId="project-1" timelineId={null} tasks={[]} links={[]} isLoading isPinned={false} isHistoryOpen={false} error={null} actionError={null} actionFailures={{}} exportedTo={{}}
       onTogglePinned={vi.fn()} onToggleHistory={vi.fn()} onOpenHistory={vi.fn()} onCancelTask={cancelTask} onRetryTask={vi.fn()}
       isTaskActionPending={() => false} onExportManagedOutput={vi.fn()} isExportTaskPending={() => false}
     />);
@@ -211,6 +215,35 @@ describe('RuntimeActivityDock', () => {
     expect(within(inspector).getByText('Results')).toBeInTheDocument();
     expect(within(inspector).getByText('output.mp4')).toBeInTheDocument();
     expect(runtimeClientMock.listTaskEvents).toHaveBeenCalledWith('completed-task', undefined, 40);
+  });
+
+  it('shows where a render was exported and reports a failed repeat export', async () => {
+    const renderTask = task('task-1', 'rendering.render', {
+      state: 'succeeded', spec: { spec: { family: 'rendering.render', params: { timeline_ref: 'timeline-1' } } },
+    });
+    const request = { taskId: renderTask.task_id, anchor: { top: 120, right: 520 } };
+    const exportRender = vi.fn();
+    const view = (options: DockOptions = {}) => dockElement([renderTask], [], vi.fn(), request, {
+      timelineId: 'timeline-1', onExportManagedOutput: exportRender, ...options,
+    });
+    const mounted = render(view());
+    const inspector = within(await screen.findByLabelText('Render activity details'));
+    fireEvent.click(inspector.getByRole('button', { name: 'Export render' }));
+    expect(exportRender).toHaveBeenCalledWith('task-1', 'timeline-1');
+
+    mounted.rerender(view({ isExportTaskPending: () => true }));
+    expect(inspector.getByRole('button', { name: 'Exporting…' })).toBeDisabled();
+
+    const saved = { label: 'Astrid exports/film.mp4', title: '/Users/local/Downloads/Astrid exports/film.mp4' };
+    const exportedTo = { 'task-1': saved };
+    mounted.rerender(view({ exportedTo }));
+    expect(inspector.getByRole('status')).toHaveTextContent('Saved to Astrid exports/film.mp4');
+    expect(inspector.getByRole('status')).toHaveAttribute('title', saved.title);
+    expect(inspector.getByRole('button', { name: 'Export again' })).toBeEnabled();
+
+    mounted.rerender(view({ exportedTo, actionFailures: { 'task-1': { action: 'export', message: 'Disk is full' } } }));
+    expect(inspector.getByRole('alert')).toHaveTextContent("Couldn't export: Disk is full");
+    expect(inspector.getByRole('status')).toHaveTextContent('Saved to Astrid exports/film.mp4');
   });
 
   it('refreshes a pinned running task when Runtime reports terminal state and new results', async () => {

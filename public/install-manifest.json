@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release": 15,
+  "release": 16,
   "agent": {
     "sha": "dc45d97c6bc2734cbfb9b2a25b43cb40ed5757e5"
   },
@@ -11,9 +11,9 @@
   "packs": {
     "astrid_motion": {
       "repo": "https://github.com/banodoco/poms_packs",
-      "commit": "2379ab54aca522019ff4f869cfdf9375bdb56dfc",
+      "commit": "349a40bf4ab78c10afad0b2075fe79c8d393d8a6",
       "digest_rule": "pack-tree-v1",
-      "digest": "75234c10217e67ec0f111a4cb6be4a6252e172a9cd382506498d07ce1d241029"
+      "digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf"
     }
   },
   "tools": {

@@ -246,6 +246,8 @@ const legacyControllerState = {
     runtimeTaskError: null,
     runtimeTaskActionError: null,
     runtimeTaskActions: {
+      actionFailures: {},
+      exportedTo: {},
       cancelTask: vi.fn(),
       retryTask: vi.fn(),
       isTaskActionPending: vi.fn().mockReturnValue(false),
@@ -462,6 +464,7 @@ describe('TasksPane', () => {
       runtimeActivityTasks: [],
       runtimeTaskData: { tasks: [], total: 0, totalPages: 0 },
       runtimeTaskActions: {
+        ...legacyControllerState.runtimeTaskActions,
         cancelTask: vi.fn(), retryTask: vi.fn(), isTaskActionPending: vi.fn().mockReturnValue(false),
         exportManagedOutput: vi.fn(), isExportTaskPending: vi.fn().mockReturnValue(false),
       },
@@ -540,6 +543,7 @@ describe('TasksPane', () => {
       runtimeActivityTasks: [],
       runtimeTaskData: { tasks: [], total: 0, totalPages: 0 },
       runtimeTaskActions: {
+        ...legacyControllerState.runtimeTaskActions,
         cancelTask: vi.fn(), retryTask: vi.fn(), isTaskActionPending: vi.fn().mockReturnValue(false),
         exportManagedOutput: vi.fn(), isExportTaskPending: vi.fn().mockReturnValue(false),
       },
@@ -574,6 +578,7 @@ describe('TasksPane', () => {
       runtimeActivityTasks: [],
       runtimeTaskData: { tasks: [], total: 0, totalPages: 0 },
       runtimeTaskActions: {
+        ...legacyControllerState.runtimeTaskActions,
         cancelTask: vi.fn(), retryTask: vi.fn(), isTaskActionPending: vi.fn().mockReturnValue(false),
         exportManagedOutput: vi.fn(), isExportTaskPending: vi.fn().mockReturnValue(false),
       },

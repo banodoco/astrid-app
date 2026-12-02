@@ -35,7 +35,9 @@ for (const width of [320, 390, 760, 1440]) {
     await expect(cards).toHaveCount(4);
     await expect(page.locator('.astrid-vision-source-attribution')).toHaveText('Populated by the Astrid Dev repository.');
     await expect(page.locator('#astrid-vision-parts, #astrid-vision-projects')).toHaveCount(0);
-    await expect(page.getByRole('navigation', { name: 'Vision page sections' }).getByRole('link')).toHaveCount(4);
+    const sectionNav = page.getByRole('navigation', { name: 'Vision page sections' });
+    await expect(sectionNav.getByRole('link')).toHaveCount(feed.roadmap ? 5 : 4);
+    if (feed.roadmap) await expect(sectionNav.getByRole('link', { name: /Roadmap$/ })).toHaveAttribute('href', '#astrid-vision-roadmap');
     for (const [i, pillar] of feed.pillars.entries()) {
       const hierarchy = aspirationsForSubject(feed, { kind: 'pillar', id: pillar.id });
       const groups = [...hierarchy.aspirations.flatMap(item => item.gaps), ...hierarchy.legacyGaps];
@@ -182,8 +184,16 @@ for (const width of [320, 390]) {
     await expect(nav.getByRole('link', { name: 'Help us', exact: true })).toHaveCount(0);
     const cards = page.locator('.astrid-vision-standards-list > li');
     await cards.first().scrollIntoViewIfNeeded();
-    // Measure after the wordmark has finished folding. The final link
-    // shares the header's right inset, rather than leaving spare space.
+    // The active link stays in view as the wordmark folds. On a narrow phone,
+    // the additional Roadmap link makes the strip scrollable, so verify both
+    // the active position and the reachable end of the strip.
+    await expect.poll(async () => nav.evaluate(node => {
+      const active = node.querySelector('a[aria-current="location"]')!;
+      const navBox = node.getBoundingClientRect();
+      const activeBox = active.getBoundingClientRect();
+      return activeBox.left >= navBox.left - 1 && activeBox.right <= navBox.right + 1;
+    })).toBe(true);
+    await nav.evaluate(node => node.scrollTo({ left: node.scrollWidth, behavior: 'instant' }));
     await expect.poll(async () => nav.evaluate(node => {
       const bar = node.closest('.astrid-vision-bar')!;
       const last = node.querySelector('a:last-child')!;

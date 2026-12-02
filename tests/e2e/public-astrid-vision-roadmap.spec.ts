@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { roadmapVisionFixture } from '../fixtures/public-vision';
+import { skipWhen } from './support/declaredSkip';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
@@ -241,7 +242,8 @@ for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 
     const file = process.env.PUBLIC_VISION_FEED_FILE;
     const feed = file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
       : await (await page.request.get(FEED)).json() as PublicVisionContent;
-    test.skip(!feed.roadmap, 'The older published feed does not carry the roadmap yet.');
+    process.env.ASTRID_PUBLIC_VISION_ROADMAP_FEED = feed.roadmap ? 'available' : 'missing';
+    skipWhen('public-vision-roadmap-feed-missing');
     const phone = state.startsWith('phone-');
     await page.setViewportSize(phone ? { width: 390, height: 844 } : state === 'tablet-rest' ? { width: 900, height: 900 } : { width: 1440, height: 1000 });
     const roadmap = await showRoadmap(page, feed);

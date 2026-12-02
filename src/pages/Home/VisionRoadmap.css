@@ -1,11 +1,12 @@
 .astrid-vision-roadmap {
+  --roadmap-inset: clamp(18px, 2.5vw, 34px);
   --roadmap-done-ink: color-mix(in oklab, var(--astrid-accent) 70%, var(--astrid-muted));
   --roadmap-done-fill: color-mix(in oklab, var(--astrid-accent) 6%, var(--astrid-panel));
   --roadmap-future-ink: var(--astrid-muted);
   position: relative;
   margin-top: clamp(72px, 9vw, 116px);
   scroll-margin-top: 28px;
-  padding: clamp(18px, 2.5vw, 34px);
+  padding: var(--roadmap-inset);
   border: 1px solid color-mix(in oklab, var(--astrid-accent) 15%, var(--astrid-line));
   border-radius: 14px;
   background: color-mix(in oklab, var(--astrid-panel) 86%, var(--astrid-accent) 14%);
@@ -15,12 +16,9 @@
  * Use the section id to outrank the shared direct-child rule. */
 .astrid-vision > #astrid-vision-roadmap[data-details-open] { z-index: 4; }
 .astrid-vision .astrid-vision-roadmap > .astrid-vision-section-head {
-  margin: 0 0 24px;
-  padding: 0;
-  border-bottom: 0;
-}
-.astrid-vision .astrid-vision-roadmap .astrid-vision-section-head h2 {
-  font-size: clamp(30px, 3.2vw, 43px);
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
 }
 .astrid-roadmap-scroll {
   overflow-x: auto;
@@ -483,13 +481,12 @@
 
 @media (max-width: 760px) {
   .astrid-vision-roadmap {
+    --roadmap-inset: 16px;
     scroll-margin-top: 88px;
-    padding: 16px;
     border-radius: 12px;
     display: flex;
     flex-direction: column;
   }
-  .astrid-vision .astrid-vision-roadmap > .astrid-vision-section-head { margin-bottom: 14px; }
   .astrid-roadmap-stage { order: 0; margin: 0 0 16px; gap: 6px 12px; }
   .astrid-roadmap-scroll-control { display: none; }
   .astrid-roadmap-scroll {

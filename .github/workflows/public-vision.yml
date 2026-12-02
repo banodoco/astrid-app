@@ -28,6 +28,10 @@ on:
       - "src/tools/video-editor/tour/card/TourCard.test.tsx"
       - "tests/e2e/public-astrid-vision-polish.spec.ts"
       - "src/pages/Home/PublicAstridVision.tsx"
+      - "src/pages/Home/VisionRoadmap.tsx"
+      - "src/pages/Home/VisionRoadmapSigil.tsx"
+      - "src/pages/Home/VisionRoadmap.css"
+      - "tests/e2e/public-astrid-vision-roadmap.spec.ts"
       - "src/pages/Home/PublicAstridVision.css"
       - "src/pages/Home/VisionDetailDialog.tsx"
       - "src/pages/Home/VisionDialog.tsx"
@@ -77,7 +81,7 @@ jobs:
       - name: Check production vision canary syntax
         run: node --check scripts/quality/check-public-vision-production.mjs
       - name: Check changed vision code
-        run: npx eslint src/pages/Home/PublicAstridCallouts.tsx src/pages/Home/PublicAstridSky.tsx src/pages/Home/publicAstridSkySession.ts src/pages/Home/PublicAstridSite.tsx src/pages/Home/publicAstridNavigation.ts src/shared/components/PixelUnderline.tsx src/tools/video-editor/tour/card/TourCard.tsx src/pages/Home/VisionDialog.tsx src/pages/Home/PublicAstridVision.tsx src/pages/Home/VisionDetailDialog.tsx src/pages/Home/VisionPrincipleSigil.tsx src/pages/Home/VisionSectionNav.tsx src/pages/Home/visionHierarchy.ts src/pages/Home/publicVisionContent.ts src/pages/Home/publicAstridShare.ts --max-warnings 0
+        run: npx eslint src/pages/Home/PublicAstridCallouts.tsx src/pages/Home/PublicAstridSky.tsx src/pages/Home/publicAstridSkySession.ts src/pages/Home/PublicAstridSite.tsx src/pages/Home/publicAstridNavigation.ts src/shared/components/PixelUnderline.tsx src/tools/video-editor/tour/card/TourCard.tsx src/pages/Home/VisionDialog.tsx src/pages/Home/PublicAstridVision.tsx src/pages/Home/VisionDetailDialog.tsx src/pages/Home/VisionPrincipleSigil.tsx src/pages/Home/VisionSectionNav.tsx src/pages/Home/VisionRoadmap.tsx src/pages/Home/VisionRoadmapSigil.tsx src/pages/Home/visionHierarchy.ts src/pages/Home/publicVisionContent.ts src/pages/Home/publicAstridShare.ts --max-warnings 0
       - name: Preserve public page lifecycle and share metadata
         run: npx vitest run --config config/testing/vitest.config.ts src/pages/Home/PublicAstridSite.lifecycle.test.tsx src/test/viteShareMeta.test.ts src/pages/Home/PublicAstridCallouts.scheduling.test.tsx
       - name: Verify shared pixel emphasis and tour feedback
@@ -88,13 +92,43 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build:hosted
-      - name: Install Chromium and WebKit for focused browser validation
-        id: browsers
-        run: npx playwright install --with-deps chromium webkit
+      - name: Install Chromium for focused browser validation
+        run: npx playwright install --with-deps chromium
+      # Proof-only checkout for the coordinated first roadmap PR. Production continues
+      # reading only the existing vision-published feed. Remove this conditional witness
+      # once the Dev exporter is integrated and its published feed carries roadmap.
+      - name: Checkout exact Dev roadmap source for candidate screenshots
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/vision-roadmap'
+        uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-dev
+          ref: 6dfa9736f314eca79f2d5b59f8016eff246721f0
+          path: .vision-roadmap-source
+          persist-credentials: false
+      - name: Export real candidate roadmap feed
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/vision-roadmap'
+        working-directory: .vision-roadmap-source
+        run: |
+          bash env/otto-setup.sh
+          python3 scripts/export_public_vision.py --output "$RUNNER_TEMP/roadmap-vision.json"
+          echo "PUBLIC_VISION_FEED_FILE=$RUNNER_TEMP/roadmap-vision.json" >> "$GITHUB_ENV"
+      - name: Verify and capture the roadmap in the actual App
+        run: npx playwright test --config playwright.config.ts tests/e2e/public-astrid-vision-roadmap.spec.ts --project=chromium-desktop --output=test-results/roadmap --reporter=line
+      - name: Upload focused roadmap screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: astrid-roadmap-screenshots
+          path: test-results/vision-captures/roadmap-*
+          if-no-files-found: warn
       - name: Verify vision content on desktop and phone
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: test-results/vision-captures/chromium-results.json
         run: npx playwright test --config playwright.config.ts tests/e2e/public-astrid-vision-content.spec.ts tests/e2e/public-astrid-vision-captures.spec.ts tests/e2e/public-astrid-vision-mobile-feedback.spec.ts tests/e2e/public-astrid-vision-layout-feedback.spec.ts tests/e2e/public-astrid-vision-hierarchy.spec.ts tests/e2e/public-astrid-vision-sigils-nav.spec.ts tests/e2e/public-astrid-vision-characteristics.spec.ts tests/e2e/public-astrid-vision-aspirations.spec.ts tests/e2e/public-astrid-vision-mobile-catalogs.spec.ts tests/e2e/public-astrid-vision-polish.spec.ts tests/e2e/public-astrid-vision-stability.spec.ts tests/e2e/public-astrid-vision-entry.spec.ts tests/e2e/public-astrid-home-chips.spec.ts tests/e2e/public-astrid-roundtrip.spec.ts --project=chromium-desktop --output=test-results/chromium --reporter=line,json
+      - name: Install WebKit for the existing cross-browser checks
+        id: browsers
+        if: ${{ !cancelled() }}
+        run: npx playwright install --with-deps webkit
       - name: Verify native dialog touch behavior in WebKit
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         env:

@@ -1,7 +1,7 @@
-import { __resetSelectionStoreForTests, userSelectTimelineItems, getSelectedTimelineDataItems, type TimelineDataItemRef } from '@/shared/state/selectionStore';
+import { __resetSelectionStoreForTests, userSelectTimelineItems, userSelectTimelineClips, getSelectedTimelineDataItems, type TimelineDataItemRef } from '@/shared/state/selectionStore';
 // @vitest-environment jsdom
-import React, { useMemo, useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import React, { createRef, useMemo, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TimelineCanvas } from '@/tools/video-editor/components/TimelineEditor/TimelineCanvas';
 import { AI_GENERATION_DRAFT, EFFECT_OR_ANIMATION_DRAFT, EXTENSION_DRAFT } from '@/tools/video-editor/components/TimelineEditor/TimelineCreateTools';
@@ -21,7 +21,7 @@ import {
 import { createCommandRegistry, type CommandRegistry } from '@/tools/video-editor/runtime/commandRegistry';
 import type { TimelinePostprocessShaderMetadata, TrackDefinition } from '@/tools/video-editor/types';
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter';
-import type { TimelineAction, TimelineRow } from '@/tools/video-editor/types/timeline-canvas';
+import type { TimelineAction, TimelineCanvasHandle, TimelineRow } from '@/tools/video-editor/types/timeline-canvas';
 import type {
   AstridExtension,
   ResolvedTimelineOverlayDescriptor,
@@ -337,6 +337,7 @@ function renderStatefulPinnedGroupCanvas(params: {
 }
 
 function renderCanvas(params?: {
+  timelineRef?: React.RefObject<TimelineCanvasHandle>;
   allowEmpty?: boolean;
   interactionStateRef?: React.MutableRefObject<{ drag: boolean; resize: boolean }>;
   dataRef?: { current: unknown };
@@ -403,6 +404,7 @@ function renderCanvas(params?: {
   const timelineRows = params?.rows ?? [params?.row ?? row];
   useTimelineMutableAdaptersMock.mockReturnValue({
     dataRef,
+    previewRef: { current: null },
     pendingOpsRef: { current: 0 },
     interactionStateRef: params?.interactionStateRef ?? { current: createInteractionState() },
     selectedClipIdsRef: { current: new Set<string>() },
@@ -417,6 +419,7 @@ function renderCanvas(params?: {
 
   const canvas = (
     <TimelineCanvas
+      ref={params?.timelineRef}
       rows={timelineRows}
       tracks={trackDefinitions}
       deviceClass={params?.deviceClass ?? 'desktop'}
@@ -552,6 +555,43 @@ describe('TimelineCanvas DOM contract', () => {
     );
   });
 
+  it('follows the playhead only when enabled and the clip extent exceeds the viewport', async () => {
+    const timelineRef = createRef<TimelineCanvasHandle>();
+    const { container } = renderCanvas({ timelineRef, startLeft: 40 });
+    const editArea = container.querySelector(EDIT_AREA_SELECTOR) as HTMLElement;
+    Object.defineProperty(editArea, 'clientWidth', { configurable: true, value: 240 });
+    // The full content still scrolls when the authored two seconds fit.
+    Object.defineProperty(editArea, 'scrollWidth', { configurable: true, value: 600 });
+    fireEvent.scroll(editArea);
+    expect(screen.queryByRole('button', { name: 'Follow playhead' })).toBeNull();
+
+    Object.defineProperty(editArea, 'clientWidth', { configurable: true, value: 140 });
+    fireEvent.scroll(editArea);
+    const follow = screen.getByRole('button', { name: 'Follow playhead' });
+    expect(follow).toHaveAttribute('aria-pressed', 'false');
+    expect(follow).toHaveAttribute('title', 'Follow playhead');
+    expect(follow).toHaveTextContent(/^$/);
+    expect(follow.closest('[data-testid="timeline-ruler"]')).toBeInTheDocument();
+
+    editArea.scrollLeft = 10;
+    act(() => timelineRef.current?.setTime(1.5));
+    expect(editArea.scrollLeft).toBe(10);
+
+    fireEvent.click(follow);
+    expect(follow).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(editArea.scrollLeft).toBe(100));
+
+    act(() => timelineRef.current?.setTime(2));
+    await waitFor(() => expect(editArea.scrollLeft).toBe(150));
+
+    fireEvent.click(follow);
+    expect(follow).toHaveAttribute('aria-pressed', 'false');
+    editArea.scrollLeft = 35;
+    act(() => timelineRef.current?.setTime(1));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(editArea.scrollLeft).toBe(35);
+  });
+
   it('holds the desktop tool cluster in the footer row under the tracks, so no button floats over a track', () => {
     const desktop = renderCanvas({ deviceClass: 'desktop', onAddEffectLayerAt: vi.fn(), rowHeight: 36 });
     const cluster = desktop.container.querySelector('[data-testid="timeline-tool-buttons"]');
@@ -559,7 +599,7 @@ describe('TimelineCanvas DOM contract', () => {
     // Inside the scroll container, in the footer row that ends its content, and in the layout flow.
     expect(desktop.container.querySelector(EDIT_AREA_SELECTOR)?.contains(cluster)).toBe(true);
     const footer = (cluster as HTMLElement).parentElement as HTMLElement;
-    expect(footer.nextElementSibling?.getAttribute('data-testid')).toBe('timeline-playhead');
+    expect(footer.previousElementSibling).toContainElement(screen.getByTestId('timeline-playhead'));
     expect(footer.className).not.toContain('absolute');
     expect(cluster?.className).not.toContain('absolute');
     // The 24px pointer buttons need 32px (one button plus 4px above and below): a 36px track row holds them.
@@ -590,8 +630,8 @@ describe('TimelineCanvas DOM contract', () => {
         rowHeight: 36,
       });
       expect(touch.container.querySelector('[data-testid="timeline-tool-buttons"]')).toBeNull();
-      const footer = touch.container.querySelector(`${EDIT_AREA_SELECTOR} [data-testid="timeline-playhead"]`)?.previousElementSibling as HTMLElement;
-      expect(footer.style.height).toBe('36px');
+      expect(screen.getByTestId('timeline-footer-row')).toHaveStyle({ height: '36px' });
+      expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '36px' });
       touch.unmount();
     });
   });
@@ -1068,7 +1108,7 @@ describe('TimelineCanvas resize pending ops', () => {
     }));
   });
 
-  it('sizes the playhead to the full scrollable timeline content height', () => {
+  it('ends the playhead at the last track above the desktop footer', () => {
     const secondTrack: TrackDefinition = { id: 'V2', kind: 'visual', label: 'V2' };
     const secondRow: TimelineRow = {
       id: 'V2',
@@ -1080,7 +1120,10 @@ describe('TimelineCanvas resize pending ops', () => {
       rows: [row, secondRow],
     });
 
-    expect(getByTestId('timeline-playhead')).toHaveStyle({ height: '144px' });
+    const playhead = getByTestId('timeline-playhead');
+    const footer = getByTestId('timeline-footer-row');
+    expect(footer.previousElementSibling).toContainElement(playhead);
+    expect(playhead).toHaveStyle({ height: '96px' });
   });
 
   it('sets interactionStateRef.resize on resize start and clears on resize end', () => {
@@ -1275,12 +1318,44 @@ describe('TimelineCanvas resize pending ops', () => {
     expect(getActionRender).toHaveBeenCalledWith(action, row, 200);
   });
 
+  it('offers Retime after extending beyond the source end and exits on Escape', () => {
+    const asset = { type: 'video/mp4', duration: 2 };
+    const dataRef = {
+      current: {
+        output: { fps: 24 },
+        meta: {
+          'clip-1': { track: 'V1', clipType: 'media', asset: 'asset-1', from: 0, to: 2 },
+        },
+        tracks: [track],
+        resolvedConfig: { registry: { 'asset-1': asset } },
+        registry: { assets: { 'asset-1': asset } },
+      },
+    };
+    const { rightHandle } = renderCanvas({
+      dataRef,
+      onSelectClips: (ids) => userSelectTimelineClips(ids, { additive: false }),
+    });
+    if (!rightHandle) throw new Error('expected right handle');
+
+    fireEvent.pointerDown(rightHandle, { button: 0, pointerId: 7, clientX: 200 });
+    fireEvent.pointerMove(rightHandle, { pointerId: 7, clientX: 350 });
+    expect(screen.queryByRole('button', { name: 'Slow down to extend' })).toBeNull();
+    fireEvent.pointerUp(rightHandle, { pointerId: 7, clientX: 350, clientY: 60 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Slow down to extend' }));
+    expect(screen.getByText('Retime · 100%')).toBeInTheDocument();
+    const exit = screen.getByRole('button', { name: 'Exit Retime mode' });
+    fireEvent.keyDown(exit, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Exit Retime mode' })).toBeNull();
+  });
+
   it('clamps right-edge audio resize preview to the source duration and clears the ring on resize end', () => {
     const audioTrack: TrackDefinition = { id: 'A1', kind: 'audio', label: 'A1' };
     const audioAction: TimelineAction = { id: 'clip-1', start: 0, end: 2, effectId: 'effect-clip-1' };
     const audioRow: TimelineRow = { id: 'A1', actions: [audioAction] };
     const dataRef = {
       current: {
+        output: { fps: 24 },
         meta: {
           'clip-1': { track: 'A1', clipType: 'media', asset: 'asset-1', from: 1, speed: 1 },
         },
@@ -1338,6 +1413,7 @@ describe('TimelineCanvas resize pending ops', () => {
     const audioRow: TimelineRow = { id: 'A1', actions: [audioAction] };
     const dataRef = {
       current: {
+        output: { fps: 24 },
         meta: {
           'clip-1': { track: 'A1', clipType: 'media', asset: 'asset-1', from: 1, speed: 1 },
         },
@@ -2296,7 +2372,7 @@ describe('TimelineCanvas — dataKind V1 lane strip', () => {
     renderCanvas({ rows: [row], tracks: [track] });
 
     expect(screen.queryByTestId('data-lane-list')).toBeNull();
-    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '96px' });
+    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '48px' });
   });
 
   it('defaults only the transcript lane on when mounted editor data has no preferences', () => {
@@ -2310,7 +2386,7 @@ describe('TimelineCanvas — dataKind V1 lane strip', () => {
     expect(screen.getAllByTestId('data-lane-row')).toHaveLength(1);
     expect(screen.getByText('Transcript default')).toBeTruthy();
     expect(screen.queryByText('Other lane')).toBeNull();
-    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '144px' });
+    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '96px' });
   });
 
   it('uses standard host row height for default lanes and preserves explicit developer overrides', () => {
@@ -2343,7 +2419,7 @@ describe('TimelineCanvas — dataKind V1 lane strip', () => {
     expect(rowFor('transcript-single-row').style.height).toBe('48px');
     expect(rowFor('transcript-overlap').style.height).toBe('96px');
     expect(rowFor('unrelated').style.height).toBe('41px');
-    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '281px' });
+    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '233px' });
   });
 
   it('folds lane heights into the playhead element height', () => {
@@ -2354,7 +2430,7 @@ describe('TimelineCanvas — dataKind V1 lane strip', () => {
     renderCanvas({ rows: [row], tracks: [track] });
 
     // One track row + footer at rowHeight 48, plus one 30px lane.
-    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '126px' });
+    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '78px' });
   });
 
   it('excludes hidden lanes from the folded scrollContentHeight (rework R5)', () => {
@@ -2374,7 +2450,7 @@ describe('TimelineCanvas — dataKind V1 lane strip', () => {
     renderCanvas({ rows: [row], tracks: [track] });
 
     // Only the visible 30px lane folds in: 96 + 30 = 126px, not 166px.
-    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '126px' });
+    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '78px' });
     // The shared filter means the hidden lane mounts no row either.
     expect(screen.getAllByTestId('data-lane-row')).toHaveLength(1);
   });
@@ -2391,7 +2467,7 @@ describe('TimelineCanvas — dataKind V1 lane strip', () => {
 
     expect(screen.queryByTestId('data-lane-list')).toBeNull();
     // (rows + 1) * rowHeight = 96px, exactly as before Batch 6.
-    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '96px' });
+    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '48px' });
   });
 
   it('clears a stale clip selection before one click switches to a lane item inspector', () => {
@@ -2532,7 +2608,7 @@ describe('TimelineCanvas mixed row geometry', () => {
     editArea.scrollTo = vi.fn();
     requestCenterTimelineClip('clip-late');
     await waitFor(() => expect(editArea.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 96, left: 600 })));
-    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '192px' });
+    expect(screen.getByTestId('timeline-playhead')).toHaveStyle({ height: '144px' });
   });
   it('offsets pinned shot outlines by the same leading transcript row', () => {
     __rowPlacement = { version: 1, lanes: [{ laneId: 'astrid.transcript', beforeTrackId: 'V1' }] };

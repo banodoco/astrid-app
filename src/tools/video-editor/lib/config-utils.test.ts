@@ -53,6 +53,13 @@ describe('config-utils media sanitizers', () => {
     expect(getSanitizedMediaTrimProps({ from: 4, to: 3 }, 30)).toEqual({ trimBefore: 120 });
   });
 
+  it('preserves fractional trim endpoints when rounding would cut off the last sample', () => {
+    const fps = 24;
+    const trim = getSanitizedMediaTrimProps({ from: 0.55 / fps, to: 2.15 / fps, speed: 0.4 }, fps);
+    expect(trim.trimBefore).toBeCloseTo(0.55);
+    expect(trim.trimAfter).toBeCloseTo(2.15);
+  });
+
   it('clamps invalid trim, speed, and volume values to safe playback props', () => {
     expect(getSanitizedMediaTrimProps({ from: -2, to: Number.NaN }, 30)).toEqual({ trimBefore: 0 });
     expect(getSanitizedPlaybackRate(0)).toBe(1);

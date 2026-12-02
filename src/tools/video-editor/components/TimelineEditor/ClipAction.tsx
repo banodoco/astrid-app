@@ -2,7 +2,7 @@ import { getSelectedTimelineDataItems } from '@/shared/state/selectionStore.ts';
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Clapperboard, Copy, Film, FolderPlus, ImageIcon, Layers, Loader2, MapPin, MapPinOff, Music2, RefreshCw, Scissors, Sparkles, Trash2, Type, X } from 'lucide-react';
+import { ArrowRight, Clapperboard, Copy, Film, FolderPlus, ImageIcon, Layers, Loader2, MapPin, MapPinOff, Music2, RefreshCw, Scissors, Timer, Sparkles, Trash2, Type, X } from 'lucide-react';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import type { EditorVariantPicker } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import type { GenerationVariant } from '@/shared/hooks/variants/useVariants.ts';
@@ -50,6 +50,8 @@ interface ClipActionProps {
   onDoubleClickAsset?: (assetKey: string, clipId?: string) => void;
   onDoubleClickVideoClip?: (clipId: string) => void;
   onExpandTinyClip?: (clipId: string) => void;
+  onEnterRetime?: (clipId: string) => void;
+  isRetiming?: boolean;
   onSplitHere?: (clipId: string, clientX: number) => void;
   onSplitClipsAtPlayhead?: (clipIds: string[]) => void;
   onTrimToMediaEnd?: (clipId: string) => void;
@@ -99,7 +101,7 @@ const menuItemClassName = 'relative flex w-full cursor-default select-none items
 const destructiveMenuItemClassName = `${menuItemClassName} hover:bg-destructive hover:text-destructive-foreground`;
 const disabledMenuItemClassName = 'disabled:cursor-wait disabled:opacity-60';
 
-type ClipContextMenuProps = Pick<ClipActionProps, 'isGenerationAsset' | 'isDuplicatingGeneration' | 'onDuplicateGeneration' | 'onUpdateVariant' | 'isVariantStale' | 'onDismissStale' | 'onSplitHere' | 'onSplitClipsAtPlayhead' | 'onTrimToMediaEnd' | 'onConvertOverhangToHold' | 'overhangDurationSeconds' | 'onToggleMuteClips' | 'onOpenSequenceCreator' | 'onCreateShotFromSelection' | 'onGenerateVideoFromSelection' | 'onNavigateToShot' | 'onOpenGenerateVideo' | 'isCreatingShot' | 'onDeleteClip' | 'onDeleteClips' | 'isInPinnedShotGroup'> & { actionId: string; trackId: string; contextMenu: ContextMenuState; menuRef: React.RefObject<HTMLDivElement>; closeMenu: () => void; hasBatchSelection: boolean; selectedClipIds: string[]; showShotActions: boolean; hasActionsBeforeShotSection: boolean; existingShots?: Shot[]; extensionContextMenuItems: readonly ContextMenuItemEntry[]; extensions: readonly AstridExtension[]; commandRegistry?: CommandRegistry; };
+type ClipContextMenuProps = Pick<ClipActionProps, 'isGenerationAsset' | 'isDuplicatingGeneration' | 'onDuplicateGeneration' | 'onUpdateVariant' | 'isVariantStale' | 'onDismissStale' | 'onEnterRetime' | 'onSplitHere' | 'onSplitClipsAtPlayhead' | 'onTrimToMediaEnd' | 'onConvertOverhangToHold' | 'overhangDurationSeconds' | 'onToggleMuteClips' | 'onOpenSequenceCreator' | 'onCreateShotFromSelection' | 'onGenerateVideoFromSelection' | 'onNavigateToShot' | 'onOpenGenerateVideo' | 'isCreatingShot' | 'onDeleteClip' | 'onDeleteClips' | 'isInPinnedShotGroup'> & { actionId: string; trackId: string; contextMenu: ContextMenuState; menuRef: React.RefObject<HTMLDivElement>; closeMenu: () => void; hasBatchSelection: boolean; selectedClipIds: string[]; showShotActions: boolean; hasActionsBeforeShotSection: boolean; existingShots?: Shot[]; extensionContextMenuItems: readonly ContextMenuItemEntry[]; extensions: readonly AstridExtension[]; commandRegistry?: CommandRegistry; };
 type ClipContextMenuItemProps = { icon: React.ComponentType<{ className?: string }>; onClick: () => void; children: React.ReactNode; disabled?: boolean; destructive?: boolean; suffix?: React.ReactNode; };
 
 function ClipContextMenuItem({ icon: Icon, onClick, children, disabled = false, destructive = false, suffix }: ClipContextMenuItemProps) {
@@ -275,6 +277,11 @@ function ClipContextMenu(props: ClipContextMenuProps) {
       )}
       {!props.isInPinnedShotGroup && (
         <>
+          {!props.hasBatchSelection && props.onEnterRetime && (
+            <ClipContextMenuItem icon={Timer} onClick={() => { props.onEnterRetime?.(props.actionId); props.closeMenu(); }}>
+              Retime
+            </ClipContextMenuItem>
+          )}
           {!props.hasBatchSelection && props.onSplitHere && (
             <ClipContextMenuItem icon={Scissors} onClick={() => { props.onSplitHere?.(props.actionId, props.contextMenu.clientX); props.closeMenu(); }}>
               Split Here
@@ -384,6 +391,8 @@ function ClipActionComponent({
   onDoubleClickAsset,
   onDoubleClickVideoClip,
   onExpandTinyClip,
+  onEnterRetime,
+  isRetiming,
   onSplitHere,
   onSplitClipsAtPlayhead,
   onTrimToMediaEnd,
@@ -540,6 +549,7 @@ function ClipActionComponent({
     || (!hasBatchSelection && isVariantStale && onDismissStale)
     || (!hasBatchSelection && hasOverhang && onTrimToMediaEnd)
     || (!hasBatchSelection && hasOverhang && onConvertOverhangToHold)
+    || (!hasBatchSelection && onEnterRetime)
     || (!hasBatchSelection && onSplitHere)
     || (hasBatchSelection && onToggleMuteClips)
     || (hasBatchSelection && onSplitClipsAtPlayhead)
@@ -559,7 +569,9 @@ function ClipActionComponent({
         tabIndex={0}
         className={cn(
           `${CLIP_ACTION_CLASS} group relative flex h-full w-full select-none overflow-hidden rounded-md border bg-card text-left outline-none`,
-          isEffectLayer && isSelected
+          isRetiming
+            ? 'border-amber-400 text-foreground'
+            : isEffectLayer && isSelected
             ? 'border-violet-400 text-foreground'
             : isEffectLayer
               ? 'border-violet-500/30 text-foreground hover:border-violet-400/60'
@@ -569,6 +581,7 @@ function ClipActionComponent({
             ? 'border-sky-400 text-foreground'
             : 'border-border text-foreground hover:border-accent',
         )}
+        data-retiming={isRetiming || undefined}
         {...clipActionAttrs(action.id, clipMeta.track, Boolean(isSelected))}
         onKeyDown={(event) => {
           if (event.currentTarget !== event.target) {
@@ -754,6 +767,7 @@ function ClipActionComponent({
           onUpdateVariant={onUpdateVariant}
           isVariantStale={isVariantStale}
           onDismissStale={onDismissStale}
+          onEnterRetime={onEnterRetime}
           onSplitHere={onSplitHere}
           onTrimToMediaEnd={onTrimToMediaEnd}
           onConvertOverhangToHold={onConvertOverhangToHold}
@@ -787,6 +801,7 @@ function areClipActionPropsEqual(prev: ClipActionProps, next: ClipActionProps): 
   if (prev.clipMeta !== next.clipMeta) return false;
   if (prev.shotName !== next.shotName) return false;
   if (prev.isSelected !== next.isSelected) return false;
+  if (prev.isRetiming !== next.isRetiming) return false;
   if (prev.isPrimary !== next.isPrimary) return false;
   if (prev.isInPinnedShotGroup !== next.isInPinnedShotGroup) return false;
   if (prev.thumbnailSrc !== next.thumbnailSrc) return false;
@@ -827,6 +842,7 @@ function areClipActionPropsEqual(prev: ClipActionProps, next: ClipActionProps): 
     && prev.onDoubleClickAsset === next.onDoubleClickAsset
     && prev.onDoubleClickVideoClip === next.onDoubleClickVideoClip
     && prev.onExpandTinyClip === next.onExpandTinyClip
+    && prev.onEnterRetime === next.onEnterRetime
     && prev.onSplitHere === next.onSplitHere
     && prev.onSplitClipsAtPlayhead === next.onSplitClipsAtPlayhead
     && prev.onTrimToMediaEnd === next.onTrimToMediaEnd

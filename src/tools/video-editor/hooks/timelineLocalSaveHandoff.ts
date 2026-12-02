@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import { normalizeClipPlacementWithFindings } from '@banodoco/timeline-composition';
-import type { CanonicalDocument, CommitRequest, EditCommand, HistoryPage } from '@/integrations/runtime/timeline-commit-types.ts';
+import type { CanonicalDocument, CommitRequest, EditCommand, HistoryEntry, HistoryPage, InverseArgs } from '@/integrations/runtime/timeline-commit-types.ts';
 import { LocalSaveDeclined, type LocalSaveSession, type LocalSaveState, type RejectedSaveReceipt } from '../commands/localSaveSession.ts';
 import { toOutboxJson, type OutboxJson } from '../commands/commitOutbox.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '../data/typed/timelineBundle.ts';
@@ -30,6 +30,7 @@ export type TimelineGestureReadBasis = {
   registry: AssetRegistry;
 } & ({ kind: 'track-label'; trackId: string; label: string } | ({ clipId: string } & ({ kind: 'split'; timeSeconds: number } | { kind: 'move'; trackId: string } | {
   kind: 'trim'; patch: Partial<Pick<TimelineConfig['clips'][number], 'from' | 'to' | 'hold' | 'speed'>>;
+  preserveSourceTiming?: true;
 } | { kind: 'transition-clear'; clipIds: string[] } | { kind: 'prepared-media'; command: PlacePreparedMediaCommand } | { kind: 'element'; operation: TimelineElementOperation; context: AstridAgentElementContext })));
 
 /** Assembly supplies the ORIGINAL verified read, not loadTimelineCommandBasis at save time. */
@@ -406,17 +407,16 @@ export function createTimelineLocalSaveHandoff(options: {
 
   async function appendInverse(kind: 'undo' | 'redo'): Promise<void> {
     if (!remoteHistoryAvailable()) refuse('durable timeline history is not settled');
-    const target = targets[kind].at(-1);
-    if (!target) refuse(`no persisted ${kind} target is available`);
+    const publications = targets[kind];
+    if (!publications) refuse(`no persisted ${kind} target is available`);
     inversePending = true;
     try {
       const before = options.session.getDocument();
       const command: EditCommand = {
         schema_version: 1, op: 'timeline.inverse', version: '1', select: null,
-        args: { publications: [target] },
+        args: { publications },
       };
-      // Native inverse guards come from authenticated publications, with no
-      // additional caller reads beyond the target operand.
+      // The provider derives inverse guards from the authenticated publications.
       await options.session.append({ before, after: before,
         label: `${kind === 'undo' ? 'Undo' : 'Redo'} timeline`, commands: [command], reads: [] });
       await handoff.flush();
@@ -1150,8 +1150,8 @@ export function createTimelineLocalSaveHandoff(options: {
     remoteHistoryAvailable,
     canRequestHistory,
     refreshHistory,
-    canUndo: () => remoteHistoryAvailable() && targets.undo.length > 0,
-    canRedo: () => remoteHistoryAvailable() && targets.redo.length > 0,
+    canUndo: () => remoteHistoryAvailable() && targets.undo !== null,
+    canRedo: () => remoteHistoryAvailable() && targets.redo !== null,
     undo: () => appendInverse('undo'),
     redo: () => appendInverse('redo'),
   };
@@ -1163,26 +1163,67 @@ function completeHistory(history: HistoryPage | undefined, head: TimelineCommand
     && history.head?.revision_id === head.revisionId && history.head?.publication_id === head.publicationId);
 }
 
-function historyTargets(history: HistoryPage | undefined, head: TimelineCommandBasis['head'], actorId: string): { undo: string[]; redo: string[] } {
+type HistoryTargets = Record<'undo' | 'redo', InverseArgs['publications'] | null>;
+
+function wholeInverseTargets(entry: HistoryEntry): string[] | undefined {
+  const records = entry.records;
+  const command = records?.commands?.[0]?.command;
+  if (records?.commands?.length !== 1 || records.undo_steps != null
+    || command?.op !== 'timeline.inverse' || command.args.steps != null
+    || !records.undo_of?.length || !same(command.args.publications, records.undo_of)) return undefined;
+  return records.undo_of;
+}
+
+/**
+ * Equal revisions alone cannot prove that a later write was reversed. Require
+ * contiguous intervals closed by an accepted inverse of precisely their other
+ * publications. Each interval must restore its own input revision.
+ */
+function isNeutralHistory(entries: HistoryEntry[], before: HistoryEntry, actorId: string): boolean {
+  if (!entries.every((entry, index) => {
+    const previous = entries[index - 1] ?? before;
+    return entry.intent === 'recorded' && entry.publisher === actorId && entry.records?.schema_version === 1
+      && Boolean(entry.records.commands?.length) && entry.records.undo_steps == null
+      && entry.previous?.publication_id === previous.publication_id
+      && entry.previous.revision_id === previous.revision_id;
+  })) return false;
+
+  let end = entries.length;
+  while (end > 0) {
+    const closing = entries[end - 1];
+    const reversed = wholeInverseTargets(closing);
+    if (!reversed) return false;
+    const start = end - reversed.length - 1;
+    if (start < 0 || !reversed.every((id, index) => entries[start + index].publication_id === id)
+      || closing.revision_id !== (entries[start - 1] ?? before).revision_id) return false;
+    end = start;
+  }
+  return true;
+}
+
+function historyTargets(history: HistoryPage | undefined, head: TimelineCommandBasis['head'], actorId: string): HistoryTargets {
+  const unavailable: HistoryTargets = { undo: null, redo: null };
   if (!history?.items?.length || history.next_cursor !== null
-    || history.head.revision_id !== head.revisionId || history.head.publication_id !== head.publicationId) return { undo: [], redo: [] };
+    || history.head.revision_id !== head.revisionId || history.head.publication_id !== head.publicationId) return unavailable;
   // Follow the authoritative ancestry so pagination/display ordering cannot
   // change the target. Unknown and partial-step entries are history barriers.
   const entries = new Map(history.items.map((entry) => [entry.publication_id, entry]));
-  const ordered = [];
+  const ordered: HistoryEntry[] = [];
   const seen = new Set<string>();
   let publication: string | undefined = history.head.publication_id;
   while (publication) {
-    if (seen.has(publication)) return { undo: [], redo: [] };
+    if (seen.has(publication)) return unavailable;
     seen.add(publication);
     const entry = entries.get(publication);
-    if (!entry) return { undo: [], redo: [] };
+    if (!entry) return unavailable;
     ordered.push(entry);
     publication = entry.previous?.publication_id;
   }
+  ordered.reverse();
+  const positions = new Map(ordered.map((entry, index) => [entry.publication_id, index]));
   const undo: string[] = [];
   const redo: string[] = [];
-  for (const entry of ordered.reverse()) {
+  for (const [index, entry] of ordered.entries()) {
     if (entry.intent !== 'recorded' || !entry.records || entry.records.undo_steps != null) {
       undo.length = 0;
       redo.length = 0;
@@ -1192,7 +1233,14 @@ function historyTargets(history: HistoryPage | undefined, head: TimelineCommandB
     // recorded publication is neither a target nor a barrier (guards still
     // refuse the inverse if it conflicts with that later edit).
     if (entry.publisher !== actorId) continue;
-    const targets = entry.records.undo_of;
+    let targets = entry.records.undo_of;
+    const first = targets.length > 1 ? positions.get(targets[0]) : undefined;
+    if (first !== undefined && first < index && entry.previous?.revision_id === ordered[index - 1].revision_id
+      && wholeInverseTargets(entry)) {
+      const suffix = ordered.slice(first + 1, index);
+      if (same(targets.slice(1), suffix.map((later) => later.publication_id))
+        && isNeutralHistory(suffix, ordered[first], actorId)) targets = [targets[0]];
+    }
     if (!targets.length) {
       undo.push(entry.publication_id);
       redo.length = 0;
@@ -1207,5 +1255,15 @@ function historyTargets(history: HistoryPage | undefined, head: TimelineCommandB
       redo.length = 0;
     }
   }
-  return { undo, redo };
+  function withNeutralSuffix(target: string | undefined): InverseArgs['publications'] | null {
+    if (target === undefined) return null;
+    const index = positions.get(target);
+    if (index === undefined) return null;
+    const suffix = ordered.slice(index + 1);
+    // The provider still verifies all selected inverse operands and their
+    // effects. An unproved suffix stays outside the request and remains guarded.
+    return isNeutralHistory(suffix, ordered[index], actorId)
+      ? [target, ...suffix.map((entry) => entry.publication_id)] : [target];
+  }
+  return { undo: withNeutralSuffix(undo.at(-1)), redo: withNeutralSuffix(redo.at(-1)) };
 }

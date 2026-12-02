@@ -140,7 +140,7 @@ describe('useTimelineCommit — delete-shot / auto-restore regression', () => {
     __resetSelectionStoreForTests();
   });
 
-  it('saves a left-edge rows trim without clearing authored labels that match derived names', async () => {
+  it.each(['trim', 'move'] as const)('saves a %s without clearing authored labels that match derived names', async (kind) => {
     const opening = { id: 'opening', at: 0, track: 'V1', clipType: 'media', asset: 'picture', from: 0,
       to: 4.125, hold: 4.125, speed: 1, label: 'Video 1' };
     const sibling = { ...opening, id: 'sibling', at: 4.125, from: 4.125, to: 5.125, hold: 1, label: 'Video 2' };
@@ -173,14 +173,23 @@ describe('useTimelineCommit — delete-shot / auto-restore regression', () => {
     }));
     try {
       const rows = structuredClone(initialData.rows);
-      rows[0].actions[0].start = 0.25;
       const patch = { hold: 3.875 };
-      act(() => result.current.applyEdit({ type: 'rows', rows, metaUpdates: { opening: patch } },
-        { gestureBasis: { ...source, kind: 'trim', clipId: opening.id, patch } }));
+      if (kind === 'trim') {
+        rows[0].actions[0].start = 0.25;
+        act(() => result.current.applyEdit({ type: 'rows', rows, metaUpdates: { opening: patch } },
+          { gestureBasis: { ...source, kind, clipId: opening.id, patch } }));
+      } else {
+        rows[0].actions[1].start += 0.25;
+        rows[0].actions[1].end += 0.25;
+        act(() => result.current.applyEdit({ type: 'rows', rows },
+          { gestureBasis: { ...source, kind, clipId: sibling.id, trackId: sibling.track } }));
+      }
       expect(saves).toHaveLength(1);
       await Promise.all(saves);
       expect(session.getDocument().parent_revision.payload.config.clips)
-        .toEqual([{ ...opening, at: 0.25, hold: 3.875 }, sibling]);
+        .toEqual(kind === 'trim'
+          ? [{ ...opening, at: 0.25, hold: 3.875 }, sibling]
+          : [opening, { ...sibling, at: 4.375 }]);
     } finally { unmount(); await session.dispose(); }
   });
 

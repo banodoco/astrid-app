@@ -113,6 +113,7 @@ describe('OverlayEditor', () => {
     fireEvent.doubleClick(screen.getByRole('button', { name: /selected overlay before/i }));
 
     const editor = screen.getByDisplayValue('Before');
+    expect(editor).toHaveClass('select-text');
     fireEvent.change(editor, { target: { value: 'After' } });
     fireEvent.blur(editor);
 
@@ -161,7 +162,11 @@ describe('OverlayEditor', () => {
 
     render(<OverlayEditor {...props} />);
 
-    fireEvent.doubleClick(screen.getByRole('button', { name: /selected overlay asset-1/i }));
+    const overlay = screen.getByRole('button', { name: /selected overlay asset-1/i });
+    expect(overlay).toHaveAttribute('aria-pressed', 'true');
+    expect(overlay).toHaveClass('border-[color:var(--video-editor-accent-border-strong)]');
+    expect(overlay).not.toHaveClass('bg-[var(--video-editor-accent-bg)]');
+    fireEvent.doubleClick(overlay);
 
     expect(props.onDoubleClickAsset).toHaveBeenCalledWith('asset-1', 'clip-1');
     expect(screen.queryByDisplayValue(/asset-1/i)).not.toBeInTheDocument();

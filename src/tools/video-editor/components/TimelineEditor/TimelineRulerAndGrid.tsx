@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { TimeRuler } from '@/tools/video-editor/components/TimelineEditor/TimeRuler.tsx';
 import type {
   TimelineGestureOwner,
@@ -20,6 +21,7 @@ interface TimelineRulerAndGridProps {
   onClearUnusedTracks?: () => void;
   /** See `TimeRulerProps.compactLabels`. */
   compactLabels?: boolean;
+  gutterAction?: ReactNode;
 }
 
 export const buildGridBackground = (
@@ -50,33 +52,37 @@ export function TimelineRulerAndGrid({
   unusedTrackCount,
   onClearUnusedTracks,
   compactLabels,
+  gutterAction,
 }: TimelineRulerAndGridProps) {
+  const canClearUnused = (unusedTrackCount ?? 0) > 0 && onClearUnusedTracks;
   return (
-    <>
-      {(unusedTrackCount ?? 0) > 0 && onClearUnusedTracks && (
-        <button
-          type="button"
-          className="absolute left-0 top-0 z-20 flex h-[30px] items-center justify-center border-b border-r border-border bg-card/90 text-[9px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          style={{ width: startLeft }}
-          onClick={onClearUnusedTracks}
-        >
-          Clear {unusedTrackCount} unused
-        </button>
-      )}
-      <TimeRuler
-        scale={scale}
-        scaleWidth={scaleWidth}
-        scaleSplitCount={scaleSplitCount}
-        startLeft={startLeft}
-        scrollLeft={scrollLeft}
-        totalWidth={totalWidth}
-        gestureOwner={gestureOwner}
-        onClickTimeArea={onClickTimeArea}
-        onCursorDrag={onCursorDrag}
-        setGestureOwner={setGestureOwner}
-        setInputModalityFromPointerType={setInputModalityFromPointerType}
-        compactLabels={compactLabels}
-      />
-    </>
+    <TimeRuler
+      scale={scale}
+      scaleWidth={scaleWidth}
+      scaleSplitCount={scaleSplitCount}
+      startLeft={startLeft}
+      scrollLeft={scrollLeft}
+      totalWidth={totalWidth}
+      gestureOwner={gestureOwner}
+      onClickTimeArea={onClickTimeArea}
+      onCursorDrag={onCursorDrag}
+      setGestureOwner={setGestureOwner}
+      setInputModalityFromPointerType={setInputModalityFromPointerType}
+      compactLabels={compactLabels}
+      gutterActions={gutterAction || canClearUnused ? (
+        <>
+          {gutterAction}
+          {canClearUnused && (
+            <button
+              type="button"
+              className="pointer-events-auto h-full min-w-0 flex-1 truncate border-r border-border bg-card/90 text-[9px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              onClick={onClearUnusedTracks}
+            >
+              Clear {unusedTrackCount} unused
+            </button>
+          )}
+        </>
+      ) : undefined}
+    />
   );
 }

@@ -8,7 +8,9 @@ import {
   type FreeClipEdgeResizeContext,
   type ResizeDir,
 } from '@/tools/video-editor/lib/resize-math.ts';
-import { getSourceTime, type TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
+import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
+import { getSourceClipTiming, sourceEdgeLimit, type ClipRetimeMode } from '@/tools/video-editor/lib/source-clip-resize.ts';
+import { secondsToFrames, snapToFrameGrid } from '@/tools/video-editor/lib/time-grid.ts';
 import type { TimelineAction, TimelineRow } from '@/tools/video-editor/types/timeline-canvas.ts';
 import type { ClipEdgeResizeSession } from '@/tools/video-editor/hooks/useClipResize.ts';
 import {
@@ -40,47 +42,54 @@ interface ResizeUpdateDeps {
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
+const mountedRange = (action: TimelineAction, fps: number) => {
+  const firstFrame = secondsToFrames(action.start, fps);
+  const frameCount = Math.max(1, secondsToFrames(action.end - action.start, fps));
+  return { start: firstFrame / fps, end: (firstFrame + frameCount) / fps };
+};
+
 const getMediaResizeLimits = (
   data: TimelineData | null,
   action: TimelineAction,
+  siblings: TimelineAction[],
   dir: ResizeDir,
-): Pick<FreeClipEdgeResizeContext, 'minStart' | 'maxEnd'> => {
-  if (!data?.meta || !data?.tracks) {
-    return {};
-  }
-
-  const clipMeta = data.meta[action.id];
-  if (!clipMeta || typeof clipMeta.hold === 'number') {
-    return {};
-  }
-
-  if (clipMeta.clipType !== 'media') {
-    return {};
-  }
-
-  const speed = clipMeta.speed ?? 1;
-  if (speed <= 0) {
-    return {};
-  }
-
-  const from = clipMeta.from ?? 0;
-  const to = getSourceTime({ from, start: action.start, speed }, action.end);
-
-  if (dir === 'left') {
-    return {
-      minStart: action.end - (to / speed),
-    };
-  }
-
-  const assetDuration = clipMeta.asset
-    ? data.resolvedConfig.registry[clipMeta.asset]?.duration ?? data.registry.assets[clipMeta.asset]?.duration
-    : undefined;
-  if (typeof assetDuration !== 'number') {
-    return {};
-  }
-
+  hardEnd: number | undefined,
+  retimeMode: ClipRetimeMode | undefined,
+): Partial<FreeClipEdgeResizeContext> => {
+  const source = getSourceClipTiming(data, action);
+  if (!source || !data) return {};
+  const fps = data.output.fps;
+  const { start, end } = mountedRange(action, fps);
+  const retime = source.isVideo && retimeMode?.clipId === action.id ? retimeMode : undefined;
+  const isLeft = dir === 'left';
+  // Neighbors and the shot boundary constrain timeline space. Only a source
+  // limit with free space beyond it can offer a slowdown.
+  const structuralLimit = siblings.reduce((limit, sibling) => {
+    if (sibling.id === action.id) return limit;
+    const { start: siblingStart, end: siblingEnd } = mountedRange(sibling, fps);
+    if (isLeft && siblingStart < start && siblingEnd > limit) return Math.min(start, siblingEnd);
+    if (!isLeft && siblingStart >= start) return Math.min(limit, Math.max(end, siblingStart));
+    return limit;
+  }, isLeft ? 0 : hardEnd === undefined ? Infinity : Math.floor(hardEnd * fps + 1e-8) / fps);
+  const rawSourceLimit = retime ? undefined : sourceEdgeLimit(source, { start, end }, dir);
+  const sourceLimit = rawSourceLimit === undefined ? undefined : isLeft
+    ? Math.ceil(rawSourceLimit * fps - 1e-8) / fps
+    : Math.floor(rawSourceLimit * fps + 1e-8) / fps;
+  const limit = isLeft ? Math.max(structuralLimit, sourceLimit ?? -Infinity)
+    : Math.min(structuralLimit, sourceLimit ?? Infinity);
+  const offerRetimeAt = source.isVideo && sourceLimit !== undefined
+    && (isLeft ? sourceLimit > structuralLimit : sourceLimit < structuralLimit)
+    ? sourceLimit : undefined;
+  const minimumDuration = retime
+    ? Math.max(1, secondsToFrames(Math.max(retime.minimumDuration, source.playableDuration / retime.maximumSpeed), fps)) / fps
+    : 1 / fps;
   return {
-    maxEnd: action.start + Math.max(0, assetDuration - from) / speed,
+    initialStart: start,
+    initialEnd: end,
+    ...(isLeft ? { minStart: limit } : { maxEnd: limit }),
+    fps,
+    minimumDuration,
+    offerRetimeAt,
   };
 };
 
@@ -263,6 +272,7 @@ export const resolveClipEdgeResizeContext = (
   edge: ResizeDir,
   dataRef: MutableRefObject<TimelineData | null>,
   hardDurationSeconds?: number,
+  retimeMode?: ClipRetimeMode,
 ): {
   initialBoundaryTime: number;
   context: ClipEdgeResizeContext;
@@ -312,18 +322,15 @@ export const resolveClipEdgeResizeContext = (
     }
   }
 
-  const mediaLimits = getMediaResizeLimits(dataRef.current, action, edge);
   const hardMaximumEnd = edge === 'right'
     && typeof hardDurationSeconds === 'number'
     && Number.isFinite(hardDurationSeconds)
     ? hardDurationSeconds
     : undefined;
-  const maxEnd = typeof mediaLimits.maxEnd === 'number' && typeof hardMaximumEnd === 'number'
-    ? Math.min(mediaLimits.maxEnd, hardMaximumEnd)
-    : mediaLimits.maxEnd ?? hardMaximumEnd;
+  const mediaLimits = getMediaResizeLimits(dataRef.current, action, row.actions, edge, hardMaximumEnd, retimeMode);
 
   return {
-    initialBoundaryTime: edge === 'left' ? action.start : action.end,
+    initialBoundaryTime: edge === 'left' ? mediaLimits.initialStart ?? action.start : mediaLimits.initialEnd ?? action.end,
     siblingTimes: [
       ...collectSiblingTimes(row.actions, [action.id]),
       ...(edge === 'right'
@@ -337,8 +344,8 @@ export const resolveClipEdgeResizeContext = (
       clipId: action.id,
       initialStart: action.start,
       initialEnd: action.end,
+      ...(hardMaximumEnd !== undefined ? { maxEnd: hardMaximumEnd } : {}),
       ...mediaLimits,
-      ...(typeof maxEnd === 'number' ? { maxEnd } : {}),
     },
   };
 };
@@ -372,6 +379,7 @@ export const computeResizePreview = (
   updates: ClipEdgeResizeUpdate[];
   overrides: Record<string, ResizeOverride>;
   clampedHighlight: boolean;
+  sourceLimitExceeded: boolean;
 } => {
   const rawBoundaryTime = pixelToTime(clientX - session.cursorOffsetPx);
   const snapThresholdSeconds = SNAP_THRESHOLD_PX / pixelsPerSecond;
@@ -379,7 +387,8 @@ export const computeResizePreview = (
   let limitClamped = false;
 
   if (session.context.kind === 'free') {
-    const initialClamp = clampFreeBoundaryTime(session.context, session.edge, boundaryTime, minDuration);
+    const minimum = session.context.minimumDuration ?? minDuration;
+    const initialClamp = clampFreeBoundaryTime(session.context, session.edge, boundaryTime, minimum);
     boundaryTime = initialClamp.boundaryTime;
     limitClamped = initialClamp.limitClamped;
   }
@@ -389,12 +398,17 @@ export const computeResizePreview = (
   }
 
   if (session.context.kind === 'free') {
-    const snappedClamp = clampFreeBoundaryTime(session.context, session.edge, boundaryTime, minDuration);
+    const { fps, minimumDuration } = session.context;
+    if (fps !== undefined) boundaryTime = snapToFrameGrid(boundaryTime, fps);
+    const snappedClamp = clampFreeBoundaryTime(session.context, session.edge, boundaryTime, minimumDuration ?? minDuration);
     boundaryTime = snappedClamp.boundaryTime;
     limitClamped = limitClamped || snappedClamp.limitClamped;
   }
 
   const resizeResult = applyClipEdgeMove(session.context, session.edge, boundaryTime);
+  const sourceLimit = session.context.kind === 'free' ? session.context.offerRetimeAt : undefined;
+  const sourceLimitExceeded = sourceLimit !== undefined
+    && (session.edge === 'left' ? rawBoundaryTime < sourceLimit - 1e-8 : rawBoundaryTime > sourceLimit + 1e-8);
   const clampedHighlight = session.context.kind === 'group'
     ? resizeResult.wasClamped
     : session.context.kind === 'free'
@@ -405,6 +419,7 @@ export const computeResizePreview = (
     updates: resizeResult.updates,
     overrides: getOverrideMapForUpdates(session, resizeResult.updates),
     clampedHighlight,
+    sourceLimitExceeded,
   };
 };
 

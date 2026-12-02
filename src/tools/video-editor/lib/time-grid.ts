@@ -71,8 +71,7 @@ export const snapToFrameGrid = (seconds: number, fps: number): number => {
 
 /**
  * Sequence duration (in frames) for a media clip, derived from its **trim
- * window** — the same rounded window `getSanitizedMediaTrimProps` hands to
- * `<Video trimBefore/trimAfter>`.
+ * window**, for callers that work with integer source frames.
  *
  * Why not `round(((to−from)/speed)·fps)`: that rounds a *different* quantity
  * than the trim window the player cuts at, and whenever

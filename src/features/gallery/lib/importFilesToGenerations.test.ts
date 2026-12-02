@@ -3,6 +3,7 @@ import {
   RUNTIME_MEDIA_IMPORT_MAX_BYTES,
   type PreparedMediaImport,
 } from '@/tools/video-editor/data/AssetResolver';
+import { extractVideoMetadata } from '@/shared/lib/media/videoMetadata';
 import {
   importFilesToGenerations,
   type FileImportProgress,
@@ -12,6 +13,8 @@ const { prepareMediaImport, providerProject } = vi.hoisted(() => ({
   prepareMediaImport: vi.fn(),
   providerProject: vi.fn(),
 }));
+
+vi.mock('@/shared/lib/media/videoMetadata', () => ({ extractVideoMetadata: vi.fn() }));
 
 vi.mock('@/integrations/runtime/dataProvider', () => ({
   RuntimeDataProvider: class {
@@ -65,6 +68,9 @@ describe('importFilesToGenerations', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     prepareMediaImport.mockImplementation(async (input: File) => receipt(input));
+    vi.mocked(extractVideoMetadata).mockResolvedValue({
+      duration_seconds: 45.375, frame_rate: 24, total_frames: 1089, width: 768, height: 432, file_size: 2111051,
+    });
   });
 
   afterEach(() => {
@@ -96,10 +102,12 @@ describe('importFilesToGenerations', () => {
       mediaType: input.type,
     })));
     expect(prepareMediaImport).toHaveBeenCalledTimes(3);
+    expect(extractVideoMetadata).toHaveBeenCalledExactlyOnceWith(files[1]);
     files.forEach((input, index) => {
       expect(prepareMediaImport).toHaveBeenNthCalledWith(index + 1, input, {
         filename: input.name,
         mediaType: input.type,
+        ...(index === 1 ? { durationSeconds: 45.375 } : {}),
       });
       expect(prepareMediaImport.mock.calls[index][0]).toBe(input);
       expect(options.onProgress.mock.calls
@@ -112,6 +120,17 @@ describe('importFilesToGenerations', () => {
     expect(options.queryClient.invalidateQueries).toHaveBeenCalledExactlyOnceWith({
       queryKey: ['runtime', 'unified-generations', 'project', PROJECT],
     });
+  });
+
+  it('fails unreadable videos before Runtime creates a catalog entry', async () => {
+    const video = file('unreadable.mp4', 'video/mp4');
+    const error = new Error('Failed to load video metadata');
+    vi.mocked(extractVideoMetadata).mockRejectedValueOnce(error);
+
+    expect(await importFilesToGenerations([video], makeOptions())).toEqual([
+      { file: video, index: 0, status: 'failed', reason: 'import-failed', error },
+    ]);
+    expect(prepareMediaImport).not.toHaveBeenCalled();
   });
 
   it('rejects unsupported and oversized inputs individually and keeps eligible successes', async () => {

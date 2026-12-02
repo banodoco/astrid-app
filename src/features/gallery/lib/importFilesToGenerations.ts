@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { RuntimeDataProvider } from '@/integrations/runtime/dataProvider';
 import { assertRuntimeMediaImportSize } from '@/tools/video-editor/data/AssetResolver';
+import { extractVideoMetadata } from '@/shared/lib/media/videoMetadata';
 import { unifiedGenerationQueryKeys } from '@/shared/lib/queryKeys/unified';
 
 type FileImportIdentity = {
@@ -100,10 +101,19 @@ export async function importFilesToGenerations(
         }
 
         result = await withImportSlot(async () => {
+          let durationSeconds: number | undefined;
+          if (file.type.startsWith('video/')) {
+            const metadata = await extractVideoMetadata(file);
+            durationSeconds = metadata.duration_seconds;
+            if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+              throw new Error('The video has no readable duration');
+            }
+          }
           provider ??= new RuntimeDataProvider({ projectId: runtimeProjectId });
           const mediaImport = await provider.prepareMediaImport(file, {
             filename: file.name,
             mediaType: file.type,
+            ...(durationSeconds === undefined ? {} : { durationSeconds }),
           });
           if (mediaImport.provider !== 'runtime' || mediaImport.project !== runtimeProjectId) {
             throw new Error('Runtime media import identity does not match the selected project');

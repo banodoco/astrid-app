@@ -98,7 +98,7 @@ jobs:
       # reading only the existing vision-published feed. Remove this conditional witness
       # once the Dev exporter is integrated and its published feed carries roadmap.
       - name: Checkout exact Dev roadmap source for candidate screenshots
-        if: github.event_name == 'pull_request' && github.head_ref == 'feature/vision-roadmap'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'feature/vision-roadmap' || github.head_ref == 'release/16/vision-roadmap')
         uses: actions/checkout@v4
         with:
           repository: banodoco/astrid-dev
@@ -106,7 +106,7 @@ jobs:
           path: .vision-roadmap-source
           persist-credentials: false
       - name: Export real candidate roadmap feed
-        if: github.event_name == 'pull_request' && github.head_ref == 'feature/vision-roadmap'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'feature/vision-roadmap' || github.head_ref == 'release/16/vision-roadmap')
         working-directory: .vision-roadmap-source
         run: |
           bash env/otto-setup.sh

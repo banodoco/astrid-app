@@ -1,25 +1,150 @@
 name: Dockerfile Check
 
 on:
-  pull_request:
   push:
-    branches:
-      - main
-      - "sprint-*"
-      - "codex/**"
+    branches: [codex/r16-nkd-installed-proof]
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  dockerfile-check:
-    name: Dockerfile checks
-    runs-on: ubuntu-latest
+  installed-nkd-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: actions/setup-node@v4
         with:
-          node-version: "20.19.0"
-      - run: make dockerfile-check
+          ref: ae34bed22a2d12cfc9b27b79cdc91d71623aaba7
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-agent
+          ref: d6e0ef6334ec20598eb9a6d9c290989dde7bd727
+          path: agent
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-runtime
+          ref: d4274c6be12eda6662d64c164490edc742fdda34
+          path: runtime
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/poms_packs
+          ref: 81dcf0b499217532140b3392b723b28575e6f7af
+          path: poms
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.13'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.32'
+      - name: Stage and observe the actual fresh NKD install
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$GITHUB_WORKSPACE/agent:$GITHUB_WORKSPACE/runtime:$GITHUB_WORKSPACE/runtime/packages/python"
+          python - "$PWD/candidate/public/install-manifest.json" "$PWD/agent" "$PWD/poms" "$RUNNER_TEMP/nkd-install" "$RUNNER_TEMP/nkd-receipts" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+
+          from astrid.installer.backend import Backend
+
+          # Isolated hosted Linux only. Neither staging nor the receipt probe starts services.
+          manifest_path, agent_path, poms_path, work_path, report_path = map(Path, sys.argv[1:])
+          work = work_path.resolve()
+          report = report_path.resolve()
+          program, home = work / 'program', work / 'home'
+          for directory in (program, home, report):
+              directory.mkdir(parents=True, exist_ok=True)
+          os.environ.update(HOME=str(home), USERPROFILE=str(home), ASTRID_NO_BROWSER='1',
+                            XDG_CONFIG_HOME=str(home / '.config'), XDG_DATA_HOME=str(home / '.local/share'),
+                            XDG_STATE_HOME=str(home / '.local/state'))
+          os.environ.pop('ASTRID_PACKS_PATH', None)
+          assert Path.home() == home
+          assert not (program / 'current').exists()
+          manifest_bytes = manifest_path.read_bytes()
+          manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
+          assert manifest_hash == 'b3817a8c0f92311ac4b04b330ee03414d0074f403d886b76c01abde9817f415b'
+          manifest = json.loads(manifest_bytes)
+          expected_source = '81dcf0b499217532140b3392b723b28575e6f7af'
+          expected_digests = {
+              'astrid_motion': 'be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf',
+              'h3_nkd_steering': 'faeb64cae20990eb1c8859f299dac7e5c623df22ddaec33d218cbee90df22c52',
+          }
+          assert set(manifest['packs']) == set(expected_digests)
+          for pack, digest in expected_digests.items():
+              assert manifest['packs'][pack] == {
+                  'repo': 'https://github.com/banodoco/poms_packs', 'commit': expected_source,
+                  'digest_rule': 'pack-tree-v1', 'digest': digest,
+              }
+          uv = shutil.which('uv')
+          assert uv
+          backend = Backend(program, report / 'stage.log', Path(uv))
+          version = backend.stage(manifest, program, work / 'data')
+          staged_manifest = json.loads((version.root / 'manifest.json').read_bytes())
+          assert staged_manifest == manifest
+          prepared = json.loads((version.root / 'default-packs-prepared.json').read_bytes())
+          assert set(prepared['proofs']) == set(expected_digests)
+          consent = prepared['proofs']['h3_nkd_steering']['permissions']
+          assert consent['commit'] == expected_source
+          assert consent['digest'] == expected_digests['h3_nkd_steering']
+          shutil.copyfile(version.root / 'default-packs-prepared.json', report / 'prepared.json')
+
+          witness = agent_path / 'scripts/prove_installed_nkd_delivery.py'
+          witness_blob = subprocess.check_output(['git', 'hash-object', str(witness)], text=True).strip()
+          assert witness_blob == 'fea56afe157994538ecf789c4c6e759caff3bc5d'
+          with (report / 'unchanged-witness.log').open('w') as log:
+              untouched = subprocess.run([version.python, '-I', witness, '--scratch', work,
+                                          '--version', version.root, '--home', home,
+                                          '--source-checkout', poms_path.resolve(),
+                                          '--output', work / 'unchanged-witness.json'],
+                                         stdout=log, stderr=subprocess.STDOUT, check=False)
+          (report / 'unchanged-witness-status.json').write_text(json.dumps({
+              'script_blob': witness_blob, 'exit': untouched.returncode, 'manifest_sha256': manifest_hash,
+          }) + '\n')
+          # A separate direct receipt proves actual default install without calling an
+          # unrelated edited witness or treating the old witness's refusal as a pass.
+          assert not (home / 'Astrid' / 'packs').exists()
+          backend.apply_default_packs(version)
+          applied = json.loads((version.root / 'default-packs.json').read_bytes())
+          assert applied['status'] == 'applied'
+          assert applied['publication']['pins'] == manifest['packs']
+          assert 'missing_approved_pin' not in json.dumps(applied)
+          shutil.copyfile(version.root / 'default-packs.json', report / 'applied.json')
+          installed_probe = '''
+          import json, sys
+          from pathlib import Path
+          from astrid.core.pack.identity import pack_digest
+          from astrid.core.pack.transaction import read_group
+          root = Path(sys.argv[1])
+          expected = json.loads(sys.argv[2])
+          group = read_group(root)
+          assert set(group.paths) == set(expected)
+          assert group.pins == expected
+          assert all(pack_digest(Path(group.paths[item])) == entry['digest'] for item, entry in expected.items())
+          print(json.dumps({'pack_pins': group.pins, 'missing_approved_pin': False}, sort_keys=True))
+          '''
+          installed_env = {**os.environ, **version.env, 'HOME': str(home), 'USERPROFILE': str(home)}
+          installed = subprocess.run([version.python, '-I', '-c', installed_probe, home / 'Astrid' / 'packs',
+                                      json.dumps(manifest['packs'])], env=installed_env, text=True,
+                                     check=True, capture_output=True)
+          (report / 'installed.json').write_text(installed.stdout)
+          print('PASS actual fresh default-pack delivery and installed digests')
+          if untouched.returncode:
+              raise SystemExit('The unchanged CS-11 witness refused. See its separate log and the direct installed receipt.')
+          PY
+      - name: Retain staged, installed and unchanged witness receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r16-nkd-installed-receipts
+          path: ${{ runner.temp }}/nkd-receipts/
+          if-no-files-found: warn

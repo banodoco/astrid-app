@@ -42,17 +42,19 @@ export async function checkHostedUpdate(health: InstallerUpdateHealth, fetchImpl
     if (!manifestRequired || typeof manifestRequired !== 'object' || Array.isArray(manifestRequired)) throw new Error('Required update information was invalid');
     const required = manifestRequired as Record<string, unknown>;
     requiredRelease = releaseNumber(required.release);
-    if (typeof required.reason !== 'string' || !required.reason.trim()) throw new Error('Required update information was invalid');
+    if (requiredRelease > servedRelease || typeof required.reason !== 'string' || !required.reason.trim()) throw new Error('Required update information was invalid');
     requiredReason = required.reason;
   }
+  const metadata = readVersionMetadata(manifest);
   const behind = installedRelease < servedRelease;
   const app = APP_BUILD || build.app;
   const managedBy = health.identity?.managed_by;
   return {
     release: installedRelease, app, servedRelease, servedApp: build.app, behind,
-    ...readVersionMetadata(manifest),
+    ...metadata,
     managedBy: typeof managedBy === 'string' ? managedBy : null,
     resolution: { installedRelease, servedRelease,
+      ...(metadata.versions === undefined ? {} : { versions: metadata.versions }),
       ...(requiredRelease === undefined ? {} : { requiredRelease, requiredReason }),
       releaseBehind: behind },
   };
@@ -71,10 +73,16 @@ export async function checkLocalUpdate(fetchImpl: typeof fetch = fetch): Promise
   const servedRelease = body.servedRelease === undefined ? 0 : releaseNumber(body.servedRelease);
   const requiredRelease = body.requiredRelease === undefined ? undefined : releaseNumber(body.requiredRelease);
   const requiredReason = typeof body.requiredReason === 'string' ? body.requiredReason : undefined;
+  if (requiredRelease === undefined ? body.requiredReason !== undefined
+    : requiredRelease > servedRelease || !requiredReason?.trim()) {
+    throw new Error('Required update information was invalid');
+  }
+  const metadata = readVersionMetadata(body);
   // The launcher says why an install cannot update itself (today only "source"); keep it so the one line can explain it.
   const updateReason = body.reason === 'source' ? 'source' as const : undefined;
   return { release, app: body.app, servedRelease, servedApp: body.servedApp, behind: body.behind, managedBy: null, selfUpdate: body.self_update === true,
-    ...readVersionMetadata(body),
-    resolution: { installedRelease: release, servedRelease, ...(requiredRelease === undefined ? {} : { requiredRelease, requiredReason }), releaseBehind: body.behind,
+    ...metadata,
+    resolution: { installedRelease: release, servedRelease,
+      ...(metadata.versions === undefined ? {} : { versions: metadata.versions }), ...(requiredRelease === undefined ? {} : { requiredRelease, requiredReason }), releaseBehind: body.behind,
       ...(updateReason ? { updateReason } : {}) } };
 }

@@ -126,7 +126,7 @@ export function RuntimeConnectorRecoveryBanner({
   const failure = describeFailure(error);
   const restartBrief = buildWorkspaceRestartBrief({ error, connectionUrl: safeUrl, projectId, timelineId });
   const authenticationFailed = error instanceof RuntimeAuthenticationError;
-  const updateResolution = resolveUpdate({ ...operation.releaseStatus?.resolution, runtime: error instanceof RuntimeUnavailableError ? 'unreachable' : undefined, pageStale, compatibility: error instanceof RuntimeCompatibilityError ? error : undefined, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason });
+  const updateResolution = resolveUpdate({ ...operation.releaseStatus?.resolution, versions: operation.releaseStatus?.versions, runtime: error instanceof RuntimeUnavailableError ? 'unreachable' : undefined, pageStale, compatibility: error instanceof RuntimeCompatibilityError ? error : undefined, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason });
   const schemaUpdate = updateResolution.card === 'update';
   const typedFailure = authenticationFailed || error instanceof RuntimeCompatibilityError || error instanceof RuntimeUnavailableError && (error.failureKind === "admission" || error.failureKind === "storage");
   const visibleFailureSummary = failureSummary?.trim()
@@ -171,7 +171,7 @@ export function RuntimeConnectorRecoveryBanner({
   if (schemaUpdate) return (
     <div role="alert" data-testid="runtime-connector-alert" className="fixed left-1/2 top-16 z-[100110] w-[min(56rem,calc(100%-2rem))] -translate-x-1/2 rounded-xl border border-border bg-background p-4 shadow-xl sm:flex sm:items-start sm:justify-between sm:gap-6">
       <div className="min-w-0 sm:max-w-sm">
-        <p className="text-sm font-medium text-foreground">Update Astrid</p>
+        <p className="text-sm font-medium text-foreground">{updateResolution.title ?? 'Update Astrid'}</p>
         <p className="mt-1 text-xs text-muted-foreground">{updateResolution.body} Your draft and undo history stay open.</p>
       </div>
       <div className="mt-3 w-full sm:mt-0 sm:max-w-sm"><UpdateResolutionActions resolution={updateResolution} operation={operation} /></div>

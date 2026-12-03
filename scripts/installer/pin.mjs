@@ -77,6 +77,33 @@ async function readAgentSources(agentSha, reader = readRaw) {
   };
 }
 
+// Sorted keys make the tuple independent of key order and whitespace, so a pure
+// reformat of the manifest is not a tuple change. Any value change is.
+export function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+  }
+  return value;
+}
+
+export function validateRequired(manifest, release, label) {
+  if (!Object.hasOwn(manifest, 'required')) return;
+  const { required } = manifest;
+  if (!required || typeof required !== 'object' || Array.isArray(required)) {
+    throw new Error(`${label} required must be an object`);
+  }
+  if (!Number.isSafeInteger(required.release) || required.release < 0) {
+    throw new Error(`${label} required.release must be a non-negative integer`);
+  }
+  if (required.release > release) {
+    throw new Error(`${label} required.release ${required.release} exceeds release ${release}`);
+  }
+  if (typeof required.reason !== 'string' || !required.reason.trim()) {
+    throw new Error(`${label} required.reason must be a non-empty string`);
+  }
+}
+
 // pin.mjs never writes `release`. A change to the install tuple must raise
 // `release` by exactly 1 in the same change; release-guard enforces that.
 // `--require` sets the floor to the manifest's own release, the one being published. Bump release first:
@@ -110,6 +137,9 @@ async function pin(agentSha, reason) {
 }
 
 export async function checkManifest(manifest, reader = readRaw) {
+  const release = Object.hasOwn(manifest ?? {}, 'release') ? manifest.release : 0;
+  if (!Number.isSafeInteger(release) || release < 0) throw new Error('install-manifest.json release must be a non-negative integer');
+  validateRequired(manifest ?? {}, release, 'install-manifest.json');
   const agentSha = manifest?.agent?.sha;
   if (!/^[0-9a-f]{40}$/.test(agentSha ?? '')) throw new Error('install-manifest.json agent.sha must be a full commit SHA');
   const runtimeSha = await readAgentRuntime(agentSha, reader);
@@ -124,12 +154,13 @@ export async function checkManifest(manifest, reader = readRaw) {
     if (manifest[name] === undefined) {
       throw new Error(`install-manifest.json is missing the ${name} block; run pin.mjs ${agentSha}`);
     }
-    if (JSON.stringify(manifest[name]) !== JSON.stringify(sources[name])) {
+    if (JSON.stringify(canonical(manifest[name])) !== JSON.stringify(canonical(sources[name]))) {
       throw new Error(`install-manifest.json ${name} does not match Agent ${agentSha} pins; run pin.mjs ${agentSha}`);
     }
   }
   const schemaDigest = await runtimeSchemaDigest(runtimeSha, reader);
-  if (manifest.runtime?.schema_digest !== schemaDigest) {
+  const actualDigest = manifest.runtime?.schema_digest;
+  if (typeof actualDigest !== 'string' || !/^sha256:[0-9a-fA-F]{64}$/.test(actualDigest) || actualDigest.toLowerCase() !== schemaDigest) {
     throw new Error(`install-manifest.json runtime.schema_digest ${manifest.runtime?.schema_digest ?? '(missing)'} does not match Runtime ${runtimeSha} contract digest ${schemaDigest}`);
   }
   return `Manifest pins agent ${agentSha}, Runtime ${runtimeSha}, and ${schemaDigest}.`;

@@ -2,11 +2,11 @@
   "schema_version": 1,
   "release": 16,
   "agent": {
-    "sha": "dc45d97c6bc2734cbfb9b2a25b43cb40ed5757e5"
+    "sha": "d6e0ef6334ec20598eb9a6d9c290989dde7bd727"
   },
   "runtime": {
-    "sha": "686ca695469bda48cd40a70824c4ccef2a137284",
-    "schema_digest": "sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2"
+    "sha": "d4274c6be12eda6662d64c164490edc742fdda34",
+    "schema_digest": "sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61"
   },
   "packs": {
     "astrid_motion": {
@@ -122,7 +122,7 @@
     }
   },
   "vibecomfy": {
-    "sha": "55c3948212d23cf037fae8a4c6faad77d33e7279"
+    "sha": "c6c897c24556cadf6b36b0ec2e8235bcfad3600c"
   },
   "lifecycle": {
     "repo": "https://github.com/banodoco/runpod-lifecycle.git",
@@ -132,5 +132,31 @@
   "required": {
     "release": 15,
     "reason": "This update fixes renders that could fail on a fresh install, keeps large projects saving reliably, and makes updates and rollbacks safer."
+  },
+  "version": "0.1.0",
+  "versions": {
+    "1": "0.0.1",
+    "2": "0.0.2",
+    "3": "0.0.3",
+    "4": "0.0.4",
+    "5": "0.0.5",
+    "6": "0.0.6",
+    "7": "0.0.7",
+    "8": "0.0.8",
+    "9": "0.0.9",
+    "10": "0.0.10",
+    "11": "0.0.11",
+    "12": "0.0.12",
+    "13": "0.0.13",
+    "14": "0.0.14",
+    "15": "0.0.15",
+    "16": "0.1.0"
+  },
+  "app": {
+    "sha": "f5ac9a2f3625b78b3de78bdcb5a3b0dd622556d2"
+  },
+  "source": {
+    "repo": "https://github.com/banodoco/astrid-dev",
+    "sha": "d0002b5da78e799ebd2873f1fd6e0f2a97706688"
   }
 }

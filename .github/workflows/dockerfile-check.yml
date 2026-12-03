@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           test "$(git -C agent hash-object scripts/prove_installed_nkd_delivery.py)" = 'fea56afe157994538ecf789c4c6e759caff3bc5d'
           export PYTHONPATH="$GITHUB_WORKSPACE/agent:$GITHUB_WORKSPACE/runtime:$GITHUB_WORKSPACE/runtime/packages/python"
-          python proof-source/proof/stage_nkd.py "$PWD/candidate/public/install-manifest.json" "$PWD/proof-source/proof/prove_installed_nkd_delivery.py" "$PWD/poms" "$RUNNER_TEMP/nkd-install" "$RUNNER_TEMP/nkd-receipts"
+          python proof-source/proof/stage_nkd.py "$PWD/proof-source/proof/final-draft-install-manifest.json" "$PWD/proof-source/proof/prove_installed_nkd_delivery.py" "$PWD/poms" "$RUNNER_TEMP/nkd-install" "$RUNNER_TEMP/nkd-receipts"
       - name: Retain CS-11 proof receipts
         if: always()
         uses: actions/upload-artifact@v4

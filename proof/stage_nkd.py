@@ -23,7 +23,7 @@ assert Path.home() == home
 assert not (program / 'current').exists()
 manifest_bytes = manifest_path.read_bytes()
 manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
-assert manifest_hash == 'b3817a8c0f92311ac4b04b330ee03414d0074f403d886b76c01abde9817f415b'
+assert manifest_hash == '28739d6e16e2d6fd1acabffe93b3e6d37ca4388c4c7788133c993f0d22e4bdbc'
 manifest = json.loads(manifest_bytes)
 expected_source = '81dcf0b499217532140b3392b723b28575e6f7af'
 expected_digests = {

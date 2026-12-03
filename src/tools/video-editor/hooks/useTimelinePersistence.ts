@@ -34,6 +34,7 @@ import {
   type TimelineDraftRecord,
   saveTimelineDraft,
 } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
+import type { OutboxScope } from '../commands/commitOutbox.ts';
 import { recordShotTimelinePhase } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
 import { recordTimelineSaveMark } from '@/tools/video-editor/lib/timeline-save-marks.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
@@ -1180,24 +1181,22 @@ export function useTimelinePersistence({
   const writeRecoverySnapshot = useCallback((snapshot: ReturnType<typeof buildRecoverySnapshot>) => {
     const { draft, draftBaseVersion, recoveryMetadata, draftOwnerId, draftIdentity, baseHead: head } = snapshot;
     snapshot.session.recoveryWrites = (snapshot.session.recoveryWrites ?? 0) + 1;
+    const previousWrite = draftWriteChainRef.current;
+    const write = async (outboxOwnerId?: string, outboxScope?: OutboxScope) => {
+      await previousWrite.catch(() => {});
+      if (typeof indexedDB === 'undefined') throw new Error('Durable timeline storage is unavailable.');
+      await saveTimelineDraft(timelineId, draft, draftBaseVersion, {
+        ...recoveryMetadata,
+        ...(provider.saveTimelineAtHead ? {
+          baseHeadRevisionId: head?.headRevisionId,
+          baseHeadProjectId: head?.projectId,
+          baseHeadTimelineId: head?.timelineId,
+        } : {}),
+        ownerId: draftOwnerId, outboxOwnerId, outboxScope, draftIdentity,
+      });
+    };
     const draftWrite = (persistenceEnabled
-      ? draftWriteChainRef.current
-        .catch(() => {})
-        .then(() => {
-          if (typeof indexedDB === 'undefined') throw new Error('Durable timeline storage is unavailable.');
-          const write = (outboxOwnerId?: string) => saveTimelineDraft(timelineId, draft, draftBaseVersion, {
-            ...recoveryMetadata,
-            ...(provider.saveTimelineAtHead ? {
-              baseHeadRevisionId: head?.headRevisionId,
-              baseHeadProjectId: head?.projectId,
-              baseHeadTimelineId: head?.timelineId,
-            } : {}),
-            ownerId: draftOwnerId,
-            outboxOwnerId,
-            draftIdentity,
-          });
-          return snapshot.session.localDocumentSave?.writeRecoveryDraft?.(write) ?? write();
-        })
+      ? snapshot.session.localDocumentSave?.writeRecoveryDraft?.(write) ?? write()
       : Promise.resolve()).then(() => { snapshot.session.storageFailure = undefined; }, (error: unknown) => {
         snapshot.session.storageFailure = error;
         recordDraftReloadFailure();
@@ -1223,7 +1222,7 @@ export function useTimelinePersistence({
       try {
         localCapture = session.localDocumentSave.capture({
           ...snapshot.draft, bundle: snapshot.wireBundle, head: snapshot.baseHead,
-        }, gestureBasis);
+        }, gestureBasis, snapshot.draftOwnerId);
       } catch (error) { localCapture = Promise.reject(error); }
       // An edit can be reverted only to the screen state it was authored on;
       // consume that state so a later unrelated schedule cannot reuse it. The

@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ApiError } from '@/integrations/runtime/generated.ts';
-import { toOutboxJson } from './commitOutbox.ts';
+import { toOutboxJson, type OutboxRecord } from './commitOutbox.ts';
 import { createLocalSaveSession, type LocalSaveSession } from './localSaveSession.ts';
 import { fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
 import { environment, scope } from './__tests__/localSaveSessionEnvironment.ts';
@@ -41,6 +41,19 @@ async function assertModel(env: ReturnType<typeof environment>, session: LocalSa
     expect(row!.pending.outcome.kind).toBe('retry');
     expect(row!.pending.intentId).toBe(row!.intents[0].id);
   }
+}
+
+/** Release 16 owner record: the original intent chain and wire request are
+ * persisted with a rejected authorization outcome (rather than a retry). */
+function release16RejectedAuthorizationFixture(row: OutboxRecord): OutboxRecord {
+  if (!row.pending) throw new Error('fixture requires a persisted request');
+  return {
+    scope: structuredClone(row.scope), ownerId: row.ownerId, generation: row.generation,
+    intents: structuredClone(row.intents),
+    pending: { intentId: row.pending.intentId, request: structuredClone(row.pending.request),
+      outcome: { kind: 'rejected', error: { kind: 'authorization', message: 'Sign in again' } } },
+    ...(row.accepted ? { accepted: structuredClone(row.accepted) } : {}),
+  };
 }
 
 const moved = () => new ApiError(409, 'conflict', 'moved', '', { status: 'conflict', reason: 'value_conflict' });
@@ -285,10 +298,13 @@ describe('local save scripted model', () => {
       const wire = structuredClone(env.send.mock.calls[0]);
       await first.dispose();
       if (name === 'Release 16 authorization') {
-        // A Release 16 owner row already persisted as permanently rejected.
-        const legacy = structuredClone(row);
-        legacy.pending!.outcome = { kind: 'rejected', error: { kind: 'authorization', message: 'Sign in again' } };
+        const legacy = release16RejectedAuthorizationFixture(row);
+        expect(legacy).toMatchObject({ scope, ownerId: row.ownerId, generation: row.generation,
+          intents: row.intents, pending: { intentId: row.intents[0].id, request: row.pending!.request,
+            outcome: { kind: 'rejected', error: { kind: 'authorization' } } } });
+        expect(legacy.intents).toHaveLength(2);
         await env.putRow(legacy);
+        expect((await env.outboxes.list(scope)).find(item => item.ownerId === row.ownerId)).toEqual(legacy);
       }
       const reopened = await env.mount();
       try {
@@ -378,12 +394,34 @@ describe('local save scripted model', () => {
     const env = environment();
     const session = await env.mount();
     try {
-      await edit(session, 1); await edit(session, 2);
-      env.send.mockRejectedValueOnce(moved());
+      await edit(session, 2); await edit(session, 4);
+      const originalLabel = (env.pair.document.parent_revision.payload as any).tracks[0].label;
+      // The scripted Runtime observes an Agent commit on the same field before
+      // it validates the stale local request. It returns moved on guard mismatch.
+      const agentDocument = structuredClone(env.pair.document) as any;
+      agentDocument.parent_revision.payload.config.tracks[0].label = 'Agent label';
+      agentDocument.parent_revision.payload.tracks[0].label = 'Agent label';
+      const agent = env.accepted(agentDocument, { revisionId: 'agent-r1', publicationId: 'agent-p1' });
+      const agentValue = (agent.canonicalDocument.parent_revision.payload as any).tracks[0].label;
+      let observedRequest: any;
+      let observedKey = '';
+      env.send.mockImplementationOnce(async (request, key) => {
+        observedRequest = structuredClone(request);
+        observedKey = key;
+        const expected = (request.commands[0].expect as any)['parent/track:V1::label'];
+        if (expected?.value !== agentValue) throw moved();
+        return agent;
+      });
       await expect(session.flush()).rejects.toThrow();
+      const guard = observedRequest.commands[0].expect['parent/track:V1::label'];
+      expect(guard).toEqual({ state: 'present', value: originalLabel });
+      expect(guard.value).not.toBe(agentValue);
+      expect(agentValue).toBe('Agent label');
       const [row] = await env.outboxes.list(scope);
-      expect(row.intents).toHaveLength(2);
+      expect(row.intents.map(item => (item.payload as any).label)).toEqual(['edit-2', 'edit-4']);
       expect(row.pending?.outcome).toMatchObject({ kind: 'rejected', error: { kind: 'conflict' } });
+      expect(row.pending?.request.key).toBe(observedKey);
+      expect(JSON.parse(row.pending!.request.body)).toEqual(observedRequest);
       // No resend or overwrite occurs before an explicit creator choice.
       expect(env.send).toHaveBeenCalledTimes(1);
       expect((await env.outboxes.list(scope))[0]).toEqual(row);

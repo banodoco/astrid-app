@@ -11,9 +11,15 @@
   "packs": {
     "astrid_motion": {
       "repo": "https://github.com/banodoco/poms_packs",
-      "commit": "349a40bf4ab78c10afad0b2075fe79c8d393d8a6",
+      "commit": "81dcf0b499217532140b3392b723b28575e6f7af",
       "digest_rule": "pack-tree-v1",
       "digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf"
+    },
+    "h3_nkd_steering": {
+      "repo": "https://github.com/banodoco/poms_packs",
+      "commit": "81dcf0b499217532140b3392b723b28575e6f7af",
+      "digest_rule": "pack-tree-v1",
+      "digest": "faeb64cae20990eb1c8859f299dac7e5c623df22ddaec33d218cbee90df22c52"
     }
   },
   "tools": {

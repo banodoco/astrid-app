@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -306,6 +307,72 @@ test('the CLI with --pins refuses a head whose runtime.sha disagrees with the Ap
     result.stderr.includes(`release guard refused: install-manifest.json runtime.sha ${SHA_C} does not match App runtime.lock.json source_commit ${SHA_B}`),
     result.stderr,
   );
+});
+
+test('rendered floor representations and equivalent tuple encodings agree with the guard', async () => {
+  const d3 = JSON.parse(await readFile(new URL('../../src/shared/lib/updates/__fixtures__/rendered-install-manifest.json', import.meta.url), 'utf8'));
+  const { required, ...noFloor } = d3;
+  const zero = { ...noFloor, required: { release: 0, reason: 'No floor yet' } };
+  // The Dev producer test renders these same parsed shapes. No floor can only
+  // pass on an unfloored base, never by erasing the approved D3 floor.
+  for (const manifest of [noFloor, zero, d3]) {
+    assert.match(checkReleaseGuard({ base: snapshot(manifest), head: snapshot(manifest) }), /install tuple unchanged/);
+  }
+  for (const head of [noFloor, zero]) {
+    assert.throws(() => checkReleaseGuard({ base: snapshot(d3), head: snapshot(head) }), /cannot remove a published floor/);
+  }
+  for (const floor of [null, [], 0, {}, { release: 17, reason: 'fix' }, { release: 15, reason: ' ' }]) {
+    assert.throws(() => checkReleaseGuard({ base: snapshot(d3), head: snapshot({ ...d3, required: floor }) }), /required/);
+  }
+  const reverse = (value) => Object.fromEntries(Object.entries(value).reverse());
+  const reordered = { ...d3, required: reverse(required), lifecycle: reverse(d3.lifecycle),
+    runtime: { ...d3.runtime, schema_digest: 'sha256:' + d3.runtime.schema_digest.slice(7).toUpperCase() } };
+  assert.match(checkReleaseGuard({ base: snapshot(d3), head: snapshot(reordered) }), /install tuple unchanged/);
+  assert.throws(() => checkReleaseGuard({ base: snapshot(d3), head: snapshot({ ...d3, required: { ...required, reason: 'Different reason' } }) }), /not the release being published/);
+  assert.throws(() => checkReleaseGuard({ base: snapshot(d3), head: snapshot({ ...d3, lifecycle: { ...d3.lifecycle, sha: SHA_A } }) }), /install tuple changed/);
+});
+
+test('pin check validates floors, compares source objects independent of key order and accepts digest hex case', async () => {
+  const rendered = JSON.parse(await readFile(new URL('../../src/shared/lib/updates/__fixtures__/rendered-install-manifest.json', import.meta.url), 'utf8'));
+  // An offline reader stands in for the pinned repositories; compute the actual
+  // digest over its contract bytes rather than bypassing runtimeSchemaDigest.
+  const bytes = Buffer.from('{"openapi":"fixture"}\n');
+  const name = Buffer.from('contract/openapi.json');
+  const nameLength = Buffer.alloc(4);
+  const bytesLength = Buffer.alloc(8);
+  nameLength.writeUInt32BE(name.length);
+  bytesLength.writeBigUInt64BE(BigInt(bytes.length));
+  const digest = 'sha256:' + createHash('sha256').update(nameLength).update(name).update(bytesLength).update(bytes).digest('hex');
+  const { required, ...base } = rendered;
+  const noFloor = { ...base, runtime: { ...base.runtime, schema_digest: digest } };
+  const zero = { ...noFloor, required: { release: 0, reason: 'No floor yet' } };
+  const d3 = { ...noFloor, required };
+  const reader = async (_repo, _sha, file) => {
+    if (file === 'runtime.lock.json') return Buffer.from(JSON.stringify({ source_commit: rendered.runtime.sha }));
+    if (file === 'astrid/packs/runpod/pins.json') return Buffer.from(JSON.stringify({ sources: {
+      vibecomfy: { revision: rendered.vibecomfy.sha },
+      lifecycle: { repository: rendered.lifecycle.repo, revision: rendered.lifecycle.sha, version: rendered.lifecycle.version },
+    } }));
+    if (file === 'contract/manifest.json') return Buffer.from(JSON.stringify({ openapi: 'openapi.json', schemas: [] }));
+    if (file === 'contract/openapi.json') return bytes;
+    throw new Error(`unexpected read of ${file}`);
+  };
+  for (const manifest of [noFloor, zero, d3]) assert.match(await checkManifest(manifest, reader), /Manifest pins agent/);
+  const reverse = (value) => Object.fromEntries(Object.entries(value).reverse());
+  const equivalent = { ...d3, lifecycle: reverse(d3.lifecycle), required: reverse(required),
+    runtime: { ...d3.runtime, schema_digest: 'sha256:' + digest.slice(7).toUpperCase() } };
+  assert.match(await checkManifest(equivalent, reader), /Manifest pins agent/);
+  for (const floor of [null, [], 0, {}, { release: -1, reason: 'fix' }, { release: 17, reason: 'fix' },
+    { release: 15, reason: '' }, { release: 15, reason: '  ' }]) {
+    await assert.rejects(() => checkManifest({ ...d3, required: floor }, reader), /required/);
+  }
+  for (const source of ['lifecycle', 'vibecomfy']) {
+    const missing = { ...d3 };
+    delete missing[source];
+    await assert.rejects(() => checkManifest(missing, reader), new RegExp(`missing the ${source} block`));
+    await assert.rejects(() => checkManifest({ ...d3, [source]: { ...d3[source], sha: SHA_A } }, reader), /does not match Agent/);
+  }
+  await assert.rejects(() => checkManifest({ ...d3, runtime: { ...d3.runtime, schema_digest: DIGEST } }, reader), /does not match Runtime/);
 });
 
 test('a later push to main never cancels the release guard for an earlier one', async () => {

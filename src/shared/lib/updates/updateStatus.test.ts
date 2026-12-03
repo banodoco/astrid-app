@@ -24,7 +24,11 @@ describe('update status queries', () => {
       expect(versionLabel(status.release, status.versions)).toBe('0.0.15');
       expect(versionLabel(status.servedRelease, status.versions)).toBe('0.1.0');
       expect(versionLabel(0, status.versions)).toBe('an earlier version');
-      expect(status.resolution).toMatchObject({ installedRelease: 15, servedRelease: 16, requiredRelease: 15 });
+      expect(status.resolution).toMatchObject({ installedRelease: 15, servedRelease: 16, requiredRelease: 15, versions: served.versions });
+      expect(versionLabel(1, status.resolution.versions)).toBe('0.0.1');
+      expect(versionLabel(10, status.resolution.versions)).toBe('0.0.10');
+      expect(versionLabel(16, status.resolution.versions)).toBe('0.1.0');
+      expect(versionLabel(0, status.resolution.versions)).toBe('an earlier version');
     }
   });
 
@@ -38,6 +42,7 @@ describe('update status queries', () => {
     for (const status of [hosted, local]) {
       expect(status.behind).toBe(true);
       expect(status.versions).toBeUndefined();
+      expect(status.resolution.versions).toBeUndefined();
       expect(status.version).toBeUndefined();
       expect(versionLabel(status.release, status.versions)).toBe('an earlier version');
     }
@@ -85,9 +90,42 @@ describe('update status queries', () => {
     }
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
-      .mockResolvedValueOnce(response({ release: 4, required: { release: 5, reason: 'Security fix' } }));
+      .mockResolvedValueOnce(response({ release: 4, required: { release: 4, reason: 'Security fix' } }));
     const required = await checkHostedUpdate(health(3), fetcher);
-    expect(required.resolution).toMatchObject({ requiredRelease: 5, requiredReason: 'Security fix' });
+    expect(required.resolution).toMatchObject({ requiredRelease: 4, requiredReason: 'Security fix' });
+  });
+
+  it('accepts the renderer floor variants and refuses malformed hosted/local floors', async () => {
+    // Dev's test_required renders each of these exact parsed manifest shapes.
+    const { required: d3, ...noFloor } = renderedManifest;
+    const zero = { release: 0, reason: 'No floor yet' };
+    const hosted = (manifest: object) => checkHostedUpdate(health(1), vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: renderedManifest.app.sha, release: 16 }))
+      .mockResolvedValueOnce(response(manifest)));
+    const local = (floor: object = {}) => checkLocalUpdate(vi.fn<typeof fetch>().mockResolvedValueOnce(response({
+      app: 'local-head', servedApp: renderedManifest.app.sha, release: 1, servedRelease: 16,
+      behind: true, version: renderedManifest.version, versions: renderedManifest.versions, ...floor,
+    })));
+    for (const required of [undefined, zero, d3]) {
+      const manifest = required === undefined ? noFloor : { ...noFloor, required };
+      const launcherFloor = required === undefined ? {} : { requiredRelease: required.release, requiredReason: required.reason };
+      for (const status of [await hosted(manifest), await local(launcherFloor)]) {
+        expect(status.resolution.requiredRelease).toBe(required?.release);
+        expect(status.resolution.requiredReason).toBe(required?.reason);
+        expect(versionLabel(status.resolution.installedRelease, status.resolution.versions)).toBe('0.0.1');
+      }
+    }
+    for (const invalid of [null, [], 0, {}, { release: -1, reason: 'fix' },
+      { release: 17, reason: 'fix' }, { release: '15', reason: 'fix' },
+      { release: 15, reason: '' }, { release: 15, reason: '  ' }]) {
+      await expect(hosted({ ...noFloor, required: invalid })).rejects.toThrow();
+    }
+    for (const invalid of [{ requiredRelease: null, requiredReason: 'fix' },
+      { requiredRelease: -1, requiredReason: 'fix' }, { requiredRelease: 17, requiredReason: 'fix' },
+      { requiredRelease: '15', requiredReason: 'fix' }, { requiredRelease: 15 },
+      { requiredRelease: 15, requiredReason: '  ' }, { requiredReason: 'fix' }]) {
+      await expect(local(invalid)).rejects.toThrow();
+    }
   });
 
   it('asks only the local launcher for git based status and rejects failed status reads', async () => {

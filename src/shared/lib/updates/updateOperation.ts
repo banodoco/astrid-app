@@ -5,6 +5,7 @@ import type { UpdateStatus } from './updateStatus.ts';
 import { checkHostedUpdate, checkLocalUpdate } from './updateStatus.ts';
 import { localUpdateStatus } from './pageUpdateStatus.ts';
 import { installedReleaseOf } from './installedRelease.ts';
+import { versionLabel, type ReleaseVersionMetadata } from './releaseVersion.ts';
 import { activeTransition, noteRelease, type UpdatedTransition } from './liveUpdate.ts';
 
 export interface UpdateOperationSnapshot {
@@ -285,6 +286,21 @@ function agentLines(value: unknown): readonly string[] | undefined {
   return lines.length ? lines : undefined;
 }
 
+/** The Agent's terminal receipt uses internal release numbers. Translate its copy only at the
+ * display boundary; keep the original receipt in the operation and never rewrite diagnostic paths. */
+export function localPageUpdateMessage(message: string, versions?: ReleaseVersionMetadata['versions']): string {
+  return message.split('\n').map((line) => {
+    if (line.startsWith('Details:')) return line;
+    return line
+      .replace(/\breleases before (\d+)\b/gi, (_, release: string) => {
+        const label = versionLabel(Number(release), versions);
+        return label === 'an earlier version' ? 'this version of Astrid' : `versions before ${label}`;
+      })
+      .replace(/\bRelease (\d+)\b(?!\.\d)/g, (_, release: string) => versionLabel(Number(release), versions))
+      .replace(/\ban unknown release\b/g, 'an earlier version');
+  }).join('\n');
+}
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   const parsed: unknown = await response.json().catch(() => null);
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
@@ -333,9 +349,9 @@ export class LocalPageUpdate {
       const result = body.result as { status?: unknown; message?: unknown } | undefined;
       if (response.ok && result && (result.status === 'updated' || result.status === 'up-to-date' || result.status === 'recovered')) {
         // A success with warnings carries the receipt's own lines (its headline, warning Next lines and Details); a plain success has one headline line.
-        const receiptLines = result.status === 'updated' ? agentLines(body.lines) ?? agentLines((result as { lines?: unknown }).lines) : undefined;
+        const receiptLines = agentLines(body.lines) ?? agentLines((result as { lines?: unknown }).lines);
         const updated = receiptLines && receiptLines.length > 1 ? receiptLines.join('\n') : 'Astrid updated.';
-        return this.set({ phase: 'done', status: result.status, message: result.status === 'updated' ? updated : result.status === 'up-to-date' ? 'Astrid is up to date.' : 'The update did not finish. Astrid was restored to its previous version.' });
+        return this.set({ phase: 'done', status: result.status, message: result.status === 'updated' ? updated : result.status === 'up-to-date' ? 'Astrid is up to date.' : receiptLines?.join('\n') ?? 'The update did not finish. Astrid was restored to its previous version.' });
       }
       // A settled run that did not update (or failed) carries the Agent's own
       // plain lines, its reason and the Next and Details lines included.

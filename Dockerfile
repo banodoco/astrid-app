@@ -23,6 +23,7 @@ COPY . .
 # authenticated gateway. The same app serves the public site and all tool routes.
 # Runtime credentials stay outside the image; visitor identity binds at connection.
 ARG VITE_API_TARGET_URL
+ARG RAILWAY_GIT_COMMIT_SHA
 RUN node scripts/build/verify-astrid-vendor-sources.mjs && \
     VITE_API_TARGET_URL="$VITE_API_TARGET_URL" \
     VITE_RUNTIME_ORIGIN="http://127.0.0.1:17340" \

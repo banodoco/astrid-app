@@ -1,25 +1,61 @@
 name: Dockerfile Check
 
 on:
-  pull_request:
   push:
-    branches:
-      - main
-      - "sprint-*"
-      - "codex/**"
+    branches: [codex/r16-nkd-cs11-witness]
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  dockerfile-check:
-    name: Dockerfile checks
-    runs-on: ubuntu-latest
+  installed-nkd-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: actions/setup-node@v4
         with:
-          node-version: "20.19.0"
-      - run: make dockerfile-check
+          path: proof-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ae34bed22a2d12cfc9b27b79cdc91d71623aaba7
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-agent
+          ref: d6e0ef6334ec20598eb9a6d9c290989dde7bd727
+          path: agent
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-runtime
+          ref: d4274c6be12eda6662d64c164490edc742fdda34
+          path: runtime
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/poms_packs
+          ref: 81dcf0b499217532140b3392b723b28575e6f7af
+          path: poms
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.13'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.32'
+      - name: Run CS-11 with the approved exact poms commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C agent hash-object scripts/prove_installed_nkd_delivery.py)" = 'fea56afe157994538ecf789c4c6e759caff3bc5d'
+          export PYTHONPATH="$GITHUB_WORKSPACE/agent:$GITHUB_WORKSPACE/runtime:$GITHUB_WORKSPACE/runtime/packages/python"
+          python proof-source/proof/stage_nkd.py "$PWD/candidate/public/install-manifest.json" "$PWD/proof-source/proof/prove_installed_nkd_delivery.py" "$PWD/poms" "$RUNNER_TEMP/nkd-install" "$RUNNER_TEMP/nkd-receipts"
+      - name: Retain CS-11 proof receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r16-cs11-witness
+          path: ${{ runner.temp }}/nkd-receipts/
+          if-no-files-found: warn

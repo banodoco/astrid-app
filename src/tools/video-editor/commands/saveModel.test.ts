@@ -17,6 +17,32 @@ async function edit(session: LocalSaveSession, n: number) {
   return after;
 }
 
+/** Each authored label has exactly one durable disposition after a transition.
+ * Accepted is the scripted Runtime's acknowledged prefix; rejected pending
+ * records park their whole suffix. Retried requests remain queued. */
+async function assertModel(env: ReturnType<typeof environment>, session: LocalSaveSession,
+  accepted: string[], queued: string[], parked: string[] = []) {
+  const owner = session.getState().ownerId;
+  const row = (await env.outboxes.list(scope)).find(item => item.ownerId === owner);
+  expect(row).toBeDefined();
+  const labels = row!.intents.map(item => (item.payload as any).label);
+  expect(new Set([...accepted, ...queued, ...parked]).size).toBe(accepted.length + queued.length + parked.length);
+  expect(labels).toEqual([...parked, ...queued]);
+  expect(labels.every(label => !accepted.includes(label))).toBe(true);
+  if (accepted.length) {
+    const value = row!.accepted?.value as any;
+    expect(value?.canonicalDocument?.parent_revision.payload.tracks[0].label).toBe(accepted[accepted.length - 1]);
+    expect(row!.accepted?.intentId).not.toBe(row!.intents[0]?.id);
+  }
+  if (parked.length) {
+    expect(row!.pending?.intentId).toBe(row!.intents[0].id);
+    expect(row!.pending?.outcome?.kind).toBe('rejected');
+  } else if (row!.pending?.outcome) {
+    expect(row!.pending.outcome.kind).toBe('retry');
+    expect(row!.pending.intentId).toBe(row!.intents[0].id);
+  }
+}
+
 const moved = () => new ApiError(409, 'conflict', 'moved', '', { status: 'conflict', reason: 'value_conflict' });
 const refused = () => new ApiError(400, 'protocol_error', 'invalid request');
 const unavailable = () => new TypeError('Failed to fetch');
@@ -31,6 +57,40 @@ async function allScripts(scripts: Array<[string, () => Promise<void>]>) {
   expect(failures).toEqual([]);
 }
 
+async function sameFieldConsent() {
+  const env = environment();
+  const agentDocument = structuredClone(env.pair.document) as any;
+  agentDocument.parent_revision.payload.config.tracks[0].label = 'Agent label';
+  agentDocument.parent_revision.payload.tracks[0].label = 'Agent label';
+  const latest = env.accepted(agentDocument, { revisionId: 'agent-r1', publicationId: 'agent-p1' });
+  const session = await createLocalSaveSession({ scope, initial: env.initial, document: toOutboxJson(env.initial.canonicalDocument),
+    outboxes: env.outboxes, send: env.send, loadLatest: async () => ({ head: latest.accepted, canonicalDocument: latest.canonicalDocument }),
+    prepareDisplay: env.prepareDisplay, changed: () => {} });
+  try {
+    const local = await edit(session, 2);
+    await assertModel(env, session, [], ['edit-2']);
+    env.send.mockRejectedValueOnce(moved());
+    await expect(session.flush()).rejects.toThrow();
+    await assertModel(env, session, [], [], ['edit-2']);
+    const beforeConsent = structuredClone((await env.outboxes.list(scope))[0]);
+    expect(env.send).toHaveBeenCalledTimes(1);
+    expect(session.getState().status).toBe('conflict');
+    // The test represents explicit creator consent by the existing Keep action.
+    // Runtime checks a new guard against the Agent value before accepting overwrite.
+    env.send.mockImplementationOnce(async request => {
+      expect(request.base_revision_id).toBe('agent-r1');
+      expect(request.commands[0].expect).toEqual({ 'parent/track:V1::label': { state: 'present', value: 'Agent label' } });
+      return env.accepted(local as any, { revisionId: 'r2', publicationId: 'p2' });
+    });
+    expect((await env.outboxes.list(scope))[0]).toEqual(beforeConsent);
+    await session.discharge('keep');
+    expect(env.send).toHaveBeenCalledTimes(2);
+    expect(session.getState().status).toBe('saved');
+    await assertModel(env, session, ['edit-2'], []);
+    expect((session.getDocument() as any).parent_revision.payload.tracks[0].label).toBe('edit-2');
+  } finally { await session.dispose(); }
+}
+
 describe('local save scripted model', () => {
   // P63-DS5-MATRIX
   test.fails('preserves every edit across each outcome at each queue position', async () => {
@@ -43,15 +103,20 @@ describe('local save scripted model', () => {
           const documents = [];
           for (let i = 0; i < 3; i++) {
             documents.push(await edit(session, i));
-            expect((await env.outboxes.list(scope))[0].intents).toHaveLength(i + 1);
+            await assertModel(env, session, [], documents.map((_, n) => `edit-${n}`));
           }
           env.send.mockImplementation(async () => {
             const index = env.send.mock.calls.length - 1;
+            await assertModel(env, session, documents.slice(0, index).map((_, n) => `edit-${n}`), documents.slice(index).map((_, n) => `edit-${n + index}`));
             if (index === position && outcome !== 'accepted') throw ({ moved, refused, unavailable }[outcome])();
             return env.accepted(documents[index] as any, { revisionId: `r${index + 1}`, publicationId: `p${index + 1}` });
           });
           await session.flush().catch(() => {});
           const row = (await env.outboxes.list(scope))[0];
+          const prefix = outcome === 'accepted' ? 3 : position;
+          const accepted = documents.slice(0, prefix).map((_, n) => `edit-${n}`);
+          const suffix = documents.slice(prefix).map((_, n) => `edit-${n + prefix}`);
+          await assertModel(env, session, accepted, outcome === 'unavailable' ? suffix : [], outcome === 'moved' || outcome === 'refused' ? suffix : []);
           if (outcome === 'accepted') {
             expect(session.getState().status).toBe('saved');
             expect(row.intents).toHaveLength(0);
@@ -63,17 +128,22 @@ describe('local save scripted model', () => {
           await edit(session, 3); // no edit is declined, even behind a parked prefix
           const current = (await env.outboxes.list(scope))[0];
           expect(current.intents).toHaveLength(outcome === 'accepted' ? 1 : 4 - position);
+          await assertModel(env, session, accepted, outcome === 'moved' || outcome === 'refused' ? [] : [...suffix, 'edit-3'], outcome === 'moved' || outcome === 'refused' ? [...suffix, 'edit-3'] : []);
           if (outcome === 'moved' || outcome === 'refused') {
             expect(env.send).toHaveBeenCalledTimes(position + 1);
             await session.discharge('latest');
             expect(session.getState().status).toBe('saved');
+            await assertModel(env, session, [], []);
             env.send.mockImplementation(async () => env.accepted(session.getDocument() as any, { revisionId: 'r9', publicationId: 'p9' }));
             await edit(session, 4);
+            await assertModel(env, session, [], ['edit-4']);
             await expect(session.flush()).resolves.toBeTruthy();
+            await assertModel(env, session, ['edit-4'], []);
           }
         } finally { await session.dispose(); }
       }]);
     }
+    scripts.push(['same-field overwrite needs explicit Keep consent', sameFieldConsent]);
     await allScripts(scripts);
   });
 
@@ -107,6 +177,8 @@ describe('local save scripted model', () => {
       let interrupted = false;
       env.send.mockImplementation(async (_request, key) => {
         const existing = ledger.get(key);
+        const completed = Math.min(ledger.size, position);
+        if (!interrupted) await assertModel(env, first, docs.slice(0, completed).map((_, n) => `edit-${n}`), docs.slice(completed).map((_, n) => `edit-${n + completed}`));
         if (existing) return existing; // Runtime deduplicates a reply lost after commit.
         const index = ledger.size;
         const result = env.accepted(docs[index] as any, { revisionId: `r${index + 1}`, publicationId: `p${index + 1}` });
@@ -122,17 +194,63 @@ describe('local save scripted model', () => {
       const wire = structuredClone(env.send.mock.calls[position]);
       const [row] = await env.outboxes.list(scope);
       expect(row.intents).toHaveLength(3 - position);
+      await assertModel(env, first, docs.slice(0, position).map((_, n) => `edit-${n}`), docs.slice(position).map((_, n) => `edit-${n + position}`));
+      expect(ledger.size).toBe(position + (mode === 'lost reply' ? 1 : 0));
       await first.dispose();
       const reopened = await env.mount();
       try {
         await reopened.recover(row.ownerId);
         expect(env.send.mock.calls[position + 1]).toEqual(wire);
         expect(ledger.size).toBe(3);
+        await assertModel(env, reopened, ['edit-0', 'edit-1', 'edit-2'], []);
         expect(reopened.getState().status).toBe('saved');
         expect((await env.outboxes.list(scope))[0].intents).toHaveLength(0);
       } finally { await reopened.dispose(); }
     }]);
     await allScripts(scripts);
+  });
+
+  test('reload at every append boundary preserves the authored prefix and later suffix', async () => {
+    await allScripts([0, 1, 2, 3].map(boundary => [`reload after ${boundary} appends`, async () => {
+      const env = environment();
+      let session = await env.mount();
+      const docs: any[] = [];
+      try {
+        await assertModel(env, session, [], []);
+        for (let i = 0; i < boundary; i++) {
+          docs.push(await edit(session, i));
+          await assertModel(env, session, [], docs.map((_, n) => `edit-${n}`));
+        }
+        const owner = session.getState().ownerId;
+        await session.dispose();
+        session = await env.mount();
+        if (boundary) {
+          expect(session.getState().recoverableOwners).toContain(owner);
+          const retained = (await env.outboxes.list(scope)).find(row => row.ownerId === owner);
+          expect(retained?.intents.map(item => (item.payload as any).label)).toEqual(docs.map((_, n) => `edit-${n}`));
+          env.send.mockImplementation(async request => {
+            const index = Number(request.label!.split('-')[1]);
+            return env.accepted(docs[index], { revisionId: `r${index + 1}`, publicationId: `p${index + 1}` });
+          });
+          await session.recover(owner!);
+          await assertModel(env, session, docs.map((_, n) => `edit-${n}`), []);
+        } else {
+          expect(session.getState().status).toBe('saved');
+          await assertModel(env, session, [], []);
+        }
+        for (let i = boundary; i < 3; i++) {
+          docs.push(await edit(session, i));
+          await assertModel(env, session, docs.slice(0, boundary).map((_, n) => `edit-${n}`),
+            docs.slice(boundary).map((_, n) => `edit-${n + boundary}`));
+        }
+        env.send.mockImplementation(async request => {
+          const index = Number(request.label!.split('-')[1]);
+          return env.accepted(docs[index], { revisionId: `r${index + 1}`, publicationId: `p${index + 1}` });
+        });
+        await session.flush();
+        await assertModel(env, session, ['edit-0', 'edit-1', 'edit-2'], []);
+      } finally { await session.dispose(); }
+    }]));
   });
 
   test('a second tab retains its own queued edit when the first is discarded', async () => {
@@ -235,6 +353,7 @@ describe('local save scripted model', () => {
     } finally { release(); await session.dispose(); }
   });
 
+  // These two co-edit cases use scripted Runtime replies, not a live Agent.
   test('an accepted head retains a disjoint Agent commit while draining the suffix', async () => {
     const env = environment();
     const session = await env.mount();
@@ -265,7 +384,7 @@ describe('local save scripted model', () => {
       const [row] = await env.outboxes.list(scope);
       expect(row.intents).toHaveLength(2);
       expect(row.pending?.outcome).toMatchObject({ kind: 'rejected', error: { kind: 'conflict' } });
-      await session.discharge('keep');
+      // No resend or overwrite occurs before an explicit creator choice.
       expect(env.send).toHaveBeenCalledTimes(1);
       expect((await env.outboxes.list(scope))[0]).toEqual(row);
     } finally { await session.dispose(); }

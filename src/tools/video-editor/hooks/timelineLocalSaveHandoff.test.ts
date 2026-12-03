@@ -1257,6 +1257,75 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
         restored_from: null } : null };
   };
 
+  it('returns an accepted save while incomplete history loads in the background', async () => {
+    const env = await environment();
+    const bootstrap = acceptedEntry('bootstrap', 'r0', null);
+    const edit = acceptedEntry('p0', 'r0', bootstrap);
+    const complete = { items: [bootstrap, edit], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } };
+    const incomplete = { ...complete, items: [edit], next_cursor: 'older' };
+    const basis = { ...env.initial, history: incomplete };
+    vi.spyOn(env.session, 'flush').mockResolvedValue(basis);
+    env.receipt.mockReturnValue({ receipt: { head: env.source.head }, source: env.source });
+    let resolve!: (value: typeof env.initial & { history: typeof complete }) => void;
+    const loadHistory = vi.fn(() => new Promise<Parameters<typeof resolve>[0]>(r => { resolve = r; }));
+    const handoff = createTimelineLocalSaveHandoff({ initial: env.initial, source: env.source,
+      session: env.session, adopted: env.receipt, loadHistory });
+
+    await expect(handoff.flush()).resolves.toEqual({ head: env.source.head });
+    expect(loadHistory).toHaveBeenCalledOnce();
+    expect(handoff.remoteHistoryAvailable()).toBe(false);
+    resolve({ ...env.initial, history: complete });
+    await vi.waitFor(() => expect(handoff.canUndo()).toBe(true));
+    await env.session.dispose();
+  });
+
+  it('uses complete accepted history immediately without a read', async () => {
+    const env = await environment();
+    const bootstrap = acceptedEntry('bootstrap', 'r0', null);
+    const edit = acceptedEntry('p0', 'r0', bootstrap);
+    const history = { items: [bootstrap, edit], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } };
+    vi.spyOn(env.session, 'flush').mockResolvedValue({ ...env.initial, history });
+    env.receipt.mockReturnValue({ receipt: { head: env.source.head }, source: env.source });
+    const loadHistory = vi.fn(async () => ({ ...env.initial, history }));
+    const handoff = createTimelineLocalSaveHandoff({ initial: env.initial, source: env.source,
+      session: env.session, adopted: env.receipt, loadHistory });
+    await handoff.flush();
+    expect(handoff.canUndo()).toBe(true);
+    expect(loadHistory).not.toHaveBeenCalled();
+    await env.session.dispose();
+  });
+
+  it('keeps an accepted save successful when background history fails', async () => {
+    const env = await environment();
+    vi.spyOn(env.session, 'flush').mockResolvedValue(env.initial);
+    env.receipt.mockReturnValue({ receipt: { head: env.source.head }, source: env.source });
+    const loadHistory = vi.fn().mockRejectedValue(new Error('history unavailable'));
+    const handoff = createTimelineLocalSaveHandoff({ initial: env.initial, source: env.source,
+      session: env.session, adopted: env.receipt, loadHistory });
+    await expect(handoff.flush()).resolves.toEqual({ head: env.source.head });
+    expect(loadHistory).toHaveBeenCalledOnce();
+    expect(handoff.remoteHistoryAvailable()).toBe(false);
+    expect(handoff.canRequestHistory!()).toBe(true);
+    await env.session.dispose();
+  });
+
+  it('discards a background read when a later capture changes the epoch', async () => {
+    const env = await environment();
+    vi.spyOn(env.session, 'flush').mockResolvedValue(env.initial);
+    env.receipt.mockReturnValue({ receipt: { head: env.source.head }, source: env.source });
+    const history = { items: [], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } };
+    let resolve!: (value: typeof env.initial & { history: typeof history }) => void;
+    const handoff = createTimelineLocalSaveHandoff({ initial: env.initial, source: env.source,
+      session: env.session, adopted: env.receipt,
+      loadHistory: () => new Promise(r => { resolve = r; }) });
+    await handoff.flush();
+    await handoff.capture(env.source);
+    resolve({ ...env.initial, history });
+    await Promise.resolve();
+    expect(handoff.remoteHistoryAvailable()).toBe(false);
+    await env.session.dispose();
+  });
+
   it('sends two consecutive undos and redos across exactly reversed publications', async () => {
     const bootstrap = acceptedEntry('bootstrap', 'r0', null);
     const a = acceptedEntry('edit-a', 'r1', bootstrap);

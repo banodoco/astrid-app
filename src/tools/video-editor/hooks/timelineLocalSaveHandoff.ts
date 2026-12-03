@@ -402,7 +402,6 @@ export function createTimelineLocalSaveHandoff(options: {
   let targets = historyTargets(options.initial.history, options.initial.head, options.session.actorId);
   let historyLoaded = completeHistory(options.initial.history, options.initial.head);
   let historyEpoch = 0;
-  const legacyHistory = options.initial.history !== undefined;
   let inversePending = false;
 
   async function appendInverse(kind: 'undo' | 'redo'): Promise<void> {
@@ -1104,7 +1103,9 @@ export function createTimelineLocalSaveHandoff(options: {
         sourceChecked = false;
         targets = historyTargets(basis.history, basis.head, options.session.actorId);
         historyLoaded = completeHistory(basis.history, basis.head);
-        if (legacyHistory && options.loadHistory) await refreshHistory();
+        // History is supplementary to an accepted save. Prepare it without
+        // delaying the receipt or turning a failed read into a failed save.
+        if (!historyLoaded && options.loadHistory) void refreshHistory().catch(() => {});
         return adopted.receipt;
       }
       catch (error) {

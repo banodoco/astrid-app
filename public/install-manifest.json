@@ -2,10 +2,10 @@
   "schema_version": 1,
   "release": 16,
   "agent": {
-    "sha": "96b7bd764b82f32a7d99233a607ca7b7ed5110bc"
+    "sha": "d6e0ef6334ec20598eb9a6d9c290989dde7bd727"
   },
   "runtime": {
-    "sha": "6312cb56f92127f799df59095edc6c462f205239",
+    "sha": "d4274c6be12eda6662d64c164490edc742fdda34",
     "schema_digest": "sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61"
   },
   "packs": {

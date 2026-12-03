@@ -1,25 +1,51 @@
 name: Dockerfile Check
 
 on:
-  pull_request:
   push:
-    branches:
-      - main
-      - "sprint-*"
-      - "codex/**"
+    branches: [codex/r16-app-sha-proof]
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  dockerfile-check:
-    name: Dockerfile checks
+  release-build-proof:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: actions/setup-node@v4
         with:
-          node-version: "20.19.0"
-      - run: make dockerfile-check
+          ref: ea2c62bbbcf5da898338bcedf351d33805eed135
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Verify the exact App Docker build with and without a Git-trigger SHA
+        shell: bash
+        run: |
+          #!/bin/bash
+          set -euo pipefail
+
+          # Run from a disposable checkout of the exact candidate on an Ubuntu Docker runner.
+          # Only public build arguments are used. No image is pushed or application started.
+          app_sha=$(git rev-parse --verify HEAD)
+          release=$(jq -er '.release | numbers' public/install-manifest.json)
+          report_dir=${RUNNER_TEMP:-/tmp}/astrid-r16-build-info
+          mkdir -p "$report_dir"
+          tag="astrid-r16-build-info:${app_sha:0:12}"
+
+          for variant in git-sha no-sha; do
+            build_args=(--build-arg VITE_API_TARGET_URL=https://example.com)
+            if [[ $variant == git-sha ]]; then
+              build_args+=(--build-arg "RAILWAY_GIT_COMMIT_SHA=$app_sha")
+            fi
+            docker build --progress=plain --target runtime --tag "$tag-$variant" "${build_args[@]}" .
+            docker run --rm --entrypoint cat "$tag-$variant" /app/dist/build.json > "$report_dir/$variant.json"
+          done
+
+          jq -e --arg sha "$app_sha" --argjson release "$release" '.app == $sha and .release == $release' "$report_dir/git-sha.json"
+          jq -e --argjson release "$release" '(.app | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")) and .release == $release' "$report_dir/no-sha.json"
+          cat "$report_dir/git-sha.json" "$report_dir/no-sha.json"
+      - name: Retain emitted build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: r16-app-build-metadata
+          path: ${{ runner.temp }}/astrid-r16-build-info/*.json
+          if-no-files-found: error

@@ -204,6 +204,47 @@ describe('required notice while an update is under way', () => {
     expect(await screen.findByTestId('update-finished-notice')).toHaveTextContent(line);
   });
 
+  const receiptCases = [
+    { name: 'warning', status: 200, resultStatus: 'updated', lines: ['Astrid updated: Release 15 → Release 16, but skills did not refresh.', 'Next: Restart your coding agent.', 'Details: /home/user/install.log'], copy: 'Astrid updated: 0.0.15 → 0.1.0, but skills did not refresh.', fallback: false, reload: true },
+    { name: 'unmapped warning', status: 200, resultStatus: 'updated', lines: ['Astrid updated: Release 15 → Release 16, but skills did not refresh.', 'Next: Restart your coding agent.', 'Details: /home/user/install.log'], copy: 'Astrid updated: an earlier version → 0.1.0, but skills did not refresh.', fallback: true, reload: true },
+    { name: 'failed', status: 422, resultStatus: 'failed', lines: ['Astrid did NOT update: the update stopped with an error.', 'Astrid is still Release 15.', 'Next: Download diagnostics.', 'Details: /home/user/install.log'], copy: 'Astrid is still 0.0.15.', fallback: false, reload: false },
+    { name: 'rolled back', status: 422, resultStatus: 'failed', lines: ["Astrid did NOT update: the new version didn't start.", 'Astrid went back to Release 15. Your projects are unchanged.', 'Next: Run the same command again.', 'Details: /home/user/install.log'], copy: 'Astrid went back to 0.0.15. Your projects are unchanged.', fallback: false, reload: false },
+    { name: 'recovered', status: 200, resultStatus: 'recovered', lines: ["Astrid did NOT update: the new version didn't start.", 'Astrid went back to Release 15. Your projects are unchanged.', 'Next: Run the same command again.', 'Details: /home/user/install.log'], copy: 'Astrid went back to 0.0.15. Your projects are unchanged.', fallback: false, reload: true },
+  ] as const;
+  it.each(receiptCases)('fully-local $name uses public versions and keeps the receipt actions and diagnostics', async ({ status, resultStatus, lines, copy, fallback, reload }) => {
+    const versions = fallback ? { '16': '0.1.0' } : renderedManifest.versions;
+    const mount = await requiredPage({
+      installType: 'fully-local', available: true, releaseStatus: {
+        release: 15, servedRelease: 16, versions,
+        resolution: { installedRelease: 15, servedRelease: 16, releaseBehind: true },
+      },
+    });
+    const previousFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input) === '/__astrid/local-update-page') return new Response(JSON.stringify({ url: 'http://127.0.0.1:5000/page-update', token: 'test' }));
+      if (String(input) === 'http://127.0.0.1:5000/page-update') return new Response(JSON.stringify({ result: { status: resultStatus, lines } }), { status });
+      return previousFetch(input, init);
+    }));
+    const { pageLocalUpdate } = await import('@/shared/lib/updates/updateOperation.ts');
+    const update = pageLocalUpdate();
+    try {
+      await update.start();
+      const { view, notice } = await mount();
+      const message = within(notice).getByText((_, node) => node?.tagName === 'P' && !!node.textContent?.includes(copy));
+      expect(message).toHaveTextContent(lines[lines.length - 2]);
+      expect(message).toHaveTextContent('Details: /home/user/install.log');
+      expect(message.textContent).not.toMatch(/Release \d+/);
+      expect(within(notice).getByRole('button', { name: 'Update now' })).toBeVisible();
+      if (reload) expect(within(notice).getByRole('button', { name: 'Reload' })).toBeVisible();
+      else expect(within(notice).queryByRole('button', { name: 'Reload' })).toBeNull();
+      if (resultStatus !== 'updated') expect(within(notice).getByRole('button', { name: 'Download diagnostics' })).toBeVisible();
+      view.unmount();
+    } finally {
+      update.reset();
+      vi.stubGlobal('fetch', previousFetch);
+    }
+  });
+
   it('names the versions on the required too-old card from page status alone', async () => {
     const mount = await requiredPage({});
     hostedCheckMock.mockResolvedValue({

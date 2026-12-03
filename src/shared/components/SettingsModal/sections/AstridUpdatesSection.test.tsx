@@ -14,7 +14,7 @@ import { AstridUpdatesSection } from './AstridUpdatesSection.tsx';
 import { APP_BUILD } from '@/shared/lib/updates/appBuildWatch.ts';
 import { ASTRID_COMMANDS, installCommand, LOCAL_UPDATE_COMMAND, RUNTIME_CONNECTION_COPY } from '@/shared/components/RuntimeConnection/copy.ts';
 import { ASTRID_STATUS_COPY } from './astridStatusCopy.ts';
-import { pageUpdateOperation } from '@/shared/lib/updates/updateOperation.ts';
+import { pageLocalUpdate, pageUpdateOperation } from '@/shared/lib/updates/updateOperation.ts';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
 import { INSTALLER_UPDATE_REASON_MESSAGES } from '@/integrations/runtime/installerUpdateReasons.ts';
 import renderedManifest from '@/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
@@ -547,6 +547,28 @@ describe('receipts from terminal runs: each has its row, Download diagnostics an
     expect(section.textContent).not.toMatch(/R0|R1|handoff|back-end|the message above/);
   });
 
+  it.each([
+    { still: 15, health: 15, expected: '0.0.15' },
+    { still: 15, health: 14, expected: '0.0.15' },
+    { still: undefined, health: 14, expected: 'an earlier version' },
+  ])('attributes rollback to recorded $still, not later health $health', async ({ still, health, expected }) => {
+    readStatusMock.mockResolvedValue({ health: { status: 'ok', release: health, identity: { managed_by: null, release: health } } });
+    statusMock.value = { available: true, state: 'none' };
+    serve(receipt({ start: 15, target: 16, still, kind: 'rolled-back', reason: 'error' }));
+    hostedCheckMock.mockResolvedValue({
+      release: health, app: 'current', servedRelease: 16, servedApp: 'served', behind: true, versions: renderedManifest.versions,
+      resolution: { installedRelease: health, servedRelease: 16, releaseBehind: true },
+    });
+    await pageUpdateOperation(runtimeApiBase()).refresh();
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+    expect(await within(section).findByText("The update to 0.1.0 didn't finish")).toBeInTheDocument();
+    expect(within(section).getByText("Astrid went back to " + expected + " and your projects are unchanged. Reason: the new version didn't start.")).toBeInTheDocument();
+    expect(within(section).queryByText(/Astrid went back to 0\.0\.14/)).toBeNull();
+    expect(within(section).getAllByRole('button', { name: 'Download diagnostics' })).toHaveLength(2);
+    expect(within(section).getByRole('button', { name: 'Copy command (try again)' })).toBeInTheDocument();
+  });
+
   it('windows-upgrade-unsupported receipt: Download diagnostics and no command to try again', async () => {
     const section = await mount(receipt({ kind: 'failed', reason: 'windows-upgrade-unsupported' }));
     expect(await within(section).findByText("This update can't install on this computer yet")).toBeInTheDocument();
@@ -578,5 +600,45 @@ describe('receipts from terminal runs: each has its row, Download diagnostics an
     expect(within(section).queryByRole('button', { name: 'Update now' })).toBeNull();
     expect(within(section).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
     expect(section.textContent).not.toContain('Run the command below');
+  });
+});
+
+describe('fully-local Agent result receipts in Settings', () => {
+  const receiptCases = [
+    { name: 'warning', status: 200, resultStatus: 'updated', lines: ['Astrid updated: Release 15 → Release 16, but skills did not refresh.', 'Next: Restart your coding agent.', 'Details: /home/user/install.log'], copy: 'Astrid updated: 0.0.15 → 0.1.0, but skills did not refresh.', fallback: false, reload: true },
+    { name: 'unmapped warning', status: 200, resultStatus: 'updated', lines: ['Astrid updated: Release 15 → Release 16, but skills did not refresh.', 'Next: Restart your coding agent.', 'Details: /home/user/install.log'], copy: 'Astrid updated: an earlier version → 0.1.0, but skills did not refresh.', fallback: true, reload: true },
+    { name: 'failed', status: 422, resultStatus: 'failed', lines: ['Astrid did NOT update: the update stopped with an error.', 'Astrid is still Release 15.', 'Next: Download diagnostics.', 'Details: /home/user/install.log'], copy: 'Astrid is still 0.0.15.', fallback: false, reload: false },
+    { name: 'rolled back', status: 422, resultStatus: 'failed', lines: ["Astrid did NOT update: the new version didn't start.", 'Astrid went back to Release 15. Your projects are unchanged.', 'Next: Run the same command again.', 'Details: /home/user/install.log'], copy: 'Astrid went back to 0.0.15. Your projects are unchanged.', fallback: false, reload: false },
+    { name: 'recovered', status: 200, resultStatus: 'recovered', lines: ["Astrid did NOT update: the new version didn't start.", 'Astrid went back to Release 15. Your projects are unchanged.', 'Next: Run the same command again.', 'Details: /home/user/install.log'], copy: 'Astrid went back to 0.0.15. Your projects are unchanged.', fallback: false, reload: true },
+  ] as const;
+  it.each(receiptCases)('$name uses public versions and keeps the receipt actions and diagnostics', async ({ status, resultStatus, lines, copy, fallback, reload }) => {
+    originMock.value = '';
+    vi.stubEnv('VITE_ASTRID_LOCAL_UPDATE_STATUS', '1');
+    const versions = fallback ? { '16': '0.1.0' } : renderedManifest.versions;
+    localCheckMock.mockResolvedValue({
+      release: 15, app: 'local', servedRelease: 16, servedApp: renderedManifest.app.sha, behind: true,
+      selfUpdate: true, versions, resolution: { installedRelease: 15, servedRelease: 16, releaseBehind: true },
+    });
+    const previousFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input) === '/__astrid/local-update-page') return new Response(JSON.stringify({ url: 'http://127.0.0.1:5000/page-update', token: 'test' }));
+      if (String(input) === 'http://127.0.0.1:5000/page-update') return new Response(JSON.stringify({ result: { status: resultStatus, lines } }), { status });
+      return previousFetch(input, init);
+    }));
+    const update = pageLocalUpdate();
+    try {
+      await update.start();
+      render(<AstridUpdatesSection isOpen />);
+      const section = screen.getByRole('region', { name: 'Updates' });
+      await within(section).findByText('Update available: Astrid 0.1.0');
+      const message = await within(section).findByText((_, node) => node?.tagName === 'P' && !!node.textContent?.includes(copy));
+      expect(message).toHaveTextContent(lines[lines.length - 2]);
+      expect(message).toHaveTextContent('Details: /home/user/install.log');
+      expect(message.textContent).not.toMatch(/Release \d+/);
+      expect(within(section).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+      expect(within(section).getByRole('button', { name: 'Update now' })).toBeInTheDocument();
+      if (reload) expect(within(section).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+      else expect(within(section).queryByRole('button', { name: 'Reload' })).toBeNull();
+    } finally { update.reset(); }
   });
 });

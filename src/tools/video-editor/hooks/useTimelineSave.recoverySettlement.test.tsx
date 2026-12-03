@@ -8,7 +8,6 @@ import { acceptedCommit, fixtureDigest } from '@/integrations/runtime/__tests__/
 import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import type { DataProvider, TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
 import { createCommitOutbox } from '../commands/commitOutbox.ts';
-import { saveTimelineDraft } from '../data/timelineDraftIndexedDb.ts';
 import { createTimelineStore } from './timelineStore.ts';
 import { useTimelineSave } from './useTimelineSave.ts';
 import { createInteractionState } from '../lib/interaction-state.ts';
@@ -17,6 +16,12 @@ import { buildTimelineData } from '../lib/timeline-data.ts';
 import { VideoEditorRuntimeProvider, type VideoEditorRuntimeContextValue } from '../contexts/VideoEditorRuntimeContext.tsx';
 
 const scope = { realmId: 'realm-recovery-settlement', actorId: 'actor-recovery-settlement', projectId: 'project-recovery-settlement', timelineId: 'timeline-recovery-settlement' };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 type DraftSnapshot = { draft: { config: { output: { file: string }; background: { color: string } } } };
 
@@ -55,7 +60,9 @@ it('does not re-offer an accepted outbox save after immediate editor death, and 
   const seed = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' }, scope);
   seed.data.canonical_document.parent_revision.payload = { config, clips: config.clips, registry, occurrences: [] };
   seed.data.canonical_document.parent_revision.content_digest = fixtureDigest(seed.data.canonical_document.parent_revision.payload);
-  const original: TimelineCommandBasis = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: seed.data.canonical_document };
+  // The current handoff only waits for history refresh when the initial basis carries history.
+  const original: TimelineCommandBasis = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: seed.data.canonical_document,
+    history: { items: [], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } } };
   const head = { projectId: scope.projectId, timelineId: scope.timelineId, headRevisionId: 'r0', headPublicationId: 'p0' };
   const initialData = await buildTimelineData(config, registry, undefined, 1, undefined, head);
   const acceptedConfig = { ...config, output: { ...config.output, file: 'accepted.mp4' } };
@@ -67,6 +74,8 @@ it('does not re-offer an accepted outbox save after immediate editor death, and 
   acceptedDocument.parent_revision.content_digest = fixtureDigest(acceptedDocument.parent_revision.payload);
   const acceptedData = await buildTimelineData(normalizedConfig, registry, undefined, 2, undefined,
     { ...head, headRevisionId: 'r1', headPublicationId: 'p1' });
+  const gate = deferred<TimelineCommandBasis>();
+  let basisReads = 0;
   const commits: CommitRequest[] = [];
   const provider: DataProvider = {
     persistenceEnabled: true,
@@ -74,7 +83,10 @@ it('does not re-offer an accepted outbox save after immediate editor death, and 
     loadAssetRegistry: async () => registry,
     resolveAssetUrl: async (file) => file,
     saveTimeline: async () => { throw new Error('legacy save route used'); },
-    loadTimelineCommandBasis: async () => original,
+    loadTimelineCommandBasis: async () => {
+      basisReads++;
+      return basisReads === 1 ? original : await gate.promise;
+    },
     getRecoverableIdentity: async () => ({ realmId: scope.realmId, actorId: scope.actorId }),
     commitTimeline: async (request) => {
       commits.push(request);
@@ -118,19 +130,18 @@ it('does not re-offer an accepted outbox save after immediate editor death, and 
       expect(row?.intents).toEqual([]);
     });
     expect(commits).toHaveLength(1);
+    await vi.waitFor(() => expect(basisReads).toBe(2));
     const [acceptedRow] = await createCommitOutbox().list(scope);
-    const acknowledgedDraftOwnerId = acceptedRow?.acknowledgedDraftOwnerIds?.[0];
-    expect(acknowledgedDraftOwnerId).toBeTruthy();
-    // Recreate the delayed write from the post-accept cleanup window.
-    await saveTimelineDraft(scope.timelineId, { config: acceptedConfig }, 1, {
-      ownerId: acknowledgedDraftOwnerId, outboxOwnerId: first.result.current.localSaveState?.ownerId, outboxScope: scope,
-      draftIdentity: acknowledgedDraftOwnerId,
-    });
-    expect((await rawRecoveryRecord(scope.timelineId))?.draft?.config?.output?.file).toBe('accepted.mp4');
+    expect(acceptedRow?.acknowledgedDraftOwnerIds?.[0]).toBeTruthy();
+    const raw = await rawRecoveryRecord(scope.timelineId);
+    expect(raw?.draft?.config?.output?.file).toBe('accepted.mp4');
+    expect(raw?.draft?.config?.background?.color).not.toBe('#123456');
 
     first.unmount();
     const acceptedBasis = { head: { revisionId: 'r1', publicationId: 'p1' }, canonicalDocument: acceptedDocument };
+    gate.resolve(acceptedBasis);
     await vi.waitFor(() => expect(locks.size).toBe(0));
+    expect(await rawRecoveryRecord(scope.timelineId)).toEqual(raw);
     const reopenedProvider: DataProvider = { ...provider, loadTimelineCommandBasis: async () => acceptedBasis };
     const reopened = mount(acceptedData, reopenedProvider);
     try {

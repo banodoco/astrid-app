@@ -375,6 +375,56 @@ export function classifyRuntimeCommitFailure(error: unknown): RuntimeCommitFailu
   return 'unknown';
 }
 
+export type CommitOutcome = 'accepted' | 'moved' | 'refused' | 'unavailable';
+
+function commitOutcomeRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+const COMMIT_OUTCOMES = new Set<CommitOutcome>(['accepted', 'moved', 'refused', 'unavailable']);
+const COMMIT_TRANSIENT_CODES = new Set(['head_busy', 'runtime_unavailable', 'dependency_unavailable']);
+
+/** Decode the commit wire result without changing the existing diagnostic classifier. */
+export function decodeCommitOutcome(replyOrError: unknown): CommitOutcome {
+  const envelope = replyOrError instanceof ApiError
+    ? { status: replyOrError.status, code: replyOrError.code, details: replyOrError.details }
+    : commitOutcomeRecord(replyOrError);
+  if (!envelope) return 'unavailable';
+
+  const details = commitOutcomeRecord(envelope.details);
+  const data = commitOutcomeRecord(envelope.data);
+  const hasOwn = (record: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(record, key);
+  const explicitOutcome = details && hasOwn(details, 'outcome')
+    ? details.outcome
+    : hasOwn(envelope, 'outcome') ? envelope.outcome : undefined;
+  if (explicitOutcome !== undefined) {
+    return typeof explicitOutcome === 'string' && COMMIT_OUTCOMES.has(explicitOutcome as CommitOutcome)
+      ? explicitOutcome as CommitOutcome
+      : 'unavailable';
+  }
+
+  const status = typeof envelope.http_status === 'number'
+    ? envelope.http_status
+    : typeof envelope.status === 'number' ? envelope.status : undefined;
+  const code = typeof envelope.code === 'string' ? envelope.code : '';
+  const reason = typeof details?.reason === 'string' ? details.reason : '';
+
+  if (status === 401 || status === 403 || status === 408 || status === 429 || (status !== undefined && status >= 500)
+      || COMMIT_TRANSIENT_CODES.has(code) || COMMIT_TRANSIENT_CODES.has(reason)) {
+    return 'unavailable';
+  }
+  if (reason === 'stale_head' || details?.status === 'conflict') return 'moved';
+  if (details?.status === 'refused') return 'refused';
+  if (status !== undefined && status >= 400 && status < 500) return 'refused';
+  const acceptedStatus = data?.status ?? envelope.status;
+  if (acceptedStatus === 'accepted' || acceptedStatus === 'rebased' || acceptedStatus === 'merged') {
+    return 'accepted';
+  }
+  return 'unavailable';
+}
+
 /**
  * A canonical payload disagreement is a schema/persistence defect, not a
  * stale-head conflict. It must stop the save retry loop and keep the draft

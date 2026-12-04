@@ -159,10 +159,10 @@
     "16": "0.1.0"
   },
   "app": {
-    "sha": "f5ac9a2f3625b78b3de78bdcb5a3b0dd622556d2"
+    "sha": "a35281c41a54a252273404752f326bc66d59ec46"
   },
   "source": {
     "repo": "https://github.com/banodoco/astrid-dev",
-    "sha": "d0002b5da78e799ebd2873f1fd6e0f2a97706688"
+    "sha": "0b92279147d42f8d3b9300cbf0fef6534d54db63"
   }
 }

@@ -10,7 +10,8 @@ import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection
 import { dispatchAppEvent } from '@/shared/lib/typedEvents.ts';
 import type { InstallerUpdateView } from '@/shared/lib/updates/useInstallerUpdate.ts';
 import { useGuardedReload } from '@/shared/lib/updates/draftSafeReload.ts';
-import { installerUpdateFailed, installerUpdateLine, pageLocalUpdate } from '@/shared/lib/updates/updateOperation.ts';
+import { installerUpdateFailed, installerUpdateLine, localPageUpdateMessage, pageLocalUpdate } from '@/shared/lib/updates/updateOperation.ts';
+import type { ReleaseVersionMetadata } from '@/shared/lib/updates/releaseVersion.ts';
 import { INSTALLER_UPDATE_REASON_MESSAGES, SELF_UPDATE_TOO_OLD_STEPS } from '@/integrations/runtime/installerUpdateReasons.ts';
 import { ASTRID_STATUS_COPY } from '@/shared/components/SettingsModal/sections/astridStatusCopy.ts';
 
@@ -27,8 +28,9 @@ export function openUpdatesSettings() {
  * Render only the actions selected by K6; source and Pinokio must never fall through to installer commands.
  * `context` is where the actions sit: Settings is the Details destination, so it never links to itself.
  */
-export function UpdateResolutionActions({ resolution, operation, context = 'page', installType, reasonShown = false, reasonLineShown = false }: {
+export function UpdateResolutionActions({ resolution, operation, context = 'page', installType, versions, reasonShown = false, reasonLineShown = false }: {
   readonly resolution: UpdateResolution; readonly operation?: InstallerUpdateView; readonly context?: 'page' | 'settings'; readonly installType?: InstallType;
+  readonly versions?: ReleaseVersionMetadata['versions'];
   /** A reason is already on screen beside these actions (Settings' last-run row), so the generic line would contradict it. */
   readonly reasonShown?: boolean;
   /** The container already shows this card's reason sentence (its body) above the actions; an autostart-off card then does not repeat it. */
@@ -37,6 +39,7 @@ export function UpdateResolutionActions({ resolution, operation, context = 'page
   const guarded = useGuardedReload();
   const localUpdate = pageLocalUpdate();
   const localState = useSyncExternalStore(localUpdate.subscribe, localUpdate.getSnapshot, localUpdate.getSnapshot);
+  const localMessage = 'message' in localState ? localPageUpdateMessage(localState.message, versions ?? operation?.releaseStatus?.versions) : null;
   const actions = [resolution.primary, resolution.secondary].filter((action) => action !== null);
   const installerPath = (operation?.installType ?? installType ?? (operation ? 'installer' : undefined)) === 'installer';
   // A Pinokio install updates in Pinokio: every command surface below shows the Pinokio instruction instead of a shell line.
@@ -73,9 +76,9 @@ export function UpdateResolutionActions({ resolution, operation, context = 'page
     {execute && (operation?.available || execute.disabled) && <Button type="button" variant="retro-secondary" size="retro-sm" disabled={execute.disabled === true || operation?.pending === true || guarded.pending} onClick={() => void startUpdate()}>{operation.pending ? 'Updating Astrid…' : execute.label}</Button>}
     {executeLocal && <Button type="button" variant="retro-secondary" size="retro-sm" disabled={localState.phase === 'running' || guarded.pending} onClick={() => void updateLocally()}>{localState.phase === 'running' ? 'Updating Astrid…' : executeLocal.label}</Button>}
     {localState.phase === 'running' && <p role="status">Update in progress. Astrid may disconnect while it restarts.</p>}
-    {localState.phase === 'done' && <p role="status">{localState.message}</p>}
+    {localState.phase === 'done' && <p role="status" className="whitespace-pre-line">{localMessage}</p>}
     {localState.phase === 'done' && localState.status !== 'up-to-date' && <Button type="button" variant="retro-secondary" size="retro-sm" disabled={guarded.pending} onClick={() => void guarded.reload()}>{RELOAD_ACTION}</Button>}
-    {(localState.phase === 'failed' || localState.phase === 'refused') && <p role="alert" className="whitespace-pre-line">{localState.message}</p>}
+    {(localState.phase === 'failed' || localState.phase === 'refused') && <p role="alert" className="whitespace-pre-line">{localMessage}</p>}
     {route && <Button type="button" variant="retro-secondary" size="retro-sm" data-destination={route.destination} onClick={openUpdatesSettings}>{route.label}</Button>}
     {details && <Button type="button" variant="link" size="sm" onClick={openUpdatesSettings}>Details</Button>}
     {installSpecific && <p className="text-sm font-medium">{installSpecific.label}</p>}
@@ -95,7 +98,7 @@ export function UpdateResolutionActions({ resolution, operation, context = 'page
       {!commandOptions && <CopyInstallCommand mode="update" agentLabel={COPY_FOR_AGENT_ACTION} plain pinokio={pinokioInstall} />}
     </div>}
     {/* Settings has its own Diagnostics row; a card on the page points to the full story here. */}
-    {context === 'page' && (failedInstall || localState.phase === 'failed' || diagnosticsOnly) && <DownloadDiagnosticsButton />}
+    {context === 'page' && (failedInstall || localState.phase === 'failed' || localState.phase === 'done' && localState.status === 'recovered' || diagnosticsOnly) && <DownloadDiagnosticsButton />}
     {!reload && operation?.fresh && !operation.error && (operation.restartRequired || operation.status?.state === 'terminal' && ['updated', 'rolled_back'].includes(operation.status.outcome ?? '')) && <Button type="button" variant="retro-secondary" size="retro-sm" disabled={guarded.pending} onClick={() => void guarded.reload()}>{RELOAD_ACTION}</Button>}
     {guarded.error && <p role="alert">{guarded.error}</p>}
   </div>;

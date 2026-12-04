@@ -94,6 +94,32 @@ describe('local update status endpoint boundary', () => {
         release: 15, servedRelease: 16, behind: true, version: '0.1.0', versions: renderedManifest.versions,
         requiredRelease: renderedManifest.required.release, requiredReason: renderedManifest.required.reason,
       });
+      // These parsed shapes are asserted against actual render output in Dev's test_required.
+      const { required: d3, ...noFloor } = renderedManifest;
+      const zero = { release: 0, reason: 'No floor yet' };
+      const readManifest = async (manifest: object) => {
+        vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+          const url = String(input);
+          if (url === 'https://astrid.haus/build.json') return new Response(JSON.stringify({ app: localHead, release: 16 }));
+          if (url === 'https://astrid.haus/install-manifest.json') return new Response(JSON.stringify(manifest));
+          throw new Error(`Unexpected fetch ${url}`);
+        }));
+        return run();
+      };
+      for (const required of [undefined, zero, d3]) {
+        const status = await readManifest(required === undefined ? noFloor : { ...noFloor, required });
+        expect(status.response.statusCode).toBe(200);
+        expect(status.body.requiredRelease).toBe(required?.release);
+        expect(status.body.requiredReason).toBe(required?.reason);
+        expect(status.body.versions).toEqual(renderedManifest.versions);
+      }
+      for (const required of [null, [], 0, {}, { release: -1, reason: 'fix' },
+        { release: 17, reason: 'fix' }, { release: '15', reason: 'fix' },
+        { release: 15, reason: '' }, { release: 15, reason: '  ' }]) {
+        const status = await readManifest({ ...noFloor, required });
+        expect(status.response.statusCode).toBe(503);
+        expect(status.body.stage).toBe('served_manifest_validation');
+      }
     } finally {
       if (originalFlag === undefined) delete process.env.ASTRID_LOCAL_UPDATE_STATUS;
       else process.env.ASTRID_LOCAL_UPDATE_STATUS = originalFlag;

@@ -78,7 +78,8 @@ export function lastRunNotice(receipt: LastRunReceipt | null, installedRelease: 
   if (!receipt || (receipt.kind !== 'not-updated' && receipt.kind !== 'failed' && receipt.kind !== 'rolled-back')) return null;
   if (installedRelease === undefined || servedRelease === undefined || installedRelease >= servedRelease) return null;
   const reason = receipt.reason ?? null;
-  const installed = versionLabel(installedRelease, versions);
+  // A rollback is history, not the current health reading. Never attribute it to a later installed release.
+  const installed = versionLabel(receipt.kind === 'rolled-back' ? receipt.still : installedRelease, versions);
   const served = versionLabel(servedRelease, versions);
   const firstSelfUpdate = versionLabel(FIRST_SELF_UPDATE_RELEASE, versions);
   const reasonLine = reason === 'self-update-too-old' && firstSelfUpdate !== 'an earlier version'

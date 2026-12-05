@@ -74,6 +74,39 @@ describe('decodeCommitOutcome', () => {
     expect(decodeCommitOutcome(error)).toBe(expected);
   });
 
+  it.each([
+    ['401', { http_status: 401 }, 'unavailable'],
+    ['403', { http_status: 403 }, 'unavailable'],
+    ['408', { http_status: 408 }, 'unavailable'],
+    ['429', { http_status: 429 }, 'unavailable'],
+    ['500', { http_status: 500 }, 'unavailable'],
+    ['599', { http_status: 599 }, 'unavailable'],
+    ['head_busy code', { code: 'head_busy', http_status: 409 }, 'unavailable'],
+    ['runtime_unavailable reason', { details: { reason: 'runtime_unavailable' } }, 'unavailable'],
+    ['dependency_unavailable code', { code: 'dependency_unavailable' }, 'unavailable'],
+    ['stale_head reason', { http_status: 409, details: { status: 'refused', reason: 'stale_head' } }, 'moved'],
+    ['typed conflict', { http_status: 409, details: { status: 'conflict' } }, 'moved'],
+    ['typed refusal', { details: { status: 'refused' } }, 'refused'],
+    ['too_large code without HTTP status', { code: 'too_large' }, 'refused'],
+    ['too_large reason without HTTP status', { details: { reason: 'too_large' } }, 'refused'],
+    ['400', { http_status: 400 }, 'refused'],
+    ['404', { http_status: 404 }, 'refused'],
+    ['409', { http_status: 409 }, 'refused'],
+    ['413', { http_status: 413 }, 'refused'],
+    ['422', { http_status: 422 }, 'refused'],
+  ] as const)('decodes the legacy fallback: %s', (_label, reply, expected) => {
+    expect(decodeCommitOutcome(reply)).toBe(expected);
+  });
+
+  it.each([
+    ['accepted', { outcome: 'accepted' }, 'accepted'],
+    ['explicit unavailable over too_large', { code: 'too_large', details: { outcome: 'unavailable' } }, 'unavailable'],
+    ['invalid explicit outcome', { http_status: 409, details: { outcome: 'unknown', status: 'conflict' } }, 'unavailable'],
+    ['null explicit outcome', { data: { status: 'accepted' }, outcome: null }, 'unavailable'],
+  ] as const)('honors explicit outcomes: %s', (_label, reply, expected) => {
+    expect(decodeCommitOutcome(reply)).toBe(expected);
+  });
+
   it('returns unavailable for a missing or unreadable acknowledgement', () => {
     expect(decodeCommitOutcome(undefined)).toBe('unavailable');
     expect(decodeCommitOutcome(null)).toBe('unavailable');

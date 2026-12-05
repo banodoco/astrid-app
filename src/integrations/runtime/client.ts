@@ -416,7 +416,7 @@ export function decodeCommitOutcome(replyOrError: unknown): CommitOutcome {
     return 'unavailable';
   }
   if (reason === 'stale_head' || details?.status === 'conflict') return 'moved';
-  if (details?.status === 'refused') return 'refused';
+  if (code === 'too_large' || reason === 'too_large' || details?.status === 'refused') return 'refused';
   if (status !== undefined && status >= 400 && status < 500) return 'refused';
   const acceptedStatus = data?.status ?? envelope.status;
   if (acceptedStatus === 'accepted' || acceptedStatus === 'rebased' || acceptedStatus === 'merged') {

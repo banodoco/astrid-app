@@ -466,8 +466,18 @@ export function sampleFixtureWitness(witness, frame) {
     return {...row, marker_id: source.marker_id ?? null, width: source.width ?? null, height: source.height ?? null,
       source_frame, source_pts_seconds: source_frame === null ? null : source.pts_seconds[source_frame]};
   });
-  return {schema: witness.schema, accepted: witness.accepted, frame, active_media,
-    expected_empty: active_media.length === 0, expected_empty_visual: active_media.every(row => row.kind === 'audio')};
+  const nonMediaClips = witness.non_media_clips === undefined ? [] : witness.non_media_clips;
+  witnessRequire(Array.isArray(nonMediaClips) && nonMediaClips.every(row => row
+    && typeof row.clip_id === 'string' && row.clip_id && typeof row.clip_type === 'string' && row.clip_type
+    && Number.isSafeInteger(row.start_frame) && row.start_frame >= 0
+    && Number.isSafeInteger(row.end_frame) && row.end_frame > row.start_frame), 'invalid non-media inventory');
+  // The film producer admits non-media rows only from visual tracks. Their
+  // authored presence affects emptiness, without claiming their pixels match.
+  const active_non_media = nonMediaClips.filter(row => frame >= row.start_frame && frame < row.end_frame)
+    .map(row => ({...row}));
+  return {schema: witness.schema, accepted: witness.accepted, frame, active_media, active_non_media,
+    expected_empty: active_media.length === 0 && active_non_media.length === 0,
+    expected_empty_visual: active_media.every(row => row.kind === 'audio') && active_non_media.length === 0};
 }
 
 /** Self-contained browser function: read actual source pixels, never ready attributes. */
@@ -503,8 +513,13 @@ export function assertFixturePreview(sample, observed) {
     && observed.project_id === sample.accepted.project_id && observed.timeline_id === sample.accepted.timeline_id
     && observed.frame === sample.frame && !observed.unavailable, 'preview does not show the accepted sample revision/frame');
   const expected = sample.active_media.filter(row => row.kind !== 'audio');
-  witnessRequire(sample.expected_empty === (sample.active_media.length === 0)
-    && sample.expected_empty_visual === (expected.length === 0), 'sample empty inventory differs');
+  const active_non_media = sample.active_non_media === undefined ? [] : sample.active_non_media;
+  witnessRequire(Array.isArray(active_non_media) && active_non_media.every(row => row
+    && typeof row.clip_id === 'string' && row.clip_id && typeof row.clip_type === 'string' && row.clip_type
+    && Number.isSafeInteger(row.start_frame) && row.start_frame >= 0 && row.start_frame <= sample.frame
+    && Number.isSafeInteger(row.end_frame) && sample.frame < row.end_frame), 'invalid active non-media inventory');
+  witnessRequire(sample.expected_empty === (sample.active_media.length === 0 && active_non_media.length === 0)
+    && sample.expected_empty_visual === (expected.length === 0 && active_non_media.length === 0), 'sample empty inventory differs');
   witnessRequire(Array.isArray(observed.media) && observed.media.length === expected.length, 'missing or unexpected preview media');
   const remaining = [...expected];
   for (const media of observed.media) {
@@ -516,7 +531,8 @@ export function assertFixturePreview(sample, observed) {
     remaining.splice(index, 1);
   }
   return {status: 'pass', revision_id: observed.revision_id, frame: sample.frame,
-    verified_visual_media: expected.length, expected_empty_visual: sample.expected_empty_visual,
+    verified_visual_media: expected.length, expected_empty_visual: sample.expected_empty_visual, active_non_media,
+    non_media_visual_parity: 'unproven: inventory is not visual/effect fidelity proof',
     audio_level_parity: 'unproven: no independent authored-level oracle'};
 }
 

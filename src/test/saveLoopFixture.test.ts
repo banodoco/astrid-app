@@ -476,6 +476,52 @@ describe('Plan 87 film-shaped independent source and accepted-inventory witness'
     expect(sampleFixtureWitness(proof, 132).active_media.filter(row => row.kind === 'audio')).toHaveLength(0);
   });
 
+  it.each([[180, 'element-built-in'], [420, 'element-collection-pack'], [510, 'element-project-pack']] as const)(
+    'keeps authored non-media-only frame %s nonempty (%s)', (frame, clipId) => {
+      const proof = filmResult(filmCase(small)).measurements.source_frame_witness;
+      const sample = sampleFixtureWitness(proof, frame);
+      expect(sample.accepted).toEqual(proof.accepted);
+      expect(sample.active_media).toEqual([]);
+      expect(sample.active_non_media).toEqual([proof.non_media_clips.find(row => row.clip_id === clipId)]);
+      expect(sample).toMatchObject({expected_empty: false, expected_empty_visual: false});
+      expect(proof.expected_empty_samples.some(row => row.frame === frame)).toBe(false);
+    });
+
+  it('uses half-open non-media boundaries and keeps genuine empty frames and the audio-only boundary distinct', () => {
+    const proof = filmResult(filmCase(small)).measurements.source_frame_witness;
+    const before = JSON.stringify(proof);
+    const controls = [
+      [128, [], false, true], // Narration is active just before the built-in visual starts.
+      [129, ['element-built-in'], false, false],
+      [188, ['element-built-in'], false, false],
+      [189, [], true, true],
+      [389, [], true, true],
+      [390, ['element-collection-pack'], false, false],
+      [449, ['element-collection-pack'], false, false],
+      [450, [], true, true],
+      [479, [], true, true],
+      [480, ['element-project-pack'], false, false],
+      [539, ['element-project-pack'], false, false],
+      [540, [], true, true],
+    ] as const;
+    for (const [frame, ids, expected_empty, expected_empty_visual] of controls) {
+      const sample = sampleFixtureWitness(proof, frame);
+      expect(sample.active_non_media.map(row => row.clip_id), `frame ${frame}`).toEqual(ids);
+      expect(sample, `frame ${frame}`).toMatchObject({expected_empty, expected_empty_visual});
+      if (expected_empty) expect(sample.active_media).toEqual([]);
+    }
+    expect(sampleFixtureWitness(proof, 128).active_media.map(row => row.kind)).toEqual(['audio']);
+    expect(JSON.stringify(proof)).toBe(before);
+  });
+
+  it('refuses malformed non-media inventory rather than deriving an authored empty frame from it', () => {
+    const proof = filmResult(filmCase(small)).measurements.source_frame_witness;
+    for (const inventory of [null, {}, [null], [{...proof.non_media_clips[1], start_frame: NaN}],
+      [{...proof.non_media_clips[1], end_frame: 390}], [{...proof.non_media_clips[1], clip_id: ''}]]) {
+      expect(() => sampleFixtureWitness({...proof, non_media_clips: inventory}, 420)).toThrow(/invalid non-media inventory/);
+    }
+  });
+
   it('refuses stale scope, revision, publication, digest and a changed public canonical closure', () => {
     for (const key of ['project_id', 'timeline_id']) {
       const input = filmCase(small); input.verified[key] = 'stale';
@@ -525,6 +571,43 @@ describe('Plan 87 film-shaped independent source and accepted-inventory witness'
     await preview(frame);
     await page!.locator('[data-preview-revision]').evaluate(node => node.setAttribute('data-preview-revision', 'film-accepted-r1'));
   };
+
+  it('carries frame-420 authored inventory through source readback without claiming effect fidelity or allowing unexpected media', async () => {
+    const proof = filmResult(filmCase(small)).measurements.source_frame_witness;
+    const sample = sampleFixtureWitness(proof, 420);
+    await filmPreview(420);
+    // This controlled browser has no source media. The pack's authored presence
+    // comes from the canonical witness; its pixels are not proved by this check.
+    const observed = await page!.evaluate(readFixturePreview);
+    expect(observed.media).toEqual([]);
+    expect(assertFixturePreview(sample, observed)).toMatchObject({status: 'pass', verified_visual_media: 0,
+      active_non_media: sample.active_non_media, expected_empty_visual: false,
+      non_media_visual_parity: expect.stringMatching(/^unproven/)});
+    for (const field of ['expected_empty', 'expected_empty_visual']) {
+      expect(() => assertFixturePreview({...sample, [field]: true}, observed)).toThrow(/sample empty inventory differs/);
+    }
+    expect(() => assertFixturePreview({...sample, active_non_media: []}, observed)).toThrow(/sample empty inventory differs/);
+    expect(() => assertFixturePreview({...sample, active_non_media: [{...sample.active_non_media[0], start_frame: 421}]}, observed))
+      .toThrow(/invalid active non-media inventory/);
+    await showSource(0, 0, false, small);
+    const unexpected = await page!.evaluate(readFixturePreview);
+    expect(() => assertFixturePreview(sample, unexpected)).toThrow(/missing or unexpected preview media/);
+  });
+
+  it('preserves standard audio-only sampling and readback when the witness has no non-media inventory', async () => {
+    const proof = witness();
+    expect(proof.non_media_clips).toBeUndefined();
+    expect(sampleFixtureWitness(proof, 60)).toMatchObject({active_non_media: [], expected_empty: true, expected_empty_visual: true});
+    const sample = sampleFixtureWitness(proof, 190);
+    expect(sample).toMatchObject({active_non_media: [], expected_empty: false, expected_empty_visual: true});
+    await preview(190);
+    const observed = await page!.evaluate(readFixturePreview);
+    const result = assertFixturePreview(sample, observed);
+    expect(result).toMatchObject({status: 'pass', verified_visual_media: 0, expected_empty_visual: true, active_non_media: []});
+    const {active_non_media: _nonMedia, ...legacyMediaOnlySample} = sample;
+    expect(assertFixturePreview(legacyMediaOnlySample, observed)).toEqual(result);
+  });
+
   it.each([false, true])('reads both real film video objects at source frame 9 (canvas=%s)', async canvas => {
     const sample = sampleFixtureWitness(filmResult(filmCase(small)).measurements.source_frame_witness, 18);
     await filmPreview(18);

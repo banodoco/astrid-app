@@ -1,13 +1,16 @@
-name: 09-B1 proof-only capacity observation (held for Lead target mapping)
+name: 09-B1 proof-only capacity collection (HOLD for Lead mapping)
 
-# Deliberately NO push, pull_request, schedule, or workflow_call trigger.
-# DO NOT dispatch until the Lead resolves #2696/7444857087 target mapping.
-# This proof-only workflow must never merge into product/plan branches.
+# Prepared, not activated: no push, PR, schedule or workflow_call triggers.
+# The explicit false job gate must remain until Lead resolves the target mapping
+# (#2696/7444857087 is only the REQUEST). At activation, replace the provisional
+# runner table/gate with the exact ruled keys and confirmed $0 hosted labels.
+# If an unmerged workflow cannot be dispatched, use a later branch-limited push
+# trigger after the ruling, never merge this workflow into product/plan refs.
 on:
   workflow_dispatch:
     inputs:
       target_key:
-        description: Lead-approved exact manifest target key; do not activate before mapping decision
+        description: Lead-approved exact manifest target key
         required: true
         type: choice
         options:
@@ -16,6 +19,14 @@ on:
           - macos-x64
           - macos-arm64
           - windows-x64
+      mapping_decision:
+        description: Exact Lead mapping decision comment URL (not the request)
+        required: true
+        type: string
+      approved_proof_sha:
+        description: Exact reviewed proof branch head containing this collector and workflow
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -25,40 +36,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  observe:
-    if: github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep'
-    runs-on: ${{ inputs.target_key == 'linux-x64' && 'ubuntu-24.04' || inputs.target_key == 'linux-arm64' && 'ubuntu-24.04-arm' || inputs.target_key == 'macos-arm64' && 'macos-15' || inputs.target_key == 'macos-x64' && 'macos-15-intel' || 'windows-2022' }}
+  collect:
+    if: ${{ false && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.sha == inputs.approved_proof_sha }}
+    # Provisional candidates only, not a target support or runner entitlement decision.
+    runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-x64":"macos-15-intel","macos-arm64":"macos-15","windows-x64":"windows-2022"}')[inputs.target_key] }}
     timeout-minutes: 180
     env:
-      PIP_DISABLE_PIP_VERSION_CHECK: '1'
-      PIP_NO_INPUT: '1'
-      ASTRID_NO_BROWSER: '1'
+      B1_APPROVED_TARGET: ${{ inputs.target_key }}
+      B1_LEAD_MAPPING: ${{ inputs.mapping_decision }}
+      B1_APPROVED_PROOF_SHA: ${{ inputs.approved_proof_sha }}
     steps:
-      - name: Check out proof-only collector source
+      - name: Check out exact proof source
         uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          ref: ${{ github.sha }}
           path: proof
-      - name: Check out immutable App candidate
+          persist-credentials: false
+      - name: Check out immutable App candidate (read only)
         uses: actions/checkout@v4
         with:
           repository: banodoco/astrid-app
           ref: d6f01cc53fdc8bdd334b5358d94795935813cfbd
           path: candidate
-          persist-credentials: false
-      - name: Check out exact released Agent
-        uses: actions/checkout@v4
-        with:
-          repository: banodoco/astrid-agent
-          ref: d6e0ef6334ec20598eb9a6d9c290989dde7bd727
-          path: agent
-          persist-credentials: false
-      - name: Check out exact released Runtime
-        uses: actions/checkout@v4
-        with:
-          repository: banodoco/astrid-runtime
-          ref: d4274c6be12eda6662d64c164490edc742fdda34
-          path: runtime
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -66,28 +65,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20.19.4'
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: '0.11.32'
-      - name: Observe disposable stage and retain raw class peaks only
+      # No source overrides, setup-uv cache, provider credentials or GPU. The
+      # immutable public bootstrap fetches its own pinned sources and tools.
+      - name: Observe cold install, retained-version update and generated-workspace backup
+        env:
+          B1_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/09-b1-artifact" | Out-Null
-          python proof/scripts/installer/proof/capacity-collector.py `
-            --target "${{ inputs.target_key }}" `
-            --proof-source proof `
-            --candidate candidate `
-            --agent agent `
-            --runtime runtime `
-            --uv ((Get-Command uv -ErrorAction Stop).Source) `
-            --artifact "$env:RUNNER_TEMP/09-b1-artifact/observation.json"
+          python proof/scripts/installer/proof/capacity-collector.py --target "$env:B1_APPROVED_TARGET" --proof-source proof --candidate candidate --artifact "$env:RUNNER_TEMP/09-b1-artifact"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Retain raw observation artifact (NOT a capacity release receipt)
+      - name: Retain raw per-phase samples and bound observation (not a production capacity receipt)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           retention-days: 30
-          name: 09-b1-raw-${{ inputs.target_key }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/09-b1-artifact/observation.json
+          name: 09-b1-observation-${{ inputs.target_key }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/09-b1-artifact/observation.json
+            ${{ runner.temp }}/09-b1-artifact/*.samples.jsonl
           if-no-files-found: warn

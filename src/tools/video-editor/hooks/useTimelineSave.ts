@@ -29,7 +29,7 @@ import { isDataProviderPersistenceEnabled, TimelineSaveError, type DataProvider,
 import type { TimelineDraftRecord } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
 import { canonicalJsonStringify, parseTimelineBundle, type TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
-import { createTimelineLocalSaveHandoff, readTimelineOriginalSaveBasis, resolveTimelinePersistenceHandoff, TimelinePersistenceHandoffContext, type TimelineLocalSaveHandoff, type TimelineOriginalSaveBasis, type TimelineSaveSource, type TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
+import { createTimelineAcceptedHistory, createTimelineLocalSaveHandoff, readTimelineOriginalSaveBasis, resolveTimelinePersistenceHandoff, TimelinePersistenceHandoffContext, type TimelineLocalSaveHandoff, type TimelineOriginalSaveBasis, type TimelineSaveSource, type TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
 import { createLocalSaveSession, isPermanentLocalSaveRejection, type LocalSaveSession, type LocalSaveState } from '../commands/localSaveSession.ts';
 import { downloadBlobAsFile } from '@/shared/runtime/browserDownloadRuntime.ts';
 import { toOutboxJson } from '../commands/commitOutbox.ts';
@@ -412,6 +412,7 @@ export function useTimelineSave(
         await previousDisposal;
         if (!isCurrent()) throw markTimelineSaveRejection(new Error('Local save session replaced during owner retirement'), 'owner-retirement-invalidated', 'Error');
         let adoptedSource = structuredClone(verified.source);
+        const acceptedHistory = createTimelineAcceptedHistory(verified.initial.canonicalDocument.project_id, timelineId);
         const skipRetainedOwners = localOwner.skipRetainedOwners;
         sessionCreation = createLocalSaveSession({
           scope: { ...identity, projectId: verified.initial.canonicalDocument.project_id, timelineId },
@@ -419,7 +420,11 @@ export function useTimelineSave(
           // bootstrap after explicit Discard claims a fresh independent owner.
           skipRetainedOwners,
           initial: verified.initial, document: toOutboxJson(verified.initial.canonicalDocument),
-          send: (request, key) => provider.commitTimeline!(request, key),
+          send: async (request, key) => {
+            const result = await provider.commitTimeline!(request, key);
+            if (isCurrent()) acceptedHistory.remember(result);
+            return result;
+          },
           loadLatest: () => provider.loadTimelineCommandBasis!(timelineId),
           progress: () => { if (isCurrent()) saveProgressRef.current(); },
           changed: (state) => {
@@ -489,6 +494,8 @@ export function useTimelineSave(
         }
         if (!isCurrent()) throw markTimelineSaveRejection(new Error('Local save session replaced during history read'), 'owner-history-invalidated', 'Error');
         const handoff = createTimelineLocalSaveHandoff({ initial, source: adoptedSource, session,
+          acceptedHistory,
+          historyChanged: () => { if (isCurrent()) setLocalSaveState(current => current ? { ...current } : current); },
           loadHistory: () => (provider.loadTimelineCommandHistory ?? provider.loadTimelineCommandBasis)!.call(provider, timelineId),
           adopted: () => {
             emitTimelineSaveDiagnostic('adopted-read', () => ({ owner: localOwner, timelineId,
@@ -498,6 +505,9 @@ export function useTimelineSave(
               receipt: { configVersion: configVersionRef.current, head: adoptedSource.head! } };
           } });
         localOwner.handoff = handoff;
+        if (provider.loadTimelineCommandHistory && handoff.canRequestHistory?.()) {
+          void handoff.refreshHistory?.().catch(() => {});
+        }
         localOwner.initialization = 'ready';
         localOwner.skipRetainedOwners = false;
         emitTimelineSaveDiagnostic('handoff-ready', () => ({ owner: localOwner, timelineId,

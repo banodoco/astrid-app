@@ -29,6 +29,7 @@ interface SelectionSession {
   projects: Project[] | null;
   restoredProjectId: string | null | undefined;
   hasChoice: boolean;
+  hasExplicitReset: boolean;
   writes: Promise<void>;
 }
 
@@ -94,8 +95,10 @@ export function useProjectSelection({ userId, userPreferences }: UseProjectSelec
     });
   }, [isCurrent]);
 
-  const choose = useCallback((session: SelectionSession, projectId: string | null) => {
-    session.hasChoice = true; // An explicit null is a choice, not a pending restore.
+  const choose = useCallback((session: SelectionSession, projectId: string | null, isExplicitChoice = true) => {
+    // Both explicit choices and catalog fallbacks supersede any pending read.
+    session.hasChoice = true;
+    session.hasExplicitReset = isExplicitChoice && projectId === null;
     publish(projectId);
     persist(session, projectId);
   }, [persist, publish]);
@@ -104,7 +107,9 @@ export function useProjectSelection({ userId, userPreferences }: UseProjectSelec
     if (!isCurrent(session) || session.hasChoice || session.projects === null
       || session.restoredProjectId === undefined) return;
     const projectId = determineProjectIdToSelect(session.projects, null, session.restoredProjectId);
-    session.hasChoice = true;
+    // An empty catalog has not established a choice. Keep the saved Runtime
+    // selection available for a later nonempty catalog in this same session.
+    session.hasChoice = projectId !== null;
     publish(projectId);
     // Reading a valid selection does not write it back. A missing/deleted choice
     // follows the existing first-project default, using only the accepted catalog.
@@ -120,7 +125,7 @@ export function useProjectSelection({ userId, userPreferences }: UseProjectSelec
     const controller = new AbortController();
     const session: SelectionSession = {
       owner, active: true, client: new AstridRuntimeClient({ signal: controller.signal }),
-      projects: null, restoredProjectId: undefined, hasChoice: false, writes: Promise.resolve(),
+      projects: null, restoredProjectId: undefined, hasChoice: false, hasExplicitReset: false, writes: Promise.resolve(),
     };
     sessionRef.current = session;
     void (async () => {
@@ -175,10 +180,10 @@ export function useProjectSelection({ userId, userPreferences }: UseProjectSelec
       choose(session, projects[0].id);
     } else if (session.hasChoice) {
       const current = selectedProjectIdRef.current;
-      // A catalog refresh must not undo an explicit reset.
-      if (current !== null) {
+      // Reconsider an automatic empty fallback, but never undo an explicit reset.
+      if (current !== null || !session.hasExplicitReset) {
         const next = determineProjectIdToSelect(projects, current, null);
-        if (next !== current) choose(session, next);
+        if (next !== current) choose(session, next, false);
       }
     } else {
       applyRestore(session);

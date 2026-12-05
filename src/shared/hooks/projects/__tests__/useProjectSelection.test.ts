@@ -92,6 +92,89 @@ describe('useProjectSelection', () => {
     expect(runtime.clearProjectSelection).not.toHaveBeenCalled();
   });
 
+  it('selects a newly available project after an implicit empty-catalog restore in the same session', async () => {
+    const { result } = renderHook(() => useProjectSelection(options));
+    act(() => result.current.handleProjectsLoaded([], false));
+    await waitFor(() => expect(runtime.currentProject).toHaveBeenCalledOnce());
+    await act(async () => {
+      await expect(runtime.currentProject.mock.results[0].value).rejects.toMatchObject({ status: 404, code: 'not_found' });
+    });
+    expect(result.current.selectedProjectId).toBeNull();
+    expect(runtime.selectProject).not.toHaveBeenCalled();
+    expect(runtime.clearProjectSelection).not.toHaveBeenCalled();
+
+    act(() => result.current.handleProjectsLoaded([project('available')], false));
+    expect(result.current.selectedProjectId).toBe('available');
+    expect(getProjectSelectionFallbackId()).toBe('available');
+    expect(preloadingService.onProjectChange).toHaveBeenLastCalledWith('available');
+    await waitFor(() => expect(runtime.selectProject).toHaveBeenCalledWith('available', 'workspace'));
+    expect(runtime.selectProject).toHaveBeenCalledOnce();
+    expect(runtime.currentProject).toHaveBeenCalledOnce();
+    expect(runtime.clearProjectSelection).not.toHaveBeenCalled();
+  });
+
+  it('reconsiders a later catalog after an automatic empty-catalog fallback without reopening a stale restore', async () => {
+    const read = deferred<ReturnType<typeof savedSelection>>();
+    runtime.currentProject.mockReturnValue(read.promise);
+    const { result } = renderHook(() => useProjectSelection(options));
+    await waitFor(() => expect(runtime.currentProject).toHaveBeenCalledOnce());
+    act(() => result.current.setSelectedProjectId('previous'));
+    await waitFor(() => expect(runtime.selectProject).toHaveBeenCalledWith('previous', 'workspace'));
+    act(() => result.current.handleProjectsLoaded([], false));
+    expect(result.current.selectedProjectId).toBeNull();
+    await waitFor(() => expect(runtime.clearProjectSelection).toHaveBeenCalledOnce());
+    await act(async () => read.resolve(savedSelection('obsolete')));
+    expect(result.current.selectedProjectId).toBeNull();
+
+    act(() => result.current.handleProjectsLoaded([project('available'), project('obsolete')], false));
+    expect(result.current.selectedProjectId).toBe('available');
+    expect(getProjectSelectionFallbackId()).toBe('available');
+    await waitFor(() => expect(runtime.selectProject).toHaveBeenLastCalledWith('available', 'workspace'));
+    expect(runtime.selectProject).toHaveBeenCalledTimes(2);
+    expect(runtime.selectProject).not.toHaveBeenCalledWith('obsolete', expect.anything());
+    expect(runtime.clearProjectSelection).toHaveBeenCalledOnce();
+  });
+
+  it('restores the saved Runtime project when an initially empty catalog later contains it', async () => {
+    saved = savedSelection('saved');
+    const { result } = renderHook(() => useProjectSelection(options));
+    act(() => result.current.handleProjectsLoaded([], false));
+    await waitFor(() => expect(runtime.currentProject).toHaveBeenCalledOnce());
+    await act(async () => { await runtime.currentProject.mock.results[0].value; });
+    expect(result.current.selectedProjectId).toBeNull();
+    expect(runtime.selectProject).not.toHaveBeenCalled();
+    expect(runtime.clearProjectSelection).not.toHaveBeenCalled();
+
+    act(() => result.current.handleProjectsLoaded([project('first'), project('saved')], false));
+    expect(result.current.selectedProjectId).toBe('saved');
+    expect(getProjectSelectionFallbackId()).toBe('saved');
+    expect(runtime.selectProject).not.toHaveBeenCalled();
+    expect(runtime.clearProjectSelection).not.toHaveBeenCalled();
+    expect(runtime.currentProject).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an explicit reset after an empty restore when the same-session catalog becomes nonempty', async () => {
+    const { result } = renderHook(() => useProjectSelection(options));
+    act(() => result.current.handleProjectsLoaded([], false));
+    await waitFor(() => expect(runtime.currentProject).toHaveBeenCalledOnce());
+    await act(async () => {
+      await expect(runtime.currentProject.mock.results[0].value).rejects.toMatchObject({ status: 404, code: 'not_found' });
+    });
+    act(() => result.current.setSelectedProjectId(null));
+    await waitFor(() => expect(runtime.clearProjectSelection).toHaveBeenCalledOnce());
+
+    act(() => {
+      result.current.handleProjectsLoaded([project('available')], false);
+      result.current.applyCrossDeviceSync([project('available')]);
+    });
+    expect(result.current.selectedProjectId).toBeNull();
+    expect(getProjectSelectionFallbackId()).toBeNull();
+    expect(runtime.selectProject).not.toHaveBeenCalled();
+    expect(runtime.clearProjectSelection).toHaveBeenCalledOnce();
+    expect(runtime.clearProjectSelection.mock.calls[0][0]).toEqual(expect.any(String));
+    expect(runtime.currentProject).toHaveBeenCalledOnce();
+  });
+
   it('restores the Runtime selection after catalog validation instead of resuming either legacy value', async () => {
     saved = savedSelection('project-from-runtime');
     const { result } = renderHook(() => useProjectSelection(options));

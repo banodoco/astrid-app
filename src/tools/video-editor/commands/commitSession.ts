@@ -2,8 +2,7 @@ import { createEditorImagePlacement, type EditorImagePlacementHost } from './edi
 import { createSessionPlacementRequester } from './sessionPlacement.ts';
 import type { PlacementProgress } from './placementRequester.ts';
 import type { CommitRequest, DocPatchArgs, DocumentPin, EditCommand, JSON, MediaSelection, VerifiedDocument, VerifiedDocumentObject, VerifiedMedia } from '@/integrations/runtime/timeline-commit-types.ts';
-import { ApiError } from '@/integrations/runtime/generated.ts';
-import { classifyRuntimeCommitFailure } from '@/integrations/runtime/client.ts';
+import { classifyRuntimeCommitFailure, decodeCommitOutcome } from '@/integrations/runtime/client.ts';
 import { runtimeGraphToContractFromCanonicalDocument, validateAcceptedCanonicalDocument } from '@/integrations/runtime/dataProvider.ts';
 import type { TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
 import type { TimelinePatch } from '@/sdk/video/timeline/patch.ts';
@@ -245,8 +244,14 @@ export async function createTimelineCommandSession(options: Options) {
       if (placement) assertPlacementCurrent();
       return { kind: 'accepted', head: result.accepted, value: json(result) };
     } catch (error) {
-      const kind = error instanceof ApiError && error.status >= 500 ? 'unknown' : classifyRuntimeCommitFailure(error);
-      return { kind: kind === 'unknown' || kind === 'storage' ? 'retry' : 'rejected', error: { kind, message: message(error) } };
+      const outcome = decodeCommitOutcome(error);
+      const diagnostic = classifyRuntimeCommitFailure(error);
+      // A thrown error cannot settle a commit without its verified acceptance.
+      const retry = outcome === 'unavailable' || outcome === 'accepted';
+      const kind = retry ? diagnostic : outcome === 'moved' ? 'conflict'
+        : diagnostic === 'conflict' || diagnostic === 'unknown' || diagnostic === 'storage' || diagnostic === 'authorization'
+          ? 'refused' : diagnostic;
+      return { kind: retry ? 'retry' : 'rejected', error: { kind, message: message(error) } };
     }
   }
   const requester = operation ? createSessionPlacementRequester({ client: operation, outboxes: storage,

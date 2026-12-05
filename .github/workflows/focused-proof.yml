@@ -89,9 +89,14 @@ jobs:
 
   film-shaped-23:
     if: github.event_name == 'workflow_dispatch' && inputs.p87_hosted && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/release/17/plan-87'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - name: Record runner image
+        run: |
+          echo "ImageOS=$ImageOS ImageVersion=$ImageVersion"
+          uname -a
+          cat /etc/os-release
       - name: Check out the selected App plan head
         uses: actions/checkout@v4
         with:

@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { RuntimeAuthenticationError, RuntimeCompatibilityError, RuntimeUnavailableError } from '@/integrations/runtime/client.ts';
 import { setRecoveryCardShowing } from '@/integrations/runtime/recoveryCard.ts';
-import { RUNTIME_CONNECTION_COPY as COPY } from './copy.ts';
+import { installCommand, RUNTIME_CONNECTION_COPY as COPY } from './copy.ts';
+import { recoveryVersionOperation } from './connectionFixture.ts';
+import * as installerUpdate from '@/shared/lib/updates/useInstallerUpdate.ts';
 import { RuntimeConnectorRecoveryBanner, buildWorkspaceRestartBrief } from './RuntimeConnectorRecoveryBanner';
 import { useAppEventListener } from '@/shared/lib/typedEvents.ts';
 
@@ -54,6 +56,26 @@ describe('RuntimeConnectorRecoveryBanner overlay and quiet retry', () => {
 });
 
 describe('RuntimeConnectorRecoveryBanner', () => {
+  it.each([
+    ['mapped', true, '0.0.1'],
+    ['unmapped', false, 'an earlier version'],
+  ] as const)('shows recovery versions for a %s install without changing actions', (_case, mapped, installed) => {
+    const operation = recoveryVersionOperation(mapped);
+    vi.spyOn(installerUpdate, 'useInstallerUpdate').mockReturnValue(operation);
+    harness.origin = 'https://astrid.test';
+    render(<RuntimeConnectorRecoveryBanner error={new RuntimeCompatibilityError('schema', 'Update required', 'https://astrid.test/api/runtime')} onRetry={vi.fn()} />);
+    expect(screen.getByText('Astrid 0.1.0 is ready')).toBeInTheDocument();
+    const copy = screen.getByText(/You have .*Versions before 0\.0\.10/);
+    expect(copy).toHaveTextContent(`You have ${installed}. Versions before 0.0.10 can't update from this page`);
+    expect(copy).toHaveTextContent(operation.releaseStatus!.resolution.requiredReason!);
+    if (mapped) expect(copy).not.toHaveTextContent('an earlier version');
+    else expect(copy).not.toHaveTextContent('You have 0.0.1.');
+    expect(screen.getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
+    expect(screen.getByText('Run it yourself')).toBeInTheDocument();
+    expect(screen.getByText(installCommand('update'), { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Update( now)?$/ })).not.toBeInTheDocument();
+  });
+
   it('keeps the recovery hard-card install action and routes Details to Settings Updates', () => {
     harness.origin = 'https://astrid.test';
     const onOpen = vi.fn();

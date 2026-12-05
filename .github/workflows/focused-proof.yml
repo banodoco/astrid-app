@@ -11,6 +11,11 @@ on:
     branches: ["task/**"]
   workflow_dispatch:
     inputs:
+      p87_hosted:
+        description: "Run the Plan 87-03 isolated CPU proof"
+        required: false
+        type: boolean
+        default: false
       ref:
         description: "Optional branch ref (refs/heads/...); default is the selected workflow ref"
         required: false
@@ -23,7 +28,7 @@ permissions:
   contents: read
 jobs:
   proof:
-    if: github.repository == 'banodoco/astrid-app'
+    if: github.repository == 'banodoco/astrid-app' && !(github.event_name == 'workflow_dispatch' && inputs.p87_hosted)
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -80,4 +85,126 @@ jobs:
         with:
           name: focused-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/focused-proof/*.xml
+          if-no-files-found: warn
+
+  film-shaped-23:
+    if: github.event_name == 'workflow_dispatch' && inputs.p87_hosted && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/release/17/plan-87'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the selected App plan head
+        uses: actions/checkout@v4
+        with:
+          ref: 3f1658cca711e8e37fc88edca6169a8cbb5ed000
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record exact App and manifest pins
+        id: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const m = JSON.parse(fs.readFileSync("public/install-manifest.json", "utf8"));
+            for (const [name, sha] of [["agent", m.agent?.sha], ["runtime", m.runtime?.sha]]) {
+              if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error(`invalid ${name} pin: ${sha}`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}_sha=${sha}\n`);
+            }
+          '
+          echo "app_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "APP_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Enforce isolated runner disk floor
+        shell: bash
+        run: |
+          set -euo pipefail
+          available_kib="$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          if (( available_kib < 15 * 1024 * 1024 )); then
+            echo "Hosted ubuntu-latest has $((available_kib / 1024)) MiB free; isolated proof requires 15 GiB." >&2
+            exit 78
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.19.4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.11.13
+
+      - name: Check out the card's exact motion pack source
+        uses: actions/checkout@v4
+        with:
+          repository: banodoco/poms_packs
+          ref: 2379ab54aca522019ff4f869cfdf9375bdb56dfc
+          path: poms_packs
+          persist-credentials: false
+
+      - name: Check out the proof implementation
+        uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-dev
+          ref: 36bb5a51578ea73460c683530af4adc23e785b4a
+          path: astrid-dev
+          persist-credentials: false
+
+      - name: Run only the isolated 23-clip smoke
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          scratch="$RUNNER_TEMP/p87-03-sl1"
+          mkdir -p "$scratch"
+          scratch="$(cd -P "$scratch" && pwd -P)"
+          export SL1_SCRATCH="$scratch"
+          stack_root="$scratch/stack"
+          ./scripts/save-loop/start-isolated-linux.sh >"$RUNNER_TEMP/p87-03-stack.log" 2>&1 &
+          wrapper_pid=$!
+          stop_stack() {
+            kill -TERM "$wrapper_pid" 2>/dev/null || true
+            wait "$wrapper_pid" 2>/dev/null || true
+          }
+          trap stop_stack EXIT
+
+          ready=0
+          for _ in $(seq 1 900); do
+            kill -0 "$wrapper_pid" 2>/dev/null || { cat "$RUNNER_TEMP/p87-03-stack.log"; exit 1; }
+            if [[ -s "$stack_root/stack-info.txt" ]]; then
+              editor_port="$(sed -n 's/^EDITOR_PORT=//p' "$stack_root/stack-info.txt")"
+              if [[ -n "$editor_port" ]] && curl --silent --fail "http://127.0.0.1:$editor_port/api/runtime/v1/health" >/dev/null; then
+                ready=1
+                break
+              fi
+            fi
+            sleep 2
+          done
+          [[ "$ready" == 1 ]] || { cat "$RUNNER_TEMP/p87-03-stack.log"; exit 1; }
+
+          version="$(cat "$stack_root/program/current")"
+          python="$stack_root/program/versions/$version/py/bin/python"
+          export HOME="$stack_root/home"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          export XDG_STATE_HOME="$HOME/.local/state"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          "$python" -m astrid.core.pack.cli add "$GITHUB_WORKSPACE/poms_packs/astrid_motion" --pack-id astrid_motion --yes
+
+          npx playwright install chromium
+          export SAVE_LOOP_ROOT="$stack_root"
+          export SAVE_LOOP_BASE_URL="http://127.0.0.1:$editor_port"
+          export SAVE_LOOP_CHROME="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')"
+          python3 "$GITHUB_WORKSPACE/astrid-dev/plans/87-render-works/evidence/r16/render_parity.py" \
+            --app "$GITHUB_WORKSPACE" --variant film-shaped --clips 23 --content-extent \
+            --times 1,3,5,10,17,30,100,190 | tee "$RUNNER_TEMP/p87-03-result.json"
+
+      - name: Upload the exact proof and stack receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p87-03-${{ steps.app.outputs.app_sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/p87-03-result.json
+            ${{ runner.temp }}/p87-03-stack.log
+            ${{ runner.temp }}/p87-03-sl1/stack/stack-info.txt
+            ${{ runner.temp }}/p87-03-sl1/stack/logs/**
           if-no-files-found: warn

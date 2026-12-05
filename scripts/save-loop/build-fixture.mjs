@@ -21,6 +21,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkFilmMediaSizes, filmMediaCommands, filmMediaDurations, filmFixtureShape, fixtureTargets, parseFixtureOptions,
   STANDARD_MINIMUM_CLIPS} from './film-shape.mjs';
+import {canonicalJson} from './film-import.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -917,14 +918,198 @@ with open(os.environ['SAVE_LOOP_MEASUREMENT_PATH'], 'w', encoding='utf-8') as ou
 print(json.dumps(measurement, sort_keys=True))
 `;
 
+/** Film sources retain the existing duration/rate recipe, with independent object/frame markers. */
+export function filmWitnessMedia({media, shape, mediaSize, markerBase}) {
+  const {width, height} = mediaSize;
+  witnessRequire(width >= markerWidth && height >= markerHeight, 'film media is smaller than the source marker');
+  witnessRequire(Number.isSafeInteger(markerBase) && markerBase > 0 && markerBase + 3 < 2 ** 32, 'invalid film marker identities');
+  witnessRequire(media.image?.length === 2 && media.video?.length === 2 && media.audio?.length === 1,
+    'film witness requires both same-kind swap sources and narration');
+  const {audioDuration, videoDuration} = filmMediaDurations(shape);
+  const recipes = [...media.image.map((file, index) => ({file, kind: 'image', marker_id: markerBase + index,
+    width, height, fps: 1, frame_count: 1})),
+  ...media.video.map((file, index) => ({file, kind: 'video', marker_id: markerBase + 2 + index,
+    width, height, fps: 15, frame_count: videoDuration * 15}))];
+  const commands = filmMediaCommands(mediaSize, media.video[0], media.audio[0], media.image[0], media.video[1], media.image[1],
+    audioDuration, videoDuration).map(args => {
+    const recipe = recipes.find(row => row.file === args.at(-1));
+    if (!recipe) return args;
+    const marker = fixtureMarkerFilter({markerId: recipe.marker_id, framesPerAsset: recipe.frame_count, image: recipe.kind === 'image'});
+    // At the existing bounded bitrate, full-size testsrc motion can otherwise
+    // destroy marker cells. Protect only their region; retain rate/size limits
+    // and still independently decode every frame before any import.
+    const encoding = args.slice(0, -2);
+    if (recipe.kind === 'video') encoding[encoding.indexOf('-preset') + 1] = 'veryfast';
+    return [...encoding, '-vf', marker + (recipe.kind === 'video'
+      ? `,addroi=x=0:y=0:w=${markerWidth}:h=${markerHeight}:qoffset=-1` : ''),
+    ...(recipe.kind === 'video' ? ['-aq-mode', '1'] : []), ...args.slice(-2)];
+  });
+  return {commands, recipes, audioDuration};
+}
+
+/** Join the already verified SDK closure to a fresh public head, before any render. */
+export function attachFilmFixtureWitness(measurement, verified, sources) {
+  const document = measurement?._canonical_document, head = measurement?.accepted_head;
+  const project_id = measurement?.project_id, timeline_id = measurement?.timeline_id;
+  witnessRequire(project_id && timeline_id && head?.revision_id && head?.publication_id
+    && /^sha256:[0-9a-f]{64}$/.test(head?.content_digest), 'missing film accepted revision/publication/digest');
+  witnessRequire(verified?.project_id === project_id && verified?.timeline_id === timeline_id
+    && verified?.head?.revision_id === head.revision_id && verified?.head?.publication_id === head.publication_id
+    && document?.project_id === project_id && document?.timeline_id === timeline_id
+    && document?.parent_revision?.revision_id === head.revision_id
+    && document?.parent_revision?.content_digest === head.content_digest,
+  'film canonical document differs from accepted revision/publication/digest');
+  witnessRequire(verified.canonical_document && canonicalJson(verified.canonical_document) === canonicalJson(document),
+    'film public readback differs from the verified accepted closure');
+  const accepted = {project_id, timeline_id, revision_id: head.revision_id, publication_id: head.publication_id,
+    content_digest: head.content_digest};
+  const byObject = new Map(), markerIds = new Set();
+  for (const source of sources) {
+    witnessRequire(/^sha256:[0-9a-f]{64}$/.test(source.object_id) && !byObject.has(source.object_id)
+      && ['image', 'video', 'audio'].includes(source.kind), 'missing or duplicate film source object');
+    if (source.kind !== 'audio') {
+      witnessRequire(source.marker_schema === witnessSchema && Number.isSafeInteger(source.frame_count)
+        && source.frame_count > 0 && source.frame_count <= 65536 && source.verified_frames === source.frame_count
+        && Number.isSafeInteger(source.marker_id) && source.marker_id > 0 && source.marker_id < 2 ** 32
+        && !markerIds.has(source.marker_id) && source.width >= markerWidth && source.height >= markerHeight
+        && Array.isArray(source.pts_seconds) && source.pts_seconds.length === source.frame_count
+        && (source.kind === 'image' ? source.frame_count === 1 : source.fps === 15)
+        && source.pts_seconds.every((pts, index) => Number.isFinite(pts)
+          && Math.abs(pts - (source.kind === 'image' ? 0 : index / source.fps)) <= 0.000001),
+      'missing or inconsistent independently verified film source marker/PTS');
+      markerIds.add(source.marker_id);
+    }
+    byObject.set(source.object_id, source);
+  }
+  const objectIds = [...runtimeMediaIds(document)].sort();
+  witnessRequire(objectIds.length === byObject.size && objectIds.every(id => byObject.has(id)),
+    'film canonical media inventory has missing or unexpected source objects');
+  const imports = measurement.media;
+  witnessRequire(Array.isArray(imports) && imports.length === byObject.size
+    && new Set(imports.map(row => row.selection?.object_id)).size === byObject.size
+    && imports.every(row => row.receipt_id && row.selection?.asset && row.selection?.generation_id
+      && row.selection?.variant_id && byObject.get(row.selection?.object_id)?.kind === row.kind),
+  'film imports differ from independently verified source objects');
+  const rows = (timeline, key) => {
+    const direct = timeline?.[key], config = timeline?.config?.[key];
+    if (direct !== undefined && config !== undefined) witnessRequire(canonicalJson(direct) === canonicalJson(config), `conflicting film ${key}`);
+    const value = direct ?? config;
+    witnessRequire(Array.isArray(value), `missing film ${key}`);
+    return value;
+  };
+  const finite = (value, label, positive = false) => {
+    witnessRequire(typeof value === 'number' && Number.isFinite(value) && (positive ? value > 0 : value >= 0), `invalid film ${label}`);
+    return value;
+  };
+  const parent = document.parent_revision.payload;
+  witnessRequire(parent?.config?.output?.fps === 30, 'film witness requires canonical 30 fps output');
+  const fps = 30, clips = [], nonMediaClips = [], identities = new Set();
+  let extent = 0;
+  const addTimeline = (timeline, occurrence = null, hardEnd = Infinity) => {
+    const tracks = new Map(rows(timeline, 'tracks').map(row => [row.id, row]));
+    const assets = timeline.registry?.assets ?? {};
+    const origin = occurrence ? finite(occurrence.placement?.start_ms, 'placement start') / 1000 : 0;
+    for (const clip of rows(timeline, 'clips')) {
+      const identity = `${occurrence?.occurrence_id ?? 'parent'}\0${clip.id}`;
+      const track = tracks.get(clip.track);
+      witnessRequire(clip.id && !identities.has(identity) && track && !track.hidden && !track.muted && track.role !== 'source'
+        && !clip.hidden && !clip.disabled && !clip.deleted && clip.enabled !== false && clip.active !== false,
+      'unsupported or duplicate film clip/track identity');
+      identities.add(identity);
+      witnessRequire((clip.speed ?? 1) === 1 && !clip.sourceClock && !clip.time_map && !clip.loop
+        && clip.at_ms === undefined && clip.duration_ms === undefined && clip.duration === undefined,
+      `unsupported film source clock for ${clip.id}`);
+      const at = finite(clip.at, 'clip start'), hold = finite(clip.hold, 'clip hold', true);
+      const start = origin + at, end = start + hold;
+      // Stored occurrence duration is a soft wall: the existing film deliberately
+      // contains an overrun. Accept its authored content only up to the next shot.
+      const start_frame = Math.round(start * fps), end_frame = start_frame + Math.max(1, Math.round(hold * fps));
+      // Placements are stored in rounded milliseconds. Compare the actual 30 fps
+      // boundaries so sub-millisecond rounding cannot invent a crossing.
+      witnessRequire(end_frame <= Math.round(hardEnd * fps), `film child ${clip.id} crosses the next same-lane occurrence`);
+      const row = {clip_id: clip.id, occurrence_id: occurrence?.occurrence_id ?? null, track_id: clip.track,
+        start_frame, end_frame, at_seconds: start, end_seconds: end};
+      extent = Math.max(extent, end);
+      if (!['media', 'audio'].includes(clip.clipType)) {
+        witnessRequire(!occurrence && track.kind === 'visual' && !clip.asset && runtimeMediaIds(clip).size === 0
+          && ['element-built-in', 'element-collection-pack', 'element-project-pack'].includes(clip.id),
+        `unresolved non-media film clip ${clip.id}`);
+        const label = clip.id === 'element-collection-pack' ? 'collection' : clip.id === 'element-project-pack' ? 'project' : null;
+        witnessRequire(label ? measurement.packs?.[label]?.element
+          && canonicalJson(clip.elementRef) === canonicalJson(measurement.packs[label].element)
+          : clip.clipType === 'text-card' && !clip.elementRef, `film element identity differs for ${clip.id}`);
+        nonMediaClips.push({...row, clip_type: clip.clipType, ...(clip.elementRef ? {element_ref: clip.elementRef} : {})});
+        continue;
+      }
+      const asset = assets[clip.asset], objectId = asset?.media_id;
+      const source = byObject.get(objectId);
+      witnessRequire(source && (!asset.object_id || asset.object_id === objectId) && asset.type === source.kind
+        && track.kind === (source.kind === 'audio' ? 'audio' : 'visual'), `missing object-bound film asset for ${clip.id}`);
+      const imported = imports.find(row => row.selection.object_id === objectId)?.selection;
+      witnessRequire(asset.generationId === imported.generation_id && asset.variantId === imported.variant_id,
+        `film asset selection differs for ${clip.id}`);
+      const from = finite(clip.from, 'source start'), to = finite(clip.to, 'source end', true);
+      witnessRequire(Math.abs(to - from - hold) < 1e-8 && Math.abs(from * fps - Math.round(from * fps)) < 1e-6,
+        `ambiguous film source trim for ${clip.id}`);
+      if (source.kind !== 'audio') witnessRequire(asset.resolution === `${source.width}x${source.height}`,
+        `film asset dimensions differ for ${clip.id}`);
+      if (source.kind === 'video') witnessRequire(to <= source.frame_count / source.fps + 1e-6
+        && asset.duration === source.frame_count / source.fps, `film clip ${clip.id} exceeds verified source`);
+      clips.push({...row, object_id: objectId, kind: source.kind, source_from_seconds: from});
+    }
+  };
+  addTimeline(parent);
+  const occurrences = rows(parent, 'occurrences'), occurrenceIds = new Set();
+  for (const occurrence of occurrences) {
+    witnessRequire(occurrence.occurrence_id && !occurrenceIds.has(occurrence.occurrence_id)
+      && (occurrence.speed ?? 1) === 1 && (occurrence.source_offset ?? 0) === 0 && !occurrence.muted && !occurrence.time_map
+      && (!occurrence.transform || Object.keys(occurrence.transform).length === 0), 'unsupported film occurrence identity/clock');
+    occurrenceIds.add(occurrence.occurrence_id);
+    finite(occurrence.duration_ms, 'stored placement duration', true);
+    const shot = (document.shot_revisions ?? []).filter(row => row.shot_id === occurrence.shot_id && row.revision_id === occurrence.shot_revision_id);
+    witnessRequire(shot.length === 1 && /^sha256:[0-9a-f]{64}$/.test(shot[0].content_digest), 'missing pinned film shot revision');
+    const internal = (document.internal_timeline_revisions ?? []).filter(row => row.revision_id === shot[0].internal_timeline_revision_id);
+    witnessRequire(internal.length === 1 && /^sha256:[0-9a-f]{64}$/.test(internal[0].content_digest)
+      && internal[0].payload?.output?.fps === fps, 'missing pinned film child revision');
+    const pins = document.dependency_manifest;
+    witnessRequire(pins?.shots?.some(row => row.shot_id === shot[0].shot_id && row.revision_id === shot[0].revision_id
+      && row.content_digest === shot[0].content_digest && row.internal_timeline_revision_id === internal[0].revision_id)
+      && pins?.internal_timelines?.some(row => row.revision_id === internal[0].revision_id && row.content_digest === internal[0].content_digest),
+    'film child revision differs from accepted dependency manifest');
+    const following = occurrences.filter(row => row.occurrence_id !== occurrence.occurrence_id && row.track === occurrence.track
+      && row.placement.start_ms >= occurrence.placement.start_ms).map(row => row.placement.start_ms / 1000);
+    addTimeline(internal[0].payload, occurrence, Math.min(Infinity, ...following));
+  }
+  const content_extent_seconds = Math.round(extent * 1000) / 1000;
+  witnessRequire(content_extent_seconds > 0 && content_extent_seconds === measurement.measurements?.content_extent_seconds,
+    'film accepted content extent differs from readback');
+  witnessRequire(clips.length + nonMediaClips.length === measurement.measurements.child_clips + measurement.measurements.parent_clips,
+    'film accepted clip inventory differs from readback');
+  const witness = {schema: witnessSchema, accepted, fps, fps_source: 'canonical output.fps', content_extent_seconds,
+    clips, sources, non_media_clips: nonMediaClips, audio_level_parity: 'unproven: no independent authored-level oracle'};
+  // Explicit empty samples come from gaps in the accepted inventory, including
+  // non-media elements, plus its half-open terminal boundary. Never infer them
+  // from a blank canvas or from missing media in the browser.
+  const boundaries = [...new Set([0, ...[...clips, ...nonMediaClips].flatMap(row => [row.start_frame, row.end_frame]),
+    Math.ceil(content_extent_seconds * fps)])].filter(frame => frame <= Math.ceil(content_extent_seconds * fps)).sort((a, b) => a - b);
+  witness.expected_empty_samples = boundaries.filter(frame => ![...clips, ...nonMediaClips].some(row => frame >= row.start_frame && frame < row.end_frame))
+    .map(frame => sampleFixtureWitness(witness, frame));
+  const {_canonical_document, ...retained} = measurement;
+  return {...retained, accepted_head: {...head, content_digest: accepted.content_digest},
+    measurements: {...measurement.measurements, runtime_object_ids: objectIds, source_frame_witness: witness}};
+}
+
 async function buildFilm({resolvedRoot, ports, shape}) {
   const dir = fs.mkdtempSync(path.join(scratch, 'film-media-'));
   const media = {image: [path.join(dir, 'image.png'), path.join(dir, 'image-2.png')], video: [path.join(dir, 'video.mp4'), path.join(dir, 'video-2.mp4')],
     audio: [path.join(dir, 'audio.wav')]};
-  const {audioDuration, videoDuration} = filmMediaDurations(shape);
-  for (const args of filmMediaCommands(mediaSize, media.video[0], media.audio[0], media.image[0], media.video[1], media.image[1], audioDuration, videoDuration))
+  const markerBase = 1 + Number.parseInt(randomUUID().slice(0, 8), 16) % (2 ** 32 - 4);
+  const sourceMedia = filmWitnessMedia({media, shape, mediaSize, markerBase});
+  for (const args of sourceMedia.commands)
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args]);
   checkFilmMediaSizes(Object.values(media).flat());
+  const sources = [...sourceMedia.recipes.map(({file, ...recipe}) => verifyFixtureSource(file, recipe)),
+    {kind: 'audio', object_id: sha256ObjectId(media.audio[0])}];
   const bytes = Object.values(media).flat().reduce((sum, file) => sum + fs.statSync(file).size, 0);
   if (bytes > 1024 ** 3 || freeBytes() - bytes < 15 * 1024 ** 3)
     throw new Error('generated media exceeds 1 GiB or estimated import would cross the 15 GiB floor');
@@ -959,12 +1144,14 @@ async function buildFilm({resolvedRoot, ports, shape}) {
       ASTRID_RUNTIME_LAUNCHER: runtimeCli, SAVE_LOOP_CONFIG_PATH: configPath,
       SAVE_LOOP_MEASUREMENT_PATH: measurementPath}});
   } finally { fs.rmSync(configPath, {force: true}); }
-  const measurement = JSON.parse(fs.readFileSync(measurementPath, 'utf8'));
+  let measurement = JSON.parse(fs.readFileSync(measurementPath, 'utf8'));
   const index = await get(baseUrl, `/v1/projects/${encodeURIComponent(projectId)}/timelines`);
   const head = (index.items || []).find(row => row.timeline_id === timelineId);
   if (!head || head.head_revision_id !== measurement.accepted_head.revision_id ||
       head.head_publication_id !== measurement.accepted_head.publication_id)
     throw new Error('public Runtime head does not match accepted film fixture head');
+  const verified = await get(baseUrl, `/v1/projects/${encodeURIComponent(projectId)}/timelines/${encodeURIComponent(timelineId)}/verified-head`);
+  measurement = attachFilmFixtureWitness(measurement, verified, sources);
   const manifest = {schema_version: 1, variant, project_id: projectId, timeline_id: timelineId,
     ...measurement, media_size: mediaSize, generated_media_bytes: bytes,
     pending: ['render proof']};

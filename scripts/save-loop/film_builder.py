@@ -80,6 +80,24 @@ def verify_readback(plan, accepted, tolerance=0.002):
         raise RuntimeError('accepted head does not match the planned fixture: ' + '; '.join(problems))
 
 
+def film_witness_basis(verified, project, timeline):
+    """Retain the verified accepted closure, never the pre-import recipe, for source proof."""
+    document, head = verified.get('canonical_document', {}), verified.get('head', {})
+    parent = document.get('parent_revision', {})
+    if (verified.get('project_id') != project or verified.get('timeline_id') != timeline
+            or document.get('project_id') != project or document.get('timeline_id') != timeline
+            or not head.get('publication_id') or not head.get('revision_id')
+            or parent.get('revision_id') != head['revision_id']):
+        raise RuntimeError('film witness verified head identity mismatch')
+    # Use the same canonical encoder as the accepted Runtime/SDK documents.
+    # Re-encoding Python float values in JavaScript can change their JSON bytes.
+    for row in [parent, *document.get('shot_revisions', []), *document.get('internal_timeline_revisions', [])]:
+        if not isinstance(row.get('payload'), dict) or _digest(row['payload']) != row.get('content_digest'):
+            raise RuntimeError('film witness accepted revision digest mismatch')
+    return {'accepted_head': {**head, 'content_digest': parent['content_digest']},
+            '_canonical_document': document}
+
+
 def build(cfg, client):
     project, timeline = cfg['project_id'], cfg['timeline_id']
     transport = client._remote._transport
@@ -264,7 +282,7 @@ def build(cfg, client):
     last_shot = saved['shots'][last['shot_id']]['internal_timeline']
     if not any(row['at'] + row['hold'] > last['duration_ms'] / 1000 for row in last_shot['clips']):
         raise RuntimeError('accepted fixture lacks the historical overrun')
-    return {'project_id': project, 'timeline_id': timeline, 'accepted_head': reopened['head'],
+    return {'project_id': project, 'timeline_id': timeline, **film_witness_basis(reopened, project, timeline),
             'import_receipt_id': imported['receipt']['receipt_id'], 'anchor_receipt_id': result['receipt']['receipt_id'],
             'media': imports, 'transcript_pin': pin, 'targets': targets,
             **({'omitted_ambiguous_anchors': 2} if omit_ambiguous else {}),

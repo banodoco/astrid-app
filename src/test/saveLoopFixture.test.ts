@@ -84,8 +84,24 @@ beforeAll(async () => {
     const source = sources.find(row => '/' + path.basename(row.file) === url.pathname);
     if (source) {
       const bytes = fs.readFileSync(source.file);
-      response.writeHead(200, {'Content-Type': source.kind === 'image' ? 'image/png' : 'video/mp4', 'Content-Length': bytes.length});
-      response.end(bytes);
+      // Chromium probes with Range: bytes=0-. Ignoring it with a 200 response
+      // leaves this fixture's seekable range at [0, 0], even when fully buffered.
+      // A seek then completes at frame zero instead of the requested source PTS.
+      const range = request.headers.range;
+      const match = range?.match(/^bytes=(\d+)-(\d*)$/);
+      const start = range ? Number(match?.[1] ?? NaN) : 0;
+      const end = match?.[2] ? Math.min(Number(match[2]), bytes.length - 1) : bytes.length - 1;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end) {
+        response.writeHead(416, {'Content-Range': `bytes */${bytes.length}`, 'Content-Length': 0});
+        response.end();
+        return;
+      }
+      response.writeHead(range ? 206 : 200, {
+        'Content-Type': source.kind === 'image' ? 'image/png' : 'video/mp4',
+        'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1,
+        ...(range ? {'Content-Range': `bytes ${start}-${end}/${bytes.length}`} : {}),
+      });
+      response.end(bytes.subarray(start, end + 1));
       return;
     }
     response.writeHead(200, {'Content-Type': 'text/html'});
@@ -124,9 +140,17 @@ async function showSource(index: number, sourceFrame: number, canvas = false) {
     host.appendChild(element);
     await ready;
     if (element instanceof HTMLVideoElement && seconds > 0) {
+      const seekable = Array.from({length: element.seekable.length}, (_, index) =>
+        [element.seekable.start(index), element.seekable.end(index)]);
+      if (!seekable.some(([start, end]) => seconds >= start && seconds <= end)) {
+        throw new Error(`fixture source PTS ${seconds} is outside seekable ranges ${JSON.stringify(seekable)}`);
+      }
       const seeked = new Promise<void>(resolve => element.addEventListener('seeked', () => resolve(), {once: true}));
       element.currentTime = seconds;
       await seeked;
+      if (Math.abs(element.currentTime - seconds) > 0.000001) {
+        throw new Error(`fixture seek landed at ${element.currentTime} instead of ${seconds}`);
+      }
     }
     if (canvas) {
       const decoded = document.createElement('canvas');
@@ -231,6 +255,22 @@ describe('Plan 87 browser source readback (CPU fixture, not a live App render)',
   beforeAll(async () => {
     browser = await chromium.launch({headless: true, args: ['--disable-gpu'],
       ...(process.env.SAVE_LOOP_TEST_CHROME ? {executablePath: process.env.SAVE_LOOP_TEST_CHROME} : {})});
+  });
+  it('serves exact byte ranges for seekable video fixtures', async () => {
+    const bytes = fs.readFileSync(sources[0].file);
+    const url = `${origin}/${path.basename(sources[0].file)}`;
+    for (const [range, start, end] of [['bytes=0-', 0, bytes.length - 1], ['bytes=8-23', 8, 23]] as const) {
+      const response = await fetch(url, {headers: {Range: range}});
+      expect(response.status).toBe(206);
+      expect(response.headers.get('accept-ranges')).toBe('bytes');
+      expect(response.headers.get('content-range')).toBe(`bytes ${start}-${end}/${bytes.length}`);
+      expect(response.headers.get('content-length')).toBe(String(end - start + 1));
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes.subarray(start, end + 1));
+    }
+    const unsatisfiable = await fetch(url, {headers: {Range: `bytes=${bytes.length}-`}});
+    expect(unsatisfiable.status).toBe(416);
+    expect(unsatisfiable.headers.get('content-range')).toBe(`bytes */${bytes.length}`);
+    expect((await unsatisfiable.arrayBuffer()).byteLength).toBe(0);
   });
   it.each([false, true])('accepts verified frame 18 from a real decoded video (canvas=%s)', async canvas => {
     await preview(13); await showSource(0, 18, canvas);

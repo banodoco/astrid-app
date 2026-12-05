@@ -203,7 +203,7 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
       </>}
       action={!updateAvailable && <Button type="button" variant="retro-secondary" size="retro-sm" onClick={() => void check()} disabled={state === 'checking'}>Check for updates</Button>}
     >
-      {actionsFor && <UpdateResolutionActions resolution={actionsFor} operation={operation} context="settings" reasonShown={Boolean(lastRun)} reasonLineShown={bodyShown} />}
+      {actionsFor && <UpdateResolutionActions resolution={actionsFor} operation={operation} context="settings" versions={currentStatus?.versions} reasonShown={Boolean(lastRun)} reasonLineShown={bodyShown} />}
       {lastResult && lastResult !== statusLine && <p className="text-muted-foreground">Last result: {lastResult}</p>}
     </SettingsRow>
     {lastRun && <SettingsRow

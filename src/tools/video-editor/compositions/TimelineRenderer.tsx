@@ -1783,7 +1783,7 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
       enabled={needsAudioAnalysis}
     >
       <LocalFontFaces />
-      <AbsoluteFill style={{ backgroundColor: 'black', overflow: 'hidden' }}>
+      <AbsoluteFill style={{ backgroundColor: runtimeTheme.color.bg, overflow: 'hidden' }}>
         <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center' }}>
           <AbsoluteFill style={{ position: 'relative', overflow: 'hidden' }}>
             {visualContent}

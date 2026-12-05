@@ -283,7 +283,7 @@ describe('local save scripted model', () => {
   });
 
   // P63-DS3-RETRY
-  test.fails('retries legacy authorization, 401 and head_busy without losing the request', async () => {
+  test('retries legacy authorization, 401 and head_busy without losing the request', async () => {
     await allScripts(['401', 'head_busy', 'Release 16 authorization'].map(name => [name, async () => {
       const env = environment();
       const first = await env.mount();

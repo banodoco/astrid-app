@@ -69,6 +69,11 @@ jobs:
           persist-credentials: false
       - name: Install Playwright Chromium
         run: npx playwright install chromium
+      - name: Install ffmpeg and ffprobe
+        run: |
+          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+          ffmpeg -version | sed -n '1p'
+          ffprobe -version | sed -n '1p'
       - name: Run focused proof
         env:
           PROOF_SELECTORS: ${{ inputs.selectors }}

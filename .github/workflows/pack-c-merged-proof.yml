@@ -1,0 +1,106 @@
+name: PACK-C exact merged source proof
+
+on:
+  push:
+    branches: ['proof/93/pack-c-merge']
+
+permissions:
+  contents: read
+
+jobs:
+  checked-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APP_BASE: 3fa332aceb546bbae3a71a951b899c724e66c014
+      APP_TASK: 977fe4a8abba542fa322273aea29e9425f032d9a
+      APP_MERGE: 16e9f0c32b22f09ef6024b5308031ecdd0bd1b2c
+      APP_TREE: 1efe6dac6bc0669110f51bf8b3e8c698616f9d15
+      AGENT_SOURCE: 1620dc6fd3261dd5c96ebc568f9db22f003e88df
+      MOTION_SOURCE: 8f392101717c18b2e84de425828de3985913a6f9
+      MOTION_GIT_TREE: 9668568025190d0a8b5742cda0aec32ffaf9d5d0
+      MOTION_DIGEST: be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-app
+          ref: ${{ env.APP_MERGE }}
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-agent
+          ref: ${{ env.AGENT_SOURCE }}
+          path: agent
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/poms_packs
+          ref: ${{ env.MOTION_SOURCE }}
+          path: poms
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.0'
+      - name: Verify the exact App merge and upstream identities
+        run: |
+          set -euo pipefail
+          test "$(git -C app rev-parse HEAD)" = "$APP_MERGE"
+          test "$(git -C app rev-parse HEAD^1)" = "$APP_BASE"
+          test "$(git -C app rev-parse HEAD^2)" = "$APP_TASK"
+          test "$(git -C app rev-parse HEAD^{tree})" = "$APP_TREE"
+          git -C app diff --exit-code "$APP_BASE" HEAD -- public/install-manifest.json runtime.lock.json
+          test "$(git -C agent rev-parse HEAD)" = "$AGENT_SOURCE"
+          test "$(git -C poms rev-parse HEAD)" = "$MOTION_SOURCE"
+          test "$(git -C poms rev-parse 'HEAD:astrid_motion')" = "$MOTION_GIT_TREE"
+          printf 'App base %s, task %s, merge %s, tree %s\nAgent %s, poms %s, motion subtree %s\n' \
+            "$APP_BASE" "$APP_TASK" "$APP_MERGE" "$APP_TREE" "$AGENT_SOURCE" "$MOTION_SOURCE" "$MOTION_GIT_TREE"
+      - name: Compare the committed vendor with exact regeneration
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r agent/requirements/runtime.lock
+          mkdir "$RUNNER_TEMP/pack-c"
+          python agent/scripts/project_astrid_motion.py --profile direct-source \
+            --upstream-repo poms --output "$RUNNER_TEMP/pack-c/astrid_motion"
+          node app/scripts/astrid-landing/refresh-motion-projection.mjs \
+            --projection "$RUNNER_TEMP/pack-c/astrid_motion" --agent-repo agent \
+            --destination "$RUNNER_TEMP/pack-c/generated-vendor" --profile direct-source --agent-commit "$AGENT_SOURCE"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          old = json.loads(Path('app/vendor/astrid-browser/provenance.json').read_text())
+          new = json.loads((Path(os.environ['RUNNER_TEMP']) / 'pack-c/generated-vendor/provenance.json').read_text())
+          motion = new['motion_projection']
+          assert motion['upstream_commit'] == os.environ['MOTION_SOURCE']
+          assert motion['upstream_tree'] == os.environ['MOTION_GIT_TREE']
+          assert motion['tree_digest'] == os.environ['MOTION_DIGEST']
+          assert motion['file_count'] == 64
+          assert new['motion_agent_source']['commit'] == os.environ['AGENT_SOURCE']
+          assert old['astrid_commit'] == new['astrid_commit'] and old['astrid_tree'] == new['astrid_tree']
+          allowed = {'astrid/packs/rendering/elements/catalog.ts', 'astrid/packs/rendering/shared/element_contracts.ts', 'astrid/resources/astrid_motion_release_source.json'}
+          def unrelated(files):
+              return {name: digest for name, digest in files.items() if not name.startswith('astrid/packs/astrid_motion/') and name not in allowed}
+          assert unrelated(old['files']) == unrelated(new['files'])
+          print('Verified bundle identity and unchanged unrelated file provenance', len(unrelated(new['files'])))
+          PY
+          diff -qr app/vendor/astrid-browser "$RUNNER_TEMP/pack-c/generated-vendor"
+          node app/scripts/build/verify-astrid-vendor-sources.mjs \
+            --motion-agent-repo "$PWD/agent" --motion-agent-commit "$AGENT_SOURCE"
+      - name: Run existing projection and real Chromium tests
+        working-directory: app
+        run: |
+          set -euo pipefail
+          npm ci --legacy-peer-deps
+          node --test scripts/astrid-landing/motion-projection.test.mjs
+          npx --no-install playwright install chromium
+          npx --no-install vitest run --config config/testing/vitest.config.ts \
+            config/vite/appBuild.test.ts config/vite/appBuild.motionProjection.test.ts \
+            config/vite/extensionImportMap.test.ts \
+            src/tools/video-editor/runtime/admittedElement.realModule.test.ts \
+            src/tools/video-editor/runtime/useExtensionLoaderWiring.hydration.test.tsx
+          git diff HEAD --exit-code -- vendor/astrid-browser public/install-manifest.json runtime.lock.json

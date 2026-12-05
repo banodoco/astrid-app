@@ -1,7 +1,7 @@
 {
   "astrid_commit": "ec0a9f5baef2c31bc5179087b83f044524575182",
   "astrid_tree": "83b84c79941917fde535ee3ddba5533a776cace3",
-  "refresh_command": "node scripts/astrid-landing/refresh-motion-projection.mjs --projection <verified pack> --agent-repo <Agent checkout> --destination <new dir> --profile direct-source --agent-commit 0a3d4019db73f1dc55881af4b4637d9795e21d4c",
+  "refresh_command": "node scripts/astrid-landing/refresh-motion-projection.mjs --projection <verified pack> --agent-repo <Agent checkout> --destination <new dir> --profile direct-source --agent-commit 1620dc6fd3261dd5c96ebc568f9db22f003e88df",
   "declared_files": "config/astrid-vendor-files.json",
   "excluded_files": [
     "astrid/packs/rendering/editor/live-scenes/diagnostics.ts",
@@ -208,7 +208,7 @@
   "motion_agent_source": {
     "schema": "astrid-motion-agent-source/v1",
     "repo": "https://github.com/banodoco/astrid-agent",
-    "commit": "0a3d4019db73f1dc55881af4b4637d9795e21d4c",
+    "commit": "1620dc6fd3261dd5c96ebc568f9db22f003e88df",
     "files": {
       "astrid/packs/rendering/shared/element_contracts.ts": {
         "blob": "8ddfcb69c5e7edab9f80f1f2f99225d8ca23294a",

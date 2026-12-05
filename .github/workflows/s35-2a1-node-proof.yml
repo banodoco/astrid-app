@@ -1,0 +1,56 @@
+# S35-2a1 bounded proof venue authorized by astrid-dev#2847/7442112784.
+# Proof branch only. Product source is checked out at the fixed candidate below.
+name: S35-2a1 bounded Node proof
+on:
+  push:
+    branches: ["proof/35/s35-2a1-node-1c5ccf8d"]
+permissions:
+  contents: read
+jobs:
+  node-proof:
+    if: github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/35/s35-2a1-node-1c5ccf8d'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the exact S35-2a1 candidate
+        uses: actions/checkout@v4
+        with:
+          ref: "1c5ccf8d25bc99f793173f2bb94fd6e963a742cf"
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify the tested source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "1c5ccf8d25bc99f793173f2bb94fd6e963a742cf"
+          git log -1 --format=%H
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - name: Verify pinned tools and install the candidate lock
+        shell: bash
+        run: |
+          node --version
+          npm --version
+          test "$(node --version)" = "v20.19.0"
+          test "$(npm --version)" = "10.8.2"
+          npm ci --legacy-peer-deps
+      - name: Run the three recorded full Node files with the skip guard
+        shell: bash
+        run: |
+          node --import tsx --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./scripts/quality/node-skip-guard-reporter.mjs --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/s35-2a1-node-proof.xml" \
+            scripts/dev-local-workspace.test.mjs \
+            scripts/runtime-schema-guard.test.mjs \
+            src/shared/lib/updates/resolveUpdate.source-contract.test.mjs \
+            2>&1 | tee "$RUNNER_TEMP/s35-2a1-node-proof.log"
+      - name: Upload the bounded Node proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s35-2a1-node-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/s35-2a1-node-proof.log
+            ${{ runner.temp }}/s35-2a1-node-proof.xml
+          if-no-files-found: warn

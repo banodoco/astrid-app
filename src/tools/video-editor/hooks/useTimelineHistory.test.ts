@@ -286,6 +286,95 @@ describe('useTimelineHistory', () => {
     }
   });
 
+  it.each(['undo', 'redo'] as const)('lets the durable handoff admit eligible presses after deferred %s dispatch', async action => {
+    const other = action === 'undo' ? 'redo' : 'undo';
+    let loaded = false;
+    let available = false;
+    let finishRead!: () => void;
+    let finishInverse!: () => void;
+    const dispatched: ('undo' | 'redo')[] = [];
+    const dispatch = (kind: 'undo' | 'redo') => {
+      dispatched.push(kind);
+      if (dispatched.length === 1) {
+        available = false;
+        return new Promise<void>(resolve => { finishInverse = resolve; });
+      }
+      return Promise.resolve();
+    };
+    const remoteHistory = {
+      remoteHistoryAvailable: () => loaded && available,
+      canRequestHistory: () => !loaded,
+      refreshHistory: vi.fn(() => new Promise<void>(resolve => {
+        finishRead = () => { loaded = true; available = true; resolve(); };
+      })),
+      canUndo: () => loaded && available,
+      canRedo: () => loaded && available,
+      undo: vi.fn(() => dispatch('undo')), redo: vi.fn(() => dispatch('redo')),
+    };
+    const initialData = { ...makeTimelineData(0), head: { projectId: 'project-1', timelineId: 'timeline-1',
+      headRevisionId: 'r0', headPublicationId: 'p0' } };
+    const harness = setup({ remoteHistory, initialData });
+
+    // Unknown targets are not queued or dispatched speculatively.
+    act(() => { harness.result.current[action](); harness.result.current[other](); });
+    expect(remoteHistory.refreshHistory).toHaveBeenCalledTimes(1);
+    expect(dispatched).toEqual([]);
+
+    await act(async () => { finishRead(); });
+    expect(dispatched).toEqual([action]);
+    // The existing handoff can still refuse eligibility while an inverse is in flight.
+    act(() => { harness.result.current[action](); harness.result.current[other](); });
+    expect(dispatched).toEqual([action]);
+
+    // If the handoff subsequently admits presses, the hook must forward them
+    // immediately and in call order, even while the first action promise is pending.
+    available = true;
+    act(() => { harness.result.current[other](); harness.result.current[action](); });
+    expect(dispatched).toEqual([action, other, action]);
+    expect(remoteHistory.refreshHistory).toHaveBeenCalledTimes(1);
+    expect(harness.commitData).not.toHaveBeenCalled();
+
+    await act(async () => { finishInverse(); });
+    expect(harness.toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['undo', 'redo'] as const)('does not let completion of a deferred %s unlock a newer history read', async action => {
+    let loaded = false;
+    const reads: (() => void)[] = [];
+    let finishInverse!: () => void;
+    const inverse = vi.fn(() => Promise.resolve())
+      .mockImplementationOnce(() => new Promise<void>(resolve => { finishInverse = resolve; }));
+    const remoteHistory = {
+      remoteHistoryAvailable: () => loaded,
+      canRequestHistory: () => !loaded,
+      refreshHistory: vi.fn(() => new Promise<void>(resolve => {
+        reads.push(() => { loaded = true; resolve(); });
+      })),
+      canUndo: () => loaded,
+      canRedo: () => loaded,
+      undo: inverse, redo: inverse,
+    };
+    const initialData = { ...makeTimelineData(0), head: { projectId: 'project-1', timelineId: 'timeline-1',
+      headRevisionId: 'r0', headPublicationId: 'p0' } };
+    const harness = setup({ remoteHistory, initialData });
+    act(() => harness.result.current[action]());
+    await act(async () => { reads[0](); });
+    expect(inverse).toHaveBeenCalledTimes(1);
+
+    // A later unavailable target requires a distinct read.
+    loaded = false;
+    act(() => harness.result.current[action]());
+    expect(remoteHistory.refreshHistory).toHaveBeenCalledTimes(2);
+    await act(async () => { finishInverse(); });
+    act(() => harness.result.current[action]());
+    expect(remoteHistory.refreshHistory).toHaveBeenCalledTimes(2);
+    expect(inverse).toHaveBeenCalledTimes(1);
+
+    await act(async () => { reads[1](); });
+    expect(inverse).toHaveBeenCalledTimes(2);
+    expect(harness.commitData).not.toHaveBeenCalled();
+  });
+
   it('does not expose unloaded or late history to restore after the draft changes', async () => {
     let release!: (entries: never[]) => void;
     const listHistory = vi.fn(() => new Promise<never[]>(resolve => { release = resolve; }));

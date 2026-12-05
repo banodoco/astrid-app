@@ -22,6 +22,8 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   // Release 16 Runtime 1c90c743 adds task status fields and an operation.
   // Its generated timeline commit types and component manifest are unchanged.
   'sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61',
+  // S35-2a0 adds keyed selection clear; Timeline ABI and component manifest are unchanged.
+  'sha256:0ed048933acdd914d5e1b0fe113e6f3639864a6cdf93ec8f6246eee8951beaa0',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

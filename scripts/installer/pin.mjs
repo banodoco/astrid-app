@@ -87,6 +87,97 @@ export function canonical(value) {
   return value;
 }
 
+// Plan 09-B1: these are allocation classes, not paths. The Agent consumer must
+// resolve their actual roots and add budgets that share a volume. Existing user
+// data/pack copies and workspace backups need additional, locally measured bytes.
+const capacityDestinations = ['program', 'python', 'uv_cache', 'npm_cache', 'browser_cache', 'temp', 'packs'];
+
+function record(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
+  return value;
+}
+
+function exactKeys(value, keys, label) {
+  record(value, label);
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
+    throw new Error(`${label} must contain exactly: ${keys.join(', ')}`);
+  }
+}
+
+// Bind every manifest input, including future fields, except the capacity record
+// itself. Object order and the established schema-digest hex spelling are immaterial;
+// ordered multi-download URL/hash arrays remain ordered. No Agent-only binding.
+export function capacityRevision(manifest) {
+  const { capacity, ...inputs } = record(manifest, 'install-manifest.json');
+  if (typeof inputs.runtime?.schema_digest === 'string' && /^sha256:[0-9a-fA-F]{64}$/.test(inputs.runtime.schema_digest)) {
+    inputs.runtime = { ...inputs.runtime, schema_digest: inputs.runtime.schema_digest.toLowerCase() };
+  }
+  return `sha256:${createHash('sha256').update(JSON.stringify(canonical(inputs))).digest('hex')}`;
+}
+
+function capacityTargets(manifest) {
+  // Only complete tool targets are installable. A Node-only windows-arm64 asset
+  // does not supply the missing Bun/FFmpeg payloads or authorize an emulation path.
+  const assets = ['bun', 'node', 'ffmpeg'].map((tool) => record(manifest.tools?.[tool]?.assets, `tools.${tool}.assets`));
+  const targets = Object.keys(assets[0]).filter((target) => assets.every((map) => Object.hasOwn(map, target))).sort();
+  if (!targets.length) throw new Error('capacity needs at least one complete Bun/Node/FFmpeg target');
+  if (targets.some((target) => !/^(linux|macos|windows)-(x64|arm64)$/.test(target))) throw new Error('capacity contains an unknown target');
+  return targets;
+}
+
+// The receipt records measured simultaneous allocations, not installed tree size
+// or compressed download length. The release producer must supply real evidence
+// for the exact tuple/target and an explicit margin; pinning does not measure an
+// installation and never invents a universal floor. Synthetic receipts stay in tests.
+export function emitCapacity(manifest, receipt, requireEmittedPeaks = false) {
+  if (!receipt) throw new Error('capacity receipt is required; supply --capacity <receipt.json> for this exact revision');
+  exactKeys(receipt, ['schema_version', 'revision', 'targets'], 'capacity');
+  if (receipt.schema_version !== 1) throw new Error('capacity.schema_version must be 1');
+  const revision = capacityRevision(manifest);
+  if (receipt.revision !== revision) throw new Error(`capacity revision does not match the pinned manifest; expected ${revision}`);
+  const targets = capacityTargets(manifest);
+  exactKeys(receipt.targets, targets, 'capacity.targets');
+  const output = {};
+  for (const target of targets) {
+    const label = `capacity.targets.${target}`;
+    const input = receipt.targets[target];
+    exactKeys(input, ['evidence', 'destinations'], label);
+    exactKeys(input.evidence, ['url', 'sha256', 'method'], `${label}.evidence`);
+    let url;
+    if (typeof input.evidence.url !== 'string') throw new Error(`${label}.evidence.url must be HTTPS`);
+    try { url = new URL(input.evidence.url); } catch { throw new Error(`${label}.evidence.url must be HTTPS`); }
+    if (url.protocol !== 'https:' || url.username || url.password) throw new Error(`${label}.evidence.url must be HTTPS without credentials`);
+    if (typeof input.evidence.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(input.evidence.sha256) || /^0+$/.test(input.evidence.sha256)) {
+      throw new Error(`${label}.evidence.sha256 must identify the measurement artifact`);
+    }
+    if (typeof input.evidence.method !== 'string' || !input.evidence.method.trim()) throw new Error(`${label}.evidence.method must describe measurement coverage and margin`);
+    exactKeys(input.destinations, capacityDestinations, `${label}.destinations`);
+    const destinations = {};
+    let totalPeak = 0;
+    for (const destination of capacityDestinations) {
+      const location = `${label}.destinations.${destination}`;
+      const bytes = record(input.destinations[destination], location);
+      const emitted = Object.hasOwn(bytes, 'peak_bytes');
+      exactKeys(bytes, ['measured_peak_bytes', 'margin_bytes', ...(emitted ? ['peak_bytes'] : [])], location);
+      for (const key of ['measured_peak_bytes', 'margin_bytes']) {
+        if (!Number.isSafeInteger(bytes[key]) || bytes[key] < 0) throw new Error(`${location}.${key} must be a non-negative safe integer`);
+      }
+      if (destination === 'program' && bytes.measured_peak_bytes === 0) throw new Error(`${location}.measured_peak_bytes must be positive`);
+      if (bytes.measured_peak_bytes > 0 && bytes.margin_bytes === 0) throw new Error(`${location}.margin_bytes must be positive for a nonzero allocation`);
+      const peak = bytes.measured_peak_bytes + bytes.margin_bytes;
+      if (!Number.isSafeInteger(peak)) throw new Error(`${location}.peak_bytes exceeds the safe integer range`);
+      totalPeak += peak;
+      if (!Number.isSafeInteger(totalPeak)) throw new Error(`${label} combined peak_bytes exceeds the safe integer range`);
+      if ((requireEmittedPeaks || emitted) && bytes.peak_bytes !== peak) throw new Error(`${location}.peak_bytes must equal measured_peak_bytes + margin_bytes`);
+      destinations[destination] = { measured_peak_bytes: bytes.measured_peak_bytes, margin_bytes: bytes.margin_bytes, peak_bytes: peak };
+    }
+    output[target] = { evidence: { ...input.evidence }, destinations };
+  }
+  return { schema_version: 1, revision, targets: output };
+}
+
 export function validateRequired(manifest, release, label) {
   if (!Object.hasOwn(manifest, 'required')) return;
   const { required } = manifest;
@@ -121,18 +212,29 @@ export function applyRequiredPin(manifest, reason) {
   return manifest;
 }
 
-async function pin(agentSha, reason) {
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+export async function pinManifest(input, agentSha, receipt, reader = readRaw, reason) {
+  if (!receipt) throw new Error('capacity receipt is required; supply --capacity <receipt.json> for this exact revision');
+  if (!/^[0-9a-f]{40}$/i.test(agentSha ?? '')) throw new Error('Agent pin must be a full commit SHA');
+  agentSha = agentSha.toLowerCase();
+  const manifest = structuredClone(input);
   if (!manifest.agent || !manifest.runtime) throw new Error('install-manifest.json needs agent and runtime records');
-  const runtimeSha = await readAgentRuntime(agentSha);
-  const schemaDigest = await runtimeSchemaDigest(runtimeSha);
+  const runtimeSha = await readAgentRuntime(agentSha, reader);
+  const schemaDigest = await runtimeSchemaDigest(runtimeSha, reader);
   manifest.agent.sha = agentSha;
   manifest.runtime.sha = runtimeSha;
   manifest.runtime.schema_digest = schemaDigest;
-  const sources = await readAgentSources(agentSha);
+  const sources = await readAgentSources(agentSha, reader);
   manifest.vibecomfy = sources.vibecomfy;
   manifest.lifecycle = sources.lifecycle;
   if (reason !== undefined) applyRequiredPin(manifest, reason);
+  manifest.capacity = emitCapacity(manifest, receipt);
+  return manifest;
+}
+
+async function pin(agentSha, reason, capacityPath) {
+  if (!capacityPath) throw new Error('capacity receipt is required; supply --capacity <receipt.json> for this exact revision');
+  const receipt = JSON.parse(await readFile(capacityPath, 'utf8'));
+  const manifest = await pinManifest(JSON.parse(await readFile(manifestPath, 'utf8')), agentSha, receipt, readRaw, reason);
   await writeFile(outputPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
@@ -163,6 +265,7 @@ export async function checkManifest(manifest, reader = readRaw) {
   if (typeof actualDigest !== 'string' || !/^sha256:[0-9a-fA-F]{64}$/.test(actualDigest) || actualDigest.toLowerCase() !== schemaDigest) {
     throw new Error(`install-manifest.json runtime.schema_digest ${manifest.runtime?.schema_digest ?? '(missing)'} does not match Runtime ${runtimeSha} contract digest ${schemaDigest}`);
   }
+  emitCapacity(manifest, manifest.capacity, true);
   return `Manifest pins agent ${agentSha}, Runtime ${runtimeSha}, and ${schemaDigest}.`;
 }
 
@@ -172,17 +275,23 @@ async function check() {
 
 async function main() {
   const args = process.argv.slice(2);
+  let capacityPath;
   // `--in <manifest>` reads another base manifest and `--out <file>` writes the result there (defaults: the repo manifest).
-  for (const flag of ['--in', '--out']) {
+  for (const flag of ['--in', '--out', '--capacity']) {
     const at = args.indexOf(flag);
     if (at === -1) continue;
-    if (!args[at + 1]) throw new Error(`${flag} needs a file`);
+    if (!args[at + 1] || args[at + 1].startsWith('--')) throw new Error(`${flag} needs a file`);
     const file = path.resolve(args[at + 1]);
-    if (flag === '--in') { manifestPath = file; } else outputPath = file;
+    if (flag === '--in') manifestPath = file;
+    else if (flag === '--out') outputPath = file;
+    else capacityPath = file;
     args.splice(at, 2);
   }
   if (args.includes('--check') ? false : (manifestPath !== defaultPath && outputPath === defaultPath)) throw new Error('--in needs --out so the input file is never overwritten');
-  if (args.length === 1 && args[0] === '--check') return check();
+  if (args.length === 1 && args[0] === '--check') {
+    if (capacityPath) throw new Error('--check reads the emitted manifest capacity; --capacity is only for pinning');
+    return check();
+  }
   let reason;
   let agentSha;
   for (let index = 0; index < args.length; index += 1) {
@@ -193,11 +302,11 @@ async function main() {
     } else if (!agentSha && /^[0-9a-f]{40}$/i.test(args[index])) {
       agentSha = args[index];
     } else {
-      throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--require "<reason>"] | --check');
+      throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> --capacity <receipt.json> [--require "<reason>"] | --check');
     }
   }
-  if (agentSha) return pin(agentSha, reason);
-  throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--require "<reason>"] | --check');
+  if (agentSha) return pin(agentSha, reason, capacityPath);
+  throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> --capacity <receipt.json> [--require "<reason>"] | --check');
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

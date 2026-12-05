@@ -24,9 +24,11 @@ import {checkFilmMediaSizes, filmMediaCommands, filmMediaDurations, filmFixtureS
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
+const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const root = process.env.SAVE_LOOP_ROOT;
 const baseUrl = process.env.SAVE_LOOP_BASE_URL;
-const {variant, clipCount: clipTarget, mediaSize, prepareMedia, omitAmbiguousAnchors, contentExtent} = parseFixtureOptions(process.argv.slice(2), process.env);
+const {variant, clipCount: clipTarget, mediaSize, prepareMedia, omitAmbiguousAnchors, contentExtent} =
+  parseFixtureOptions(invoked ? process.argv.slice(2) : [], invoked ? process.env : {});
 const largeShots = variant === 'large-shots';
 const startedAt = Date.now();
 const scratch = path.resolve(process.env.SAVE_LOOP_SCRATCH || `${repo}.env/save-loop`);
@@ -66,8 +68,10 @@ function stop(signal) {
   }, 2_000);
 }
 
-process.on('SIGINT', () => stop('SIGINT'));
-process.on('SIGTERM', () => stop('SIGTERM'));
+if (invoked) {
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+}
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -267,6 +271,252 @@ function findString(value, field) {
     const found = findString(child, field);
     if (found) return found;
   }
+}
+
+// Plan 87-02a. These fixture-only exports are also the parity driver's contract:
+// sampleFixtureWitness -> page.evaluate(readFixturePreview) -> assertFixturePreview.
+// They never use rendered output, Player ready flags, or audio dB as an oracle.
+const witnessSchema = 'p87-object32-frame16-v1';
+const markerWidth = 600;
+const markerHeight = 24;
+const markerCells = 50;
+
+function witnessRequire(condition, message) {
+  if (!condition) throw new Error(`fixture witness: ${message}`);
+}
+
+export function fixtureMarkerFilter({markerId, framesPerAsset = 1, image = false}) {
+  witnessRequire(Number.isSafeInteger(markerId) && markerId > 0 && markerId < 2 ** 32, 'invalid marker identity');
+  witnessRequire(Number.isSafeInteger(framesPerAsset) && framesPerAsset > 0 && framesPerAsset <= 65536, 'invalid source frame count');
+  const identity = image ? `${markerId}+n` : `${markerId}+floor(n/${framesPerAsset})`;
+  const value = `(${identity})*65536+${image ? '0' : `mod(n,${framesPerAsset})`}`;
+  return [`drawbox=x=0:y=0:w=${markerWidth}:h=${markerHeight}:color=black:t=fill`,
+    'drawbox=x=0:y=0:w=12:h=24:color=white:t=fill',
+    ...Array.from({length: 48}, (_, bit) =>
+      `drawbox=x=${12 * (bit + 1)}:y=0:w=12:h=24:color=white:t=fill:enable='bitand(${value},${2 ** bit})'`)].join(',');
+}
+
+export function readFixtureMarker(rgba) {
+  if (rgba.length !== markerCells * 4) return null;
+  const cell = index => {
+    const bytes = Array.from(rgba.slice(index * 4, index * 4 + 4));
+    if (bytes[3] !== 255) return null;
+    if (bytes.slice(0, 3).every(value => value > 220)) return 1;
+    if (bytes.slice(0, 3).every(value => value < 35)) return 0;
+    return null;
+  };
+  if (cell(0) !== 1 || cell(49) !== 0) return null;
+  let value = 0;
+  for (let bit = 0; bit < 48; bit++) {
+    const valueAtBit = cell(bit + 1);
+    if (valueAtBit === null) return null;
+    value += valueAtBit * 2 ** bit;
+  }
+  const marker_id = Math.floor(value / 65536);
+  return marker_id ? {marker_id, source_frame: value % 65536} : null;
+}
+
+function sourceCommand(command, args, maxBuffer = 8 * 1024 ** 2) {
+  const result = spawnSync(command, args, {maxBuffer, timeout: 60_000});
+  witnessRequire(result.status === 0 && !result.error && !result.stderr?.length,
+    `${command} source readback failed: ${result.error?.message || result.stderr?.toString() || result.status}`);
+  return result.stdout;
+}
+
+/** Decode every generated source marker and verify its actual PTS before import. */
+export function verifyFixtureSource(file, {kind, marker_id, width, height, fps, frame_count}) {
+  witnessRequire(['image', 'video'].includes(kind), 'source marker requires image or video');
+  witnessRequire(width >= markerWidth && height >= markerHeight, 'source is smaller than the marker');
+  witnessRequire(Number.isSafeInteger(frame_count) && frame_count > 0 && frame_count <= 65536, 'invalid source frame count');
+  const object_id = sha256ObjectId(file);
+  const probe = JSON.parse(sourceCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,avg_frame_rate:frame=best_effort_timestamp_time', '-of', 'json', file]));
+  witnessRequire(probe.streams?.length === 1 && probe.streams[0].width === width && probe.streams[0].height === height,
+    'source dimensions differ from generation recipe');
+  const frames = probe.frames || [];
+  const pts_seconds = frames.map(row => Number(row.best_effort_timestamp_time));
+  witnessRequire(frames.length === frame_count && pts_seconds.every((pts, index) => Number.isFinite(pts)
+    && Math.abs(pts - (kind === 'image' ? 0 : index / fps)) <= 0.000001), 'source frame/PTS mapping differs from generation recipe');
+  if (kind === 'video') {
+    const [n, d] = probe.streams[0].avg_frame_rate.split('/').map(Number);
+    witnessRequire(fps > 0 && n / d === fps, 'source FPS differs from generation recipe');
+  }
+  const pixels = sourceCommand('ffmpeg', ['-v', 'error', '-xerror', '-i', file, '-map', '0:v:0', '-an',
+    '-vf', `crop=${markerWidth}:${markerHeight}:0:0,scale=${markerCells}:1:flags=neighbor`,
+    '-fps_mode', 'passthrough', '-pix_fmt', 'rgba', '-f', 'rawvideo', 'pipe:1'], frame_count * markerCells * 4 + 1024);
+  witnessRequire(pixels.length === frame_count * markerCells * 4, 'incomplete decoded source markers');
+  for (let frame = 0; frame < frame_count; frame++) {
+    const marker = readFixtureMarker(pixels.subarray(frame * markerCells * 4, (frame + 1) * markerCells * 4));
+    witnessRequire(marker?.marker_id === marker_id && marker.source_frame === frame,
+      `source object ${object_id} marker differs at frame ${frame}`);
+  }
+  witnessRequire(sha256ObjectId(file) === object_id, 'source changed during marker verification');
+  return {object_id, kind, marker_id, width, height, fps: kind === 'image' ? null : fps,
+    frame_count, pts_seconds, verified_frames: frame_count, marker_schema: witnessSchema};
+}
+
+/** Inventory only the immutable parent and the exact revisions its occurrences pin. */
+export function createFixtureWitness(document, accepted, sources) {
+  const parent = document?.parent_revision;
+  witnessRequire(document?.project_id === accepted.project_id && document?.timeline_id === accepted.timeline_id
+    && parent?.revision_id === accepted.revision_id && parent?.content_digest === accepted.content_digest
+    && accepted.revision_id && accepted.content_digest && accepted.publication_id, 'canonical document differs from accepted head');
+  const payload = parent.payload;
+  const configuredFps = payload?.config?.output?.fps ?? payload?.output?.fps;
+  // The unconfigured bootstrap uses the same explicit 30 fps default as
+  // shotCompositionProjection.ts; a configured clock is never replaced.
+  const fps = configuredFps === undefined ? 30 : typeof configuredFps === 'number' ? configuredFps
+    : configuredFps.numerator / configuredFps.denominator;
+  witnessRequire(fps === 30, 'this generated fixture requires a 30 fps timeline');
+  const byObject = new Map();
+  const markerIds = new Set();
+  for (const source of sources) {
+    witnessRequire(/^sha256:[0-9a-f]{64}$/.test(source.object_id) && !byObject.has(source.object_id), 'missing or duplicate source object');
+    witnessRequire(['image', 'video', 'audio'].includes(source.kind), 'unsupported source kind');
+    if (source.kind !== 'audio') {
+      witnessRequire(source.marker_schema === witnessSchema && source.verified_frames === source.frame_count
+        && source.frame_count > 0 && source.pts_seconds.length === source.frame_count
+        && source.marker_id > 0 && !markerIds.has(source.marker_id), 'missing or duplicate verified source marker');
+      markerIds.add(source.marker_id);
+    }
+    byObject.set(source.object_id, source);
+  }
+  const canonicalIds = runtimeMediaIds(document);
+  witnessRequire(canonicalIds.size === byObject.size && [...canonicalIds].every(id => byObject.has(id)),
+    'canonical media inventory has missing or unexpected source objects');
+  const clips = [];
+  let extent = 0;
+  const finite = (value, label, positive = false) => {
+    witnessRequire(typeof value === 'number' && Number.isFinite(value) && (positive ? value > 0 : value >= 0), `invalid ${label}`);
+    return value;
+  };
+  const rows = (timeline, key) => {
+    const direct = timeline[key], config = timeline.config?.[key];
+    if (direct?.length && config?.length) witnessRequire(JSON.stringify(direct) === JSON.stringify(config), `conflicting canonical ${key}`);
+    const result = direct?.length ? direct : config ?? direct ?? [];
+    witnessRequire(Array.isArray(result), `missing canonical ${key}`);
+    return result;
+  };
+  const addTimeline = (timeline, occurrence = null) => {
+    const tracks = new Map(rows(timeline, 'tracks').map(row => [row.id, row]));
+    const assets = timeline.registry?.assets ?? timeline.config?.registry?.assets ?? {};
+    const origin = occurrence ? finite(occurrence.placement?.start_ms, 'placement start') / 1000 : 0;
+    const limit = occurrence ? finite(occurrence.duration_ms, 'placement duration', true) / 1000 : Infinity;
+    if (occurrence) witnessRequire((occurrence.speed ?? 1) === 1 && (occurrence.source_offset ?? 0) === 0
+      && !occurrence.muted && !occurrence.time_map, 'unsupported occurrence clock or muted placement');
+    for (const clip of rows(timeline, 'clips')) {
+      witnessRequire(typeof clip.id === 'string' && clip.id && tracks.has(clip.track), 'clip or track identity missing');
+      witnessRequire((clip.speed ?? 1) === 1 && !clip.sourceClock && !clip.time_map && !clip.loop,
+        `unsupported source clock for ${clip.id}`);
+      const at = finite(clip.at, 'clip start');
+      const from = finite(clip.from ?? 0, 'source start');
+      const hold = finite(clip.hold ?? (clip.to - from), 'clip hold', true);
+      witnessRequire(at + hold <= limit + 1e-8, `child ${clip.id} exceeds its placed occurrence`);
+      const asset = assets[clip.asset];
+      const objectId = asset?.media_id ?? asset?.object_id;
+      const source = byObject.get(objectId);
+      witnessRequire(source && !(asset?.media_id && asset?.object_id && asset.media_id !== asset.object_id), `missing object-bound asset for ${clip.id}`);
+      const mediaKind = (asset.type ?? asset.media_type ?? '').split('/')[0];
+      witnessRequire(mediaKind === source.kind, `asset kind differs for ${clip.id}`);
+      const track = tracks.get(clip.track);
+      witnessRequire(!track.hidden && !track.muted && !track.source
+        && track.kind === (source.kind === 'audio' ? 'audio' : 'visual'), `unsupported track for ${clip.id}`);
+      const start = origin + at, end = start + hold;
+      const start_frame = Math.round(start * fps), duration_frames = Math.max(1, Math.round(hold * fps));
+      witnessRequire(Math.abs(start * fps - start_frame) < 1e-6 && Math.abs(from * fps - Math.round(from * fps)) < 1e-6,
+        `off-grid source mapping for ${clip.id}`);
+      if (source.kind === 'video') witnessRequire(from + hold <= source.frame_count / source.fps + 1e-6,
+        `clip ${clip.id} exceeds verified source`);
+      const identity = {occurrence_id: occurrence?.occurrence_id ?? null, clip_id: clip.id};
+      witnessRequire(!clips.some(row => row.occurrence_id === identity.occurrence_id && row.clip_id === identity.clip_id), 'duplicate clip identity');
+      clips.push({...identity, track_id: clip.track, object_id: objectId, kind: source.kind,
+        start_frame, end_frame: start_frame + duration_frames, at_seconds: start, end_seconds: end, source_from_seconds: from});
+      extent = Math.max(extent, end);
+    }
+  };
+  addTimeline(payload);
+  const occurrences = payload.occurrences ?? [];
+  witnessRequire(Array.isArray(occurrences), 'missing canonical placements');
+  const seenOccurrences = new Set();
+  for (const occurrence of occurrences) {
+    witnessRequire(occurrence.occurrence_id && !seenOccurrences.has(occurrence.occurrence_id), 'duplicate or missing occurrence identity');
+    seenOccurrences.add(occurrence.occurrence_id);
+    const shot = (document.shot_revisions ?? []).filter(row => row.shot_id === occurrence.shot_id && row.revision_id === occurrence.shot_revision_id);
+    witnessRequire(shot.length === 1 && shot[0].content_digest, 'missing pinned shot revision');
+    const internal = (document.internal_timeline_revisions ?? []).filter(row => row.revision_id === shot[0].internal_timeline_revision_id);
+    witnessRequire(internal.length === 1 && internal[0].content_digest, 'missing pinned child revision');
+    addTimeline(internal[0].payload, occurrence);
+  }
+  witnessRequire(extent > 0, 'canonical fixture contains no content');
+  return {schema: witnessSchema, accepted: {...accepted}, fps, fps_source: configuredFps === undefined ? 'bootstrap default' : 'canonical output.fps',
+    content_extent_seconds: extent, clips, sources, audio_level_parity: 'unproven: no independent authored-level oracle'};
+}
+
+export function sampleFixtureWitness(witness, frame) {
+  witnessRequire(witness?.schema === witnessSchema && Number.isSafeInteger(frame) && frame >= 0
+    && frame <= Math.ceil(witness.content_extent_seconds * witness.fps), 'invalid fixture sample');
+  const active_media = witness.clips.filter(row => frame >= row.start_frame && frame < row.end_frame).map(row => {
+    const source = witness.sources.find(source => source.object_id === row.object_id);
+    witnessRequire(source, 'sample source is missing');
+    const time = row.source_from_seconds + (frame - row.start_frame) / witness.fps;
+    const source_frame = source.kind === 'audio' ? null : source.kind === 'image' ? 0
+      : source.pts_seconds.findLastIndex(pts => pts <= time + 0.000001);
+    witnessRequire(source.kind === 'audio' || source_frame >= 0, 'sample has no verified source PTS');
+    return {...row, marker_id: source.marker_id ?? null, width: source.width ?? null, height: source.height ?? null,
+      source_frame, source_pts_seconds: source_frame === null ? null : source.pts_seconds[source_frame]};
+  });
+  return {schema: witness.schema, accepted: witness.accepted, frame, active_media,
+    expected_empty: active_media.length === 0, expected_empty_visual: active_media.every(row => row.kind === 'audio')};
+}
+
+/** Self-contained browser function: read actual source pixels, never ready attributes. */
+export function readFixturePreview() {
+  const compositions = document.querySelectorAll('[data-testid="video-editor-preview-surface"] .__remotion-player');
+  if (compositions.length !== 1) throw new Error('fixture witness: missing unique Player composition');
+  const composition = compositions[0];
+  const revision = composition.closest('[data-preview-revision]')?.getAttribute('data-preview-revision');
+  const query = new URL(location.href).searchParams;
+  const player = window.__frameParityPlayer;
+  if (!player || player.isPlaying()) throw new Error('fixture witness: Player is not paused');
+  const media = Array.from(composition.querySelectorAll('canvas,video,img')).map(node => {
+    const kind = node.tagName.toLowerCase();
+    if (kind === 'video' && (node.readyState < 2 || node.seeking)) throw new Error('fixture witness: native video not decoded');
+    if (kind === 'img' && (!node.complete || !node.naturalWidth)) throw new Error('fixture witness: image not decoded');
+    const width = kind === 'video' ? node.videoWidth : kind === 'img' ? node.naturalWidth : node.width;
+    const height = kind === 'video' ? node.videoHeight : kind === 'img' ? node.naturalHeight : node.height;
+    if (width < 600 || height < 24) throw new Error('fixture witness: invalid media dimensions');
+    const probe = document.createElement('canvas');
+    probe.width = 50; probe.height = 1;
+    const context = probe.getContext('2d');
+    if (!context) throw new Error('fixture witness: cannot inspect source marker');
+    context.imageSmoothingEnabled = false;
+    context.drawImage(node, 0, 0, 600, 24, 0, 0, 50, 1);
+    return {kind, width, height, marker_rgba: Array.from(context.getImageData(0, 0, 50, 1).data)};
+  });
+  return {revision_id: revision, project_id: query.get('project'), timeline_id: query.get('timeline'),
+    frame: player.getCurrentFrame(), unavailable: !!document.querySelector('[data-preview-target],[data-testid="preview-media-error"],[data-testid="preview-loading-placeholder"]'), media};
+}
+
+export function assertFixturePreview(sample, observed) {
+  witnessRequire(sample?.schema === witnessSchema && observed?.revision_id === sample.accepted.revision_id
+    && observed.project_id === sample.accepted.project_id && observed.timeline_id === sample.accepted.timeline_id
+    && observed.frame === sample.frame && !observed.unavailable, 'preview does not show the accepted sample revision/frame');
+  const expected = sample.active_media.filter(row => row.kind !== 'audio');
+  witnessRequire(sample.expected_empty === (sample.active_media.length === 0)
+    && sample.expected_empty_visual === (expected.length === 0), 'sample empty inventory differs');
+  witnessRequire(Array.isArray(observed.media) && observed.media.length === expected.length, 'missing or unexpected preview media');
+  const remaining = [...expected];
+  for (const media of observed.media) {
+    const marker = readFixtureMarker(media.marker_rgba);
+    const index = remaining.findIndex(row => row.marker_id === marker?.marker_id && row.source_frame === marker.source_frame
+      && row.width === media.width && row.height === media.height
+      && (row.kind === 'image' ? media.kind === 'img' : ['canvas', 'video'].includes(media.kind)));
+    witnessRequire(index >= 0, 'stale or unexpected object-bound source frame');
+    remaining.splice(index, 1);
+  }
+  return {status: 'pass', revision_id: observed.revision_id, frame: sample.frame,
+    verified_visual_media: expected.length, expected_empty_visual: sample.expected_empty_visual,
+    audio_level_parity: 'unproven: no independent authored-level oracle'};
 }
 
 const sdkScript = String.raw`
@@ -628,6 +878,7 @@ if large_shots:
                          'child_commit_count': sum('child' in row['label'].lower() for row in receipts),
                          'child_commit_elapsed_ms': sum(row['elapsed_ms'] for row in receipts if 'child' in row['label'].lower())}
 measurement = {
+    '_canonical_document': heavy_doc,
     'large_shots': large_measurement,
     'accepted_prefix_asset_counts': {'image': image_n, 'video': video_n, 'audio': audio_n},
     'clip_count': len(root_clips(heavy_doc)), 'document_bytes': doc_bytes,
@@ -770,14 +1021,26 @@ async function main() {
   assertDisk();
   const diskBefore = freeBytes();
   if (variant === 'film-shaped') return buildFilm({resolvedRoot, ports, shape});
-  const mediaRoot = path.join(scratch, 'generated-media');
+  // Version the cache so ordinary, unmarked Plan 77 media is never relabelled
+  // as proof. Retain the random marker identity with these immutable sources.
+  const mediaRoot = path.join(scratch, `generated-media-${witnessSchema}-${clipTarget}`);
+  fs.mkdirSync(mediaRoot, {recursive: true});
+  const markerPath = path.join(mediaRoot, 'marker-identity.json');
+  if (!fs.existsSync(markerPath)) fs.writeFileSync(markerPath,
+    JSON.stringify({schema: witnessSchema, first: 1 + parseInt(randomUUID().slice(0, 8), 16) % (2 ** 32 - clipTarget - 2)}));
+  const markerIdentity = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+  const firstMarker = markerIdentity.first;
+  witnessRequire(markerIdentity.schema === witnessSchema && Number.isSafeInteger(firstMarker) && firstMarker > 0
+    && firstMarker + imageCount + videoCount < 2 ** 32, 'invalid generated media marker identities');
   const images = await mediaPool({dir: path.join(mediaRoot, 'images'), prefix: 'image-', suffix: '.png', count: imageCount,
     ffmpegArgs: pattern => ['-f', 'lavfi', '-i', `color=c=red:s=1920x1080:r=1:d=${imageCount}`,
-      '-vf', "fps=1,hue=h='2*n'", '-frames:v', String(imageCount), '-start_number', '0', '-y', pattern]});
+      '-vf', `fps=1,hue=h='2*n',${fixtureMarkerFilter({markerId: firstMarker, image: true})}`,
+      '-frames:v', String(imageCount), '-start_number', '0', '-y', pattern]});
   stampGeneratedPngs(images);
   const videos = await mediaPool({dir: path.join(mediaRoot, 'videos'), prefix: 'video-', suffix: '.mp4', count: videoCount,
     ffmpegArgs: pattern => ['-f', 'lavfi', '-i', `color=c=red:s=1920x1080:r=30:d=${videoCount * 5}`,
-      '-vf', "hue=h='2*n'", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-vf', `hue=h='2*n',${fixtureMarkerFilter({markerId: firstMarker + imageCount, framesPerAsset: 150})}`,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
       '-g', '30', '-force_key_frames', 'expr:gte(t,n_forced*5)', '-f', 'segment', '-segment_time', '5',
       '-segment_format', 'mp4', '-reset_timestamps', '1', '-y', pattern]});
   await stampGeneratedVideos(videos);
@@ -791,7 +1054,8 @@ async function main() {
     const audio = path.join(dir, 'long-audio.wav');
     assertDisk();
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
-      'testsrc2=s=1280x720:r=15:d=90', '-c:v', 'libx264', '-preset', 'ultrafast',
+      'testsrc2=s=1280x720:r=15:d=90', '-vf', fixtureMarkerFilter({markerId: firstMarker + imageCount + videoCount, framesPerAsset: 1350}),
+      '-c:v', 'libx264', '-preset', 'ultrafast',
       '-pix_fmt', 'yuv420p', '-y', video]);
     assertDisk();
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
@@ -816,6 +1080,15 @@ async function main() {
   const dropObjectIds = dropFiles.map(sha256ObjectId);
   if (dropFiles.length !== 3 || dropObjectIds.some((id, index) => id !== objectIdsByKind.image[index]))
     throw new Error('drop file identities are not paired with their generated Runtime object IDs');
+  const sourceWitnesses = [
+    ...images.map((file, index) => verifyFixtureSource(file, {kind: 'image', marker_id: firstMarker + index,
+      width: 1920, height: 1080, frame_count: 1})),
+    ...videos.map((file, index) => verifyFixtureSource(file, {kind: 'video', marker_id: firstMarker + imageCount + index,
+      width: index < videoCount ? 1920 : 1280, height: index < videoCount ? 1080 : 720,
+      fps: index < videoCount ? 30 : 15, frame_count: index < videoCount ? 150 : 1350})),
+    ...objectIdsByKind.audio.map(object_id => ({object_id, kind: 'audio'})),
+  ];
+  witnessRequire(sourceWitnesses.every(row => expectedObjectIds.includes(row.object_id)), 'verified source changed before import');
   assertDisk();
 
   const nonce = randomUUID().slice(0, 8);
@@ -903,6 +1176,11 @@ async function main() {
   measurement.actual_head = {revision_id: headRevision.revision_id,
     publication_id: head.head_publication_id, content_digest: headRevision.content_digest,
     verified_object_id_count: headObjectIds.length, route: `/api/runtime${headRevisionRoute}`};
+  const sourceWitness = createFixtureWitness(measurement._canonical_document,
+    {project_id: projectId, timeline_id: timelineId, ...measurement.actual_head}, sourceWitnesses);
+  measurement.content_extent_seconds = sourceWitness.content_extent_seconds;
+  measurement.source_frame_witness = sourceWitness;
+  delete measurement._canonical_document;
   assertDisk();
   const {named, ...measuredValues} = measurement;
   const missed = [
@@ -957,4 +1235,4 @@ async function main() {
   if (!passed) throw new Error(`measured fixture misses target: ${missed.join('; ')}; manifest retained at ${manifestPath}`);
 }
 
-main().catch(error => { console.error(`build-fixture: ${error.message}`); process.exitCode = 1; });
+if (invoked) main().catch(error => { console.error(`build-fixture: ${error.message}`); process.exitCode = 1; });

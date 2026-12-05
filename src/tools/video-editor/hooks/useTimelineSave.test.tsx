@@ -315,6 +315,66 @@ async function setupRefusedSave(status: number) {
 }
 
 describe('useTimelineSave — recovered draft durability', () => {
+  it('prepares history in the background and uses accepted targets while that read is pending', async () => {
+    const lockDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+      request: async (_name: string, _options: unknown, work: (lock: object) => Promise<unknown>) => work({}),
+    } });
+    const head = { projectId: 'project-commit', timelineId: 'timeline-1', headRevisionId: 'r0', headPublicationId: 'p0' };
+    const config = createDefaultTimelineConfig();
+    const registry = { assets: {} };
+    const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' },
+      { revision_id: 'r0', publication_id: 'p0' }, { timelineId: head.timelineId }).data.canonical_document;
+    document.parent_revision.payload = { config, clips: [], registry, occurrences: [] };
+    document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
+    const initial = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document };
+    const data = await buildTimelineData(config, registry, undefined, 1, undefined, head);
+    const loadHistory = vi.fn(() => new Promise<typeof initial>(() => {}));
+    const readsAtSend: number[] = [];
+    const send = vi.fn<NonNullable<DataProvider['commitTimeline']>>(async request => {
+      readsAtSend.push(loadHistory.mock.calls.length);
+      const undo = request.commands[0].op === 'timeline.inverse';
+      const pin = { revision_id: undo ? 'r0' : 'r1', publication_id: undo ? 'p2' : 'p1' };
+      const response = acceptedCommit(pin,
+        { revision_id: request.base_revision_id, publication_id: request.base_publication_id },
+        { timelineId: head.timelineId, commands: request.commands });
+      response.data.canonical_document = structuredClone(document);
+      response.data.canonical_document.parent_revision.revision_id = pin.revision_id;
+      if (!undo) (response.data.canonical_document.parent_revision.payload.config as typeof config).output.file = 'accepted.mp4';
+      response.data.canonical_document.parent_revision.content_digest = fixtureDigest(response.data.canonical_document.parent_revision.payload);
+      response.data.document_digest = fixtureDigest(response.data.canonical_document);
+      return { response, receipt: response.receipt, accepted: { revisionId: pin.revision_id, publicationId: pin.publication_id },
+        canonicalDocument: response.data.canonical_document, graph: {} };
+    });
+    const harness = setup(async () => { throw new Error('No legacy save'); }, undefined, { data,
+      loadBasis: async () => initial, capabilities: { loadTimelineCommandHistory: loadHistory, commitTimeline: send,
+        getRecoverableIdentity: async () => ({ actorId: 'actor-1', realmId: 'realm' }) } });
+    try {
+      await vi.waitFor(() => expect(harness.hook.result.current.isTimelineEditingReady()).toBe(true));
+      expect(loadHistory).toHaveBeenCalledOnce();
+      expect(harness.hook.result.current.localDocumentSave!.remoteHistoryAvailable()).toBe(false);
+      await act(async () => {
+        await harness.hook.result.current.localDocumentSave!.capture({ config: { ...config,
+          output: { ...config.output, file: 'accepted.mp4' } }, registry, head });
+        await harness.hook.result.current.localDocumentSave!.flush();
+      });
+      expect(harness.hook.result.current.localDocumentSave!.canUndo()).toBe(true);
+      expect(harness.hook.result.current.dataRef.current!.head!.headPublicationId).toBe('p1');
+      const readsBeforePress = loadHistory.mock.calls.length;
+      act(() => harness.hook.result.current.history.undo());
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls[1][0].commands).toEqual([{ schema_version: 1, op: 'timeline.inverse', version: '1',
+        select: null, args: { publications: ['p1'] } }]);
+      // The press reaches the existing inverse route before any history read resolves.
+      expect(readsAtSend[1]).toBe(readsBeforePress);
+      await vi.waitFor(() => expect(harness.hook.result.current.localDocumentSave!.canRedo()).toBe(true));
+    } finally {
+      harness.hook.unmount();
+      if (lockDescriptor) Object.defineProperty(navigator, 'locks', lockDescriptor);
+      else Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+
   it('permits a guarded save while history is unavailable', async () => {
     const lockDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
     Object.defineProperty(navigator, 'locks', { configurable: true, value: {

@@ -15,16 +15,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeIndexedDB } from 'fake-indexeddb';
 import { acceptedCommit, fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
 import { WorkspaceClient, type Transport } from '@/integrations/runtime/generated.ts';
-import type { CommandRecord, EditCommand, HistoryEntry } from '@/integrations/runtime/timeline-commit-types.ts';
+import type { CommandRecord, EditCommand, HistoryEntry, HistoryPage } from '@/integrations/runtime/timeline-commit-types.ts';
 import { createCommitOutbox, toOutboxJson } from '../commands/commitOutbox.ts';
 import { createLocalSaveSession } from '../commands/localSaveSession.ts';
 import { applyPreparedMediaCommand } from '../commands/media.ts';
 import { createDefaultTimelineConfig, withDefaultTimelineOutput } from '../lib/defaults.ts';
 import { buildTimelineData } from '../lib/timeline-data.ts';
 import { emitTimelineSaveDiagnostic } from '../lib/timeline-diagnostics.ts';
-import { TimelineSaveError, TimelineVersionConflictError } from '../data/DataProvider.ts';
+import { TimelineSaveError, TimelineVersionConflictError, type TimelineCommitResult } from '../data/DataProvider.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
-import { createTimelineLocalSaveHandoff, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
+import { createTimelineAcceptedHistory, createTimelineLocalSaveHandoff, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
 
 vi.mock('@/shared/components/ui/runtime/sonner.tsx', () => ({ toast: { error: vi.fn() } }));
 
@@ -1293,6 +1293,208 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
     expect(handoff.canUndo()).toBe(true);
     expect(loadHistory).not.toHaveBeenCalled();
     await env.session.dispose();
+  });
+
+  async function acceptedHistoryHandoff(entries: HistoryEntry[], mutate?: (result: TimelineCommitResult) => void,
+    initialHistory?: HistoryPage) {
+    const env = await environment();
+    const acceptedHistory = createTimelineAcceptedHistory(env.scope.projectId, env.scope.timelineId);
+    for (const entry of entries) {
+      const response = acceptedCommit(entry, entry.previous!, {
+        commands: entry.records!.commands.map(record => record.command) as [EditCommand, ...EditCommand[]],
+      });
+      response.data.publisher = entry.publisher!;
+      const result = { response, receipt: response.receipt,
+        accepted: { revisionId: entry.revision_id, publicationId: entry.publication_id },
+        canonicalDocument: response.data.canonical_document, graph: {} };
+      mutate?.(result);
+      acceptedHistory.remember(result);
+    }
+    const top = entries.at(-1)!;
+    const basis = { ...env.initial, head: { revisionId: top.revision_id, publicationId: top.publication_id },
+      canonicalDocument: structuredClone(env.initial.canonicalDocument) };
+    basis.canonicalDocument.parent_revision.revision_id = top.revision_id;
+    const source = { ...env.source, head: { ...env.source.head!,
+      headRevisionId: top.revision_id, headPublicationId: top.publication_id } };
+    vi.spyOn(env.session, 'flush').mockResolvedValue(basis);
+    vi.spyOn(env.session, 'getBasis').mockReturnValue(basis);
+    vi.spyOn(env.session, 'getDocument').mockReturnValue(toOutboxJson(basis.canonicalDocument));
+    env.receipt.mockReturnValue({ receipt: { head: source.head }, source });
+    let resolve!: (value: typeof basis & { history?: HistoryPage }) => void;
+    const loadHistory = vi.fn(() => new Promise<Parameters<typeof resolve>[0]>(done => { resolve = done; }));
+    const changed = vi.fn();
+    const handoff = createTimelineLocalSaveHandoff({ initial: { ...env.initial, history: initialHistory }, source: env.source,
+      session: env.session, adopted: env.receipt, acceptedHistory, loadHistory, historyChanged: changed });
+    await handoff.flush();
+    const append = vi.spyOn(env.session, 'append').mockResolvedValue(undefined as never);
+    vi.spyOn(handoff, 'flush').mockResolvedValue({ head: source.head } as never);
+    return { env, handoff, append, acceptedHistory, loadHistory, basis, changed, resolve: (value: Parameters<typeof resolve>[0]) => resolve(value) };
+  }
+
+  it('keeps an accepted own target usable before older history resolves', async () => {
+    const old = acceptedEntry('p0', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const { env, handoff, append, loadHistory } = await acceptedHistoryHandoff([a]);
+    try {
+      expect(loadHistory).toHaveBeenCalledOnce();
+      expect(handoff.canUndo()).toBe(true);
+      await handoff.undo();
+      expect(inverse(append)).toEqual(['edit-a']);
+      expect(loadHistory).toHaveBeenCalledOnce();
+    } finally { await env.session.dispose(); }
+  });
+
+  it('retains the neutral inverse chain from accepted replies without reading older history', async () => {
+    const old = acceptedEntry('p0', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const b = acceptedEntry('edit-b', 'r2', a);
+    const undoB = acceptedEntry('undo-b', 'r1', b, ['edit-b']);
+    const undoA = acceptedEntry('undo-a', 'r0', undoB, ['edit-a', 'edit-b', 'undo-b']);
+    const redoA = acceptedEntry('redo-a', 'r1', undoA, ['undo-a']);
+    const replies = [a, b, undoB, undoA, redoA];
+    const cases = [
+      { count: 2, action: 'undo', targets: ['edit-b'] },
+      { count: 3, action: 'undo', targets: ['edit-a', 'edit-b', 'undo-b'] },
+      { count: 4, action: 'redo', targets: ['undo-a'] },
+      { count: 5, action: 'redo', targets: ['undo-b', 'undo-a', 'redo-a'] },
+    ] as const;
+    for (const item of cases) {
+      const { env, handoff, append, loadHistory } = await acceptedHistoryHandoff(replies.slice(0, item.count));
+      try {
+        await handoff[item.action]();
+        expect(inverse(append)).toEqual(item.targets);
+        expect(loadHistory).toHaveBeenCalledOnce();
+      } finally { await env.session.dispose(); }
+    }
+  });
+
+  it.each(['foreign', 'unknown inverse', 'partial inverse', 'mixed inverse'] as const)(
+    'leaves an unproved %s target loading', async kind => {
+      const old = acceptedEntry('p0', 'r0', null);
+      const entry = acceptedEntry('p1', 'r1', old,
+        kind === 'foreign' ? undefined : ['unseen'], kind === 'foreign' ? 'agent' : 'actor');
+      if (kind === 'partial inverse') entry.records!.commands[0].command.args.steps = { unseen: ['step'] };
+      if (kind === 'mixed inverse') entry.records!.commands.push({ ...entry.records!.commands[0], ordinal: 1, command: move });
+      const { env, handoff, append } = await acceptedHistoryHandoff([entry]);
+      try {
+        expect(handoff.remoteHistoryAvailable()).toBe(false);
+        expect(handoff.canRequestHistory!()).toBe(true);
+        expect(handoff.canUndo()).toBe(false);
+        expect(handoff.canRedo()).toBe(false);
+        await expect(handoff.undo()).rejects.toThrow('history is not settled');
+        expect(append).not.toHaveBeenCalled();
+      } finally { await env.session.dispose(); }
+    },
+  );
+
+  it('does not replace a recent accepted target with an incomplete background page', async () => {
+    const old = acceptedEntry('p0', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const { env, handoff, append, basis, resolve, changed } = await acceptedHistoryHandoff([a]);
+    try {
+      resolve({ ...basis, history: { items: [a], next_cursor: 'older',
+        head: { revision_id: 'r1', publication_id: 'edit-a' } } });
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+      expect(handoff.canUndo()).toBe(true);
+      await handoff.undo();
+      expect(inverse(append)).toEqual(['edit-a']);
+    } finally { await env.session.dispose(); }
+  });
+
+  it('joins older prepared targets to the recent accepted inverse chain', async () => {
+    const bootstrap = acceptedEntry('bootstrap', 'bootstrap-r', null);
+    const old = acceptedEntry('p0', 'r0', bootstrap);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const undoA = acceptedEntry('undo-a', 'r0', a, ['edit-a']);
+    const { env, handoff, append } = await acceptedHistoryHandoff([a, undoA], undefined,
+      { items: [bootstrap, old], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } });
+    try {
+      await handoff.undo();
+      expect(inverse(append)).toEqual(['p0', 'edit-a', 'undo-a']);
+    } finally { await env.session.dispose(); }
+  });
+
+  it('counts an exact replay once and binds every accepted ancestry link to its revision', async () => {
+    const old = acceptedEntry('p0', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const replay = await acceptedHistoryHandoff([a, a]);
+    try {
+      await replay.handoff.undo();
+      expect(inverse(replay.append)).toEqual(['edit-a']);
+    } finally { await replay.env.session.dispose(); }
+    const b = acceptedEntry('edit-b', 'r2', a);
+    b.previous!.revision_id = 'different-revision';
+    const mismatch = await acceptedHistoryHandoff([a, b]);
+    try {
+      expect(mismatch.handoff.remoteHistoryAvailable()).toBe(false);
+      expect(mismatch.handoff.canRequestHistory!()).toBe(true);
+    } finally { await mismatch.env.session.dispose(); }
+  });
+
+  it.each(['project', 'timeline', 'receipt', 'revision'] as const)('rejects accepted target metadata with a mismatched %s', async kind => {
+    const old = acceptedEntry('p0', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const { env, handoff } = await acceptedHistoryHandoff([a], result => {
+      if (kind === 'project') result.response.data.canonical_document.project_id = 'another-project';
+      if (kind === 'timeline') result.response.data.canonical_document.timeline_id = 'another-timeline';
+      if (kind === 'receipt') result.accepted.publicationId = 'another-publication';
+      if (kind === 'revision') result.accepted.revisionId = 'another-revision';
+    });
+    try {
+      expect(handoff.canUndo()).toBe(false);
+      expect(handoff.canRedo()).toBe(false);
+      expect(handoff.canRequestHistory!()).toBe(true);
+    } finally { await env.session.dispose(); }
+  });
+
+  it('lets complete authoritative history invalidate a recent target', async () => {
+    const old = acceptedEntry('p0', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const { env, handoff, basis, resolve, changed } = await acceptedHistoryHandoff([a]);
+    try {
+      expect(handoff.canUndo()).toBe(true);
+      resolve({ ...basis, history: { items: [old, { ...a, intent: 'legacy_unknown', records: null }],
+        next_cursor: null, head: { revision_id: 'r1', publication_id: 'edit-a' } } });
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+      expect(handoff.remoteHistoryAvailable()).toBe(true);
+      expect(handoff.canUndo()).toBe(false);
+      expect(handoff.canRedo()).toBe(false);
+    } finally { await env.session.dispose(); }
+  });
+
+  it('uses the actual previous head of a rebased reply without inventing the missing ancestry', async () => {
+    const old = acceptedEntry('p0', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', old);
+    const { env, handoff, append } = await acceptedHistoryHandoff([a], result => {
+      Object.assign(result.response.data, { status: 'rebased', previous_revision_id: 'foreign-r',
+        previous_publication_id: 'foreign-p', rebased_onto: { revision_id: 'foreign-r', publication_id: 'foreign-p' } });
+    });
+    try {
+      expect(handoff.canUndo()).toBe(true);
+      await handoff.undo();
+      expect(inverse(append)).toEqual(['edit-a']);
+    } finally { await env.session.dispose(); }
+  });
+
+  it('joins simultaneous reads of the same head and retries a failed background read', async () => {
+    const env = await environment();
+    let reject!: (error: Error) => void;
+    const loadHistory = vi.fn(() => new Promise<typeof env.initial>((_resolve, fail) => { reject = fail; }));
+    const handoff = createTimelineLocalSaveHandoff({ initial: env.initial, source: env.source,
+      session: env.session, adopted: env.receipt, loadHistory });
+    try {
+      const first = handoff.refreshHistory!();
+      const second = handoff.refreshHistory!();
+      expect(loadHistory).toHaveBeenCalledOnce();
+      reject(new Error('history unavailable'));
+      await expect(first).rejects.toThrow('history unavailable');
+      await expect(second).rejects.toThrow('history unavailable');
+      expect(handoff.canRequestHistory!()).toBe(true);
+      const retry = handoff.refreshHistory!();
+      expect(loadHistory).toHaveBeenCalledTimes(2);
+      reject(new Error('still unavailable'));
+      await expect(retry).rejects.toThrow('still unavailable');
+    } finally { await env.session.dispose(); }
   });
 
   it('keeps an accepted save successful when background history fails', async () => {

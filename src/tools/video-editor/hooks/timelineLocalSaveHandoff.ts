@@ -5,7 +5,7 @@ import { LocalSaveDeclined, type LocalSaveSession, type LocalSaveState, type Rej
 import { toOutboxJson, type OutboxJson } from '../commands/commitOutbox.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '../data/typed/timelineBundle.ts';
 import { authoringBundleFromDocument, type AuthoringBundle } from '../commands/authoringBundle.ts';
-import { TimelineSaveError, TimelineVersionConflictError, type DataProvider, type TimelineCommandBasis, type TimelineHeadRevision, type TimelineSaveReceipt } from '../data/DataProvider.ts';
+import { TimelineSaveError, TimelineVersionConflictError, type DataProvider, type TimelineCommandBasis, type TimelineCommitResult, type TimelineHeadRevision, type TimelineSaveReceipt } from '../data/DataProvider.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
 import { canonicalizeTimelinePair, projectTimelineTracksForDisplay } from '../lib/timeline-domain.ts';
 import { findEnclosingPinnedGroup } from '../lib/pinned-group-projection.ts';
@@ -391,6 +391,8 @@ export function createTimelineLocalSaveHandoff(options: {
   session: LocalSaveSession;
   /** Read the upstream assembly after the session has adopted the complete canonical result. */
   loadHistory?(): Promise<TimelineCommandBasis>;
+  acceptedHistory?: ReturnType<typeof createTimelineAcceptedHistory>;
+  historyChanged?(): void;
   adopted(basis: TimelineCommandBasis): { receipt: TimelineSaveReceipt; source: TimelineSaveSource };
 }): TimelineLocalSaveHandoff {
   checkHead(options.initial, options.source);
@@ -401,6 +403,8 @@ export function createTimelineLocalSaveHandoff(options: {
   let sourceChecked = false;
   let targets = historyTargets(options.initial.history, options.initial.head, options.session.actorId);
   let historyLoaded = completeHistory(options.initial.history, options.initial.head);
+  let cachedHistory = historyLoaded ? structuredClone(options.initial.history) : undefined;
+  let historyRead: { epoch: number; head: TimelineCommandBasis['head']; document: OutboxJson; promise: Promise<void> } | undefined;
   let historyEpoch = 0;
   let inversePending = false;
 
@@ -434,16 +438,33 @@ export function createTimelineLocalSaveHandoff(options: {
         && displayHead.timelineId === initial.canonicalDocument.timeline_id && displayHead.headRevisionId === initial.head.revisionId
         && displayHead.headPublicationId === initial.head.publicationId));
   }
-  async function refreshHistory(): Promise<void> {
-    if (!options.loadHistory || options.session.getState().status !== 'saved') return;
+  function prepareHistory(basis: TimelineCommandBasis): boolean {
+    if (completeHistory(basis.history, basis.head)) cachedHistory = structuredClone(basis.history);
+    const prepared = prepareHistoryTargets(cachedHistory, basis.head, options.session.actorId, options.acceptedHistory);
+    targets = prepared.targets;
+    historyLoaded = prepared.available;
+    return prepared.complete;
+  }
+  function refreshHistory(): Promise<void> {
+    if (!options.loadHistory || options.session.getState().status !== 'saved') return Promise.resolve();
     const epoch = historyEpoch;
     const basis = options.session.getBasis();
     const snapshot = structuredClone(options.session.getDocument());
-    const latest = await options.loadHistory();
-    if (historyEpoch !== epoch || options.session.getState().status !== 'saved' || !same(options.session.getBasis().head, basis.head)
-      || !same(options.session.getDocument(), snapshot) || !same(latest.head, basis.head)) return;
-    historyLoaded = completeHistory(latest.history, basis.head);
-    targets = historyTargets(latest.history, basis.head, options.session.actorId);
+    if (historyRead?.epoch === epoch && same(historyRead.head, basis.head) && same(historyRead.document, snapshot)) {
+      return historyRead.promise;
+    }
+    const promise = (async () => {
+      const latest = await options.loadHistory!();
+      if (historyEpoch !== epoch || options.session.getState().status !== 'saved' || !same(options.session.getBasis().head, basis.head)
+        || !same(options.session.getDocument(), snapshot) || !same(latest.head, basis.head)
+        || latest.canonicalDocument.project_id !== initial.canonicalDocument.project_id
+        || latest.canonicalDocument.timeline_id !== initial.canonicalDocument.timeline_id) return;
+      prepareHistory(latest);
+      options.historyChanged?.();
+    })();
+    historyRead = { epoch, head: structuredClone(basis.head), document: snapshot, promise };
+    void promise.finally(() => { if (historyRead?.promise === promise) historyRead = undefined; }).catch(() => {});
+    return promise;
   }
   function changes(raw: unknown, previous: unknown, next: unknown, path: string[], element = false): unknown {
     if (same(previous, next)) return structuredClone(raw);
@@ -1101,11 +1122,10 @@ export function createTimelineLocalSaveHandoff(options: {
         authoringSource = structuredClone(adopted.source);
         document = structuredClone(basis.canonicalDocument);
         sourceChecked = false;
-        targets = historyTargets(basis.history, basis.head, options.session.actorId);
-        historyLoaded = completeHistory(basis.history, basis.head);
+        const historyComplete = prepareHistory(basis);
         // History is supplementary to an accepted save. Prepare it without
         // delaying the receipt or turning a failed read into a failed save.
-        if (!historyLoaded && options.loadHistory) void refreshHistory().catch(() => {});
+        if (!historyComplete && options.loadHistory) void refreshHistory().catch(() => {});
         return adopted.receipt;
       }
       catch (error) {
@@ -1156,6 +1176,7 @@ export function createTimelineLocalSaveHandoff(options: {
     undo: () => appendInverse('undo'),
     redo: () => appendInverse('redo'),
   };
+  if (options.acceptedHistory) prepareHistory(initial);
   return handoff;
 }
 
@@ -1165,6 +1186,87 @@ function completeHistory(history: HistoryPage | undefined, head: TimelineCommand
 }
 
 type HistoryTargets = Record<'undo' | 'redo', InverseArgs['publications'] | null>;
+
+/** Only target-selection facts; no copied document, command payload or invented recorder. */
+type HistoryTargetEntry = Pick<HistoryEntry, 'publication_id' | 'revision_id' | 'previous' | 'publisher'> & {
+  recorded: boolean;
+  undoOf: string[];
+  neutral: boolean;
+  wholeInverse: boolean;
+};
+
+/** Accepted replies belong to one mounted scope and survive a slow/unavailable history read. */
+export function createTimelineAcceptedHistory(projectId: string, timelineId: string) {
+  const entries = new Map<string, HistoryTargetEntry>();
+  return {
+    remember(result: TimelineCommitResult): void {
+      const { data, receipt } = result.response ?? {};
+      if (!data || !receipt || !['accepted', 'rebased', 'merged'].includes(data.status) || receipt.command_kind !== 'timeline.commit'
+        || receipt.project_id !== projectId || data.canonical_document.project_id !== projectId
+        || data.canonical_document.timeline_id !== timelineId || result.canonicalDocument.project_id !== projectId
+        || result.canonicalDocument.timeline_id !== timelineId || !data.publisher || !receipt.receipt_id
+        || result.accepted.publicationId !== receipt.receipt_id || result.accepted.revisionId !== data.accepted_revision_id
+        || data.canonical_document.parent_revision.revision_id !== data.accepted_revision_id
+        || result.canonicalDocument.parent_revision.revision_id !== data.accepted_revision_id
+        || !data.previous_publication_id || !data.previous_revision_id || !Array.isArray(data.commands) || !data.commands.length) return;
+      const inverse = data.commands.length === 1 && data.commands[0].op === 'timeline.inverse' ? data.commands[0] : undefined;
+      const publications = inverse?.args.publications;
+      const inverseTargets = inverse && inverse.args.steps == null && Array.isArray(publications)
+        && publications.length && publications.every((id): id is string => typeof id === 'string' && id.length > 0)
+        && new Set(publications).size === publications.length ? publications : undefined;
+      const wholeInverse = inverseTargets !== undefined;
+      // Mixed and partial-step inverses need their recorder from history. They
+      // must not masquerade as an ordinary edit or reverse an unknown stack.
+      const recorded = !data.commands.some(command => command.op === 'timeline.inverse') || wholeInverse;
+      const entry: HistoryTargetEntry = { publication_id: receipt.receipt_id, revision_id: data.accepted_revision_id,
+        previous: { publication_id: data.previous_publication_id, revision_id: data.previous_revision_id },
+        publisher: data.publisher, recorded, undoOf: inverseTargets ? [...inverseTargets] : [], neutral: recorded, wholeInverse };
+      const previous = entries.get(entry.publication_id);
+      // An identical replay is one publication. Contradictory metadata is a barrier.
+      entries.set(entry.publication_id, previous && !same(previous, entry)
+        ? { ...previous, recorded: false, neutral: false, wholeInverse: false, undoOf: [] } : entry);
+      if (entries.size > 128) entries.delete(entries.keys().next().value!);
+    },
+    entries: (): ReadonlyMap<string, HistoryTargetEntry> => entries,
+  };
+}
+
+function historyTargetEntry(entry: HistoryEntry): HistoryTargetEntry {
+  const recorded = entry.intent === 'recorded' && Boolean(entry.records) && entry.records!.undo_steps == null;
+  return { publication_id: entry.publication_id, revision_id: entry.revision_id, previous: entry.previous,
+    publisher: entry.publisher, recorded, undoOf: entry.records?.undo_of ?? [],
+    neutral: recorded && entry.records!.schema_version === 1 && Boolean(entry.records!.commands?.length),
+    wholeInverse: Boolean(wholeInverseTargets(entry)) };
+}
+
+function prepareHistoryTargets(history: HistoryPage | undefined, head: TimelineCommandBasis['head'], actorId: string,
+  accepted?: ReturnType<typeof createTimelineAcceptedHistory>): { targets: HistoryTargets; available: boolean; complete: boolean } {
+  if (completeHistory(history, head)) return { targets: historyTargets(history, head, actorId), available: true, complete: true };
+  const unavailable = { targets: { undo: null, redo: null }, available: false, complete: false };
+  if (!accepted?.entries().has(head.publicationId)) return unavailable;
+  const entries = new Map(accepted.entries());
+  for (const entry of history?.items ?? []) entries.set(entry.publication_id, historyTargetEntry(entry));
+  const ordered: HistoryTargetEntry[] = [];
+  const seen = new Set<string>();
+  let pin: HistoryEntry['previous'] = { revision_id: head.revisionId, publication_id: head.publicationId };
+  while (pin) {
+    if (seen.has(pin.publication_id)) return unavailable;
+    seen.add(pin.publication_id);
+    const entry = entries.get(pin.publication_id);
+    if (!entry) break;
+    if (pin.revision_id && entry.revision_id !== pin.revision_id) return unavailable;
+    ordered.push(entry);
+    pin = entry.previous;
+  }
+  const complete = pin === null || Boolean(history?.items.length === 0 && history.next_cursor === null
+    && pin?.revision_id === history.head.revision_id && pin.publication_id === history.head.publication_id);
+  const targets = historyTargetStack(ordered.reverse(), actorId);
+  // A missing older prefix is still loading. Only targets established by the
+  // accepted suffix can be used until background history fills that prefix.
+  // Replies carry enough for recent targets, but not the complete historical
+  // recorders. Continue the background read even when the cached links meet.
+  return { targets, complete: false, available: complete || targets.undo !== null || targets.redo !== null };
+}
 
 function wholeInverseTargets(entry: HistoryEntry): string[] | undefined {
   const records = entry.records;
@@ -1180,11 +1282,10 @@ function wholeInverseTargets(entry: HistoryEntry): string[] | undefined {
  * contiguous intervals closed by an accepted inverse of precisely their other
  * publications. Each interval must restore its own input revision.
  */
-function isNeutralHistory(entries: HistoryEntry[], before: HistoryEntry, actorId: string): boolean {
+function isNeutralHistory(entries: HistoryTargetEntry[], before: HistoryTargetEntry, actorId: string): boolean {
   if (!entries.every((entry, index) => {
     const previous = entries[index - 1] ?? before;
-    return entry.intent === 'recorded' && entry.publisher === actorId && entry.records?.schema_version === 1
-      && Boolean(entry.records.commands?.length) && entry.records.undo_steps == null
+    return entry.neutral && entry.publisher === actorId
       && entry.previous?.publication_id === previous.publication_id
       && entry.previous.revision_id === previous.revision_id;
   })) return false;
@@ -1192,7 +1293,7 @@ function isNeutralHistory(entries: HistoryEntry[], before: HistoryEntry, actorId
   let end = entries.length;
   while (end > 0) {
     const closing = entries[end - 1];
-    const reversed = wholeInverseTargets(closing);
+    const reversed = closing.wholeInverse ? closing.undoOf : undefined;
     if (!reversed) return false;
     const start = end - reversed.length - 1;
     if (start < 0 || !reversed.every((id, index) => entries[start + index].publication_id === id)
@@ -1221,11 +1322,15 @@ function historyTargets(history: HistoryPage | undefined, head: TimelineCommandB
     publication = entry.previous?.publication_id;
   }
   ordered.reverse();
+  return historyTargetStack(ordered.map(historyTargetEntry), actorId);
+}
+
+function historyTargetStack(ordered: HistoryTargetEntry[], actorId: string): HistoryTargets {
   const positions = new Map(ordered.map((entry, index) => [entry.publication_id, index]));
   const undo: string[] = [];
   const redo: string[] = [];
   for (const [index, entry] of ordered.entries()) {
-    if (entry.intent !== 'recorded' || !entry.records || entry.records.undo_steps != null) {
+    if (!entry.recorded) {
       undo.length = 0;
       redo.length = 0;
       continue;
@@ -1234,10 +1339,10 @@ function historyTargets(history: HistoryPage | undefined, head: TimelineCommandB
     // recorded publication is neither a target nor a barrier (guards still
     // refuse the inverse if it conflicts with that later edit).
     if (entry.publisher !== actorId) continue;
-    let targets = entry.records.undo_of;
+    let targets = entry.undoOf;
     const first = targets.length > 1 ? positions.get(targets[0]) : undefined;
     if (first !== undefined && first < index && entry.previous?.revision_id === ordered[index - 1].revision_id
-      && wholeInverseTargets(entry)) {
+      && entry.wholeInverse) {
       const suffix = ordered.slice(first + 1, index);
       if (same(targets.slice(1), suffix.map((later) => later.publication_id))
         && isNeutralHistory(suffix, ordered[first], actorId)) targets = [targets[0]];

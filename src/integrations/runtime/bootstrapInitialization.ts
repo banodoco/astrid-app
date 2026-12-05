@@ -1,6 +1,5 @@
 import type { WorkspaceClient } from './generated.ts';
-import { ApiError } from './generated.ts';
-import { classifyRuntimeCommitFailure } from './client.ts';
+import { decodeCommitOutcome } from './client.ts';
 import type { CommitRequest, JSON } from './timeline-commit-types.ts';
 import type { TimelineCommandBasis, TimelineCommitResult } from '@/tools/video-editor/data/DataProvider.ts';
 import { DEFAULT_OUTPUT, DEFAULT_VIDEO_TRACKS } from '@/tools/video-editor/lib/defaults.ts';
@@ -120,8 +119,8 @@ export async function resumeBootstrapInitialization(box: ClaimedOutbox, ports: P
   let record = await box.read();
   const { scope } = record;
   const failure = (error: unknown): OutboxOutcome => {
-    const kind = error instanceof ApiError && error.status >= 500 ? 'unknown' : classifyRuntimeCommitFailure(error);
-    return { kind: kind === 'unknown' || kind === 'storage' ? 'retry' : 'rejected',
+    const outcome = decodeCommitOutcome(error);
+    return { kind: outcome === 'unavailable' || outcome === 'accepted' ? 'retry' : 'rejected',
       error: { message: error instanceof Error ? error.message : String(error) } };
   };
   if (record.intents[0] && 'create' in record.intents[0].basis) {

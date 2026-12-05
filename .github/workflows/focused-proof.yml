@@ -142,7 +142,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: banodoco/poms_packs
-          ref: 2379ab54aca522019ff4f869cfdf9375bdb56dfc
+          ref: 81dcf0b499217532140b3392b723b28575e6f7af
           path: poms_packs
           persist-credentials: false
 

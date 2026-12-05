@@ -48,7 +48,6 @@ describe('qualified full-v2 generated contracts at the local save boundary', () 
 
   it.each([
     ['current generated Runtime', {}],
-    ['previous D39 Runtime', { SCHEMA_DIGEST: 'sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2' }],
   ])('sends document and semantic saves with complete v2 metadata using %s', async (_name, overrides) => {
     fixture.overrides = overrides;
     expect(supportsFullV2Commit()).toBe(true);

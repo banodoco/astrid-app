@@ -7,7 +7,7 @@ import { CONTRACT_VERSION, PROTOCOL, SCHEMA_DIGEST, COMPONENT_MANIFEST_SHA256, O
 import { LEGACY_RUNTIME_SCHEMA_DIGESTS } from './runtime-update-contract.mjs';
 
 export const RUNTIME_PROTOCOL = PROTOCOL;
-/** The current generated Runtime contract; compatible older contracts are listed below. */
+/** Only the current generated Runtime contract is accepted. */
 export const RUNTIME_SCHEMA_DIGEST = SCHEMA_DIGEST;
 export const RUNTIME_ACCEPTED_SCHEMA_DIGESTS = [
   RUNTIME_SCHEMA_DIGEST,
@@ -17,11 +17,6 @@ export const RUNTIME_COMPONENT_MANIFEST_SHA256 = COMPONENT_MANIFEST_SHA256;
 export const RUNTIME_TARGETED_EXECUTION_CAPABILITY = 'execution_binding.targeted.v1' as const;
 
 const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
-  // The original D39 Runtime contract.
-  'sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2',
-  // Release 16 Runtime 1c90c743 adds task status fields and an operation.
-  // Its generated timeline commit types and component manifest are unchanged.
-  'sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61',
   // S35-2a0 adds keyed selection clear; Timeline ABI and component manifest are unchanged.
   'sha256:0ed048933acdd914d5e1b0fe113e6f3639864a6cdf93ec8f6246eee8951beaa0',
 ]);

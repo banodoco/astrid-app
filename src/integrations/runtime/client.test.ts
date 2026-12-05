@@ -276,6 +276,101 @@ function clientFor(fixture: ReturnType<typeof createTransport>, options: { token
   });
 }
 
+describe('AstridRuntimeClient durable project selection', () => {
+  const selection = {
+    actor_id: EXPECTED_IDENTITY.actorId,
+    scope: 'workspace',
+    project: {
+      project_id: PROJECT_ID, realm_id: EXPECTED_IDENTITY.realmId,
+      slug: 'selected-project', name: 'Selected project', metadata: {}, version: 1,
+      created_at: '2026-09-11T00:00:00Z', updated_at: '2026-09-11T00:00:00Z', archived: false,
+    },
+    updated_at: '2026-09-11T00:00:00Z',
+  };
+
+  function selectionClient(reply: Transport, options: Parameters<typeof createTransport>[0] = {}) {
+    const fixture = createTransport(options);
+    const calls: Array<Parameters<Transport>> = [];
+    const transport: Transport = async (...args) => {
+      if (args[1] === '/v1/projects/selection') {
+        calls.push(args);
+        return reply(...args);
+      }
+      return fixture.transport(...args);
+    };
+    const client = new AstridRuntimeClient({
+      baseUrl: 'http://runtime.test', token: 'test-product-token', expectedIdentity: EXPECTED_IDENTITY, transport,
+    });
+    return { client, fixture, calls };
+  }
+
+  it('reads the authenticated current selection after session negotiation', async () => {
+    const { client, fixture, calls } = selectionClient(async () => ({ status: 200, headers: {}, body: json(selection) }));
+    await expect(client.currentProject()).resolves.toEqual(selection);
+    expect(fixture.requests.some(request => request.path === '/v1/handshake')).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual(['GET', '/v1/projects/selection', expect.objectContaining({ Authorization: 'Bearer test-product-token' }), undefined]);
+  });
+
+  it('preserves the no-selection 404 instead of converting other failures to an empty choice', async () => {
+    const { client } = selectionClient(async () => ({
+      status: 404, headers: {}, body: json({ code: 'not_found', message: 'No project selected', details: { next_action: 'astrid projects select <project>' } }),
+    }));
+    await expect(client.currentProject()).rejects.toMatchObject({ status: 404, code: 'not_found' });
+  });
+
+  it('refuses a selection read before the endpoint when the Runtime is incompatible', async () => {
+    const { client, calls } = selectionClient(async () => ({ status: 200, headers: {}, body: json(selection) }), { schemaDigest: 'unsupported' });
+    await expect(client.currentProject()).rejects.toBeInstanceOf(RuntimeCompatibilityError);
+    expect(calls).toEqual([]);
+  });
+
+  it('clears with the caller key, no body or query, and accepts an empty 204', async () => {
+    const { client, fixture, calls } = selectionClient(async () => ({ status: 204, headers: {}, body: new Uint8Array() }));
+    await expect(client.clearProjectSelection('logical-reset-1')).resolves.toBeUndefined();
+    expect(calls).toEqual([['DELETE', '/v1/projects/selection', expect.objectContaining({
+      Authorization: 'Bearer test-product-token', 'Idempotency-Key': 'logical-reset-1',
+    }), undefined]]);
+    expect(fixture.requests.filter(request => request.path === '/v1/health')).toHaveLength(2);
+  });
+
+  it('carries the same reset key on a caller retry after an uncertain response', async () => {
+    let attempts = 0;
+    const { client, calls } = selectionClient(async () => {
+      if (++attempts === 1) throw new TypeError('Response lost after the clear');
+      return { status: 204, headers: {}, body: new Uint8Array() };
+    });
+    await expect(client.clearProjectSelection('logical-reset-1')).rejects.toThrow('Response lost');
+    await expect(client.clearProjectSelection('logical-reset-1')).resolves.toBeUndefined();
+    expect(calls.map(call => call[2]['Idempotency-Key'])).toEqual(['logical-reset-1', 'logical-reset-1']);
+  });
+
+  it('propagates expired-key refusal without replacing the key or reexecuting clear', async () => {
+    const { client, calls } = selectionClient(async () => ({
+      status: 409, headers: {}, body: json({ code: 'idempotency_window_expired', message: 'Replay window expired' }),
+    }));
+    await expect(client.clearProjectSelection('expired-reset')).rejects.toMatchObject({ status: 409, code: 'idempotency_window_expired' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0][2]['Idempotency-Key']).toBe('expired-reset');
+  });
+
+  it('refuses clear from a read-only discovery client before any request', async () => {
+    const fixture = createTransport();
+    const client = new AstridRuntimeClient({ baseUrl: 'http://runtime.test', readOnly: true, transport: fixture.transport });
+    await expect(client.clearProjectSelection('reset')).rejects.toThrow('read-only');
+    expect(fixture.requests).toEqual([]);
+  });
+
+  it('fences clear when the Runtime changes after connection', async () => {
+    const options = { runtimeInstanceId: EXPECTED_IDENTITY.runtimeInstanceId };
+    const { client, calls } = selectionClient(async () => ({ status: 204, headers: {}, body: new Uint8Array() }), options);
+    await client.ensureSession();
+    options.runtimeInstanceId = 'replacement-runtime';
+    await expect(client.clearProjectSelection('reset')).rejects.toThrow('Runtime restarted');
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('AstridRuntimeClient project creation', () => {
   it('selects the project through the workspace mutation route with the requested scope', async () => {
     const fixture = createTransport();

@@ -873,6 +873,15 @@ export class AstridRuntimeClient {
     return this.withMutation(() => this.client.selectProject(projectId, scope, idempotencyKey()));
   }
 
+  async currentProject(): Promise<Record<string, unknown>> {
+    return this.withSession(() => this.client.currentProject());
+  }
+
+  /** The caller owns one key per logical reset, including every retry. */
+  async clearProjectSelection(key: string): Promise<void> {
+    return this.withMutation(() => this.client.clearProjectSelection(key));
+  }
+
   async createProject(
     name: string,
     idempotencyKey: string,

@@ -42,11 +42,11 @@
     },
     "src/integrations/runtime/generated-contract-metadata.ts": {
       "from": "packages/typescript/src/contract-metadata.ts",
-      "sha256": "sha256:91efc097dde64b65aa0aa07e7ebbee84211d7ede69362a210c7960ea1d116ebb"
+      "sha256": "sha256:d59353ac7017559b204838f94136e9d9de367578d4ec1a584270da240d141d3b"
     },
     "src/integrations/runtime/generated.ts": {
       "from": "packages/typescript/src/generated.ts",
-      "sha256": "sha256:c5a004bf2907628be6cb13d3b4a9883e897f60aa199ce27babdccd41f93afef5"
+      "sha256": "sha256:7427a66426ca52adfde7d765dd9a3a8c427b6ed7dedecc504c90821163bdac47"
     },
     "src/integrations/runtime/timeline-commit-types.ts": {
       "from": "packages/typescript/src/timeline-commit-types.ts",
@@ -59,6 +59,6 @@
   },
   "manifest": "contract/artifacts.json",
   "producer": "astrid-runtime",
-  "producer_version": "sha256:ce3ef5665f5c49b8e4d31169397c11090b2b161205a18d5446ce738e8dcc78bf",
-  "source_commit": "d4274c6be12eda6662d64c164490edc742fdda34"
+  "producer_version": "sha256:1e1f48119add81c8d262d7fc135c22ac0139e6c18abbd575547bac89d1dacbce",
+  "source_commit": "4a81f780662ecb7815865411f3ab71bd3f2b660e"
 }

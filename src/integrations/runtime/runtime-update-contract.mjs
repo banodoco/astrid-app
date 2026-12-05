@@ -3,6 +3,8 @@
  * Every consumer (the browser client, the source resolver and the local launcher) imports it from here.
  */
 export const LEGACY_RUNTIME_SCHEMA_DIGESTS = Object.freeze([
+  // The previous App pin remains supported after the additive selection-clear operation.
+  'sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61',
   // The current public installer pins this pre-Release-16 Runtime contract.
   'sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2',
   // Public App baseline (release identity absent, interpreted as release 0) remains compatible during migration.

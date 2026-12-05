@@ -25,6 +25,7 @@ describe('update status queries', () => {
       expect(versionLabel(status.servedRelease, status.versions)).toBe('0.1.0');
       expect(versionLabel(0, status.versions)).toBe('an earlier version');
       expect(status.resolution).toMatchObject({ installedRelease: 15, servedRelease: 16, requiredRelease: 15 });
+      expect(status.resolution.versions).toEqual(served.versions);
     }
   });
 
@@ -38,6 +39,7 @@ describe('update status queries', () => {
     for (const status of [hosted, local]) {
       expect(status.behind).toBe(true);
       expect(status.versions).toBeUndefined();
+      expect(status.resolution.versions).toBeUndefined();
       expect(status.version).toBeUndefined();
       expect(versionLabel(status.release, status.versions)).toBe('an earlier version');
     }

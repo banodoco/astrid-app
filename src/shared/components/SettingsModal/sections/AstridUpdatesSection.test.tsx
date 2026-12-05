@@ -547,6 +547,28 @@ describe('receipts from terminal runs: each has its row, Download diagnostics an
     expect(section.textContent).not.toMatch(/R0|R1|handoff|back-end|the message above/);
   });
 
+  it.each([
+    { still: 15, health: 15, expected: '0.0.15' },
+    { still: 15, health: 14, expected: '0.0.15' },
+    { still: undefined, health: 14, expected: 'an earlier version' },
+  ])('attributes rollback to recorded $still, not later health $health', async ({ still, health, expected }) => {
+    readStatusMock.mockResolvedValue({ health: { status: 'ok', release: health, identity: { managed_by: null, release: health } } });
+    statusMock.value = { available: true, state: 'none' };
+    serve(receipt({ start: 15, target: 16, still, kind: 'rolled-back', reason: 'error' }));
+    hostedCheckMock.mockResolvedValue({
+      release: health, app: 'current', servedRelease: 16, servedApp: 'served', behind: true, versions: renderedManifest.versions,
+      resolution: { installedRelease: health, servedRelease: 16, releaseBehind: true },
+    });
+    await pageUpdateOperation(runtimeApiBase()).refresh();
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+    expect(await within(section).findByText("The update to 0.1.0 didn't finish")).toBeInTheDocument();
+    expect(within(section).getByText("Astrid went back to " + expected + " and your projects are unchanged. Reason: the new version didn't start.")).toBeInTheDocument();
+    expect(within(section).queryByText(/Astrid went back to 0\.0\.14/)).toBeNull();
+    expect(within(section).getAllByRole('button', { name: 'Download diagnostics' })).toHaveLength(2);
+    expect(within(section).getByRole('button', { name: 'Copy command (try again)' })).toBeInTheDocument();
+  });
+
   it('windows-upgrade-unsupported receipt: Download diagnostics and no command to try again', async () => {
     const section = await mount(receipt({ kind: 'failed', reason: 'windows-upgrade-unsupported' }));
     expect(await within(section).findByText("This update can't install on this computer yet")).toBeInTheDocument();

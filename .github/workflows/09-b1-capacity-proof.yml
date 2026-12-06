@@ -1,12 +1,12 @@
 name: 09-B1 proof-only capacity collection
-run-name: 09-B1 once-per-key capacity proof @${{ github.sha }}
+run-name: 09-B1 Windows-only console diagnostic @${{ github.sha }}
 
-# Lead mapping #2696/7446960211; activation #2687/7447573156.
-# Workflow lookup returned HTTP 404 before activation. Use the authorized
-# proof-branch-only push route, one matrix job per key in one workflow run.
+# Lead mapping #2696/7446960211; diagnostic ruling #2696/7450117105 item 4.
+# One Windows-only proof-branch push after the manager confirms PR #3071
+# is merged and the margin method is on main. No matrix or other target.
 # The exact before-SHA gate consumes this activation transition once. The
-# retained manual interface is intentionally gated off to prevent duplicate
-# measurements; no retry or another activation is authorized by this file.
+# retained manual interface is intentionally gated off; no retry or further
+# activation is authorized by this file.
 # Never merge this workflow into product/plan refs.
 on:
   push:
@@ -21,10 +21,6 @@ on:
         required: true
         type: choice
         options:
-          - linux-x64
-          - linux-arm64
-          - macos-x64
-          - macos-arm64
           - windows-x64
       mapping_decision:
         description: Exact Lead mapping decision comment URL (not the request)
@@ -44,26 +40,12 @@ concurrency:
 
 jobs:
   collect:
-    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == 'bf1b995330dcde578f00a2d54a1e9300e78baff4' && github.event.after == github.sha && !github.event.forced }}
-    name: collect (${{ matrix.target_key }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target_key: linux-x64
-            runner: ubuntu-24.04
-          - target_key: linux-arm64
-            runner: ubuntu-24.04-arm
-          - target_key: macos-arm64
-            runner: macos-15
-          - target_key: macos-x64
-            runner: macos-15-intel
-          - target_key: windows-x64
-            runner: windows-2025
-    runs-on: ${{ matrix.runner }}
+    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == '72d44fe74a677e21199f273e4ceaa93b56edc78e' && github.event.after == github.sha && !github.event.forced }}
+    name: collect (windows-x64)
+    runs-on: windows-2025
     timeout-minutes: 180
     env:
-      B1_APPROVED_TARGET: ${{ matrix.target_key }}
+      B1_APPROVED_TARGET: windows-x64
       B1_LEAD_MAPPING: 'https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7446960211'
       B1_APPROVED_PROOF_SHA: ${{ github.sha }}
     steps:
@@ -99,13 +81,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python proof/scripts/installer/proof/capacity-collector.py --target "$env:B1_APPROVED_TARGET" --proof-source proof --candidate candidate --artifact "$env:RUNNER_TEMP/09-b1-artifact"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Retain raw per-phase samples and bound observation (not a production capacity receipt)
+      - name: Retain phase consoles, raw samples and bound observation (not a production capacity receipt)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           retention-days: 30
-          name: 09-b1-observation-${{ matrix.target_key }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: 09-b1-observation-windows-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/09-b1-artifact/observation.json
             ${{ runner.temp }}/09-b1-artifact/*.samples.jsonl
+            ${{ runner.temp }}/09-b1-artifact/*.stdout.txt
           if-no-files-found: warn

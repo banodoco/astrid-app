@@ -267,6 +267,49 @@ jobs:
           Path(sys.argv[3]).write_text("".join("export " + name + "=" + shlex.quote(str(paths[name])) + "\n" for name in names))
           PYRENDER
           source "$RUNNER_TEMP/p87-renderer-env"
+          "$python" -B - "$stack_root" "$editor_port" "$RUNNER_TEMP/p87-identity-env" <<'PYIDENTITY'
+          import json, os, shlex, sys
+          from pathlib import Path
+          from urllib.request import urlopen
+          from astrid.core.pack.release_manifest import installed_release_manifest
+          from astrid_runtime.bootstrap import BootstrapConfig
+          from astrid_runtime.identity import normalize_startup_identity
+          from astrid_runtime.paths import RuntimePaths
+          from runtime_protocol.startup_identity import capture_startup_identity
+
+          root = Path(sys.argv[1]).resolve(strict=True)
+          selected = installed_release_manifest()
+          if selected is None:
+              raise RuntimeError("Selected managed install unavailable")
+          version = selected[0]
+          record = json.loads((version / "version.json").read_text())
+          selected_identity = normalize_startup_identity(record["identity"])
+          if selected_identity["managed_by"] == "source" or selected_identity["release"] != selected[1]["release"]:
+              raise RuntimeError("Selected installed identity disagrees with manifest")
+          with urlopen("http://127.0.0.1:" + sys.argv[2] + "/api/runtime/v1/health", timeout=5) as response:
+              live = normalize_startup_identity(json.load(response)["identity"])
+          names = ("ASTRID_INSTALL_RELEASE", "ASTRID_INSTALL_MANAGED_BY")
+          caller = {k:v for k,v in os.environ.items() if not k.startswith("ASTRID_RUNTIME_")}
+          caller.update(HOME=str(root / "home"), TMPDIR=str(root / "tmp"), ASTRID_RUNTIME_DATA_ROOT=str(root / "data"))
+          presence = {name: name in caller for name in names}
+          paths = RuntimePaths.current(home=root / "home", data_root=root / "data")
+          source = BootstrapConfig(profile="astrid").resolve_source_profile(paths)
+          def capture(env):
+              return normalize_startup_identity(capture_startup_identity(runtime_checkout=source.runtime_checkout, agent_checkout=source.source_checkout, environ=env))
+          before = capture(caller)
+          print(json.dumps({"selected": selected_identity, "live": live, "caller_before": before, "stamp_present": presence}, sort_keys=True), flush=True)
+          if live != selected_identity or any(presence.values()) or before != {"release": 0, "managed_by": None} or before == live:
+              raise RuntimeError("Identity differs from the sole authorized missing-stamp case; stopped")
+          stamp = {name: record["env"][name] for name in names}
+          if stamp != {"ASTRID_INSTALL_RELEASE": str(selected_identity["release"]), "ASTRID_INSTALL_MANAGED_BY": selected_identity["managed_by"] or ""}:
+              raise RuntimeError("Version record stamps disagree with selected identity")
+          after = capture({**caller, **stamp})
+          print(json.dumps({"caller_after": after}, sort_keys=True), flush=True)
+          if after != live:
+              raise RuntimeError("Stamped caller still differs from live owner")
+          Path(sys.argv[3]).write_text("".join("export " + name + "=" + shlex.quote(stamp[name]) + "\n" for name in names))
+          PYIDENTITY
+          source "$RUNNER_TEMP/p87-identity-env"
 
           npx playwright install chromium
           export SAVE_LOOP_ROOT="$stack_root"

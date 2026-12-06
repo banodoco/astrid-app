@@ -40,6 +40,8 @@ const captured: CapturedRow[] = [];
 type PersistedSeed = {
   id: string;
   corpus_sha256: string;
+  realm_id: string;
+  actor_id: string;
   before: CanonicalDocument;
   head: { revision_id: string; publication_id: string };
   history: HistoryPage;
@@ -61,6 +63,8 @@ function persistedSeed(id: string): PersistedSeed | undefined {
   expect(entry).toBeDefined();
   expect(entry!.revision_id).toBe(seed!.head.revision_id);
   expect(entry!.intent).toBe('recorded');
+  expect(seed!.realm_id).toBeTruthy();
+  expect(entry!.publisher).toBe(seed!.actor_id);
   expect(entry!.receipt?.receipt_id).toBe(seed!.head.publication_id);
   expect(entry!.receipt?.result).toMatchObject({ canonical_document: seed!.before });
   expect(seed!.history.items.length).toBeGreaterThan(1);
@@ -93,8 +97,8 @@ describe('CC-13 parent deletion through the actual editor save route (capture tr
       headPublicationId: persisted?.head.publication_id ?? 'cc13-capture-' + seed.id };
     const initial = { head: { revisionId: head.headRevisionId, publicationId: head.headPublicationId },
       canonicalDocument: before, ...(persisted ? { history: persisted.history } : {}) };
-    const scope = { realmId: 'cc13-capture', actorId: 'cc13-capture', projectId: head.projectId,
-      timelineId: head.timelineId };
+    const scope = { realmId: persisted?.realm_id ?? 'cc13-capture', actorId: persisted?.actor_id ?? 'cc13-capture',
+      projectId: head.projectId, timelineId: head.timelineId };
     expect(supportsFullV2Commit()).toBe(true);
     // Display-only URLs: no media fetch or Runtime acceptance is claimed here.
     const data = await buildTimelineData(config, registry,

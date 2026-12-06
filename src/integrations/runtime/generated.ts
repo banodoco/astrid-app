@@ -59,6 +59,7 @@ export interface RecoveryCheckpointReceipt { checkpoint_id: string; attempt_id: 
 export interface RecoveryReceipt { type: string; checkpoint_id: string; attempt_id: string; task_id: string; runtime_epoch: number; command: string; status: string; version?: number; checkpoint_digest?: string; executor_result?: unknown; checkpoint?: unknown; error?: { type: string; message: string } }
 export interface RecoveryResumeReceipt { receipt: RecoveryReceipt; attempt: AttemptFence }
 export interface MutationReceipt { receipt_id: string; command_kind: string; idempotency_key: string; request_hash: string; project_id: string; project_seq: [number, number]; event_ids: string[]; result: unknown; created_at: string }
+export interface AppStateAuthority { readonly actor_id: string; readonly realm_id: string; readonly runtime_instance_id: string; readonly runtime_session_id: string }
 export interface AppStateResource { scope: "user"; actor_id: string; key: string; content: Record<string, unknown> | null; version: number; created_at: string | null; updated_at: string | null }
 export type PreferenceScope = "user" | "project";
 export interface PreferenceResource { scope: PreferenceScope; actor_id: string | null; project_id: string | null; document_id: string; content: string; version: number; created_at: string | null; updated_at: string | null }
@@ -141,8 +142,9 @@ export class WorkspaceClient {
   async getUserAppState(key: string): Promise<AppStateResource> {
     return this.appStateResource(this.json((await this.request("GET", `/v1/app-state/user/${encodeURIComponent(key)}`)).body), key);
   }
-  async updateUserAppState(key: string, content: Record<string, unknown>, expectedVersion: number, idempotencyKey: string): Promise<AppStateResource> {
-    const value = this.json<Record<string, unknown>>((await this.request("PUT", `/v1/app-state/user/${encodeURIComponent(key)}`, new TextEncoder().encode(JSON.stringify({ content, expected_version: expectedVersion })), { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey })).body);
+  async updateUserAppState(key: string, content: Record<string, unknown>, expectedVersion: number, idempotencyKey: string, expectedAuthority?: AppStateAuthority): Promise<AppStateResource> {
+    if (key.startsWith("ext.") !== (expectedAuthority !== undefined)) throw new Error("expected_authority is required for extension app-state and forbidden otherwise");
+    const value = this.json<Record<string, unknown>>((await this.request("PUT", `/v1/app-state/user/${encodeURIComponent(key)}`, new TextEncoder().encode(JSON.stringify({ content, expected_version: expectedVersion, ...(expectedAuthority === undefined ? {} : { expected_authority: expectedAuthority }) })), { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey })).body);
     if (!value || typeof value !== "object" || !("data" in value) || value.receipt !== null) throw new Error("invalid app-state mutation: data and null receipt are required");
     return this.appStateResource(value.data, key);
   }

@@ -286,33 +286,50 @@ jobs:
           temp = Path(os.environ["RUNNER_TEMP"]).resolve()
           result = temp / "p87-03-result.json"
           output = temp / "p87-03-render-diagnostics.txt"
-          if not result.is_file():
-              output.write_text("No proof result was produced.\n")
-              raise SystemExit(0)
+          def scrub(value):
+              value = str(value)
+              if re.search(r"(?i)secret|token|password|credential|authorization|cookie|api[_-]?key|private[_-]?key", value):
+                  return "[sensitive diagnostic removed]"
+              value = re.sub(r"https?://\S+", "[url]", value)
+              value = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[email]", value)
+              value = re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9_+/=-]{24,}(?![A-Za-z0-9])", "[long-value]", value)
+              value = re.sub(r"(?:/[A-Za-z0-9_.-]+){2,}", "[path]", value)
+              return "".join(c if c.isprintable() or c == "\t" else "?" for c in value)[:1000]
           try:
               report = json.loads(result.read_text())
               scratch = Path(report["scratch"]).resolve(strict=True)
               expected = (temp / "p87-03-sl1/stack").resolve(strict=True)
               if scratch.parent != expected or not scratch.name.startswith("render-parity-"):
                   raise ValueError("unexpected scratch path")
-              source = scratch / "render.stderr"
-              if not source.is_file() or source.is_symlink():
-                  output.write_text("Render stderr was not produced.\n")
-                  raise SystemExit(0)
-              lines = source.read_text(errors="replace").splitlines()[-200:]
-              safe = []
-              for line in lines:
-                  if re.search(r"(?i)secret|token|password|credential|authorization|cookie|api[_-]?key|private[_-]?key", line):
-                      safe.append("[sensitive diagnostic line removed]")
+              rows = []
+              for name in ("render.stdout", "render.stderr"):
+                  source = scratch / name
+                  if source.is_symlink() or not source.is_file():
+                      rows.append(name + ": absent")
                       continue
-                  line = re.sub(r"https?://\S+", "[url]", line)
-                  line = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[email]", line)
-                  line = re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9_+/=-]{32,}(?![A-Za-z0-9])", "[long-value]", line)
-                  line = re.sub(r"(?:/[A-Za-z0-9_.-]+){2,}", "[path]", line)
-                  safe.append("".join(c if c.isprintable() or c == "\t" else "?" for c in line)[:1000])
-              output.write_text("\n".join(safe) + "\n")
+                  raw = source.read_bytes()
+                  rows.append(name + " source_bytes=" + str(len(raw)))
+                  text = raw.decode("utf-8", errors="replace")
+                  if name == "render.stdout":
+                      try:
+                          envelope = json.loads(text)
+                          error = envelope.get("error") or {}
+                          if isinstance(error, dict):
+                              for key in ("code", "message"):
+                                  if key in error: rows.append(key + ": " + scrub(error[key]))
+                              details = error.get("details") or {}
+                              if isinstance(details, dict):
+                                  for key in ("sdk_error", "sdk_category", "validation"):
+                                      if key in details and isinstance(details[key], (str, int, float, bool)):
+                                          rows.append(key + ": " + scrub(details[key]))
+                          else: rows.append("error: " + scrub(error))
+                      except (ValueError, TypeError, AttributeError):
+                          rows.append("stdout is not a JSON error envelope; contents withheld")
+                  else:
+                      rows.extend(scrub(line) for line in text.splitlines()[-200:])
+              output.write_text("\n".join(rows) + "\n")
           except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
-              output.write_text("Render diagnostic capture refused invalid input.\n")
+              output.write_text("Render diagnostic capture refused missing or invalid input.\n")
           PYSCRUB
 
       - name: Upload the exact proof and stack receipt

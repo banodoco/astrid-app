@@ -276,6 +276,45 @@ jobs:
             --app "$GITHUB_WORKSPACE" --variant film-shaped --clips 23 --content-extent \
             --times 1,3,5,10,17,30,100,190 | tee "$RUNNER_TEMP/p87-03-result.json"
 
+      - name: Capture scrubbed render diagnostics
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYSCRUB'
+          import json, os, re
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+          result = temp / "p87-03-result.json"
+          output = temp / "p87-03-render-diagnostics.txt"
+          if not result.is_file():
+              output.write_text("No proof result was produced.\n")
+              raise SystemExit(0)
+          try:
+              report = json.loads(result.read_text())
+              scratch = Path(report["scratch"]).resolve(strict=True)
+              expected = (temp / "p87-03-sl1/stack").resolve(strict=True)
+              if scratch.parent != expected or not scratch.name.startswith("render-parity-"):
+                  raise ValueError("unexpected scratch path")
+              source = scratch / "render.stderr"
+              if not source.is_file() or source.is_symlink():
+                  output.write_text("Render stderr was not produced.\n")
+                  raise SystemExit(0)
+              lines = source.read_text(errors="replace").splitlines()[-200:]
+              safe = []
+              for line in lines:
+                  if re.search(r"(?i)secret|token|password|credential|authorization|cookie|api[_-]?key|private[_-]?key", line):
+                      safe.append("[sensitive diagnostic line removed]")
+                      continue
+                  line = re.sub(r"https?://\S+", "[url]", line)
+                  line = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[email]", line)
+                  line = re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9_+/=-]{32,}(?![A-Za-z0-9])", "[long-value]", line)
+                  line = re.sub(r"(?:/[A-Za-z0-9_.-]+){2,}", "[path]", line)
+                  safe.append("".join(c if c.isprintable() or c == "\t" else "?" for c in line)[:1000])
+              output.write_text("\n".join(safe) + "\n")
+          except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+              output.write_text("Render diagnostic capture refused invalid input.\n")
+          PYSCRUB
+
       - name: Upload the exact proof and stack receipt
         if: always()
         uses: actions/upload-artifact@v4
@@ -283,6 +322,7 @@ jobs:
           name: p87-03-${{ steps.app.outputs.app_sha }}-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/p87-03-result.json
+            ${{ runner.temp }}/p87-03-render-diagnostics.txt
             ${{ runner.temp }}/p87-03-stack.log
             ${{ runner.temp }}/p87-03-sl1/stack/stack-info.txt
             ${{ runner.temp }}/p87-03-sl1/stack/logs/**

@@ -2,7 +2,7 @@
   "files": {
     "config/astrid-cli-surface/cli-surface.json": {
       "from": "cli-surface.json",
-      "sha256": "sha256:f6e36d00244a41a032b0471496021f193717c47a3b59106d25357a7fadfb6473"
+      "sha256": "sha256:2916342c721dd2009b3575d6807dd0422bd949b2e4a36a14e64407c8d0b8975d"
     },
     "config/astrid-public-boundary/README.md": {
       "from": "schemas/public-boundary/README.md",
@@ -31,6 +31,6 @@
   },
   "manifest": "artifacts.json",
   "producer": "astrid-agent",
-  "producer_version": "sha256:0d794041dfb54089bc440ce7e7c946e33c7e4d467d4212b04cf76e55d5a232ee",
-  "source_commit": "d6e0ef6334ec20598eb9a6d9c290989dde7bd727"
+  "producer_version": "sha256:9bcb070c29acbb334b95d836ff842e3a09ade05beb8f15d15348c892b797766a",
+  "source_commit": "73b0e8022ea23883240d1aaa3c399dc4315be703"
 }

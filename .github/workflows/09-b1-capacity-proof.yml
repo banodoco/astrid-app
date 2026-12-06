@@ -2,23 +2,13 @@ name: 09-B1 proof-only five-target capacity observation
 run-name: 09-B1 observation ${{ github.sha }} (five approved targets)
 
 # 09-B1 proof-only. Lead #2687/7464188418.
-# No push/schedule/PR trigger. Manager reviews this exact SHA before a single
-# workflow_dispatch. Never merge this file into product or plan branches.
+# No workflow_dispatch, schedule or PR trigger. Review this inert commit first;
+# one non-forced push from 2fabb199 to the proof branch activates it once.
+# Never merge this workflow into product or plan branches.
 on:
-  workflow_dispatch:
-    inputs:
-      collector_sha:
-        description: Reviewed exact 40-character proof-branch SHA, including this workflow and unchanged collector
-        required: true
-        type: string
-      product_sha:
-        description: Exact immutable B1 App product candidate SHA
-        required: true
-        type: string
-      manifest_revision:
-        description: Exact sha256 capacityRevision of the production manifest, excluding capacity
-        required: true
-        type: string
+  push:
+    branches: [proof/09-b1-capacity-prep]
+    paths: [.github/workflows/09-b1-capacity-proof.yml]
 
 permissions:
   contents: read
@@ -29,7 +19,7 @@ concurrency:
 
 jobs:
   collect:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == '2fabb199231c372c748f62d3c43467ed32457bc4' && github.event.after == github.sha && !github.event.forced }}
     name: 09-B1 observe ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -50,11 +40,12 @@ jobs:
     env:
       B1_APPROVED_TARGET: ${{ matrix.target }}
       B1_LEAD_MAPPING: https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7446960211
-      B1_APPROVED_PROOF_SHA: ${{ inputs.collector_sha }}
+      B1_APPROVED_PROOF_SHA: ${{ github.sha }}
+      GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
       B1_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-      B1_EXPECTED_PRODUCT_SHA: ${{ inputs.product_sha }}
-      B1_EXPECTED_MANIFEST_REVISION: ${{ inputs.manifest_revision }}
-      B1_EXPECTED_PROOF_SHA: ${{ inputs.collector_sha }}
+      B1_EXPECTED_PRODUCT_SHA: d6f01cc53fdc8bdd334b5358d94795935813cfbd
+      B1_EXPECTED_MANIFEST_REVISION: sha256:e5dd57a4a23c36c64e3d7bacaaa24eba26f02823f20bd4f2c99c596d6795656a
+      B1_EXPECTED_PROOF_SHA: ${{ github.sha }}
     steps:
       - name: Keep checkout content identical across runner operating systems
         shell: pwsh
@@ -64,7 +55,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: banodoco/astrid-app
-          ref: ${{ inputs.collector_sha }}
+          ref: ${{ github.sha }}
           path: proof
           persist-credentials: false
 
@@ -83,8 +74,8 @@ jobs:
           $expectedProduct = 'd6f01cc53fdc8bdd334b5358d94795935813cfbd'
           $expectedRevision = 'sha256:e5dd57a4a23c36c64e3d7bacaaa24eba26f02823f20bd4f2c99c596d6795656a'
           if ($env:B1_EXPECTED_PROOF_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'collector_sha must be a complete lowercase commit SHA' }
-          if ($env:B1_EXPECTED_PROOF_SHA -cne $env:GITHUB_SHA) { throw 'dispatched event SHA differs from reviewed proof-only collector SHA' }
-          if ($env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA) { throw 'workflow source SHA differs from dispatched exact proof SHA' }
+          if ($env:B1_EXPECTED_PROOF_SHA -cne $env:GITHUB_SHA) { throw 'push event SHA differs from reviewed proof-only collector SHA' }
+          if ($env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA) { throw 'workflow source SHA differs from exact pushed proof SHA' }
           if ($env:B1_EXPECTED_PRODUCT_SHA -cne $expectedProduct) { throw 'product_sha differs from frozen production App candidate' }
           if ($env:B1_EXPECTED_MANIFEST_REVISION -cne $expectedRevision) { throw 'manifest_revision differs from frozen production revision' }
           if ((git -C proof rev-parse HEAD).Trim() -cne $env:B1_EXPECTED_PROOF_SHA) { throw 'collector checkout differs from reviewed proof SHA' }

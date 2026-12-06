@@ -161,6 +161,30 @@ test('required must satisfy 0 <= required.release <= release and carry a non-emp
   );
 });
 
+test('rendered no-floor, zero-floor and D3 manifests preserve the floor contract', async () => {
+  // Same D3 bytes as Dev's rendered-manifest.json; Dev test_required pins the other shapes.
+  const rendered = JSON.parse(await readFile(new URL('../../src/shared/lib/updates/__fixtures__/rendered-install-manifest.json', import.meta.url), 'utf8'));
+  const { required: d3, ...noFloor } = rendered;
+  const zeroFloor = { ...noFloor, required: { release: 0, reason: 'No floor yet' } };
+  const noFloorBase = snapshot(noFloor);
+  for (const head of [noFloor, zeroFloor]) {
+    assert.match(checkReleaseGuard({ base: noFloorBase, head: snapshot(head) }), /install tuple unchanged; release 16 unchanged/);
+  }
+  assert.match(checkReleaseGuard({ base: snapshot(zeroFloor), head: noFloorBase }), /install tuple unchanged; release 16 unchanged/);
+  assert.equal(d3.release, 15);
+  const floored = snapshot(rendered);
+  assert.match(checkReleaseGuard({ base: floored, head: snapshot(rendered) }), /install tuple unchanged; release 16 unchanged/);
+  for (const head of [noFloor, zeroFloor]) {
+    assert.throws(() => checkReleaseGuard({ base: floored, head: snapshot(head) }), /required\.release cannot remove a published floor/);
+  }
+  for (const required of [null, [], 0, {}, { release: -1, reason: 'fix' },
+    { release: 17, reason: 'fix' }, { release: '15', reason: 'fix' },
+    { release: true, reason: 'fix' }, { release: 15 }, { release: 15, reason: '' },
+    { release: 15, reason: '  ' }]) {
+    assert.throws(() => checkReleaseGuard({ base: noFloorBase, head: snapshot({ ...noFloor, required }) }), /required/);
+  }
+});
+
 test('pin --require sets required.release to the manifest own release and never writes release', () => {
   const manifest = manifestOf();
   applyRequiredPin(manifest, 'Security fix');

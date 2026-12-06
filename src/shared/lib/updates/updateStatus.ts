@@ -42,7 +42,7 @@ export async function checkHostedUpdate(health: InstallerUpdateHealth, fetchImpl
     if (!manifestRequired || typeof manifestRequired !== 'object' || Array.isArray(manifestRequired)) throw new Error('Required update information was invalid');
     const required = manifestRequired as Record<string, unknown>;
     requiredRelease = releaseNumber(required.release);
-    if (typeof required.reason !== 'string' || !required.reason.trim()) throw new Error('Required update information was invalid');
+    if (requiredRelease > servedRelease || typeof required.reason !== 'string' || !required.reason.trim()) throw new Error('Required update information was invalid');
     requiredReason = required.reason;
   }
   const metadata = readVersionMetadata(manifest);
@@ -73,6 +73,10 @@ export async function checkLocalUpdate(fetchImpl: typeof fetch = fetch): Promise
   const servedRelease = body.servedRelease === undefined ? 0 : releaseNumber(body.servedRelease);
   const requiredRelease = body.requiredRelease === undefined ? undefined : releaseNumber(body.requiredRelease);
   const requiredReason = typeof body.requiredReason === 'string' ? body.requiredReason : undefined;
+  if (requiredRelease === undefined ? body.requiredReason !== undefined
+    : requiredRelease > servedRelease || !requiredReason?.trim()) {
+    throw new Error('Required update information was invalid');
+  }
   const metadata = readVersionMetadata(body);
   // The launcher says why an install cannot update itself (today only "source"); keep it so the one line can explain it.
   const updateReason = body.reason === 'source' ? 'source' as const : undefined;

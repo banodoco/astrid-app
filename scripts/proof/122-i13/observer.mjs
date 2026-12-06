@@ -34,7 +34,9 @@ function installObserver() {
       width: innerWidth, height: innerHeight, touchPoints: navigator.maxTouchPoints,
       phoneWidth: media('(max-width: 760px)'),
       hover: media('(hover: hover)'), fine: media('(pointer: fine)'),
+      coarse: media('(pointer: coarse)'),
       anyHover: media('(any-hover: hover)'), anyFine: media('(any-pointer: fine)'),
+      anyCoarse: media('(any-pointer: coarse)'),
       combined: media('(any-hover: hover) and (any-pointer: fine)'),
       detailsPresent: !!details, detailsVisible: visible,
     };
@@ -44,23 +46,38 @@ function installObserver() {
   Object.defineProperty(window, '__i13ProofFinalV1', { value: () => project('final') });
   addEventListener('DOMContentLoaded', () => project('loaded'), { once: true, passive: true });
   addEventListener('resize', () => project('resize'), { passive: true });
-  for (const kind of ['pointerenter', 'pointermove']) {
-    addEventListener(kind, event => {
+  // Keep the original enter/move projections literal. Touch taps need their
+  // own native event classes, not fabricated movement or renamed samples.
+  const seen = new WeakSet();
+  for (const kind of ['pointerenter', 'pointermove', 'pointerdown', 'pointerup', 'pointercancel',
+    'touchstart', 'touchend', 'touchcancel']) {
+    const observe = event => {
+      if (seen.has(event)) return;
+      seen.add(event);
       const target = targetKind(event.target);
-      const pointer = ['mouse', 'touch', 'pen'].includes(event.pointerType) ? event.pointerType : 'other';
+      const pointer = kind.startsWith('touch')
+        ? (typeof TouchEvent !== 'undefined' && event instanceof TouchEvent ? 'touch' : 'other')
+        : ['mouse', 'touch', 'pen'].includes(event.pointerType) ? event.pointerType : 'other';
       const key = kind + ':' + target;
       if ((emitted.get(key) || 0) >= 5) return;
-      project(kind, target, pointer, event.isTrusted);
-      requestAnimationFrame(() => project('after-' + kind, target, pointer, event.isTrusted));
-    }, { capture: true, passive: true });
+      const trusted = event.isTrusted;
+      project(kind, target, pointer, trusted);
+      requestAnimationFrame(() => project('after-' + kind, target, pointer, trusted));
+    };
+    // Two passive capture surfaces, deduplicated by native event identity.
+    // This retains the existing window listener and adds document coverage.
+    window.addEventListener(kind, observe, { capture: true, passive: true });
+    document.addEventListener(kind, observe, { capture: true, passive: true });
   }
   return project('initial');
 }
 
-const kinds = ['initial', 'loaded', 'resize', 'pointerenter', 'pointermove', 'after-pointerenter', 'after-pointermove', 'final'];
+const kinds = ['initial', 'loaded', 'resize', 'pointerenter', 'pointermove', 'after-pointerenter', 'after-pointermove', 'final',
+  'pointerdown', 'pointerup', 'pointercancel', 'after-pointerdown', 'after-pointerup', 'after-pointercancel',
+  'touchstart', 'touchend', 'touchcancel', 'after-touchstart', 'after-touchend', 'after-touchcancel'];
 const targets = ['none', 'outside', 'details', 'group', 'release', 'milestone', 'roadmap-other'];
 const pointers = ['none', 'mouse', 'touch', 'pen', 'other'];
-const booleanKeys = ['trusted', 'phoneWidth', 'hover', 'fine', 'anyHover', 'anyFine', 'combined', 'detailsPresent', 'detailsVisible'];
+const booleanKeys = ['trusted', 'phoneWidth', 'hover', 'fine', 'coarse', 'anyHover', 'anyFine', 'anyCoarse', 'combined', 'detailsPresent', 'detailsVisible'];
 function safeProjection(value) {
   if (!value || !kinds.includes(value.kind) || !targets.includes(value.target)
       || !pointers.includes(value.pointer) || !['blank', 'page'].includes(value.document)) return null;

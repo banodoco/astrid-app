@@ -38,7 +38,7 @@ describe('useMagicEditMode', () => {
   });
 
   it('allows the supported edit-images tool routing to reach typed Astrid admission', async () => {
-    const { result } = renderHook(() => useMagicEditMode({
+    const { result, rerender } = renderHook(({ producerOrigin }: { producerOrigin?: 'astrid-app.edit-images.v1' }) => useMagicEditMode({
       media,
       selectedProjectId: 'project-1',
       isInpaintMode: false,
@@ -52,12 +52,13 @@ describe('useMagicEditMode', () => {
       sourceUrlForTasks: 'https://example.com/source.png',
       imageDimensions: null,
       toolTypeOverride: 'edit-images',
+      producerOrigin,
       activeVariantId: null,
       activeVariantLocation: null,
       createAsGeneration: false,
       qwenEditModel: 'qwen-edit-2511',
       initialActive: true,
-    }));
+    }), { initialProps: { producerOrigin: undefined as 'astrid-app.edit-images.v1' | undefined } });
 
     await act(async () => {
       await result.current.handleUnifiedGenerate();
@@ -70,5 +71,13 @@ describe('useMagicEditMode', () => {
       qwenEditModel: 'qwen-edit-2511',
       basedOn: 'generation-1',
     }));
+    const untagged = mockCreateBoundedImageEditTask.mock.calls[0][1];
+    expect(untagged).not.toHaveProperty('producerOrigin');
+
+    rerender({ producerOrigin: '${origin}' });
+    await act(async () => { await result.current.handleUnifiedGenerate(); });
+    expect(mockCreateBoundedImageEditTask).toHaveBeenLastCalledWith('project-1', {
+      ...untagged, producerOrigin: '${origin}',
+    });
   });
 });

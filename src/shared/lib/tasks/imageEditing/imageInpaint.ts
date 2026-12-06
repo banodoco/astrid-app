@@ -6,7 +6,7 @@ import {
 } from '@/shared/lib/taskCreation';
 import { AstridLocalClient } from '@/integrations/astrid/client';
 import { runtimeSha256IdSchema } from '@/tools/video-editor/data/bridgeContract';
-import { TaskValidationError, type TaskCreationResult } from '@/shared/lib/taskCreation/types';
+import { TaskValidationError, type RuntimeTaskSpec, type TaskCreationResult } from '@/shared/lib/taskCreation/types';
 import type { MaskedEditKind, MaskedEditTaskParams } from './buildMaskedEditTaskParams';
 
 type CreateImageInpaintTaskParams = MaskedEditTaskParams;
@@ -33,6 +33,7 @@ export interface BoundedImageEditTaskOptions {
   qwenEditModel: string;
   basedOn?: string;
   sourceVariantId?: string | null;
+  producerOrigin?: RuntimeTaskSpec['producer_origin'];
 }
 
 async function resolveEditLineage(
@@ -72,11 +73,19 @@ async function resolveEditLineage(
   };
 }
 
+function validateProducerOrigin(producerOrigin: RuntimeTaskSpec['producer_origin']): void {
+  if (producerOrigin !== undefined && producerOrigin !== 'astrid-app.edit-images.v1') {
+    throw new TaskValidationError('Unsupported image edit producer_origin', 'producer_origin');
+  }
+}
+
 /** Admit the currently published source-only Qwen edit profile. */
 export async function createBoundedImageEditTask(
   project: string,
   options: BoundedImageEditTaskOptions,
 ): Promise<TaskCreationResult> {
+  const { producerOrigin } = options;
+  validateProducerOrigin(producerOrigin);
   if (!(options.qwenEditModel in ASTRID_MODEL_BY_UI_ALIAS)) {
     throw new TaskValidationError(
       `Edit model ${options.qwenEditModel} is not represented by the published Astrid edit capability`,
@@ -146,6 +155,7 @@ export async function createBoundedImageEditTask(
         },
       },
       output_policy: {},
+      ...(producerOrigin === undefined ? {} : { producer_origin: producerOrigin }),
     },
     storage_estimate: {
       scratch_bytes: capability.estimated_scratch_bytes,
@@ -278,7 +288,10 @@ function validateMaskedEditOptions(params: CreateImageInpaintTaskParams): {
 
 export async function createImageInpaintTask(
   params: CreateImageInpaintTaskParams,
+  options: { producerOrigin?: RuntimeTaskSpec['producer_origin'] } = {},
 ): Promise<TaskCreationResult> {
+  const { producerOrigin } = options;
+  validateProducerOrigin(producerOrigin);
   const { editKind, strength } = validateMaskedEditOptions(params);
   if (!params.image_url.trim() || !params.mask_url.trim()) {
     throw new TaskValidationError('Masked image edit requires source and mask media', 'input_object_ids');
@@ -346,6 +359,7 @@ export async function createImageInpaintTask(
         },
       },
       output_policy: {},
+      ...(producerOrigin === undefined ? {} : { producer_origin: producerOrigin }),
     },
     storage_estimate: {
       scratch_bytes: capability.estimated_scratch_bytes,

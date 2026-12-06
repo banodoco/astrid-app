@@ -25,6 +25,7 @@ function canonicalAdmission(request: BridgeTaskAdmissionRequest): string {
       family: request.spec.family,
       params: request.spec.params,
       output_policy: request.spec.output_policy,
+      ...(request.spec.producer_origin === undefined ? {} : { producer_origin: request.spec.producer_origin }),
     },
     storage_estimate: {
       scratch_bytes: request.storage_estimate.scratch_bytes,

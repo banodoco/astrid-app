@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkManifest } from './pin.mjs';
+import { checkManifest, normalizeSchemaDigest } from './pin.mjs';
 
 const fields = [
   ['agent.sha', (manifest) => manifest?.agent?.sha],
@@ -31,7 +31,8 @@ export function servedMismatches(expected, actual, deployedSha) {
   const manifestMismatches = fields.flatMap(([name, value]) => {
     const expectedValue = value(expected.manifest);
     const actualValue = value(actual.manifest);
-    if (expectedValue === actualValue) return [];
+    if (expectedValue === actualValue || (name === 'runtime.schema_digest'
+      && normalizeSchemaDigest(expectedValue) === normalizeSchemaDigest(actualValue))) return [];
     return [`${name}: deployed ${deployedSha} public value ${display(expectedValue)}, served value ${display(actualValue)}`];
   });
   const bootstrapMismatches = bootstrapNames.flatMap((name) => {

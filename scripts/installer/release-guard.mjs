@@ -7,7 +7,7 @@
 // is validated on its own.
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { checkManifest } from './pin.mjs';
+import { checkManifest, normalizeSchemaDigest } from './pin.mjs';
 
 export const MANIFEST_PATH = 'public/install-manifest.json';
 export const BOOTSTRAP_PATHS = ['public/install', 'public/install.ps1', 'public/install.sh'];
@@ -16,7 +16,8 @@ export const APP_RUNTIME_LOCK_PATH = 'runtime.lock.json';
 const SHA = /^[0-9a-f]{40}$/;
 
 // Sorted keys make the tuple independent of key order and whitespace, so a pure
-// reformat of the manifest is not a tuple change. Any value change is.
+// reformat of the manifest is not a tuple change. A different schema digest
+// hex spelling is also equivalent; real value changes still change the tuple.
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') {
@@ -73,6 +74,9 @@ function tupleParts(snapshot) {
   const rest = { ...manifest };
   delete rest.release;
   delete rest.required;
+  if (typeof rest.runtime?.schema_digest === 'string') {
+    rest.runtime = { ...rest.runtime, schema_digest: normalizeSchemaDigest(rest.runtime.schema_digest) };
+  }
   const parts = { 'manifest (without release and required)': JSON.stringify(canonical(rest)) };
   for (const file of BOOTSTRAP_PATHS) {
     const bytes = snapshot.bootstraps[file];
@@ -91,7 +95,7 @@ export function checkReleaseGuard({ base, head }) {
   validateRequired(headManifest, headRelease, 'head install-manifest.json');
   // A floor this change sets must be the release it publishes. A floor pinned before the release is bumped
   // would sit one release behind, so the guard refuses it. Release 0 is "no floor yet"; an unchanged floor is not checked.
-  const requiredChanged = JSON.stringify(baseManifest.required ?? null) !== JSON.stringify(headManifest.required ?? null);
+  const requiredChanged = JSON.stringify(canonical(baseManifest.required ?? null)) !== JSON.stringify(canonical(headManifest.required ?? null));
   // An absent or zero floor is valid for an unfloored release, not a way to
   // silently erase a published requirement (including Release 16's D3 floor).
   if ((baseManifest.required?.release ?? 0) > 0 && (headManifest.required?.release ?? 0) === 0) {

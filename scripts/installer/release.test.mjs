@@ -185,6 +185,94 @@ test('rendered no-floor, zero-floor and D3 manifests preserve the floor contract
   }
 });
 
+test('equivalent rendered D3, lifecycle and schema digest representations do not change the tuple', async () => {
+  const rendered = JSON.parse(await readFile(new URL('../../src/shared/lib/updates/__fixtures__/rendered-install-manifest.json', import.meta.url), 'utf8'));
+  const reorderedFloor = { reason: rendered.required.reason, release: rendered.required.release };
+  const reorderedLifecycle = { version: rendered.lifecycle.version, sha: rendered.lifecycle.sha, repo: rendered.lifecycle.repo };
+  const upperDigest = 'sha256:' + rendered.runtime.schema_digest.slice(7).toUpperCase();
+  const variants = [
+    { ...rendered, required: reorderedFloor },
+    { ...rendered, lifecycle: reorderedLifecycle },
+    { ...rendered, runtime: { ...rendered.runtime, schema_digest: upperDigest } },
+    { ...rendered, required: reorderedFloor, lifecycle: reorderedLifecycle,
+      runtime: { ...rendered.runtime, schema_digest: upperDigest } },
+  ];
+  for (const candidate of variants) {
+    for (const [base, head] of [[rendered, candidate], [candidate, rendered]]) {
+      assert.match(checkReleaseGuard({ base: snapshot(base), head: snapshot(head) }), /install tuple unchanged; release 16 unchanged/);
+    }
+    assert.throws(() => checkReleaseGuard({ base: snapshot(rendered), head: snapshot({ ...candidate, release: 17 }) }),
+      /without an install tuple change/);
+  }
+  const changedReason = { ...rendered, required: { ...reorderedFloor, reason: reorderedFloor.reason.toUpperCase() } };
+  assert.throws(() => checkReleaseGuard({ base: snapshot(rendered), head: snapshot(changedReason) }),
+    /required\.release 15 is not the release being published \(16\)/);
+  const { vibecomfy, ...withoutVibecomfy } = rendered;
+  const { lifecycle, ...withoutLifecycle } = rendered;
+  for (const head of [
+    { ...rendered, lifecycle: { ...lifecycle, sha: SHA_A } },
+    { ...rendered, vibecomfy: { ...vibecomfy, sha: SHA_B } },
+    { ...rendered, runtime: { ...rendered.runtime, schema_digest: DIGEST } },
+    { ...rendered, runtime: { ...rendered.runtime, schema_digest: upperDigest + '\n' } },
+    { ...rendered, runtime: { ...rendered.runtime, sha: rendered.runtime.sha.toUpperCase() } },
+    withoutVibecomfy, withoutLifecycle,
+  ]) {
+    assert.throws(() => checkReleaseGuard({ base: snapshot(rendered), head: snapshot(head) }), /install tuple changed .*requires release 17/);
+  }
+});
+
+test('pin checks accept equivalent lifecycle keys and digest hex, not changed or missing pins', async () => {
+  const rendered = JSON.parse(await readFile(new URL('../../src/shared/lib/updates/__fixtures__/rendered-install-manifest.json', import.meta.url), 'utf8'));
+  const { agent, runtime, vibecomfy, lifecycle } = rendered;
+  // Fixed offline Runtime contract bytes; digest independently computed using the
+  // contract's length-prefixed path/data encoding. No external pin reads.
+  const digest = 'sha256:0c07382be9110fae89cc30123aa6afcfd3e4ef999f5629bffc6478952bbf4027';
+  const reader = async (repo, sha, file) => {
+    if (repo === 'banodoco/astrid-agent') {
+      assert.equal(sha, agent.sha);
+      if (file === 'runtime.lock.json') return Buffer.from(JSON.stringify({ source_commit: runtime.sha }));
+      if (file === 'astrid/packs/runpod/pins.json') return Buffer.from(JSON.stringify({ sources: {
+        vibecomfy: { revision: vibecomfy.sha },
+        lifecycle: { repository: lifecycle.repo, revision: lifecycle.sha, version: lifecycle.version },
+      } }));
+    }
+    if (repo === 'banodoco/astrid-runtime') {
+      assert.equal(sha, runtime.sha);
+      if (file === 'contract/manifest.json') return Buffer.from('{"openapi":"openapi.json","schemas":["schema.json"]}');
+      if (file === 'contract/openapi.json') return Buffer.from('{"openapi":"3.1.0"}');
+      if (file === 'contract/schema.json') return Buffer.from('{"type":"object"}');
+    }
+    throw new Error('unexpected read of ' + repo + '/' + sha + '/' + file);
+  };
+  const manifest = { ...rendered, runtime: { ...runtime, schema_digest: digest } };
+  const reordered = { version: lifecycle.version, sha: lifecycle.sha, repo: lifecycle.repo };
+  for (const value of [
+    manifest,
+    { ...manifest, lifecycle: reordered },
+    { ...manifest, runtime: { ...runtime, schema_digest: 'sha256:' + digest.slice(7).toUpperCase() } },
+    { ...manifest, lifecycle: reordered, runtime: { ...runtime, schema_digest: 'sha256:' + digest.slice(7).toUpperCase() } },
+  ]) {
+    assert.match(await checkManifest(value, reader), /Manifest pins agent/);
+  }
+  for (const [name, changed] of [
+    ['vibecomfy', { sha: SHA_A }],
+    ['lifecycle', { ...reordered, sha: SHA_B }],
+    ['lifecycle', { ...reordered, repo: 'https://example.invalid/other.git' }],
+    ['lifecycle', { ...reordered, version: 'changed' }],
+    ['lifecycle', { ...reordered, extra: true }],
+  ]) {
+    await assert.rejects(() => checkManifest({ ...manifest, [name]: changed }, reader), new RegExp(name + ' does not match Agent'));
+  }
+  for (const name of ['vibecomfy', 'lifecycle']) {
+    const missing = { ...manifest };
+    delete missing[name];
+    await assert.rejects(() => checkManifest(missing, reader), new RegExp('missing the ' + name + ' block'));
+  }
+  for (const schema_digest of [DIGEST, 'SHA256:' + digest.slice(7), digest + '\n', 'sha256:' + 'g'.repeat(64)]) {
+    await assert.rejects(() => checkManifest({ ...manifest, runtime: { ...runtime, schema_digest } }, reader), /runtime\.schema_digest .*does not match Runtime/s);
+  }
+});
+
 test('pin --require sets required.release to the manifest own release and never writes release', () => {
   const manifest = manifestOf();
   applyRequiredPin(manifest, 'Security fix');
@@ -258,6 +346,18 @@ test('the served canary reports release and bootstrap-byte mismatches and accept
     servedMismatches(expected, served(manifestOf({ release: 4 }), { 'public/install.ps1': Buffer.from('old\n') }), deployed),
     [`install.ps1: served bytes differ from deployed ${deployed} public/install.ps1`],
   );
+});
+
+test('served canary compares valid schema digests by hex value only', () => {
+  const manifest = manifestOf();
+  const expected = served(manifest);
+  const deployed = 'd'.repeat(40);
+  const variant = (schema_digest) => served({ ...manifest, runtime: { ...manifest.runtime, schema_digest } });
+  assert.deepEqual(servedMismatches(expected, variant('sha256:' + DIGEST.slice(7).toUpperCase()), deployed), []);
+  for (const digest of ['sha256:' + 'd'.repeat(64), DIGEST + '\n']) {
+    assert.deepEqual(servedMismatches(expected, variant(digest), deployed),
+      ['runtime.schema_digest: deployed ' + deployed + ' public value ' + DIGEST + ', served value ' + digest]);
+  }
 });
 
 test('a floor pinned before release is bumped is refused, and a floor at the published release passes', () => {

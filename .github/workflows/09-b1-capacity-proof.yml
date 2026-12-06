@@ -44,7 +44,7 @@ concurrency:
 
 jobs:
   collect:
-    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == 'a59dd791e2ee1f34bf8226340c3e5a0263cc8127' && github.event.after == github.sha && !github.event.forced }}
+    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == 'bf1b995330dcde578f00a2d54a1e9300e78baff4' && github.event.after == github.sha && !github.event.forced }}
     name: collect (${{ matrix.target_key }})
     strategy:
       fail-fast: false
@@ -85,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11.13'
+          python-version: '3.11'
       - uses: actions/setup-node@v4
         with:
           node-version: '20.19.4'

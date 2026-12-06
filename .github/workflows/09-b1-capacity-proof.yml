@@ -3,7 +3,7 @@ run-name: 09-B1 observation ${{ github.sha }} (five approved targets)
 
 # 09-B1 proof-only. Lead #2687/7464188418.
 # No workflow_dispatch, schedule or PR trigger. Review this inert commit first;
-# one non-forced push from 2fabb199 to the proof branch activates it once.
+# one non-forced push from ca625555 to the proof branch activates it once.
 # Never merge this workflow into product or plan branches.
 on:
   push:
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   collect:
-    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == '2fabb199231c372c748f62d3c43467ed32457bc4' && github.event.after == github.sha && !github.event.forced }}
+    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == 'ca625555c0672db7c95345de3bfd23cea3b03dc6' && github.event.after == github.sha && !github.event.forced }}
     name: 09-B1 observe ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -42,7 +42,6 @@ jobs:
       B1_LEAD_MAPPING: https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7446960211
       B1_APPROVED_PROOF_SHA: ${{ github.sha }}
       GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
-      B1_RUNNER_ENVIRONMENT: ${{ runner.environment }}
       B1_EXPECTED_PRODUCT_SHA: d6f01cc53fdc8bdd334b5358d94795935813cfbd
       B1_EXPECTED_MANIFEST_REVISION: sha256:e5dd57a4a23c36c64e3d7bacaaa24eba26f02823f20bd4f2c99c596d6795656a
       B1_EXPECTED_PROOF_SHA: ${{ github.sha }}
@@ -92,6 +91,8 @@ jobs:
           node-version: '20.19.4'
 
       - name: Observe cold install, retained-version update and generated-workspace backup
+        env:
+          B1_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

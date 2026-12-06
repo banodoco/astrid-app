@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const agentRepo = 'banodoco/astrid-agent';
 const runtimeRepo = 'banodoco/astrid-runtime';
@@ -28,6 +29,12 @@ function sourcePath(value, label) {
     throw new Error(`Runtime contract manifest has an invalid ${label} path`);
   }
   return `contract/${normalized}`;
+}
+
+// Only the Runtime schema digest's hex spelling is interchangeable.
+export function normalizeSchemaDigest(value) {
+  return typeof value === 'string' && value.length === 71 && /^sha256:[0-9a-fA-F]{64}$/.test(value)
+    ? value.toLowerCase() : value;
 }
 
 async function runtimeSchemaDigest(runtimeSha, reader = readRaw) {
@@ -124,12 +131,12 @@ export async function checkManifest(manifest, reader = readRaw) {
     if (manifest[name] === undefined) {
       throw new Error(`install-manifest.json is missing the ${name} block; run pin.mjs ${agentSha}`);
     }
-    if (JSON.stringify(manifest[name]) !== JSON.stringify(sources[name])) {
+    if (!isDeepStrictEqual(manifest[name], sources[name])) {
       throw new Error(`install-manifest.json ${name} does not match Agent ${agentSha} pins; run pin.mjs ${agentSha}`);
     }
   }
   const schemaDigest = await runtimeSchemaDigest(runtimeSha, reader);
-  if (manifest.runtime?.schema_digest !== schemaDigest) {
+  if (normalizeSchemaDigest(manifest.runtime?.schema_digest) !== schemaDigest) {
     throw new Error(`install-manifest.json runtime.schema_digest ${manifest.runtime?.schema_digest ?? '(missing)'} does not match Runtime ${runtimeSha} contract digest ${schemaDigest}`);
   }
   return `Manifest pins agent ${agentSha}, Runtime ${runtimeSha}, and ${schemaDigest}.`;

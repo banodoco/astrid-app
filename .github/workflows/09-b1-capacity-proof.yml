@@ -3,7 +3,7 @@ run-name: 09-B1 observation ${{ github.sha }} (five approved targets)
 
 # 09-B1 proof-only. Lead #2687/7464188418.
 # No workflow_dispatch, schedule or PR trigger. Review this inert commit first;
-# one non-forced push from ca625555 to the proof branch activates it once.
+# one non-forced push from 82a2afef to the proof branch activates it once.
 # Never merge this workflow into product or plan branches.
 on:
   push:
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   collect:
-    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == 'ca625555c0672db7c95345de3bfd23cea3b03dc6' && github.event.after == github.sha && !github.event.forced }}
+    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == '82a2afefee5bea0de27653ee515aa4193738fac8' && github.event.after == github.sha && !github.event.forced }}
     name: 09-B1 observe ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -67,6 +67,8 @@ jobs:
           persist-credentials: false
 
       - name: Validate reviewed workflow SHA, collector SHA and manifest revision
+        env:
+          B1_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

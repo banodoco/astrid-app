@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AstridRuntimeClient, type InstallerUpdateHealth, type InstallerUpdateStatus } from '@/integrations/runtime/client.ts';
 import { ApiError } from '@/integrations/runtime/generated.ts';
-import { canStartInstallerUpdate, installerUpdateReasonOf, installerUpdateStatusMessage, LocalPageUpdate, LOCAL_PAGE_REFUSAL_MESSAGES, UpdateOperation, pageLocalUpdate, pageUpdateOperation } from './updateOperation.ts';
+import { canStartInstallerUpdate, installerUpdateReasonOf, installerUpdateStatusMessage, localPageUpdateMessage, LocalPageUpdate, LOCAL_PAGE_REFUSAL_MESSAGES, UpdateOperation, pageLocalUpdate, pageUpdateOperation } from './updateOperation.ts';
 import { checkHostedUpdate } from './updateStatus.ts';
 
 vi.mock('./updateStatus.ts', () => ({ checkHostedUpdate: vi.fn(async () => null) }));
@@ -284,6 +284,14 @@ describe('LocalPageUpdate', () => {
     expect(outcome).toEqual({ phase: 'done', status: 'updated', message: lines.join('\n') });
   });
 
+  it('translates receipt release labels without altering raw diagnostics paths or inventing versions', () => {
+    const raw = 'Astrid updated: Release 15 → Release 16, but skills did not refresh.\nNext: Restart your coding agent.\nDetails: /home/user/Release 15/install.log';
+    expect(localPageUpdateMessage(raw, { '15': '0.0.15', '16': '0.1.0' })).toBe('Astrid updated: 0.0.15 → 0.1.0, but skills did not refresh.\nNext: Restart your coding agent.\nDetails: /home/user/Release 15/install.log');
+    expect(localPageUpdateMessage(raw, { '16': '0.1.0' })).toContain('an earlier version → 0.1.0');
+    expect(localPageUpdateMessage('Why: releases before 10 can’t update from the App.', { '10': '0.0.10' })).toBe('Why: versions before 0.0.10 can’t update from the App.');
+    expect(localPageUpdateMessage('Astrid went back to an unknown release.')).toBe('Astrid went back to an earlier version.');
+  });
+
   it.each(['update_busy', 'non_fast_forward', 'dirty'] as const)('maps the 409 %s refusal', async (refusal) => {
     const { update } = make(() => json(409, { refusal, code: 'x' }));
     expect(await update.start()).toEqual({ phase: 'refused', refusal, message: LOCAL_PAGE_REFUSAL_MESSAGES[refusal] });
@@ -307,6 +315,12 @@ describe('LocalPageUpdate', () => {
   it('reports recovered (rollback) as a completed outcome', async () => {
     const { update } = make(() => json(200, { result: { status: 'recovered', message: 'Rolled back.' } }));
     expect(await update.start()).toMatchObject({ phase: 'done', status: 'recovered' });
+  });
+
+  it('retains the recovered receipt, including its recorded version and next action', async () => {
+    const lines = ["Astrid did NOT update: the new version didn't start.", 'Astrid went back to Release 15. Your projects are unchanged.', 'Next: Run the same command again.', 'Details: /home/user/install.log'];
+    const { update } = make(() => json(200, { result: { status: 'recovered', lines } }));
+    expect(await update.start()).toEqual({ phase: 'done', status: 'recovered', message: lines.join('\n') });
   });
 
   it('does not post when the receipt endpoint is unavailable, and never retries a lost reply', async () => {

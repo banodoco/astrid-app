@@ -75,14 +75,14 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
         <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden"><span className="font-medium">{dot}{decision.title}</span> <span className="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">Required</span> <span className="ml-1 text-xs text-muted-foreground underline underline-offset-2">Show how</span></summary>
         <div className="mt-2 space-y-2">
           <p className="text-muted-foreground">{decision.body}</p>
-          <UpdateResolutionActions resolution={decision} operation={operation} />
+          <UpdateResolutionActions resolution={decision} operation={operation} versions={displayedStatus?.versions} />
         </div>
       </details>
       : <>
         {decision.card === 'update'
           ? <div className="space-y-1"><span className="font-medium">{dot}{decision.title}</span><p className="text-muted-foreground">{decision.body}</p></div>
           : <span>{dot}{updateAvailableVersionLine(displayedStatus?.servedRelease, displayedStatus?.versions)}</span>}
-        <UpdateResolutionActions resolution={decision} operation={operation} />
+        <UpdateResolutionActions resolution={decision} operation={operation} versions={displayedStatus?.versions} />
       </>}
   </div>;
 

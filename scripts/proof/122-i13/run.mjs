@@ -128,9 +128,12 @@ let original, wrapped, ran = false;
 let red = false;
 try {
   assert(process.env.RUNNER_ENVIRONMENT === 'github-hosted' && process.env.RUNNER_OS === 'Linux', 'hosted Linux only');
-  assert(process.env.GITHUB_REF === 'refs/heads/proof/122/i13-fix-01d4b83b' && process.env.GITHUB_RUN_ATTEMPT === '1', 'one-shot route');
+  assert(process.env.GITHUB_REF === 'refs/heads/proof/122/i13-observer-01d4b83b' && process.env.GITHUB_RUN_ATTEMPT === '1', 'one-shot route');
   assert(git(proof, 'rev-parse', 'HEAD') === process.env.GITHUB_SHA, 'proof head');
-  assert(git(proof, 'rev-parse', 'HEAD^') === pin, 'proof ancestry');
+  assert(git(proof, 'rev-parse', 'HEAD^') === '3d8d02f0f2cc337e79a95a1ec96d3491bed88b1b'
+    && git(proof, 'rev-parse', 'HEAD~2') === '9038c9982f6ef4283d63f9877c23d9883b64874c'
+    && git(proof, 'rev-parse', 'HEAD~3') === pin, 'proof ancestry');
+  assert(git(proof, 'hash-object', proofFiles[1]) === '433e3ed9123dc45645726784631f750ce65cfef4', 'reviewed observer blob');
   assert(git(proof, 'diff', '--name-only', pin, 'HEAD').split('\n').sort().join('\n') === proofFiles.slice().sort().join('\n'), 'proof-only paths');
   assert(git(proof, 'status', '--porcelain', '--untracked-files=no') === '', 'proof checkout clean');
   sourceGuard();

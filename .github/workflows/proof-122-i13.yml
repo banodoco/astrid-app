@@ -1,18 +1,18 @@
-name: I13 exact candidate roadmap proof
+name: I13 exact candidate touch observation follow-up
 # Inert commit object until the manager creates the exact reviewed proof ref.
 # Only its initial creation push may run; never move this ref or retry.
 on:
   push:
-    branches: [proof/122/i13-fix-01d4b83b]
+    branches: [proof/122/i13-observer-01d4b83b]
     paths: [.github/workflows/proof-122-i13.yml]
 permissions:
   contents: read
 concurrency:
-  group: proof-122-i13-fix-01d4b83b-once
+  group: proof-122-i13-observer-01d4b83b-once
   cancel-in-progress: false
 jobs:
   roadmap:
-    if: ${{ github.repository == 'banodoco/astrid-app' && github.event_name == 'push' && github.ref == 'refs/heads/proof/122/i13-fix-01d4b83b' && github.run_attempt == 1 && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && !github.event.forced && github.event.created && !github.event.deleted }}
+    if: ${{ github.repository == 'banodoco/astrid-app' && github.event_name == 'push' && github.ref == 'refs/heads/proof/122/i13-observer-01d4b83b' && github.run_attempt == 1 && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && !github.event.forced && github.event.created && !github.event.deleted }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -24,7 +24,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: proof
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - name: Checkout immutable App source
         uses: actions/checkout@v4

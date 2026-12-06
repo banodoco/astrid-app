@@ -232,6 +232,41 @@ jobs:
               print(json.dumps({"pack": "astrid_motion", "path": str(path), "commit": pin["commit"], "digest_rule": pin["digest_rule"], "installed_digest": digest, "origin": pin["origin"]}, sort_keys=True))
           PYVERIFY
           export SAVE_LOOP_COLLECTION_PACK="$HOME/Astrid/packs/astrid_motion"
+          "$python" -B - "$stack_root/program" "$version" "$RUNNER_TEMP/p87-renderer-env" <<'PYRENDER'
+          import json, os, shlex, subprocess, sys
+          from pathlib import Path
+          from astrid.core.element.project_packs import _renderer_compiler
+          from astrid.core.pack.release_manifest import installed_release_manifest
+
+          program = Path(sys.argv[1]).resolve(strict=True)
+          version = (program / "versions" / sys.argv[2]).resolve(strict=True)
+          if version.parent != program / "versions" or (program / "current").read_text().strip() != version.name:
+              raise RuntimeError("Selected version disagrees with program current")
+          selected = installed_release_manifest()
+          if selected is None or selected[0] != version:
+              raise RuntimeError("Installed manifest does not select this version")
+          record = json.loads((version / "version.json").read_text())
+          if Path(record["root"]).resolve(strict=True) != version:
+              raise RuntimeError("Version record root mismatch")
+          names = ("ASTRID_REMOTION_PROJECT_DIR", "ASTRID_NODE_EXECUTABLE")
+          paths = {name: Path(record["env"][name]).resolve(strict=True) for name in names}
+          if any(not p.is_relative_to(version) for p in paths.values()):
+              raise RuntimeError("Renderer path is outside selected install")
+          project, node = (paths[name] for name in names)
+          package = json.loads((project / "package.json").read_text())
+          lock = json.loads((project / "package-lock.json").read_text())
+          pin = package["dependencies"]["esbuild"]
+          if pin != "0.27.7" or lock["packages"][""]["dependencies"]["esbuild"] != pin or lock["packages"]["node_modules/esbuild"]["version"] != pin:
+              raise RuntimeError("Remotion esbuild pin or lock mismatch")
+          os.environ.update({name: str(paths[name]) for name in names})
+          admitted_node, api = _renderer_compiler()
+          if admitted_node.resolve(strict=True) != node or not api.resolve(strict=True).is_relative_to(version):
+              raise RuntimeError("Renderer compiler escaped selected install")
+          node_version = subprocess.check_output([str(node), "--version"], text=True).strip()
+          print(json.dumps({"remotion_project": str(project), "node": str(node), "node_version": node_version, "esbuild_api": str(api), "esbuild_version": pin}, sort_keys=True))
+          Path(sys.argv[3]).write_text("".join("export " + name + "=" + shlex.quote(str(paths[name])) + "\n" for name in names))
+          PYRENDER
+          source "$RUNNER_TEMP/p87-renderer-env"
 
           npx playwright install chromium
           export SAVE_LOOP_ROOT="$stack_root"

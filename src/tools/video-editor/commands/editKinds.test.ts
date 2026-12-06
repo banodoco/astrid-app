@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { act, renderHook } from '@testing-library/react';
 import { createFakeIndexedDB } from 'fake-indexeddb';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import type { CanonicalDocument, CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
+import type { CanonicalDocument, CommitRequest, HistoryPage } from '@/integrations/runtime/timeline-commit-types.ts';
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
 import { buildTimelineData } from '../lib/timeline-data.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
@@ -30,13 +30,42 @@ type CapturedRow = {
   id: string;
   corpus_sha256: string;
   parent_clip_count: number;
-  capture_basis_kind: 'synthetic-cc7-not-persisted';
+  capture_basis_kind: 'synthetic-cc7-not-persisted' | 'runtime-persisted';
   before: CanonicalDocument;
   after: unknown;
   request_body: string;
   idempotency_key: string;
 };
 const captured: CapturedRow[] = [];
+type PersistedSeed = {
+  id: string;
+  corpus_sha256: string;
+  before: CanonicalDocument;
+  head: { revision_id: string; publication_id: string };
+  history: HistoryPage;
+};
+function persistedSeed(id: string): PersistedSeed | undefined {
+  const input = process.env.CC13_PERSISTED_INPUT;
+  if (!input) return undefined;
+  const envelope = JSON.parse(readFileSync(input, 'utf8')) as {
+    schema_version: number; seeds: PersistedSeed[];
+  };
+  expect(envelope.schema_version).toBe(1);
+  expect(envelope.seeds.map(row => row.id)).toEqual(corpus.map(row => row.id));
+  const seed = envelope.seeds.find(row => row.id === id);
+  expect(seed).toBeDefined();
+  expect(seed!.head.revision_id).toBe(seed!.before.parent_revision.revision_id);
+  expect(seed!.history.head).toEqual(seed!.head);
+  expect(seed!.history.next_cursor).toBeNull();
+  const entry = seed!.history.items.find(row => row.publication_id === seed!.head.publication_id);
+  expect(entry).toBeDefined();
+  expect(entry!.revision_id).toBe(seed!.head.revision_id);
+  expect(entry!.intent).toBe('recorded');
+  expect(entry!.receipt?.receipt_id).toBe(seed!.head.publication_id);
+  expect(entry!.receipt?.result).toMatchObject({ canonical_document: seed!.before });
+  expect(seed!.history.items.length).toBeGreaterThan(1);
+  return seed;
+}
 
 describe('CC-13 parent deletion through the actual editor save route (capture tranche)', () => {
   it.each(corpus)('$id: captures the real mounted deletion, including exact sibling bytes', async (seed) => {
@@ -44,7 +73,9 @@ describe('CC-13 parent deletion through the actual editor save route (capture tr
     if (!directory) throw new Error('CC-13 needs CC13_CORPUS_DIR from the exact Agent checkout');
     const bytes = readFileSync(join(directory, seed.id + '.json'));
     expect(digest(bytes)).toBe(seed.sha256);
-    const before = JSON.parse(bytes.toString('utf8')) as CanonicalDocument;
+    const persisted = persistedSeed(seed.id);
+    if (persisted) expect(persisted.corpus_sha256).toBe(seed.sha256);
+    const before = persisted?.before ?? JSON.parse(bytes.toString('utf8')) as CanonicalDocument;
     const raw = before.parent_revision.payload;
     const config = raw.config as unknown as TimelineConfig;
     const registry = raw.registry as unknown as AssetRegistry;
@@ -55,13 +86,13 @@ describe('CC-13 parent deletion through the actual editor save route (capture tr
     const selected = config.clips[1];
     expect(selected.id).toBe('parent-001');
 
-    // The corpus is a synthetic document, not a Runtime receipt. This synthetic
-    // publication ID is only the capture input. Real replay must independently
-    // seed a store and bind the actual verified base pair.
+    // In the joined proof the Runtime creates and reads the actual persisted
+    // head and history first. The diagnostic mode remains explicitly synthetic.
     const head = { projectId: before.project_id, timelineId: before.timeline_id,
-      headRevisionId: before.parent_revision.revision_id, headPublicationId: 'cc13-capture-' + seed.id };
+      headRevisionId: before.parent_revision.revision_id,
+      headPublicationId: persisted?.head.publication_id ?? 'cc13-capture-' + seed.id };
     const initial = { head: { revisionId: head.headRevisionId, publicationId: head.headPublicationId },
-      canonicalDocument: before };
+      canonicalDocument: before, ...(persisted ? { history: persisted.history } : {}) };
     const scope = { realmId: 'cc13-capture', actorId: 'cc13-capture', projectId: head.projectId,
       timelineId: head.timelineId };
     expect(supportsFullV2Commit()).toBe(true);
@@ -159,7 +190,7 @@ describe('CC-13 parent deletion through the actual editor save route (capture tr
       expect(adopted).not.toHaveBeenCalled();
       expect(session.getState().status).not.toBe('saved');
       captured.push({ id: seed.id + ':parent-delete', corpus_sha256: seed.sha256,
-        parent_clip_count: seed.count, capture_basis_kind: 'synthetic-cc7-not-persisted',
+        parent_clip_count: seed.count, capture_basis_kind: persisted ? 'runtime-persisted' : 'synthetic-cc7-not-persisted',
         before, after, request_body: request.body, idempotency_key: request.key });
     } finally {
       releaseTransport?.();
@@ -180,10 +211,11 @@ afterAll(() => {
   const output = process.env.CC13_CAPTURE_OUTPUT;
   const fixture = process.env.CC13_REQUEST_FIXTURE;
   if (output && fixture) throw new Error('Use either capture preparation or fixture comparison, not both');
+  if (process.env.CC13_PERSISTED_INPUT && !output) throw new Error('Persisted capture must emit the exact requests for Runtime replay');
   if (output) {
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, bytes);
-    console.info('CC-13 CAPTURE ONLY sha256=' + digest(bytes));
+    console.info('CC-13 ' + (process.env.CC13_PERSISTED_INPUT ? 'PERSISTED-INPUT CAPTURE (replay required)' : 'CAPTURE ONLY') + ' sha256=' + digest(bytes));
   } else {
     if (!fixture) throw new Error('CC-13 needs the reviewed request fixture or explicit capture-only output');
     expect(bytes.equals(readFileSync(fixture))).toBe(true);

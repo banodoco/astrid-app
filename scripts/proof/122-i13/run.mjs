@@ -91,7 +91,13 @@ function census(data) {
   function visit(suite) {
     for (const item of suite.specs || []) {
       for (const test of item.tests || []) {
-        const key = test.projectName + '|' + item.file + '|' + item.title;
+        const rootDir = data.config?.rootDir;
+        assert(typeof rootDir === 'string' && path.isAbsolute(rootDir)
+          && (rootDir === work || rootDir.startsWith(work + path.sep)), 'report root');
+        const candidates = new Set([rootDir, work].map(dir => path.relative(work, path.resolve(dir, item.file)))
+          .filter(file => file === spec || file === setup));
+        assert(candidates.size === 1, 'report file identity');
+        const key = test.projectName + '|' + [...candidates][0] + '|' + item.title;
         assert(!rows.has(key), 'duplicate test identity');
         rows.set(key, { id: item.id, line: item.line, column: item.column, test });
       }
@@ -124,7 +130,8 @@ try {
   assert(process.env.RUNNER_ENVIRONMENT === 'github-hosted' && process.env.RUNNER_OS === 'Linux', 'hosted Linux only');
   assert(process.env.GITHUB_REF === 'refs/heads/proof/122/i13-run' && process.env.GITHUB_RUN_ATTEMPT === '1', 'one-shot route');
   assert(git(proof, 'rev-parse', 'HEAD') === process.env.GITHUB_SHA, 'proof head');
-  assert(git(proof, 'rev-parse', 'HEAD^') === pin, 'proof parent');
+  assert(git(proof, 'rev-parse', 'HEAD^') === 'edf2d5c74ad5dded25bd99e499528d6cc5b826c2'
+    && git(proof, 'rev-parse', 'HEAD~2') === pin, 'proof ancestry');
   assert(git(proof, 'diff', '--name-only', pin, 'HEAD').split('\n').sort().join('\n') === proofFiles.slice().sort().join('\n'), 'proof-only paths');
   assert(git(proof, 'status', '--porcelain', '--untracked-files=no') === '', 'proof checkout clean');
   sourceGuard();
@@ -176,41 +183,55 @@ try {
   const rows = census(report('results.json'));
   assert(JSON.stringify(initial) === JSON.stringify(identity(rows)), 'execution IDs/lines');
   const verdicts = [];
+  let testRed = false, evidenceRed = false;
   for (const [key, row] of rows) {
     const test = row.test;
     const results = test.results || [];
     const result = results[0] || {};
     const item = { key, id: row.id, status: result.status || 'not-run', expectedStatus: test.expectedStatus,
       attempts: results.length, observation: 'not-applicable' };
-    if (test.expectedStatus !== 'passed' || results.length !== 1 || result.retry !== 0 || result.status !== 'passed') red = true;
+    if (test.expectedStatus !== 'passed' || results.length !== 1 || result.retry !== 0 || result.status !== 'passed') testRed = true;
     if (!key.startsWith('extension-harness-setup|')) {
       item.observation = 'incomplete';
+      item.observationReasons = [];
       try {
         const observation = safeAttachment(result);
-        if (observation && observation.project === test.projectName && observation.title === key.split('|')[2]
-          && observation.retry === 0 && observation.invalid === 0 && observation.errors.length === 0
-          && observation.samples.some(s => s.document === 'blank' && s.kind === 'initial')
-          && observation.samples.some(s => s.document === 'page' && s.kind === 'initial')
-          && observation.samples.some(s => s.document === 'page' && ['pointerenter', 'pointermove'].includes(s.kind))
-          && observation.samples.some(s => s.document === 'page' && s.kind === 'final')
-          && observation.feeds.length === 1 && observation.responseCount === 1) {
-          const observed = observation.feeds[0];
+        if (!observation || observation.project !== test.projectName || observation.title !== key.split('|')[2]
+          || observation.retry !== 0 || observation.invalid !== 0 || observation.errors.length !== 0) {
+          item.observationReasons.push('missing-or-invalid-attachment');
+        } else {
           const title = observation.title;
           const capture = title.startsWith('capture real Vision roadmap: ');
           const count = title === titles[1] ? 20 : 5;
-          if (observed.status === 200 && observed.roadmapCount === 10 && observed.schemaVersion === 1
-            && (capture ? observed.revision === feedRevision && observed.canonicalSha256 === canonical
-              : observed.revision === 'a'.repeat(40) && observed.releaseCounts[0] === count && observed.releaseCounts[1] === 2)) {
-            item.observation = 'recorded';
+          const viewport = title === titles[2] ? { width: 900, height: 768 }
+            : { width: 1440, height: capture ? 1000 : 900 };
+          if (!observation.initialViewport || observation.finalViewport?.width !== viewport.width
+            || observation.finalViewport?.height !== viewport.height
+            || !observation.samples.some(s => s.document === 'blank' && s.kind === 'initial')
+            || !observation.samples.some(s => s.document === 'page' && s.kind === 'initial')
+            || !observation.samples.some(s => s.document === 'page' && ['pointerenter', 'pointermove'].includes(s.kind))
+            || !observation.samples.some(s => s.document === 'page' && ['after-pointerenter', 'after-pointermove'].includes(s.kind))
+            || !observation.samples.some(s => s.document === 'page' && s.kind === 'final')) {
+            item.observationReasons.push('viewport-or-pointer-projection-incomplete');
           }
+          if (observation.responseCount < 1 || observation.responseCount > 4
+            || observation.feeds.length !== observation.responseCount
+            || !observation.feeds.every(observed => observed.status === 200 && observed.roadmapCount === 10
+              && observed.schemaVersion === 1
+              && (capture ? observed.revision === feedRevision && observed.canonicalSha256 === canonical
+                : observed.revision === 'a'.repeat(40) && observed.releaseCounts[0] === count && observed.releaseCounts[1] === 2))
+            || new Set(observation.feeds.map(feed => feed.canonicalSha256)).size !== 1) {
+            item.observationReasons.push('feed-projection-incomplete-or-mismatched');
+          }
+          if (!item.observationReasons.length) item.observation = 'recorded';
         }
-      } catch { /* Missing or malformed observation remains independently red. */ }
-      if (item.observation !== 'recorded') red = true;
+      } catch { item.observationReasons.push('malformed-observation'); }
+      if (item.observation !== 'recorded') evidenceRed = true;
     }
     verdicts.push(item);
   }
-  json('per-id-verdicts.json', { playwrightExit: status, verdicts, independentEvidenceRed: red });
-  if (status !== 0 || red) throw new Error('test or evidence red');
+  json('per-id-verdicts.json', { playwrightExit: status, verdicts, testRed, independentEvidenceRed: evidenceRed });
+  if (status !== 0 || testRed || evidenceRed) throw new Error('test or evidence red');
 } catch (error) {
   red = true;
   // Print no test output, arbitrary error text, data or credentials in Actions

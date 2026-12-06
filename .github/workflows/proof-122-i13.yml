@@ -23,7 +23,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: proof
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Checkout immutable App source
         uses: actions/checkout@v4

@@ -38,10 +38,10 @@ function installObserver() {
       combined: media('(any-hover: hover) and (any-pointer: fine)'),
       detailsPresent: !!details, detailsVisible: visible,
     };
-    void window.__i13ProofRecordV1(value).catch(() => {});
+    if (typeof window.__i13ProofRecordV1 !== 'function') return;
+    return window.__i13ProofRecordV1(value).catch(() => {});
   }
   Object.defineProperty(window, '__i13ProofFinalV1', { value: () => project('final') });
-  project('initial');
   addEventListener('DOMContentLoaded', () => project('loaded'), { once: true, passive: true });
   addEventListener('resize', () => project('resize'), { passive: true });
   for (const kind of ['pointerenter', 'pointermove']) {
@@ -54,6 +54,7 @@ function installObserver() {
       requestAnimationFrame(() => project('after-' + kind, target, pointer, event.isTrusted));
     }, { capture: true, passive: true });
   }
+  return project('initial');
 }
 
 const kinds = ['initial', 'loaded', 'resize', 'pointerenter', 'pointermove', 'after-pointerenter', 'after-pointermove', 'final'];
@@ -79,6 +80,7 @@ export const test = base.extend({
   i13Observation: [async ({ page }, use, info) => {
     const samples = [], feeds = [], pending = [], errors = [];
     let invalid = 0, dropped = 0, responseCount = 0;
+    const initialViewport = page.viewportSize();
     const responseListener = response => {
       if (response.url() !== feedURL) return;
       responseCount += 1;
@@ -134,6 +136,7 @@ export const test = base.extend({
       try {
         writeFileSync(path, JSON.stringify({
           project: info.project.name, title: info.title, retry: info.retry,
+          initialViewport, finalViewport: page.viewportSize(),
           samples, feeds, responseCount, invalid, dropped, errors,
         }, null, 2));
         await info.attach('i13-pointer-feed', { path, contentType: 'application/json' });

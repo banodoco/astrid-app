@@ -839,3 +839,93 @@ describe('isRuntimeCanonicalPayloadConflict classification', () => {
     expect(isRuntimeCanonicalPayloadConflict(fromBody({ ...BODY, message: 'parent composition head is stale', details: { reason: 'stale_head' } }))).toBe(false);
   });
 });
+
+describe('AstridRuntimeClient conditional extension app-state writes', () => {
+  const verifiedAuthority = {
+    actor_id: EXPECTED_IDENTITY.actorId,
+    realm_id: EXPECTED_IDENTITY.realmId,
+    runtime_instance_id: EXPECTED_IDENTITY.runtimeInstanceId,
+    runtime_session_id: 'session-r2-r3',
+  };
+
+  function appStateClient(options: { mismatch?: boolean; healthGate?: Promise<void> } = {}) {
+    const fixture = createTransport();
+    const puts: Array<{ path: string; headers: Record<string, string>; body: unknown }> = [];
+    const transport: Transport = async (method, path, headers, body) => {
+      if (path === '/v1/health' && options.healthGate) await options.healthGate;
+      if (method === 'PUT' && path.startsWith('/v1/app-state/user/')) {
+        const payload = JSON.parse(new TextDecoder().decode(body as Uint8Array));
+        puts.push({ path, headers, body: payload });
+        if (options.mismatch) {
+          return { status: 409, headers: {}, body: json({
+            code: 'conflict', message: 'Authority changed', request_id: 'app-state-mismatch',
+            details: { reason: 'app_state_authority_mismatch' },
+          }) };
+        }
+        return { status: 200, headers: {}, body: json({
+          data: { scope: 'user', actor_id: EXPECTED_IDENTITY.actorId,
+            key: decodeURIComponent(path.slice('/v1/app-state/user/'.length)),
+            content: payload.content, version: payload.expected_version + 1,
+            created_at: '2026-09-11T00:00:00Z', updated_at: '2026-09-11T00:00:00Z' },
+          receipt: null,
+        }) };
+      }
+      return fixture.transport(method, path, headers, body);
+    };
+    return { client: new AstridRuntimeClient({
+      baseUrl: 'http://runtime.test', expectedIdentity: EXPECTED_IDENTITY, transport,
+    }), puts, requests: fixture.requests };
+  }
+
+  it('sends the original verified tuple even when the caller changes it during negotiation', async () => {
+    let release!: () => void;
+    const healthGate = new Promise<void>(resolve => { release = resolve; });
+    const { client, puts } = appStateClient({ healthGate });
+    // Deliberately use a caller session distinct from the negotiated session.
+    // This is an explicit wire condition, not authority manufactured by the client.
+    const authority = { ...verifiedAuthority, runtime_session_id: 'verified-earlier-session' };
+    const original = { ...authority };
+    const pending = client.updateUserAppState('ext.demo', { enabled: true }, 7, authority);
+    Object.assign(authority, {
+      actor_id: 'replacement-actor', realm_id: 'replacement-realm',
+      runtime_instance_id: 'replacement-instance', runtime_session_id: 'replacement-session',
+    });
+    release();
+    await expect(pending).resolves.toMatchObject({ version: 8, content: { enabled: true } });
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual({
+      path: '/v1/app-state/user/ext.demo',
+      headers: expect.objectContaining({ 'Content-Type': 'application/json', 'Idempotency-Key': expect.any(String) }),
+      body: { content: { enabled: true }, expected_version: 7, expected_authority: original },
+    });
+    expect(puts[0].headers['Idempotency-Key']).toBeTruthy();
+  });
+
+  it('refuses missing, malformed and non-extension conditions before any transport', async () => {
+    const { client, puts, requests } = appStateClient();
+    await expect(client.updateUserAppState('ext.demo', {}, 0)).rejects.toThrow('expected_authority');
+    await expect(client.updateUserAppState('ext.demo', {}, 0, { ...verifiedAuthority, runtime_session_id: '' })).rejects.toThrow('expected_authority');
+    await expect(client.updateUserAppState('ui.panes', {}, 0, verifiedAuthority)).rejects.toThrow('expected_authority');
+    expect(puts).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it('preserves ordinary non-extension PUT serialization and idempotency', async () => {
+    const { client, puts } = appStateClient();
+    await expect(client.updateUserAppState('ui.panes', { open: true }, 2)).resolves.toMatchObject({ version: 3 });
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ content: { open: true }, expected_version: 2 });
+    expect(puts[0].headers['Idempotency-Key']).toBeTruthy();
+  });
+
+  it('surfaces the typed authority mismatch without rebasing or retrying', async () => {
+    const { client, puts, requests } = appStateClient({ mismatch: true });
+    const error = await client.updateUserAppState('ext.demo', {}, 2, verifiedAuthority).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 409, request_id: 'app-state-mismatch', details: { reason: 'app_state_authority_mismatch' },
+    });
+    expect(puts).toHaveLength(1);
+    expect(requests.filter(request => request.path.startsWith('/v1/app-state/user/'))).toEqual([]);
+  });
+});

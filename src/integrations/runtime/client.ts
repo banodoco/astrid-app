@@ -30,6 +30,7 @@ import {
   type Transport,
   type RequestBody,
   type DocumentPin,
+  type AppStateAuthority,
 } from './generated.ts';
 import {
   RUNTIME_ACCEPTED_SCHEMA_DIGESTS,
@@ -935,8 +936,19 @@ export class AstridRuntimeClient {
 
   /** One actor-owned app-state record (absent reads as version 0 with null content). */
   async getUserAppState(key: string) { return this.withSession(() => this.client.getUserAppState(key)); }
-  async updateUserAppState(key: string, content: Record<string, unknown>, expectedVersion: number) {
-    return this.withMutation(() => this.client.updateUserAppState(key, content, expectedVersion, idempotencyKey()));
+  async updateUserAppState(key: string, content: Record<string, unknown>, expectedVersion: number, expectedAuthority?: AppStateAuthority) {
+    if (key.startsWith('ext.') !== (expectedAuthority !== undefined)) {
+      throw new Error('expected_authority is required for extension app-state and forbidden otherwise');
+    }
+    // Capture the caller's verified authority before negotiation or mutation awaits.
+    // Never derive a replacement condition from a later session.
+    const authority = expectedAuthority === undefined ? undefined : Object.freeze({ ...expectedAuthority });
+    if (authority !== undefined && (Object.keys(authority).length !== 4
+      || [authority.actor_id, authority.realm_id, authority.runtime_instance_id, authority.runtime_session_id]
+        .some(value => typeof value !== 'string' || value.length === 0))) {
+      throw new Error('expected_authority must contain the four verified identity fields');
+    }
+    return this.withMutation(() => this.client.updateUserAppState(key, content, expectedVersion, idempotencyKey(), authority));
   }
 
   async listDocuments(projectId: string, cursor?: string, limit = 50, kind?: string) { return this.withSession(() => this.client.listDocuments(projectId, cursor, limit, kind)); }

@@ -9,7 +9,7 @@ import { createTimelineCommandSession } from './commitSession.ts';
 import { createCommitOutbox, toOutboxJson, type OutboxRecord, type OutboxRequest } from './commitOutbox.ts';
 import type { TimelineCommandBasis } from '../data/DataProvider.ts';
 import { createFakeIndexedDB } from 'fake-indexeddb';
-import type { CanonicalDocument } from '@/integrations/runtime/generated.ts';
+import { ApiError, type CanonicalDocument } from '@/integrations/runtime/generated.ts';
 import type { EditCommand, JSON, MediaSelection, VerifiedMedia } from '@/integrations/runtime/timeline-commit-types.ts';
 import { authoringBundleFromDocument } from './authoringBundle.ts';
 import { captureOccurrenceAddMedia, finishOccurrenceAddMedia } from './occurrenceMediaCapture.ts';
@@ -538,7 +538,7 @@ describe('real clip move session through the Runtime HTTP boundary', () => {
     expect(recovered.accepted).toEqual(beforeClose.accepted);
     await reopened.dispose();
   });
-  it.each((['conflict', 'refused', 'validation', 'authorization'] as const).flatMap((fault) =>
+  it.each((['conflict', 'refused', 'validation'] as const).flatMap((fault) =>
     [true, false].map((pending) => ({ fault, pending }))))(
     'retains typed $fault on recovery with pending request: $pending', async ({ fault, pending }) => {
       const env = await environment();
@@ -568,6 +568,91 @@ describe('real clip move session through the Runtime HTTP boundary', () => {
       expect(retained.pending).toEqual(saved.pending);
       await reopened.dispose();
     });
+  it.each([401, 403])('retries authorization HTTP %s with exact reserved bytes and ordered suffix', async (status) => {
+    const env = await environment();
+    const commit = env.provider.commitTimeline.bind(env.provider);
+    const send = vi.spyOn(env.provider, 'commitTimeline')
+      .mockRejectedValue(new ApiError(status, 'authorization', 'Sign in again'));
+    const session = await env.mount();
+    try {
+      env.move(session, 5);
+      env.move(session, 7);
+      await vi.waitFor(() => expect(session.getState().status).toBe('retry'));
+      const [retained] = await env.outboxes.list(scope);
+      expect(retained.intents).toHaveLength(2);
+      expect(retained.intents.every(intent => intent.conflict === undefined)).toBe(true);
+      expect(retained.pending?.outcome).toMatchObject({ kind: 'retry', error: { kind: 'authorization' } });
+      const request = retained.pending!.request;
+      expect(retained.pending!.intentId).toBe(retained.intents[0].id);
+      expect(retained.intents[1].basis).toEqual({ after: retained.intents[0].id });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(send.mock.calls[0][0])).toBe(request.body);
+      expect(send.mock.calls[0][1]).toBe(request.key);
+      expect(session.getState()).toMatchObject({ status: 'retry', canDiscardRejected: false });
+      send.mockImplementation(commit);
+      await session.retry();
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(JSON.stringify(send.mock.calls[1][0])).toBe(request.body);
+      expect(send.mock.calls[1][1]).toBe(request.key);
+      const [prefix, suffix] = env.commits();
+      expect(env.commits()).toHaveLength(2);
+      expect(prefix).toMatchObject({ bodyText: request.body, key: request.key });
+      expect(prefix.body?.commands[0].args).toMatchObject({ on: 5 });
+      expect(suffix.body).toMatchObject({ base_publication_id: 'p1', commands: [{ args: { on: 7 } }] });
+      expect(suffix.key).not.toBe(request.key);
+      expect(session.getState().status).toBe('saved');
+      const [settled] = await env.outboxes.list(scope);
+      expect(settled.intents).toEqual([]);
+      expect(settled.pending).toBeUndefined();
+      expect(settled.accepted).toMatchObject({ intentId: retained.intents[1].id, head: { publicationId: 'p2' } });
+      expect(env.current().config.clips[0].at).toBe(7);
+      await expect(session.flush()).resolves.toMatchObject({ publicationId: 'p2' });
+      await session.retry();
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(env.commits()).toHaveLength(2);
+    } finally { await session.dispose(); send.mockRestore(); }
+  });
+
+  it('retains a legacy authorization rejection without exact reserved bytes and never sends', async () => {
+    const env = await environment();
+    const first = await env.mount();
+    let ownerId: string;
+    try {
+      env.setFault('authorization');
+      env.move(first, 5);
+      env.move(first, 7);
+      await vi.waitFor(() => expect(first.getState().status).toBe('retry'));
+      const [original] = await env.outboxes.list(scope);
+      expect(original.intents).toHaveLength(2);
+      expect(original.pending?.request).toBeDefined();
+      ownerId = original.ownerId;
+    } finally { await first.dispose(); }
+    const error = { kind: 'authorization', message: 'Sign in again' };
+    await editOwner(env, record => {
+      delete record.pending;
+      for (const intent of record.intents) intent.conflict = error;
+    });
+    const [legacy] = await env.outboxes.list(scope);
+    expect(legacy.pending).toBeUndefined();
+    expect(legacy.intents.map(intent => intent.conflict)).toEqual([error, error]);
+    const sent = structuredClone(env.commits());
+    expect(sent).toHaveLength(1);
+    env.setFault(null);
+    const reopened = await env.mount();
+    try {
+      await reopened.recover(ownerId!);
+      expect(reopened.getState()).toMatchObject({ status: 'error', error: error.message, canUndo: false });
+      await reopened.retry();
+      await expect(reopened.flush()).rejects.toThrow(error.message);
+      expect(reopened.getState()).toMatchObject({ status: 'error', error: error.message, canUndo: false });
+      expect(env.commits()).toEqual(sent);
+      const [retained] = await env.outboxes.list(scope);
+      expect(retained.intents).toEqual(legacy.intents);
+      expect(retained.pending).toBeUndefined();
+      expect(retained.accepted).toEqual(legacy.accepted);
+    } finally { await reopened.dispose(); }
+  });
+
   it('keeps newer observed C when an old A acknowledgement arrives', async () => {
     const env = await environment();
     const session = await env.mount();

@@ -7,14 +7,6 @@
       "issue": "https://github.com/banodoco/astrid-dev/issues/2692",
       "owner": "Plan 63 manager",
       "expiry": "2026-12-17"
-    },
-    {
-      "id": "P63-DS3-RETRY",
-      "file": "src/tools/video-editor/commands/saveModel.test.ts",
-      "title": "retries legacy authorization, 401 and head_busy without losing the request",
-      "issue": "https://github.com/banodoco/astrid-dev/issues/2692",
-      "owner": "Plan 63 manager",
-      "expiry": "2026-12-17"
     }
   ],
   "three-products": [

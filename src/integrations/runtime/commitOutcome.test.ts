@@ -14,6 +14,10 @@ type ProducerReply = {
   expected: string;
 };
 
+// Accepted Agent DS-4 fixture: release/17/plan-121 merge 17405482744c515a17b4c5bdf7020b95035a5a14
+// Source: tests/fixtures/runtime-responses/commit_outcomes.json; Git blob 0031250b0c87d4fd1720a28cdb3e8c1dff8ed0ee.
+// Agent's expected column includes its contextual recovery decisions (unknown).
+// The App decoder is a four-state wire classifier, not that recovery validator.
 const fixtureBytes = readFileSync(resolve(process.cwd(), 'src/integrations/runtime/__fixtures__/commit-outcome-replies.json'));
 const producerReplies = JSON.parse(fixtureBytes.toString('utf8')) as ProducerReply[];
 
@@ -32,18 +36,31 @@ const APP_EXPECTED_BY_ID: Record<string, CommitOutcome> = {
   'typed-moved-malformed-head': 'moved',
   'malformed-reason': 'refused',
   'malformed-status': 'unavailable',
+  'legacy-refused-no-outcome': 'refused',
+  'legacy-conflict-distinct-head': 'moved',
+  'legacy-conflict-same-head': 'moved',
+  'typed-moved-unavailable-code': 'moved',
+  'typed-moved-foreign-base': 'moved',
+  'typed-moved-incomplete-base': 'moved',
+  'typed-dependency-unavailable': 'unavailable',
+  'legacy-403-no-outcome': 'unavailable',
+  'legacy-408-no-outcome': 'unavailable',
+  'legacy-429-no-outcome': 'unavailable',
 };
 
 describe('decodeCommitOutcome', () => {
   it('preserves the exact Agent parity fixture and its producer-side expectations', () => {
     expect(createHash('sha256').update(fixtureBytes).digest('hex'))
-      .toBe('3077800d5a6937ba5ab48632bc25e33fabfbb1f705bc1f63ed6d811eb05624ae');
-    expect(producerReplies).toHaveLength(14);
-    expect(producerReplies.filter(reply => reply.expected === 'unknown')).toHaveLength(9);
+      .toBe('dfd94d124576764dbc734fdba199f6c5285d957de61848fd03a300c4631bd170');
+    expect(producerReplies).toHaveLength(24);
+    expect(producerReplies.filter(reply => reply.expected === 'unknown')).toHaveLength(20);
     expect(producerReplies.map(reply => reply.expected)).toEqual([
-      'unavailable', 'unavailable', 'unavailable', 'unavailable', 'unknown', 'unknown', 'unknown',
+      'unavailable', 'unknown', 'unavailable', 'unknown', 'unknown', 'unknown', 'unknown',
       'unknown', 'refused', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown',
+      'unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unavailable',
+      'unknown', 'unknown', 'unknown',
     ]);
+    expect(producerReplies.map(reply => reply.id)).toEqual(Object.keys(APP_EXPECTED_BY_ID));
   });
 
   it.each(producerReplies)('decodes Agent reply $id using the App four-state contract', (reply) => {

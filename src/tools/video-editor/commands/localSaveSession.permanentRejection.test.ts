@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/integrations/runtime/generated.ts';
 import type { CanonicalDocument } from '@/integrations/runtime/generated.ts';
-import { environment, h0 } from './__tests__/localSaveSessionEnvironment.ts';
+import { environment, h0, scope } from './__tests__/localSaveSessionEnvironment.ts';
+import { type OutboxRecord } from './commitOutbox.ts';
 
 // A second, independent edit on top of the canonical head (label only).
 function laterDocument(base: CanonicalDocument, label: string): CanonicalDocument {
@@ -59,6 +60,71 @@ describe('local save permanent rejections', () => {
     expect(env.send).toHaveBeenCalledTimes(1);
     expect(session.getState()).toMatchObject({ status: 'error',
       error: { kind: 'unsupported_route', message: expect.stringContaining('does not support this save') } });
+  });
+
+  it.each([401, 403])('retries HTTP %s with the original request and idempotency key', async (status) => {
+    const env = environment();
+    const session = await env.mount();
+    try {
+      await env.append(session);
+      env.send.mockRejectedValueOnce(new ApiError(status, 'http_error', `HTTP ${status}`));
+      await expect(session.flush()).rejects.toThrow('remain unacknowledged');
+      expect(session.getState().status).toBe('retry');
+      const [retained] = await env.outboxes.list(scope);
+      expect(retained.pending?.outcome?.kind).toBe('retry');
+      expect(retained.intents).toHaveLength(1);
+      expect(retained.intents[0].conflict).toBeUndefined();
+      const request = retained.pending!.request;
+      expect(env.send.mock.calls[0]).toEqual([JSON.parse(request.body), request.key]);
+      env.send.mockResolvedValueOnce(env.accepted(env.pair.after, { revisionId: 'r1', publicationId: 'p1' }));
+      await expect(session.flush()).resolves.toMatchObject({ head: { revisionId: 'r1', publicationId: 'p1' } });
+      expect(env.send.mock.calls).toEqual([[JSON.parse(request.body), request.key], [JSON.parse(request.body), request.key]]);
+      expect(session.getState().status).toBe('saved');
+      const [settled] = await env.outboxes.list(scope);
+      expect(settled.intents).toHaveLength(0);
+      expect(settled.pending).toBeUndefined();
+      expect(settled.accepted?.intentId).toBe(retained.intents[0].id);
+    } finally { await session.dispose(); }
+  });
+
+  it.each([false, true])('recovers the exact legacy authorization request and suffix (propagated conflict: %s)', async (propagated) => {
+    const env = environment();
+    const first = await env.mount();
+    const suffix = laterDocument(env.pair.after, 'Suffix');
+    let original!: OutboxRecord;
+    try {
+      await env.append(first);
+      await first.appendDocument({ before: env.pair.after, after: suffix, label: 'Suffix',
+        roots: [{ ref: 'parent', revisionId: h0.revisionId, contentDigest: env.pair.document.parent_revision.content_digest }],
+        step: { id: 'suffix-step', label: 'Suffix', intent: 'Update suffix', tags: [] } });
+      env.send.mockRejectedValueOnce(new ApiError(401, 'unauthorized', 'Sign in again'));
+      await expect(first.flush()).rejects.toThrow('remain unacknowledged');
+      [original] = await env.outboxes.list(scope);
+    } finally { await first.dispose(); }
+    const request = original.pending!.request;
+    const error = { kind: 'authorization', message: 'Sign in again' };
+    const legacy: OutboxRecord = { ...original,
+      intents: original.intents.map(intent => ({ ...intent, ...(propagated ? { conflict: error } : {}) })),
+      pending: { ...original.pending!, outcome: { kind: 'rejected', error } } };
+    expect(legacy.intents).toHaveLength(2);
+    await env.putRow(legacy);
+    const reopened = await env.mount();
+    try {
+      env.send.mockResolvedValueOnce(env.accepted(env.pair.after, { revisionId: 'r1', publicationId: 'p1' }))
+        .mockResolvedValueOnce(env.accepted(suffix, { revisionId: 'r2', publicationId: 'p2' }));
+      await reopened.recover(legacy.ownerId);
+      expect(env.send).toHaveBeenCalledTimes(3);
+      expect(env.send.mock.calls[1]).toEqual([JSON.parse(request.body), request.key]);
+      expect(env.send.mock.calls[2][0]).toMatchObject({ base_revision_id: 'r1', base_publication_id: 'p1', label: 'Suffix' });
+      expect(env.send.mock.calls[2][1]).not.toBe(request.key);
+      expect(reopened.getState().status).toBe('saved');
+      const [settled] = await env.outboxes.list(scope);
+      expect(settled.intents).toHaveLength(0);
+      expect(settled.pending).toBeUndefined();
+      expect(settled.accepted?.intentId).toBe(legacy.intents[1].id);
+      await reopened.flush();
+      expect(env.send).toHaveBeenCalledTimes(3);
+    } finally { await reopened.dispose(); }
   });
 
   it.each([

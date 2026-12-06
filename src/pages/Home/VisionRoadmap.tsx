@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type MouseEvent, type PointerEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { PublicVisionMilestone, PublicVisionProject, PublicVisionRoadmapRelease } from './publicVisionContent';
 import { VisionRoadmapSigil } from './VisionRoadmapSigil';
@@ -8,7 +8,7 @@ type Target =
   | { kind: 'milestone'; milestone: PublicVisionMilestone }
   | { kind: 'group'; milestone: PublicVisionMilestone }
   | { kind: 'release'; milestone: PublicVisionMilestone; release: PublicVisionRoadmapRelease };
-type Interaction = 'hover' | 'tap' | 'keyboard';
+type Interaction = 'hover' | 'tap' | 'focus' | 'keyboard';
 type OpenTarget = { target: Target; anchor: HTMLButtonElement; mode: Interaction };
 type OpenRelease = { release: PublicVisionRoadmapRelease; anchor: HTMLButtonElement; mode: Interaction };
 const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
@@ -44,10 +44,11 @@ function ReleaseMark({ release }: { release: PublicVisionRoadmapRelease }) {
   return <span aria-hidden="true" className="astrid-roadmap-mark" data-kind={release.kind} data-state={release.state} />;
 }
 
-function ReleaseRow({ release, selected, onHover, onActivate }: {
+function ReleaseRow({ release, selected, onHover, onFocus, onActivate }: {
   release: PublicVisionRoadmapRelease;
   selected: boolean;
   onHover: (event: PointerEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
+  onFocus: (event: FocusEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
   onActivate: (event: MouseEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
 }) {
   return <li className="astrid-roadmap-release-row">
@@ -55,6 +56,7 @@ function ReleaseRow({ release, selected, onHover, onActivate }: {
       aria-controls={selected ? 'astrid-roadmap-release-details' : undefined}
       onPointerEnter={event => onHover(event, release)}
       onPointerMove={event => onHover(event, release)}
+      onFocus={event => onFocus(event, release)}
       onClick={event => onActivate(event, release)}>
       <ReleaseMark release={release} />
       <span className="astrid-roadmap-release-copy">
@@ -82,11 +84,12 @@ function ProjectLinks({ ids, projects, title, targeted = false }: {
   </div> : null;
 }
 
-function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onReleaseActivate }: {
+function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onReleaseFocus, onReleaseActivate }: {
   target: Target;
   projects: Map<string, PublicVisionProject>;
   selectedRelease?: number;
   onReleaseHover: (event: PointerEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
+  onReleaseFocus: (event: FocusEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
   onReleaseActivate: (event: MouseEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => void;
 }) {
   const milestone = target.milestone;
@@ -112,7 +115,7 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
       <h4>{target.kind === 'group' ? 'In release order' : 'Releases toward ' + milestone.version}</h4>
       <ol className="astrid-roadmap-release-list">{milestone.releases.map(release =>
         <ReleaseRow key={release.number} release={release} selected={selectedRelease === release.number}
-          onHover={onReleaseHover} onActivate={onReleaseActivate} />)}</ol>
+          onHover={onReleaseHover} onFocus={onReleaseFocus} onActivate={onReleaseActivate} />)}</ol>
     </>}
     {target.kind === 'milestone' && <>
       <ProjectLinks ids={milestone.targetedProjectIds} projects={projects} title={'Targeted projects (' + milestone.targetedProjectIds.length + ')'} targeted />
@@ -133,6 +136,7 @@ export function VisionRoadmap({ milestones, projects }: {
   const active = useRef<OpenTarget | null>(null);
   const activeRelease = useRef<OpenRelease | null>(null);
   const pointer = useRef('');
+  const restoringFocus = useRef(false);
   const primaryScrollTime = useRef(-Infinity);
   const primaryPlacement = useRef<{ side: 'left' | 'right'; topLimit: number; bottomLimit: number; childWidth: number } | null>(null);
   const [open, setOpen] = useState<OpenTarget | null>(null);
@@ -147,12 +151,21 @@ export function VisionRoadmap({ milestones, projects }: {
     window.clearTimeout(releaseTimer.current);
     releaseTimer.current = undefined;
   }
+  // Returning focus after dismissal must not reopen the same disclosure.
+  function restoreAnchorFocus(anchor?: HTMLButtonElement) {
+    restoringFocus.current = true;
+    try { anchor?.focus({ preventScroll: true }); }
+    finally { restoringFocus.current = false; }
+  }
+  function isKeyboardFocus(event: FocusEvent<HTMLButtonElement>) {
+    return !restoringFocus.current && event.currentTarget.matches(':focus-visible');
+  }
   function closeRelease(restoreFocus = false) {
     cancelReleaseClose();
     const previous = activeRelease.current;
     activeRelease.current = null;
     setSecondary(null);
-    if (restoreFocus) window.requestAnimationFrame(() => previous?.anchor.focus({ preventScroll: true }));
+    if (restoreFocus) window.requestAnimationFrame(() => restoreAnchorFocus(previous?.anchor));
   }
   function dismiss(restoreFocus = false) {
     cancelClose();
@@ -160,7 +173,7 @@ export function VisionRoadmap({ milestones, projects }: {
     const previous = active.current;
     active.current = null;
     setOpen(null);
-    if (restoreFocus) previous?.anchor.focus({ preventScroll: true });
+    if (restoreFocus) restoreAnchorFocus(previous?.anchor);
   }
   function deferClose() {
     if (active.current?.mode !== 'hover' || closeTimer.current !== undefined) return;
@@ -198,7 +211,7 @@ export function VisionRoadmap({ milestones, projects }: {
     // are explicit toggles, independent of the browser's synthetic hover.
     const mode: Interaction = event.detail === 0 ? 'keyboard'
       : pointer.current === 'touch' || pointer.current === 'pen' || !canHover() ? 'tap' : 'hover';
-    if (mode !== 'hover' && active.current?.mode !== 'hover' &&
+    if (mode !== 'hover' && active.current?.mode !== 'hover' && active.current?.mode !== 'focus' &&
         active.current && keyFor(active.current.target) === keyFor(target)) {
       dismiss();
       return;
@@ -209,7 +222,8 @@ export function VisionRoadmap({ milestones, projects }: {
   function activateRelease(event: MouseEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) {
     const mode: Interaction = event.detail === 0 ? 'keyboard'
       : pointer.current === 'touch' || pointer.current === 'pen' || !canHover() ? 'tap' : 'hover';
-    if (mode !== 'hover' && activeRelease.current?.release.number === release.number) {
+    if (mode !== 'hover' && activeRelease.current?.mode !== 'focus' && activeRelease.current?.mode !== 'hover' &&
+        activeRelease.current?.release.number === release.number) {
       closeRelease(true);
       return;
     }
@@ -361,12 +375,18 @@ export function VisionRoadmap({ milestones, projects }: {
       if (event.pointerType === 'mouse' && canHover()) show(target, event.currentTarget, 'hover');
     },
     onPointerLeave: deferClose,
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+      if (isKeyboardFocus(event)) show(target, event.currentTarget, 'focus');
+    },
     onClick: (event: MouseEvent<HTMLButtonElement>) => activate(event, target),
   });
   const releaseBindings = {
     onReleaseHover: (event: PointerEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => {
       if (event.pointerType === 'mouse' && canHover() &&
           performance.now() - primaryScrollTime.current > 160) showRelease(release, event.currentTarget, 'hover');
+    },
+    onReleaseFocus: (event: FocusEvent<HTMLButtonElement>, release: PublicVisionRoadmapRelease) => {
+      if (isKeyboardFocus(event)) showRelease(release, event.currentTarget, 'focus');
     },
     onReleaseActivate: activateRelease,
   };
@@ -461,7 +481,7 @@ export function VisionRoadmap({ milestones, projects }: {
         onWheel={() => {
           primaryScrollTime.current = performance.now();
           cancelClose();
-          if (activeRelease.current?.mode === 'hover') closeRelease();
+          if (activeRelease.current?.mode === 'hover' || activeRelease.current?.mode === 'tap') closeRelease();
         }}>
         <RoadmapDetails target={open.target} projects={projectMap} selectedRelease={secondary?.release.number} {...releaseBindings} />
       </div>

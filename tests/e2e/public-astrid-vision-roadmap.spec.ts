@@ -9,6 +9,17 @@ const folder = 'test-results/vision-captures';
 const details = (page: Page) => page.getByRole('region', { name: 'Roadmap details' });
 const releaseDetails = (page: Page) => page.getByRole('region', { name: 'Release details', exact: true });
 
+// Viewport resizing does not change the project's input capabilities.
+async function openDetails(target: ReturnType<Page['locator']>, hasTouch: boolean, position?: { x: number; y: number }) {
+  if (hasTouch) await target.tap({ position });
+  else await target.hover({ position });
+}
+
+async function leaveDetails(page: Page, hasTouch: boolean) {
+  if (hasTouch) await page.touchscreen.tap(1, 1);
+  else await page.mouse.move(1, 1);
+}
+
 async function expectWithinViewport(page: Page, selector: ReturnType<Page['locator']>) {
   const rect = await selector.boundingBox();
   expect(rect).not.toBeNull();
@@ -31,7 +42,7 @@ async function showRoadmap(page: Page, feed: PublicVisionContent) {
   return roadmap;
 }
 
-test('releases lead into their milestone, with compact hover and keyboard details', async ({ page }) => {
+test('releases lead into their milestone, with compact hover and keyboard details', async ({ page, hasTouch }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const roadmap = await showRoadmap(page, roadmapVisionFixture());
   expect(await roadmap.evaluate(element => element.previousElementSibling?.id)).toBe('astrid-vision-standards');
@@ -70,7 +81,7 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   expect(await roadmap.locator('.astrid-vision-section-head').evaluate(el => getComputedStyle(el).borderBottomWidth)).toBe('0px');
   expect(await roadmap.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
 
-  await group.hover();
+  await openDetails(group, hasTouch);
   await expect(details(page).getByRole('heading', { name: '5 releases' })).toBeVisible();
   expect(await roadmap.evaluate(el => Number(getComputedStyle(el).zIndex))).toBeGreaterThan(await page.locator('#astrid-vision-contribute').evaluate(el => Number(getComputedStyle(el).zIndex)));
   expect(await details(page).evaluate(el => {
@@ -86,20 +97,23 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(details(page).locator('.astrid-roadmap-release-row a')).toHaveCount(0);
   await expect(details(page).locator('.astrid-roadmap-release-chevron')).toHaveCount(5);
   await expectWithinViewport(page, details(page));
-  await details(page).getByRole('button', { name: /^R16 / }).hover();
+  await openDetails(details(page).getByRole('button', { name: /^R16 / }), hasTouch);
   await expect(releaseDetails(page)).toBeVisible();
   await expect(releaseDetails(page)).toContainText('The intended release highlight.');
   await expect(releaseDetails(page).getByRole('link', { name: /Read release brief/ })).toHaveAttribute('href', /\/releases\/16\.md$/);
   await expect(releaseDetails(page).getByRole('button', { name: 'Back' })).toHaveCount(0);
   await expectWithinViewport(page, releaseDetails(page));
-  await releaseDetails(page).getByRole('link', { name: /Read release brief/ }).hover();
+  const releaseLink = releaseDetails(page).getByRole('link', { name: /Read release brief/ });
+  // Focus the link on touch without following its external URL.
+  if (hasTouch) await releaseLink.focus();
+  else await releaseLink.hover();
   await expect(releaseDetails(page)).toBeVisible();
   await expect(details(page)).toBeVisible();
-  await page.mouse.move(1, 1);
+  await leaveDetails(page, hasTouch);
   await expect(releaseDetails(page)).toHaveCount(0);
   await expect(details(page)).toHaveCount(0);
 
-  await first.hover();
+  await openDetails(first, hasTouch);
   await expect(details(page).getByRole('heading', { name: 'How we will prove it' })).toBeVisible();
   await expectWithinViewport(page, details(page));
   await expect(details(page)).toContainText('The intended creative outcome for 0.1.');
@@ -118,13 +132,18 @@ test('releases lead into their milestone, with compact hover and keyboard detail
 
   // The full lower milestone cell is a hit target, not only the plus icon.
   const secondBox = await second.boundingBox();
-  await second.hover({ position: { x: 8, y: secondBox!.height - 10 } });
+  await openDetails(second, hasTouch, { x: 8, y: secondBox!.height - 10 });
   await expect(details(page).getByRole('heading', { name: 'Proven and fast' })).toBeVisible();
   await expectWithinViewport(page, details(page));
-  await page.mouse.move(1, 1);
+  await leaveDetails(page, hasTouch);
   await expect(details(page)).toHaveCount(0);
 
   await r17.focus();
+  // Establish real keyboard modality, even after a touch interaction.
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(r17).toBeFocused();
+  await expect(details(page)).toContainText('The intended release highlight.');
   await page.keyboard.press('Enter');
   await expect(details(page)).toContainText('The intended release highlight.');
   await expect(details(page).getByRole('link', { name: /Read release brief/ })).toHaveAttribute('href', /\/releases\/17\.md$/);
@@ -133,7 +152,7 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(details(page)).toHaveCount(0);
 });
 
-test('scrolling a long release list stays stable when release hover details change', async ({ page }) => {
+test('scrolling a long release list stays stable when release hover details change', async ({ page, hasTouch }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const feed = roadmapVisionFixture();
   const milestone = feed.roadmap![0];
@@ -148,11 +167,15 @@ test('scrolling a long release list stays stable when release hover details chan
     githubUrl: release.githubUrl.replace(/\d+\.md$/, (21 + i) + '.md'),
   }));
   const roadmap = await showRoadmap(page, feed);
-  await roadmap.getByRole('button', { name: '20 releases toward 0.1' }).hover();
+  await openDetails(roadmap.getByRole('button', { name: '20 releases toward 0.1' }), hasTouch);
   const list = details(page).locator('.astrid-roadmap-detail-body');
   await expect(list).toBeVisible();
   expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-  await list.hover();
+  // Wheel remains the original scroll control; position it without opening a row.
+  if (hasTouch) {
+    const box = (await list.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  } else await list.hover();
   await page.mouse.wheel(0, 180);
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   // Wait for the wheel/hover arbitration window before deliberately hovering a row.
@@ -167,8 +190,13 @@ test('scrolling a long release list stays stable when release hover details chan
     const r = row.getBoundingClientRect();
     return { x: r.left + 20, y: r.top + r.height / 2, scroll: el.scrollTop };
   });
-  await page.mouse.move(position.x - 18, position.y);
-  await page.mouse.move(position.x, position.y);
+  if (hasTouch) {
+    await page.touchscreen.tap(position.x, position.y);
+    await page.mouse.move(position.x, position.y); // retain the wheel target
+  } else {
+    await page.mouse.move(position.x - 18, position.y);
+    await page.mouse.move(position.x, position.y);
+  }
   await expect(releaseDetails(page)).toBeVisible();
   expect(await list.evaluate(el => el.scrollTop)).toBeCloseTo(position.scroll, 0);
   await page.mouse.wheel(0, 100);
@@ -217,7 +245,7 @@ test('phone roadmap follows the vertical page flow and opens details by tap', as
   await expect(details(page)).toHaveCount(0);
 });
 
-test('tablet exposes an explicit horizontal scroll control and keeps cards inside the viewport', async ({ page }) => {
+test('tablet exposes an explicit horizontal scroll control and keeps cards inside the viewport', async ({ page, hasTouch }) => {
   await page.setViewportSize({ width: 900, height: 768 });
   const roadmap = await showRoadmap(page, roadmapVisionFixture());
   const range = roadmap.getByRole('slider', { name: 'Scroll roadmap horizontally' });
@@ -231,14 +259,14 @@ test('tablet exposes an explicit horizontal scroll control and keeps cards insid
   await expect.poll(() => roadmap.locator('.astrid-roadmap-scroll').evaluate(el => Math.abs(el.scrollWidth - el.clientWidth - el.scrollLeft))).toBeLessThan(2);
   await page.keyboard.press('Home');
   await expect.poll(() => roadmap.locator('.astrid-roadmap-scroll').evaluate(el => el.scrollLeft)).toBeLessThan(2);
-  await roadmap.getByRole('button', { name: '5 releases toward 0.1' }).hover();
+  await openDetails(roadmap.getByRole('button', { name: '5 releases toward 0.1' }), hasTouch);
   await expectWithinViewport(page, details(page));
 });
 
 // Separate captures so a failed assertion in one state never withholds the others.
 for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 'individual-release', 'future-milestone', 'tablet-rest',
   'phone-rest', 'phone-release-group', 'phone-release-drilldown', 'phone-milestone', 'phone-individual-release', 'phone-future'] as const) {
-  test('capture real Vision roadmap: ' + state, async ({ page }, info) => {
+  test('capture real Vision roadmap: ' + state, async ({ page, hasTouch }, info) => {
     const file = process.env.PUBLIC_VISION_FEED_FILE;
     const feed = file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
       : await (await page.request.get(FEED)).json() as PublicVisionContent;
@@ -258,12 +286,12 @@ for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 
     if (target) {
       await target.scrollIntoViewIfNeeded();
       if (phone) await target.click();
-      else await target.hover();
+      else await openDetails(target, hasTouch);
       await expect(details(page)).toBeVisible();
       if (state.endsWith('release-drilldown') || (phone && state.endsWith('individual-release'))) {
         const row = details(page).getByRole('button', { name: phone && state.endsWith('individual-release') ? /^R17 / : /^R16 / });
         if (phone) await row.click();
-        else await row.hover();
+        else await openDetails(row, hasTouch);
         await expect(releaseDetails(page)).toBeVisible();
       }
     }

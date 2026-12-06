@@ -105,12 +105,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      REPORT_DIR: ${{ runner.temp }}/focused-proof
       ASTRID_AGENT_CHECKOUT: ${{ github.workspace }}/astrid-agent
     steps:
       - name: Validate the complete CC-13 proof-only tuple
         id: tuple
         env:
+          REPORT_DIR: ${{ runner.temp }}/focused-proof
           WORKFLOW_REF: ${{ github.ref }}
           APP_SHA: ${{ inputs.ref }}
           AGENT_SHA: ${{ inputs.agent_sha }}
@@ -118,6 +118,7 @@ jobs:
           CORPUS_PATH: ${{ inputs.cc13_corpus_dir }}
         run: |
           set -euo pipefail
+          printf 'REPORT_DIR=%s\n' "$REPORT_DIR" >> "$GITHUB_ENV"
           test "$WORKFLOW_REF" = refs/heads/release/17/plan-63
           for sha in "$APP_SHA" "$AGENT_SHA" "$RUNTIME_SHA"; do
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {

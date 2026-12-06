@@ -367,7 +367,7 @@ describe('createTask R1 admission over the fake bridge router', () => {
         family: 'image_generation',
         params: { prompt: 'retry' },
         output_policy: {},
-        producer_origin: '${origin}',
+        producer_origin: 'astrid-app.edit-images.v1',
       } }),
     });
 
@@ -375,7 +375,7 @@ describe('createTask R1 admission over the fake bridge router', () => {
     expect(idempotencyKeys.length).toBe(2);
     expect(idempotencyKeys[0]).toBe(idempotencyKeys[1]);
     expect(admissionBodies[0]).toBe(admissionBodies[1]);
-    expect(JSON.parse(admissionBodies[0] as string).spec.producer_origin).toBe('${origin}');
+    expect(JSON.parse(admissionBodies[0] as string).spec.producer_origin).toBe('astrid-app.edit-images.v1');
     expect(router.state.admissions).toBe(1);
   });
 

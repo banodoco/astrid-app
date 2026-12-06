@@ -91,7 +91,14 @@ describe('operation-to-local task client adapter', () => {
       producer_origin: 'astrid-app.edit-images.v1' as const,
       output_policy: request.spec.output_policy, params: request.spec.params, family: request.spec.family,
     } };
-    const body = JSON.stringify({ ...request, spec: { ...request.spec, producer_origin: 'astrid-app.edit-images.v1' } });
+    const untagged = operation();
+    await createOperationLocalClient(untagged.fake, 'project').tasks.admit(request, 'key');
+    const canonicalUntagged = JSON.parse(untagged.calls[0]);
+    expect(canonicalUntagged).toEqual(request);
+    expect(canonicalUntagged.spec).not.toHaveProperty('producer_origin');
+    const body = JSON.stringify({ ...canonicalUntagged, spec: {
+      ...canonicalUntagged.spec, producer_origin: 'astrid-app.edit-images.v1',
+    } });
     await client.tasks.admit(tagged, 'key', { key: 'key', reserve, assertCurrent: vi.fn() });
     expect(env.calls).toEqual([body]);
     expect(reserve).toHaveBeenCalledWith({ method: 'POST', path: '/v1/tasks', body, key: 'key' });

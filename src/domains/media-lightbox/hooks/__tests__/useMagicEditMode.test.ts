@@ -74,10 +74,10 @@ describe('useMagicEditMode', () => {
     const untagged = mockCreateBoundedImageEditTask.mock.calls[0][1];
     expect(untagged).not.toHaveProperty('producerOrigin');
 
-    rerender({ producerOrigin: '${origin}' });
+    rerender({ producerOrigin: 'astrid-app.edit-images.v1' });
     await act(async () => { await result.current.handleUnifiedGenerate(); });
     expect(mockCreateBoundedImageEditTask).toHaveBeenLastCalledWith('project-1', {
-      ...untagged, producerOrigin: '${origin}',
+      ...untagged, producerOrigin: 'astrid-app.edit-images.v1',
     });
   });
 });

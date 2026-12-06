@@ -192,7 +192,30 @@ jobs:
           export XDG_STATE_HOME="$HOME/.local/state"
           export XDG_CACHE_HOME="$HOME/.cache"
           export XDG_CONFIG_HOME="$HOME/.config"
-          "$python" -m astrid.core.pack.cli add "$GITHUB_WORKSPACE/poms_packs/astrid_motion" --pack-id astrid_motion --yes
+          "$python" -B - <<'PYVERIFY'
+          import json
+          from astrid.core.pack.cli_manage import _selected_root
+          from astrid.core.pack.identity import pack_digest
+          from astrid.core.pack.release_manifest import installed_release_manifest, verify_release_default
+          from astrid.core.pack.transaction import _exchange_journal, group_read_lock
+
+          selected = installed_release_manifest()
+          if selected is None:
+              raise RuntimeError("No selected managed release")
+          expected = selected[1]["packs"]["astrid_motion"]
+          if expected != {"repo": "https://github.com/banodoco/poms_packs", "commit": "81dcf0b499217532140b3392b723b28575e6f7af", "digest_rule": "pack-tree-v1", "digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf"}:
+              raise RuntimeError("Installed manifest motion pin differs from approved input")
+          root = _selected_root(None)
+          if _exchange_journal(root).exists():
+              raise RuntimeError("Pending pack exchange; read-only verification refused")
+          with group_read_lock(root):
+              if _exchange_journal(root).exists():
+                  raise RuntimeError("Pending pack exchange; read-only verification refused")
+              path = root / "astrid_motion"
+              pin = verify_release_default(path, expected)
+              digest = pack_digest(path)
+              print(json.dumps({"pack": "astrid_motion", "path": str(path), "commit": pin["commit"], "digest_rule": pin["digest_rule"], "installed_digest": digest, "origin": pin["origin"]}, sort_keys=True))
+          PYVERIFY
 
           npx playwright install chromium
           export SAVE_LOOP_ROOT="$stack_root"

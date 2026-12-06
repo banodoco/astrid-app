@@ -92,6 +92,11 @@ export function checkReleaseGuard({ base, head }) {
   // A floor this change sets must be the release it publishes. A floor pinned before the release is bumped
   // would sit one release behind, so the guard refuses it. Release 0 is "no floor yet"; an unchanged floor is not checked.
   const requiredChanged = JSON.stringify(baseManifest.required ?? null) !== JSON.stringify(headManifest.required ?? null);
+  // An absent or zero floor is valid for an unfloored release, not a way to
+  // silently erase a published requirement (including Release 16's D3 floor).
+  if ((baseManifest.required?.release ?? 0) > 0 && (headManifest.required?.release ?? 0) === 0) {
+    throw new Error('required.release cannot remove a published floor');
+  }
   if (requiredChanged && headManifest.required && headManifest.required.release !== 0 && headManifest.required.release !== headRelease) {
     throw new Error(`required.release ${headManifest.required.release} is not the release being published (${headRelease}); bump release, then pin --require`);
   }

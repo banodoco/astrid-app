@@ -42,7 +42,7 @@ function servedRequirement(raw: unknown, servedRelease: number): ReleaseVersionM
   if (manifest.required === undefined) return metadata;
   if (!manifest.required || typeof manifest.required !== 'object' || Array.isArray(manifest.required)) throw new Error('Astrid install manifest required update was invalid');
   const required = manifest.required as { release?: unknown; reason?: unknown };
-  if (!Number.isSafeInteger(required.release) || (required.release as number) < 0 || typeof required.reason !== 'string' || !required.reason) {
+  if (!Number.isSafeInteger(required.release) || (required.release as number) < 0 || (required.release as number) > servedRelease || typeof required.reason !== 'string' || !required.reason.trim()) {
     throw new Error('Astrid install manifest required update was invalid');
   }
   return { ...metadata, requiredRelease: required.release as number, requiredReason: required.reason };

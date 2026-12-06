@@ -1,33 +1,22 @@
-name: 09-B1 proof-only capacity collection
-run-name: 09-B1 Windows-only console diagnostic @${{ github.sha }}
+name: 09-B1 proof-only five-target capacity observation
+run-name: 09-B1 observation ${{ github.sha }} (five approved targets)
 
-# Lead mapping #2696/7446960211; diagnostic ruling #2696/7450117105 item 4.
-# One Windows-only proof-branch push after the manager confirms PR #3071
-# is merged and the margin method is on main. No matrix or other target.
-# The exact before-SHA gate consumes this activation transition once. The
-# retained manual interface is intentionally gated off; no retry or further
-# activation is authorized by this file.
-# Never merge this workflow into product/plan refs.
+# 09-B1 proof-only. Lead #2687/7464188418.
+# No push/schedule/PR trigger. Manager reviews this exact SHA before a single
+# workflow_dispatch. Never merge this file into product or plan branches.
 on:
-  push:
-    branches:
-      - proof/09-b1-capacity-prep
-    paths:
-      - .github/workflows/09-b1-capacity-proof.yml
   workflow_dispatch:
     inputs:
-      target_key:
-        description: Lead-approved exact manifest target key
-        required: true
-        type: choice
-        options:
-          - windows-x64
-      mapping_decision:
-        description: Exact Lead mapping decision comment URL (not the request)
+      collector_sha:
+        description: Reviewed exact 40-character proof-branch SHA, including this workflow and unchanged collector
         required: true
         type: string
-      approved_proof_sha:
-        description: Exact reviewed proof branch head containing this collector and workflow
+      product_sha:
+        description: Exact immutable B1 App product candidate SHA
+        required: true
+        type: string
+      manifest_revision:
+        description: Exact sha256 capacityRevision of the production manifest, excluding capacity
         required: true
         type: string
 
@@ -35,60 +24,95 @@ permissions:
   contents: read
 
 concurrency:
-  group: 09-b1-proof-only-${{ github.ref }}
+  group: 09-b1-five-target-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   collect:
-    if: ${{ github.event_name == 'push' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 && github.event.before == '72d44fe74a677e21199f273e4ceaa93b56edc78e' && github.event.after == github.sha && !github.event.forced }}
-    name: collect (windows-x64)
-    runs-on: windows-2025
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'banodoco/astrid-app' && github.ref == 'refs/heads/proof/09-b1-capacity-prep' && github.run_attempt == 1 }}
+    name: 09-B1 observe ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: macos-arm64
+            runner: macos-15
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: windows-x64
+            runner: windows-2025
     env:
-      B1_APPROVED_TARGET: windows-x64
-      B1_LEAD_MAPPING: 'https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7446960211'
-      B1_APPROVED_PROOF_SHA: ${{ github.sha }}
+      B1_APPROVED_TARGET: ${{ matrix.target }}
+      B1_LEAD_MAPPING: https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7446960211
+      B1_APPROVED_PROOF_SHA: ${{ inputs.collector_sha }}
+      B1_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+      B1_EXPECTED_PRODUCT_SHA: ${{ inputs.product_sha }}
+      B1_EXPECTED_MANIFEST_REVISION: ${{ inputs.manifest_revision }}
+      B1_EXPECTED_PROOF_SHA: ${{ inputs.collector_sha }}
     steps:
-      - name: Keep checkout bytes identical on every target
+      - name: Keep checkout content identical across runner operating systems
         shell: pwsh
         run: git config --global core.autocrlf false
-      - name: Check out exact proof source
+
+      - name: Check out the exact reviewed proof-only collector source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          repository: banodoco/astrid-app
+          ref: ${{ inputs.collector_sha }}
           path: proof
           persist-credentials: false
-      - name: Check out immutable App candidate (read only)
+
+      - name: Check out the immutable production App candidate
         uses: actions/checkout@v4
         with:
           repository: banodoco/astrid-app
           ref: d6f01cc53fdc8bdd334b5358d94795935813cfbd
           path: candidate
           persist-credentials: false
+
+      - name: Validate reviewed workflow SHA, collector SHA and manifest revision
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expectedProduct = 'd6f01cc53fdc8bdd334b5358d94795935813cfbd'
+          $expectedRevision = 'sha256:e5dd57a4a23c36c64e3d7bacaaa24eba26f02823f20bd4f2c99c596d6795656a'
+          if ($env:B1_EXPECTED_PROOF_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'collector_sha must be a complete lowercase commit SHA' }
+          if ($env:B1_EXPECTED_PROOF_SHA -cne $env:GITHUB_SHA) { throw 'dispatched event SHA differs from reviewed proof-only collector SHA' }
+          if ($env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA) { throw 'workflow source SHA differs from dispatched exact proof SHA' }
+          if ($env:B1_EXPECTED_PRODUCT_SHA -cne $expectedProduct) { throw 'product_sha differs from frozen production App candidate' }
+          if ($env:B1_EXPECTED_MANIFEST_REVISION -cne $expectedRevision) { throw 'manifest_revision differs from frozen production revision' }
+          if ((git -C proof rev-parse HEAD).Trim() -cne $env:B1_EXPECTED_PROOF_SHA) { throw 'collector checkout differs from reviewed proof SHA' }
+          if ((git -C candidate rev-parse HEAD).Trim() -cne $expectedProduct) { throw 'product checkout differs from exact candidate' }
+          if ((git -C candidate hash-object public/install-manifest.json).Trim() -cne '8bda86fdf260d379dcd4a1834103ec7d3c8c0efb') { throw 'production manifest Git blob differs' }
+          if ($env:B1_RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'not a supported free hosted runner' }
+          Write-Host "Validated immutable proof=$env:GITHUB_SHA product=$expectedProduct manifest=$expectedRevision target=$env:B1_APPROVED_TARGET"
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - uses: actions/setup-node@v4
         with:
           node-version: '20.19.4'
-      # No source overrides, setup-uv cache, provider credentials or GPU. The
-      # immutable public bootstrap fetches its own pinned sources and tools.
+
       - name: Observe cold install, retained-version update and generated-workspace backup
-        env:
-          B1_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           python proof/scripts/installer/proof/capacity-collector.py --target "$env:B1_APPROVED_TARGET" --proof-source proof --candidate candidate --artifact "$env:RUNNER_TEMP/09-b1-artifact"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Retain phase consoles, raw samples and bound observation (not a production capacity receipt)
+
+      - name: Retain every applicable phase observation, raw sample and console artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           retention-days: 30
-          name: 09-b1-observation-windows-x64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/09-b1-artifact/observation.json
-            ${{ runner.temp }}/09-b1-artifact/*.samples.jsonl
-            ${{ runner.temp }}/09-b1-artifact/*.stdout.txt
+          name: 09-b1-${{ matrix.target }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/09-b1-artifact/
           if-no-files-found: warn
+          compression-level: 0

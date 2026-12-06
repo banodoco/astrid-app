@@ -5,6 +5,8 @@
 # Dispatch: choose the workflow ref, optionally supply ref (refs/heads/...) and
 # selectors; nonempty selectors override the selected commit's trailer.
 # Each selector runs separately; a missing match or zero executed cases fails.
+# CC-13 only: dispatch from release/17/plan-63 with all three override inputs
+# and ref set to the exact App candidate SHA. Normal manifest proof is unchanged.
 name: Focused proof
 on:
   push:
@@ -12,18 +14,30 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Optional branch ref (refs/heads/...); default is the selected workflow ref"
+        description: "Optional branch ref (refs/heads/...); default is the selected workflow ref; CC-13 tuple mode requires an exact App commit SHA"
         required: false
         type: string
       selectors:
         description: "Space-separated test selectors; default is the head commit Proof trailer"
         required: false
         type: string
+      agent_sha:
+        description: "CC-13 proof only: full immutable Agent candidate SHA; all three overrides or none"
+        required: false
+        type: string
+      runtime_sha:
+        description: "CC-13 proof only: full immutable Runtime candidate SHA; all three overrides or none"
+        required: false
+        type: string
+      cc13_corpus_dir:
+        description: "CC-13 proof only: fresh directory relative to RUNNER_TEMP (for example cc13-corpus)"
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
   proof:
-    if: github.repository == 'banodoco/astrid-app'
+    if: github.repository == 'banodoco/astrid-app' && !inputs.agent_sha && !inputs.runtime_sha && !inputs.cc13_corpus_dir
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -80,4 +94,324 @@ jobs:
         with:
           name: focused-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/focused-proof/*.xml
+          if-no-files-found: warn
+
+
+  # Temporary CC-13 no-spend proof venue (Lead #2696/7456072005).
+  # Separate job so ordinary task pushes/manifest dispatch retain every control
+  # and never install alternate source candidates or run an integration selector.
+  cc13-proof:
+    if: github.repository == 'banodoco/astrid-app' && github.event_name == 'workflow_dispatch' && (inputs.agent_sha || inputs.runtime_sha || inputs.cc13_corpus_dir)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      REPORT_DIR: ${{ runner.temp }}/focused-proof
+      ASTRID_AGENT_CHECKOUT: ${{ github.workspace }}/astrid-agent
+    steps:
+      - name: Validate the complete CC-13 proof-only tuple
+        id: tuple
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+          APP_SHA: ${{ inputs.ref }}
+          AGENT_SHA: ${{ inputs.agent_sha }}
+          RUNTIME_SHA: ${{ inputs.runtime_sha }}
+          CORPUS_PATH: ${{ inputs.cc13_corpus_dir }}
+        run: |
+          set -euo pipefail
+          test "$WORKFLOW_REF" = refs/heads/release/17/plan-63
+          for sha in "$APP_SHA" "$AGENT_SHA" "$RUNTIME_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "CC-13 requires full App (ref), Agent and Runtime commit SHAs" >&2
+              exit 1
+            }
+          done
+          # Never interpret a dispatch input as shell or allow a path to
+          # overwrite the checkouts, another report or the runner's temp root.
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          raw = os.environ["CORPUS_PATH"]
+          assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", raw), "CC-13 corpus directory must be relative to RUNNER_TEMP"
+          assert all(part not in ("", ".", "..") for part in raw.split("/")), "unsafe corpus directory"
+          temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+          destination = (temp / raw).resolve()
+          report = Path(os.environ["REPORT_DIR"]).resolve()
+          assert destination != temp and destination.is_relative_to(temp)
+          assert not destination.exists(), "corpus directory must not already exist"
+          assert not destination.is_relative_to(report) and not report.is_relative_to(destination)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for key in ("APP_SHA", "AGENT_SHA", "RUNTIME_SHA"):
+                  print(f"{key.lower()}={os.environ[key]}", file=out)
+              print(f"corpus_dir={destination}", file=out)
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tuple.outputs.app_sha }}
+          path: astrid-app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-agent
+          ref: ${{ steps.tuple.outputs.agent_sha }}
+          path: astrid-agent
+          token: ${{ secrets.ASTRID_READ_TOKEN || github.token }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: banodoco/astrid-runtime
+          ref: ${{ steps.tuple.outputs.runtime_sha }}
+          path: astrid-runtime
+          token: ${{ secrets.RUNTIME_READ_TOKEN || github.token }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check exact commits, card selector and fixture inputs
+        env:
+          APP_SHA: ${{ steps.tuple.outputs.app_sha }}
+          AGENT_SHA: ${{ steps.tuple.outputs.agent_sha }}
+          RUNTIME_SHA: ${{ steps.tuple.outputs.runtime_sha }}
+          REQUESTED_SELECTORS: ${{ inputs.selectors }}
+          CC13_CORPUS_DIR: ${{ steps.tuple.outputs.corpus_dir }}
+        run: |
+          set -euo pipefail
+          test "$(git -C astrid-app rev-parse --verify HEAD)" = "$APP_SHA"
+          test "$(git -C astrid-agent rev-parse --verify HEAD)" = "$AGENT_SHA"
+          test "$(git -C astrid-runtime rev-parse --verify HEAD)" = "$RUNTIME_SHA"
+          mkdir -p "$REPORT_DIR"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          app = Path("astrid-app")
+          selector = "src/tools/video-editor/commands/editKinds.test.ts"
+          explicit = os.environ["REQUESTED_SELECTORS"]
+          if explicit.strip():
+              chosen = explicit.split()
+          else:
+              message = subprocess.check_output(
+                  ["git", "-C", str(app), "show", "-s", "--format=%B", "HEAD"], text=True
+              )
+              parsed = subprocess.run(
+                  ["git", "interpret-trailers", "--parse"], input=message,
+                  text=True, capture_output=True, check=True
+              ).stdout
+              values = [line[6:].strip() for line in parsed.splitlines() if line.lower().startswith("proof:")]
+              assert len(values) == 1, "expected exactly one Proof: trailer"
+              chosen = values[0].split()
+          assert chosen == [selector], f"CC-13 override admits only {selector}"
+          assert (app / selector).is_file()
+          assert Path("astrid-runtime/tests/test_edit_kind_conformance.py").is_file()
+          fixture = Path("astrid-runtime/conformance/requests/cc13-edit-kinds.json")
+          assert fixture.is_file()
+          fixture_hash = hashlib.sha256(fixture.read_bytes()).hexdigest()
+          print("CC-13 request recipe SHA256:", fixture_hash, flush=True)
+
+          source = Path("astrid-agent/tests/fixtures/long_lived")
+          destination = Path(os.environ["CC13_CORPUS_DIR"])
+          manifest_path = source / "manifest.json"
+          assert manifest_path.is_file() and not manifest_path.is_symlink()
+          manifest_bytes = manifest_path.read_bytes()
+          rows = json.loads(manifest_bytes)["documents"]
+          names = set()
+          destination.mkdir(parents=True, exist_ok=False)
+          for row in rows:
+              name = row["path"]
+              assert Path(name).name == name and name not in ("", ".", "..", "manifest.json")
+              assert name not in names, "duplicate corpus member"
+              names.add(name)
+              path = source / name
+              assert path.is_file() and not path.is_symlink()
+              data = path.read_bytes()
+              actual = hashlib.sha256(data).hexdigest()
+              assert actual == row["sha256"], f"corpus digest mismatch: {name}"
+              (destination / name).write_bytes(data)
+              assert hashlib.sha256((destination / name).read_bytes()).hexdigest() == actual
+          assert {"film-300.json", "large-shots-616.json"} <= names
+          assert names | {"manifest.json"} == {path.name for path in source.glob("*.json")}
+          (destination / "manifest.json").write_bytes(manifest_bytes)
+          print("CC-13 exact corpus:", destination, len(names), "documents; manifest SHA256:",
+                hashlib.sha256(manifest_bytes).hexdigest(), flush=True)
+          receipt = {
+              "app_sha": os.environ["APP_SHA"], "agent_sha": os.environ["AGENT_SHA"],
+              "runtime_sha": os.environ["RUNTIME_SHA"], "corpus_dir": str(destination),
+              "corpus_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+              "request_recipe_sha256": fixture_hash, "app_selector": selector,
+              "runtime_selector": "tests/test_edit_kind_conformance.py",
+          }
+          (Path(os.environ["REPORT_DIR"]) / "cc13-tuple.json").write_text(
+              json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(receipt, indent=2), flush=True)
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install App dependencies and Chromium
+        working-directory: astrid-app
+        run: |
+          npm ci --legacy-peer-deps
+          npx playwright install chromium
+      - name: Install exact selected Runtime and Agent in the Runtime worker environment
+        run: |
+          set -euo pipefail
+          # Match runtime-pytest.sh's isolated layout, without running
+          # runtime-setup.sh (which would fetch the published Agent pin).
+          runtime="$GITHUB_WORKSPACE/astrid-runtime"
+          agent="$GITHUB_WORKSPACE/astrid-agent"
+          E="$runtime.env"
+          mkdir -p "$E/home" "$E/tmp" "$E/cache" "$E/basetemp"
+          ln -s "$agent" "$E/agent"
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
+          python -m pip install --disable-pip-version-check --no-input uv==0.11.32
+          uv venv --seed --python "$(command -v python)" "$E/venv"
+          PY="$E/venv/bin/python"
+          uv pip install --python "$PY" -e "$runtime[test]" -e "$runtime/packages/python" -e "$agent"
+          # The stock Runtime wrapper expects its own Node 22/tsc environment.
+          # Include npm because the CC-13 integration test calls App's real
+          # npm run test:app inside that environment.
+          npm install --prefix "$E/node" --no-save --no-package-lock --no-audit --no-fund node@22 npm@10
+          npm ci --prefix "$runtime/packages/typescript" --include=dev --no-audit --no-fund
+          dirname "$(command -v uv)" > "$E/uv-dir"
+          test -x "$E/node/node_modules/.bin/node"
+          test -x "$E/node/node_modules/.bin/npm"
+          test -x "$runtime/packages/typescript/node_modules/.bin/tsc"
+          [[ "$("$E/node/node_modules/.bin/node" --version)" =~ ^v22\. ]]
+      - name: Assert and print imported source identities before any test
+        id: identities
+        env:
+          APP_SHA: ${{ steps.tuple.outputs.app_sha }}
+          AGENT_SHA: ${{ steps.tuple.outputs.agent_sha }}
+          RUNTIME_SHA: ${{ steps.tuple.outputs.runtime_sha }}
+        run: |
+          set -euo pipefail
+          app="$GITHUB_WORKSPACE/astrid-app"
+          agent="$GITHUB_WORKSPACE/astrid-agent"
+          runtime="$GITHUB_WORKSPACE/astrid-runtime"
+          E="$runtime.env"
+          # Use the same clean import environment and executable as
+          # runtime-pytest.sh. Do not let a runner-global package or the
+          # original manifest pin stand in for the selected provider.
+          worker_path="$E/venv/bin:$E/node/node_modules/.bin:$runtime/packages/typescript/node_modules/.bin:$(cat "$E/uv-dir"):/usr/local/bin:/usr/bin:/bin"
+          cd "$RUNNER_TEMP"
+          env -i PATH="$worker_path" HOME="$E/home" TMPDIR="$E/tmp" \
+            XDG_CACHE_HOME="$E/cache" LANG=C.UTF-8 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+            ASTRID_CHECKOUT="$E/agent" PYTHONPATH="$runtime/packages/python" \
+            "$E/venv/bin/python" - "$app" "$agent" "$runtime" "$APP_SHA" "$AGENT_SHA" "$RUNTIME_SHA" <<'PY' | tee "$REPORT_DIR/cc13-import-identities.txt"
+          import inspect
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          app, agent, runtime = map(lambda value: Path(value).resolve(), sys.argv[1:4])
+          for name, root, expected in zip(("App", "Agent", "Runtime"), (app, agent, runtime), sys.argv[4:]):
+              actual = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"], text=True).strip()
+              assert actual == expected, (name, expected, actual)
+              subprocess.run(["git", "-C", str(root), "diff", "--exit-code", "HEAD", "--"], check=True)
+              print(f"{name} exact source {actual}: {root}", flush=True)
+
+          from astrid.sdk.timeline.commit import bundle_from_document, create_runtime_commit_service
+          from astrid.sdk.timeline.commands import execute
+          from runtime_protocol.service import RuntimeService
+          from runtime_protocol.timeline_commit_provider import load_timeline_commit_provider
+          from runtime_protocol.timeline_commit_store import TimelineCommitStore
+          import astrid_runtime_client
+
+          for value, expected in (
+              (bundle_from_document, agent / "astrid/sdk/timeline/commit.py"),
+              (create_runtime_commit_service, agent / "astrid/sdk/timeline/commit.py"),
+              (execute, agent / "astrid/sdk/timeline/commands.py"),
+              (RuntimeService, runtime / "runtime_protocol/service.py"),
+              (load_timeline_commit_provider, runtime / "runtime_protocol/timeline_commit_provider.py"),
+              (TimelineCommitStore, runtime / "runtime_protocol/timeline_commit_store.py"),
+              (astrid_runtime_client, runtime / "packages/python/astrid_runtime_client/__init__.py"),
+          ):
+              actual = Path(inspect.getfile(value)).resolve()
+              assert actual == expected.resolve(), (actual, expected)
+              print("imported:", actual, flush=True)
+          provider = load_timeline_commit_provider("astrid")
+          actual = Path(inspect.getfile(type(provider))).resolve()
+          assert actual == (agent / "astrid/sdk/timeline/commit.py").resolve(), actual
+          print("loaded provider:", provider.provider_id, provider.contract_digest, actual, flush=True)
+          print("Python:", sys.version, flush=True)
+          subprocess.run(["node", "--version"], check=True)
+          subprocess.run(["npm", "--version"], check=True)
+          PY
+      - name: Run existing focused App proof (synthetic capture diagnostic only)
+        working-directory: astrid-app
+        env:
+          PROOF_SELECTORS: ${{ inputs.selectors }}
+          ASTRID_CHECKOUT: ${{ github.workspace }}/astrid-agent
+          CC13_CORPUS_DIR: ${{ steps.tuple.outputs.corpus_dir }}
+          CC13_CAPTURE_OUTPUT: ${{ runner.temp }}/focused-proof/diagnostic-capture.json
+        run: |
+          set -euo pipefail
+          python3 .github/focused-proof.py 2>&1 | tee "$REPORT_DIR/cc13-app-diagnostic.log"
+      - name: Run only the CC-13 real Runtime route and nested persisted App capture
+        id: runtime
+        if: ${{ !cancelled() && steps.identities.outcome == 'success' }}
+        working-directory: astrid-runtime
+        env:
+          PYTEST_ADDOPTS: "-m integration -s"
+        run: |
+          set -euo pipefail
+          # Integration is explicitly selected; the default excludes it.
+          # Retain this run's scratch capture files for the exact proof receipt.
+          bash scripts/worker-env/runtime-pytest.sh -q tests/test_edit_kind_conformance.py \
+            --junitxml="$REPORT_DIR/runtime.xml" -o tmp_path_retention_policy=all \
+            2>&1 | tee "$REPORT_DIR/cc13-runtime.log"
+      - name: Retain raw captured request and persisted-seed artifacts; validate proof execution
+        if: always()
+        env:
+          RUNTIME_OUTCOME: ${{ steps.runtime.outcome }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import shutil
+          import xml.etree.ElementTree as ET
+
+          reports = Path(os.environ["REPORT_DIR"])
+          reports.mkdir(parents=True, exist_ok=True)
+          root = Path("astrid-runtime.env/basetemp")
+          completed = os.environ["RUNTIME_OUTCOME"] == "success"
+          for name in ("persisted-seeds.json", "captured-requests.json"):
+              matches = {path.resolve() for path in root.glob("*/cc13-app*/" + name) if path.is_file()}
+              assert len(matches) <= 1, f"ambiguous {name}: {matches}"
+              if matches:
+                  source, = matches
+                  target = reports / name
+                  shutil.copyfile(source, target)
+                  digest = hashlib.sha256(target.read_bytes()).hexdigest()
+                  print(f"CC-13 real-route {name} SHA256={digest}", flush=True)
+                  (reports / (name + ".sha256")).write_text(digest + "\n", encoding="utf-8")
+              elif completed:
+                  raise AssertionError(f"successful Runtime selector did not retain {name}")
+          if completed:
+              cases = ET.parse(reports / "runtime.xml").getroot().findall(".//testcase")
+              assert cases, "CC-13 Runtime selector executed no tests"
+              assert all(case.find("skipped") is None for case in cases), "CC-13 Runtime selector skipped cases"
+              assert all(case.find("failure") is None and case.find("error") is None for case in cases)
+              print(f"CC-13 Runtime selector: {len(cases)} executed cases", flush=True)
+          PY
+      - name: Upload CC-13 proof and raw artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: focused-proof-cc13-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/focused-proof/
           if-no-files-found: warn

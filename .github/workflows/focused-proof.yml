@@ -231,6 +231,7 @@ jobs:
               digest = pack_digest(path)
               print(json.dumps({"pack": "astrid_motion", "path": str(path), "commit": pin["commit"], "digest_rule": pin["digest_rule"], "installed_digest": digest, "origin": pin["origin"]}, sort_keys=True))
           PYVERIFY
+          export SAVE_LOOP_COLLECTION_PACK="$HOME/Astrid/packs/astrid_motion"
 
           npx playwright install chromium
           export SAVE_LOOP_ROOT="$stack_root"

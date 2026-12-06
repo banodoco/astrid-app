@@ -345,6 +345,7 @@ describe('createTask R1 admission over the fake bridge router', () => {
   it('keeps one idempotency key across the transport retry of the same admission', async () => {
     let admissionCalls = 0;
     const idempotencyKeys: string[] = [];
+    const admissionBodies: unknown[] = [];
     const flakyFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), FAKE_ORIGIN);
       const isAdmission = url.pathname.endsWith('/tasks') && init?.method === 'POST';
@@ -352,6 +353,7 @@ describe('createTask R1 admission over the fake bridge router', () => {
         admissionCalls += 1;
         const headers = (init?.headers ?? {}) as Record<string, string>;
         idempotencyKeys.push(headers['Idempotency-Key']);
+        admissionBodies.push(init?.body);
         if (admissionCalls === 1) {
           throw new Error('connection reset');
         }
@@ -365,12 +367,15 @@ describe('createTask R1 admission over the fake bridge router', () => {
         family: 'image_generation',
         params: { prompt: 'retry' },
         output_policy: {},
+        producer_origin: 'astrid-app.edit-images.v1',
       } }),
     });
 
     // Both attempts carried the SAME receipt key; only one task committed.
     expect(idempotencyKeys.length).toBe(2);
     expect(idempotencyKeys[0]).toBe(idempotencyKeys[1]);
+    expect(admissionBodies[0]).toBe(admissionBodies[1]);
+    expect(JSON.parse(admissionBodies[0] as string).spec.producer_origin).toBe('astrid-app.edit-images.v1');
     expect(router.state.admissions).toBe(1);
   });
 
@@ -412,5 +417,33 @@ describe('createTask R1 admission over the fake bridge router', () => {
     expect(lastAdmitBody()).not.toHaveProperty('input');
     expect(lastAdmitBody()).not.toHaveProperty('materialized_inputs');
     expect(lastAdmitBody()).not.toHaveProperty('idempotency_key');
+  });
+
+  it('preserves only the producer classification on the inner spec through canonical admission', async () => {
+    const request = admissionParams();
+    await createTask(request);
+    const untagged = lastAdmitCall().init.body;
+    expect(untagged).toBe(JSON.stringify(request));
+    const tagged = { ...request, spec: { ...request.spec, producer_origin: 'astrid-app.edit-images.v1' as const } };
+    await createTask(tagged);
+    expect(lastAdmitCall().init.body).toBe(JSON.stringify(tagged));
+    expect(lastAdmitBody()).toEqual(tagged);
+    expect(router.state.admissions).toBe(2);
+  });
+
+  it('rejects wrong, null, flat, and authority-like producer fields at strict admission', async () => {
+    const request = admissionParams();
+    const invalid = [
+      { ...request, spec: { ...request.spec, producer_origin: 'astrid-app.lightbox.v1' } },
+      { ...request, spec: { ...request.spec, producer_origin: null } },
+      { ...request, producer_origin: 'astrid-app.edit-images.v1' },
+      { ...request, spec: { ...request.spec, producer_origin: 'astrid-app.edit-images.v1', actor_id: 'alice' } },
+    ];
+    for (const candidate of invalid) {
+      expect(bridgeTaskAdmissionRequestSchema.safeParse(candidate).success).toBe(false);
+      await expect(createTask(candidate as never)).rejects.toThrow();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(router.state.admissions).toBe(0);
   });
 });

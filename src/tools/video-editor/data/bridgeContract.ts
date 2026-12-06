@@ -200,6 +200,7 @@ const bridgeTaskAdmissionSpecSchema = z.strictObject({
   family: z.string().min(1),
   params: jsonObject,
   output_policy: jsonObject,
+  producer_origin: z.literal('astrid-app.edit-images.v1').optional(),
 });
 
 const bridgeTaskStorageEstimateSchema = z.strictObject({

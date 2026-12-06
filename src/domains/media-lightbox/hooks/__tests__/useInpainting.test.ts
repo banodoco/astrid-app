@@ -5,6 +5,8 @@ import type { BrushStroke } from '../inpainting/types';
 
 const mockUseStrokePersistence = vi.fn();
 const mockUseTaskGeneration = vi.fn();
+const mockWorkflow = vi.fn();
+const mockRun = vi.fn();
 
 vi.mock('../inpainting/useStrokePersistence', () => ({
   useStrokePersistence: (...args: unknown[]) => mockUseStrokePersistence(...args),
@@ -12,6 +14,13 @@ vi.mock('../inpainting/useStrokePersistence', () => ({
 
 vi.mock('../inpainting/useTaskGeneration', () => ({
   useTaskGeneration: (...args: unknown[]) => mockUseTaskGeneration(...args),
+}));
+
+vi.mock('../inpainting/createInpaintingTaskWorkflow', () => ({
+  createInpaintingTaskWorkflow: (...args: unknown[]) => mockWorkflow(...args),
+}));
+vi.mock('@/shared/hooks/tasks/useTaskPlaceholder', () => ({
+  useTaskPlaceholder: () => mockRun,
 }));
 
 import { useInpainting } from '../useInpainting';
@@ -201,4 +210,36 @@ describe('useInpainting', () => {
       expect(result.current.isAnnotateMode).toBe(false);
     },
   );
+
+  it('forwards only explicitly supplied origin to task generation and clears it on rerender', () => {
+    const { rerender } = renderHook(({ producerOrigin }: { producerOrigin?: 'astrid-app.edit-images.v1' }) =>
+      useInpainting(createProps({ toolTypeOverride: 'edit-images', producerOrigin })),
+    { initialProps: { producerOrigin: 'astrid-app.edit-images.v1' as 'astrid-app.edit-images.v1' | undefined } });
+    expect(mockUseTaskGeneration).toHaveBeenLastCalledWith(expect.objectContaining({ producerOrigin: 'astrid-app.edit-images.v1' }));
+    rerender({ producerOrigin: undefined });
+    expect(mockUseTaskGeneration.mock.calls.at(-1)?.[0]).not.toHaveProperty('producerOrigin');
+  });
+
+  it('carries explicit origin through actual mask and annotation task generation callbacks', async () => {
+    const { useTaskGeneration } = await vi.importActual<typeof import('../inpainting/useTaskGeneration')>('../inpainting/useTaskGeneration');
+    mockWorkflow.mockReset().mockResolvedValue('task-1');
+    mockRun.mockReset().mockImplementation(async ({ create }: { create: () => Promise<unknown> }) => create());
+    const { result, rerender } = renderHook(({ producerOrigin }: { producerOrigin?: 'astrid-app.edit-images.v1' }) =>
+      useTaskGeneration({
+        media: baseMedia, selectedProjectId: 'proj-1', isVideo: false, toolTypeOverride: 'edit-images',
+        producerOrigin, inpaintStrokes, annotationStrokes, inpaintPrompt: 'edit region', inpaintNumGenerations: 1,
+        strokeOverlayRef: { current: {} as never }, handleExitInpaintMode: vi.fn(),
+        setIsGeneratingInpaint: vi.fn(), setInpaintGenerateSuccess: vi.fn(),
+      }),
+    { initialProps: { producerOrigin: 'astrid-app.edit-images.v1' as 'astrid-app.edit-images.v1' | undefined } });
+
+    await act(async () => { await result.current.handleGenerateInpaint(); });
+    await act(async () => { await result.current.handleGenerateAnnotatedEdit(); });
+    expect(mockWorkflow).toHaveBeenNthCalledWith(1, expect.objectContaining({ taskType: 'inpaint', producerOrigin: 'astrid-app.edit-images.v1' }));
+    expect(mockWorkflow).toHaveBeenNthCalledWith(2, expect.objectContaining({ taskType: 'annotate', producerOrigin: 'astrid-app.edit-images.v1' }));
+
+    rerender({ producerOrigin: undefined });
+    await act(async () => { await result.current.handleGenerateInpaint(); });
+    expect(mockWorkflow.mock.calls[2][0]).not.toHaveProperty('producerOrigin');
+  });
 });

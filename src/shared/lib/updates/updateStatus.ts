@@ -42,7 +42,7 @@ export async function checkHostedUpdate(health: InstallerUpdateHealth, fetchImpl
     if (!manifestRequired || typeof manifestRequired !== 'object' || Array.isArray(manifestRequired)) throw new Error('Required update information was invalid');
     const required = manifestRequired as Record<string, unknown>;
     requiredRelease = releaseNumber(required.release);
-    if (typeof required.reason !== 'string' || !required.reason.trim()) throw new Error('Required update information was invalid');
+    if (requiredRelease > servedRelease || typeof required.reason !== 'string' || !required.reason.trim()) throw new Error('Required update information was invalid');
     requiredReason = required.reason;
   }
   const behind = installedRelease < servedRelease;

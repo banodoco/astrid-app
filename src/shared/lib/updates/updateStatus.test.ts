@@ -122,10 +122,17 @@ describe('update status queries', () => {
       expect(result.behind).toBe(behind);
     }
     const fetcher = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
-      .mockResolvedValueOnce(response({ release: 4, required: { release: 5, reason: 'Security fix' } }));
+      .mockResolvedValueOnce(response({ app: 'served-build', release: 5 }))
+      .mockResolvedValueOnce(response({ release: 5, required: { release: 5, reason: 'Security fix' } }));
     const required = await checkHostedUpdate(health(3), fetcher);
     expect(required.resolution).toMatchObject({ requiredRelease: 5, requiredReason: 'Security fix' });
+  });
+
+  it('refuses a required release above the served release', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
+      .mockResolvedValueOnce(response({ release: 4, required: { release: 5, reason: 'Security fix' } }));
+    await expect(checkHostedUpdate(health(3), fetcher)).rejects.toThrow('Required update information was invalid');
   });
 
   it('asks only the local launcher for git based status and rejects failed status reads', async () => {

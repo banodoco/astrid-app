@@ -1,0 +1,52 @@
+name: I13 disposable roadmap evidence
+# Preparation branch is inert. Manager alone may advance the run ref from the
+# exact App base to the reviewed proof head after a fresh duplicate-run check.
+on:
+  push:
+    branches: [proof/122/i13-run]
+permissions:
+  contents: read
+concurrency:
+  group: proof-122-i13-once
+  cancel-in-progress: false
+jobs:
+  roadmap:
+    if: ${{ github.repository == 'banodoco/astrid-app' && github.event_name == 'push' && github.ref == 'refs/heads/proof/122/i13-run' && github.run_attempt == 1 && github.event.before == '0f19740fa39292eae3410e68fccc4f097cb4f55a' && github.event.after == github.sha && !github.event.forced && !github.event.created && !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: "true"
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout reviewed proof head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: proof
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Checkout immutable App source
+        uses: actions/checkout@v4
+        with:
+          ref: 0f19740fa39292eae3410e68fccc4f097cb4f55a
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - name: Validate proof packet and run exactly the reserved IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/i13-evidence"
+          node --check proof/scripts/proof/122-i13/run.mjs
+          node --check proof/scripts/proof/122-i13/observer.mjs
+          node proof/scripts/proof/122-i13/run.mjs
+      - name: Retain evidence including raw failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: i13-roadmap-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/i13-evidence/
+          if-no-files-found: error
+          retention-days: 30

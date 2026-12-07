@@ -91,6 +91,7 @@ export const useInpainting = ({
     setBrushSize,
   } = useStrokePersistence({
     media,
+    selectedProjectId,
     activeVariantId,
     isInpaintMode,
   });

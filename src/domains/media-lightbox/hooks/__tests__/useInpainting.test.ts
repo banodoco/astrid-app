@@ -211,6 +211,38 @@ describe('useInpainting', () => {
     },
   );
 
+  it('project documents: forwards the explicit selected project to stroke persistence and clears it on rerender', () => {
+    const activeVariantId = 'variant-1';
+    const { rerender } = renderHook(
+      ({ selectedProjectId }: { selectedProjectId: string | null }) =>
+        useInpainting(createProps({ selectedProjectId, activeVariantId, initialActive: true })),
+      { initialProps: { selectedProjectId: 'proj-1' as string | null } },
+    );
+
+    expect(mockUseStrokePersistence).toHaveBeenLastCalledWith({
+      media: baseMedia,
+      selectedProjectId: 'proj-1',
+      activeVariantId,
+      isInpaintMode: true,
+    });
+
+    rerender({ selectedProjectId: 'proj-2' });
+    expect(mockUseStrokePersistence).toHaveBeenLastCalledWith({
+      media: baseMedia,
+      selectedProjectId: 'proj-2',
+      activeVariantId,
+      isInpaintMode: true,
+    });
+
+    rerender({ selectedProjectId: null });
+    expect(mockUseStrokePersistence).toHaveBeenLastCalledWith({
+      media: baseMedia,
+      selectedProjectId: null,
+      activeVariantId,
+      isInpaintMode: true,
+    });
+  });
+
   it('forwards only explicitly supplied origin to task generation and clears it on rerender', () => {
     const { rerender } = renderHook(({ producerOrigin }: { producerOrigin?: 'astrid-app.edit-images.v1' }) =>
       useInpainting(createProps({ toolTypeOverride: 'edit-images', producerOrigin })),

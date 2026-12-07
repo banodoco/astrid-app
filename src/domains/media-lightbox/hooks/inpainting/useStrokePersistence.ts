@@ -9,6 +9,7 @@ import type { BrushStroke, StrokeCache } from './types';
 
 interface UseStrokePersistenceProps {
   media: GenerationRow;
+  selectedProjectId: string | null;
   activeVariantId?: string | null;
   isInpaintMode: boolean;
 }

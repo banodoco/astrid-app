@@ -15,6 +15,7 @@ jobs:
         with:
           ref: 9c0d3e3b788c1f26f5a4b011e3124e55212e75a3
           persist-credentials: false
+          fetch-depth: 0
       - uses: docker/setup-buildx-action@v3
       - name: Build the exact joined App with and without a Git-trigger SHA
         shell: bash

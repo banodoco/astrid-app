@@ -1,30 +1,38 @@
-name: Dockerfile Check
-
+name: CS-11 candidate default NKD proof
 on:
   push:
-    branches: [codex/r16-nkd-cs11-witness]
-
+    branches: [proof/67/CS-11-hosted]
 permissions:
   contents: read
 
 jobs:
-  installed-nkd-proof:
+  installed:
+    name: CS-11 ${{ matrix.mode }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fresh, r15-update]
+    env:
+      AGENT_SHA: 1137788bb9762d416f1770c0110ccdeee9ff73f7
+      POMS_SHA: 81dcf0b499217532140b3392b723b28575e6f7af
+      CANDIDATE_SHA256: ef430e08b1f238e92b1fd5988145805bd81d07203113181134030388586c379d
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 008d8270aa09ed772f6682615d2bed3401181c05
           path: proof-source
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: fecf6873e83545560ea4d864cf280c36adfe9d9c
-          path: candidate
+          ref: 3fa332aceb546bbae3a71a951b899c724e66c014
+          path: release-app
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: banodoco/astrid-agent
-          ref: d6e0ef6334ec20598eb9a6d9c290989dde7bd727
+          ref: 1137788bb9762d416f1770c0110ccdeee9ff73f7
           path: agent
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -39,23 +47,164 @@ jobs:
           ref: 81dcf0b499217532140b3392b723b28575e6f7af
           path: poms
           persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.mode == 'r15-update'
+        with:
+          ref: cc1d48f016fde55ad6b0609c619d8a4bcec56823
+          path: prior-app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.mode == 'r15-update'
+        with:
+          repository: banodoco/astrid-agent
+          ref: dc45d97c6bc2734cbfb9b2a25b43cb40ed5757e5
+          path: prior-agent
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.mode == 'r15-update'
+        with:
+          repository: banodoco/astrid-runtime
+          ref: 686ca695469bda48cd40a70824c4ccef2a137284
+          path: prior-runtime
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11.13'
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.11.32'
-      - name: Run CS-11 with the approved exact poms commit
+          enable-cache: false
+      - name: Replay exact candidate and verify the scratch fixture
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C agent hash-object scripts/prove_installed_nkd_delivery.py)" = 'fea56afe157994538ecf789c4c6e759caff3bc5d'
-          export PYTHONPATH="$GITHUB_WORKSPACE/agent:$GITHUB_WORKSPACE/runtime:$GITHUB_WORKSPACE/runtime/packages/python"
-          python proof-source/proof/stage_nkd.py "$PWD/candidate/public/install-manifest.json" "$PWD/proof-source/proof/prove_installed_nkd_delivery.py" "$PWD/poms" "$RUNNER_TEMP/nkd-install" "$RUNNER_TEMP/nkd-receipts"
-      - name: Retain CS-11 proof receipts
+          mkdir -p "$RUNNER_TEMP/receipt"
+          cd release-app
+          test "$(git hash-object public/install-manifest.json)" = 8bda86fdf260d379dcd4a1834103ec7d3c8c0efb
+          test "$(git hash-object scripts/installer/pin.mjs)" = 091a6c19b0a3639dbfd896063819b967e41dfd43
+          node scripts/installer/pin.mjs --in public/install-manifest.json --out "$RUNNER_TEMP/receipt/candidate.json" "$AGENT_SHA"
+          node scripts/installer/pin.mjs --in "$RUNNER_TEMP/receipt/candidate.json" --check
+          cd "$GITHUB_WORKSPACE"
+          test "$(git -C agent rev-parse HEAD)" = "$AGENT_SHA"
+          test "$(git -C poms rev-parse HEAD)" = "$POMS_SHA"
+          test "$(git hash-object proof-source/proof/prove_installed_nkd_delivery.py)" = ac4be1b01f47075cfb524df7afcc5aedb6c3bc5e
+          test "$(git hash-object proof-source/proof/stage_nkd.py)" = ae4e7823789de5f4716f5a743e9dcd2c5c28229a
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          scratch = Path(os.environ["RUNNER_TEMP"])
+          candidate = scratch / "receipt/candidate.json"
+          source = Path("release-app/public/install-manifest.json")
+          old_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+          new_hash = hashlib.sha256(candidate.read_bytes()).hexdigest()
+          assert old_hash == "ec1de5b0e012cd9cad12d7c908302f4027e19a39883925afd589ea78574cae4b"
+          assert new_hash == os.environ["CANDIDATE_SHA256"]
+          old, new = json.loads(source.read_bytes()), json.loads(candidate.read_bytes())
+          for key, sha in (("agent", os.environ["AGENT_SHA"]),
+                           ("vibecomfy", "9d176376d809e08d4208d1521c205dc69696c92f")):
+              assert new[key]["sha"] == sha and old[key]["sha"] != sha
+              print(f"{key}.sha {old[key]['sha']} -> {sha}", flush=True)
+              old[key]["sha"] = sha
+          assert old == new
+          original = Path("proof-source/proof/stage_nkd.py").read_bytes()
+          before, after = old_hash.encode(), new_hash.encode()
+          assert original.count(before) == 1 and after not in original
+          copy = scratch / "stage_nkd.py"
+          copy.write_bytes(original.replace(before, after))
+          assert copy.read_bytes().replace(after, before) == original
+          print("Candidate-bound manifest SHA-256", new_hash)
+          PY
+          test "$(git hash-object "$RUNNER_TEMP/stage_nkd.py")" = 89f32062f03b49ac81e740c5678a7e27666c0067
+      - name: Fresh install through the approved fixture
+        if: matrix.mode == 'fresh'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$PWD/agent:$PWD/runtime:$PWD/runtime/packages/python"
+          python "$RUNNER_TEMP/stage_nkd.py" "$RUNNER_TEMP/receipt/candidate.json" \
+            "$PWD/proof-source/proof/prove_installed_nkd_delivery.py" "$PWD/poms" \
+            "$RUNNER_TEMP/nkd-install" "$RUNNER_TEMP/receipt"
+      - name: Stage both real versions and exercise R15 update
+        if: matrix.mode == 'r15-update'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object prior-app/public/install-manifest.json)" = a6112a518dd34baf3bf66fffc94ad4c05f577f73
+          scratch="$RUNNER_TEMP/nkd-install"
+          report="$RUNNER_TEMP/receipt"
+          mkdir -p "$scratch/program" "$scratch/home"
+          cat > "$RUNNER_TEMP/stage_version.py" <<'PY'
+          import json, os, shutil, sys
+          from pathlib import Path
+          from astrid.installer.backend import Backend
+          manifest_file, scratch, report = map(Path, sys.argv[1:4])
+          label = sys.argv[4]
+          manifest = json.loads(manifest_file.read_bytes())
+          home, program = scratch / "home", scratch / "program"
+          assert Path.home() == home and not (program / "current").exists()
+          assert not (home / "Astrid/packs").exists()
+          backend = Backend(program, report / f"{label}-stage.log", Path(shutil.which("uv")))
+          version = backend.stage(manifest, program, scratch / "data")
+          assert json.loads((version.root / "manifest.json").read_bytes()) == manifest
+          assert version.python.is_file() and version.root.parent == program / "versions"
+          (report / f"{label}-version.txt").write_text(str(version.root))
+          (report / f"{label}-python.txt").write_text(str(version.python))
+          PY
+          export HOME="$scratch/home" USERPROFILE="$scratch/home" ASTRID_NO_BROWSER=1
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+          unset ASTRID_PACKS_PATH
+          PYTHONPATH="$PWD/prior-agent:$PWD/prior-runtime:$PWD/prior-runtime/packages/python" \
+            python "$RUNNER_TEMP/stage_version.py" "$PWD/prior-app/public/install-manifest.json" "$scratch" "$report" prior
+          PYTHONPATH="$PWD/agent:$PWD/runtime:$PWD/runtime/packages/python" \
+            python "$RUNNER_TEMP/stage_version.py" "$report/candidate.json" "$scratch" "$report" candidate
+          candidate="$(cat "$report/candidate-version.txt")"
+          cp "$candidate/default-packs-prepared.json" "$report/prepared.json"
+          "$(cat "$report/candidate-python.txt")" -I "$PWD/proof-source/proof/prove_installed_nkd_delivery.py" \
+            --scratch "$scratch" --version "$candidate" --previous "$(cat "$report/prior-version.txt")" \
+            --home "$HOME" --source-checkout "$PWD/poms" --source-commit "$POMS_SHA" --output "$scratch/cs11.json" \
+            2>&1 | tee "$report/cs11-witness.log"
+      - name: Read candidate-bound results
         if: always()
-        uses: actions/upload-artifact@v4
+        env:
+          PROOF_MODE: ${{ matrix.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/receipt"
+          for file in cs11.json cs11.commands.log; do
+            if test -f "$RUNNER_TEMP/nkd-install/$file"; then cp "$RUNNER_TEMP/nkd-install/$file" "$report/"; fi
+          done
+          if ! test -f "$report/cs11.json"; then
+            for log in "$report"/*stage.log "$report/cs11-witness.log"; do if test -f "$log"; then tail -30 "$log"; fi; done
+            exit 1
+          fi
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          report = Path(os.environ["RUNNER_TEMP"]) / "receipt"
+          candidate = (report / "candidate.json").read_bytes()
+          receipt = json.loads((report / "cs11.json").read_bytes())
+          assert hashlib.sha256(candidate).hexdigest() == os.environ["CANDIDATE_SHA256"]
+          assert receipt["manifest"] == json.loads(candidate)
+          assert receipt["manifest"]["agent"]["sha"] == os.environ["AGENT_SHA"]
+          update = os.environ["PROOF_MODE"] == "r15-update"
+          expected = (["actual-motion-only-prior-fixture"] if update else []) + [
+              "staged-failure-preserves-prior-group", "compatible-update" if update else "fresh-default-delivery",
+              "rollback", "incompatible-pin-preserves-group", "declined-consent-preserves-group",
+              "opt-out-survives-default-reconcile", "explicit-readd-preserves-user-ownership",
+              "no-node-model-provisioning-in-isolated-home",
+          ]
+          for case in receipt["cases"]:
+              print(case["name"], case["status"], flush=True)
+          assert receipt.get("result") == "PASS"
+          assert [case["name"] for case in receipt["cases"]] == expected
+          assert all(case["status"] == "PASS" for case in receipt["cases"])
+          print(len(expected), "cases passed; raw candidate", os.environ["CANDIDATE_SHA256"],
+                "staged manifest", receipt["manifest_sha256"], "Agent", os.environ["AGENT_SHA"])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: r16-cs11-witness
-          path: ${{ runner.temp }}/nkd-receipts/
+          name: cs11-${{ matrix.mode }}-candidate-receipts
+          path: ${{ runner.temp }}/receipt
           if-no-files-found: warn

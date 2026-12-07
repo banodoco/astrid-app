@@ -1,7 +1,7 @@
 import React from 'react';
 import { Ellipsis, Film, Loader2, RefreshCw, Video } from 'lucide-react';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
-import { shotGroupLabelAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
+import { ACTION_ID_ATTR, SHOT_GROUP_BODY_ACTION_ID, shotGroupLabelAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
 import {
   SHOT_GROUP_LABEL_HEIGHT,
   TIME_RULER_HEIGHT,
@@ -60,6 +60,9 @@ interface ShotGroupLabelsProps {
 interface ShotGroupBordersProps {
   positionedShotGroups: PositionedShotGroup[];
   hidden: boolean;
+  openShotGroupMenu?: (clientX: number, clientY: number, group: PositionedShotGroup) => void;
+  onSelectShotGroup?: (group: PositionedShotGroup) => void;
+  onShotGroupOpen?: (occurrence: CanonicalShotOccurrence) => void;
 }
 
 export const ShotGroupLabels = React.memo(function ShotGroupLabels({
@@ -115,8 +118,8 @@ export const ShotGroupLabels = React.memo(function ShotGroupLabels({
           <div
             key={`${group.key}:label`}
             className={cn(
-              'group/shot-label absolute overflow-hidden hover:z-10 focus-within:z-10 hover:h-[18px] focus-within:h-[18px] hover:translate-y-0 focus-within:translate-y-0 hover:opacity-100 focus-within:opacity-100 cursor-pointer select-none rounded-t-sm transition-opacity',
-              isHovered ? 'z-10 h-[18px] translate-y-0 opacity-100' : 'z-[1] h-1 translate-y-[14px] opacity-70',
+              'group/shot-label absolute overflow-hidden hover:z-30 focus-within:z-30 hover:h-[18px] focus-within:h-[18px] hover:translate-y-0 focus-within:translate-y-0 hover:opacity-100 focus-within:opacity-100 cursor-pointer select-none rounded-t-sm transition-opacity',
+              isHovered ? 'z-30 h-[18px] translate-y-0 opacity-100' : 'z-[1] h-1 translate-y-[14px] opacity-70',
             )}
             data-shot-group-key={group.key}
             title={group.shotName}
@@ -238,6 +241,9 @@ export const ShotGroupLabels = React.memo(function ShotGroupLabels({
 export const ShotGroupBorders = React.memo(function ShotGroupBorders({
   positionedShotGroups,
   hidden,
+  openShotGroupMenu,
+  onSelectShotGroup,
+  onShotGroupOpen,
 }: ShotGroupBordersProps) {
   if (hidden) {
     return null;
@@ -310,6 +316,33 @@ export const ShotGroupBorders = React.memo(function ShotGroupBorders({
             >
               <Film className="h-4 w-4" />
             </div>
+          )}
+          {/* A canonical shot has no clip elements on its row, so its body is the only
+              click target: select on click, open on double-click, as the label does.
+              Legacy groups keep their real clips as targets. */}
+          {group.canonicalIdentity && onSelectShotGroup && (
+            <div
+              data-shot-group-body="true"
+              {...{ [ACTION_ID_ATTR]: SHOT_GROUP_BODY_ACTION_ID }}
+              className="absolute cursor-pointer rounded-md"
+              style={{ left: group.left, top: group.top, width: group.width, height: group.height, zIndex: 1 }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelectShotGroup(group);
+              }}
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                if (!group.canonicalIdentity || !onShotGroupOpen) return;
+                onSelectShotGroup(group);
+                onShotGroupOpen(group.canonicalIdentity);
+              }}
+              onContextMenu={(event) => {
+                if (!openShotGroupMenu) return;
+                event.preventDefault();
+                event.stopPropagation();
+                openShotGroupMenu(event.clientX, event.clientY, group);
+              }}
+            />
           )}
           {!isPendingShotGroup(group) && <div
             className="pointer-events-none absolute rounded-md border-2 border-solid transition-colors"

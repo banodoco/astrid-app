@@ -3,7 +3,7 @@ import { getEffectiveClipVolume } from '@/tools/video-editor/lib/clip-volume.ts'
 import { TimelineItemSelectionSummary } from './TimelineItemSelectionSummary.tsx';
 import { EMPTY_TIMELINE_DATA_ITEMS } from '@/shared/state/selectionStore.ts';
 import { useOptionalAgentChatBridge } from '@/shared/contexts/AgentChatContext.tsx';
-import { memo, useEffect, useMemo, useRef, type ComponentType, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, type ComponentType, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { BulkClipPanel } from '@/tools/video-editor/components/PropertiesPanel/BulkClipPanel.tsx';
 import { TrackInspector } from './TrackInspector.tsx';
@@ -166,7 +166,23 @@ export function DataLaneSummarySection({ lane }: { lane: DataLaneView }) {
   );
 }
 
-function ShotOccurrenceInspectorSection({ target }: { target: NonNullable<TimelineInspectorTarget> }) {
+/** The SDK stores a shot's plan at `metadata.plan` on its revision; show what is present. */
+function shotPlanRows(plan: unknown): Array<[string, string]> {
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return [];
+  const record = plan as Record<string, unknown>;
+  const rows: Array<[string, string]> = [];
+  for (const key of ['line', 'intent', 'on_screen', 'status'] as const) {
+    const value = record[key];
+    const text = Array.isArray(value)
+      ? value.filter((entry) => typeof entry === 'string').join(', ')
+      : typeof value === 'string' ? value : '';
+    if (text) rows.push([key.replace('_', ' '), text]);
+  }
+  return rows;
+}
+
+function ShotOccurrenceInspectorSection({ target, plan }: { target: NonNullable<TimelineInspectorTarget>; plan?: unknown }) {
+  const planRows = shotPlanRows(plan);
   return (
     <div data-testid="shot-occurrence-inspector" className="rounded-xl border bg-card/80 p-3 text-xs">
       <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
@@ -182,6 +198,16 @@ function ShotOccurrenceInspectorSection({ target }: { target: NonNullable<Timeli
           <><dt className="text-muted-foreground">interval</dt><dd>{target.start.toFixed(3)}–{target.end.toFixed(3)}s</dd></>
         )}
       </dl>
+      {planRows.length > 0 && (
+        <div data-testid="shot-plan-inspector" className="mt-3 border-t pt-3">
+          <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">Shot plan</div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            {planRows.map(([label, text]) => (
+              <Fragment key={label}><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap">{text}</dd></Fragment>
+            ))}
+          </dl>
+        </div>
+      )}
     </div>
   );
 }
@@ -212,7 +238,8 @@ function PropertiesPanelComponent({ visible = true }: PropertiesPanelProps) {
   } = useTimelineEditorData();
   const { currentTime } = useTimelinePlaybackContext();
   const { handleAddTrack } = useTimelineChromeContext();
-  const trackReadOnly = useOptionalVideoEditorRuntime()?.timelineEditability?.checkTimeline?.().allowed === false;
+  const panelRuntime = useOptionalVideoEditorRuntime();
+  const trackReadOnly = panelRuntime?.timelineEditability?.checkTimeline?.().allowed === false;
   const {
     clearSelection,
     handleUpdateClips,
@@ -255,6 +282,15 @@ function PropertiesPanelComponent({ visible = true }: PropertiesPanelProps) {
   // single assembly authority shared with TimelineCanvas (no second cache);
   // no store writes here, so duration/rows/export neutrality is untouched.
   const lanePlane = useDataLanes({ base: data });
+  const shotPlanOccurrenceId = inspectorTarget?.kind === 'shotOccurrence' ? inspectorTarget.occurrenceId : null;
+  const shotPlan = useMemo(() => {
+    if (!shotPlanOccurrenceId) return undefined;
+    const occurrence = panelRuntime?.shots?.canonicalOccurrences?.find((entry) => entry.occurrenceId === shotPlanOccurrenceId);
+    const metadata = occurrence?.revision?.metadata;
+    return metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      ? (metadata as Record<string, unknown>).plan
+      : undefined;
+  }, [panelRuntime?.shots?.canonicalOccurrences, shotPlanOccurrenceId]);
   const inspectorSelectionTarget = useMemo(() => {
     if (selectedDataItems.length) {
       if (selectedDataItems.length + selectedClipIdsList.length > 1) return { kind: 'selection' as const, clipIds: selectedClipIdsList, dataItems: selectedDataItems };
@@ -501,7 +537,7 @@ function PropertiesPanelComponent({ visible = true }: PropertiesPanelProps) {
         {readOnlyItemSelection ? (
           <TimelineItemSelectionSummary clipCount={selectedClipIds.size} dataItems={selectedDataItems} lanes={lanePlane?.dataLanes ?? []} />
         ) : inspectorSelectionTarget.kind === 'shotOccurrence' ? (
-          <ShotOccurrenceInspectorSection target={inspectorSelectionTarget} />
+          <ShotOccurrenceInspectorSection target={inspectorSelectionTarget} plan={shotPlan} />
         ) : selectedDataItemView ? (
           <DataItemInspectorSection
             lane={selectedDataItemView.lane}

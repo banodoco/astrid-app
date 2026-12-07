@@ -1,4 +1,5 @@
 import { normalizeClipPlacementWithFindings, type PlacementMigrationFinding } from '@banodoco/timeline-composition';
+import { timelineStatusProblem } from '../types/index.ts';
 import type {
   AssetRegistry,
   AssetRegistryEntry,
@@ -56,7 +57,7 @@ export type TimelineDomainIssueCode =
   | 'unsafe_top_level_key'
   | 'unexpected_clip_key'
   | 'unexpected_track_key'
-  | 'invalid_track_role'
+  | 'invalid_timeline_status'
   | 'legacy_transition_missing_type'
   | 'legacy_transition_unresolvable'
   | 'legacy_transition_removed_contributed'
@@ -162,6 +163,7 @@ export const TIMELINE_CLIP_FIELDS = [
   'id',
   'at',
   'track',
+  'status',
   'clipType',
   'asset',
   'from',
@@ -206,7 +208,7 @@ export const TRACK_DEFINITION_FIELDS = [
   'id',
   'kind',
   'label',
-  'role',
+  'status',
   'scale',
   'fit',
   'opacity',
@@ -1189,9 +1191,33 @@ const withCanonicalClips = (
   ...cloneTimelineExtras(config),
 });
 
+// Check the authored rows before canonicalization repairs duplicates or a display
+// projection strips fields that the editor does not model.
+export function timelineStatusIssues(config: TimelineConfig, level: TimelineDomainContractLevel): TimelineDomainIssue[] {
+  const issues: TimelineDomainIssue[] = [];
+  for (const kind of ['tracks', 'clips'] as const) {
+    for (const row of config[kind] ?? []) {
+      const problem = timelineStatusProblem(row);
+      if (problem) {
+        issues.push(createIssue(level, 'error', 'invalid_timeline_status', problem.message, {
+          path: `${kind}.${row.id}.${problem.key}`,
+          ...(kind === 'tracks' ? { trackId: row.id } : { clipId: row.id }),
+        }));
+      }
+    }
+  }
+  return issues;
+}
+
+function assertTimelineStatuses(config: TimelineConfig, level: TimelineDomainContractLevel): void {
+  const issues = timelineStatusIssues(config, level);
+  if (issues.length) throw new TimelineDomainError(level, issues);
+}
+
 export const canonicalizeTimelineConfigSnapshot = (
   config: TimelineConfig,
 ): CanonicalTimelineConfigSnapshot => {
+  assertTimelineStatuses(config, 'config-only');
   const issues: TimelineDomainIssue[] = [];
   const input = config.output?.resolution === undefined && config.theme_overrides?.visual?.canvas !== undefined ? applyTrackScaleBakeMigration(config, issues, 'config-only') : config;
   const repairedConfig = repairConfig(input, issues, 'config-only');
@@ -1224,6 +1250,7 @@ export const canonicalizeTimelinePair = (
   config: TimelineConfig,
   registry: AssetRegistry,
 ): CanonicalTimelinePair => {
+  assertTimelineStatuses(config, 'pair-aware');
   const issues: TimelineDomainIssue[] = [];
   const input = config.output?.resolution === undefined && config.theme_overrides?.visual?.canvas !== undefined ? applyTrackScaleBakeMigration(config, issues, 'pair-aware') : config;
   const repairedConfig = repairConfig(input, issues, 'pair-aware');
@@ -2493,7 +2520,7 @@ const validateSerializedConfig = (
   level: TimelineDomainContractLevel,
   validateRootKeys = true,
 ): TimelineDomainValidationResult => {
-  const issues: TimelineDomainIssue[] = [];
+  const issues = timelineStatusIssues(config, level);
 
   const topLevelKeys = Object.keys(config);
   for (const key of topLevelKeys) {
@@ -2519,7 +2546,7 @@ const validateSerializedConfig = (
   const allowedClipKeys = new Set<string>(TIMELINE_CLIP_FIELDS);
   for (const clip of config.clips) {
     for (const key of Object.keys(clip)) {
-      if (!allowedClipKeys.has(key)) {
+      if (key !== 'role' && !allowedClipKeys.has(key)) {
         issues.push(createIssue(
           level,
           'error',
@@ -2551,7 +2578,7 @@ const validateSerializedConfig = (
   const allowedTrackKeys = new Set<string>(TRACK_DEFINITION_FIELDS);
   for (const track of config.tracks ?? []) {
     for (const key of Object.keys(track)) {
-      if (!allowedTrackKeys.has(key)) {
+      if (key !== 'role' && !allowedTrackKeys.has(key)) {
         issues.push(createIssue(
           level,
           'error',
@@ -2563,15 +2590,6 @@ const validateSerializedConfig = (
           },
         ));
       }
-    }
-    if (track.role !== undefined && track.role !== 'output' && track.role !== 'source') {
-      issues.push(createIssue(
-        level,
-        'error',
-        'invalid_track_role',
-        `Serialized track '${track.id}' has invalid role '${String(track.role)}'. Expected 'output' or 'source'.`,
-        { trackId: track.id, path: `tracks.${track.id}.role` },
-      ));
     }
   }
 

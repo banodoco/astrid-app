@@ -12,7 +12,7 @@ import {
   extractGraphPreviewOps,
   previewTimelinePatchGraphDiagnostics,
 } from '@/tools/video-editor/lib/timeline-patch';
-import { TIMELINE_POSTPROCESS_SHADER_APP_KEY } from '@/tools/video-editor/lib/timeline-domain';
+import { serializeTimelineConfigSnapshot, validateTimelineConfigSnapshot, TIMELINE_POSTPROCESS_SHADER_APP_KEY } from '@/tools/video-editor/lib/timeline-domain';
 import type { PatchMergeMode } from '@/tools/video-editor/lib/timeline-patch';
 import type {
   TimelinePatchAnyOpFamily,
@@ -562,10 +562,10 @@ describe('validateTimelinePatch — track.add', () => {
     expect(result.valid).toBe(true);
   });
 
-  it('accepts an explicit source role', () => {
+  it('accepts an explicit reference status', () => {
     const result = validateTimelinePatch(
       makePatch({
-        operations: [makeOp('track.add', 'SRC', { kind: 'visual', role: 'source' })],
+        operations: [makeOp('track.add', 'SRC', { kind: 'visual', status: 'reference' })],
       }),
     );
     expect(result.valid).toBe(true);
@@ -625,9 +625,9 @@ describe('validateTimelinePatch — track.update', () => {
     expect(result.valid).toBe(true);
   });
 
-  it('accepts and rejects source role values', () => {
+  it('accepts reference status and rejects a legacy role', () => {
     expect(validateTimelinePatch(makePatch({
-      operations: [makeOp('track.update', 'V1', { role: 'source' })],
+      operations: [makeOp('track.update', 'V1', { status: 'reference' })],
     })).valid).toBe(true);
     expect(validateTimelinePatch(makePatch({
       operations: [makeOp('track.update', 'V1', { role: 'draft' })],
@@ -2270,19 +2270,19 @@ describe('compileTimelinePatch — shader metadata scope limits', () => {
 });
 
 describe('compileTimelinePatch — merge/replace for track.update', () => {
-  it('updates a track role and preserves it through row materialization', () => {
+  it('updates a track status and preserves it through row materialization', () => {
     const data = makeMinimalTimelineData({
       tracks: [{ id: 'V1', kind: 'visual', label: 'Video 1' }],
       clips: [],
     });
     const result = compileTimelinePatch(
       makePatch({
-        operations: [makeOp('track.update', 'V1', { role: 'source' })],
+        operations: [makeOp('track.update', 'V1', { status: 'reference' })],
       }),
       data,
     );
     expect(result.valid).toBe(true);
-    expect(result.nextData!.config.tracks!.find((track) => track.id === 'V1')?.role).toBe('source');
+    expect(result.nextData!.config.tracks!.find((track) => track.id === 'V1')?.status).toBe('reference');
   });
 
   it('merge mode preserves unspecified track fields', () => {
@@ -3784,19 +3784,19 @@ describe('compileTimelinePatch — track.add', () => {
     expect(added.kind).toBe('audio');
   });
 
-  it('persists an explicit source role on a new track', () => {
+  it('persists an explicit reference status on a new track', () => {
     const data = makeMinimalTimelineData({
       tracks: [{ id: 'V1', kind: 'visual', label: 'V1' }],
       clips: [],
     });
     const result = compileTimelinePatch(
       makePatch({
-        operations: [makeOp('track.add', 'SRC', { kind: 'visual', role: 'source' })],
+        operations: [makeOp('track.add', 'SRC', { kind: 'visual', status: 'reference' })],
       }),
       data,
     );
     expect(result.valid).toBe(true);
-    expect(result.nextData!.config.tracks!.find((track) => track.id === 'SRC')?.role).toBe('source');
+    expect(result.nextData!.config.tracks!.find((track) => track.id === 'SRC')?.status).toBe('reference');
   });
 
   it('can insert a new overlay track before the current top visual track', () => {
@@ -5645,5 +5645,83 @@ describe('compileTimelinePatch — extension-authored clip label and hold', () =
     expect(compiled.valid).toBe(false);
     expect(compiled.nextData).toBeNull();
     expect(compiled.diagnostics.some((diagnostic) => diagnostic.code === 'timeline-patch/clip-id-collision')).toBe(true);
+  });
+});
+
+describe('authored timeline statuses', () => {
+  it.each(['output', 'reference', 'previs', 'guide', 'draft', 'x-temp-vo'])(
+    'round-trips %s through track and clip add, update, and snapshot serialization',
+    (status) => {
+      const added = compileTimelinePatch(makePatch({ operations: [
+        makeOp('track.add', 'V1', { kind: 'visual', status }),
+        makeOp('clip.add', 'c1', { track: 'V1', status }),
+      ] }), makeMinimalTimelineData());
+      expect(added.valid).toBe(true);
+      const snapshot = serializeTimelineConfigSnapshot(added.nextData!.config).config;
+      expect(snapshot.tracks?.[0].status).toBe(status);
+      expect(snapshot.clips[0].status).toBe(status);
+      expect(validateTimelineConfigSnapshot(JSON.parse(JSON.stringify(snapshot))).ok).toBe(true);
+
+      const original = makeMinimalTimelineData({
+        tracks: [{ id: 'V1', kind: 'visual', label: 'Video' }],
+        clips: [{ id: 'c1', track: 'V1', at: 0, hold: 2 }],
+      });
+      const updated = compileTimelinePatch(makePatch({ operations: [
+        makeOp('track.update', 'V1', { status }),
+        makeOp('clip.update', 'c1', { status }),
+      ] }), original);
+      expect(updated.valid).toBe(true);
+      expect(updated.nextData!.config.tracks?.[0].status).toBe(status);
+      expect(updated.nextData!.config.clips[0].status).toBe(status);
+      expect(original.config.tracks[0]).not.toHaveProperty('status');
+      expect(original.config.clips[0]).not.toHaveProperty('status');
+    },
+  );
+
+  it('keeps omitted status absent, including after a replace', () => {
+    const data = makeMinimalTimelineData({
+      tracks: [{ id: 'V1', kind: 'visual', label: 'Video', status: 'draft' }],
+      clips: [{ id: 'c1', track: 'V1', at: 0, hold: 2, status: 'guide' }],
+    });
+    const replaced = compileTimelinePatch(makePatch({ operations: [
+      makeOp('track.update', 'V1', { mode: 'replace', kind: 'visual' }),
+      makeOp('clip.update', 'c1', { mode: 'replace', hold: 2 }),
+    ] }), data);
+    expect(replaced.valid).toBe(true);
+    expect(replaced.nextData!.config.tracks?.[0]).not.toHaveProperty('status');
+    expect(replaced.nextData!.config.clips[0]).not.toHaveProperty('status');
+  });
+
+  it.each([
+    { key: 'status', value: 'source' }, { key: 'status', value: 'temp' },
+    { key: 'status', value: 'x-' }, { key: 'status', value: 'x-Temp' },
+    { key: 'status', value: 'x-temp_vo' }, { key: 'status', value: null },
+    { key: 'role', value: 'source' }, { key: 'role', value: 'output' },
+    { key: 'role', value: 'guide' }, { key: 'role', value: null },
+    { key: 'role', value: undefined },
+  ])('refuses $key = $value on both row kinds and their add/update patches', ({ key, value }) => {
+    const fields = { status: 'output', [key]: value };
+    for (const op of ['track.add', 'track.update', 'clip.add', 'clip.update'] as const) {
+      const patch = makePatch({ operations: [makeOp(op, 'row', { kind: 'visual', ...fields })] });
+      const result = compileTimelinePatch(patch, makeMinimalTimelineData());
+      expect(result.valid).toBe(false);
+      expect(result.nextData).toBeNull();
+      expect(result.diagnostics).toContainEqual(expect.objectContaining({ detail: { key } }));
+    }
+    for (const kind of ['tracks', 'clips'] as const) {
+      const data = makeMinimalTimelineData({
+        tracks: [{ id: 'v', kind: 'visual', label: 'Video' }],
+        clips: [{ id: 'c', track: 'v', at: 0, hold: 2 }],
+      });
+      Object.assign(data.config[kind][0], fields);
+      const validation = validateTimelineConfigSnapshot(data.config);
+      expect(validation.ok).toBe(false);
+      expect(validation.issues).toContainEqual(expect.objectContaining({
+        path: `${kind}.${data.config[kind][0].id}.${key}`,
+      }));
+      expect(() => serializeTimelineConfigSnapshot(data.config)).toThrow();
+      const remove = makeOp(kind === 'tracks' ? 'track.remove' : 'clip.remove', data.config[kind][0].id);
+      expect(compileTimelinePatch(makePatch({ operations: [remove] }), data).valid).toBe(false);
+    }
   });
 });

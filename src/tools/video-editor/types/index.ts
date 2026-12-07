@@ -55,7 +55,24 @@ export type ParameterDefinition = {
 export type ParameterSchema = ParameterDefinition[];
 
 export type TrackKind = 'visual' | 'audio';
-export type TrackRole = 'output' | 'source';
+export const BUILTIN_TIMELINE_STATUSES = ['output', 'reference', 'previs', 'guide', 'draft'] as const;
+export type TimelineStatus = (typeof BUILTIN_TIMELINE_STATUSES)[number] | `x-${string}`;
+
+const builtinTimelineStatuses: ReadonlySet<string> = new Set(BUILTIN_TIMELINE_STATUSES);
+
+export function isTimelineStatus(value: unknown): value is TimelineStatus {
+  return typeof value === 'string'
+    && (builtinTimelineStatuses.has(value) || /^x-[a-z0-9][a-z0-9-]*$/.test(value));
+}
+
+export function timelineStatusProblem(row: { status?: unknown; role?: unknown }) {
+  if (Object.prototype.hasOwnProperty.call(row, 'role')) {
+    return { key: 'role', message: 'Legacy role is forbidden. Use status.' } as const;
+  }
+  if (row.status !== undefined && !isTimelineStatus(row.status)) {
+    return { key: 'status', message: `Invalid status ${JSON.stringify(row.status)}. Expected ${BUILTIN_TIMELINE_STATUSES.join(', ')} or an x- status matching ^x-[a-z0-9][a-z0-9-]*$.` } as const;
+  }
+}
 export type TrackFit = 'cover' | 'contain' | 'manual';
 export type TrackBlendMode =
   | 'normal'
@@ -78,8 +95,8 @@ export type TrackDefinition = {
   id: string;
   kind: TrackKind;
   label: string;
-  /** Source lanes stay authored and visible but are excluded from output. */
-  role?: TrackRole;
+  /** Omit to inherit the enclosing occurrence's status. */
+  status?: TimelineStatus;
   scale?: number;
   fit?: TrackFit;
   opacity?: number;
@@ -364,6 +381,8 @@ export type TimelineConfigAppMetadata = Record<string, unknown> & {
 
 export type TimelineClip = {
   id: string;
+  /** Omit to inherit the track's status. */
+  status?: TimelineStatus;
   enabled?: boolean;
   active?: boolean;
   disabled?: boolean;

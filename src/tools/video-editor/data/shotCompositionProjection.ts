@@ -330,10 +330,7 @@ function groupedTracksFor(
       const collision = existing && existing.kind !== 'audio';
       const id = collision ? `${occurrence.occurrenceId}~${sourceId}` : sourceId;
       if (trackIds.has(id)) continue;
-      if (trackRole({
-        id,
-        role: track?.role as TrackDefinition['role'],
-      }) === 'source') continue;
+      if (trackRole(track) === 'source') continue;
       const definition = { ...track, id, kind: 'audio', label: text(track?.label) ?? id } as TrackDefinition;
       // Incompatible parent rows keep their kind and clips. The child audio
       // gets its own lane, outside the occurrence's visual group.

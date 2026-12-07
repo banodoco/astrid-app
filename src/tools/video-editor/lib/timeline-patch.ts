@@ -54,6 +54,7 @@ import { compileClipScalarPreview } from './clip-scalar-preview.ts';
 
 import { buildDataFromCurrentRegistry } from '@/tools/video-editor/lib/timeline-save-utils';
 
+import { isTimelineStatus, timelineStatusProblem } from '@/tools/video-editor/types/index';
 import type {
   TimelineClip,
   TimelineClipShaderMetadata,
@@ -63,6 +64,7 @@ import type {
 
 import {
   TIMELINE_POSTPROCESS_SHADER_APP_KEY,
+  timelineStatusIssues,
   assignTimelineClipShader,
   assignTimelinePostprocessShader,
 } from '@/tools/video-editor/lib/timeline-domain';
@@ -109,6 +111,13 @@ function isValidExtensionId(id: string): boolean {
   return validateExtensionId(id).length === 0;
 }
 
+function validateStatusPayload(op: TimelinePatchOperation, idx: number): TimelinePatchDiagnostic[] {
+  const problem = op.payload && timelineStatusProblem(op.payload);
+  return problem ? [diag('error', 'timeline-patch/invalid-payload', `${op.op}: ${problem.message}`, {
+    operationIndex: idx, op: op.op, target: op.target, detail: { key: problem.key },
+  })] : [];
+}
+
 // ---------------------------------------------------------------------------
 // Per-family payload validators
 // ---------------------------------------------------------------------------
@@ -117,7 +126,7 @@ function validateClipAdd(
   op: TimelinePatchOperation,
   idx: number,
 ): TimelinePatchDiagnostic[] {
-  const diags: TimelinePatchDiagnostic[] = [];
+  const diags = validateStatusPayload(op, idx);
   const p = op.payload;
   if (p && p.track !== undefined && typeof p.track !== 'string') {
     diags.push(
@@ -156,7 +165,7 @@ function validateClipUpdate(
   op: TimelinePatchOperation,
   idx: number,
 ): TimelinePatchDiagnostic[] {
-  const diags: TimelinePatchDiagnostic[] = [];
+  const diags = validateStatusPayload(op, idx);
   const p = op.payload;
 
   if (p?.fit !== undefined && p.fit !== 'contain' && p.fit !== 'cover') {
@@ -277,7 +286,7 @@ function validateTrackAdd(
   op: TimelinePatchOperation,
   idx: number,
 ): TimelinePatchDiagnostic[] {
-  const diags: TimelinePatchDiagnostic[] = [];
+  const diags = validateStatusPayload(op, idx);
   const p = op.payload;
   if (!p || !p.kind) {
     diags.push(
@@ -308,16 +317,6 @@ function validateTrackAdd(
       }),
     );
   }
-  if (p && p.role !== undefined && p.role !== 'output' && p.role !== 'source') {
-    diags.push(
-      diag('error', 'timeline-patch/invalid-payload', 'track.add: payload.role must be "output" or "source"', {
-        operationIndex: idx,
-        op: op.op,
-        target: op.target,
-        detail: { key: 'role', expected: '"output" | "source"', actual: String(p.role) },
-      }),
-    );
-  }
   return diags;
 }
 
@@ -325,7 +324,7 @@ function validateTrackUpdate(
   op: TimelinePatchOperation,
   idx: number,
 ): TimelinePatchDiagnostic[] {
-  const diags: TimelinePatchDiagnostic[] = [];
+  const diags = validateStatusPayload(op, idx);
   const p = op.payload;
 
   // Validate mode if present
@@ -380,16 +379,6 @@ function validateTrackUpdate(
           op: op.op,
           target: op.target,
           detail: { key: 'muted', expected: 'boolean', actual: typeof p.muted },
-        }),
-      );
-    }
-    if (p.role !== undefined && p.role !== 'output' && p.role !== 'source') {
-      diags.push(
-        diag('error', 'timeline-patch/invalid-payload', 'track.update: payload.role must be "output" or "source"', {
-          operationIndex: idx,
-          op: op.op,
-          target: op.target,
-          detail: { key: 'role', expected: '"output" | "source"', actual: String(p.role) },
         }),
       );
     }
@@ -947,7 +936,7 @@ function deepMergeObject(
 
 /** Mutable clip fields (excludes structural id/track/at). */
 const CLIP_MUTABLE_FIELDS: ReadonlySet<string> = new Set([
-  'clipType', 'asset', 'from', 'to', 'speed', 'hold',
+  'status', 'clipType', 'asset', 'from', 'to', 'speed', 'hold',
   'volume', 'x', 'y', 'width', 'height',
   'fit', 'cropTop', 'cropBottom', 'cropLeft', 'cropRight',
   'opacity', 'text', 'entrance', 'exit', 'continuous', 'transition',
@@ -989,7 +978,7 @@ const getIncomingPostprocessShader = (
 /** Mutable track fields (excludes structural id). */
 const TRACK_MUTABLE_FIELDS: ReadonlySet<string> = new Set([
   'kind', 'label', 'scale', 'fit', 'opacity', 'volume',
-  'muted', 'blendMode', 'role', 'app',
+  'muted', 'blendMode', 'status', 'app',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -1038,8 +1027,12 @@ export function compileTimelinePatch(
 ): TimelinePatchCompileResult {
   const validation = validateTimelinePatch(patch);
 
-  // If validation produced errors, refuse to compile.
-  if (!validation.valid) {
+  // A row replacement or removal must not silently erase invalid authored data.
+  const statusDiagnostics = validation.valid
+    ? timelineStatusIssues(data.config, 'config-only').map((issue) =>
+      diag('error', 'timeline-patch/invalid-status', issue.message, { detail: { path: issue.path } }))
+    : [];
+  if (!validation.valid || statusDiagnostics.length) {
     return {
       valid: false,
       nextData: null,
@@ -1049,7 +1042,7 @@ export function compileTimelinePatch(
         entries: [],
         affectedObjectIds: [],
       },
-      diagnostics: validation.diagnostics,
+      diagnostics: [...validation.diagnostics, ...statusDiagnostics],
     };
   }
 
@@ -1146,6 +1139,7 @@ export function compileTimelinePatch(
           track,
         };
         if (clipType !== undefined) newClip.clipType = clipType;
+        if (isTimelineStatus(op.payload?.status)) newClip.status = op.payload.status;
 
         // Ensure track exists
         if (!tracks.some((t) => t.id === track)) {
@@ -1176,6 +1170,7 @@ export function compileTimelinePatch(
         meta[op.target] = {
           track,
           clipType: clipType as TimelineClip['clipType'],
+          status: newClip.status,
         };
 
         affectedIds.add(op.target);
@@ -1313,7 +1308,7 @@ export function compileTimelinePatch(
               || key === 'effects' || key === 'params' || key === 'pool_id' || key === 'clip_order'
               || key === 'source_uuid' || key === 'generation' || key === 'cropTop' || key === 'cropBottom'
               || key === 'cropLeft' || key === 'cropRight' || key === 'fit' || key === 'asset' || key === 'app'
-              || key === 'label'
+              || key === 'label' || key === 'status'
             ) {
                
               (existingMeta as unknown as Record<string, unknown>)[key] = value;
@@ -1478,9 +1473,7 @@ export function compileTimelinePatch(
           kind,
           label,
           app: newTrackPlacementMarkers(),
-          ...(op.payload?.role === 'output' || op.payload?.role === 'source'
-            ? { role: op.payload.role }
-            : {}),
+          ...(isTimelineStatus(op.payload?.status) ? { status: op.payload.status } : {}),
         };
         const beforeIndex = beforeTrackId
           ? tracks.findIndex((track) => track.id === beforeTrackId)
@@ -1501,7 +1494,7 @@ export function compileTimelinePatch(
             id: op.target,
             kind,
             label,
-            ...(newTrack.role !== undefined ? { role: newTrack.role } : {}),
+            ...(newTrack.status !== undefined ? { status: newTrack.status } : {}),
             ...(beforeIndex >= 0 ? { before: beforeTrackId } : {}),
           },
         });
@@ -1525,7 +1518,7 @@ export function compileTimelinePatch(
         const before = tracks[trackIdx];
         const beforeSummary: Record<string, unknown> = { id: before.id, kind: before.kind, label: before.label };
         if (before.muted !== undefined) beforeSummary.muted = before.muted;
-        if (before.role !== undefined) beforeSummary.role = before.role;
+        if (before.status !== undefined) beforeSummary.status = before.status;
         if (before.app) beforeSummary.app = before.app;
 
         const payload = op.payload ?? {};
@@ -1566,8 +1559,8 @@ export function compileTimelinePatch(
           if (payload.muted !== undefined && typeof payload.muted === 'boolean') {
             updatedTrack.muted = payload.muted;
           }
-          if (payload.role === 'output' || payload.role === 'source') {
-            updatedTrack.role = payload.role;
+          if (isTimelineStatus(payload.status)) {
+            updatedTrack.status = payload.status;
           }
           // Preserve any app-level updates (deep merge)
           if (payload.app !== undefined && typeof payload.app === 'object' && payload.app !== null) {
@@ -1599,7 +1592,7 @@ export function compileTimelinePatch(
             kind: updatedTrack.kind,
             label: updatedTrack.label,
             muted: updatedTrack.muted,
-            role: updatedTrack.role,
+            status: updatedTrack.status,
             mode,
           },
         });

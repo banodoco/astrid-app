@@ -46,6 +46,7 @@ import { snapToFrameGrid } from '@/tools/video-editor/lib/time-grid.ts';
 import { deriveClipNameBasis, isExplicitClipLabel } from '@/tools/video-editor/lib/clipDisplayNames.ts';
 
 export interface ClipMeta {
+  status?: TimelineClip['status'];
   asset?: string;
   track: string;
   clipType?: ClipType;
@@ -180,6 +181,7 @@ const getClipDurationSeconds = (clip: TimelineClip): number => {
 const getDefaultClipMeta = (clip: TimelineClip): ClipMeta => {
   return {
     asset: clip.asset,
+    status: clip.status,
     track: clip.track,
     clipType: clip.clipType,
     label: clip.label,
@@ -373,6 +375,7 @@ export const rowsToConfig = (
         at: roundedStart,
         track: track.id,
         clipType: clipMeta.clipType,
+        status: clipMeta.status,
         asset: clipMeta.asset,
         from: clipMeta.from,
         to: clipMeta.to,

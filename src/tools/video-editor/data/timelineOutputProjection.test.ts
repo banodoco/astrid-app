@@ -10,7 +10,7 @@ import {
 const config = (overrides: Partial<ResolvedTimelineConfig> = {}): ResolvedTimelineConfig => ({
   output: { resolution: '1280x720', fps: 30, file: 'out.mp4' },
   tracks: [
-    { id: 'source', kind: 'visual', label: 'Interview', role: 'source' },
+    { id: 'source', kind: 'visual', label: 'Interview', status: 'reference' },
     { id: 'output', kind: 'visual', label: 'Cut' },
   ],
   clips: [
@@ -22,7 +22,7 @@ const config = (overrides: Partial<ResolvedTimelineConfig> = {}): ResolvedTimeli
 });
 
 describe('timeline output projection', () => {
-  it('defaults omitted roles to output and excludes source clips without mutating authored data', () => {
+  it('defaults omitted statuses to output and excludes reference clips without mutating authored data', () => {
     const authored = config();
     const projected = projectOutputTimelineConfig(authored);
 
@@ -35,7 +35,7 @@ describe('timeline output projection', () => {
 
   it('preserves repeated IDs across separate documents because filtering is local', () => {
     const parent = outputTimeline({
-      tracks: [{ id: 'V1', kind: 'visual', label: 'Parent', role: 'source' }],
+      tracks: [{ id: 'V1', kind: 'visual', label: 'Parent', status: 'reference' }],
       clips: [{ id: 'parent', track: 'V1' }],
     });
     const child = outputTimeline({
@@ -53,5 +53,36 @@ describe('timeline output projection', () => {
       tracks: [{ id: 'bad', kind: 'visual', label: 'Bad', role: 'draft' }],
       clips: [],
     })).toThrow(InvalidTrackRoleError);
+  });
+});
+
+describe('authored status in the output projection', () => {
+  it.each(['source', 'unknown', 'x-', 'x-Bad'])('refuses invalid status %s on tracks and clips', (status) => {
+    for (const kind of ['tracks', 'clips'] as const) {
+      const authored = config();
+      Object.assign(authored[kind][0], { status });
+      expect(() => outputTimeline(authored)).toThrow(/invalid status/i);
+      expect(() => projectOutputTimelineConfig(authored)).toThrow(/invalid status/i);
+    }
+  });
+
+  it.each(['source', 'output', null])('refuses legacy role %s even alongside a valid status', (role) => {
+    for (const kind of ['tracks', 'clips'] as const) {
+      const authored = config();
+      Object.assign(authored[kind][0], { status: 'output', role });
+      expect(() => outputTimeline(authored)).toThrow(InvalidTrackRoleError);
+      expect(() => projectOutputTimelineConfig(authored)).toThrow(InvalidTrackRoleError);
+    }
+  });
+
+  it('honours clip overrides on both reference and output tracks', () => {
+    const authored = config();
+    authored.clips[0].status = 'output';
+    authored.clips[1].status = 'guide';
+    const projected = projectOutputTimelineConfig(authored);
+    expect(projected.config.clips).toEqual([authored.clips[0]]);
+    expect(outputTimeline(authored).clips).toEqual(projected.config.clips);
+    expect(projected.config.tracks).toContainEqual(authored.tracks[0]);
+    expect(projected.excludedClipIds).toEqual([authored.clips[1].id]);
   });
 });

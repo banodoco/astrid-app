@@ -2,7 +2,8 @@
 # without the Git-trigger SHA, read each emitted build.json, retain both. $0 hosted Ubuntu.
 name: Joined build proof
 on:
-  workflow_dispatch:
+  push:
+    branches: [proof/31/R16-31-B-joined]
 permissions:
   contents: read
 jobs:

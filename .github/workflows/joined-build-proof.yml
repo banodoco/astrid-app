@@ -1,0 +1,42 @@
+# Proof only, never merged: build the exact joined Release 17 Plan 31 App (R16-31-B) with and
+# without the Git-trigger SHA, read each emitted build.json, retain both. $0 hosted Ubuntu.
+name: Joined build proof
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  joined-build-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9c0d3e3b788c1f26f5a4b011e3124e55212e75a3
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the exact joined App with and without a Git-trigger SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_sha=$(git rev-parse --verify HEAD)
+          test "$app_sha" = 9c0d3e3b788c1f26f5a4b011e3124e55212e75a3
+          git merge-base --is-ancestor 114d7ff9943ac7c67022323691248d6dce961c50 HEAD
+          release=$(jq -er '.release | numbers' public/install-manifest.json)
+          test "$release" = 15
+          out=${RUNNER_TEMP}/joined-build-info
+          mkdir -p "$out"
+          for variant in git-sha no-sha; do
+            args=(--build-arg VITE_API_TARGET_URL=https://example.com)
+            [[ $variant == git-sha ]] && args+=(--build-arg "RAILWAY_GIT_COMMIT_SHA=$app_sha")
+            docker build --progress=plain --target runtime --tag "joined-$variant" "${args[@]}" .
+            docker run --rm --entrypoint cat "joined-$variant" /app/dist/build.json > "$out/$variant.json"
+          done
+          jq -e --arg sha "$app_sha" --argjson release "$release" '.app == $sha and .release == $release' "$out/git-sha.json"
+          jq -e --argjson release "$release" '(.app | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")) and .release == $release' "$out/no-sha.json"
+          echo "app_sha=$app_sha" > "$out/identity.txt"; cat "$out/git-sha.json" "$out/no-sha.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joined-build-metadata
+          path: ${{ runner.temp }}/joined-build-info/*
+          if-no-files-found: error

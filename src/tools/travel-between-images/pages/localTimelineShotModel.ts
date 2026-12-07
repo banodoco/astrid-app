@@ -149,7 +149,7 @@ function clipDurationSeconds(clip: JsonObject): number {
   return 0;
 }
 
-function shotName(occurrence: CanonicalShotOccurrence): string {
+export function shotName(occurrence: CanonicalShotOccurrence): string {
   const revisionName = stringValue(occurrence.revision.name);
   if (revisionName) return revisionName;
   const provenance = isRecord(occurrence.revision.provenance) ? occurrence.revision.provenance : {};

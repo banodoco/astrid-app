@@ -21,6 +21,8 @@ import { useAddImageToShot } from '@/shared/hooks/shots/useShotGenerationMutatio
 import { normalizeAndPresentError } from '@/shared/lib/errorHandling/runtimeError';
 import type { Shot } from '@/domains/generation/types';
 import { useRenderBudget } from '@/shared/dev/useRenderBudget';
+import { useTimelineShots } from '@/shared/state/timelineShotsStore';
+import { TimelineShotOccurrenceList } from './TimelineShotOccurrenceList';
 
 interface ShotsPanelContentProps {
   projectId: string;
@@ -157,6 +159,7 @@ function ShotCard({
 export function ShotsPanelContent({ projectId }: ShotsPanelContentProps) {
   useRenderBudget('ShotsPanelContent', 5);
   const { shots, isLoading, refetchShots } = useShots();
+  const { occurrences, seek } = useTimelineShots();
   const { selectedProjectId } = useProjectSelectionContext();
   const addImageToShot = useAddImageToShot();
 
@@ -208,12 +211,26 @@ export function ShotsPanelContent({ projectId }: ShotsPanelContentProps) {
     }
   }, [addImageToShot, refetchShots, selectedProjectId]);
 
+  // The open timeline's shots come from the editor, not the relational shot list below.
+  if (occurrences) {
+    if (occurrences.length === 0) {
+      return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">This timeline has no shots yet</div>;
+    }
+    return <TimelineShotOccurrenceList occurrences={occurrences} onSeek={seek} />;
+  }
+
   if (isLoading) {
     return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Loading shots…</div>;
   }
 
   if (!shots || shots.length === 0) {
-    return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No shots yet</div>;
+    // This list is the image-grouping shots of the older generation model; the Astrid bridge supplies none.
+    // Timeline shots live on the timeline itself, so do not imply the project has no shots.
+    return (
+      <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
+        Open a timeline to list its shots. No image-group shots here.
+      </div>
+    );
   }
 
   return (

@@ -6,6 +6,7 @@
 // exactly 1. If it does not change, `release` must stay the same. `required`
 // is validated on its own.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { canonical, checkManifest, validateRequired } from './pin.mjs';
 
@@ -59,6 +60,25 @@ function tupleParts(snapshot) {
   return parts;
 }
 
+// The owner's exact one-off R16 version-label correction (astrid-dev #3336).
+// The original Git blob binds all published install inputs. The expected bytes
+// change only version, versions[16], and the corrected Dev record source SHA.
+// That source must separately pass the Dev exact-head approval/render gate.
+const R16_ORIGINAL_MANIFEST = '8bda86fdf260d379dcd4a1834103ec7d3c8c0efb';
+
+function isR16VersionCorrection(base, head, headManifest, changed) {
+  if (changed.length !== 1 || changed[0] !== 'manifest (without release and required)') return false;
+  const blob = createHash('sha1').update(`blob ${base.manifest.length}\0`).update(base.manifest).digest('hex');
+  if (blob !== R16_ORIGINAL_MANIFEST) return false;
+  const original = parseManifest(base.manifest, 'original R16 manifest');
+  const source = headManifest.source?.sha;
+  if (typeof source !== 'string' || !SHA.test(source) || source === original.source.sha) return false;
+  original.version = '0.0.16';
+  original.versions['16'] = '0.0.16';
+  original.source.sha = source;
+  return head.manifest.equals(Buffer.from(`${JSON.stringify(original, null, 2)}\n`));
+}
+
 // Snapshot shape: { manifest: Buffer, bootstraps: { 'public/install': Buffer, ... } }
 export function checkReleaseGuard({ base, head }) {
   const baseManifest = parseManifest(base.manifest, 'base install-manifest.json');
@@ -82,6 +102,9 @@ export function checkReleaseGuard({ base, head }) {
   const headParts = tupleParts(head);
   const changed = Object.keys(baseParts).filter((key) => baseParts[key] !== headParts[key]);
 
+  if (baseRelease === 16 && headRelease === 16 && !requiredChanged && isR16VersionCorrection(base, head, headManifest, changed)) {
+    return 'R16 version metadata corrected: 0.1.0 -> 0.0.16; release 16 unchanged.';
+  }
   if (changed.length > 0) {
     if (headRelease !== baseRelease + 1) {
       throw new Error(`install tuple changed (${changed.join(', ')}) but release is ${headRelease}; a tuple change requires release ${baseRelease + 1} (exactly +1 from ${baseRelease})`);

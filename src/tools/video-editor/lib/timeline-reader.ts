@@ -32,6 +32,7 @@ import {
   getCapabilityRequirements as sdkGetCapabilityRequirements,
 } from '@/sdk/index';
 
+import { trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import type { TimelineData, ClipMeta } from '@/tools/video-editor/lib/timeline-data';
 import type {
   TimelineClip,
@@ -959,7 +960,7 @@ export function createTimelineReader(
             id: track.id,
             kind: track.kind,
             label: track.label,
-            role: track.role ?? 'output',
+            role: trackRole(track),
             muted: track.muted ?? false,
             ...(track.app !== undefined ? { app: track.app } : {}),
             ...(trackGeneratedMeta !== undefined ? { generatedMeta: trackGeneratedMeta } : {}),

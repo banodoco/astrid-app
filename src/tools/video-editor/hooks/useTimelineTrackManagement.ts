@@ -1,7 +1,7 @@
 import type { DataLaneView } from '@/tools/video-editor/data/typed/envelope.ts';
 import type { TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
 import { reorderTimelineRows } from '@/tools/video-editor/lib/timeline-row-layout.ts';
-import { trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { trackStatus } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { useCallback, useMemo } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
 import { addTrack, getTrackIndex } from '@/tools/video-editor/lib/editor-utils.ts';
@@ -227,7 +227,7 @@ function appendTrackForResolvedMove(current: TimelineData, sourceTrack: TrackDef
   const kind = sourceTrack.kind;
   const prefix = kind === 'audio' ? 'A' : 'V';
   const trackId = `${prefix}${getTrackIndex(current.tracks, prefix) + 1}`;
-  const track: TrackDefinition = { id: trackId, kind, label: trackId, role: trackRole(sourceTrack) };
+  const track: TrackDefinition = { id: trackId, kind, label: trackId, status: trackStatus(sourceTrack) };
   return {
     nextState: {
       ...current,
@@ -571,7 +571,7 @@ export function useTimelineTrackManagement({
 
     // A new lane created by moving existing material keeps its eligibility.
     // Explicit Add track still uses the ordinary legacy/output default.
-    newTrack.role = trackRole(sourceTrack);
+    newTrack.status = trackStatus(sourceTrack);
 
     if (enclosingGroup) {
       if (!sourceTrackId) {

@@ -176,7 +176,9 @@ export function TrackSettingsFields({
           disabled={disabled}
           value={trackRole(track)}
           onValueChange={(value) => {
-            if (value === 'output' || value === 'source') onChange(track.id, { role: value });
+            if (value === 'output' || value === 'source') {
+              onChange(track.id, { status: value === 'source' ? 'reference' : 'output' });
+            }
           }}
         >
           <SelectTrigger className="h-9 text-xs" aria-label="Track role"><SelectValue>{trackRole(track) === 'source' ? 'Source' : 'Output'}</SelectValue></SelectTrigger>

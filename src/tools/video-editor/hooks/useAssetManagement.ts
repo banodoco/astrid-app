@@ -1,3 +1,4 @@
+import { isOutputTrack } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { useCallback } from 'react';
 import type { DataProvider } from '@/tools/video-editor/data/DataProvider.ts';
 import type { MediaSelection, VerifiedMedia } from '@/integrations/runtime/timeline-commit-types.ts';
@@ -418,7 +419,7 @@ export function useAssetManagement({
       // Agent's clip.add-media is the authority on the document itself.
       const tracks = current.tracks.filter(track => track.id === trackId);
       if (tracks.length !== 1 || current.rows.filter(row => row.id === trackId).length !== 1) return decline('track-missing', 'preserved_track_unavailable');
-      if (tracks[0].kind !== assetKind || tracks[0].role === 'source') return decline('track-unsuitable', 'preserved_track_unavailable');
+      if (tracks[0].kind !== assetKind || !isOutputTrack(tracks[0])) return decline('track-unsuitable', 'preserved_track_unavailable');
       if (['active', 'enabled'].some(key => Reflect.get(tracks[0], key) === false)
         || ['disabled', 'hidden', 'deleted'].some(key => Reflect.get(tracks[0], key) === true)) return decline('track-hidden-or-disabled', 'preserved_track_unavailable');
       if (!Number.isFinite(time) || time < 0) return decline('time-invalid', 'The drop position is not valid.');

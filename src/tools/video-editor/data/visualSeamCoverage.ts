@@ -1,3 +1,4 @@
+import { isOutputTrack } from './timelineOutputProjection.ts';
 import type {ResolvedTimelineClip, ResolvedTimelineConfig, TrackDefinition} from '@/tools/video-editor/types/index.ts';
 
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -23,7 +24,7 @@ const MEDIA_CLIP_TYPES = new Set(['media', 'video', 'image', 'hold']);
  * geometry require the explicit picture-track opt-in.
  */
 export function coversFrame(clip: ResolvedTimelineClip, track: TrackDefinition | undefined, config: ResolvedTimelineConfig): boolean {
-  if (track?.kind !== 'visual' || track.role === 'source') return false;
+  if (track?.kind !== 'visual' || !isOutputTrack(track)) return false;
   if (!declaredPictureTracks(config).has(visualSeamSourceTrack(track))
     && !(MEDIA_CLIP_TYPES.has(clipType(clip)) && text(clip.asset))) return false;
   if ((finite(clip.opacity) ?? 1) < 1 || (finite(track.opacity) ?? 1) < 1) return false;

@@ -1,3 +1,4 @@
+import { isOutputTrack } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { generateUUID } from '@/shared/lib/taskCreation/ids.ts';
 import {
   findNearestFreeTrack,
@@ -286,7 +287,7 @@ export function planAssetDropTarget({
       || (trackId !== undefined && trackId !== placementPolicy.trackId)
       || !trackState
       || trackState.kind !== assetKind
-      || trackState.role === 'source'
+      || !isOutputTrack(trackState)
       || trackState.active === false
       || trackState.enabled === false
       || trackState.disabled === true

@@ -1,3 +1,4 @@
+import { isOutputTrack } from './timelineOutputProjection.ts';
 import type {ResolvedTimelineClip, ResolvedTimelineConfig} from '@/tools/video-editor/types/index.ts';
 import {boundaryReport, type BoundaryDisclosure} from '../../../../vendor/astrid-browser/astrid/packs/local/rendering/elements/boundary';
 import {cueIdentity, intentContext, relevantIntentOwners, opaqueActivationCues, type IntentOwner, type SeamIntent} from '../../../../vendor/astrid-browser/astrid/packs/local/rendering/elements/seam-intent';
@@ -50,7 +51,7 @@ export function visualSeamOwners(config: ResolvedTimelineConfig, metadataOnly = 
     // Runtime picture_clip (240d5bb): on a visual, non-source track (checked below) any clip type is picture except the auxiliary ones.
     const isPicture = !NON_PICTURE.has(normalized.clipType);
     add(normalized, path, clip.id, occurrence ?? clip.id, start, end, start, binding, sourceType,
-      track?.kind === 'visual' && track.role !== 'source' && isPicture
+      track?.kind === 'visual' && isOutputTrack(track) && isPicture
         && !['effect', 'animation', 'transition'].includes(String(elementKind)));
     local.forEach((raw, index) => {
       const effect = record(raw);

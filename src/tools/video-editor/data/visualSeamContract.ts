@@ -1,3 +1,4 @@
+import { isOutputTrack } from './timelineOutputProjection.ts';
 import type {
   ResolvedTimelineClip,
   ResolvedTimelineConfig,
@@ -166,7 +167,7 @@ function isPrimaryVisualClip(
   clip: ResolvedTimelineClip,
   track: TrackDefinition | undefined,
 ): boolean {
-  if (track?.kind !== 'visual' || track.role === 'source' || AUXILIARY_CLIP_TYPES.has(clipType(clip))) return false;
+  if (track?.kind !== 'visual' || !isOutputTrack(track) || AUXILIARY_CLIP_TYPES.has(clipType(clip))) return false;
   // Runtime picture_clip (240d5bb): any other clip on a visual, non-source track is picture, whatever its type;
   // Runtime does not read a pictureTracks declaration either.
   return !['effect', 'animation', 'transition'].includes(String(record(clip.elementRef)?.kind));

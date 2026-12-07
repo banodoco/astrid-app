@@ -26,7 +26,7 @@ import type {
 import type { ShotCompositionContract } from '@/tools/video-editor/data/shotComposition.ts';
 import { StaleWriteError } from '@/tools/video-editor/data/shotComposition.ts';
 import { projectCanonicalComposition } from '@/tools/video-editor/data/shotCompositionProjection.ts';
-import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { projectOutputTimelineConfig, trackStatus } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { recordShotTimelinePhase } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
 import {
   enqueueCanonicalShotPublish,
@@ -371,8 +371,8 @@ export function projectShotTimelineRenderConfig(config: ResolvedTimelineConfig):
   const { effects, ...local } = config;
   return projectOutputTimelineConfig({
     ...local,
-    tracks: config.tracks.map((track) => track.kind !== 'audio' && track.role === 'source'
-      ? { ...track, role: 'output' }
+    tracks: config.tracks.map((track) => track.kind !== 'audio' && trackStatus(track) === 'reference'
+      ? { ...track, status: 'output' }
       : track),
     clips: config.clips.map((clip) => Array.isArray(effects) && effects.length > 0
       ? { ...clip, effects: [...(Array.isArray(clip.effects) ? clip.effects : []), ...effects] }

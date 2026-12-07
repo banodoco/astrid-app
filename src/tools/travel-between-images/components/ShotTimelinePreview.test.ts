@@ -278,15 +278,15 @@ describe('shot timeline popup persistence', () => {
     const localEffects = [{ type: 'blur', params: { radius: 2 } }];
     const shotEffects = [{ type: 'brightness', params: { amount: 0.5 } }];
     Object.assign(timeline, { effects: shotEffects });
-    Object.assign(timeline.tracks[0], { role: 'source' });
+    Object.assign(timeline.tracks[0], { status: 'reference' });
     Object.assign(timeline.clips[0], { effects: localEffects });
     const composition = createShotCompositionAdapter({ load: vi.fn(), publish: vi.fn() }).prepare(graph);
     render(React.createElement(ShotTimelinePreview, { composition, occurrenceId: 'occ-1' }));
     await waitFor(() => expect(previewProps.config?.clips.some((clip) => clip.id === 'alpha-video')).toBe(true));
     expect(previewProps.config?.clips.find((clip) => clip.id === 'alpha-video')?.effects).toEqual([...localEffects, ...shotEffects]);
-    expect(previewProps.config?.tracks.find((track) => track.id === 'video')?.role).toBe('output');
+    expect(previewProps.config?.tracks.find((track) => track.id === 'video')?.status).toBe('output');
     expect(timeline.clips[0]).toMatchObject({ effects: localEffects });
-    expect(timeline.tracks[0]).toMatchObject({ role: 'source' });
+    expect(timeline.tracks[0]).toMatchObject({ status: 'reference' });
   });
 
   it('labels the embedded preview from the authoritative canonical head', async () => {

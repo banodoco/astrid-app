@@ -467,7 +467,7 @@ describe('TrackListRenderer', () => {
   it('marks Source tracks and changes their role through the existing edit callback', async () => {
     const onChange = vi.fn();
     render(<TrackLabelContent
-      track={{ ...tracks[0], role: 'source' }}
+      track={{ ...tracks[0], status: 'reference' }}
       isSelected={false}
       hasClips
       onSelect={vi.fn()}
@@ -481,7 +481,7 @@ describe('TrackListRenderer', () => {
     expect(role).toHaveTextContent('Source');
     fireEvent.click(role);
     await userEvent.click(await screen.findByRole('option', { name: 'Output' }));
-    expect(onChange).toHaveBeenCalledWith('V1', { role: 'output' });
+    expect(onChange).toHaveBeenCalledWith('V1', { status: 'output' });
   }, 30000);
   it('keeps public read-only track labels free of edit and reorder controls', () => {
     render(
@@ -646,7 +646,7 @@ describe('track source/output settings', () => {
   it('keeps the Source badge visible on desktop and explains whole-track use', async () => {
     const onChange = vi.fn();
     render(<TrackLabelContent
-      track={{ ...tracks[0], role: 'source' }} isSelected={false} hasClips
+      track={{ ...tracks[0], status: 'reference' }} isSelected={false} hasClips
       deviceClass="desktop" onSelect={vi.fn()} onChange={onChange} onRemove={vi.fn()}
     />);
     const badge = screen.getByLabelText('Source — excluded from final output');
@@ -657,12 +657,12 @@ describe('track source/output settings', () => {
     fireEvent.click(screen.getByRole('combobox', { name: 'Track role' }));
     const option = await screen.findByRole('option', { name: 'Output' });
     await userEvent.click(option);
-    expect(onChange).toHaveBeenCalledWith('V1', { role: 'output' });
+    expect(onChange).toHaveBeenCalledWith('V1', { status: 'output' });
   }, 30000);
 
   it.each(['phone', 'tablet'] as const)('keeps the Source badge visible on %s, where the track column only names the track', (deviceClass) => {
     render(<TrackLabelContent
-      track={{ ...tracks[0], role: 'source' }} isSelected={false} hasClips
+      track={{ ...tracks[0], status: 'reference' }} isSelected={false} hasClips
       deviceClass={deviceClass} onSelect={vi.fn()} onChange={vi.fn()} onRemove={vi.fn()}
     />);
     const badge = screen.getByLabelText('Source — excluded from final output');
@@ -682,6 +682,6 @@ describe('track source/output settings', () => {
     fireEvent.click(screen.getByRole('combobox', { name: 'Track role' }));
     const option = await screen.findByRole('option', { name: 'Source' });
     await userEvent.click(option);
-    expect(onChange).toHaveBeenCalledWith('V1', { role: 'source' });
+    expect(onChange).toHaveBeenCalledWith('V1', { status: 'reference' });
   }, 30000);
 });

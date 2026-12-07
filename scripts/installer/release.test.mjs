@@ -54,6 +54,28 @@ function served(manifest, bootstraps = {}) {
   return { manifest, bootstraps: byName };
 }
 
+test('R16 correction admits only the original manifest and exact version/provenance change', async () => {
+  const raw = await readFile(new URL('./fixtures/release16-before-correction.json', import.meta.url));
+  const original = JSON.parse(raw);
+  const base = { manifest: raw, bootstraps: bootstrapDefaults };
+  const corrected = { ...original, version: '0.0.16', versions: { ...original.versions, '16': '0.0.16' },
+    source: { ...original.source, sha: SHA_A } };
+  const head = snapshot(corrected);
+  assert.match(checkReleaseGuard({ base, head }), /version metadata corrected.*release 16 unchanged/);
+  assert.throws(() => checkReleaseGuard({ base: head, head: base }), /install tuple changed/);
+  for (const tampered of [
+    { ...corrected, agent: { sha: SHA_B } },
+    { ...corrected, required: { release: 16, reason: 'different' } },
+    { ...corrected, versions: { ...corrected.versions, '15': '0.0.14' } },
+    { ...corrected, source: { ...corrected.source, sha: original.source.sha } },
+    { ...corrected, source: { ...corrected.source, repo: 'https://example.invalid' } },
+    { ...corrected, version: '0.0.17' },
+  ]) assert.throws(() => checkReleaseGuard({ base, head: snapshot(tampered) }), /install tuple changed/);
+  assert.throws(() => checkReleaseGuard({ base, head: snapshot(corrected, { 'public/install.sh': Buffer.from('edited') }) }), /install tuple changed/);
+  assert.throws(() => checkReleaseGuard({ base: { ...base, manifest: Buffer.concat([raw, Buffer.from('\n')]) }, head }), /install tuple changed/);
+  assert.throws(() => checkReleaseGuard({ base, head: { ...head, manifest: Buffer.concat([head.manifest, Buffer.from('\n')]) } }), /install tuple changed/);
+});
+
 test('an install tuple change with release +1 passes the guard', () => {
   const base = snapshot(manifestOf());
   const head = snapshot(manifestOf({ release: 4, agent: { sha: SHA_B } }));

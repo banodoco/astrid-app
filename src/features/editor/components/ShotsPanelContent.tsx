@@ -213,7 +213,13 @@ export function ShotsPanelContent({ projectId }: ShotsPanelContentProps) {
   }
 
   if (!shots || shots.length === 0) {
-    return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No shots yet</div>;
+    // This list is the image-grouping shots of the older generation model; the Astrid bridge supplies none.
+    // Timeline shots live on the timeline itself, so do not imply the project has no shots.
+    return (
+      <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
+        No image-group shots. Timeline shots are the groups on the timeline.
+      </div>
+    );
   }
 
   return (

@@ -11,11 +11,12 @@ const mocks = vi.hoisted(() => ({
   getGenerationDropData: vi.fn(),
   getMultiGenerationDropData: vi.fn(),
   isValidDropTarget: vi.fn(() => false),
+  emptyShots: false,
 }));
 
 vi.mock('@/shared/contexts/ShotsContext', () => ({
   useShots: () => ({
-    shots: [
+    shots: mocks.emptyShots ? [] : [
       {
         id: 'shot-1',
         name: 'Shot Alpha',
@@ -65,6 +66,15 @@ describe('ShotsPanelContent', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.isValidDropTarget.mockReturnValue(false);
+    mocks.emptyShots = false;
+  });
+
+  it('says what it lists when empty, without denying that the timeline has shots', () => {
+    mocks.emptyShots = true;
+    render(<ShotsPanelContent projectId="project-1" />);
+
+    expect(screen.queryByText('No shots yet')).toBeNull();
+    expect(screen.getByText(/timeline shots are the groups on the timeline/i)).toBeTruthy();
   });
 
   it('lists the shot with hide, open and drop affordances but no shot-editing controls', () => {

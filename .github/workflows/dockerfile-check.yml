@@ -15,9 +15,9 @@ jobs:
       matrix:
         mode: [fresh, r15-update]
     env:
-      AGENT_SHA: 1137788bb9762d416f1770c0110ccdeee9ff73f7
+      AGENT_SHA: 59f8a1ca846b07fe90c07dbfc119a1d2c9d0c441
       POMS_SHA: 81dcf0b499217532140b3392b723b28575e6f7af
-      CANDIDATE_SHA256: ef430e08b1f238e92b1fd5988145805bd81d07203113181134030388586c379d
+      CANDIDATE_SHA256: 3a78d8c5595501346caabaed33dc612bd8f088bd279516fd5222e18728b8d0b8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: banodoco/astrid-agent
-          ref: 1137788bb9762d416f1770c0110ccdeee9ff73f7
+          ref: 59f8a1ca846b07fe90c07dbfc119a1d2c9d0c441
           path: agent
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -114,7 +114,7 @@ jobs:
           assert copy.read_bytes().replace(after, before) == original
           print("Candidate-bound manifest SHA-256", new_hash)
           PY
-          test "$(git hash-object "$RUNNER_TEMP/stage_nkd.py")" = 89f32062f03b49ac81e740c5678a7e27666c0067
+          test "$(git hash-object "$RUNNER_TEMP/stage_nkd.py")" = 7b3e3db7dc489349cb2c04cc20f9fa6da2234108
       - name: Fresh install through the approved fixture
         if: matrix.mode == 'fresh'
         shell: bash

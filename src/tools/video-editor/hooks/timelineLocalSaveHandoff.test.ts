@@ -36,7 +36,7 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', async imp
 }));
 
 const contractFixture = vi.hoisted(() => ({ digest: 'sha256:unsupported-test-fixture' }));
-const CURRENT_V2_DIGEST = 'sha256:630310251bd254a1539d0ce9845e3945c346eb212fd3b2f30192f12a935e0f8e';
+const CURRENT_V2_DIGEST = 'sha256:f77f0d9164c2bad1ea8edf679b8f40fd9c9398a3c2682cb7a4ce690bfc308008';
 
 vi.mock('@/integrations/runtime/generated-contract-metadata.ts', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/integrations/runtime/generated-contract-metadata.ts')>(),

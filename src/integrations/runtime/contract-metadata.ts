@@ -21,6 +21,8 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   'sha256:b93a4a4b74a66e5b84d131db4bb019731ada23ff73a1079426e34a1731c8c379',
   // S35-4a0 grant ledger and S35-2c-R2 project-document expected authority; Timeline ABI and component manifest are unchanged.
   'sha256:630310251bd254a1539d0ce9845e3945c346eb212fd3b2f30192f12a935e0f8e',
+  // S35-2dR binds the four generation-history reads to the receiving authority; Timeline ABI and component manifest are unchanged.
+  'sha256:f77f0d9164c2bad1ea8edf679b8f40fd9c9398a3c2682cb7a4ce690bfc308008',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

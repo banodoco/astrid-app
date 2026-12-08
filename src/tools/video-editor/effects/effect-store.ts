@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/integrations/runtime/generated';
 import type { DataProvider } from '@/tools/video-editor/data/DataProvider.ts';
 import { sha256Hex } from '@/tools/video-editor/data/typed/timelineBundle';
@@ -40,7 +40,12 @@ function sameDrafts(a: Record<string, string>, b: Record<string, string>) {
 export function useDraftEffects(scope?: DraftEffectScope): Record<string, string> {
   const projectId = scope?.projectId ?? null;
   const provider = scope?.provider;
-  const [snapshot, setSnapshot] = useState<{ projectId: string; provider: DataProvider; drafts: Record<string, string> } | null>(null);
+  const scopeRef = useRef({ projectId, provider, epoch: 0 });
+  if (scopeRef.current.projectId !== projectId || scopeRef.current.provider !== provider) {
+    scopeRef.current = { projectId, provider, epoch: scopeRef.current.epoch + 1 };
+  }
+  const epoch = scopeRef.current.epoch;
+  const [snapshot, setSnapshot] = useState<{ epoch: number; drafts: Record<string, string> } | null>(null);
   useEffect(() => {
     if (!projectId || !provider?.documents || !provider.getRecoverableIdentity) return;
     let cancelled = false;
@@ -48,18 +53,18 @@ export function useDraftEffects(scope?: DraftEffectScope): Record<string, string
     const refresh = () => {
       const request = ++sequence;
       void loadDraftEffects({ projectId, provider }).then(drafts => {
-        if (cancelled || sequence !== request) return;
-        setSnapshot(current => current?.projectId === projectId && current.provider === provider && sameDrafts(current.drafts, drafts)
-          ? current : { projectId, provider, drafts });
+        if (cancelled || sequence !== request || scopeRef.current.epoch !== epoch) return;
+        setSnapshot(current => current?.epoch === epoch && sameDrafts(current.drafts, drafts)
+          ? current : { epoch, drafts });
       }).catch(() => {
-        if (!cancelled && sequence === request) setSnapshot(null);
+        if (!cancelled && sequence === request && scopeRef.current.epoch === epoch) setSnapshot(null);
       });
     };
     refresh();
     const unsubscribe = provider.documents.onChange(refresh);
     return () => { cancelled = true; unsubscribe(); };
-  }, [projectId, provider]);
-  return snapshot?.projectId === projectId && snapshot.provider === provider ? snapshot.drafts : EMPTY;
+  }, [projectId, provider, epoch]);
+  return snapshot?.epoch === epoch ? snapshot.drafts : EMPTY;
 }
 
 // These are explicit refusal boundaries, not successful no-op mutations.

@@ -44,7 +44,7 @@ export function useJoinClips({
     setIsAddingToJoin(false);
     setAddToJoinSuccess(false);
     return () => { request.current++; };
-  }, [media.id, selectedProjectId]);
+  }, [media?.id, selectedProjectId]);
 
   const handleAddToJoin = useCallback(async () => {
     if (!media || !isVideo || !selectedProjectId) {
@@ -82,6 +82,7 @@ export function useJoinClips({
       };
       // Only a successful Runtime write may signal the document changed.
       const scope = await appendPendingJoinClip(newClip);
+      if (scope.projectId !== selectedProjectId) throw new Error('Pending join clip acknowledgement belongs to another project');
       notifyJoinClipsIntent(scope);
       if (request.current !== requestId) return;
       setAddToJoinSuccess(true);

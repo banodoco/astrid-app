@@ -33,10 +33,15 @@ export function CustomEffectEditor({ category, initialSlug, onApply }: CustomEff
   const { userId, project, provider } = useVideoEditorRuntime();
   const draftScope = { projectId: project.projectId, provider };
   const drafts = useDraftEffects(draftScope);
-  const currentScope = useRef({ projectId: project.projectId, provider, initialSlug });
-  currentScope.current = { projectId: project.projectId, provider, initialSlug };
-  const isCurrentScope = () => currentScope.current.projectId === draftScope.projectId
-    && currentScope.current.provider === provider && currentScope.current.initialSlug === initialSlug;
+  const currentScope = useRef({ projectId: project.projectId, provider, initialSlug, epoch: 0 });
+  if (currentScope.current.projectId !== project.projectId || currentScope.current.provider !== provider
+    || currentScope.current.initialSlug !== initialSlug) {
+    currentScope.current = { projectId: project.projectId, provider, initialSlug, epoch: currentScope.current.epoch + 1 };
+  }
+  const epoch = currentScope.current.epoch;
+  const mounted = useRef(false);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const isCurrentScope = () => mounted.current && currentScope.current.epoch === epoch;
   const editedCode = useRef(false);
   const effects = useEffects(userId);
   // The legacy effect catalog is no longer exposed by the Astrid bridge. Draft

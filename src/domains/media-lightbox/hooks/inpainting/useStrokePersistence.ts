@@ -81,6 +81,9 @@ export function useStrokePersistence({
   const connected = !connection?.gated || connection.isConnected;
   const realm = connection?.state.status === 'connected' ? connection.state.realm.realm_id : null;
   const key = JSON.stringify([selectedProjectId, media.id, activeVariantId ?? null, connected, realm]);
+  const scopeRef = useRef({ key, version: 0 });
+  if (scopeRef.current.key !== key) scopeRef.current = { key, version: scopeRef.current.version + 1 };
+  const scopeVersion = scopeRef.current.version;
   const client = useMemo(() => new AstridRuntimeClient(), []);
   const [view, setView] = useState<StrokeView>(() => ({ key, identityKey: null, data: EMPTY, edited: false }));
   const data = view.key === key ? view.data : EMPTY;
@@ -108,20 +111,23 @@ export function useStrokePersistence({
             edited: retainEdit || cached !== undefined };
         });
       }).catch(() => {
-        // No legacy read and no durable write while the receiving binding is held.
+        // Refused authority must not leave the previous actor's hydrated draft visible.
+        if (!cancelled) setView(current => current.key === key && current.identityKey
+          ? { key, identityKey: null, data: EMPTY, edited: false } : current);
       });
     }
     return () => { cancelled = true; };
   }, [client, key, selectedProjectId, media.id, activeVariantId, connected, isInpaintMode]);
 
   const change = useCallback((update: (previous: StrokeCache) => StrokeCache) => {
+    if (scopeRef.current.version !== scopeVersion) return;
     setView(current => ({
       key,
       identityKey: current.key === key ? current.identityKey : null,
       data: update(current.key === key ? current.data : EMPTY),
       edited: true,
     }));
-  }, [key]);
+  }, [key, scopeVersion]);
   const setInpaintStrokes = useCallback<React.Dispatch<React.SetStateAction<BrushStroke[]>>>(
     next => change(previous => ({ ...previous, inpaintStrokes: typeof next === 'function' ? next(previous.inpaintStrokes) : next })),
     [change],

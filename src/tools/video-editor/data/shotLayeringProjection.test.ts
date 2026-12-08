@@ -13,7 +13,7 @@ import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.t
 
 // Exact shared Agent/Runtime fixture bytes.
 const canonicalPath = 'conformance/fixtures/shot-layering-v1.json';
-const canonicalSha256 = '4900be369f31bd03736b7eadaf2f8595a7ce48df5218296d405162cb13cfc16c';
+const canonicalSha256 = 'b290801845c85b0d3553f2881d1d2f247115ce604aae785b0bf973f2cd2c88f3';
 
 type LayeringCase = typeof layeringFixture.cases[number];
 
@@ -63,24 +63,33 @@ describe('shared Runtime shot-layering projection cases', () => {
     expect(report({ visualSeamContract: { gaps: [{ ...gaps[0], endFrame: 76 }] } }).report.blocked).toBe(true);
   });
 
-  it('keeps canonical Source visuals eligible for output and source-track seam mapping', () => {
+  it('keeps canonical guide visuals grouped and excludes them from output', () => {
     const testCase = layeringFixture.cases.find((entry) => entry.id === 'film-picture-over-type')!;
     const { config } = projectCase(testCase);
     const track = config.tracks.find((entry) => entry.id === 'occ-vision~source-plate');
     const clip = config.clips.find((entry) => entry.id === 'occ-vision:vision-source-plate')!;
     expect(track).toMatchObject({
-      role: 'output', app: { group: { id: 'occ-vision', sourceTrack: 'source-plate' } },
+      status: 'guide', app: { group: { id: 'occ-vision', sourceTrack: 'source-plate' } },
     });
     expect(clip).toMatchObject({
       track: 'occ-vision~source-plate', asset: 'vision-footage', assetEntry: { file: 'object-vision-footage' },
     });
-    expect(coversFrame(clip, track, config)).toBe(true);
+    expect(coversFrame(clip, track, config)).toBe(false);
     expect(visualSeamSourceTrack(track)).toBe('source-plate');
+    const outputTrack = config.tracks.find((entry) => entry.id === 'occ-vision~plate');
+    const outputClip = config.clips.find((entry) => entry.id === 'occ-vision:vision-plate')!;
+    expect(outputTrack?.status).toBe('output');
+    expect(config.tracks.find((entry) => entry.id === 'occ-vision~type')?.status).toBe('output');
+    expect(coversFrame(outputClip, outputTrack, config)).toBe(true);
     const output = projectOutputTimelineConfig(config);
-    expect(output.excludedClipIds).toEqual([]);
-    expect(output.config.clips).toContainEqual(clip);
+    expect(output.excludedClipIds).toEqual([clip.id]);
+    expect(output.config.clips).not.toContainEqual(clip);
+    expect(output.config.clips).toContainEqual(outputClip);
+    expect(output.config.tracks).not.toContainEqual(track);
+    expect(output.config.tracks).toContainEqual(outputTrack);
+    expect(config.clips).toContainEqual(clip);
     expect(testCase.input.shot_revisions[0].internal_timeline_revision.timeline.tracks)
-      .toContainEqual({ id: 'source-plate', kind: 'visual', role: 'source' });
+      .toContainEqual({ id: 'source-plate', kind: 'visual', status: 'guide' });
   });
 
   it.each(['child-audio-parent-visual', 'child-visual-parent-audio'])('preserves App playback timing for %s', (caseId) => {
@@ -123,7 +132,7 @@ describe('shared Runtime shot-layering projection cases', () => {
       expect(Object.fromEntries(config.tracks.map((track) => [track.id, track.kind])))
         .toEqual(testCase.expected.track_kinds);
     }
-    expect(config.tracks.filter((track) => track.app?.group).map(({ id, app, role }) => ({ id, app, ...(role ? { role } : {}) })))
+    expect(config.tracks.filter((track) => track.app?.group).map(({ id, app, status }) => ({ id, app, ...(status ? { status } : {}) })))
       .toEqual(testCase.expected.group_tracks.map(track => ({...track, app: {...track.app, scaleAppliesToPositionedClips: true, clipPlacementVersion: 1}})));
     expect(projection.warnings).toEqual(testCase.expected.warnings);
     expect(config.app?.canonicalComposition).toMatchObject({ warnings: testCase.expected.warnings });

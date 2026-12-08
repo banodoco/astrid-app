@@ -1,6 +1,10 @@
 import React from 'react';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createOwnedSettingsHarness } from '@/test/settingsStoreHarness';
+import { setSettingsStoreForTests } from '@/shared/settings/instance';
+import { SettingsStore, toolPreferencesRef } from '@/shared/settings/settingsStore';
+import { SETTINGS_IDS } from '@/shared/lib/settingsIds';
 
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
@@ -8,10 +12,6 @@ vi.mock('@tanstack/react-query', () => ({
 
 vi.mock('@/shared/hooks/settings/useAutoSaveSettings', () => ({
   useAutoSaveSettings: vi.fn(),
-}));
-
-vi.mock('@/shared/hooks/settings/useToolSettings', () => ({
-  useToolSettings: vi.fn(),
 }));
 
 vi.mock('./useGenerationEditSettings', async () => {
@@ -22,7 +22,6 @@ vi.mock('./useGenerationEditSettings', async () => {
   };
 });
 
-import { useToolSettings } from '@/shared/hooks/settings/useToolSettings';
 import {
   DEFAULT_EDIT_SETTINGS,
   DEFAULT_LAST_USED,
@@ -44,6 +43,20 @@ const baseSettings: EditAdvancedSettings = {
   lightning_lora_strength_phase_1: 0.8,
   lightning_lora_strength_phase_2: 0.6,
 };
+
+const projectPreferences = (projectId: string) =>
+  toolPreferencesRef<LastUsedEditSettings>(SETTINGS_IDS.LIGHTBOX_EDIT, projectId);
+const globalPreferences = toolPreferencesRef<LastUsedEditSettings>(SETTINGS_IDS.LIGHTBOX_EDIT);
+let fake: ReturnType<typeof createOwnedSettingsHarness>;
+let store: SettingsStore;
+
+function resetPreferences() {
+  localStorage.clear();
+  vi.clearAllMocks();
+  fake = createOwnedSettingsHarness();
+  store = new SettingsStore({ api: fake.api, storage: localStorage });
+  setSettingsStoreForTests(store);
+}
 
 describe('convertToHiresFixApiParams', () => {
   it('returns undefined when settings are missing', () => {
@@ -72,41 +85,24 @@ describe('convertToHiresFixApiParams', () => {
 });
 
 describe('useLastUsedEditSettings', () => {
-  const mockUpdate = vi.fn().mockResolvedValue(undefined);
-  let toolSettingsState: {
-    settings: Partial<LastUsedEditSettings> | null;
-    isLoading: boolean;
-    update: typeof mockUpdate;
-    hasShotSettings: boolean;
-  };
+  beforeEach(resetPreferences);
 
-  beforeEach(() => {
-    localStorage.clear();
-    vi.clearAllMocks();
-    toolSettingsState = {
-      settings: null,
-      isLoading: true,
-      update: mockUpdate,
-      hasShotSettings: false,
-    };
-    (useToolSettings as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => toolSettingsState);
-  });
-
-  it('prefers project local storage, then merges in DB sync, while keeping stable callback references', async () => {
-    localStorage.setItem('lightbox-edit-last-used-global', JSON.stringify({
+  it('prefers project preferences, then refreshes Runtime settings, while keeping stable callback references', async () => {
+    const projectRef = projectPreferences('project-1');
+    fake.seed(globalPreferences, {
       editMode: 'annotate',
       panelMode: 'edit',
-    }));
-    localStorage.setItem('lightbox-edit-last-used-project-1', JSON.stringify({
+    });
+    fake.seed(projectRef, {
       numGenerations: 3,
       customLoraUrl: 'project-lora',
-    }));
+    });
 
     const { result, rerender } = renderHook(() =>
       useLastUsedEditSettings({ projectId: 'project-1', enabled: true }),
     );
 
-    await act(async () => {});
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.lastUsed).toMatchObject({
       ...DEFAULT_LAST_USED,
@@ -118,16 +114,12 @@ describe('useLastUsedEditSettings', () => {
     rerender();
     expect(result.current.updateLastUsed).toBe(stableUpdater);
 
-    toolSettingsState = {
-      ...toolSettingsState,
-      isLoading: false,
-      settings: {
-        loraMode: 'custom',
-        customLoraUrl: 'db-lora',
-      },
-    };
-    rerender();
-    await act(async () => {});
+    fake.seed(projectRef, {
+      numGenerations: 3,
+      loraMode: 'custom',
+      customLoraUrl: 'db-lora',
+    });
+    await act(async () => { await store.refresh(); });
 
     expect(result.current.lastUsed).toMatchObject({
       numGenerations: 3,
@@ -138,67 +130,63 @@ describe('useLastUsedEditSettings', () => {
     act(() => {
       result.current.updateLastUsed({ panelMode: 'edit' });
     });
-    await act(async () => {});
+    await act(async () => { await store.flush(); });
 
-    expect(mockUpdate).toHaveBeenCalledWith('user', expect.objectContaining({
-      panelMode: 'edit',
-      numGenerations: 3,
-      customLoraUrl: 'db-lora',
-    }));
+    const puts = fake.calls.filter(call => call.op === 'put');
+    expect(puts).toHaveLength(2);
+    for (const ref of [projectRef, globalPreferences]) {
+      expect(puts).toContainEqual({
+        op: 'put',
+        key: ref.group,
+        authority: fake.owner(),
+        content: { settings: {
+          panelMode: 'edit',
+          numGenerations: 3,
+          customLoraUrl: 'db-lora',
+          loraMode: 'custom',
+        } },
+      });
+    }
   });
 
-  it('reads a persisted Trim sub-mode as the default sub-mode, from local storage and from DB sync', async () => {
-    localStorage.setItem('lightbox-edit-last-used-project-trim', JSON.stringify({
+  it('reads a persisted Trim sub-mode as the default sub-mode, from saved preferences and from Runtime sync', async () => {
+    const projectRef = projectPreferences('project-trim');
+    fake.seed(projectRef, {
       panelMode: 'edit',
-      videoEditSubMode: 'trim',
-    }));
+      videoEditSubMode: 'trim' as never,
+    });
 
-    const { result, rerender } = renderHook(() =>
+    const { result } = renderHook(() =>
       useLastUsedEditSettings({ projectId: 'project-trim', enabled: true }),
     );
-    await act(async () => {});
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.lastUsed.panelMode).toBe('edit');
     expect(result.current.lastUsed.videoEditSubMode).toBe(DEFAULT_LAST_USED.videoEditSubMode);
     expect(DEFAULT_LAST_USED.videoEditSubMode).toBe('replace');
 
-    toolSettingsState = {
-      ...toolSettingsState,
-      isLoading: false,
-      settings: { videoEditSubMode: 'trim' as never },
-    };
-    rerender();
-    await act(async () => {});
+    fake.seed(projectRef, { panelMode: 'edit', videoEditSubMode: 'trim' as never });
+    await act(async () => { await store.refresh(); });
     expect(result.current.lastUsed.videoEditSubMode).toBe('replace');
 
-    toolSettingsState = {
-      ...toolSettingsState,
-      settings: { videoEditSubMode: 'enhance' },
-    };
-    rerender();
-    await act(async () => {});
+    fake.seed(projectRef, { panelMode: 'edit', videoEditSubMode: 'enhance' });
+    await act(async () => { await store.refresh(); });
     expect(result.current.lastUsed.videoEditSubMode).toBe('enhance');
   });
 });
 
 describe('useEditSettingsPersistence', () => {
-  beforeEach(() => {
-    localStorage.clear();
-    vi.clearAllMocks();
-    (useToolSettings as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
-      settings: null,
-      isLoading: false,
-      update: vi.fn().mockResolvedValue(undefined),
-      hasShotSettings: false,
-    });
-  });
+  beforeEach(resetPreferences);
 
   it('passes last-used bootstrap settings through the generation hook in strict mode without imperative initialization churn', async () => {
-    localStorage.setItem('lightbox-edit-last-used-project-strict', JSON.stringify({
+    const projectRef = projectPreferences('project-strict');
+    fake.seed(projectRef, {
       editMode: 'img2img',
       numGenerations: 4,
       customLoraUrl: 'strict-lora',
-    }));
+    });
+    // Keep the bootstrap case warm before its first render, now through the bound Runtime read.
+    await Promise.all([store.loadSetting(projectRef), store.loadSetting(globalPreferences)]);
 
     const initializeFromLastUsed = vi.fn();
     const generationHookCalls: Array<Record<string, unknown>> = [];

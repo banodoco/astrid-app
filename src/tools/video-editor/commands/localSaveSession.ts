@@ -1,6 +1,6 @@
 import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
 import { ApiError } from '@/integrations/runtime/generated.ts';
-import { classifyRuntimeCommitFailure, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
+import { classifyRuntimeCommitFailure, decodeCommitOutcome, type RuntimeCommitFailureKind } from '@/integrations/runtime/client.ts';
 import { supportsFullV2Commit } from '@/integrations/runtime/contract-metadata.ts';
 import type { TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
 import { hasOutboxRecoveryDraft } from '../data/timelineDraftIndexedDb.ts';
@@ -83,7 +83,7 @@ const rejectionKind = (error: OutboxJson | undefined): string | undefined => err
 const rejectionMessage = (error: OutboxJson | undefined): string => error && typeof error === 'object' && !Array.isArray(error) && typeof error.message === 'string'
   ? error.message : 'This change could not be saved.';
 const PERMANENT_REJECTION_KINDS = new Set([
-  'too_large', 'validation', 'authorization', 'unsupported_route', 'rejected_request', 'refused',
+  'too_large', 'validation', 'unsupported_route', 'rejected_request', 'refused',
 ]);
 function permanentRejection(record: OutboxRecord | undefined) {
   const pending = record?.pending;
@@ -249,6 +249,9 @@ export async function createLocalSaveSession(options: Options) {
   async function rollback() {
     const failure = record?.pending?.outcome;
     if (failure?.kind !== 'rejected') return false;
+    // Release 16 parked authorization failures as terminal. The dispatch
+    // transaction reopens only that exact reserved request and its suffix.
+    if (rejectionKind(failure.error) === 'authorization') return false;
     const inverse = record?.intents.some((intent) => {
       const commands = saveOf(intent.payload).commands;
       return commands?.some((command) => command.op === 'timeline.inverse') ?? false;
@@ -362,9 +365,14 @@ export async function createLocalSaveSession(options: Options) {
             checkBasis({ head: result.accepted, canonicalDocument: result.canonicalDocument });
             return { kind: 'accepted', head: result.accepted, value: toOutboxJson(result) };
           } catch (error) {
-            const kind = error instanceof ApiError && error.status >= 500 ? 'unknown' : classifyRuntimeCommitFailure(error);
-            return { kind: kind === 'unknown' || kind === 'storage' ? 'retry' : 'rejected',
-              error: toOutboxJson({ kind, message: permanentRejectionMessage(kind, error) ?? errorMessage(error),
+            const outcome = decodeCommitOutcome(error);
+            const diagnostic = classifyRuntimeCommitFailure(error);
+            // A thrown error cannot supply a verified accepted document.
+            const retry = outcome === 'unavailable' || outcome === 'accepted';
+            const kind = retry ? diagnostic : outcome === 'moved' ? 'conflict'
+              : PERMANENT_REJECTION_KINDS.has(diagnostic) ? diagnostic : 'refused';
+            return { kind: retry ? 'retry' : 'rejected',
+              error: toOutboxJson({ kind, message: (retry ? undefined : permanentRejectionMessage(kind, error)) ?? errorMessage(error),
                 ...(error instanceof ApiError ? { code: error.code, details: error.details ?? null } : {}) }) };
           }
         });

@@ -556,7 +556,19 @@ export function createCommitOutbox(options: {
             const pending = await access('readwrite', (record) => {
               assertCurrent?.();
               if (record.pending) {
-                if (record.pending.outcome?.kind === 'rejected') throw new Error('Outbox has a rejected prefix');
+                if (record.pending.outcome?.kind === 'rejected') {
+                  const error = record.pending.outcome.error;
+                  if (!error || typeof error !== 'object' || Array.isArray(error) || error.kind !== 'authorization'
+                    || record.pending.intentId !== record.intents[0]?.id) throw new Error('Outbox has a rejected prefix');
+                  // Older builds propagated this same authorization error to
+                  // the dependent suffix. Never clear a different conflict.
+                  if (record.intents.some(intent => intent.conflict !== undefined
+                    && JSON.stringify(intent.conflict) !== JSON.stringify(error))) throw new Error('Outbox has a rejected prefix');
+                  for (const intent of record.intents) delete intent.conflict;
+                  // Preserve the request reservation (including its original
+                  // body and key); never rebuild or rebase an uncertain save.
+                  record.pending.outcome = { kind: 'retry', error };
+                }
                 return detached(record.pending);
               }
               const intent = record.intents[0];

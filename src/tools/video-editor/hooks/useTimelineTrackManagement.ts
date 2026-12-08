@@ -1,6 +1,8 @@
 import type { DataLaneView } from '@/tools/video-editor/data/typed/envelope.ts';
 import type { TimelineGestureReadBasis } from './timelineLocalSaveHandoff.ts';
 import { reorderTimelineRows } from '@/tools/video-editor/lib/timeline-row-layout.ts';
+import { buildTimelineStatusRegistry, type TimelineStatusRecord } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
+import type { ResolvedTimelineConfig, TimelineStatus } from '@/tools/video-editor/types/index.ts';
 import { trackStatus } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { useCallback, useMemo } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
@@ -24,6 +26,38 @@ import { allowTimelineEdits, type TimelineEditability } from '@/tools/video-edit
 import { toast } from '@/shared/components/ui/toast.tsx';
 
 const NO_PROTECTED_TRACKS: ReadonlySet<string> = new Set();
+
+/** A declaration and the row selecting it are authored in the same config edit. */
+export function withTimelineStatusDeclaration(
+  meta: ResolvedTimelineConfig['meta'],
+  declaration: TimelineStatusRecord,
+): NonNullable<ResolvedTimelineConfig['meta']> {
+  const registry = buildTimelineStatusRegistry(meta);
+  if (registry.has(declaration.id)) throw new Error('Status ID already exists');
+  const astrid = (meta?.astrid ?? {}) as Record<string, unknown>;
+  const statuses = (astrid.statuses ?? []) as TimelineStatusRecord[];
+  const next = { ...meta, astrid: { ...astrid, statuses: [...statuses, declaration] } };
+  buildTimelineStatusRegistry(next);
+  return next;
+}
+
+export function withTimelineRowStatus(
+  config: ResolvedTimelineConfig,
+  kind: 'track' | 'clip',
+  id: string,
+  status: TimelineStatus,
+  declaration?: TimelineStatusRecord,
+): ResolvedTimelineConfig {
+  if (declaration && declaration.id !== status) throw new Error('Status declaration does not match the selection');
+  const meta = declaration ? withTimelineStatusDeclaration(config.meta, declaration) : config.meta;
+  if (!buildTimelineStatusRegistry(meta).has(status)) throw new Error('Undeclared timeline status');
+  const rows = kind === 'track' ? config.tracks : config.clips;
+  if (!rows.some(row => row.id === id)) throw new Error('Timeline item is no longer available');
+  const next = declaration ? { ...config, meta } : config;
+  return kind === 'track'
+    ? { ...next, tracks: config.tracks.map(row => row.id === id ? { ...row, status } : row) }
+    : { ...next, clips: config.clips.map(row => row.id === id ? { ...row, status } : row) };
+}
 
 export interface UseTimelineTrackManagementArgs {
   dataRef: React.MutableRefObject<TimelineData | null>;
@@ -907,6 +941,11 @@ export function useTimelineTrackManagement({
       return;
     }
 
+    if (patch.status !== undefined) {
+      if (editability.checkTimeline?.().allowed === false
+        || !editability.check({ clipId: '__track-status__', sourceTrackId: trackId, targetTrackId: trackId }).allowed) return;
+      if (!buildTimelineStatusRegistry(resolvedConfig.meta).has(patch.status)) return;
+    }
     const nextConfig = {
       ...resolvedConfig,
       tracks: resolvedConfig.tracks.map((track) => (track.id === trackId ? { ...track, ...patch } : track)),
@@ -919,7 +958,7 @@ export function useTimelineTrackManagement({
       ? structuredClone({ kind: 'track-label' as const, trackId, label: patch.label!, config: current.config, registry: current.registry })
       : undefined;
     applyEdit({ type: 'config', resolvedConfig: nextConfig }, { selectedTrackId: trackId, ...(gestureBasis ? { gestureBasis } : {}) });
-  }, [applyEdit, resolvedConfig]);
+  }, [applyEdit, dataRef, editability, resolvedConfig]);
 
   const handleMoveTrack = useCallback((activeId: string, overId: string, lanes?: readonly DataLaneView[]) => {
     if (editability?.checkTimeline?.().allowed === false || editability?.check({ clipId: '__row-reorder__', sourceTrackId: null, targetTrackId: null }).allowed === false) return;

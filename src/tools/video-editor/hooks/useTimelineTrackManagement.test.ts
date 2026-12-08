@@ -5,6 +5,8 @@ import { buildTimelineData } from '@/tools/video-editor/lib/timeline-data';
 import { serializeForDisk } from '@/tools/video-editor/lib/serialize';
 import {
   useTimelineTrackManagement,
+  withTimelineRowStatus,
+  withTimelineStatusDeclaration,
   moveTrackWithinKind,
   reorderTracksByDirection,
 } from '@/tools/video-editor/hooks/useTimelineTrackManagement';
@@ -702,5 +704,46 @@ describe('mounted track reorder through the guarded document patch boundary', ()
       label: 'Invalid track reorder',
       step: { id: 'invalid-track-reorder', label: 'Invalid track reorder', intent: 'Invalid track reorder', tags: ['editor'] },
     })).toThrow('missing/duplicate id');
+  });
+});
+
+describe('timeline status writes', () => {
+  const declaration = { id: 'x-review' as const, label: 'Review', colour: '#123456', renders: false, description: '' };
+
+  it('writes a declared status through the existing guarded track config edit', async () => {
+    const config = makeResolvedConfig([makeTrack('V1', 'visual'), makeTrack('V2', 'visual')]);
+    config.meta = { other: { keep: true }, astrid: { statuses: [declaration] } };
+    const data = await buildTimelineData(config, { assets: {} });
+    const applyEdit = vi.fn();
+    const { result } = renderHook(() => useTimelineTrackManagement({
+      dataRef: { current: data }, resolvedConfig: data.resolvedConfig, selectedClipId: null,
+      setSelectedTrackId: vi.fn(), applyEdit,
+    }));
+    act(() => result.current.handleTrackPopoverChange('V1', { status: declaration.id }));
+    expect(applyEdit).toHaveBeenCalledTimes(1);
+    const [mutation, options] = applyEdit.mock.calls[0];
+    expect(mutation).toEqual({ type: 'config', resolvedConfig: {
+      ...data.resolvedConfig, tracks: data.resolvedConfig.tracks.map(track => track.id === 'V1' ? { ...track, status: declaration.id } : track),
+    } });
+    expect(options).toEqual({ selectedTrackId: 'V1' });
+    act(() => result.current.handleTrackPopoverChange('V1', { status: 'x-not-declared' }));
+    expect(applyEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps new declarations and other meta while setting exactly one track or clip', () => {
+    const config = makeResolvedConfig([makeTrack('V1', 'visual'), makeTrack('V2', 'visual')]);
+    config.meta = { other: { keep: true }, astrid: { note: 'keep' } };
+    const trackEdit = withTimelineRowStatus(config, 'track', 'V1', declaration.id, declaration);
+    expect(trackEdit.meta).toEqual({ other: { keep: true }, astrid: { note: 'keep', statuses: [declaration] } });
+    expect(trackEdit.tracks[0]).toEqual({ ...config.tracks[0], status: declaration.id });
+    expect(trackEdit.tracks[1]).toEqual(config.tracks[1]);
+    expect(trackEdit.clips).toEqual(config.clips);
+    const clipEdit = withTimelineRowStatus(trackEdit, 'clip', 'clip-V2', declaration.id);
+    expect(clipEdit.clips[1]).toEqual({ ...config.clips[1], status: declaration.id });
+    expect(clipEdit.clips[0]).toEqual(config.clips[0]);
+    expect(clipEdit.meta).toEqual(trackEdit.meta);
+    expect(config.meta).toEqual({ other: { keep: true }, astrid: { note: 'keep' } });
+    expect(() => withTimelineStatusDeclaration(trackEdit.meta, declaration)).toThrow('already exists');
+    expect(() => withTimelineRowStatus(config, 'clip', 'missing', 'guide')).toThrow('no longer available');
   });
 });

@@ -11,6 +11,7 @@ import {
   trimCanonicalOccurrence,
   updateCanonicalShotTimeline,
   updateCanonicalShotSettings,
+  updateCanonicalOccurrenceStatus,
 } from './shotCompositionEditor.ts';
 import { parseShotComposition, stableOccurrenceDeepLink, stableOutputIdentity } from './shotComposition.ts';
 import {
@@ -426,5 +427,28 @@ describe('current App preservation', () => {
     expect(publication.expected_head).toBe('timeline-rev-2');
     expect(publication.shot_revisions).toEqual(expect.arrayContaining([expect.objectContaining({ shot_id: first.shot_id, revision_id: first.revision_id })]));
     expect((publication.internal_timeline_revisions as unknown[]).length).toBeGreaterThan(0);
+  });
+});
+
+describe('canonical occurrence status', () => {
+  it('writes only the selected placement, even when two placements share a revision', () => {
+    const graph = parseShotComposition(fixture);
+    const before = structuredClone(graph);
+    const next = updateCanonicalOccurrenceStatus(graph, 'occ-1', 'guide');
+    expect(next.occurrences).toEqual(before.occurrences.map(row => row.occurrence_id === 'occ-1' ? { ...row, status: 'guide' } : row));
+    expect(next.shot_revisions).toEqual(before.shot_revisions);
+    expect(next.primary_timeline).toEqual(before.primary_timeline);
+    expect(graph).toEqual(before);
+    expect(() => updateCanonicalOccurrenceStatus(graph, 'missing', 'output')).toThrow('missing');
+    expect(() => updateCanonicalOccurrenceStatus(graph, 'occ-1', 'x-unknown')).toThrow('Undeclared');
+  });
+
+  it('accepts a project declaration from the canonical parent configuration', () => {
+    const graph = parseShotComposition(fixture);
+    const parent = graph.parent_composition as { config: Record<string, unknown> };
+    const next = { ...graph, parent_composition: { ...parent, config: { ...parent?.config, meta: { astrid: { statuses: [
+      { id: 'x-review', label: 'Review', colour: '#123456', renders: true, description: '' },
+    ] } } } } };
+    expect(updateCanonicalOccurrenceStatus(next, 'occ-2', 'x-review').occurrences.find(row => row.occurrence_id === 'occ-2')?.status).toBe('x-review');
   });
 });

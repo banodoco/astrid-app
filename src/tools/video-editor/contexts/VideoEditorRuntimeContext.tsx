@@ -35,6 +35,12 @@ import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-edit
 import type { AstridElementHost } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 
 export interface VideoEditorRuntimeContextValue {
+  /** Mounted parent editor owns occurrence status publication and declaration saves. */
+  setOccurrenceStatus?: (
+    occurrence: import('../data/shotCompositionAdapter.ts').CanonicalShotOccurrence,
+    status: import('../types/index.ts').TimelineStatus,
+    declaration?: import('../data/timelineStatusRegistry.ts').TimelineStatusRecord,
+  ) => Promise<void>;
   /** Internal per-assembly chrome and host selection ownership. */
   shellRootRef?: { current: HTMLElement | null };
   agentSelectionOwner?: symbol;

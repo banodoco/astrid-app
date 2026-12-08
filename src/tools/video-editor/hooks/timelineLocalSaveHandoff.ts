@@ -14,6 +14,7 @@ import { materializeAuthoredOutput } from '../lib/timeline-data.ts';
 import { markTimelineSaveRejection, type TimelineSaveRejectionCode } from '../lib/timeline-diagnostics.ts';
 import { applyTimelineOperation, type TimelineElementOperation } from '../runtime/element-adapter.ts';
 import type { AstridAgentElementContext } from '../runtime/element-contract.ts';
+import { buildTimelineStatusRegistry } from '../data/timelineStatusRegistry.ts';
 import { documentPatchIntent } from '../commands/documentPatchIntent.ts';
 import type { PlacePreparedMediaCommand } from '../commands/media.ts';
 
@@ -158,9 +159,25 @@ function unnamedEditRefusal(document: CanonicalDocument, before: TimelineSaveSou
     || !Array.isArray(before.config.tracks) || !Array.isArray(next.config.tracks)) {
     return "This edit can't be saved yet because this timeline's clips are stored in a form we can't match to the editor. Reload the timeline and try again.";
   }
-  // Everything outside the clip and track lists (pinned groups, output, theme, bundle) is left as it was.
+  // Everything outside clips/tracks is unchanged except validated project status declarations.
+  // Compare the entire expected config, replacing just that one field: never discard other meta keys.
   const rest = (value: TimelineConfig) => { const { clips: _clips, tracks: _tracks, ...others } = value; return authoredJson(others); };
-  if (!same(rest(before.config), rest(next.config)) || !same(authoredJson(before.bundle ?? null), authoredJson(next.bundle ?? null))) {
+  const statusesOnly = () => {
+    const previousMeta = before.config.meta;
+    const nextMeta = next.config.meta;
+    if ((previousMeta !== undefined && !object(previousMeta)) || !object(nextMeta)) return false;
+    const previousAstrid = previousMeta?.astrid;
+    const nextAstrid = nextMeta.astrid;
+    if ((previousAstrid !== undefined && !object(previousAstrid)) || !object(nextAstrid) || !Array.isArray(nextAstrid.statuses)) return false;
+    try {
+      buildTimelineStatusRegistry(nextMeta);
+    } catch {
+      return false;
+    }
+    const expected = { ...before.config, meta: { ...previousMeta, astrid: { ...previousAstrid, statuses: nextAstrid.statuses } } };
+    return same(rest(expected), rest(next.config));
+  };
+  if ((!same(rest(before.config), rest(next.config)) && !statusesOnly()) || !same(authoredJson(before.bundle ?? null), authoredJson(next.bundle ?? null))) {
     return "This change to the timeline's settings can't be saved yet because the timeline has shots.";
   }
   // What the shots depend on in the parent, by membership in the document's own shot data. Occupied tracks hold

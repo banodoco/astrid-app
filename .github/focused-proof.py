@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 KIND = 'app'
+INSTALLER_SELECTOR = r'scripts/installer/[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.mjs'
 
 def selectors(value):
     words = value.split()
@@ -18,7 +19,7 @@ def selectors(value):
         if KIND == "python":
             pattern = r"tests/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.py(?:::[A-Za-z0-9_][A-Za-z0-9_]*(?:\[[A-Za-z0-9_.-]+\])?)*"
         else:
-            pattern = r"(?:src|config/vite|supabase/functions)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.tsx?"
+            pattern = r"(?:src|config/vite|supabase/functions)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.tsx?|" + INSTALLER_SELECTOR
         if not re.fullmatch(pattern, word) or any(part in ('.', '..') for part in word.split('/')):
             raise ValueError(f"invalid selector: {word!r}")
     return words
@@ -43,6 +44,10 @@ def run():
         if KIND == 'python':
             command = [sys.executable, '-m', 'pytest', '-q', '-rA', selector, f'--junitxml={report}']
             env = os.environ.copy()
+        elif re.fullmatch(INSTALLER_SELECTOR, selector):
+            env = os.environ.copy()
+            command = ['node', '--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
+                       '--test-reporter=junit', f'--test-reporter-destination={report}', selector]
         else:
             env = dict(os.environ, FOCUSED_PROOF_FILE=selector)
             command = ['./node_modules/.bin/vitest', 'run', '--config', '.github/focused-proof.config.ts', '--reporter=default', '--reporter=junit', f'--outputFile.junit={report}']
@@ -64,9 +69,17 @@ class SelectorTests(unittest.TestCase):
     def test_valid(self):
         example = 'tests/test_example.py::TestThing::test_case[param-1]' if KIND == 'python' else 'src/example.test.tsx'
         self.assertEqual(selectors(example), [example])
+        if KIND == 'app':
+            self.assertEqual(selectors('scripts/installer/manifest.test.mjs'), ['scripts/installer/manifest.test.mjs'])
     def test_reject(self):
         for value in ('', '--help', '../tests/test_a.py', 'tests/../test_x.py', 'src/a.test.ts;touch', 'src/a.test.ts\n--help'):
             with self.subTest(value=value), self.assertRaises(ValueError): selectors(value)
+    def test_installer_selector_boundary(self):
+        for value in ('scripts/other.test.mjs', 'scripts/installer/sub/manifest.test.mjs',
+                      'scripts/installer/../manifest.test.mjs', 'scripts/installer/manifest.mjs',
+                      'scripts/installer/manifest.test.mjs;touch', '--test scripts/installer/manifest.test.mjs'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                selectors(value)
     def test_trailer(self):
         self.assertEqual(trailer('Subject\n\nProof: one two\n'), 'one two')
         for message in ('Subject\n\nbody Proof: nope\n', 'Subject\n\nProof: a\nProof: b\n'):

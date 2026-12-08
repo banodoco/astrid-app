@@ -42,7 +42,7 @@
     },
     "src/integrations/runtime/generated-contract-metadata.ts": {
       "from": "packages/typescript/src/contract-metadata.ts",
-      "sha256": "sha256:91efc097dde64b65aa0aa07e7ebbee84211d7ede69362a210c7960ea1d116ebb"
+      "sha256": "sha256:b5b792a85e7fc6b9941d237e095aecb445d365aec18f3131b3529e5a67879622"
     },
     "src/integrations/runtime/generated.ts": {
       "from": "packages/typescript/src/generated.ts",
@@ -54,11 +54,11 @@
     },
     "vendor/timeline-schema/python/banodoco_timeline_schema/timeline.schema.json": {
       "from": "contract/schemas/timeline-config.schema.json",
-      "sha256": "sha256:599f6fc2ff76a3385f99427f5861a81f3eb1b5c4232a5017fc143f0a154741cf"
+      "sha256": "sha256:e2a9e2704f6966d050bd17f650b3e48059af6c410e0cd4d2ff65ba43bada5f2c"
     }
   },
   "manifest": "contract/artifacts.json",
   "producer": "astrid-runtime",
-  "producer_version": "sha256:ce3ef5665f5c49b8e4d31169397c11090b2b161205a18d5446ce738e8dcc78bf",
-  "source_commit": "d4274c6be12eda6662d64c164490edc742fdda34"
+  "producer_version": "sha256:c303d9bb078fd808b2e789d11eb3d1aeef4fe069924389e84a0745db430c55cd",
+  "source_commit": "ed4c1feab5d8a6b06dcc6fe57c2d9d2780e29e56"
 }

@@ -106,6 +106,16 @@ describe('runtime.lock.json', () => {
     ].every((file) => !existsSync(path.join(ROOT, file)))).toBe(true);
   });
 
+  it('accepts the pinned Runtime contract digest and carries status, not role, in the vendored timeline schema', async () => {
+    const { RUNTIME_ACCEPTED_SCHEMA_DIGESTS, supportsFullV2Commit } = await import('./contract-metadata.ts');
+    const { SCHEMA_DIGEST } = await import('./generated-contract-metadata.ts');
+    expect(RUNTIME_ACCEPTED_SCHEMA_DIGESTS).toContain(SCHEMA_DIGEST);
+    expect(supportsFullV2Commit()).toBe(true);
+    const schema = readFileSync(path.join(ROOT, 'vendor/timeline-schema/python/banodoco_timeline_schema/timeline.schema.json'), 'utf8');
+    expect(schema).toContain('"status"');
+    expect(schema).not.toMatch(/"role"\s*:\s*\{[^}]*"enum"/);
+  });
+
   it.each([true, false])('sync migrates D39 response mappings and restores the lock on failure (producer ready: %s)', (d39Responses) => {
     const f = fixture({ d39Responses });
     try {

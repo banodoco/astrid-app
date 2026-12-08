@@ -22,6 +22,9 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   // Release 16 Runtime 1c90c743 adds task status fields and an operation.
   // Its generated timeline commit types and component manifest are unchanged.
   'sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61',
+  // Plan 126 Runtime ed4c1fea: tracks and clips carry an open status instead of a role.
+  // Its generated timeline commit types and component manifest are unchanged.
+  'sha256:e11caa643aaa2cf8cdc37c5bf13b42c9d4d8a3ebffee3ec680f8d27ff3d1efe7',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

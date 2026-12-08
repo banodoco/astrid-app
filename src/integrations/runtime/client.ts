@@ -518,13 +518,13 @@ export class AstridRuntimeClient {
     }
   }
 
-  /** Cheap pre-write fence: one health read against the bound instance (the Runtime offers no expected-instance precondition on mutations). */
-  private async revalidateInstance(): Promise<void> {
-    const expected = this.expectedIdentity?.runtimeInstanceId ?? this.identityStore.get(this.baseUrl)?.runtimeInstanceId;
+  /** Cheap pre-write fence; document requests additionally carry the frozen authority to the receiver. */
+  private async revalidateInstance(binding?: { client: WorkspaceClient; authority: AppStateAuthority; schemaDigest: string }): Promise<void> {
+    const expected = binding?.authority.runtime_instance_id ?? this.expectedIdentity?.runtimeInstanceId ?? this.identityStore.get(this.baseUrl)?.runtimeInstanceId;
     if (!expected) return;
     let health: Health;
     try {
-      health = await this.client.health();
+      health = await (binding?.client ?? this.client).health();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) throw error;
       throw new RuntimeUnavailableError(error, this.baseUrl);
@@ -533,6 +533,10 @@ export class AstridRuntimeClient {
       this.slot.current = null;
       if (this.expectedIdentity) throw new RuntimeCompatibilityError('identity', RESTART_INSTANCE, this.baseUrl);
       this.fence(RESTART_INSTANCE);
+    }
+    if (binding && (health.runtime_session_id !== binding.authority.runtime_session_id
+      || health.schema_digest !== binding.schemaDigest || health.status !== 'ok')) {
+      throw new RuntimeCompatibilityError('identity', 'Runtime document session changed during authority verification', this.baseUrl);
     }
   }
 
@@ -732,7 +736,7 @@ export class AstridRuntimeClient {
     }
   }
 
-  private async withSession<T>(operation: (session: RuntimeSession) => Promise<T>): Promise<T> {
+  private async withSession<T>(operation: (session: RuntimeSession) => Promise<T>, retryDiscovery = true): Promise<T> {
     this.assertNotFenced();
     try {
       return await operation(await this.ensureSession());
@@ -740,7 +744,7 @@ export class AstridRuntimeClient {
       // A restart can happen between reading discovery and reaching the proxy.
       // Retry a catalog read once with fresh discovery and a new handshake.
       this.signal?.throwIfAborted();
-      if (this.readOnly && this.usesRuntimeConfig && runtimeOrigin() === ''
+      if (retryDiscovery && this.readOnly && this.usesRuntimeConfig && runtimeOrigin() === ''
         && (error instanceof TypeError || error instanceof RuntimeUnavailableError
           || error instanceof RuntimeAuthenticationError
           || error instanceof RuntimeCompatibilityError && error.detail === RESTART_INSTANCE
@@ -951,8 +955,49 @@ export class AstridRuntimeClient {
     return this.withMutation(() => this.client.updateUserAppState(key, content, expectedVersion, idempotencyKey(), authority));
   }
 
-  async listDocuments(projectId: string, cursor?: string, limit = 50, kind?: string) { return this.withSession(() => this.client.listDocuments(projectId, cursor, limit, kind)); }
-  async getDocument(projectId: string, documentId: string) { return this.withSession(() => this.client.getDocument(projectId, documentId)); }
+  /** Bind every document request, including unfiltered lists and id-only reads/updates
+   * which can reach a private document. A probe cannot close a connector retarget
+   * race: the receiver must compare the original verified tuple on the request. */
+  private async withDocumentSession<T>(
+    operation: (client: WorkspaceClient, authority: AppStateAuthority) => Promise<T>,
+    mutation = false,
+  ): Promise<T> {
+    if (mutation && this.readOnly) throw new Error('A read-only Runtime discovery client cannot mutate the workspace');
+    if (mutation) this.slot.inflight.clear();
+    try {
+      return await this.withSession(async ({ health, handshake, realm }) => {
+        const client = this.client;
+        const slot = this.slot;
+        const opening = slot.current;
+        const authority: AppStateAuthority = Object.freeze({
+          actor_id: handshake.actor_id,
+          realm_id: realm.realm_id,
+          runtime_instance_id: AstridRuntimeClient.instanceIdOf(health),
+          runtime_session_id: health.runtime_session_id,
+        });
+        if (realm.realm_id !== handshake.realm_id || health.schema_digest !== handshake.schema_digest
+          || Object.values(authority).some(value => typeof value !== 'string' || value.length === 0)) {
+          throw new RuntimeCompatibilityError('identity', 'Runtime document authority is incomplete or mismatched', this.baseUrl);
+        }
+        await this.revalidateInstance({ client, authority, schemaDigest: health.schema_digest });
+        this.signal?.throwIfAborted();
+        this.assertNotFenced();
+        if (this.client !== client || this.slot !== slot || slot.current !== opening) {
+          throw new RuntimeCompatibilityError('identity', 'Runtime document session changed during authority verification', this.baseUrl);
+        }
+        return operation(client, authority);
+      }, false); // Never follow discovery/reconnect with a replacement document authority.
+    } finally {
+      if (mutation) this.slot.inflight.clear();
+    }
+  }
+
+  async listDocuments(projectId: string, cursor?: string, limit = 50, kind?: string) {
+    return this.withDocumentSession((client, authority) => client.listDocuments(projectId, cursor, limit, kind, authority));
+  }
+  async getDocument(projectId: string, documentId: string) {
+    return this.withDocumentSession((client, authority) => client.getDocument(projectId, documentId, authority));
+  }
   async getProjectVerifiedDocument(projectId: string, pin: DocumentPin) {
     const originalPin = { ...pin };
     return this.withRetainedRead((client) => client.getProjectVerifiedDocument(projectId, originalPin));
@@ -983,8 +1028,12 @@ export class AstridRuntimeClient {
       return result;
     });
   }
-  async createDocument(projectId: string, documentId: string, kind: string, content: unknown, key: string) { return this.withMutation(() => this.client.createDocument(projectId, documentId, kind, content, key)); }
-  async updateDocument(projectId: string, documentId: string, version: number, content: unknown, key: string) { return this.withMutation(() => this.client.updateDocument(projectId, documentId, version, key, content)); }
+  async createDocument(projectId: string, documentId: string, kind: string, content: unknown, key: string) {
+    return this.withDocumentSession((client, authority) => client.createDocument(projectId, documentId, kind, content, key, authority), true);
+  }
+  async updateDocument(projectId: string, documentId: string, version: number, content: unknown, key: string) {
+    return this.withDocumentSession((client, authority) => client.updateDocument(projectId, documentId, version, key, content, undefined, authority), true);
+  }
 
   async getProjectTimeline(projectId: string, timelineId: string): Promise<Record<string, unknown>> {
     return this.coalescedRead(JSON.stringify(['timeline', projectId, timelineId]), () => this.client.getProjectTimeline(projectId, timelineId));

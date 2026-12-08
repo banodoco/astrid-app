@@ -135,7 +135,7 @@ function createTransport(options: {
     requests.push({ method, path, headers, ...(parsedBody ? { body: parsedBody } : {}) });
 
     if (path === '/v1/health') {
-      return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: schemaDigest, runtime_epoch: 7, runtime_instance_id: options.runtimeInstanceId ?? EXPECTED_IDENTITY.runtimeInstanceId }) };
+      return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: schemaDigest, runtime_epoch: 7, runtime_session_id: 'session-r2-r3', runtime_instance_id: options.runtimeInstanceId ?? EXPECTED_IDENTITY.runtimeInstanceId }) };
     }
     if (path === '/v1/handshake') {
       return { status: 200, headers: {}, body: json({ protocol: 'workspace.v1', schema_digest: schemaDigest, session_id: 'session-r2-r3', actor_id: options.actorId ?? EXPECTED_IDENTITY.actorId, realm_id: options.realmId ?? EXPECTED_IDENTITY.realmId, scopes: options.scopes ?? ['handshake', 'projects:read', 'projects:write', 'objects:read', 'objects:write', 'tasks:read', 'tasks:write'], capabilities }) };

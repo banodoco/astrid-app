@@ -7,6 +7,7 @@ import {
   ShotCompositionUnavailableError,
 } from './shotCompositionAdapter.ts';
 import { StaleWriteError } from './shotComposition.ts';
+import { BUILTIN_TIMELINE_STATUSES } from '@/tools/video-editor/types/index.ts';
 
 describe('shot-composition product adapter', () => {
   it('keeps linked occurrences distinct while sharing their pinned revision', async () => {
@@ -156,5 +157,20 @@ describe('shot-composition product adapter', () => {
       sourceTimeSeconds: 6,
       recipeVersion: 1,
     });
+  });
+});
+
+describe('occurrence status read (TS-12)', () => {
+  it.each([...BUILTIN_TIMELINE_STATUSES, 'x-review'] as const)('reads %s from the occurrence without altering the linked revision', (status) => {
+    const graph = { ...fixture, occurrences: fixture.occurrences.map((entry, index) => index === 0 ? { ...entry, status } : entry) };
+    const composition = createShotCompositionAdapter({ load: vi.fn() }).prepare(graph);
+    expect(composition.occurrences[0]?.status).toBe(status);
+    expect(composition.occurrences[1]?.status).toBeUndefined();
+    expect(composition.occurrences[0]?.revision).toBe(composition.occurrences[1]?.revision);
+  });
+
+  it('refuses a non-status occurrence value', () => {
+    const graph = { ...fixture, occurrences: fixture.occurrences.map((entry, index) => index === 0 ? { ...entry, status: 'source' } : entry) };
+    expect(() => createShotCompositionAdapter({ load: vi.fn() }).prepare(graph)).toThrow('Invalid occurrence status');
   });
 });

@@ -12,6 +12,9 @@ import {
   TrackListRenderer,
 } from '@/tools/video-editor/components/TimelineEditor/TrackListRenderer';
 import type { TrackDefinition } from '@/tools/video-editor/types';
+import { buildTimelineStatusRegistry } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
+import { createTimelineStore, TimelineStoreProvider } from '@/tools/video-editor/hooks/timelineStore.ts';
+import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import type { TimelineRow } from '@/tools/video-editor/types/timeline-canvas';
 import type { TimelineRowLayout } from '@/tools/video-editor/lib/timeline-row-layout.ts';
 import type { AstridExtension } from '@astrid/editor-sdk';
@@ -475,7 +478,7 @@ describe('TrackListRenderer', () => {
       onRemove={vi.fn()}
     />);
 
-    expect(screen.getByLabelText('Source — excluded from final output')).toBeInTheDocument();
+    expect(screen.getByLabelText('Reference — Source kept for reference. — not in export')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Track settings' }));
     const role = await screen.findByRole('combobox', { name: 'Track role' });
     expect(role).toHaveTextContent('Source');
@@ -649,7 +652,7 @@ describe('track source/output settings', () => {
       track={{ ...tracks[0], status: 'reference' }} isSelected={false} hasClips
       deviceClass="desktop" onSelect={vi.fn()} onChange={onChange} onRemove={vi.fn()}
     />);
-    const badge = screen.getByLabelText('Source — excluded from final output');
+    const badge = screen.getByLabelText('Reference — Source kept for reference. — not in export');
     expect(badge.closest('.opacity-0')).toBeNull();
     expect(badge.parentElement?.className).not.toContain('group-hover:opacity-0');
     fireEvent.click(screen.getByRole('button', { name: 'Track settings' }));
@@ -665,7 +668,7 @@ describe('track source/output settings', () => {
       track={{ ...tracks[0], status: 'reference' }} isSelected={false} hasClips
       deviceClass={deviceClass} onSelect={vi.fn()} onChange={vi.fn()} onRemove={vi.fn()}
     />);
-    const badge = screen.getByLabelText('Source — excluded from final output');
+    const badge = screen.getByLabelText('Reference — Source kept for reference. — not in export');
     expect(badge.closest('.opacity-0')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Track settings' })).not.toBeInTheDocument();
   });
@@ -676,7 +679,7 @@ describe('track source/output settings', () => {
       track={tracks[0]} isSelected={false} hasClips
       onSelect={vi.fn()} onChange={onChange} onRemove={vi.fn()}
     />);
-    expect(screen.queryByLabelText('Source — excluded from final output')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Output — Material included in the export.')).toHaveAttribute('title', 'Output — Material included in the export.');
     fireEvent.click(screen.getByRole('button', { name: 'Track settings' }));
     expect(await screen.findByRole('combobox', { name: 'Track role' })).toHaveTextContent('Output');
     fireEvent.click(screen.getByRole('combobox', { name: 'Track role' }));
@@ -684,4 +687,32 @@ describe('track source/output settings', () => {
     await userEvent.click(option);
     expect(onChange).toHaveBeenCalledWith('V1', { status: 'reference' });
   }, 30000);
+});
+
+describe('track status chips (TS-12)', () => {
+  it.each([...buildTimelineStatusRegistry().values()])('shows $label with its registry colour and hover text', (status) => {
+    render(<TrackLabelContent track={{ ...tracks[0], status: status.id }}
+      isSelected={false} hasClips onSelect={vi.fn()} onChange={vi.fn()} onRemove={vi.fn()} />);
+    const hover = status.label + ' — ' + status.description + (status.renders ? '' : ' — not in export');
+    const chip = screen.getByLabelText(hover);
+    expect(chip).toHaveAttribute('title', hover);
+    expect(chip).toHaveAttribute('data-timeline-status', status.id);
+    expect(chip).toHaveTextContent(status.label[0]);
+    expect(chip).toHaveStyle({ backgroundColor: status.colour });
+  });
+
+  it('uses the project vocabulary rather than a built-in-only lookup', () => {
+    const store = createTimelineStore();
+    const meta = { astrid: { statuses: [{ id: 'x-review', label: 'Review', colour: '#123456', renders: true, description: 'Ready to review.' }] } };
+    store.setState({ data: { ...store.getState().data, data: { config: { meta }, tracks } as TimelineData } });
+    render(<TimelineStoreProvider store={store}>
+      <TrackLabelContent track={{ ...tracks[0], status: 'x-review' }}
+        isSelected={false} hasClips onSelect={vi.fn()} onChange={vi.fn()} onRemove={vi.fn()} />
+    </TimelineStoreProvider>);
+    const chip = screen.getByLabelText('Review — Ready to review.');
+    expect(chip).toHaveAttribute('title', 'Review — Ready to review.');
+    expect(chip).toHaveAttribute('data-timeline-status', 'x-review');
+    expect(chip).toHaveTextContent('R');
+    expect(chip).toHaveStyle({ backgroundColor: '#123456' });
+  });
 });

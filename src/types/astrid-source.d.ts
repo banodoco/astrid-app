@@ -29,7 +29,7 @@ declare module '@astrid/*' {
     revision: string;
     runtime: Record<string, unknown>;
     renderability: {
-      preview: 'supported' | 'blocked' | 'unknown';
+      preview: 'supported' | 'blocked' | 'unknown' | 'rendered';
       browserExport: 'supported' | 'blocked' | 'unknown';
       workerExport: 'supported' | 'blocked' | 'unknown';
     };
@@ -172,7 +172,7 @@ declare module '@astrid-public/*' {
     revision: string;
     runtime: Record<string, unknown>;
     renderability: {
-      preview: 'supported' | 'blocked' | 'unknown';
+      preview: 'supported' | 'blocked' | 'unknown' | 'rendered';
       browserExport: 'supported' | 'blocked' | 'unknown';
       workerExport: 'supported' | 'blocked' | 'unknown';
     };

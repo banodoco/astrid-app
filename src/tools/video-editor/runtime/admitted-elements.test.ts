@@ -25,6 +25,25 @@ const list = (projectId: string, selectionDigest: string, elements: ProjectEleme
 });
 
 describe('atomic admitted host refresh', () => {
+  it('carries a rendered preview from the parsed descriptor into the admitted and agent catalogs', async () => {
+    const { parseProjectElementList } = await import('./admittedElementLoader');
+    const { buildAstridAgentElementContext } = await import('./element-contract');
+    const item = entry('rendered', digestOf('b'));
+    const rendered = { ...item, descriptor: { ...item.descriptor, componentPath: 'component.tsx',
+      renderability: { preview: 'rendered', browserExport: 'blocked', workerExport: 'supported' } } } satisfies ProjectElementEntry;
+    const parsed = parseProjectElementList(list('project', digestOf('a'), [rendered]), 'project');
+    host.setAdmittedElementScope('project', [rendered.ref]);
+    await host.refreshAdmittedElements(async () => parsed, async () => Blocks);
+
+    const admittedElements = host.admittedCatalogEntries('project');
+    const capabilities = { browserPreview: 'rendered', astridExport: 'blocked', workerExport: 'supported' };
+    expect(admittedElements).toHaveLength(1);
+    expect(admittedElements[0].capabilities).toEqual(capabilities);
+    const context = buildAstridAgentElementContext({ admittedElements });
+    expect(context.catalog).toHaveLength(1);
+    expect(context.catalog[0].capabilities).toEqual(capabilities);
+  });
+
   it('isolates an owner mismatch and removes its previously active component', async () => {
     const { parseProjectElementList } = await import('./admittedElementLoader');
     const good = entry('good', digestOf('1'));

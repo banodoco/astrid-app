@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fixture from './__fixtures__/project-elements-list.json';
+import type { ProjectElementEntry } from './admittedElementLoader';
 
 // The gateway origin is the only mutable input the loader reads from the connection module.
 let origin = '';
@@ -71,6 +72,42 @@ afterEach(() => {
 });
 
 describe('project element list parsing', () => {
+  it.each(['supported', 'blocked', 'unknown', 'rendered'] as const)('accepts preview %s without changing export values', async preview => {
+    const { parseProjectElementList } = await loader();
+    const entry: ProjectElementEntry = entryFor('b'.repeat(64));
+    const renderability = { preview, browserExport: 'blocked', workerExport: 'supported' };
+    const descriptor = { ...entry.descriptor, renderability };
+    const parsed = parseProjectElementList(listBody([{ ...entry, descriptor }]), 'project');
+    expect(parsed.elements[0].descriptor.renderability).toEqual(renderability);
+  });
+
+  it.each(['supported', 'blocked', 'unknown'] as const)('keeps %s valid for both export routes with a rendered preview', async status => {
+    const { parseProjectElementList } = await loader();
+    const entry: ProjectElementEntry = entryFor('b'.repeat(64));
+    const renderability = { preview: 'rendered', browserExport: status, workerExport: status };
+    const descriptor = { ...entry.descriptor, renderability };
+    const parsed = parseProjectElementList(listBody([{ ...entry, descriptor }]), 'project');
+    expect(parsed.elements[0].descriptor.renderability).toEqual(renderability);
+  });
+
+  it('refuses an unrecognized preview value', async () => {
+    const { parseProjectElementList } = await loader();
+    const entry: ProjectElementEntry = entryFor('b'.repeat(64));
+    const descriptor = { ...entry.descriptor,
+      renderability: { preview: 'future-preview', browserExport: 'supported', workerExport: 'unknown' } };
+    expect(() => parseProjectElementList(listBody([{ ...entry, descriptor }]), 'project'))
+      .toThrow('incomplete descriptor for the element blocks');
+  });
+
+  it.each(['browserExport', 'workerExport'] as const)('refuses rendered as an %s status', async route => {
+    const { parseProjectElementList } = await loader();
+    const entry: ProjectElementEntry = entryFor('b'.repeat(64));
+    const descriptor = { ...entry.descriptor,
+      renderability: { preview: 'supported', browserExport: 'supported', workerExport: 'unknown', [route]: 'rendered' } };
+    expect(() => parseProjectElementList(listBody([{ ...entry, descriptor }]), 'project'))
+      .toThrow('incomplete descriptor for the element blocks');
+  });
+
   it('isolates a well-shaped owner mismatch while preserving a healthy sibling', async () => {
     const { parseProjectElementList } = await loader();
     const good = entryFor('b'.repeat(64), 'good');

@@ -18,7 +18,7 @@ export type AstridElementPublicationState = (typeof ASTRID_APP_ELEMENT_PUBLICATI
 export type AstridElementCapabilityStatus = 'supported' | 'blocked' | 'unknown';
 
 export type AstridElementCapabilities = {
-  browserPreview: AstridElementCapabilityStatus;
+  browserPreview: AstridElementCapabilityStatus | 'rendered';
   astridExport: AstridElementCapabilityStatus;
   workerExport: AstridElementCapabilityStatus;
 };
@@ -462,9 +462,19 @@ function sourceRevision(value: unknown): string {
 
 function routeStatus(
   renderability: ContributionRenderability | undefined,
+  route: 'preview',
+  fallback: AstridElementCapabilityStatus,
+): AstridElementCapabilities['browserPreview'];
+function routeStatus(
+  renderability: ContributionRenderability | undefined,
+  route: 'browser-export' | 'worker-export',
+  fallback: AstridElementCapabilityStatus,
+): AstridElementCapabilityStatus;
+function routeStatus(
+  renderability: ContributionRenderability | undefined,
   route: 'preview' | 'browser-export' | 'worker-export',
   fallback: AstridElementCapabilityStatus,
-): AstridElementCapabilityStatus {
+): AstridElementCapabilities['browserPreview'] {
   const capability = renderability?.capabilities.find((entry) => entry.route === route);
   return capability?.status ?? fallback;
 }

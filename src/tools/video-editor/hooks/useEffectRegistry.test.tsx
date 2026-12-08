@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, render, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { DataProvider } from '@/tools/video-editor/data/DataProvider';
+import { sha256Hex } from '@/tools/video-editor/data/typed/timelineBundle';
 import {
   EffectRegistryProvider,
   useEffectRegistryContext,
@@ -29,7 +31,42 @@ function RegistryCatalogCycle({
   return null;
 }
 
+vi.mock('@/tools/video-editor/data/typed/timelineBundle', async () => {
+  const { createHash } = await import('node:crypto');
+  return { sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex') };
+});
+
 describe('useEffectRegistry', () => {
+  it('project documents: registers current drafts and ignores a late prior-project read', async () => {
+    const identity = { actorId: 'alice', realmId: 'realm-1' };
+    const kind = 'editor.effect-drafts';
+    const aId = kind + ':' + await sha256Hex(JSON.stringify([identity.realmId, identity.actorId, 'a']));
+    const bId = kind + ':' + await sha256Hex(JSON.stringify([identity.realmId, identity.actorId, 'b']));
+    let finish!: (value: unknown) => void;
+    const get = vi.fn().mockImplementation((id: string) => id === aId
+      ? new Promise(resolve => { finish = resolve; })
+      : Promise.resolve({ document_id: bId, project_id: 'b', kind, version: 1, content: { 'private-b': 'code-b' } }));
+    const provider = {
+      getRecoverableIdentity: vi.fn().mockResolvedValue(identity),
+      documents: { get, onChange: () => () => {} },
+    } as unknown as DataProvider;
+    let latest: EffectRegistrySnapshot | null = null;
+    function Host({ projectId }: { projectId: string }) {
+      useEffectRegistry(undefined, undefined, { projectId, provider });
+      latest = useEffectRegistryContext().snapshot;
+      return null;
+    }
+    const { rerender } = render(<EffectRegistryProvider><Host projectId="a" /></EffectRegistryProvider>);
+    await waitFor(() => expect(get).toHaveBeenCalledWith(aId));
+    rerender(<EffectRegistryProvider><Host projectId="b" /></EffectRegistryProvider>);
+    await waitFor(() => expect(latest?.records.some(record => record.effectId === 'private-b')).toBe(true));
+    await act(async () => finish({ document_id: aId, project_id: 'a', kind, version: 1, content: { 'private-a': 'code-a' } }));
+    expect(latest?.records.some(record => record.effectId === 'private-a')).toBe(false);
+    expect(latest?.records.find(record => record.effectId === 'private-b')).toMatchObject({
+      provenance: 'local-storage-draft', status: 'inactive', code: 'code-b',
+    });
+  });
+
   it('settles when the catalog it registers from is derived from the registry', () => {
     let renders = 0;
     render(

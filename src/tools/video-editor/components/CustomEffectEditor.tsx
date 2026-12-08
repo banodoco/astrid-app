@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { Input } from '@/shared/components/ui/input.tsx';
 import { Textarea } from '@/shared/components/ui/textarea.tsx';
 import { toast } from '@/shared/components/ui/toast.tsx';
 import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
-import { deleteDraftEffect, loadDraftEffects, saveDraftEffect } from '@/tools/video-editor/effects/effect-store.ts';
+import { deleteDraftEffect, useDraftEffects, saveDraftEffect } from '@/tools/video-editor/effects/effect-store.ts';
 import { getEffectPromptTemplate } from '@/tools/video-editor/effects/effectPromptTemplate.ts';
 import { useEffects } from '@/tools/video-editor/hooks/useEffects.ts';
 import type { CustomEffectEntry } from '@/tools/video-editor/types/index.ts';
@@ -30,7 +30,14 @@ function loadLegacyEffect(_slug: string | undefined): LegacyEffectRecord | null 
 const TEMPLATE = `export default function Effect({ children, durationInFrames, effectFrames = 20, intensity = 0.5 }) {\n  const frame = useCurrentFrame();\n  const opacity = interpolate(frame, [0, effectFrames], [0, 1], { extrapolateRight: 'clamp' });\n\n  return (\n    <AbsoluteFill style={{ opacity }}>\n      {children}\n    </AbsoluteFill>\n  );\n}`;
 
 export function CustomEffectEditor({ category, initialSlug, onApply }: CustomEffectEditorProps) {
-  const { userId } = useVideoEditorRuntime();
+  const { userId, project, provider } = useVideoEditorRuntime();
+  const draftScope = { projectId: project.projectId, provider };
+  const drafts = useDraftEffects(draftScope);
+  const currentScope = useRef({ projectId: project.projectId, provider, initialSlug });
+  currentScope.current = { projectId: project.projectId, provider, initialSlug };
+  const isCurrentScope = () => currentScope.current.projectId === draftScope.projectId
+    && currentScope.current.provider === provider && currentScope.current.initialSlug === initialSlug;
+  const editedCode = useRef(false);
   const effects = useEffects(userId);
   // The legacy effect catalog is no longer exposed by the Astrid bridge. Draft
   // editing remains local; persisted catalog lookups are intentionally absent.
@@ -38,7 +45,18 @@ export function CustomEffectEditor({ category, initialSlug, onApply }: CustomEff
   const [name, setName] = useState(existingEffect?.name ?? initialSlug ?? '');
   const [slug, setSlug] = useState(existingEffect?.slug ?? initialSlug ?? '');
   const [description, setDescription] = useState(existingEffect?.description ?? '');
-  const [code, setCode] = useState(existingEffect?.code ?? loadDraftEffects()[initialSlug ?? ''] ?? TEMPLATE);
+  const [code, setCode] = useState(existingEffect?.code ?? TEMPLATE);
+
+  useLayoutEffect(() => {
+    editedCode.current = false;
+    setCode(TEMPLATE);
+  }, [project.projectId, provider, initialSlug]);
+
+  useEffect(() => {
+    if (!editedCode.current && initialSlug && Object.hasOwn(drafts, initialSlug)) {
+      setCode(drafts[initialSlug]);
+    }
+  }, [drafts, initialSlug]);
 
   useEffect(() => {
     if (!existingEffect) {
@@ -79,7 +97,7 @@ export function CustomEffectEditor({ category, initialSlug, onApply }: CustomEff
       </div>
       <Textarea
         value={code}
-        onChange={(event) => setCode(event.target.value)}
+        onChange={(event) => { editedCode.current = true; setCode(event.target.value); }}
         rows={12}
         className="font-mono text-xs"
       />
@@ -91,13 +109,17 @@ export function CustomEffectEditor({ category, initialSlug, onApply }: CustomEff
           type="button"
           size="sm"
           variant="secondary"
-          onClick={() => {
+          onClick={async () => {
             if (!slug) {
               toast({ title: 'Missing slug', description: 'Choose a slug before saving a draft.', variant: 'destructive' });
               return;
             }
-            saveDraftEffect(slug, code);
-            toast.success('Draft effect saved');
+            try {
+              await saveDraftEffect(draftScope, slug, code);
+              if (isCurrentScope()) toast.success('Draft effect saved');
+            } catch (error) {
+              if (isCurrentScope()) toast({ title: 'Draft not saved', description: String(error), variant: 'destructive' });
+            }
           }}
         >
           Test Draft
@@ -119,9 +141,15 @@ export function CustomEffectEditor({ category, initialSlug, onApply }: CustomEff
               category: category ?? 'continuous',
               description: description || null,
             });
-            deleteDraftEffect(slug);
-            onApply(slug, category ?? 'continuous');
-            toast.success('Effect saved');
+            try {
+              await deleteDraftEffect(draftScope, slug);
+            } catch (error) {
+              if (isCurrentScope()) toast({ title: 'Effect saved; draft not cleared', description: String(error), variant: 'destructive' });
+            }
+            if (isCurrentScope()) {
+              onApply(slug, category ?? 'continuous');
+              toast.success('Effect saved');
+            }
           }}
           disabled={effects.upsertEffect.isPending}
         >
@@ -131,11 +159,16 @@ export function CustomEffectEditor({ category, initialSlug, onApply }: CustomEff
           type="button"
           size="sm"
           variant="outline"
-          onClick={() => {
-            if (slug) {
-              deleteDraftEffect(slug);
+          onClick={async () => {
+            try {
+              if (slug) await deleteDraftEffect(draftScope, slug);
+              if (isCurrentScope()) {
+                editedCode.current = false;
+                setCode(existingEffect?.code ?? TEMPLATE);
+              }
+            } catch (error) {
+              if (isCurrentScope()) toast({ title: 'Draft not cleared', description: String(error), variant: 'destructive' });
             }
-            setCode(existingEffect?.code ?? TEMPLATE);
           }}
         >
           Discard

@@ -14,9 +14,12 @@ vi.mock('@/integrations/runtime/client', () => ({
   },
 }));
 vi.mock('@/integrations/runtime/RuntimeConnectionProvider', () => ({ useRuntimeConnectionSafe: () => undefined }));
-vi.mock('@/tools/video-editor/data/typed/timelineBundle', async () => {
+vi.mock('@/tools/video-editor/data/typed/timelineBundle', async importOriginal => {
   const { createHash } = await import('node:crypto');
-  return { sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex') };
+  return {
+    ...await importOriginal<typeof import('@/tools/video-editor/data/typed/timelineBundle')>(),
+    sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex'),
+  };
 });
 const kind = 'ui.hidden-shots';
 const documents = new Map<string, unknown>();

@@ -13,9 +13,12 @@ vi.mock('@/tools/video-editor/hooks/useEffects.ts', () => ({
   useEffects: () => ({ upsertEffect: { mutateAsync: mocks.publish, isPending: false } }),
 }));
 vi.mock('@/shared/components/ui/toast.tsx', () => ({ toast: Object.assign(mocks.toast, { success: mocks.success }) }));
-vi.mock('@/tools/video-editor/data/typed/timelineBundle', async () => {
+vi.mock('@/tools/video-editor/data/typed/timelineBundle', async importOriginal => {
   const { createHash } = await import('node:crypto');
-  return { sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex') };
+  return {
+    ...await importOriginal<typeof import('@/tools/video-editor/data/typed/timelineBundle')>(),
+    sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex'),
+  };
 });
 const identity = { actorId: 'alice', realmId: 'realm-1' };
 const kind = 'editor.effect-drafts';

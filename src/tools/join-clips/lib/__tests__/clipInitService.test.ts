@@ -37,9 +37,12 @@ vi.mock('@/integrations/runtime/client', () => ({
     updateDocument = runtime.update;
   },
 }));
-vi.mock('@/tools/video-editor/data/typed/timelineBundle', async () => {
+vi.mock('@/tools/video-editor/data/typed/timelineBundle', async importOriginal => {
   const { createHash } = await import('node:crypto');
-  return { sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex') };
+  return {
+    ...await importOriginal<typeof import('@/tools/video-editor/data/typed/timelineBundle')>(),
+    sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex'),
+  };
 });
 const kind = 'join.pending-clips';
 const identity = { actorId: 'alice', realmId: 'realm-1' };

@@ -209,6 +209,21 @@ describe('useClipManager', () => {
     expect(mockApplyPendingClipActions).not.toHaveBeenCalled();
   });
 
+  it('project documents: simulated Runtime receipt must precede application of the current batch', async () => {
+    let finish!: () => void;
+    const acknowledge = vi.fn().mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+    const actions = [{ type: 'deferred_insert', clip: { id: 'pending-1', url: 'video.mp4', loaded: false, playing: false } }];
+    mockConsumePendingJoinClips.mockResolvedValue({
+      ok: true, value: actions,
+      acknowledgement: { scope: { projectId: 'proj-1', actorId: 'alice', realmId: 'realm-1' }, acknowledge },
+    });
+    renderHook(() => useClipManager(createDefaultParams()));
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(1));
+    expect(mockApplyPendingClipActions).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await waitFor(() => expect(mockApplyPendingClipActions).toHaveBeenCalledWith(expect.any(Array), actions));
+  });
+
   it('project documents: does not acknowledge another actor’s prepared batch', async () => {
     const acknowledge = vi.fn();
     mockConsumePendingJoinClips.mockResolvedValue({

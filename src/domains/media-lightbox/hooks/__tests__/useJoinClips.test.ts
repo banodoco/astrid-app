@@ -41,4 +41,20 @@ describe('useJoinClips', () => {
     act(() => result.current.handleAddToJoin());
     expect(queue.append).not.toHaveBeenCalled();
   });
+
+  it('project documents: a simulated acknowledged append notifies the exact scope only afterward', async () => {
+    queue.append.mockReset();
+    queue.notify.mockClear();
+    let finish!: (value: unknown) => void;
+    queue.append.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const media = { id: 'media-a', location: 'https://example.com/video.mp4' } as GenerationRow;
+    const { result } = renderHook(() => useJoinClips({ media, isVideo: true, selectedProjectId: 'project-a' }));
+    act(() => result.current.handleAddToJoin());
+    expect(queue.notify).not.toHaveBeenCalled();
+    expect(result.current.addToJoinSuccess).toBe(false);
+    const scope = { projectId: 'project-a', actorId: 'alice', realmId: 'realm-1' };
+    await act(async () => finish(scope));
+    expect(queue.notify).toHaveBeenCalledExactlyOnceWith(scope);
+    expect(result.current.addToJoinSuccess).toBe(true);
+  });
 });

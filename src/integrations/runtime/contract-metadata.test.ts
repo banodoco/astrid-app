@@ -10,7 +10,7 @@ import { LEGACY_RUNTIME_SCHEMA_DIGESTS } from './runtime-update-contract.mjs';
 describe('Runtime compatibility metadata', () => {
   it('accepts only the active generated Runtime contract', () => {
     expect(RUNTIME_SCHEMA_DIGEST).toBe(SCHEMA_DIGEST);
-    expect(RUNTIME_SCHEMA_DIGEST).toBe('sha256:f77f0d9164c2bad1ea8edf679b8f40fd9c9398a3c2682cb7a4ce690bfc308008');
+    expect(RUNTIME_SCHEMA_DIGEST).toBe('sha256:e7d1fb698c5ce9bfc3f3e70f831db56474eacad5c928f96650dcf5b7e7f295ac');
     expect(RUNTIME_ACCEPTED_SCHEMA_DIGESTS).toEqual([SCHEMA_DIGEST]);
     expect(LEGACY_RUNTIME_SCHEMA_DIGESTS).toEqual([]);
     expect(RUNTIME_ACCEPTED_SCHEMA_DIGESTS as readonly string[]).not.toContain(

@@ -177,11 +177,12 @@ export class WorkspaceClient {
   async reapproveGrant(grantId: string, idempotencyKey: string): Promise<GrantRecord> {
     return this.grantMutation("/v1/grants/" + encodeURIComponent(grantId) + "/reapprove", {}, idempotencyKey);
   }
-  async getUserAppState(key: string): Promise<AppStateResource> {
-    return this.appStateResource(this.json((await this.request("GET", `/v1/app-state/user/${encodeURIComponent(key)}`)).body), key);
+  async getUserAppState(key: string, expectedAuthority?: AppStateAuthority): Promise<AppStateResource> {
+    const query = expectedAuthority === undefined ? "" : "?expected_authority=" + encodeURIComponent(JSON.stringify(expectedAuthority));
+    return this.appStateResource(this.json((await this.request("GET", `/v1/app-state/user/${encodeURIComponent(key)}` + query)).body), key);
   }
   async updateUserAppState(key: string, content: Record<string, unknown>, expectedVersion: number, idempotencyKey: string, expectedAuthority?: AppStateAuthority): Promise<AppStateResource> {
-    if (key.startsWith("ext.") !== (expectedAuthority !== undefined)) throw new Error("expected_authority is required for extension app-state and forbidden otherwise");
+    if (key.startsWith("ext.") && expectedAuthority === undefined) throw new Error("expected_authority is required for extension app-state");
     const value = this.json<Record<string, unknown>>((await this.request("PUT", `/v1/app-state/user/${encodeURIComponent(key)}`, new TextEncoder().encode(JSON.stringify({ content, expected_version: expectedVersion, ...(expectedAuthority === undefined ? {} : { expected_authority: expectedAuthority }) })), { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey })).body);
     if (!value || typeof value !== "object" || !("data" in value) || value.receipt !== null) throw new Error("invalid app-state mutation: data and null receipt are required");
     return this.appStateResource(value.data, key);

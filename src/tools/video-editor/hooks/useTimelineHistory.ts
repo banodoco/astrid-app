@@ -336,7 +336,8 @@ export function useTimelineHistory({
     if (remoteHistory) {
       if (pendingOpsRef.current > 0 || isInteractionActive(interactionStateRef)
         || (editability?.checkTimeline && !editability.checkTimeline().allowed) || historyActionPendingRef.current) return;
-      if (!remoteHistory.remoteHistoryAvailable()) {
+      // Inverse admission belongs to the handoff, not canonical restore readiness.
+      if (!remoteHistory.canUndo()) {
         const basis = dataRef.current;
         if (!basis?.head?.headRevisionId || !basis.head.headPublicationId) return;
         if (!remoteHistory.canRequestHistory?.(basis.head) || !remoteHistory.refreshHistory) return;
@@ -347,9 +348,12 @@ export function useTimelineHistory({
           // Once dispatched, the handoff alone decides whether another press is eligible.
           historyActionPendingRef.current = false;
           if (dataRef.current !== basis || historyBasis(dataRef.current) !== fingerprint || pendingOpsRef.current > 0
-            || isInteractionActive(interactionStateRef) || (editability?.checkTimeline && !editability.checkTimeline().allowed)
-            || !remoteHistory.remoteHistoryAvailable()) return;
-          if (!remoteHistory.canUndo()) { toast.info('No saved timeline change to undo'); return; }
+            || isInteractionActive(interactionStateRef) || (editability?.checkTimeline && !editability.checkTimeline().allowed)) return;
+          if (!remoteHistory.canUndo()) {
+            // Settled history can report an empty stack; an unavailable target cannot.
+            if (remoteHistory.remoteHistoryAvailable()) toast.info('No saved timeline change to undo');
+            return;
+          }
           await remoteHistory.undo();
         }, (error: unknown) => {
           historyActionPendingRef.current = false;
@@ -359,7 +363,6 @@ export function useTimelineHistory({
         });
         return;
       }
-      if (!remoteHistory.canUndo()) return;
       void remoteHistory.undo().catch((error: unknown) => {
         toast.error('Could not undo timeline', { description: error instanceof Error ? error.message : String(error) });
       });
@@ -401,7 +404,8 @@ export function useTimelineHistory({
     if (remoteHistory) {
       if (pendingOpsRef.current > 0 || isInteractionActive(interactionStateRef)
         || (editability?.checkTimeline && !editability.checkTimeline().allowed) || historyActionPendingRef.current) return;
-      if (!remoteHistory.remoteHistoryAvailable()) {
+      // Inverse admission belongs to the handoff, not canonical restore readiness.
+      if (!remoteHistory.canRedo()) {
         const basis = dataRef.current;
         if (!basis?.head?.headRevisionId || !basis.head.headPublicationId) return;
         if (!remoteHistory.canRequestHistory?.(basis.head) || !remoteHistory.refreshHistory) return;
@@ -412,9 +416,12 @@ export function useTimelineHistory({
           // Once dispatched, the handoff alone decides whether another press is eligible.
           historyActionPendingRef.current = false;
           if (dataRef.current !== basis || historyBasis(dataRef.current) !== fingerprint || pendingOpsRef.current > 0
-            || isInteractionActive(interactionStateRef) || (editability?.checkTimeline && !editability.checkTimeline().allowed)
-            || !remoteHistory.remoteHistoryAvailable()) return;
-          if (!remoteHistory.canRedo()) { toast.info('No saved timeline change to redo'); return; }
+            || isInteractionActive(interactionStateRef) || (editability?.checkTimeline && !editability.checkTimeline().allowed)) return;
+          if (!remoteHistory.canRedo()) {
+            // Settled history can report an empty stack; an unavailable target cannot.
+            if (remoteHistory.remoteHistoryAvailable()) toast.info('No saved timeline change to redo');
+            return;
+          }
           await remoteHistory.redo();
         }, (error: unknown) => {
           historyActionPendingRef.current = false;
@@ -424,7 +431,6 @@ export function useTimelineHistory({
         });
         return;
       }
-      if (!remoteHistory.canRedo()) return;
       void remoteHistory.redo().catch((error: unknown) => {
         toast.error('Could not redo timeline', { description: error instanceof Error ? error.message : String(error) });
       });

@@ -48,10 +48,11 @@ export interface TimelineLocalSaveHandoff {
    * latest head. Resolves once the owner is saved and the next edit can save; throws if it is not.
    */
   discharge?(mode: 'latest' | 'keep', exported?: RejectedSaveReceipt, stillCurrent?: () => boolean): Promise<TimelineSaveReceipt | void>;
-  /** True only when the durable owner is settled and has an accepted target. */
+  /** Settled history for canonical revision restore; not an inverse admission capability. */
   remoteHistoryAvailable(): boolean;
   canRequestHistory?(displayHead?: TimelineHeadRevision): boolean;
   refreshHistory?(): Promise<void>;
+  /** Inverse-specific availability; the handoff rechecks and reserves the authenticated target on admission. */
   canUndo(): boolean;
   canRedo(): boolean;
   undo(): Promise<void>;
@@ -409,9 +410,11 @@ export function createTimelineLocalSaveHandoff(options: {
   let inversePending = false;
 
   async function appendInverse(kind: 'undo' | 'redo'): Promise<void> {
-    if (!remoteHistoryAvailable()) refuse('durable timeline history is not settled');
-    const publications = targets[kind];
-    if (!publications) refuse(`no persisted ${kind} target is available`);
+    if (!inverseHistoryAvailable()) refuse('durable timeline history is not settled');
+    const target = targets[kind];
+    if (!target) refuse(`no persisted ${kind} target is available`);
+    // Reserve the exact authenticated publications synchronously, before append can yield or publish state.
+    const publications = structuredClone(target);
     inversePending = true;
     try {
       const before = options.session.getDocument();
@@ -430,6 +433,16 @@ export function createTimelineLocalSaveHandoff(options: {
 
   function remoteHistoryAvailable(): boolean {
     return historyLoaded && !inversePending && options.session.getState().status === 'saved';
+  }
+  function inverseHistoryAvailable(): boolean {
+    // A prepared target belongs to the adopted head and document, not merely a saved status.
+    // Until the durable dependent-inverse queue exists, an unsettled owner cannot admit another target.
+    if (!historyLoaded || inversePending || options.session.getState().status !== 'saved') return false;
+    const basis = options.session.getBasis();
+    return same(basis.head, initial.head)
+      && basis.canonicalDocument.project_id === initial.canonicalDocument.project_id
+      && basis.canonicalDocument.timeline_id === initial.canonicalDocument.timeline_id
+      && same(options.session.getDocument(), document);
   }
   function canRequestHistory(displayHead?: TimelineHeadRevision): boolean {
     return !historyLoaded && Boolean(options.loadHistory) && !inversePending && options.session.getState().status === 'saved'
@@ -1171,8 +1184,8 @@ export function createTimelineLocalSaveHandoff(options: {
     remoteHistoryAvailable,
     canRequestHistory,
     refreshHistory,
-    canUndo: () => remoteHistoryAvailable() && targets.undo !== null,
-    canRedo: () => remoteHistoryAvailable() && targets.redo !== null,
+    canUndo: () => inverseHistoryAvailable() && targets.undo !== null,
+    canRedo: () => inverseHistoryAvailable() && targets.redo !== null,
     undo: () => appendInverse('undo'),
     redo: () => appendInverse('redo'),
   };

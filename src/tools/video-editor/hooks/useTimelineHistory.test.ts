@@ -375,6 +375,41 @@ describe('useTimelineHistory', () => {
     expect(harness.commitData).not.toHaveBeenCalled();
   });
 
+  it.each(['undo', 'redo'] as const)('uses inverse-specific %s availability independently of canonical restore', async action => {
+    const remoteHistory = {
+      remoteHistoryAvailable: () => false,
+      canRequestHistory: () => true,
+      refreshHistory: vi.fn(async () => {}),
+      canUndo: () => action === 'undo', canRedo: () => action === 'redo',
+      undo: vi.fn(async () => {}), redo: vi.fn(async () => {}),
+    };
+    const initialData = { ...makeTimelineData(0), head: { projectId: 'project-1', timelineId: 'timeline-1',
+      headRevisionId: 'r0', headPublicationId: 'p0' } };
+    const harness = setup({ remoteHistory, initialData });
+    await act(async () => { harness.result.current[action](); });
+    expect(remoteHistory[action]).toHaveBeenCalledOnce();
+    expect(remoteHistory.refreshHistory).not.toHaveBeenCalled();
+    expect(harness.commitData).not.toHaveBeenCalled();
+  });
+
+  it.each(['undo', 'redo'] as const)('rechecks inverse-specific %s availability after discovery', async action => {
+    let loaded = false;
+    const remoteHistory = {
+      remoteHistoryAvailable: () => false,
+      canRequestHistory: () => !loaded,
+      refreshHistory: vi.fn(async () => { loaded = true; }),
+      canUndo: () => loaded && action === 'undo', canRedo: () => loaded && action === 'redo',
+      undo: vi.fn(async () => {}), redo: vi.fn(async () => {}),
+    };
+    const initialData = { ...makeTimelineData(0), head: { projectId: 'project-1', timelineId: 'timeline-1',
+      headRevisionId: 'r0', headPublicationId: 'p0' } };
+    const harness = setup({ remoteHistory, initialData });
+    await act(async () => { harness.result.current[action](); });
+    expect(remoteHistory.refreshHistory).toHaveBeenCalledOnce();
+    expect(remoteHistory[action]).toHaveBeenCalledOnce();
+    expect(harness.commitData).not.toHaveBeenCalled();
+  });
+
   it('does not expose unloaded or late history to restore after the draft changes', async () => {
     let release!: (entries: never[]) => void;
     const listHistory = vi.fn(() => new Promise<never[]>(resolve => { release = resolve; }));

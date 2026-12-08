@@ -1200,6 +1200,9 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
     } };
     const initial = { ...env.initial, canonicalDocument, head, history: { items, next_cursor: null,
       head: { revision_id: head.revisionId, publication_id: head.publicationId } } } as unknown as typeof env.initial;
+    // The simulated history must describe the session's actual adopted head and document.
+    vi.spyOn(env.session, 'getBasis').mockReturnValue(initial);
+    vi.spyOn(env.session, 'getDocument').mockReturnValue(toOutboxJson(canonicalDocument));
     const append = vi.spyOn(env.session, 'append').mockResolvedValue(undefined as never);
     const handoff = createTimelineLocalSaveHandoff({ initial, source, session: env.session, adopted: env.receipt });
     vi.spyOn(handoff, 'flush').mockResolvedValue(undefined as never);
@@ -1238,6 +1241,51 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
     const { env, handoff } = await withHistory([entry('a1', null, 'agent'), entry('p0', 'a1', 'agent', ['a1'])]);
     expect(handoff.canRedo()).toBe(false);
     await env.session.dispose();
+  });
+
+  it.each(['undo', 'redo'] as const)('refuses stale authenticated %s targets at admission', async kind => {
+    for (const change of ['publication', 'revision', 'scope', 'document', 'unsettled'] as const) {
+      const entries = kind === 'undo'
+        ? [entry('own', null, 'actor'), entry('p0', 'own', 'agent')]
+        : [entry('own', null, 'actor'), entry('inverse', 'own', 'actor', ['own']), entry('p0', 'inverse', 'agent')];
+      const { env, handoff, append } = await withHistory(entries);
+      try {
+        const canInverse = kind === 'undo' ? handoff.canUndo : handoff.canRedo;
+        expect(canInverse()).toBe(true);
+        const basis = env.session.getBasis();
+        if (change === 'publication') vi.mocked(env.session.getBasis).mockReturnValue({ ...basis, head: { ...basis.head, publicationId: 'other' } });
+        else if (change === 'revision') vi.mocked(env.session.getBasis).mockReturnValue({ ...basis, head: { ...basis.head, revisionId: 'other' } });
+        else if (change === 'scope') vi.mocked(env.session.getBasis).mockReturnValue({ ...basis, canonicalDocument: { ...basis.canonicalDocument, timeline_id: 'other' } });
+        else if (change === 'document') vi.mocked(env.session.getDocument).mockReturnValue(toOutboxJson({ ...basis.canonicalDocument, changed: true }));
+        else vi.spyOn(env.session, 'getState').mockReturnValue({ ...env.session.getState(), status: 'saving' });
+        expect(canInverse()).toBe(false);
+        await expect(handoff[kind]()).rejects.toThrow('durable timeline history is not settled');
+        expect(append).not.toHaveBeenCalled();
+        expect(handoff.flush).not.toHaveBeenCalled();
+      } finally { await env.session.dispose(); }
+    }
+  });
+
+  it.each(['undo', 'redo'] as const)('reserves the authenticated %s interval before awaiting append', async kind => {
+    const entries = kind === 'undo'
+      ? [entry('own', null, 'actor'), entry('p0', 'own', 'agent')]
+      : [entry('own', null, 'actor'), entry('inverse', 'own', 'actor', ['own']), entry('p0', 'inverse', 'agent')];
+    const { env, handoff, append } = await withHistory(entries);
+    let finish!: () => void;
+    append.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    try {
+      const pending = handoff[kind]();
+      expect(append).toHaveBeenCalledOnce();
+      expect(inverse(append)).toEqual([kind === 'undo' ? 'own' : 'inverse']);
+      expect(handoff.remoteHistoryAvailable()).toBe(false);
+      expect(handoff.canUndo()).toBe(false);
+      expect(handoff.canRedo()).toBe(false);
+      await expect(handoff[kind]()).rejects.toThrow('durable timeline history is not settled');
+      expect(append).toHaveBeenCalledOnce();
+      finish();
+      await pending;
+      expect(handoff.flush).toHaveBeenCalledOnce();
+    } finally { await env.session.dispose(); }
   });
 
   const move: EditCommand = { schema_version: 1, op: 'clip.move', version: '1',

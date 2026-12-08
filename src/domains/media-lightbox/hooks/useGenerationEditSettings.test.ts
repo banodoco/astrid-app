@@ -31,7 +31,7 @@ import {
 } from '../model/editSettingsTypes';
 import { useEditSettingsPersistence } from './persistence/useEditSettingsPersistence';
 import { useGenerationEditSettings, convertToHiresFixApiParams } from './useGenerationEditSettings';
-import { useLastUsedEditSettings } from './useLastUsedEditSettings';
+import { useLastUsedEditSettings, resolvePublishedEditCount, type PublishedEditCountEvidence, type EditCountHistory } from './useLastUsedEditSettings';
 
 const baseSettings: EditAdvancedSettings = {
   enabled: false,
@@ -262,5 +262,113 @@ describe('useEditSettingsPersistence', () => {
     expect(result.current.editMode).toBe('img2img');
     expect(result.current.numGenerations).toBe(4);
     expect(result.current.isReady).toBe(true);
+  });
+});
+
+
+describe('resolvePublishedEditCount (supplied evidence only)', () => {
+  const scope = { projectId: 'project-1', realmId: 'realm-1' };
+  const missing = { kind: 'absent' } as const;
+
+  function entry(id = '1', createdAt = '2026-12-01T10:00:00Z'): PublishedEditCountEvidence {
+    return {
+      generation: { generation_id: 'g1', project_id: scope.projectId, source_task_id: 'original-task' },
+      variant: {
+        variant_id: 'v' + id, generation_id: 'g1', object_id: 'sha256:' + 'a'.repeat(64),
+        variant_type: 'magic_edit', created_at: createdAt,
+        metadata: { source_task_id: 't' + id, output_name: 'generated_images', output_ordinal: 0 },
+      },
+      task: {
+        task_id: 't' + id, project_id: scope.projectId, state: 'succeeded',
+        capability_id: 'generation.generate_image_edit',
+        spec: { spec: {
+          family: 'generation.generate_image_edit', producer_origin: 'astrid-app.edit-images.v1',
+          params: { count: 1, mode: 'edit', model: 'qwen-image-edit-2511', execution: 'cloud' },
+        } },
+      },
+    };
+  }
+  function history(...entries: PublishedEditCountEvidence[]): EditCountHistory {
+    return { kind: 'complete', project: { project_id: scope.projectId, realm_id: scope.realmId }, entries };
+  }
+
+  it('keeps an explicit saved count even if history is newer or unavailable', () => {
+    expect(resolvePublishedEditCount(scope, { kind: 'present', count: 4 }, history(entry())))
+      .toEqual({ kind: 'saved', count: 4 });
+    expect(resolvePublishedEditCount(scope, { kind: 'present', count: 3 }, { kind: 'unavailable' }))
+      .toEqual({ kind: 'saved', count: 3 });
+  });
+
+  it('distinguishes an absent saved count from malformed or unavailable preferences', () => {
+    for (const count of [undefined, null, '1', 0, -1, 1.5, NaN, Infinity]) {
+      expect(resolvePublishedEditCount(scope, { kind: 'present', count }, history(entry())))
+        .toEqual({ kind: 'unavailable' });
+    }
+    expect(resolvePublishedEditCount(scope, { kind: 'unavailable' }, history(entry())))
+      .toEqual({ kind: 'unavailable' });
+  });
+
+  it('uses the newest matching published variant, including an append to another task’s generation', () => {
+    const initial = entry('1');
+    initial.generation.source_task_id = initial.task.task_id;
+    const appended = entry('2', '2026-12-02T10:00:00Z');
+    expect(resolvePublishedEditCount(scope, missing, history(appended, initial)))
+      .toEqual({ kind: 'published', count: 1, taskId: 't2', variantId: 'v2' });
+    expect(resolvePublishedEditCount(scope, missing, history(initial, appended)))
+      .toEqual({ kind: 'published', count: 1, taskId: 't2', variantId: 'v2' });
+  });
+
+  it('does not use unrelated, foreign, unfinished, unlinked or malformed evidence', () => {
+    const valid = entry();
+    const newer = entry('2', '2026-12-02T10:00:00Z');
+    const invalid: PublishedEditCountEvidence[] = [
+      { ...newer, generation: { ...newer.generation, project_id: 'other' } },
+      { ...newer, variant: { ...newer.variant, generation_id: 'other' } },
+      { ...newer, variant: { ...newer.variant, object_id: null } },
+      { ...newer, variant: { ...newer.variant, created_at: 'invalid' } },
+      { ...newer, variant: { ...newer.variant, variant_type: 'original' } },
+      { ...newer, variant: { ...newer.variant, metadata: { ...newer.variant.metadata, source_task_id: 'original-task' } } },
+      { ...newer, variant: { ...newer.variant, metadata: { ...newer.variant.metadata, output_name: 'preview' } } },
+      { ...newer, variant: { ...newer.variant, metadata: { ...newer.variant.metadata, output_ordinal: 1 } } },
+      { ...newer, task: { ...newer.task, project_id: 'other' } },
+      { ...newer, task: { ...newer.task, state: 'failed' } },
+      { ...newer, task: { ...newer.task, capability_id: 'generation.other' } },
+      { ...newer, task: { ...newer.task, spec: {} } },
+      { ...newer, task: { ...newer.task, spec: { spec: { family: 'generation.generate_image_edit', params: { count: 1 } } } } },
+    ];
+    for (const evidence of invalid) {
+      expect(resolvePublishedEditCount(scope, missing, history(evidence))).toEqual({ kind: 'absent' });
+      expect(resolvePublishedEditCount(scope, missing, history(valid, evidence)))
+        .toEqual({ kind: 'published', count: 1, taskId: 't1', variantId: 'v1' });
+    }
+  });
+
+  it('requires the exact admitted count, origin, model and mode, and accepts bounded masked edits', () => {
+    const evidence = entry();
+    const make = (params: Record<string, unknown>, origin = 'astrid-app.edit-images.v1') => ({
+      ...evidence, task: { ...evidence.task, spec: { spec: {
+        family: 'generation.generate_image_edit', producer_origin: origin,
+        params: { count: 1, mode: 'edit', model: 'qwen-image-edit-2511', execution: 'cloud', ...params },
+      } } },
+    });
+    for (const invalid of [make({ count: 2 }), make({ count: '1' }), make({ model: 'other' }),
+      make({ mode: 'inpaint' }), make({ execution: 'local' }), make({}, 'another-origin')]) {
+      expect(resolvePublishedEditCount(scope, missing, history(invalid))).toEqual({ kind: 'absent' });
+    }
+    for (const variantType of ['inpaint', 'annotated_edit']) {
+      const masked = make({ mode: 'inpaint', model: 'qwen-image-edit-inpaint' });
+      expect(resolvePublishedEditCount(scope, missing, history({
+        ...masked, variant: { ...masked.variant, variant_type: variantType },
+      }))).toEqual({ kind: 'published', count: 1, taskId: 't1', variantId: 'v1' });
+    }
+  });
+
+  it('distinguishes empty from unavailable history and rejects a different project or realm', () => {
+    expect(resolvePublishedEditCount(scope, missing, history())).toEqual({ kind: 'absent' });
+    expect(resolvePublishedEditCount(scope, missing, { kind: 'unavailable' })).toEqual({ kind: 'unavailable' });
+    expect(resolvePublishedEditCount({ ...scope, projectId: 'other' }, missing, history(entry())))
+      .toEqual({ kind: 'unavailable' });
+    expect(resolvePublishedEditCount({ ...scope, realmId: 'other' }, missing, history(entry())))
+      .toEqual({ kind: 'unavailable' });
   });
 });

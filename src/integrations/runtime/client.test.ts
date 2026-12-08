@@ -22,6 +22,12 @@ const EXPECTED_IDENTITY = {
   realmId: 'realm-r2',
   runtimeInstanceId: 'runtime-instance-r2',
 };
+const EXPECTED_HISTORY_AUTHORITY_QUERY = encodeURIComponent(JSON.stringify({
+  actor_id: EXPECTED_IDENTITY.actorId,
+  realm_id: EXPECTED_IDENTITY.realmId,
+  runtime_instance_id: EXPECTED_IDENTITY.runtimeInstanceId,
+  runtime_session_id: 'session-r2-r3',
+}));
 
 const exactGenTaskInput = {
   project: PROJECT_ID,
@@ -160,10 +166,10 @@ function createTransport(options: {
         }),
       };
     }
-    if (path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/generations?limit=2&cursor=generations-7`) {
+    if (path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/generations?limit=2&cursor=generations-7&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json({ items: [generation], next_cursor: 'generations-8' }) };
     }
-    if (path === `/v1/generations/${generation.generation_id}/variants?limit=2&cursor=variants-3`) {
+    if (path === `/v1/generations/${generation.generation_id}/variants?limit=2&cursor=variants-3&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json({ items: [variant], next_cursor: 'variants-4' }) };
     }
     if (path === `/v1/objects/${MEDIA_OBJECT_ID}` && (method === 'GET' || method === 'HEAD')) {
@@ -186,7 +192,7 @@ function createTransport(options: {
       expect(parsedBody).toEqual(exactGenTaskInput);
       return { status: 201, headers: {}, body: json({ data: task, receipt: receipt('task.create', 'astrid.admit:r3') }) };
     }
-    if (method === 'GET' && path === '/v1/tasks/task-r3') {
+    if (method === 'GET' && path === `/v1/tasks/task-r3?expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json(task) };
     }
     if (method === 'GET' && path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/tasks?limit=1&cursor=tasks-2`) {
@@ -656,8 +662,10 @@ describe('AstridRuntimeClient canonical Runtime reads and browser task seam', ()
       'GET /v1/health',
       'POST /v1/handshake',
       'GET /v1/realm',
-      'GET /v1/projects/project%2Fr2/generations?limit=2&cursor=generations-7',
-      'GET /v1/generations/generation-r2/variants?limit=2&cursor=variants-3',
+      'GET /v1/health',
+      `GET /v1/projects/project%2Fr2/generations?limit=2&cursor=generations-7&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`,
+      'GET /v1/health',
+      `GET /v1/generations/generation-r2/variants?limit=2&cursor=variants-3&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`,
     ]);
   });
 

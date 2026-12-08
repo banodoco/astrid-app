@@ -1219,7 +1219,7 @@ export class AstridRuntimeClient {
 
   /** Canonical Runtime generation page; the opaque cursor is caller-owned. */
   async listGenerations(projectId: string, cursor?: string, limit = 50): Promise<Page<Generation>> {
-    return this.withSession(() => this.client.listGenerations(projectId, cursor, limit));
+    return this.withDocumentSession((client, authority) => client.listGenerations(projectId, cursor, limit, {}, authority));
   }
 
   async getGeneration(generationId: string): Promise<Generation> {

@@ -138,6 +138,7 @@ export function withDefaultTimelineOutput(
     ...('theme' in config ? { theme: config.theme } : {}),
     ...('theme_overrides' in config ? { theme_overrides: config.theme_overrides } : {}),
     ...('generation_defaults' in config ? { generation_defaults: config.generation_defaults } : {}),
+    ...(input.meta !== undefined ? { meta: input.meta } : {}),
     ...('pinnedShotGroups' in config ? { pinnedShotGroups: config.pinnedShotGroups } : {}),
     ...('app' in config ? { app: config.app } : {}),
   };

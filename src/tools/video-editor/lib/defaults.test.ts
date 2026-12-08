@@ -208,6 +208,24 @@ describe('withDefaultTimelineOutput', () => {
     expect(result.generation_defaults).toEqual(gd);
   });
 
+  it('carries authored document meta through output materialization and omits absent meta', () => {
+    const meta = {
+      astrid: { statuses: [{ id: 'x-foo', label: 'Approved', colour: '#123abc', renders: true, description: 'Ship this' }] },
+      other: { keep: [false, 0, null, ''] },
+    };
+    const input: Partial<TimelineConfig> = {
+      tracks: [{ id: 'V1', kind: 'visual', label: 'Main' }],
+      clips: [{ id: 'clip', track: 'V1', at: 0, hold: 2, asset: 'image', status: 'x-foo' }],
+      meta,
+    };
+    const before = structuredClone(input);
+    expect(withDefaultTimelineOutput(input).meta).toEqual(before.meta);
+    expect(withDefaultTimelineOutput({ meta: {} }).meta).toEqual({});
+    expect(withDefaultTimelineOutput({})).not.toHaveProperty('meta');
+    expect(withDefaultTimelineOutput({ meta: undefined })).not.toHaveProperty('meta');
+    expect(input).toEqual(before);
+  });
+
   it('preserves pinnedShotGroups when present', () => {
     const psg = [{ shotId: 's1', trackId: 'V1', clipIds: ['c1'] }];
     const result = withDefaultTimelineOutput({ pinnedShotGroups: psg });

@@ -477,8 +477,8 @@ describe('TrackListRenderer', () => {
 
     expect(screen.getByLabelText('Source — excluded from final output')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Track settings' }));
-    const role = await screen.findByRole('combobox', { name: 'Track role' });
-    expect(role).toHaveTextContent('Source');
+    const role = await screen.findByRole('combobox', { name: 'Track status' });
+    expect(role).toHaveTextContent('Reference');
     fireEvent.click(role);
     await userEvent.click(await screen.findByRole('option', { name: 'Output' }));
     expect(onChange).toHaveBeenCalledWith('V1', { status: 'output' });
@@ -654,7 +654,7 @@ describe('track source/output settings', () => {
     expect(badge.parentElement?.className).not.toContain('group-hover:opacity-0');
     fireEvent.click(screen.getByRole('button', { name: 'Track settings' }));
     expect(await screen.findByText(/Applies to all items on this track/)).toHaveTextContent('Excluded from final output');
-    fireEvent.click(screen.getByRole('combobox', { name: 'Track role' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Track status' }));
     const option = await screen.findByRole('option', { name: 'Output' });
     await userEvent.click(option);
     expect(onChange).toHaveBeenCalledWith('V1', { status: 'output' });
@@ -678,9 +678,9 @@ describe('track source/output settings', () => {
     />);
     expect(screen.queryByLabelText('Source — excluded from final output')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Track settings' }));
-    expect(await screen.findByRole('combobox', { name: 'Track role' })).toHaveTextContent('Output');
-    fireEvent.click(screen.getByRole('combobox', { name: 'Track role' }));
-    const option = await screen.findByRole('option', { name: 'Source' });
+    expect(await screen.findByRole('combobox', { name: 'Track status' })).toHaveTextContent('Output');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Track status' }));
+    const option = await screen.findByRole('option', { name: 'Reference' });
     await userEvent.click(option);
     expect(onChange).toHaveBeenCalledWith('V1', { status: 'reference' });
   }, 30000);

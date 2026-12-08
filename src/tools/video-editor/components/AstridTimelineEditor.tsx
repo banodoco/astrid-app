@@ -13,7 +13,7 @@ import { useShotNavigation } from '@/shared/hooks/shots/useShotNavigation.ts';
 import { VideoGenerationModal } from '@/tools/travel-between-images/components/VideoGenerationModal.tsx';
 import { LocalTimelineShotBrowser } from '@/tools/travel-between-images/pages/LocalTimelineShotBrowser.tsx';
 import { AstridLocalClient } from '@/integrations/astrid/client.ts';
-import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { useVideoEditorRuntime, VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { TimelineEditorCore, resolveSelectedGenerationIdsForShotCreation } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCore.tsx';
 import { useActiveTaskClips } from '@/tools/video-editor/hooks/useActiveTaskClips.ts';
 import {
@@ -45,7 +45,12 @@ import {
 } from '@/tools/video-editor/lib/shot-group-pack-commands.ts';
 import {
   duplicateIndependentShot,
+  enqueueCanonicalShotPublish,
+  updateCanonicalOccurrenceStatus,
 } from '@/tools/video-editor/data/shotCompositionEditor.ts';
+import { withTimelineStatusDeclaration } from '@/tools/video-editor/hooks/useTimelineTrackManagement.ts';
+import { buildTimelineStatusRegistry, type TimelineStatusRecord } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
+import type { TimelineStatus } from '@/tools/video-editor/types/index.ts';
 import type {
   CanonicalShotOccurrence,
   PreparedShotComposition,
@@ -175,6 +180,8 @@ function AstridTimelineEditorComponent({ onOpenSequenceCreator, onOpenElementCre
       setPublishedCanonicalComposition(null);
     }
   }, [publishedCanonicalComposition, runtimeCanonicalHeadRevisionId]);
+  const statusRuntimeRef = useRef(runtime);
+  statusRuntimeRef.current = runtime;
   const handleCanonicalCompositionPublished = useCallback((
     composition: PreparedShotComposition,
     publication?: CanonicalShotTimelinePublication,
@@ -342,6 +349,59 @@ function AstridTimelineEditorComponent({ onOpenSequenceCreator, onOpenElementCre
     // left untouched so closing the editor returns to the exact same canvas.
     setCanonicalShotEditor(occurrence);
   }, []);
+
+  const flushStatusSave = useTimelineChromeSelector(chrome => chrome.flushPendingSave);
+  const statusSavePending = useTimelineChromeSelector(chrome => chrome.isTimelineSavePending);
+  const handleOccurrenceStatus = useCallback(async (
+    occurrence: CanonicalShotOccurrence, status: TimelineStatus, declaration?: TimelineStatusRecord,
+  ) => {
+    const originalRuntime = statusRuntimeRef.current;
+    const adapter = originalRuntime.shots?.shotComposition;
+    const check = () => {
+      const live = statusRuntimeRef.current;
+      if (live.timelineId !== originalRuntime.timelineId || live.provider !== originalRuntime.provider
+        || live.shots?.shotComposition !== adapter || live.shots?.canonicalDraft
+        || live.timelineEditability?.checkTimeline?.().allowed === false
+        || live.timelineEditability?.check({ clipId: occurrence.occurrenceId, sourceTrackId: occurrence.trackId ?? null, targetTrackId: occurrence.trackId ?? null }).allowed === false) {
+        throw new Error('Shot is read-only or no longer available');
+      }
+    };
+    if (!adapter || originalRuntime.userId !== null) throw new Error('Canonical shot editing is unavailable');
+    await enqueueCanonicalShotPublish(occurrence.projectId, occurrence.parentDocumentId, async () => {
+      check();
+      const current = dataRef.current;
+      if (!current || current.head?.projectId !== occurrence.projectId || current.head?.timelineId !== occurrence.parentDocumentId) {
+        throw new Error('Shot no longer belongs to the mounted timeline');
+      }
+      if (declaration) {
+        if (declaration.id !== status) throw new Error('Status declaration does not match the selection');
+        const meta = withTimelineStatusDeclaration(current.resolvedConfig.meta, declaration);
+        applyEdit({ type: 'config', resolvedConfig: { ...current.resolvedConfig, meta } });
+      }
+      await flushStatusSave();
+      check();
+      const head = dataRef.current?.head;
+      if (!head?.headRevisionId || !head.headPublicationId || head.projectId !== occurrence.projectId || head.timelineId !== occurrence.parentDocumentId
+        || statusSavePending()) throw new Error('The timeline does not have a current acknowledged head');
+      const loaded = await adapter.load({ projectId: occurrence.projectId, parentDocumentId: occurrence.parentDocumentId });
+      check();
+      if (loaded.headRevisionId !== head.headRevisionId || dataRef.current?.head?.headRevisionId !== head.headRevisionId
+        || dataRef.current?.head?.headPublicationId !== head.headPublicationId || statusSavePending()) {
+        throw new Error('The timeline changed before the status could be published; refresh and try again');
+      }
+      const target = loaded.contract.occurrences.find(row => row.occurrence_id === occurrence.occurrenceId);
+      if (!target || target.shot_id !== occurrence.shotId || target.revision_id !== occurrence.revisionId) throw new Error('Shot occurrence changed before publication');
+      const parent = loaded.contract.parent_composition as { config?: { meta?: unknown } } | undefined;
+      const registered = buildTimelineStatusRegistry(parent?.config?.meta).get(status);
+      if (!registered || (declaration && (registered.label !== declaration.label || registered.colour !== declaration.colour
+        || registered.renders !== declaration.renders || registered.description !== declaration.description))) throw new Error('Status declaration has not been acknowledged');
+      const graph = updateCanonicalOccurrenceStatus(loaded.contract, occurrence.occurrenceId, status);
+      const published = await adapter.publish({ projectId: occurrence.projectId, parentDocumentId: occurrence.parentDocumentId,
+        expectedHeadRevisionId: loaded.headRevisionId, graph });
+      check();
+      handleCanonicalCompositionPublished(published);
+    });
+  }, [applyEdit, dataRef, flushStatusSave, statusSavePending, handleCanonicalCompositionPublished]);
 
   const handleDuplicateDocumentShotGroup = useCallback(async (locator: { shotId: string; trackId: string; canonicalIdentity?: CanonicalShotOccurrence }) => {
     if (locator.canonicalIdentity && runtime.shots?.shotComposition && runtime.shots.canonicalComposition) {
@@ -603,6 +663,7 @@ function AstridTimelineEditorComponent({ onOpenSequenceCreator, onOpenElementCre
           Main timeline preview includes unsaved shot changes. Parent timeline editing is paused until that shot is saved.
         </div>
       ) : null}
+      <VideoEditorRuntimeContext.Provider value={{ ...runtime, setOccurrenceStatus: isCanonicalEditor ? handleOccurrenceStatus : undefined }}>
       <TimelineEditorCore
         onOpenSequenceCreator={onOpenSequenceCreator}
         onOpenExtensionManager={onOpenExtensionManager}
@@ -633,6 +694,7 @@ function AstridTimelineEditorComponent({ onOpenSequenceCreator, onOpenElementCre
         onDuplicateGenerationClip={handleDuplicateGenerationClip}
         onOpenShotVideoModal={isDocumentShotMode ? undefined : handleOpenShotVideoModal}
       />
+      </VideoEditorRuntimeContext.Provider>
 
       {!isDocumentShotMode && videoModalShot && (
         <VideoGenerationModal

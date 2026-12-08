@@ -1,9 +1,12 @@
 import { __resetSelectionStoreForTests, userSelectTimelineItems } from '@/shared/state/selectionStore';
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClipMeta } from '@/tools/video-editor/lib/timeline-data';
+import { buildTimelineStatusRegistry } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
+import { createTimelineStore, TimelineStoreProvider } from '@/tools/video-editor/hooks/timelineStore.ts';
+import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import {
   CLIP_ACTION_SELECTOR,
   CLIP_ID_ATTR,
@@ -686,6 +689,52 @@ describe('ClipAction', () => {
     expect(mocks.useWaveformData).toHaveBeenLastCalledWith('https://example.com/b.wav', expect.objectContaining({
       numBuckets: 40,
     }));
+  });
+  describe('status chips and hatch (TS-12)', () => {
+    it.each([...buildTimelineStatusRegistry().values()])('shows $label and hatches only non-rendering clips', (status) => {
+      mockUseWaveformData();
+      const props = buildProps();
+      const { container } = render(<ClipAction {...props} clipMeta={{ ...props.clipMeta, status: status.id }} />);
+      const hover = status.label + ' — ' + status.description + (status.renders ? '' : ' — not in export');
+      const chip = screen.getByLabelText(hover);
+      expect(chip).toHaveAttribute('title', hover);
+      expect(chip).toHaveAttribute('data-timeline-status', status.id);
+      expect(chip).toHaveTextContent(status.label[0]);
+      expect(chip).toHaveStyle({ backgroundColor: status.colour });
+      const hatch = container.querySelector('[data-status-hatch]');
+      if (status.renders) expect(hatch).toBeNull();
+      else {
+        expect(hatch).toBeInTheDocument();
+        expect(hatch?.className).toContain('repeating-linear-gradient');
+        expect(hatch?.className).toContain('pointer-events-none');
+      }
+    });
+
+    it('inherits the track status, observes project renders changes, and respects an explicit clip override', () => {
+      mockUseWaveformData();
+      const store = createTimelineStore();
+      const data = (renders: boolean) => ({
+        config: { meta: { astrid: { statuses: [{ id: 'x-review', label: 'Review', colour: '#123456', renders, description: 'Review this take.' }] } } },
+        tracks: [{ id: 'V1', status: 'x-review' }],
+      }) as TimelineData;
+      const publish = (renders: boolean) => store.setState({ data: { ...store.getState().data, data: data(renders) } });
+      publish(false);
+      const props = buildProps();
+      const view = (clipMeta: ClipMeta) => <TimelineStoreProvider store={store}><ClipAction {...props} clipMeta={clipMeta} /></TimelineStoreProvider>;
+      const { container, rerender } = render(view(props.clipMeta));
+      expect(screen.getByLabelText('Review — Review this take. — not in export')).toHaveStyle({ backgroundColor: '#123456' });
+      expect(container.querySelector('[data-status-hatch]')).toBeInTheDocument();
+      act(() => publish(true));
+      expect(screen.getByLabelText('Review — Review this take.')).toBeInTheDocument();
+      expect(container.querySelector('[data-status-hatch]')).toBeNull();
+      rerender(view({ ...props.clipMeta, status: 'guide' }));
+      expect(screen.getByLabelText('Guide — Material that guides the shot. — not in export')).toBeInTheDocument();
+      expect(container.querySelector('[data-status-hatch]')).toBeInTheDocument();
+      act(() => publish(false));
+      rerender(view({ ...props.clipMeta, status: 'output' }));
+      expect(screen.getByLabelText('Output — Material included in the export.')).toBeInTheDocument();
+      expect(container.querySelector('[data-status-hatch]')).toBeNull();
+    });
   });
   describe('source-map stale badges', () => {
     const props = buildProps();

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { buildTimelineStatusRegistry } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
+import { createTimelineStore, TimelineStoreProvider } from '@/tools/video-editor/hooks/timelineStore.ts';
+import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
+import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 import { ShotGroupBorders, ShotGroupLabels, type PositionedShotGroup } from './ShotGroupOverlay';
 import {
   ACTION_ID_ATTR,
@@ -298,3 +302,37 @@ describe('ShotGroupLabels stacking', () => {
   });
 });
 
+
+describe('shot band status chips (TS-12)', () => {
+  const identity: CanonicalShotOccurrence = {
+    projectId: 'p', occurrenceId: 'occ-1', parentDocumentId: 't', shotId: 'shot-1', revisionId: 'rev-1',
+    ordinal: 0, atMs: 0, durationMs: 1000, stableDeepLink: 'x', outputIdentity: 'y', revision: {},
+  };
+  const labels = (status: CanonicalShotOccurrence['status']) => (
+    <ShotGroupLabels positionedShotGroups={[{ ...positionedShotGroups[0], canonicalIdentity: { ...identity, status } }]}
+      labelWidth={0} hidden={false} showTouchActions={false} scrollLeft={0} scrollTop={0}
+      openShotGroupMenu={vi.fn()} hoveredShotGroupKey={positionedShotGroups[0].key} />
+  );
+
+  it.each([...buildTimelineStatusRegistry().values()])('shows $label on the band with its colour and hover', (status) => {
+    render(labels(status.id));
+    const hover = status.label + ' — ' + status.description + (status.renders ? '' : ' — not in export');
+    const chip = screen.getByLabelText(hover);
+    expect(chip).toHaveAttribute('title', hover);
+    expect(chip).toHaveAttribute('data-timeline-status', status.id);
+    expect(chip).toHaveTextContent(status.label[0]);
+    expect(chip).toHaveStyle({ backgroundColor: status.colour });
+    expect(chip.closest('[data-shot-group-key]')).not.toBeNull();
+  });
+
+  it('uses a project-defined occurrence status and its renders flag', () => {
+    const store = createTimelineStore();
+    const meta = { astrid: { statuses: [{ id: 'x-hold', label: 'Hold', colour: '#abcdef', renders: false, description: 'Hold for review.' }] } };
+    store.setState({ data: { ...store.getState().data, data: { config: { meta } } as TimelineData } });
+    render(<TimelineStoreProvider store={store}>{labels('x-hold')}</TimelineStoreProvider>);
+    const chip = screen.getByLabelText('Hold — Hold for review. — not in export');
+    expect(chip).toHaveAttribute('title', 'Hold — Hold for review. — not in export');
+    expect(chip).toHaveTextContent('H');
+    expect(chip).toHaveStyle({ backgroundColor: '#abcdef' });
+  });
+});

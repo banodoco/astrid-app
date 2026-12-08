@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { DraggableAttributes } from '@dnd-kit/core';
 import { useSortable } from '@dnd-kit/sortable';
@@ -17,10 +17,12 @@ import {
 } from '@/tools/video-editor/components/TimelineEditor/ExtensionContextMenuItems.tsx';
 import { VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { buildTimelineStatusRegistry, type TimelineStatusRecord } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
+import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { isTrackMuted } from '@/tools/video-editor/lib/editor-utils.ts';
 import { trackLabelAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
 import type { TimelineDeviceClass } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
-import type { TrackBlendMode, TrackDefinition, TrackFit } from '@/tools/video-editor/types/index.ts';
+import type { TimelineStatus, TrackBlendMode, TrackDefinition, TrackFit } from '@/tools/video-editor/types/index.ts';
 import type { TargetContextPayload } from '@astrid/editor-sdk';
 
 interface TrackLabelProps {
@@ -319,6 +321,42 @@ function TrackSettingsDialog({
   );
 }
 
+const subscribeWithoutTimeline = () => () => {};
+
+/** Read the project vocabulary and inherited lane status reactively, without
+ * subscribing each clip to unrelated changes in the whole editor data slice. */
+export function useTimelineStatusRecord(status?: TimelineStatus, trackId?: string): TimelineStatusRecord {
+  const store = useTimelineStoreApiSafe();
+  const subscribe = store?.subscribe ?? subscribeWithoutTimeline;
+  const meta = useSyncExternalStore(subscribe, () => store?.getState().data.data?.config.meta);
+  const effective = useSyncExternalStore(subscribe, () =>
+    status ?? store?.getState().data.data?.tracks.find(track => track.id === trackId)?.status ?? 'output',
+  );
+  const registry = useMemo(() => buildTimelineStatusRegistry(meta), [meta]);
+  return registry.get(effective) ?? {
+    id: effective,
+    label: effective,
+    colour: '#64748b',
+    renders: false,
+    description: 'Undeclared status.',
+  };
+}
+
+export function TimelineStatusChip({ status, className }: { status: TimelineStatusRecord; className?: string }) {
+  const hover = [status.label, status.description, ...(!status.renders ? ['not in export'] : [])].filter(Boolean).join(' — ');
+  return (
+    <span
+      data-timeline-status={status.id}
+      title={hover}
+      aria-label={hover}
+      className={cn('pointer-events-auto inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-[10px] font-semibold leading-none text-slate-950', className)}
+      style={{ backgroundColor: status.colour }}
+    >
+      {status.label.trim().charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
 export function TrackLabelContent({
   track,
   displayLabel,
@@ -401,7 +439,7 @@ export function TrackLabelContent({
   // Touch selects the track for the shared Inspector; desktop keeps hover actions.
   const showTrackActions = !readOnly && deviceClass === 'desktop';
   const showTrackName = showTrackActions || (readOnly && showReadOnlyTrackName && deviceClass === 'desktop');
-  const isSource = trackRole(track) === 'source';
+  const status = useTimelineStatusRecord(track.status);
 
   return (
     <>
@@ -410,17 +448,15 @@ export function TrackLabelContent({
           'group relative flex h-9 items-center gap-1 border-b border-border text-xs text-foreground',
           deviceClass === 'desktop' ? 'px-2' : 'px-1.5',
           isSelected ? 'bg-accent/70' : 'bg-card/60 hover:bg-accent/50',
-          isSource && 'border-l-2 border-l-amber-500/60',
         )}
         {...trackLabelAttrs(track.id)}
         data-track-dragging={rowDragging ? 'true' : undefined}
         onClick={() => onSelect(track.id)}
         onContextMenu={readOnly ? undefined : handleContextMenu}
       >
-        <span className="pointer-events-none relative z-10 shrink-0 text-muted-foreground">
-          {isSource ? (
-            <span className="rounded bg-muted px-1 py-0.5 text-[9px] font-medium text-foreground" title="Source — excluded from final output" aria-label="Source — excluded from final output">Source</span>
-          ) : track.kind === 'visual' ? <Video className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+        <span className="pointer-events-none relative z-10 flex shrink-0 items-center gap-1 text-muted-foreground">
+          {track.kind === 'visual' ? <Video className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          <TimelineStatusChip status={status} />
         </span>
 
         {/* Full label shown at rest; on desktop it fades out for the hover overlay */}
@@ -435,7 +471,7 @@ export function TrackLabelContent({
           /* Keep the existing activator mounted during a drag. The name stays
              visible without hover, and unrelated actions release its space. */
           <div className={cn('absolute inset-0 flex items-center gap-1 px-2', rowDragging || readOnly ? 'opacity-100' : 'opacity-0 transition-opacity group-hover:opacity-100')}>
-            <span className={cn('shrink-0', isSource ? 'w-10' : 'w-[18px]')} />
+            <span className="w-[34px] shrink-0" />
             <input
               className="min-w-0 flex-1 bg-transparent text-xs outline-none"
               value={rowDragging ? displayLabel ?? track.label : track.label}

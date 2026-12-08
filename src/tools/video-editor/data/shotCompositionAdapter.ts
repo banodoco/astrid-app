@@ -9,6 +9,7 @@ import {
   timelineClipStartMs,
 } from './shotCompositionTiming.ts';
 import { assertVisualSeamAdmission } from './visualSeamContract.ts';
+import { isTimelineStatus, type TimelineStatus } from '@/tools/video-editor/types/index.ts';
 import { projectCanonicalComposition } from './shotCompositionProjection.ts';
 
 type JsonObject = Record<string, unknown>;
@@ -123,6 +124,7 @@ export type CanonicalShotOccurrence = Readonly<{
   stableDeepLink: string;
   outputIdentity: string;
   trackId?: string;
+  status?: TimelineStatus;
   sourceOffsetMs?: number;
   speed?: number;
   gain?: number;
@@ -207,6 +209,9 @@ function prepareContract(contract: ShotCompositionContract): PreparedShotComposi
   const occurrences = contract.occurrences
     .map((rawOccurrence) => {
       const occurrence = record(rawOccurrence, 'occurrence');
+      if (occurrence.status !== undefined && !isTimelineStatus(occurrence.status)) {
+        throw new ShotCompositionUnavailableError(`Invalid occurrence status: ${JSON.stringify(occurrence.status)}`);
+      }
       const shotId = requiredString(occurrence.shot_id, 'occurrence.shot_id');
       const revisionId = requiredString(occurrence.revision_id, 'occurrence.revision_id');
       const revision = revisions.get(`${shotId}\u0000${revisionId}`);
@@ -226,6 +231,7 @@ function prepareContract(contract: ShotCompositionContract): PreparedShotComposi
         durationMs: requiredNumber(occurrence.duration_ms, 'occurrence.duration_ms'),
         stableDeepLink: requiredString(occurrence.stable_deep_link, 'occurrence.stable_deep_link'),
         outputIdentity: requiredString(occurrence.output_identity, 'occurrence.output_identity'),
+        ...(isTimelineStatus(occurrence.status) ? { status: occurrence.status } : {}),
         ...(typeof occurrence.track === 'string' && occurrence.track.length > 0
           ? { trackId: occurrence.track }
           : {}),

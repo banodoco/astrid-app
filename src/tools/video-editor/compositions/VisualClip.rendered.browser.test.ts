@@ -2,10 +2,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, firefox, webkit, type Browser } from '@playwright/test';
+import { chromium, firefox, webkit, type Browser, type Page } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
 const exec = promisify(execFile);
@@ -18,32 +18,11 @@ let base: string;
 let browser: Browser | undefined;
 let server: Server | undefined;
 
-/** Real VP9 alpha copy and the CR-3 three-frame horizontal contact sheet. */
+/** Pinned real VP9 alpha media; regenerate with fixtures/generateClipCopyMedia.mjs. */
 async function mediaFixtures() {
-  const width = 320, height = 180, frames = 60;
-  const rgba = Buffer.alloc(width * height * 4 * frames);
-  for (let frame = 0; frame < frames; frame++) {
-    const colour = frame < 20 ? [235, 30, 30] : frame < 40 ? [240, 210, 20] : [30, 220, 70];
-    for (let y = 20; y < 100; y++) for (let x = 30; x < 130; x++) {
-      const offset = ((frame * height + y) * width + x) * 4;
-      rgba.set([...colour, 255], offset);
-    }
-  }
-  const raw = path.join(root, 'frames.rgba'); await writeFile(raw, rgba);
-  await exec('ffmpeg', ['-nostdin', '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '320x180', '-r', '12',
-    '-i', raw, '-an', '-c:v', 'libvpx-vp9', '-lossless', '1', '-pix_fmt', 'yuva420p', '-auto-alt-ref', '0', '-threads', '1', path.join(root, 'copy.webm')]);
-  const sheet = Buffer.alloc(width * 3 * height * 4);
-  for (const [index, frame] of [0, frames / 2, frames - 1].entries()) for (let y = 0; y < height; y++) {
-    rgba.copy(sheet, (y * width * 3 + index * width) * 4, (frame * height + y) * width * 4, (frame * height + y + 1) * width * 4);
-  }
-  await writeFile(path.join(root, 'sheet.rgba'), sheet);
-  await exec('ffmpeg', ['-nostdin', '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '960x180', '-i', path.join(root, 'sheet.rgba'),
-    '-frames:v', '1', '-threads', '1', path.join(root, 'sheet.png')]);
-  // The actual encoded copy has opaque artwork AND transparent pixels.
-  const decoded = await exec('ffmpeg', ['-nostdin', '-v', 'error', '-c:v', 'libvpx-vp9', '-i', path.join(root, 'copy.webm'),
-    '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba', 'pipe:1'], { encoding: 'buffer', maxBuffer: 1_000_000 });
-  expect(decoded.stdout[(40 * width + 60) * 4 + 3]).toBe(255);
-  expect(decoded.stdout[(40 * width + 240) * 4 + 3]).toBe(0);
+  const fixtures = path.join(app, 'src/tools/video-editor/compositions/fixtures');
+  await copyFile(path.join(fixtures, 'clip-copy-alpha.webm'), path.join(root, 'copy.webm'));
+  await copyFile(path.join(fixtures, 'clip-copy-contact-sheet.png'), path.join(root, 'sheet.png'));
 }
 
 beforeAll(async () => {
@@ -101,13 +80,16 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-async function rgb(png: Buffer): Promise<Buffer> {
-  const file = path.join(root, 'capture.png'); await writeFile(file, png);
-  const result = await exec('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
-    { encoding: 'buffer', maxBuffer: 1_000_000 });
-  return result.stdout;
+async function screenshotColours(page: Page, png: Buffer): Promise<number[][]> {
+  // Decode the browser's composited screenshot, not the source video frame.
+  // Native PNG decoding keeps the proof independent of a system FFmpeg install.
+  return page.evaluate(async base64 => {
+    const image = new Image(); image.src = `data:image/png;base64,${base64}`; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+    return [[240, 40], [60, 40]].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3));
+  }, png.toString('base64'));
 }
-function colourAt(pixels: Buffer, x: number, y: number) { return [...pixels.subarray((y * 320 + x) * 3, (y * 320 + x) * 3 + 3)]; }
 function expectColour(actual: number[], expected: number[]) { expected.forEach((value, i) => expect(Math.abs(actual[i] - value)).toBeLessThan(12)); }
 
 it(`plays a real alpha copy over a coloured clip, or the middle still in ${engine}`, async () => {
@@ -130,9 +112,9 @@ it(`plays a real alpha copy over a coloured clip, or the middle still in ${engin
       expect(await page.locator('video').evaluate(video => (video as HTMLVideoElement).playbackRate)).toBe(1);
     }
     const capture = await copy.screenshot();
-    const pixels = await rgb(capture);
-    expectColour(colourAt(pixels, 240, 40), [24, 108, 178]);
-    expectColour(colourAt(pixels, 60, 40), [240, 210, 20]);
+    const [transparentPixel, artworkPixel] = await screenshotColours(page, capture);
+    expectColour(transparentPixel, [24, 108, 178]);
+    expectColour(artworkPixel, [240, 210, 20]);
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 });

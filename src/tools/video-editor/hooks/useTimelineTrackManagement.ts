@@ -944,12 +944,11 @@ export function useTimelineTrackManagement({
     if (patch.status !== undefined) {
       if (editability.checkTimeline?.().allowed === false
         || !editability.check({ clipId: '__track-status__', sourceTrackId: trackId, targetTrackId: trackId }).allowed) return;
-      if (!buildTimelineStatusRegistry((dataRef.current?.resolvedConfig ?? resolvedConfig).meta).has(patch.status)) return;
+      if (!buildTimelineStatusRegistry(resolvedConfig.meta).has(patch.status)) return;
     }
-    const baseConfig = patch.status !== undefined ? dataRef.current?.resolvedConfig ?? resolvedConfig : resolvedConfig;
     const nextConfig = {
-      ...baseConfig,
-      tracks: baseConfig.tracks.map((track) => (track.id === trackId ? { ...track, ...patch } : track)),
+      ...resolvedConfig,
+      tracks: resolvedConfig.tracks.map((track) => (track.id === trackId ? { ...track, ...patch } : track)),
     };
     // A label-only rename is a causal parent gesture: it binds this one authored track, so a timeline with child shots can
     // commit it (timelineLocalSaveHandoff.ts 'track-label'). Any other field still needs its own gesture.

@@ -398,8 +398,11 @@ function AstridTimelineEditorComponent({ onOpenSequenceCreator, onOpenElementCre
       const graph = updateCanonicalOccurrenceStatus(loaded.contract, occurrence.occurrenceId, status);
       const published = await adapter.publish({ projectId: occurrence.projectId, parentDocumentId: occurrence.parentDocumentId,
         expectedHeadRevisionId: loaded.headRevisionId, graph });
-      check();
-      handleCanonicalCompositionPublished(published);
+      // A late lock cannot undo an accepted publication. Adopt it in its own
+      // still-mounted scope, but never into a different timeline or provider.
+      const live = statusRuntimeRef.current;
+      if (live.timelineId === originalRuntime.timelineId && live.provider === originalRuntime.provider
+        && live.shots?.shotComposition === adapter) handleCanonicalCompositionPublished(published);
     });
   }, [applyEdit, dataRef, flushStatusSave, statusSavePending, handleCanonicalCompositionPublished]);
 

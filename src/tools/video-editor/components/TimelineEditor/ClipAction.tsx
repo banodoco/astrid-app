@@ -18,6 +18,7 @@ import { useTimelineEditorDataSafe, useTimelineEditorOpsSafe } from '@/tools/vid
 import { withTimelineRowStatus } from '@/tools/video-editor/hooks/useTimelineTrackManagement.ts';
 import { VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { useWaveformData } from '@/tools/video-editor/hooks/useWaveformData.ts';
+import { TimelineStatusChip, useTimelineStatusRecord } from './TrackLabel.tsx';
 import type { ClipMeta } from '@/tools/video-editor/lib/timeline-data.ts';
 import { CLIP_ACTION_CLASS, clipActionAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
 import { EMPTY_SHOT_ANCHOR_APP_KEY } from '@/tools/video-editor/lib/shot-group-commands.ts';
@@ -464,6 +465,7 @@ function ClipActionComponent({
   const runtime = useContext(VideoEditorRuntimeContext);
   const commandRegistry = runtime?.commandRegistry;
   const extensions = runtime?.extensionRuntime?.extensions ?? [];
+  const status = useTimelineStatusRecord(clipMeta.status, clipMeta.track);
   const { waveform } = useWaveformData(audioSrc, {
     from: clipMeta.from,
     to: clipMeta.to,
@@ -744,6 +746,14 @@ function ClipActionComponent({
             <RefreshCw className="h-2.5 w-2.5" />
           </div>
         ) : null}
+        {!status.renders && (
+          <div
+            aria-hidden="true"
+            data-status-hatch="true"
+            className="pointer-events-none absolute inset-0 z-[11] bg-[repeating-linear-gradient(135deg,rgba(148,163,184,0.13)_0px,rgba(148,163,184,0.13)_2px,transparent_2px,transparent_7px)]"
+          />
+        )}
+        <TimelineStatusChip status={status} className="absolute bottom-1 right-1 z-20" />
         {/* Source-map stale badge */}
         {isSourceMapStale && (
           <div

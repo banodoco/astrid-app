@@ -63,7 +63,7 @@ function appStateFixture() {
   };
 }
 
-interface Seen { url: string; method: string }
+interface Seen { url: string; method: string; inventoryProjection?: true }
 
 function inventoryResponse(packs: unknown[]) {
   return new Response(JSON.stringify({ version: 1, revision: packs.length, packs }), {
@@ -119,6 +119,30 @@ function admittedPack() {
   };
 }
 
+/** The hook mirrors already-admitted inventory into its metadata repository.
+ * Classify only the exact existing pack projection as bookkeeping, never a pack action.
+ */
+function isInventoryProjection(body: any, packs: unknown[]): boolean {
+  if (!packs.length || typeof body?.content?.value !== 'string'
+      || Object.keys(body.content).join(',') !== 'value') return false;
+  try {
+    const projected = JSON.parse(body.content.value);
+    if (!projected || typeof projected !== 'object' || Array.isArray(projected)
+        || Object.keys(projected).length !== packs.length) return false;
+    return (packs as ReturnType<typeof admittedPack>[]).every(admission => {
+      const manifest = admission.artifactManifest.extensionManifest;
+      const record = projected[manifest.id];
+      return record?.extensionId === manifest.id
+        && record.version === manifest.version && record.apiVersion === manifest.apiVersion
+        && record.publisher === manifest.publisher && record.license === manifest.license
+        && record.bundleContentRef === 'runtime:' + admission.packId + ':' + admission.digest
+        && canonical(record.manifestSnapshot) === canonical(manifest);
+    });
+  } catch {
+    return false;
+  }
+}
+
 function recordFetch(packs: unknown[]) {
   const seen: Seen[] = [];
   const appState = appStateFixture();
@@ -126,7 +150,8 @@ function recordFetch(packs: unknown[]) {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const url = new URL(raw, window.location.origin).pathname;
     const method = (init?.method ?? 'GET').toUpperCase();
-    seen.push({ url, method });
+    const observed: Seen = { url, method };
+    seen.push(observed);
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
       status, headers: { 'Content-Type': 'application/json' },
     });
@@ -137,7 +162,10 @@ function recordFetch(packs: unknown[]) {
       const body = init?.body == null ? undefined : JSON.parse(
         typeof init.body === 'string' ? init.body : new TextDecoder().decode(init.body as Uint8Array),
       );
-      const reply = appState(decodeURIComponent(url.slice(APP_STATE.length)), method, body);
+      const key = decodeURIComponent(url.slice(APP_STATE.length));
+      const reply = appState(key, method, body);
+      if (method === 'PUT' && key === 'ext.state.packs' && reply.status === 200
+          && isInventoryProjection(body, packs)) observed.inventoryProjection = true;
       return json(reply.body, reply.status);
     }
     return new Response('{"error":"not expected on open"}', { status: 404 });
@@ -145,11 +173,13 @@ function recordFetch(packs: unknown[]) {
   return seen;
 }
 
-/** Exclude only passive inventory/metadata reads and verified-session setup.
- * All app-state PUTs and unexpected routes still count as work on open.
+/** Exclude only passive reads, session setup, and the validated projection
+ * of already-admitted inventory. Any other PUT or unexpected route counts as work.
  */
 function packWork(seen: Seen[]) {
-  return seen.filter(({ url, method }) => !(
+  return seen.filter(({ url, method, inventoryProjection }) => !(
+    (method === 'PUT' && url === APP_STATE + 'ext.state.packs' && inventoryProjection === true)
+    ||
     (method === 'GET' && (url === INVENTORY || url.startsWith(APP_STATE + 'ext.')
       || url === '/runtime-config/v1/workspace.json'))
     || sessionReply(url, method) !== undefined
@@ -161,6 +191,10 @@ async function openProject(seen: Seen[]) {
   const before = seen.length;
   const { result, unmount } = renderHook(() => useRuntimePackExtensions(undefined, 25));
   await waitFor(() => expect(seen.length).toBeGreaterThan(before));
+  await waitFor(() => expect(result.current.repository).not.toBeNull());
+  await waitFor(() => expect(seen.slice(before).some(request =>
+    request.method === 'GET' && request.url === APP_STATE + 'ext.state.enablement',
+  )).toBe(true));
   await waitFor(() => expect(result.current.isResolving).toBe(false));
   // Let a few refresh ticks pass so anything the open schedules has had its chance to run.
   await new Promise((resolve) => setTimeout(resolve, 120));
@@ -212,6 +246,9 @@ describe('project open is passive', () => {
 
     const opened = await openProject(seen);
 
+    expect(seen).toContainEqual({
+      url: APP_STATE + 'ext.state.packs', method: 'PUT', inventoryProjection: true,
+    });
     // Running an admitted module starts with a lease and an asset import: neither happens for a disabled pack.
     expect(packWork(seen), 'no lease, asset or install request on open').toEqual([]);
     expect(opened.resolved.map((extension) => extension.manifest.id)).not.toContain('com.astrid.test.live-effect');

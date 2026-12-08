@@ -62,7 +62,13 @@ function fixture() {
     const document = { document_id: 'draft', project_id: project, kind: payload?.kind ?? 'ui.hidden-shots',
       content: payload?.content ?? {}, version: method === 'PATCH' ? 2 : 1 };
     if (method === 'GET') return json(url.pathname === collection ? { items: [document], next_cursor: null } : document);
-    return json({ data: document, receipt: null }, method === 'POST' ? 201 : 200);
+    return json({ data: document, receipt: {
+      receipt_id: 'receipt-' + headers['Idempotency-Key'],
+      command_kind: method === 'POST' ? 'document.create' : 'document.update',
+      idempotency_key: headers['Idempotency-Key'],
+      project_id: project, request_hash: 'sha256:' + 'a'.repeat(64),
+      project_seq: [1, 1], event_ids: [], result: {}, created_at: '2026-12-08T00:00:00Z',
+    } }, method === 'POST' ? 201 : 200);
   };
   const client = new AstridRuntimeClient({ baseUrl: 'http://runtime.test', transport });
   return { client, requests, admitted,

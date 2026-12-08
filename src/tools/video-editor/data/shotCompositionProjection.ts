@@ -19,7 +19,6 @@ import {
 } from './shotCompositionTiming.ts';
 import { analyzeVisualSeams } from './visualSeamContract.ts';
 import {
-  outputTimeline,
   projectOutputTimelineConfig,
   trackRole,
 } from './timelineOutputProjection.ts';
@@ -195,16 +194,9 @@ function childTimeline(occurrence: CanonicalShotOccurrence): JsonObject {
       occurrence.occurrenceId,
     );
   }
-  // Shared App/Agent policy: inner Source visuals project as output; omitted
-  // roles keep their default-output meaning. Authored roles and audio remain
-  // unchanged, while parent Source occurrences are filtered separately.
-  const tracks = Array.isArray(timeline.tracks) ? timeline.tracks.map((rawTrack) => {
-    const track = record(rawTrack);
-    return track && track.kind !== 'audio' && track.role === 'source'
-      ? { ...track, role: 'output' }
-      : rawTrack;
-  }) : timeline.tracks;
-  return outputTimeline({ ...timeline, tracks });
+  // Keep the authored child lanes and clips for editing. The output
+  // projection applies effective status at the render boundary.
+  return timeline;
 }
 
 function assetRegistryFor(
@@ -330,7 +322,6 @@ function groupedTracksFor(
       const collision = existing && existing.kind !== 'audio';
       const id = collision ? `${occurrence.occurrenceId}~${sourceId}` : sourceId;
       if (trackIds.has(id)) continue;
-      if (trackRole(track) === 'source') continue;
       const definition = { ...track, id, kind: 'audio', label: text(track?.label) ?? id } as TrackDefinition;
       // Incompatible parent rows keep their kind and clips. The child audio
       // gets its own lane, outside the occurrence's visual group.
@@ -363,11 +354,15 @@ function groupedTracksFor(
     const rawTracks = Array.isArray(timeline.tracks) ? timeline.tracks : [];
     const visualTracks: TrackDefinition[] = [];
     const sourceIds = new Set<string>();
+    const occurrenceStatus = composition.contract.occurrences.find(
+      (entry) => entry.occurrence_id === occurrence.occurrenceId,
+    )?.status;
     const addVisual = (id: string, track: JsonObject = {}): void => {
       if (sourceIds.has(id)) return;
       sourceIds.add(id);
       visualTracks.push({
         ...track,
+        ...(track.status === undefined && occurrenceStatus !== undefined ? { status: occurrenceStatus } : {}),
         id: `${occurrence.occurrenceId}~${id}`,
         kind: 'visual',
         label: text(track.label) ?? id,
@@ -416,7 +411,7 @@ function isAudioClip(
 ): boolean {
   const trackId = text(rawClip.track) ?? occurrence.trackId ?? 'video';
   const parentTrack = parentTracks.find((track) => track.id === trackId);
-  const timeline = outputTimeline(childTimeline(occurrence));
+  const timeline = childTimeline(occurrence);
   const childTrack = (Array.isArray(timeline.tracks) ? timeline.tracks : [])
     .map(record)
     .find((track) => track?.id === trackId);
@@ -522,6 +517,7 @@ function projectClip(
   const app = record(rawClip.app) ?? {};
   const projected: TimelineClip = {
     id,
+    ...(rawClip.status !== undefined ? { status: rawClip.status as TimelineClip['status'] } : {}),
     ...(typeof rawClip.enabled === 'boolean' ? { enabled: rawClip.enabled } : {}),
     ...(typeof rawClip.active === 'boolean' ? { active: rawClip.active } : {}),
     ...(typeof rawClip.disabled === 'boolean' ? { disabled: rawClip.disabled } : {}),

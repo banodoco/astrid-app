@@ -858,7 +858,7 @@ export class AstridRuntimeClient {
   }
 
   async getProject(projectId: string): Promise<Project> {
-    return this.withSession(() => this.client.getProject(projectId));
+    return this.withDocumentSession((client, authority) => client.getProject(projectId, authority));
   }
 
   async hasSelectedWorkspaceProject(projectId: string): Promise<boolean> {
@@ -1228,7 +1228,7 @@ export class AstridRuntimeClient {
 
   /** Canonical Runtime variant page; the opaque cursor is caller-owned. */
   async listVariants(generationId: string, cursor?: string, limit = 50): Promise<Page<GenerationVariant>> {
-    return this.withSession(() => this.client.listVariants(generationId, cursor, limit));
+    return this.withDocumentSession((client, authority) => client.listVariants(generationId, cursor, limit, authority));
   }
 
   async markVariantViewed(variantId: string): Promise<MutationResult<GenerationVariant>> {
@@ -1253,7 +1253,7 @@ export class AstridRuntimeClient {
   }
 
   async getTask(taskId: string): Promise<Task> {
-    return this.withSession(() => this.client.getTask(taskId));
+    return this.withDocumentSession((client, authority) => client.getTask(taskId, authority));
   }
 
   async listProjectTasks(projectId: string, cursor?: string, limit = 50): Promise<Page<Task>> {

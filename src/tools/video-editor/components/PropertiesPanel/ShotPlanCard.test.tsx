@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ShotPlanCard, ShotPlanStatusChip } from './ShotPlanCard';
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter';
@@ -78,6 +78,14 @@ describe('ShotPlanCard', () => {
     render(<ShotPlanCard plan={plan} shotName="Opening" config={config} occurrences={[]} />);
     expect(screen.getByText('grade', { selector: 'span' }).closest('li')).toHaveTextContent('waiting');
     expect(screen.getByText('intro · approved')).toBeInTheDocument();
+  });
+
+  it('uses the host read resolver for an unplaced media reference and never renders the managed id as a URL', async () => {
+    const resolveAssetUrl = vi.fn(async () => '/unplaced.png');
+    render(<ShotPlanCard shotName="Opening" plan={{ inputs: [{ media: 'sha256:unplaced', note: 'Still not on the timeline' }] }}
+      assetResolver={{ resolveAssetUrl }} />);
+    await waitFor(() => expect(resolveAssetUrl).toHaveBeenCalledWith('sha256:unplaced'));
+    expect(await screen.findByRole('img')).toHaveAttribute('src', '/unplaced.png');
   });
 
   it('colours plan states and flattens the overall note to one-line hover', () => {

@@ -131,8 +131,9 @@ function inputView(input: RecordValue, props: CardProps, occurrence?: CanonicalS
 function MaterialThumbnail({ material, label, resolver }: {
   material?: Material; label: string; resolver?: VideoEditorAssetResolver;
 }) {
-  const immediate = material?.thumbnail || material?.src;
   const token = material?.token;
+  const candidate = material?.thumbnail || material?.src;
+  const immediate = candidate !== token ? candidate : undefined;
   const [resolved, setResolved] = useState<{ token: string; url: string } | null>(null);
   useEffect(() => {
     if (immediate || !token || !resolver?.resolveAssetUrl) return;

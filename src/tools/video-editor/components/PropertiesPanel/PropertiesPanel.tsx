@@ -3,7 +3,7 @@ import { getEffectiveClipVolume } from '@/tools/video-editor/lib/clip-volume.ts'
 import { TimelineItemSelectionSummary } from './TimelineItemSelectionSummary.tsx';
 import { EMPTY_TIMELINE_DATA_ITEMS } from '@/shared/state/selectionStore.ts';
 import { useOptionalAgentChatBridge } from '@/shared/contexts/AgentChatContext.tsx';
-import { Fragment, memo, useEffect, useMemo, useRef, type ComponentType, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, type ComponentType, type ReactNode } from 'react';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { BulkClipPanel } from '@/tools/video-editor/components/PropertiesPanel/BulkClipPanel.tsx';
 import { TrackInspector } from './TrackInspector.tsx';
@@ -190,7 +190,7 @@ function ShotOccurrenceInspectorSection({ target, plan }: { target: NonNullable<
       <ShotPlanCard
         plan={plan}
         shotName={target.shotName ?? target.shotId ?? ''}
-        occurrenceId={target.occurrenceId}
+        occurrenceId={target.occurrenceId ?? undefined}
         config={resolvedConfig}
         occurrences={runtime?.shots?.canonicalOccurrences}
         assetResolver={runtime?.assetResolver}

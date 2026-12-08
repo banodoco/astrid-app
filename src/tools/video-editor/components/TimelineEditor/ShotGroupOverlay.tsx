@@ -7,6 +7,7 @@ import {
   TIME_RULER_HEIGHT,
 } from './timeline-canvas-constants.ts';
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
+import { TimelineStatusChip, useTimelineStatusRecord } from './TrackLabel.tsx';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
 
 export interface PositionedShotGroup {
@@ -37,6 +38,11 @@ export interface PositionedShotGroup {
 // light version of it; hydration deepens it to the full frame.
 function isPendingShotGroup(group: PositionedShotGroup): boolean {
   return group.pending === true && !group.canonicalIdentity;
+}
+
+function ShotBandStatusChip({ occurrence }: { occurrence: CanonicalShotOccurrence }) {
+  const status = useTimelineStatusRecord(occurrence.status);
+  return <TimelineStatusChip status={status} />;
 }
 
 interface ShotGroupLabelsProps {
@@ -172,10 +178,11 @@ export const ShotGroupLabels = React.memo(function ShotGroupLabels({
             }}
           >
             <span
-              className={cn('pointer-events-none absolute inset-x-2 top-1/2 -translate-y-1/2 truncate text-[10px] font-medium group-hover/shot-label:opacity-100 group-focus-within/shot-label:opacity-100', !isHovered && 'opacity-0')}
+              className={cn('pointer-events-none absolute inset-x-2 top-1/2 flex -translate-y-1/2 items-center gap-1 text-[10px] font-medium group-hover/shot-label:opacity-100 group-focus-within/shot-label:opacity-100', !isHovered && 'opacity-0')}
               style={{ color: `color-mix(in srgb, white 92%, ${group.color})` }}
             >
-              {group.shotName}
+              {group.canonicalIdentity && <ShotBandStatusChip occurrence={group.canonicalIdentity} />}
+              <span className="truncate">{group.shotName}</span>
             </span>
             <div className={cn('pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 group-hover/shot-label:opacity-100 group-focus-within/shot-label:opacity-100', !isHovered && 'opacity-0')}>
               {showTouchActions && (

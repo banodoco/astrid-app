@@ -1266,6 +1266,45 @@ describe('PropertiesPanel — data item inspector dispatch', () => {
     expect(screen.queryByTestId('mock-clip-panel')).not.toBeInTheDocument();
   });
 
+  it('shows the shot plan stored on the occurrence revision, read-only', () => {
+    const editorData = createDataTargetEditorData({
+      inspectorTarget: {
+        kind: 'shotOccurrence',
+        occurrenceId: 'occurrence-opening',
+        shotId: 'shot-opening',
+        revisionId: 'revision-opening',
+        shotName: 'Opening',
+        trackId: 'picture',
+        start: 1,
+        end: 5,
+      },
+    });
+    useTimelineEditorDataMock.mockReturnValue({
+      ...editorData,
+      selectedClip: null,
+      selectedClipIds: new Set<string>(),
+      selectedTrackId: 'picture',
+    });
+    useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      shots: {
+        canonicalOccurrences: [{
+          occurrenceId: 'occurrence-opening',
+          revision: { metadata: { plan: {
+            line: 'Hey, this is Astrid.', intent: 'Open on the real app', on_screen: ['Morpheus', 'Trinity'], status: 'planned',
+          } } },
+        }],
+      },
+    });
+
+    render(<PropertiesPanel />);
+
+    const plan = screen.getByTestId('shot-plan-inspector');
+    expect(plan).toHaveTextContent('Hey, this is Astrid.');
+    expect(plan).toHaveTextContent('Open on the real app');
+    expect(plan).toHaveTextContent('Morpheus, Trinity');
+    expect(plan).toHaveTextContent('planned');
+  });
+
   it('resolves lane items from the patched lane plane, not the store dataLanes (R1)', () => {
     // Store: frozen-empty `dataLanes` default. Only the render-side plane
     // — the same one the canvas renders via useDataLanes — carries lanes.

@@ -500,6 +500,15 @@ function projectClip(
     .some((value) => typeof value === 'number' && Number.isFinite(value));
   const sourceTrack = text(rawClip.track) ?? occurrence.trackId ?? 'video';
   const parentTrack = parentTracks.find((track) => track.id === sourceTrack);
+  // Shared audio lanes are layout, not status authority. Resolve each clip
+  // against its authored child track before falling back to the occurrence.
+  const timeline = childTimeline(occurrence);
+  const childTrack = (Array.isArray(timeline.tracks) ? timeline.tracks : [])
+    .map(record).find((entry) => entry?.id === sourceTrack);
+  const sourceTrackStatus = (childTrack ?? parentTrack)?.status;
+  const projectedStatus = rawClip.status !== undefined ? rawClip.status
+    : isAudio ? (sourceTrackStatus !== undefined ? sourceTrackStatus : occurrence.status ?? 'output')
+      : undefined;
   const track = audioTrackIds.has(sourceTrack) && (!parentTrack || parentTrack.kind === 'audio')
     ? sourceTrack
     : `${occurrence.occurrenceId}~${sourceTrack}`;
@@ -517,7 +526,7 @@ function projectClip(
   const app = record(rawClip.app) ?? {};
   const projected: TimelineClip = {
     id,
-    ...(rawClip.status !== undefined ? { status: rawClip.status as TimelineClip['status'] } : {}),
+    ...(projectedStatus !== undefined ? { status: projectedStatus as TimelineClip['status'] } : {}),
     ...(typeof rawClip.enabled === 'boolean' ? { enabled: rawClip.enabled } : {}),
     ...(typeof rawClip.active === 'boolean' ? { active: rawClip.active } : {}),
     ...(typeof rawClip.disabled === 'boolean' ? { disabled: rawClip.disabled } : {}),

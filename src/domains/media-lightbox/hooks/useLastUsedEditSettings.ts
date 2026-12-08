@@ -1,10 +1,9 @@
 import type { Generation, GenerationVariant, Project, Task } from '@/integrations/runtime/generated';
 import { toObjectRecord } from '@/shared/lib/jsonRecord';
-import { useCallback, useEffect, useMemo } from 'react';
-import { useToolSettings } from '@/shared/hooks/settings/useToolSettings';
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import { getSettingsStore } from '@/shared/settings/instance';
+import { sameSettingsAuthority, toolPreferencesRef } from '@/shared/settings/settingsStore';
 import { SETTINGS_IDS } from '@/shared/lib/settingsIds';
-import { deepEqual } from '@/shared/lib/utils/deepEqual';
-import { createEntityStore, type EntityStoreApi } from '@/shared/state/createEntityStore';
 
 import {
   type LastUsedEditSettings,
@@ -107,11 +106,6 @@ export function resolvePublishedEditCount(
     : { kind: 'absent' };
 }
 
-const STORAGE_KEY_PROJECT = (projectId: string) => `lightbox-edit-last-used-${projectId}`;
-const STORAGE_KEY_GLOBAL = 'lightbox-edit-last-used-global';
-const DISABLED_ENTITY_ID = '__lightbox-last-used-disabled__';
-const LAST_USED_DOMAIN_KEY = 'lightbox-last-used-edit-settings';
-
 interface UseLastUsedEditSettingsReturn {
   lastUsed: LastUsedEditSettings;
   updateLastUsed: (settings: Partial<LastUsedEditSettings>) => void;
@@ -123,186 +117,87 @@ interface UseLastUsedEditSettingsProps {
   enabled?: boolean;
 }
 
-interface LastUsedStoreRuntime {
-  updateDbSettingsRef: {
-    current: ((scope: 'user' | 'project' | 'shot', settings: Partial<LastUsedEditSettings>) => Promise<void>) | null;
-  };
-}
-
-function hasSettingsChanged(prev: LastUsedEditSettings, next: LastUsedEditSettings): boolean {
-  return !deepEqual(prev, next);
-}
-
 function withCurrentVideoEditSubMode(settings: LastUsedEditSettings): LastUsedEditSettings {
   const videoEditSubMode = parseVideoEditSubMode(settings.videoEditSubMode)
     ?? DEFAULT_LAST_USED.videoEditSubMode;
   return videoEditSubMode === settings.videoEditSubMode ? settings : { ...settings, videoEditSubMode };
 }
 
-function readLocalStorageSettings(projectId: string | null): LastUsedEditSettings {
-  if (!projectId) {
-    return DEFAULT_LAST_USED;
-  }
-
-  try {
-    const projectStored = localStorage.getItem(STORAGE_KEY_PROJECT(projectId));
-    if (projectStored) {
-      return withCurrentVideoEditSubMode({ ...DEFAULT_LAST_USED, ...JSON.parse(projectStored) });
-    }
-
-    const globalStored = localStorage.getItem(STORAGE_KEY_GLOBAL);
-    if (globalStored) {
-      return withCurrentVideoEditSubMode({ ...DEFAULT_LAST_USED, ...JSON.parse(globalStored) });
-    }
-  } catch {
-    // Ignore storage corruption and fall back to defaults.
-  }
-
-  return DEFAULT_LAST_USED;
-}
-
-function writeLocalStorageSettings(projectId: string, settings: LastUsedEditSettings): void {
-  try {
-    localStorage.setItem(STORAGE_KEY_PROJECT(projectId), JSON.stringify(settings));
-    localStorage.setItem(STORAGE_KEY_GLOBAL, JSON.stringify(settings));
-  } catch {
-    // Ignore storage write failures; DB sync remains best effort.
-  }
-}
-
-let lastUsedStoreCache:
-  | {
-      store: EntityStoreApi<LastUsedEditSettings>;
-      runtime: LastUsedStoreRuntime;
-    }
-  | null = null;
-
-function getLastUsedStore(): {
-  store: EntityStoreApi<LastUsedEditSettings>;
-  runtime: LastUsedStoreRuntime;
-} {
-  if (lastUsedStoreCache) {
-    return lastUsedStoreCache;
-  }
-
-  const runtime: LastUsedStoreRuntime = {
-    updateDbSettingsRef: { current: null },
-  };
-
-  const store = createEntityStore<LastUsedEditSettings>({
-    toolId: LAST_USED_DOMAIN_KEY,
-    defaults: DEFAULT_LAST_USED,
-    load: async (entityId) => ({
-      db: null,
-      lastUsed: entityId === DISABLED_ENTITY_ID ? null : readLocalStorageSettings(entityId),
-    }),
-    save: async (entityId, data) => {
-      if (entityId === DISABLED_ENTITY_ID) {
-        return;
-      }
-
-      writeLocalStorageSettings(entityId, data);
-      try {
-        await runtime.updateDbSettingsRef.current?.('user', data);
-      } catch {
-        // Preserve local writes even if cross-device sync fails.
-      }
-    },
-  });
-
-  lastUsedStoreCache = { store, runtime };
-  return lastUsedStoreCache;
-}
-
-export function useLastUsedEditSettings({
-  projectId,
-  enabled = true,
-}: UseLastUsedEditSettingsProps): UseLastUsedEditSettingsReturn {
-  const entityId = enabled && projectId ? projectId : null;
-  const activeEntityId = entityId ?? DISABLED_ENTITY_ID;
-  const { store, runtime } = useMemo(() => getLastUsedStore(), []);
-
-  const {
-    settings: dbSettings,
-    isLoading: isDbLoading,
-    update: updateDbSettings,
-  } = useToolSettings<LastUsedEditSettings>(SETTINGS_IDS.LIGHTBOX_EDIT, {
-    projectId: projectId || undefined,
-    enabled: enabled && !!projectId,
-  });
-
-  runtime.updateDbSettingsRef.current = updateDbSettings;
-
-  const entity = store.useEntity(activeEntityId);
-  const storeState = store.getState();
-  const bootstrapEntity = storeState.bootstrapEntity;
-  const updateStoredFields = storeState.updateFields;
-  const saveStoredEntityImmediately = storeState.saveImmediate;
-  const reloadStoredEntity = storeState.reloadEntity;
-  const fallbackLastUsed = useMemo(
-    () => (entityId ? readLocalStorageSettings(entityId) : DEFAULT_LAST_USED),
-    [entityId]
-  );
-
+/** Saved choices win. Publication history is a read-only seed and is never copied back into preferences. */
+export function useLastUsedEditSettings({ projectId, enabled = true }: UseLastUsedEditSettingsProps): UseLastUsedEditSettingsReturn {
+  const store = getSettingsStore();
+  const active = enabled && !!projectId;
+  const projectRef = useMemo(() => toolPreferencesRef<LastUsedEditSettings>(SETTINGS_IDS.LIGHTBOX_EDIT, projectId), [projectId]);
+  const globalRef = useMemo(() => toolPreferencesRef<LastUsedEditSettings>(SETTINGS_IDS.LIGHTBOX_EDIT), []);
+  const [, changed] = useReducer(value => value + 1, 0);
   useEffect(() => {
-    if (!entityId) {
-      return;
-    }
+    if (!active) return;
+    const project = store.subscribe(projectRef, changed);
+    const global = store.subscribe(globalRef, changed);
+    return () => { project(); global(); };
+  }, [store, projectRef, globalRef, active]);
 
-    void reloadStoredEntity(entityId).catch(() => {});
-  }, [entityId, reloadStoredEntity]);
-
+  const project = active ? store.readSetting(projectRef) : null;
+  const global = active ? store.readSetting(globalRef) : null;
+  const owner = project?.authority ?? null;
+  const scope = JSON.stringify([projectId, owner]);
+  const [pending, setPending] = useState<{ scope: string; updates: Partial<LastUsedEditSettings> } | null>(null);
+  const [history, setHistory] = useState<{ scope: string; value: EditCountHistory } | null>(null);
   useEffect(() => {
-    if (!entityId) {
-      return;
-    }
+    if (!active || !projectId || !owner) return;
+    let cancelled = false;
+    const read = () => {
+      void store.loadPublishedHistory(projectId).then(value => {
+        if (!cancelled && sameSettingsAuthority(owner, store.getAuthority())) {
+          setHistory({ scope, value: { kind: 'complete', project: value.project, entries: value.entries } });
+        }
+      }).catch(() => { if (!cancelled) setHistory({ scope, value: { kind: 'unavailable' } }); });
+    };
+    read();
+    window.addEventListener('focus', read);
+    return () => { cancelled = true; window.removeEventListener('focus', read); };
+  }, [active, owner, projectId, scope, store]);
 
-    const localSettings = readLocalStorageSettings(entityId);
-    const dbSnapshot = dbSettings
-      ? withCurrentVideoEditSubMode({ ...localSettings, ...dbSettings })
-      : null;
-    const currentEntity = store.getState().entities[entityId];
-    const nextSeed = dbSnapshot ?? localSettings;
+  // Project presence, not a truthy field or merged default, decides whether global preferences apply.
+  const saved = project?.status === 'ready' ? (project.present ? project : global) : project;
+  const raw = saved?.status === 'ready' ? saved.value : undefined;
+  const savedCount: SavedEditCount = saved?.status !== 'ready' || (saved.present && !raw)
+    ? { kind: 'unavailable' }
+    : raw && Object.prototype.hasOwnProperty.call(raw, 'numGenerations')
+      ? { kind: 'present', count: raw.numGenerations } : { kind: 'absent' };
+  const selected = resolvePublishedEditCount({ projectId: projectId ?? '', realmId: owner?.realm_id ?? '' }, savedCount,
+    history?.scope === scope ? history.value : { kind: 'unavailable' });
+  const lastUsed = useMemo(() => active ? withCurrentVideoEditSubMode({
+    ...DEFAULT_LAST_USED,
+    ...raw,
+    numGenerations: selected.kind === 'published' || selected.kind === 'saved' ? selected.count : DEFAULT_LAST_USED.numGenerations,
+    ...(pending?.scope === scope ? pending.updates : {}),
+  }) : DEFAULT_LAST_USED, [active, raw, selected.kind, 'count' in selected ? selected.count : undefined, pending, scope]);
 
-    if (
-      currentEntity
-      && currentEntity.loaded
-      && currentEntity.hasPersistedData === (dbSnapshot !== null)
-      && deepEqual(currentEntity.cleanSnapshot, nextSeed)
-    ) {
-      return;
-    }
-
-    bootstrapEntity({
-      entityId,
-      db: dbSnapshot,
-      lastUsed: localSettings,
-    });
-  }, [bootstrapEntity, dbSettings, entityId, store]);
-
+  const persistUpdates = useCallback((updates: Partial<LastUsedEditSettings>): boolean => {
+    if (!active || !owner || !sameSettingsAuthority(owner, store.getAuthority())) return false;
+    const project = store.readSetting(projectRef);
+    const global = store.readSetting(globalRef);
+    // Do not turn failed/unfinished reads into an empty preference record.
+    if (project.status !== 'ready' || (!project.present && global.status !== 'ready')) return false;
+    const original = project.present ? project.value : global.value;
+    store.setForAuthority(projectRef, { ...original, ...updates }, owner);
+    // Keep the historical global fallback in step with the explicit saved choices,
+    // without materializing defaults or the count derived from a publication.
+    if (global.status === 'ready') store.setForAuthority(globalRef, { ...original, ...updates }, owner);
+    return true;
+  }, [active, globalRef, owner, projectRef, store]);
   const updateLastUsed = useCallback((updates: Partial<LastUsedEditSettings>) => {
-    if (!entityId) {
-      return;
+    if (!active || !owner || !sameSettingsAuthority(owner, store.getAuthority())) return;
+    if (!persistUpdates(updates)) {
+      setPending(current => ({ scope, updates: { ...(current?.scope === scope ? current.updates : {}), ...updates } }));
     }
+  }, [active, owner, persistUpdates, scope, store]);
+  useEffect(() => {
+    if (pending?.scope === scope && persistUpdates(pending.updates)) setPending(null);
+  }, [pending, scope, persistUpdates, project?.status, global?.status]);
 
-    const currentSettings = store.getState().entities[entityId]?.settings ?? readLocalStorageSettings(entityId);
-    const nextSettings = { ...currentSettings, ...updates };
-    if (!hasSettingsChanged(currentSettings, nextSettings)) {
-      return;
-    }
-
-    updateStoredFields(entityId, updates);
-    void saveStoredEntityImmediately(entityId).catch(() => {});
-  }, [entityId, saveStoredEntityImmediately, store, updateStoredFields]);
-
-  const currentEntity = entityId ? store.getState().entities[entityId] : undefined;
-  const lastUsed = entityId
-    ? (currentEntity?.loaded ? entity.settings : fallbackLastUsed)
-    : DEFAULT_LAST_USED;
-
-  return useMemo(() => ({
-    lastUsed,
-    updateLastUsed,
-    isLoading: !!entityId && isDbLoading,
-  }), [entityId, isDbLoading, lastUsed, updateLastUsed]);
+  return useMemo(() => ({ lastUsed, updateLastUsed,
+    isLoading: active && (project?.status === 'loading' || global?.status === 'loading'),
+  }), [active, global?.status, lastUsed, project?.status, updateLastUsed]);
 }

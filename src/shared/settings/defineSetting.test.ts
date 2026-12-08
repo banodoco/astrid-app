@@ -99,3 +99,26 @@ describe('runtimeKeyPart', () => {
     expect(runtimeKeyPart('My Ext/Name_1.v2')).toBe('my-ext-name_1.v2');
   });
 });
+
+describe('project, draft and boot declaration scopes', () => {
+  it('requires an exact project id and never truncates or normalizes it', () => {
+    const declaration = defineSetting({ id: 'tool.new-scope.test', scope: 'project', default: {} });
+    expect(() => declaration.ref()).toThrow('scope id');
+    const a = declaration.ref('Project/A');
+    const b = declaration.ref('project-a');
+    expect(a).toMatchObject({ scope: 'project', scopeId: 'Project/A', ownerBound: true });
+    expect(a.group).not.toBe(b.group);
+  });
+
+  it('gives each draft declaration a separate recovery slot in its project', () => {
+    const a = defineSetting({ id: 'draft.a.test', scope: 'draft', default: '' }).ref('project');
+    const b = defineSetting({ id: 'draft.b.test', scope: 'draft', default: '' }).ref('project');
+    expect(a.group).not.toBe(b.group);
+    expect(a).toMatchObject({ scope: 'draft', scopeId: 'project', ownerBound: true });
+  });
+
+  it('keeps an explicit boot key behind the same declarations API', () => {
+    const boot = defineSetting({ id: 'boot.entry.test', scope: 'boot', default: false, legacyKey: 'astrid:prefers-app' }).ref();
+    expect(boot).toMatchObject({ scope: 'boot', group: 'boot', field: 'astrid:prefers-app' });
+  });
+});

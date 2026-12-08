@@ -909,13 +909,15 @@ describe('AstridRuntimeClient conditional extension app-state writes', () => {
     expect(puts[0].headers['Idempotency-Key']).toBeTruthy();
   });
 
-  it('refuses missing, malformed and non-extension conditions before any transport', async () => {
+  it('refuses missing and malformed conditions before transport, and forwards a valid non-extension condition', async () => {
     const { client, puts, requests } = appStateClient();
     await expect(client.updateUserAppState('ext.demo', {}, 0)).rejects.toThrow('expected_authority');
     await expect(client.updateUserAppState('ext.demo', {}, 0, { ...verifiedAuthority, runtime_session_id: '' })).rejects.toThrow('expected_authority');
-    await expect(client.updateUserAppState('ui.panes', {}, 0, verifiedAuthority)).rejects.toThrow('expected_authority');
     expect(puts).toEqual([]);
     expect(requests).toEqual([]);
+    await expect(client.updateUserAppState('ui.panes', {}, 0, verifiedAuthority)).resolves.toMatchObject({ version: 1 });
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ content: {}, expected_version: 0, expected_authority: verifiedAuthority });
   });
 
   it('preserves ordinary non-extension PUT serialization and idempotency', async () => {

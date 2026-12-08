@@ -85,6 +85,29 @@ export interface RuntimeIdentityBinding {
   runtimeInstanceId: string;
 }
 
+/** Complete publication evidence read under one receiving authority. */
+export interface PublishedGenerationHistory {
+  authority: Readonly<AppStateAuthority>;
+  project: Project;
+  entries: Array<{ generation: Generation; variant: GenerationVariant; task: Task }>;
+}
+
+function freezeAppStateAuthority(authority: AppStateAuthority): Readonly<AppStateAuthority> {
+  const frozen = Object.freeze({ ...authority });
+  if (Object.keys(frozen).length !== 4
+    || [frozen.actor_id, frozen.realm_id, frozen.runtime_instance_id, frozen.runtime_session_id]
+      .some(value => typeof value !== 'string' || value.length === 0)) {
+    throw new Error('expected_authority must contain the four verified identity fields');
+  }
+  return frozen;
+}
+
+function requireSameAuthority(expected: AppStateAuthority | undefined, actual: AppStateAuthority): void {
+  if (expected && (Object.keys(actual) as Array<keyof AppStateAuthority>).some(key => actual[key] !== expected[key])) {
+    throw new Error('Settings expected_authority changed; original work retained');
+  }
+}
+
 function configuredRuntimeIdentity(): RuntimeIdentityBinding | undefined {
   const actorId = import.meta.env.VITE_WORKSPACE_RUNTIME_EXPECTED_ACTOR_ID?.trim();
   const realmId = import.meta.env.VITE_WORKSPACE_RUNTIME_EXPECTED_REALM_ID?.trim();
@@ -939,20 +962,71 @@ export class AstridRuntimeClient {
   }
 
   /** One actor-owned app-state record (absent reads as version 0 with null content). */
-  async getUserAppState(key: string) { return this.withSession(() => this.client.getUserAppState(key)); }
+  async getUserAppState(key: string, expectedAuthority?: AppStateAuthority) {
+    const authority = expectedAuthority === undefined ? undefined : freezeAppStateAuthority(expectedAuthority);
+    // Omitted conditions retain the existing API; migrated consumers always supply their verified owner.
+    return this.withSession(() => this.client.getUserAppState(key, authority), authority === undefined);
+  }
   async updateUserAppState(key: string, content: Record<string, unknown>, expectedVersion: number, expectedAuthority?: AppStateAuthority) {
-    if (key.startsWith('ext.') !== (expectedAuthority !== undefined)) {
-      throw new Error('expected_authority is required for extension app-state and forbidden otherwise');
+    if (key.startsWith('ext.') && expectedAuthority === undefined) {
+      throw new Error('expected_authority is required for extension app-state');
     }
     // Capture the caller's verified authority before negotiation or mutation awaits.
     // Never derive a replacement condition from a later session.
-    const authority = expectedAuthority === undefined ? undefined : Object.freeze({ ...expectedAuthority });
-    if (authority !== undefined && (Object.keys(authority).length !== 4
-      || [authority.actor_id, authority.realm_id, authority.runtime_instance_id, authority.runtime_session_id]
-        .some(value => typeof value !== 'string' || value.length === 0))) {
-      throw new Error('expected_authority must contain the four verified identity fields');
-    }
+    const authority = expectedAuthority === undefined ? undefined : freezeAppStateAuthority(expectedAuthority);
     return this.withMutation(() => this.client.updateUserAppState(key, content, expectedVersion, idempotencyKey(), authority));
+  }
+
+  async getAppStateAuthority(): Promise<Readonly<AppStateAuthority>> {
+    return this.withDocumentSession(async (_client, authority) => authority);
+  }
+
+  /** Do not combine separately negotiated pages or use a gallery's truncated projection as complete history. */
+  async getPublishedGenerationHistory(projectId: string, expectedAuthority: AppStateAuthority): Promise<PublishedGenerationHistory> {
+    const expected = freezeAppStateAuthority(expectedAuthority);
+    return this.withDocumentSession(async (client, authority) => {
+      requireSameAuthority(expected, authority);
+      const project = await client.getProject(projectId, expected);
+      if (project.project_id !== projectId || project.realm_id !== expected.realm_id || project.archived) {
+        throw new Error('Generation history project scope changed');
+      }
+      const allPages = async <T>(read: (cursor?: string) => Promise<Page<T>>): Promise<T[]> => {
+        const items: T[] = [];
+        const cursors = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const page = await read(cursor);
+          items.push(...page.items);
+          cursor = page.next_cursor ?? undefined;
+          if (cursor !== undefined) {
+            if (!cursor || cursors.has(cursor)) throw new Error('Generation history pagination did not advance');
+            cursors.add(cursor);
+          }
+        } while (cursor !== undefined);
+        return items;
+      };
+      const generations = await allPages(cursor => client.listGenerations(projectId, cursor, 200, {}, expected));
+      const tasks = new Map<string, Task>();
+      const entries: PublishedGenerationHistory['entries'] = [];
+      for (const generation of generations) {
+        if (generation.project_id !== projectId) throw new Error('Generation history scope changed');
+        const variants = await allPages(cursor => client.listVariants(generation.generation_id, cursor, 200, expected));
+        for (const variant of variants) {
+          if (variant.generation_id !== generation.generation_id) throw new Error('Generation variant scope changed');
+          // An appended result owns its source task independently of the original generation.
+          const taskId = variant.metadata.source_task_id;
+          if (typeof taskId !== 'string' || !taskId || !variant.object_id) continue;
+          let task = tasks.get(taskId);
+          if (!task) {
+            task = await client.getTask(taskId, expected);
+            if (task.task_id !== taskId || task.project_id !== projectId) throw new Error('Generation source task scope changed');
+            tasks.set(taskId, task);
+          }
+          entries.push({ generation, variant, task });
+        }
+      }
+      return { authority: expected, project, entries };
+    });
   }
 
   /** Bind every document request, including unfiltered lists and id-only reads/updates
@@ -995,8 +1069,12 @@ export class AstridRuntimeClient {
   async listDocuments(projectId: string, cursor?: string, limit = 50, kind?: string) {
     return this.withDocumentSession((client, authority) => client.listDocuments(projectId, cursor, limit, kind, authority));
   }
-  async getDocument(projectId: string, documentId: string) {
-    return this.withDocumentSession((client, authority) => client.getDocument(projectId, documentId, authority));
+  async getDocument(projectId: string, documentId: string, expectedAuthority?: AppStateAuthority) {
+    const expected = expectedAuthority === undefined ? undefined : freezeAppStateAuthority(expectedAuthority);
+    return this.withDocumentSession((client, authority) => {
+      requireSameAuthority(expected, authority);
+      return client.getDocument(projectId, documentId, expected ?? authority);
+    });
   }
   async getProjectVerifiedDocument(projectId: string, pin: DocumentPin) {
     const originalPin = { ...pin };
@@ -1028,11 +1106,19 @@ export class AstridRuntimeClient {
       return result;
     });
   }
-  async createDocument(projectId: string, documentId: string, kind: string, content: unknown, key: string) {
-    return this.withDocumentSession((client, authority) => client.createDocument(projectId, documentId, kind, content, key, authority), true);
+  async createDocument(projectId: string, documentId: string, kind: string, content: unknown, key: string, expectedAuthority?: AppStateAuthority) {
+    const expected = expectedAuthority === undefined ? undefined : freezeAppStateAuthority(expectedAuthority);
+    return this.withDocumentSession((client, authority) => {
+      requireSameAuthority(expected, authority);
+      return client.createDocument(projectId, documentId, kind, content, key, expected ?? authority);
+    }, true);
   }
-  async updateDocument(projectId: string, documentId: string, version: number, content: unknown, key: string) {
-    return this.withDocumentSession((client, authority) => client.updateDocument(projectId, documentId, version, key, content, undefined, authority), true);
+  async updateDocument(projectId: string, documentId: string, version: number, content: unknown, key: string, expectedAuthority?: AppStateAuthority) {
+    const expected = expectedAuthority === undefined ? undefined : freezeAppStateAuthority(expectedAuthority);
+    return this.withDocumentSession((client, authority) => {
+      requireSameAuthority(expected, authority);
+      return client.updateDocument(projectId, documentId, version, key, content, undefined, expected ?? authority);
+    }, true);
   }
 
   async getProjectTimeline(projectId: string, timelineId: string): Promise<Record<string, unknown>> {

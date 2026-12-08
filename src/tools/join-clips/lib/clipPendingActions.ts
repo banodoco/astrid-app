@@ -1,11 +1,12 @@
 import { normalizeAndPresentError } from '@/shared/lib/errorHandling/runtimeError';
 import {
-  getPendingJoinClipsCandidateKeys,
-  getPendingJoinClipsStorageKey,
+  acknowledgePendingJoinClips,
   isPendingJoinClipInScope,
+  parsePendingJoinClips,
+  readPendingJoinClipDocument,
   type PendingJoinClipEntry,
+  type PendingJoinClipScope,
 } from '@/shared/lib/joinClips/pendingQueue';
-import { consumeJoinClipsIntents } from '@/shared/lib/joinClips/intentStore';
 import { generateUUID } from '@/shared/lib/taskCreation';
 import {
   operationFailure,
@@ -16,58 +17,6 @@ import type { VideoClip } from '../clipTypes';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
 
 const PENDING_CLIPS_TTL_MS = 5 * 60 * 1000;
-
-interface PendingJoinClipParseResult {
-  entries: PendingJoinClipEntry[];
-  invalidCount: number;
-}
-
-function parsePendingJoinClips(raw: string): PendingJoinClipParseResult | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-
-  if (!Array.isArray(parsed)) {
-    return null;
-  }
-
-  const entries: PendingJoinClipEntry[] = [];
-  let invalidCount = 0;
-  for (const value of parsed) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      invalidCount += 1;
-      continue;
-    }
-
-    const candidate = value as Record<string, unknown>;
-    if (
-      typeof candidate.videoUrl !== 'string'
-      || typeof candidate.generationId !== 'string'
-      || typeof candidate.timestamp !== 'number'
-      || !Number.isFinite(candidate.timestamp)
-    ) {
-      invalidCount += 1;
-      continue;
-    }
-
-    entries.push({
-      videoUrl: candidate.videoUrl,
-      generationId: candidate.generationId,
-      timestamp: candidate.timestamp,
-      ...(typeof candidate.thumbnailUrl === 'string' && candidate.thumbnailUrl.length > 0
-        ? { thumbnailUrl: candidate.thumbnailUrl }
-        : {}),
-      ...(typeof candidate.projectId === 'string' && candidate.projectId.length > 0
-        ? { projectId: candidate.projectId }
-        : {}),
-    });
-  }
-
-  return { entries, invalidCount };
-}
 
 /** Create a throwaway <video> to read duration from a URL. */
 function getVideoDurationFromUrl(videoUrl: string): Promise<number> {
@@ -82,8 +31,8 @@ function getVideoDurationFromUrl(videoUrl: string): Promise<number> {
 }
 
 /**
- * Reads and consumes pending join clips from localStorage.
- * Returns deferred actions that are applied to clip state later.
+ * Prepares pending join clips from the actor-private Runtime document.
+ * Returns deferred actions; nothing is consumed until a Runtime acknowledgement.
  * Placement is intentionally not resolved here because only the consumer has
  * the previous clip array needed to choose fill-vs-append.
  */
@@ -124,90 +73,69 @@ async function toPendingClipActions(
   return actions;
 }
 
+export interface PendingJoinClipAcknowledgement {
+  scope: PendingJoinClipScope;
+  documentId: string;
+  version: number;
+  entryIds: readonly string[];
+  acknowledge(): Promise<void>;
+}
+
+type PendingClipPreparation = OperationResult<PendingClipAction[]> & {
+  acknowledgement?: PendingJoinClipAcknowledgement;
+};
+
 export async function tryConsumePendingJoinClips(
   options: ConsumePendingJoinClipsOptions = {},
-): Promise<OperationResult<PendingClipAction[]>> {
+): Promise<PendingClipPreparation> {
   const projectId = options.projectId ?? null;
   const readVideoDuration = options.readVideoDuration ?? getVideoDurationFromUrl;
+  if (!projectId) return operationSuccess([]);
 
   try {
-    const inMemoryPending = consumeJoinClipsIntents({ projectId });
-    if (inMemoryPending.length > 0) {
-      const now = Date.now();
-      const scopedRecentClips = inMemoryPending.filter(
-        (clip) =>
-          now - clip.timestamp < PENDING_CLIPS_TTL_MS
-          && isPendingJoinClipInScope(clip, { projectId }),
-      );
-      if (scopedRecentClips.length === 0) {
-        localStorage.removeItem(getPendingJoinClipsStorageKey(projectId));
-        return operationSuccess([]);
-      }
-
-      const actions = await toPendingClipActions(scopedRecentClips, readVideoDuration);
-      localStorage.removeItem(getPendingJoinClipsStorageKey(projectId));
-      return operationSuccess(actions);
-    }
-
-    const pendingKeys = getPendingJoinClipsCandidateKeys({ projectId });
-    const pendingSource = pendingKeys
-      .map((key) => ({ key, raw: localStorage.getItem(key) }))
-      .find((item) => typeof item.raw === 'string' && item.raw.length > 0);
-
-    if (!pendingSource || !pendingSource.raw) {
-      return operationSuccess([]);
-    }
-
-    const parsedPendingClips = parsePendingJoinClips(pendingSource.raw);
+    const snapshot = await readPendingJoinClipDocument(projectId);
+    const doc = snapshot.document;
+    if (!doc) return operationSuccess([]);
+    const parsedPendingClips = parsePendingJoinClips(doc.content);
     if (!parsedPendingClips) {
       normalizeAndPresentError(new Error('Invalid pending join clips payload'), {
         context: 'JoinClipsPage.pendingClipsInvalid',
         showToast: false,
-        logData: { key: pendingSource.key },
+        logData: { documentId: doc.document_id },
       });
-      localStorage.removeItem(pendingSource.key);
       return operationFailure(new Error('Invalid pending join clips payload'), {
         policy: 'degrade',
         errorCode: 'pending_join_clips_invalid_payload',
         message: 'Invalid pending join clips payload',
         recoverable: true,
-        cause: { key: pendingSource.key },
+        cause: { documentId: doc.document_id },
       });
     }
-
     if (parsedPendingClips.invalidCount > 0) {
       normalizeAndPresentError(new Error('Dropped invalid pending join clip entries'), {
         context: 'JoinClipsPage.pendingClipsPartialRecovery',
         showToast: false,
         logData: {
-          key: pendingSource.key,
+          documentId: doc.document_id,
           totalEntries: parsedPendingClips.entries.length + parsedPendingClips.invalidCount,
           invalidEntries: parsedPendingClips.invalidCount,
         },
       });
     }
-
     const now = Date.now();
-    const recentClips = parsedPendingClips.entries.filter(
-      clip => now - clip.timestamp < PENDING_CLIPS_TTL_MS,
-    );
-    const scopedRecentClips = recentClips.filter((clip) =>
-      isPendingJoinClipInScope(clip, { projectId }),
-    );
-
-    if (scopedRecentClips.length === 0) {
-      localStorage.removeItem(pendingSource.key);
-      return operationSuccess([], {
-        ...(parsedPendingClips.invalidCount > 0 ? { policy: 'degrade' } : {}),
-      });
-    }
-
-    const actions = await toPendingClipActions(scopedRecentClips, readVideoDuration);
-
-    localStorage.removeItem(pendingSource.key);
-    return operationSuccess(actions, {
-      ...(parsedPendingClips.invalidCount > 0 ? { policy: 'degrade' } : {}),
-    });
+    const scoped = parsedPendingClips.entries.filter(clip => isPendingJoinClipInScope(clip, snapshot.scope));
+    const recent = scoped.filter(clip => now - clip.timestamp < PENDING_CLIPS_TTL_MS);
+    const prepared = await toPendingClipActions(recent, readVideoDuration);
+    // Capture only the observed entries of this project and the exact document
+    // version. Never clear a newer document or treat preparation as consumption.
+    const entryIds = Object.freeze(scoped.map(entry => entry.entryId));
+    return {
+      ...operationSuccess(prepared, { ...(parsedPendingClips.invalidCount > 0 ? { policy: 'degrade' as const } : {}) }),
+      acknowledgement: {
+        scope: snapshot.scope, documentId: doc.document_id, version: doc.version, entryIds,
+        acknowledge: () => acknowledgePendingJoinClips(snapshot, entryIds),
+      },
+    };
   } catch (error) {
     normalizeAndPresentError(error, { context: 'JoinClipsPage', showToast: false });
     return operationFailure(error, {

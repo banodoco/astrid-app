@@ -1,102 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyPendingClipActions, tryConsumePendingJoinClips } from '../clipPendingActions';
-import { getPendingJoinClipsStorageKey } from '@/shared/lib/joinClips/pendingQueue';
-import { _clearJoinClipsIntentsForTesting, enqueueJoinClipsIntent } from '@/shared/lib/joinClips/intentStore';
+import { _clearJoinClipsIntentsForTesting, notifyJoinClipsIntent } from '@/shared/lib/joinClips/intentStore';
+import { ApiError } from '@/integrations/runtime/generated';
+import { sha256Hex } from '@/tools/video-editor/data/typed/timelineBundle';
 import type { VideoClip } from '../../clipTypes';
 
 const normalizeAndPresentErrorMock = vi.hoisted(() => vi.fn());
 const generateUUIDMock = vi.hoisted(() => vi.fn());
 
-interface MockPendingJoinClipEntry {
-  videoUrl: string;
-  thumbnailUrl?: string;
-  generationId: string;
-  timestamp: number;
-  projectId?: string;
+const runtime = vi.hoisted(() => ({ identity: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn() }));
+vi.mock('@/integrations/runtime/client', () => ({
+  AstridRuntimeClient: class {
+    getRecoverableIdentity = runtime.identity;
+    getDocument = runtime.get;
+    createDocument = runtime.create;
+    updateDocument = runtime.update;
+  },
+}));
+vi.mock('@/tools/video-editor/data/typed/timelineBundle', async () => {
+  const { createHash } = await import('node:crypto');
+  return { sha256Hex: async (value: string) => createHash('sha256').update(value).digest('hex') };
+});
+const kind = 'join.pending-clips';
+const identity = { actorId: 'alice', realmId: 'realm-1' };
+const documents = new Map<string, unknown>();
+async function seed(projectId: string, content: unknown, owner = identity) {
+  const id = kind + ':' + await sha256Hex(JSON.stringify([owner.realmId, owner.actorId, projectId]));
+  documents.set(id, { document_id: id, project_id: projectId, kind, version: 3, content });
+  return id;
 }
-
-const joinClipsQueueMock = vi.hoisted(() => {
-  const LEGACY_KEY = 'pendingJoinClips';
-  const PREFIX = 'pendingJoinClips';
-  const normalize = (value: string | null | undefined): string | null => {
-    if (typeof value !== 'string') {
-      return null;
-    }
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  };
-
-  const getKey = (projectId: string | null | undefined): string => {
-    const normalizedProjectId = normalize(projectId);
-    if (!normalizedProjectId) {
-      return LEGACY_KEY;
-    }
-    return `${PREFIX}:${normalizedProjectId}`;
-  };
-
-  return {
-    getPendingJoinClipsStorageKey: getKey,
-    getPendingJoinClipsCandidateKeys: ({ projectId }: { projectId?: string | null }) => {
-      const scoped = getKey(projectId);
-      return scoped === LEGACY_KEY ? [LEGACY_KEY] : [scoped, LEGACY_KEY];
-    },
-    isPendingJoinClipInScope: (
-      entry: MockPendingJoinClipEntry,
-      scope: { projectId?: string | null },
-    ) => {
-      const scopeProjectId = normalize(scope.projectId);
-      if (scopeProjectId) {
-        const entryProjectId = normalize(entry.projectId);
-        if (entryProjectId && entryProjectId !== scopeProjectId) {
-          return false;
-        }
-      }
-
-      return true;
-    },
-  };
-});
-
-const joinClipsIntentStoreMock = vi.hoisted(() => {
-  const intentsByScopeKey = new Map<string, MockPendingJoinClipEntry[]>();
-
-  const getScopeKey = (scope: { projectId?: string | null }) =>
-    joinClipsQueueMock.getPendingJoinClipsStorageKey(scope.projectId);
-
-  return {
-    enqueueJoinClipsIntent: (
-      entry: MockPendingJoinClipEntry,
-      scope: { projectId?: string | null },
-    ) => {
-      const key = getScopeKey(scope);
-      const existing = intentsByScopeKey.get(key) ?? [];
-      intentsByScopeKey.set(key, [...existing, entry]);
-    },
-    consumeJoinClipsIntents: (scope: { projectId?: string | null }) => {
-      const candidateKeys = joinClipsQueueMock.getPendingJoinClipsCandidateKeys(scope);
-      for (const key of candidateKeys) {
-        const pending = intentsByScopeKey.get(key);
-        if (!pending || pending.length === 0) {
-          continue;
-        }
-        intentsByScopeKey.delete(key);
-        return pending;
-      }
-      return [];
-    },
-    _clearJoinClipsIntentsForTesting: () => {
-      intentsByScopeKey.clear();
-    },
-  };
-});
+function resetRuntime() {
+  documents.clear();
+  runtime.identity.mockReset().mockResolvedValue(identity);
+  runtime.get.mockReset().mockImplementation(async (_project: string, id: string) => {
+    if (!documents.has(id)) throw new ApiError(404, 'not_found', 'document not found');
+    return documents.get(id);
+  });
+  runtime.create.mockReset();
+  runtime.update.mockReset();
+}
 
 vi.mock('@/shared/lib/errorHandling/runtimeError', () => ({
   normalizeAndPresentError: (...args: unknown[]) => normalizeAndPresentErrorMock(...args),
 }));
-
-vi.mock('@/shared/lib/joinClips/pendingQueue', () => joinClipsQueueMock);
-
-vi.mock('@/shared/lib/joinClips/intentStore', () => joinClipsIntentStoreMock);
 
 vi.mock('@/shared/lib/taskCreation', () => ({
   generateUUID: (...args: unknown[]) => generateUUIDMock(...args),
@@ -156,53 +102,43 @@ describe('clipPendingActions', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    resetRuntime();
     _clearJoinClipsIntentsForTesting();
     normalizeAndPresentErrorMock.mockReset();
     generateUUIDMock.mockReset();
     generateUUIDMock.mockImplementation(() => 'generated-id');
   });
 
-  it('returns failure and removes storage key for malformed pending payload', async () => {
-    const key = getPendingJoinClipsStorageKey('project-1');
-    localStorage.setItem(key, '{not-json');
-
+  it('project documents: returns failure for malformed pending payload without unacknowledged clearing', async () => {
+    const key = await seed('project-1', { invalid: true });
     const result = await tryConsumePendingJoinClips({ projectId: 'project-1' });
-
     expect(result.ok).toBe(false);
     if (result.ok) {
       throw new Error('Expected tryConsumePendingJoinClips to fail');
     }
     expect(result.errorCode).toBe('pending_join_clips_invalid_payload');
-    expect(localStorage.getItem(key)).toBeNull();
+    expect(documents.get(key)).toMatchObject({ version: 3, content: { invalid: true } });
+    expect(runtime.update).not.toHaveBeenCalled();
     expect(normalizeAndPresentErrorMock).toHaveBeenCalled();
   });
 
-  it('drops invalid entries, returns degraded success, and builds clip actions from valid entries', async () => {
-    const key = getPendingJoinClipsStorageKey('project-1');
+  it('project documents: drops invalid entries, returns degraded success, and builds clip actions from valid entries', async () => {
     const now = Date.now();
-    localStorage.setItem(
-      key,
-      JSON.stringify([
-        {
-          videoUrl: 'https://cdn.example.com/a.mp4',
-          thumbnailUrl: 'https://cdn.example.com/a.png',
-          generationId: 'gen-a',
-          timestamp: now,
-          projectId: 'project-1',
-        },
-        {
-          videoUrl: 123,
-          generationId: 'invalid',
-          timestamp: now,
-        },
-      ]),
-    );
-
+    const key = await seed('project-1', [
+      {
+        entryId: 'entry-a',
+        videoUrl: 'https://cdn.example.com/a.mp4',
+        thumbnailUrl: 'https://cdn.example.com/a.png',
+        generationId: 'gen-a',
+        timestamp: now,
+        projectId: 'project-1',
+      },
+      { entryId: 'bad', videoUrl: 123, generationId: 'invalid', timestamp: now, projectId: 'project-1' },
+    ]);
     const result = await tryConsumePendingJoinClips({
       projectId: 'project-1',
       readVideoDuration: async () => 12.5,
     });
-
     expect(result.ok).toBe(true);
     if (!result.ok) {
       throw new Error('Expected tryConsumePendingJoinClips to succeed');
@@ -221,75 +157,49 @@ describe('clipPendingActions', () => {
         generationId: 'gen-a',
       },
     });
-    expect(localStorage.getItem(key)).toBeNull();
+    expect(result.acknowledgement).toMatchObject({ documentId: key, version: 3, entryIds: ['entry-a'] });
+    await expect(result.acknowledgement?.acknowledge()).rejects.toThrow('S35-2c-B');
+    expect(documents.get(key)).toMatchObject({ version: 3 });
+    expect(runtime.update).not.toHaveBeenCalled();
     expect(normalizeAndPresentErrorMock).toHaveBeenCalled();
   });
 
-  it('prefers in-memory intents and clears scoped storage key after consumption', async () => {
-    const key = getPendingJoinClipsStorageKey('project-1');
-    localStorage.setItem(
-      key,
-      JSON.stringify([
-        {
-          videoUrl: 'https://cdn.example.com/storage.mp4',
-          generationId: 'gen-storage',
-          timestamp: Date.now(),
-        },
-      ]),
-    );
-
-    enqueueJoinClipsIntent(
-      {
-        videoUrl: 'https://cdn.example.com/memory.mp4',
-        generationId: 'gen-memory',
-        timestamp: Date.now(),
-        projectId: 'project-1',
-      },
-      { projectId: 'project-1' },
-    );
-
-    const result = await tryConsumePendingJoinClips({
-      projectId: 'project-1',
-      readVideoDuration: async () => 7,
-    });
-
+  it('project documents: notifications never override the authoritative queue or acknowledge it', async () => {
+    const key = await seed('project-1', [{
+      entryId: 'entry-a', videoUrl: 'https://cdn.example.com/document.mp4',
+      generationId: 'gen-document', timestamp: Date.now(), projectId: 'project-1',
+    }]);
+    localStorage.setItem('pendingJoinClips:project-1', JSON.stringify([{ videoUrl: 'https://cdn.example.com/storage.mp4' }]));
+    notifyJoinClipsIntent({ projectId: 'project-1', ...identity });
+    const result = await tryConsumePendingJoinClips({ projectId: 'project-1', readVideoDuration: async () => 7 });
     expect(result.ok).toBe(true);
     if (!result.ok) {
       throw new Error('Expected tryConsumePendingJoinClips to succeed');
     }
     expect(result.value).toHaveLength(1);
-    expect(result.value[0].clip.url).toBe('https://cdn.example.com/memory.mp4');
-    expect(localStorage.getItem(key)).toBeNull();
+    expect(result.value[0].clip.url).toBe('https://cdn.example.com/document.mp4');
+    expect(result.acknowledgement).toMatchObject({ documentId: key, version: 3 });
+    expect(documents.get(key)).toBeDefined();
+    expect(localStorage.getItem('pendingJoinClips:project-1')).not.toBeNull();
+    expect(runtime.update).not.toHaveBeenCalled();
   });
 
-  it('returns empty success when only expired/scoped-out entries remain', async () => {
-    const key = getPendingJoinClipsStorageKey('project-1');
-    localStorage.setItem(
-      key,
-      JSON.stringify([
-        {
-          videoUrl: 'https://cdn.example.com/expired.mp4',
-          generationId: 'gen-expired',
-          timestamp: Date.now() - 6 * 60 * 1000,
-          projectId: 'project-1',
-        },
-        {
-          videoUrl: 'https://cdn.example.com/other-project.mp4',
-          generationId: 'gen-other-project',
-          timestamp: Date.now(),
-          projectId: 'project-2',
-        },
-      ]),
-    );
-
+  it('project documents: returns empty success when only expired/scoped-out entries remain', async () => {
+    const key = await seed('project-1', [
+      { entryId: 'expired', videoUrl: 'https://cdn.example.com/expired.mp4', generationId: 'gen-expired',
+        timestamp: Date.now() - 6 * 60 * 1000, projectId: 'project-1' },
+      { entryId: 'foreign', videoUrl: 'https://cdn.example.com/other-project.mp4', generationId: 'gen-other-project',
+        timestamp: Date.now(), projectId: 'project-2' },
+    ]);
     const result = await tryConsumePendingJoinClips({ projectId: 'project-1' });
-
     expect(result.ok).toBe(true);
     if (!result.ok) {
       throw new Error('Expected tryConsumePendingJoinClips to succeed');
     }
     expect(result.value).toEqual([]);
-    expect(localStorage.getItem(key)).toBeNull();
+    expect(result.acknowledgement).toMatchObject({ documentId: key, version: 3, entryIds: ['expired'] });
+    expect(documents.get(key)).toBeDefined();
+    expect(runtime.update).not.toHaveBeenCalled();
   });
 
   it('fills first empty slot before appending remaining pending clips', () => {

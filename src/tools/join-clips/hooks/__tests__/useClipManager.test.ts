@@ -22,6 +22,12 @@ vi.mock('@/shared/lib/operationResult', () => ({
 vi.mock('@/shared/lib/joinClips/intentStore', () => ({
   subscribeJoinClipsIntents: vi.fn().mockReturnValue(() => {}),
 }));
+const scope = vi.hoisted(() => ({ resolve: vi.fn() }));
+vi.mock('@/shared/lib/joinClips/pendingQueue', () => ({
+  resolvePendingJoinClipScope: scope.resolve,
+  samePendingJoinClipScope: (a: { projectId: string; actorId: string; realmId: string }, b: { projectId: string; actorId: string; realmId: string }) =>
+    a.projectId === b.projectId && a.actorId === b.actorId && a.realmId === b.realmId,
+}));
 
 // Mock dnd-kit (these hooks require DOM context)
 vi.mock('@dnd-kit/core', () => ({
@@ -112,6 +118,8 @@ function createDefaultParams() {
 describe('useClipManager', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    scope.resolve.mockResolvedValue({ projectId: 'proj-1', actorId: 'alice', realmId: 'realm-1' });
+    mockConsumePendingJoinClips.mockResolvedValue({ ok: true, value: [], policy: 'best_effort', recoverable: false });
     // Reset createEmptyClip to provide unique IDs
     let counter = 0;
     mockCreateEmptyClip.mockImplementation(() => ({
@@ -187,6 +195,30 @@ describe('useClipManager', () => {
     await waitFor(() => {
       expect(mockConsumePendingJoinClips).toHaveBeenCalledWith({ projectId: 'proj-1' });
     });
+  });
+
+  it('project documents: cannot apply a prepared batch before a Runtime acknowledgement', async () => {
+    const acknowledge = vi.fn().mockRejectedValue(new Error('S35-2c-B'));
+    mockConsumePendingJoinClips.mockResolvedValue({
+      ok: true,
+      value: [{ type: 'deferred_insert', clip: { id: 'pending-1', url: 'video.mp4', loaded: false, playing: false } }],
+      acknowledgement: { scope: { projectId: 'proj-1', actorId: 'alice', realmId: 'realm-1' }, acknowledge },
+    });
+    renderHook(() => useClipManager(createDefaultParams()));
+    await waitFor(() => expect(acknowledge).toHaveBeenCalled());
+    expect(mockApplyPendingClipActions).not.toHaveBeenCalled();
+  });
+
+  it('project documents: does not acknowledge another actor’s prepared batch', async () => {
+    const acknowledge = vi.fn();
+    mockConsumePendingJoinClips.mockResolvedValue({
+      ok: true, value: [],
+      acknowledgement: { scope: { projectId: 'proj-1', actorId: 'bob', realmId: 'realm-1' }, acknowledge },
+    });
+    renderHook(() => useClipManager(createDefaultParams()));
+    await waitFor(() => expect(scope.resolve).toHaveBeenCalledWith('proj-1'));
+    expect(acknowledge).not.toHaveBeenCalled();
+    expect(mockApplyPendingClipActions).not.toHaveBeenCalled();
   });
 
   it('handleRemoveClip does not remove when only 2 clips', () => {

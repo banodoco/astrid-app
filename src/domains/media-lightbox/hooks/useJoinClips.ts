@@ -2,17 +2,18 @@
  * useJoinClips - Handles adding videos to the join clips queue
  *
  * Manages state and handlers for adding the current video to the pending
- * join clips list (stored in localStorage) and navigating to the join-clips tool.
+ * join clips document and navigating to the join-clips tool.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { normalizeAndPresentError } from '@/shared/lib/errorHandling/runtimeError';
 import {
-  getPendingJoinClipsStorageKey,
+  appendPendingJoinClip,
   type PendingJoinClipEntry,
 } from '@/shared/lib/joinClips/pendingQueue';
-import { enqueueJoinClipsIntent } from '@/shared/lib/joinClips/intentStore';
+import { notifyJoinClipsIntent } from '@/shared/lib/joinClips/intentStore';
+import { generateUUID } from '@/shared/lib/taskCreation';
 import { TOOL_ROUTES } from '@/shared/lib/tooling/toolRoutes';
 import { GenerationRow } from '@/domains/generation/types';
 
@@ -37,13 +38,22 @@ export function useJoinClips({
   const [isAddingToJoin, setIsAddingToJoin] = useState(false);
   const [addToJoinSuccess, setAddToJoinSuccess] = useState(false);
   const navigate = useNavigate();
+  const request = useRef(0);
+  useEffect(() => {
+    request.current++;
+    setIsAddingToJoin(false);
+    setAddToJoinSuccess(false);
+    return () => { request.current++; };
+  }, [media.id, selectedProjectId]);
 
-  const handleAddToJoin = useCallback(() => {
-    if (!media || !isVideo) {
+  const handleAddToJoin = useCallback(async () => {
+    if (!media || !isVideo || !selectedProjectId) {
       return;
     }
 
+    const requestId = ++request.current;
     setIsAddingToJoin(true);
+    setAddToJoinSuccess(false);
     try {
       // Get the video URL from the media object
       // For videos, 'location' is the primary storage field
@@ -62,33 +72,26 @@ export function useJoinClips({
         return;
       }
 
-      const queueKey = getPendingJoinClipsStorageKey(selectedProjectId);
-
-      // Get existing pending clips or start fresh
-      const existingData = localStorage.getItem(queueKey);
-      const parsedPending = existingData ? JSON.parse(existingData) : [];
-      const pendingClips: PendingJoinClipEntry[] = Array.isArray(parsedPending) ? parsedPending : [];
-
-      // Add new clip (avoid duplicates by generationId)
-      if (!pendingClips.some(clip => clip.generationId === media.id)) {
-        const newClip: PendingJoinClipEntry = {
-          videoUrl,
-          thumbnailUrl: thumbnailUrl ?? undefined,
-          generationId: media.id,
-          timestamp: Date.now(),
-          ...(selectedProjectId ? { projectId: selectedProjectId } : {}),
-        };
-        enqueueJoinClipsIntent(newClip, { projectId: selectedProjectId });
-        pendingClips.push(newClip);
-        localStorage.setItem(queueKey, JSON.stringify(pendingClips));
-      }
-
+      const newClip: PendingJoinClipEntry = {
+        entryId: generateUUID(),
+        videoUrl,
+        thumbnailUrl: thumbnailUrl ?? undefined,
+        generationId: media.id,
+        timestamp: Date.now(),
+        projectId: selectedProjectId,
+      };
+      // Only a successful Runtime write may signal the document changed.
+      const scope = await appendPendingJoinClip(newClip);
+      notifyJoinClipsIntent(scope);
+      if (request.current !== requestId) return;
       setAddToJoinSuccess(true);
-      setTimeout(() => setAddToJoinSuccess(false), 2000);
+      setTimeout(() => {
+        if (request.current === requestId) setAddToJoinSuccess(false);
+      }, 2000);
     } catch (error) {
-      normalizeAndPresentError(error, { context: 'useJoinClips', showToast: false });
+      if (request.current === requestId) normalizeAndPresentError(error, { context: 'useJoinClips', showToast: false });
     } finally {
-      setIsAddingToJoin(false);
+      if (request.current === requestId) setIsAddingToJoin(false);
     }
   }, [media, isVideo, selectedProjectId]);
 

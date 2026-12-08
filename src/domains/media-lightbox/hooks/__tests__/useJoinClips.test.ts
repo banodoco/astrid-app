@@ -31,14 +31,14 @@ describe('useJoinClips', () => {
     const media = { id: 'media-a', location: 'https://example.com/video.mp4', thumbUrl: 'https://example.com/thumb.png' } as GenerationRow;
     const { result, rerender } = renderHook(({ selectedProjectId }: { selectedProjectId: string | null }) => useJoinClips({ media, isVideo: true, selectedProjectId }),
       { initialProps: { selectedProjectId: 'project-a' as string | null } });
-    act(() => result.current.handleAddToJoin());
+    await act(async () => { await result.current.handleAddToJoin(); });
     await waitFor(() => expect(queue.log).toHaveBeenCalled());
     expect(queue.append).toHaveBeenCalledWith(expect.objectContaining({ entryId: 'entry-id', generationId: 'media-a', projectId: 'project-a', videoUrl: media.location, thumbnailUrl: media.thumbUrl }));
     expect(result.current.addToJoinSuccess).toBe(false);
     expect(queue.notify).not.toHaveBeenCalled();
     queue.append.mockClear();
     rerender({ selectedProjectId: null });
-    act(() => result.current.handleAddToJoin());
+    await act(async () => { await result.current.handleAddToJoin(); });
     expect(queue.append).not.toHaveBeenCalled();
   });
 
@@ -49,7 +49,7 @@ describe('useJoinClips', () => {
     queue.append.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     const media = { id: 'media-a', location: 'https://example.com/video.mp4' } as GenerationRow;
     const { result } = renderHook(() => useJoinClips({ media, isVideo: true, selectedProjectId: 'project-a' }));
-    act(() => result.current.handleAddToJoin());
+    act(() => { void result.current.handleAddToJoin(); });
     expect(queue.notify).not.toHaveBeenCalled();
     expect(result.current.addToJoinSuccess).toBe(false);
     const scope = { projectId: 'project-a', actorId: 'alice', realmId: 'realm-1' };

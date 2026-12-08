@@ -13,7 +13,7 @@ import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.t
 
 // Exact shared Agent/Runtime fixture bytes.
 const canonicalPath = 'conformance/fixtures/shot-layering-v1.json';
-const canonicalSha256 = 'b290801845c85b0d3553f2881d1d2f247115ce604aae785b0bf973f2cd2c88f3';
+const canonicalSha256 = '60fda3c26cedc5319a0e80d07348594d33eda0e79675c7c3523658fdf686ba03';
 
 type LayeringCase = typeof layeringFixture.cases[number];
 
@@ -90,6 +90,26 @@ describe('shared Runtime shot-layering projection cases', () => {
     expect(config.clips).toContainEqual(clip);
     expect(testCase.input.shot_revisions[0].internal_timeline_revision.timeline.tracks)
       .toContainEqual({ id: 'source-plate', kind: 'visual', status: 'guide' });
+  });
+
+
+  it('resolves audio statuses per occurrence without changing shared parent lanes', () => {
+    const testCase = layeringFixture.cases.find((entry) => entry.id === 'audio-status-inheritance')!;
+    const expected = testCase.expected;
+    if (!('audio_clip_statuses' in expected) || !expected.audio_clip_statuses
+      || !('output_clip_ids' in expected) || !expected.output_clip_ids) {
+      throw new Error('Missing audio status conformance oracle');
+    }
+    const { config } = projectCase(testCase);
+    for (const [rawId, status] of Object.entries(expected.audio_clip_statuses)) {
+      expect(config.clips.find((clip) => clip.id === `occ-vision:${rawId}`)?.status).toBe(status);
+    }
+    for (const track of testCase.input.parent_composition.config.tracks) {
+      expect(config.tracks.find((entry) => entry.id === track.id)).toMatchObject(track);
+    }
+    const output = projectOutputTimelineConfig(config);
+    expect(output.config.clips.map((clip) => clip.id).sort()).toEqual([...expected.output_clip_ids].sort());
+    expect(config.clips.find((clip) => clip.id === 'occ-vision:vision-audio')).toBeDefined();
   });
 
   it.each(['child-audio-parent-visual', 'child-visual-parent-audio'])('preserves App playback timing for %s', (caseId) => {

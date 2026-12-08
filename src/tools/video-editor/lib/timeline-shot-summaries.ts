@@ -2,6 +2,8 @@ import type { TimelineShotClipSummary, TimelineShotSummary } from '@/sdk/video/t
 import type { CanonicalShotOccurrence, PreparedShotComposition } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 import { projectCanonicalComposition, type CanonicalCompositionProjection } from '@/tools/video-editor/data/shotCompositionProjection.ts';
 import { isActiveTimelineClip } from '@/tools/video-editor/data/shotCompositionTiming.ts';
+import { isOutputTrack, trackStatus } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { buildTimelineStatusRegistry } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
 import { getPlayableAssetKind } from '@/tools/video-editor/lib/timeline-asset-plans.ts';
 import { getCanonicalClipPlaybackRate, getConfigTimelineClipSourceDuration } from '@/tools/video-editor/lib/timeline-domain.ts';
 import type { AssetRegistry, ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
@@ -62,16 +64,35 @@ export function summarizeShotPlacements(
   if (!projection) return undefined;
   const { config, clipIdentities, occurrenceIdentities } = projection;
   const clipsByPlacement = new Map<string, TimelineShotClipSummary[]>();
+  const statusRegistry = buildTimelineStatusRegistry(baseConfig?.meta ?? config.meta);
+  const occurrencesById = new Map(composition.occurrences.map((occurrence) => [occurrence.occurrenceId, occurrence]));
+  const projectedTracksById = new Map(config.tracks.map((track) => [track.id, track]));
   for (const clip of config.clips) {
     // The projection's own identity map is the authority for which placement a clip belongs to.
-    const placementId = clipIdentities.get(clip.id)?.occurrenceId;
+    const identity = clipIdentities.get(clip.id);
+    const placementId = identity?.occurrenceId;
     if (!placementId || !isActiveTimelineClip(clip)) continue;
+    const occurrence = occurrencesById.get(placementId);
+    // Shared audio lanes can merge across occurrences. Read status from the
+    // original child lane, not the projected lane belonging to another shot.
+    const internal = occurrence?.revision.internal_timeline_revision as { timeline?: { clips?: unknown; tracks?: unknown } } | undefined;
+    const timeline = internal?.timeline;
+    const authoredClip = Array.isArray(timeline?.clips) && identity?.rawClipId
+      ? timeline.clips.find((candidate) => candidate?.id === identity.rawClipId)
+      : undefined;
+    const authoredTrack = authoredClip && Array.isArray(timeline?.tracks)
+      ? timeline.tracks.find((candidate) => candidate?.id === authoredClip.track)
+      : undefined;
+    const inheritedStatus = authoredClip ? authoredTrack?.status : projectedTracksById.get(clip.track)?.status;
+    const status = trackStatus({ status: authoredClip?.status ?? clip.status ?? inheritedStatus ?? occurrence?.status });
     const rate = getCanonicalClipPlaybackRate(clip.speed);
     const sourceOffset = clip.from ?? 0;
     const assetKind = clip.asset ? getPlayableAssetKind(config.registry[clip.asset]) : null;
     const summary: TimelineShotClipSummary = {
       id: clip.id,
       track: clip.track,
+      status,
+      renders: isOutputTrack({ status }, statusRegistry),
       at: clip.at,
       ...(clip.clipType ? { clipType: clip.clipType } : {}),
       duration: getConfigTimelineClipSourceDuration(clip) / rate,

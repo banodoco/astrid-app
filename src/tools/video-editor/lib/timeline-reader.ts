@@ -32,7 +32,8 @@ import {
   getCapabilityRequirements as sdkGetCapabilityRequirements,
 } from '@/sdk/index';
 
-import { trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { isOutputTrack, trackStatus } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { buildTimelineStatusRegistry } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
 import type { TimelineData, ClipMeta } from '@/tools/video-editor/lib/timeline-data';
 import type {
   TimelineClip,
@@ -619,6 +620,8 @@ export function createTimelineReader(
     composition: PreparedShotComposition | null,
   ): TimelineSnapshot => {
     const { config, registry, meta: metaMap } = data;
+    const statusRegistry = buildTimelineStatusRegistry(config.meta);
+    const tracksById = new Map((config.tracks ?? []).map((track) => [track.id, track]));
    // ── projection statements below, single return at the end ──
 
       // ── Clips ──────────────────────────────────────────────────────
@@ -903,9 +906,12 @@ export function createTimelineReader(
           : clipSourceOffset + clipDuration * clipSourceRate;
 
         const clipAssetKind = clipMeta.asset ? getPlayableAssetKind(registry.assets?.[clipMeta.asset]) : null;
+        const status = trackStatus({ status: clip.status ?? tracksById.get(clip.track)?.status });
         clipSummaries.push({
           id: clip.id,
           track: clip.track,
+          status,
+          renders: isOutputTrack({ status }, statusRegistry),
           at: clip.at,
           clipType: clip.clipType,
           duration: computeClipDuration(clipMeta),
@@ -960,7 +966,8 @@ export function createTimelineReader(
             id: track.id,
             kind: track.kind,
             label: track.label,
-            role: trackRole(track),
+            status: trackStatus(track),
+            renders: isOutputTrack(track, statusRegistry),
             muted: track.muted ?? false,
             ...(track.app !== undefined ? { app: track.app } : {}),
             ...(trackGeneratedMeta !== undefined ? { generatedMeta: trackGeneratedMeta } : {}),

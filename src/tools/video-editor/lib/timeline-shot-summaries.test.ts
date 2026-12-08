@@ -54,3 +54,29 @@ describe('shot placements for timeline readers', () => {
     expect(playedAssetRegistry(null, null)).toBeUndefined();
   });
 });
+
+describe('TS-15 effective status in placed-shot summaries', () => {
+  it('uses the original child lane and occurrence status, while explicit clip output wins', () => {
+    const authored = {
+      ...fixture,
+      occurrences: fixture.occurrences.map(occurrence => occurrence.occurrence_id === 'occ-1' || occurrence.occurrence_id === 'occ-4'
+        ? { ...occurrence, status: 'draft' } : occurrence),
+      shot_revisions: fixture.shot_revisions.map(revision => {
+        if (revision.shot_id !== 'shot-alpha' || revision.revision_id !== 'rev-a') return revision;
+        const internal = revision.internal_timeline_revision;
+        return { ...revision, internal_timeline_revision: { ...internal, timeline: {
+          ...internal.timeline,
+          tracks: internal.timeline.tracks.map(track => ({ ...track, status: track.id === 'video' ? 'reference' : 'output' })),
+          clips: internal.timeline.clips.map(clip => clip.id === 'alpha-video' ? { ...clip, status: 'output' } : clip),
+        } } };
+      }),
+    };
+    const composition = createShotCompositionAdapter({ load: async () => authored }).prepare(authored);
+    const shots = summarizeShotPlacements(composition, null)!;
+    const alpha = shots.find(shot => shot.id === 'occ-1')!;
+    const beta = shots.find(shot => shot.id === 'occ-4')!;
+    expect(alpha.clips.find(clip => clip.id === 'occ-1:alpha-video')).toMatchObject({ status: 'output', renders: true });
+    expect(alpha.clips.find(clip => clip.id === 'occ-1:alpha-audio')).toMatchObject({ status: 'output', renders: true });
+    expect(beta.clips.find(clip => clip.id === 'occ-4:beta-video')).toMatchObject({ status: 'draft', renders: false });
+  });
+});

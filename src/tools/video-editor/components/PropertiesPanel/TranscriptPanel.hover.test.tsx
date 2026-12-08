@@ -2,8 +2,8 @@
 import { createElement } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ExtensionContext, PanelPreviewService, PanelVideoAdapter, TranscriptPanelAdapter, TranscriptPanelSnapshot, TranscriptSourceRow } from '@astrid/editor-sdk';
-import { TranscriptPanel } from '@astrid/packs/rendering/ui/transcript/TranscriptPanel';
+import type { ExtensionContext, PanelPreviewService, PanelVideoAdapter, TimelineClipSummary, TimelineSnapshot, TranscriptPanelAdapter, TranscriptPanelSnapshot, TranscriptSourceRow } from '@astrid/editor-sdk';
+import { TranscriptPanel, playedFromReader, projectPlayedOccurrences } from '@astrid/packs/rendering/ui/transcript/TranscriptPanel';
 
 afterEach(() => {
   cleanup();
@@ -145,5 +145,44 @@ describe('TranscriptPanel word frame preview', () => {
     hover(unmounted, unmounted.container.querySelector('[data-word-id="hello"]')!);
     unmounted.unmount();
     expect(unmounted.dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('TS-15 transcript output words', () => {
+  it('projects words only from effective rendering clips, including placed clips and overrides', () => {
+    const clip = (id: string, status: TimelineClipSummary['status'], renders: boolean, at: number, track = 'main'): TimelineClipSummary => ({
+      id, status, renders, track, at, duration: 2, assetKey: source.assetId, assetKind: 'video', managed: false,
+    });
+    const timeline: TimelineSnapshot = {
+      projectId: 'project', baseVersion: 1, currentVersion: 1, extensionRequirements: [],
+      assetKeys: [source.assetId], app: {},
+      tracks: [
+        { id: 'main', kind: 'visual', label: 'Main', status: 'output', renders: true, muted: false },
+        { id: 'ref', kind: 'visual', label: 'Reference', status: 'reference', renders: false, muted: false },
+      ],
+      clips: [
+        clip('output', 'output', true, 0),
+        clip('draft', 'draft', false, 2),
+        clip('reference', 'reference', false, 4, 'ref'),
+        clip('guide', 'guide', false, 6),
+        clip('previs', 'previs', false, 8),
+        clip('custom-off', 'x-hidden', false, 10),
+        clip('custom-on', 'x-approved', true, 12),
+        clip('explicit-output', 'output', true, 14, 'ref'),
+      ],
+      shots: [{ id: 'placement', shotId: 'shot', name: 'Shot', at: 16, duration: 4, clips: [
+        clip('placed-off', 'draft', false, 16),
+        clip('placed-on', 'output', true, 18),
+      ] }],
+    };
+    const played = playedFromReader(timeline);
+    const words = projectPlayedOccurrences(played.clips, [source]);
+    expect(words.map(occurrence => [occurrence.clipId, occurrence.words.map(word => word.text)])).toEqual([
+      ['output', ['Hello', 'world']],
+      ['custom-on', ['Hello', 'world']],
+      ['explicit-output', ['Hello', 'world']],
+      ['placed-on', ['Hello', 'world']],
+    ]);
+    expect(played.clips.find(clip => clip.id === 'placed-on')?.placementId).toBe('placement');
   });
 });

@@ -477,12 +477,16 @@ describe('M3: type interfaces are importable from @astrid/editor-sdk', () => {
       at: 0,
       clipType: 'video',
       duration: 120,
+      status: 'draft',
+      renders: false,
       managed: true,
       managedBy: 'com.test.ext',
     };
     expect(clip.id).toBe('clip-1');
     expect(clip.managed).toBe(true);
     expect(clip.managedBy).toBe('com.test.ext');
+    expect(clip.status).toBe('draft');
+    expect(clip.renders).toBe(false);
   });
 
   it('TimelineTrackSummary shape is constructable', () => {
@@ -490,10 +494,14 @@ describe('M3: type interfaces are importable from @astrid/editor-sdk', () => {
       id: 'track-1',
       kind: 'visual',
       label: 'Track 1',
+      status: 'x-approved',
+      renders: true,
       muted: false,
     };
     expect(track.kind).toBe('visual');
     expect(track.muted).toBe(false);
+    expect(track.status).toBe('x-approved');
+    expect(track.renders).toBe(true);
   });
 
   it('TimelineSnapshot shape is constructable', () => {
@@ -502,8 +510,8 @@ describe('M3: type interfaces are importable from @astrid/editor-sdk', () => {
       baseVersion: 5,
       currentVersion: 5,
       extensionRequirements: [],
-      clips: [{ id: 'c1', track: 't1', at: 0, duration: 30, managed: false }],
-      tracks: [{ id: 't1', kind: 'visual', label: 'T1', muted: false }],
+      clips: [{ id: 'c1', track: 't1', at: 0, duration: 30, status: 'output', renders: true, managed: false }],
+      tracks: [{ id: 't1', kind: 'visual', label: 'T1', status: 'output', renders: true, muted: false }],
       assetKeys: ['asset-1'],
       app: {},
     };

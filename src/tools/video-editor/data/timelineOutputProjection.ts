@@ -12,7 +12,9 @@ type JsonObject = Record<string, unknown>;
 type StatusRegistry = ReturnType<typeof buildTimelineStatusRegistry>;
 const builtinRegistry = buildTimelineStatusRegistry();
 
-// A syntactically valid but undeclared custom status never enters the export.
+// Match Agent export: only built-ins and document meta.astrid.statuses grant
+// rendering permission. A valid custom status without a document declaration
+// (including one declared only by an installed pack) is non-rendering.
 function rendersStatus(status: TimelineStatus, registry: StatusRegistry): boolean {
   return registry.get(status)?.renders ?? false;
 }

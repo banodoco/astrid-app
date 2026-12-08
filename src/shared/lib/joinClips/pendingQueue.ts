@@ -24,6 +24,8 @@ export interface PendingJoinClipSnapshot {
   document: ProjectDocument | null;
 }
 
+const snapshotClients = new WeakMap<PendingJoinClipSnapshot, AstridRuntimeClient>();
+
 export async function resolvePendingJoinClipScope(projectId: string, client = new AstridRuntimeClient()): Promise<PendingJoinClipScope> {
   if (!projectId.trim()) throw new Error('Pending join clips require a selected project');
   return { projectId, ...await client.getRecoverableIdentity() };
@@ -52,7 +54,9 @@ export async function readPendingJoinClipDocument(projectId: string, client = ne
   }
   const current = await resolvePendingJoinClipScope(projectId, client);
   if (!samePendingJoinClipScope(scope, current)) throw new Error('Pending join clip actor changed');
-  return { scope, document };
+  const snapshot = { scope: Object.freeze(scope), document };
+  snapshotClients.set(snapshot, client);
+  return snapshot;
 }
 
 export interface PendingJoinClipParseResult {
@@ -102,13 +106,42 @@ export async function preparePendingJoinClipAppend(entry: PendingJoinClipEntry, 
   return { snapshot, duplicate, entries: duplicate ? parsed.entries : [...parsed.entries, entry] };
 }
 
-// No write or notification may succeed until the receiving-identity binding
-// is joined. The prepared snapshot is not a Runtime mutation receipt.
-export async function appendPendingJoinClip(entry: PendingJoinClipEntry): Promise<PendingJoinClipScope> {
-  await preparePendingJoinClipAppend(entry);
-  throw new Error('Pending join clip writes are held pending S35-2c-B');
+async function writePendingSnapshot(snapshot: PendingJoinClipSnapshot, content: unknown[]): Promise<void> {
+  const client = snapshotClients.get(snapshot);
+  if (!client) throw new Error('Pending join clip snapshot is not verified');
+  const { scope, document } = snapshot;
+  const id = KIND + ':' + await sha256Hex(JSON.stringify([scope.realmId, scope.actorId, scope.projectId]));
+  const version = document?.version ?? 0;
+  if (document && (document.document_id !== id || document.project_id !== scope.projectId || document.kind !== KIND
+    || !Number.isSafeInteger(version) || version < 1)) throw new Error('Pending join clip document scope changed');
+  const current = await resolvePendingJoinClipScope(scope.projectId, client);
+  if (!samePendingJoinClipScope(scope, current)) throw new Error('Pending join clip actor changed');
+  const result = version === 0
+    ? await client.createDocument(scope.projectId, id, KIND, content, crypto.randomUUID())
+    : await client.updateDocument(scope.projectId, id, version, content, crypto.randomUUID());
+  if (result.document_id !== id || result.project_id !== scope.projectId || result.kind !== KIND
+    || result.version !== version + 1 || result.receipt?.project_id !== scope.projectId) {
+    throw new Error('Pending join clip write not acknowledged');
+  }
 }
 
-export async function acknowledgePendingJoinClips(_snapshot: PendingJoinClipSnapshot, _observedEntryIds: readonly string[]): Promise<void> {
-  throw new Error('Pending join clip acknowledgement is held pending S35-2c-B');
+export async function appendPendingJoinClip(entry: PendingJoinClipEntry): Promise<PendingJoinClipScope> {
+  const { snapshot, entries } = await preparePendingJoinClipAppend(entry);
+  await writePendingSnapshot(snapshot, entries);
+  return snapshot.scope;
+}
+
+export async function acknowledgePendingJoinClips(snapshot: PendingJoinClipSnapshot, observedEntryIds: readonly string[]): Promise<void> {
+  const doc = snapshot.document;
+  const parsed = doc && parsePendingJoinClips(doc.content);
+  if (!doc || !parsed || !Array.isArray(doc.content)) throw new Error('Invalid pending join clip document');
+  const observed = new Set(observedEntryIds);
+  const scoped = new Set(parsed.entries.filter(entry => isPendingJoinClipInScope(entry, snapshot.scope)).map(entry => entry.entryId));
+  if ([...observed].some(id => !scoped.has(id))) throw new Error('Pending join clip acknowledgement scope changed');
+  // CAS the exact observed version. Preserve unobserved, foreign and malformed entries.
+  const content = doc.content.filter(value => {
+    const entry = parsePendingJoinClips([value])?.entries[0];
+    return !entry || !isPendingJoinClipInScope(entry, snapshot.scope) || !observed.has(entry.entryId);
+  });
+  await writePendingSnapshot(snapshot, content);
 }

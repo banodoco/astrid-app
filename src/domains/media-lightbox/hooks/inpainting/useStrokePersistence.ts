@@ -1,6 +1,5 @@
 /**
- * Reads actor-private stroke drafts from Runtime. Edits are transient until
- * S35-2c-B supplies receiving-identity binding for private document writes.
+ * Reads and writes actor-private stroke drafts through the bound Runtime client.
  */
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { GenerationRow } from '@/domains/generation/types';
@@ -52,10 +51,12 @@ async function readStrokeDraft(client: AstridRuntimeClient, projectId: string, m
   const identity = await client.getRecoverableIdentity();
   const id = KIND + ':' + await sha256Hex(JSON.stringify([identity.realmId, identity.actorId, projectId, mediaId, variantId]));
   let data = EMPTY;
+  let version = 0;
   try {
     const doc = await client.getDocument(projectId, id);
     if (doc.document_id !== id || doc.project_id !== projectId || doc.kind !== KIND
       || !Number.isSafeInteger(doc.version) || doc.version < 1) throw new Error('Stroke draft document scope changed');
+    version = doc.version;
     data = parseStrokeDraft(doc.content);
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 404)) throw error;
@@ -64,7 +65,7 @@ async function readStrokeDraft(client: AstridRuntimeClient, projectId: string, m
   if (current.actorId !== identity.actorId || current.realmId !== identity.realmId) {
     throw new Error('Stroke draft actor changed');
   }
-  return { id, data };
+  return { id, data, identity, version };
 }
 
 interface StrokeView {
@@ -87,7 +88,9 @@ export function useStrokePersistence({
   const client = useMemo(() => new AstridRuntimeClient(), []);
   const [view, setView] = useState<StrokeView>(() => ({ key, identityKey: null, data: EMPTY, edited: false }));
   const data = view.key === key ? view.data : EMPTY;
-  // Only transient edits, keyed to a successfully verified actor/project/media/variant.
+  const writerRef = useRef<{ epoch: number; snapshot: Awaited<ReturnType<typeof readStrokeDraft>>;
+    tail: Promise<void>; failed: boolean; scheduled: StrokeCache | null } | null>(null);
+  // Transient edits remain keyed to a successfully verified actor/project/media/variant.
   const edits = useRef(new Map<string, StrokeCache>());
   useEffect(() => {
     if (!connected) edits.current.clear();
@@ -99,16 +102,18 @@ export function useStrokePersistence({
   useEffect(() => {
     let cancelled = false;
     setView(current => current.key === key ? current : { key, identityKey: null, data: EMPTY, edited: false });
+    writerRef.current = null;
     if (selectedProjectId && connected && isInpaintMode) {
       void readStrokeDraft(client, selectedProjectId, media.id, activeVariantId ?? null).then(result => {
-        if (cancelled) return;
+        if (cancelled || scopeRef.current.version !== scopeVersion) return;
+        writerRef.current = { epoch: scopeVersion, snapshot: result, tail: Promise.resolve(), failed: false, scheduled: null };
         const cached = edits.current.get(result.id);
         setView(current => {
           if (current.key !== key) return current;
           const sameIdentity = !current.identityKey || current.identityKey === result.id;
           const retainEdit = current.edited && sameIdentity;
           return { key, identityKey: result.id, data: retainEdit ? current.data : cached ?? result.data,
-            edited: retainEdit || cached !== undefined };
+            edited: retainEdit && current.identityKey === result.id };
         });
       }).catch(() => {
         // Refused authority must not leave the previous actor's hydrated draft visible.
@@ -117,7 +122,34 @@ export function useStrokePersistence({
       });
     }
     return () => { cancelled = true; };
-  }, [client, key, selectedProjectId, media.id, activeVariantId, connected, isInpaintMode]);
+  }, [client, key, selectedProjectId, media.id, activeVariantId, connected, isInpaintMode, scopeVersion]);
+
+  useEffect(() => {
+    const writer = writerRef.current;
+    if (!selectedProjectId || !connected || !isInpaintMode || view.key !== key || !view.edited
+      || !writer || writer.epoch !== scopeVersion || view.identityKey !== writer.snapshot.id
+      || writer.scheduled === view.data) return;
+    writer.scheduled = view.data;
+    const content = structuredClone(view.data);
+    writer.tail = writer.tail.then(async () => {
+      if (writer.failed || writerRef.current !== writer || scopeRef.current.version !== writer.epoch) return;
+      const { id, identity, version } = writer.snapshot;
+      const current = await client.getRecoverableIdentity();
+      if (writerRef.current !== writer || scopeRef.current.version !== writer.epoch) return;
+      if (identity.actorId !== current.actorId || identity.realmId !== current.realmId) {
+        throw new Error('Stroke draft actor changed');
+      }
+      const result = version === 0
+        ? await client.createDocument(selectedProjectId, id, KIND, content, crypto.randomUUID())
+        : await client.updateDocument(selectedProjectId, id, version, content, crypto.randomUUID());
+      if (result.document_id !== id || result.project_id !== selectedProjectId || result.kind !== KIND
+        || result.version !== version + 1 || result.receipt?.project_id !== selectedProjectId) {
+        throw new Error('Stroke draft write not acknowledged');
+      }
+      writer.snapshot.version = result.version;
+      if (edits.current.get(id) === view.data) edits.current.delete(id);
+    }).catch(() => { writer.failed = true; });
+  }, [client, connected, isInpaintMode, key, scopeVersion, selectedProjectId, view]);
 
   const change = useCallback((update: (previous: StrokeCache) => StrokeCache) => {
     if (scopeRef.current.version !== scopeVersion) return;

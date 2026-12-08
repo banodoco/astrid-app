@@ -91,6 +91,7 @@ export function canonical(value) {
 // resolve their actual roots and add budgets that share a volume. Existing user
 // data/pack copies and workspace backups need additional, locally measured bytes.
 const capacityDestinations = ['program', 'python', 'uv_cache', 'npm_cache', 'browser_cache', 'temp', 'packs'];
+const supportedCapacityTargets = ['linux-arm64', 'linux-x64', 'macos-arm64', 'macos-x64', 'windows-x64'];
 
 function record(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
@@ -122,27 +123,41 @@ function capacityTargets(manifest) {
   // does not supply the missing Bun/FFmpeg payloads or authorize an emulation path.
   const assets = ['bun', 'node', 'ffmpeg'].map((tool) => record(manifest.tools?.[tool]?.assets, `tools.${tool}.assets`));
   const targets = Object.keys(assets[0]).filter((target) => assets.every((map) => Object.hasOwn(map, target))).sort();
-  if (!targets.length) throw new Error('capacity needs at least one complete Bun/Node/FFmpeg target');
-  if (targets.some((target) => !/^(linux|macos|windows)-(x64|arm64)$/.test(target))) throw new Error('capacity contains an unknown target');
+  if (targets.length !== supportedCapacityTargets.length || targets.some((target, index) => target !== supportedCapacityTargets[index])) {
+    throw new Error('capacity needs exactly the five supported complete Bun/Node/FFmpeg targets');
+  }
   return targets;
 }
 
-// The receipt records measured simultaneous allocations, not installed tree size
-// or compressed download length. The release producer must supply real evidence
-// for the exact tuple/target and an explicit margin; pinning does not measure an
-// installation and never invents a universal floor. Synthetic receipts stay in tests.
+// A measured entry records simultaneous allocations plus explicit margins, not
+// installed tree size or compressed download length. Missing measurements are
+// explicit unmeasured entries bound to the same full manifest revision. Never
+// reuse input.capacity, guess bytes, or admit a stale or malformed receipt.
 export function emitCapacity(manifest, receipt, requireEmittedPeaks = false) {
-  if (!receipt) throw new Error('capacity receipt is required; supply --capacity <receipt.json> for this exact revision');
+  const revision = capacityRevision(manifest);
+  const targets = capacityTargets(manifest);
+  if (receipt === undefined) {
+    if (requireEmittedPeaks) throw new Error('capacity receipt is required in the emitted manifest; run pin.mjs to emit capacity');
+    receipt = { schema_version: 1, revision, targets: {} };
+  }
   exactKeys(receipt, ['schema_version', 'revision', 'targets'], 'capacity');
   if (receipt.schema_version !== 1) throw new Error('capacity.schema_version must be 1');
-  const revision = capacityRevision(manifest);
   if (receipt.revision !== revision) throw new Error(`capacity revision does not match the pinned manifest; expected ${revision}`);
-  const targets = capacityTargets(manifest);
-  exactKeys(receipt.targets, targets, 'capacity.targets');
+  record(receipt.targets, 'capacity.targets');
+  if (requireEmittedPeaks) {
+    exactKeys(receipt.targets, targets, 'capacity.targets');
+  } else if (Object.keys(receipt.targets).some((target) => !targets.includes(target))) {
+    throw new Error(`capacity.targets must contain only supported targets: ${targets.join(', ')}`);
+  }
   const output = {};
   for (const target of targets) {
     const label = `capacity.targets.${target}`;
-    const input = receipt.targets[target];
+    const input = Object.hasOwn(receipt.targets, target) ? receipt.targets[target] : { status: 'unmeasured' };
+    if (input?.status === 'unmeasured') {
+      exactKeys(input, ['status'], label);
+      output[target] = { status: 'unmeasured' };
+      continue;
+    }
     exactKeys(input, ['evidence', 'destinations'], label);
     exactKeys(input.evidence, ['url', 'sha256', 'method'], `${label}.evidence`);
     let url;
@@ -213,7 +228,6 @@ export function applyRequiredPin(manifest, reason) {
 }
 
 export async function pinManifest(input, agentSha, receipt, reader = readRaw, reason) {
-  if (!receipt) throw new Error('capacity receipt is required; supply --capacity <receipt.json> for this exact revision');
   if (!/^[0-9a-f]{40}$/i.test(agentSha ?? '')) throw new Error('Agent pin must be a full commit SHA');
   agentSha = agentSha.toLowerCase();
   const manifest = structuredClone(input);
@@ -232,8 +246,7 @@ export async function pinManifest(input, agentSha, receipt, reader = readRaw, re
 }
 
 async function pin(agentSha, reason, capacityPath) {
-  if (!capacityPath) throw new Error('capacity receipt is required; supply --capacity <receipt.json> for this exact revision');
-  const receipt = JSON.parse(await readFile(capacityPath, 'utf8'));
+  const receipt = capacityPath === undefined ? undefined : JSON.parse(await readFile(capacityPath, 'utf8'));
   const manifest = await pinManifest(JSON.parse(await readFile(manifestPath, 'utf8')), agentSha, receipt, readRaw, reason);
   await writeFile(outputPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
@@ -302,11 +315,11 @@ async function main() {
     } else if (!agentSha && /^[0-9a-f]{40}$/i.test(args[index])) {
       agentSha = args[index];
     } else {
-      throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> --capacity <receipt.json> [--require "<reason>"] | --check');
+      throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--capacity <receipt.json>] [--require "<reason>"] | --check');
     }
   }
   if (agentSha) return pin(agentSha, reason, capacityPath);
-  throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> --capacity <receipt.json> [--require "<reason>"] | --check');
+  throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--capacity <receipt.json>] [--require "<reason>"] | --check');
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

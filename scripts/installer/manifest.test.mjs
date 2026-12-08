@@ -35,8 +35,17 @@ test('both bootstraps agree with the manifest uv and Python pins', async () => {
   assert.equal(powershell.match(/\$PythonVersion = '([^']+)'/)?.[1], manifest.tools.python.version);
 });
 
-test('manifest pins its agent Runtime and schema digest', () => {
-  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '--check'], {
+test('manifest pins its agent Runtime and schema digest', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pin-real-manifest-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'manifest.json');
+  const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
+  // Validate the actual pinned sources without changing the checked-in manifest.
+  // Until publication emits capacity, generate the explicit unmeasured record
+  // for this exact tuple in a temporary copy. Never replace a supplied record.
+  if (!Object.hasOwn(manifest, 'capacity')) manifest.capacity = emitCapacity(manifest);
+  await writeFile(file, JSON.stringify(manifest));
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '--check', '--in', file], {
     cwd: repo,
     encoding: 'utf8',
   });
@@ -145,14 +154,45 @@ test('pin emits distinct per-target destination peaks bound to its newly selecte
   assert.match(await checkManifest(result, fixtureReader(fixture)), /Manifest pins agent/);
 });
 
-test('pin requires an explicit receipt before any source read, even when input has capacity', async () => {
+test('pin without a receipt emits all five unmeasured targets and never reuses input capacity', async () => {
   const fixture = await capacityFixture();
   const input = { ...fixture.manifest, capacity: emitCapacity(fixture.manifest, fixture.receipt) };
   const before = structuredClone(input);
-  let reads = 0;
-  await assert.rejects(() => pinManifest(input, input.agent.sha, undefined, async () => { reads++; }), /capacity receipt is required/);
-  assert.equal(reads, 0);
+  const result = await pinManifest(input, input.agent.sha, undefined, fixtureReader(fixture));
   assert.deepEqual(input, before);
+  assert.deepEqual(result.capacity, {
+    schema_version: 1,
+    revision: fixture.receipt.revision,
+    targets: {
+      'linux-arm64': { status: 'unmeasured' },
+      'linux-x64': { status: 'unmeasured' },
+      'macos-arm64': { status: 'unmeasured' },
+      'macos-x64': { status: 'unmeasured' },
+      'windows-x64': { status: 'unmeasured' },
+    },
+  });
+  assert.match(await checkManifest(result, fixtureReader(fixture)), /Manifest pins agent/);
+});
+
+test('pin emits measured peaks only for supplied targets and marks every other target unmeasured', async () => {
+  const fixture = await capacityFixture();
+  const input = { ...fixture.manifest, capacity: emitCapacity(fixture.manifest, fixture.receipt) };
+  const receipt = {
+    ...fixture.receipt,
+    targets: {
+      'linux-x64': fixture.receipt.targets['linux-x64'],
+      'windows-x64': { status: 'unmeasured' },
+    },
+  };
+  const result = await pinManifest(input, input.agent.sha, receipt, fixtureReader(fixture));
+  assert.equal(result.capacity.revision, fixture.receipt.revision);
+  assert.deepEqual(Object.keys(result.capacity.targets), ['linux-arm64', 'linux-x64', 'macos-arm64', 'macos-x64', 'windows-x64']);
+  assert.deepEqual(result.capacity.targets['linux-x64'], input.capacity.targets['linux-x64']);
+  assert.equal(result.capacity.targets['linux-x64'].destinations.temp.peak_bytes, 2525);
+  for (const target of ['linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64']) {
+    assert.deepEqual(result.capacity.targets[target], { status: 'unmeasured' });
+  }
+  assert.match(await checkManifest(result, fixtureReader(fixture)), /Manifest pins agent/);
 });
 
 test('capacity binding is stable under key order and schema hex case but covers every input', async () => {
@@ -199,15 +239,17 @@ test('pin checks the receipt after deriving the new Agent Runtime and sources', 
   await assert.rejects(() => pinManifest(input, fixture.manifest.agent.sha, oldReceipt, fixtureReader(fixture)), /capacity revision does not match/);
 });
 
-test('capacity refuses missing targets, destinations, evidence, unsafe bytes and bad arithmetic', async () => {
+test('capacity refuses invalid supplied targets, destinations, evidence, unsafe bytes and bad arithmetic', async () => {
   const { manifest, receipt } = await capacityFixture();
   const program = (r) => r.targets['linux-x64'].destinations.program;
   const cases = [
-    ['missing receipt', () => undefined, /capacity receipt is required/],
+    ['null receipt', () => undefined, /capacity must be an object/],
     ['wrong schema', (r) => { r.schema_version = 2; }, /schema_version/],
     ['unknown field', (r) => { r.fallback = 5 * 1024 ** 3; }, /contain exactly/],
-    ['missing target', (r) => { delete r.targets['macos-arm64']; }, /capacity.targets must contain exactly/],
-    ['extra target', (r) => { r.targets['windows-arm64'] = r.targets['windows-x64']; }, /capacity.targets must contain exactly/],
+    ['extra target', (r) => { r.targets['windows-arm64'] = r.targets['windows-x64']; }, /capacity.targets must contain only supported targets/],
+    ['null target', (r) => { r.targets['macos-arm64'] = null; }, /capacity.targets.macos-arm64 must be an object/],
+    ['invalid status', (r) => { r.targets['macos-arm64'] = { status: 'unknown' }; }, /contain exactly/],
+    ['unmeasured with invented bytes', (r) => { r.targets['macos-arm64'] = { status: 'unmeasured', peak_bytes: 123 }; }, /contain exactly/],
     ['missing destination', (r) => { delete r.targets['linux-x64'].destinations.temp; }, /destinations must contain exactly/],
     ['unknown destination', (r) => { r.targets['linux-x64'].destinations.other = program(r); }, /destinations must contain exactly/],
     ['missing evidence', (r) => { delete r.targets['linux-x64'].evidence; }, /contain exactly/],
@@ -229,7 +271,7 @@ test('capacity refuses missing targets, destinations, evidence, unsafe bytes and
   for (const [label, change, error] of cases) {
     const changed = structuredClone(receipt);
     change(changed);
-    assert.throws(() => emitCapacity(manifest, label === 'missing receipt' ? undefined : changed), error, label);
+    assert.throws(() => emitCapacity(manifest, label === 'null receipt' ? null : changed), error, label);
   }
   const explicitZero = structuredClone(receipt);
   explicitZero.targets['linux-x64'].destinations.temp = { measured_peak_bytes: 0, margin_bytes: 0 };
@@ -240,7 +282,13 @@ test('manifest check requires complete emitted capacity with no legacy path', as
   const fixture = await capacityFixture();
   const reader = fixtureReader(fixture);
   await assert.rejects(() => checkManifest(fixture.manifest, reader), /capacity receipt is required/);
-  const manifest = { ...fixture.manifest, capacity: emitCapacity(fixture.manifest, fixture.receipt) };
+  const manifest = { ...fixture.manifest, capacity: emitCapacity(fixture.manifest) };
+  delete manifest.capacity.targets['macos-arm64'];
+  await assert.rejects(() => checkManifest(manifest, reader), /capacity.targets must contain exactly/);
+  manifest.capacity = emitCapacity(fixture.manifest);
+  manifest.capacity.targets['macos-arm64'].peak_bytes = 123;
+  await assert.rejects(() => checkManifest(manifest, reader), /contain exactly/);
+  manifest.capacity = emitCapacity(fixture.manifest, fixture.receipt);
   delete manifest.capacity.targets['macos-x64'].destinations.program.peak_bytes;
   await assert.rejects(() => checkManifest(manifest, reader), /peak_bytes must equal/);
   manifest.capacity = emitCapacity(fixture.manifest, fixture.receipt);
@@ -286,13 +334,30 @@ test('CLI writes and checks the emitted capacity without changing its input mani
   assert.match(checked.stdout, /Manifest pins agent/);
 });
 
-test('CLI refuses missing or stale capacity without overwriting output or input', async (t) => {
+test('CLI without a receipt writes a revision-bound unmeasured manifest and checks it', async (t) => {
+  const f = await pinCliFixture(t);
+  const result = f.run([f.fixture.manifest.agent.sha, '--in', f.input, '--out', f.output]);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readFile(f.input, 'utf8'), f.before);
+  const emitted = JSON.parse(await readFile(f.output, 'utf8'));
+  assert.equal(emitted.capacity.revision, f.fixture.receipt.revision);
+  assert.deepEqual(Object.keys(emitted.capacity.targets), ['linux-arm64', 'linux-x64', 'macos-arm64', 'macos-x64', 'windows-x64']);
+  for (const entry of Object.values(emitted.capacity.targets)) assert.deepEqual(entry, { status: 'unmeasured' });
+  const checked = f.run(['--check', '--in', f.output]);
+  assert.equal(checked.status, 0, checked.stderr);
+});
+
+test('CLI refuses stale or invalid supplied capacity without overwriting output or input', async (t) => {
   const f = await pinCliFixture(t);
   await writeFile(f.output, 'existing output must survive\n');
   const args = [f.fixture.manifest.agent.sha, '--in', f.input, '--out', f.output];
-  const missing = f.run(args);
-  assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /capacity receipt is required/);
+  await writeFile(f.receipt, 'null');
+  const invalid = f.run([...args, '--capacity', f.receipt]);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /capacity must be an object/);
+  assert.equal(await readFile(f.output, 'utf8'), 'existing output must survive\n');
+  assert.equal(await readFile(f.input, 'utf8'), f.before);
   const stale = { ...f.fixture.receipt, revision: 'sha256:' + '0'.repeat(64) };
   await writeFile(f.receipt, JSON.stringify(stale));
   const refused = f.run([...args, '--capacity', f.receipt]);

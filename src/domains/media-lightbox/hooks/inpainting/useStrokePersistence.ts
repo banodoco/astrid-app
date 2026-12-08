@@ -1,11 +1,17 @@
 /**
- * Handles persistence of stroke data across media switches.
- * Uses in-memory cache + localStorage for stroke restoration.
+ * Reads actor-private stroke drafts from Runtime. Edits are transient until
+ * S35-2c-B supplies receiving-identity binding for private document writes.
  */
-
-import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { GenerationRow } from '@/domains/generation/types';
+import { AstridRuntimeClient } from '@/integrations/runtime/client';
+import { ApiError } from '@/integrations/runtime/generated';
+import { useRuntimeConnectionSafe } from '@/integrations/runtime/RuntimeConnectionProvider';
+import { sha256Hex } from '@/tools/video-editor/data/typed/timelineBundle';
 import type { BrushStroke, StrokeCache } from './types';
+
+const KIND = 'media.stroke-draft';
+const EMPTY: StrokeCache = { inpaintStrokes: [], annotationStrokes: [], brushSize: 20 };
 
 interface UseStrokePersistenceProps {
   media: GenerationRow;
@@ -23,180 +29,107 @@ interface UseStrokePersistenceReturn {
   setBrushSize: (size: number) => void;
 }
 
+function isStroke(value: unknown): value is BrushStroke {
+  if (!value || typeof value !== 'object') return false;
+  const s = value as Partial<BrushStroke>;
+  return typeof s.id === 'string' && typeof s.isErasing === 'boolean'
+    && typeof s.brushSize === 'number' && Number.isFinite(s.brushSize)
+    && Array.isArray(s.points) && s.points.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y))
+    && (s.shapeType === undefined || s.shapeType === 'line' || s.shapeType === 'rectangle')
+    && (s.isFreeForm === undefined || typeof s.isFreeForm === 'boolean');
+}
+
+function parseStrokeDraft(content: unknown): StrokeCache {
+  if (!content || typeof content !== 'object') return EMPTY;
+  const value = content as Partial<StrokeCache>;
+  if (!Array.isArray(value.inpaintStrokes) || !value.inpaintStrokes.every(isStroke)
+    || !Array.isArray(value.annotationStrokes) || !value.annotationStrokes.every(isStroke)
+    || typeof value.brushSize !== 'number' || !Number.isFinite(value.brushSize) || value.brushSize <= 0) return EMPTY;
+  return { inpaintStrokes: value.inpaintStrokes, annotationStrokes: value.annotationStrokes, brushSize: value.brushSize };
+}
+
+async function readStrokeDraft(client: AstridRuntimeClient, projectId: string, mediaId: string, variantId: string | null) {
+  const identity = await client.getRecoverableIdentity();
+  const id = KIND + ':' + await sha256Hex(JSON.stringify([identity.realmId, identity.actorId, projectId, mediaId, variantId]));
+  let data = EMPTY;
+  try {
+    const doc = await client.getDocument(projectId, id);
+    if (doc.document_id !== id || doc.project_id !== projectId || doc.kind !== KIND
+      || !Number.isSafeInteger(doc.version) || doc.version < 1) throw new Error('Stroke draft document scope changed');
+    data = parseStrokeDraft(doc.content);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404)) throw error;
+  }
+  const current = await client.getRecoverableIdentity();
+  if (current.actorId !== identity.actorId || current.realmId !== identity.realmId) {
+    throw new Error('Stroke draft actor changed');
+  }
+  return { id, data };
+}
+
+interface StrokeView {
+  key: string;
+  identityKey: string | null;
+  data: StrokeCache;
+  edited: boolean;
+}
+
 export function useStrokePersistence({
-  media,
-  activeVariantId,
-  isInpaintMode,
+  media, selectedProjectId, activeVariantId, isInpaintMode,
 }: UseStrokePersistenceProps): UseStrokePersistenceReturn {
-  // Storage key uses variant ID if available, otherwise falls back to generation ID
-  const storageKey = activeVariantId
-    ? `inpaint-data-${media.id}-variant-${activeVariantId}`
-    : `inpaint-data-${media.id}`;
+  const connection = useRuntimeConnectionSafe();
+  const connected = !connection?.gated || connection.isConnected;
+  const realm = connection?.state.status === 'connected' ? connection.state.realm.realm_id : null;
+  const key = JSON.stringify([selectedProjectId, media.id, activeVariantId ?? null, connected, realm]);
+  const client = useMemo(() => new AstridRuntimeClient(), []);
+  const [view, setView] = useState<StrokeView>(() => ({ key, identityKey: null, data: EMPTY, edited: false }));
+  const data = view.key === key ? view.data : EMPTY;
+  // Only transient edits, keyed to a successfully verified actor/project/media/variant.
+  const edits = useRef(new Map<string, StrokeCache>());
+  useEffect(() => {
+    if (!connected) edits.current.clear();
+  }, [connected]);
+  useEffect(() => {
+    if (view.edited && view.identityKey) edits.current.set(view.identityKey, view.data);
+  }, [view]);
 
-  const [inpaintStrokes, setInpaintStrokes] = useState<BrushStroke[]>([]);
-  const [annotationStrokes, setAnnotationStrokes] = useState<BrushStroke[]>([]);
-  const [brushSize, setBrushSize] = useState(20);
-
-  const prevStorageKeyRef = useRef<string>(storageKey);
-  const prevMediaIdRef = useRef(media.id);
-  const transitionRafRef = useRef<number | null>(null);
-  const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const inpaintStrokesRef = useRef(inpaintStrokes);
-  inpaintStrokesRef.current = inpaintStrokes;
-  const annotationStrokesRef = useRef(annotationStrokes);
-  annotationStrokesRef.current = annotationStrokes;
-  const brushSizeRef = useRef(brushSize);
-  brushSizeRef.current = brushSize;
-
-  const mediaStrokeCacheRef = useRef<Map<string, StrokeCache>>(new Map());
-  const hydratedMediaIdsRef = useRef<Set<string>>(new Set());
-
-  const saveToLocalStorage = useCallback(() => {
-    if (!isInpaintMode) return;
-
-    try {
-      const data = {
-        inpaintStrokes,
-        annotationStrokes,
-        brushSize,
-        savedAt: Date.now()
-      };
-      localStorage.setItem(storageKey, JSON.stringify(data));
-    } catch { /* intentionally ignored */ }
-  }, [inpaintStrokes, annotationStrokes, brushSize, isInpaintMode, storageKey]);
-
-  useLayoutEffect(() => {
-    if (prevMediaIdRef.current === media.id) {
-      return;
-    }
-
-    const oldMediaId = prevMediaIdRef.current;
-    const newMediaId = media.id;
-
-    if (transitionRafRef.current !== null) {
-      cancelAnimationFrame(transitionRafRef.current);
-      transitionRafRef.current = null;
-    }
-
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = null;
-    }
-
-    if (oldMediaId) {
-      mediaStrokeCacheRef.current.set(oldMediaId, {
-        inpaintStrokes: inpaintStrokesRef.current,
-        annotationStrokes: annotationStrokesRef.current,
-        brushSize: brushSizeRef.current,
+  useEffect(() => {
+    let cancelled = false;
+    setView(current => current.key === key ? current : { key, identityKey: null, data: EMPTY, edited: false });
+    if (selectedProjectId && connected && isInpaintMode) {
+      void readStrokeDraft(client, selectedProjectId, media.id, activeVariantId ?? null).then(result => {
+        if (cancelled) return;
+        const cached = edits.current.get(result.id);
+        setView(current => {
+          if (current.key !== key) return current;
+          const sameIdentity = !current.identityKey || current.identityKey === result.id;
+          const retainEdit = current.edited && sameIdentity;
+          return { key, identityKey: result.id, data: retainEdit ? current.data : cached ?? result.data,
+            edited: retainEdit || cached !== undefined };
+        });
+      }).catch(() => {
+        // No legacy read and no durable write while the receiving binding is held.
       });
     }
+    return () => { cancelled = true; };
+  }, [client, key, selectedProjectId, media.id, activeVariantId, connected, isInpaintMode]);
 
-    setInpaintStrokes([]);
-    setAnnotationStrokes([]);
-    setBrushSize(20);
-
-    const cached = mediaStrokeCacheRef.current.get(newMediaId);
-    if (cached) {
-      setInpaintStrokes(cached.inpaintStrokes);
-      setAnnotationStrokes(cached.annotationStrokes);
-      setBrushSize(cached.brushSize);
-    } else if (isInpaintMode && !hydratedMediaIdsRef.current.has(storageKey)) {
-      try {
-        const savedData = localStorage.getItem(storageKey);
-        if (savedData) {
-          const parsed = JSON.parse(savedData);
-          const loadedInpaintStrokes = parsed.inpaintStrokes || parsed.strokes || [];
-          const loadedAnnotationStrokes = parsed.annotationStrokes || [];
-
-          setInpaintStrokes(loadedInpaintStrokes);
-          setAnnotationStrokes(loadedAnnotationStrokes);
-          setBrushSize(parsed.brushSize || 20);
-          hydratedMediaIdsRef.current.add(storageKey);
-        }
-      } catch { /* intentionally ignored */ }
-    }
-
-    prevMediaIdRef.current = newMediaId;
-
-    transitionRafRef.current = requestAnimationFrame(() => {
-      transitionRafRef.current = null;
-    });
-  }, [media.id, isInpaintMode, storageKey]);
-
-  useEffect(() => {
-    if (prevStorageKeyRef.current !== storageKey) {
-      if (isInpaintMode && (inpaintStrokes.length > 0 || annotationStrokes.length > 0)) {
-        try {
-          const data = {
-            inpaintStrokes,
-            annotationStrokes,
-            brushSize,
-            savedAt: Date.now()
-          };
-          localStorage.setItem(prevStorageKeyRef.current, JSON.stringify(data));
-        } catch { /* intentionally ignored */ }
-      }
-
-      try {
-        const savedData = localStorage.getItem(storageKey);
-        if (savedData) {
-          const parsed = JSON.parse(savedData);
-          const loadedInpaintStrokes = parsed.inpaintStrokes || parsed.strokes || [];
-          const loadedAnnotationStrokes = parsed.annotationStrokes || [];
-
-          setInpaintStrokes(loadedInpaintStrokes);
-          setAnnotationStrokes(loadedAnnotationStrokes);
-          setBrushSize(parsed.brushSize || 20);
-        } else {
-          setInpaintStrokes([]);
-          setAnnotationStrokes([]);
-          setBrushSize(20);
-        }
-      } catch {
-        setInpaintStrokes([]);
-        setAnnotationStrokes([]);
-        setBrushSize(20);
-      }
-
-      prevStorageKeyRef.current = storageKey;
-    }
-  }, [storageKey, isInpaintMode, inpaintStrokes, annotationStrokes, brushSize]);
-
-  useEffect(() => {
-    if (!isInpaintMode) return;
-
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-    }
-
-    saveTimeoutRef.current = setTimeout(() => {
-      saveToLocalStorage();
-    }, 500);
-
-    return () => {
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
-    };
-  }, [inpaintStrokes, annotationStrokes, brushSize, isInpaintMode, saveToLocalStorage]);
-
-  useEffect(() => {
-    return () => {
-      if (isInpaintMode) {
-        if (saveTimeoutRef.current) {
-          clearTimeout(saveTimeoutRef.current);
-        }
-        saveToLocalStorage();
-      }
-    };
-  }, [isInpaintMode, saveToLocalStorage]);
-
-  return {
-    inpaintStrokes,
-    annotationStrokes,
-    brushSize,
-    setInpaintStrokes,
-    setAnnotationStrokes,
-    setBrushSize,
-  };
+  const change = useCallback((update: (previous: StrokeCache) => StrokeCache) => {
+    setView(current => ({
+      key,
+      identityKey: current.key === key ? current.identityKey : null,
+      data: update(current.key === key ? current.data : EMPTY),
+      edited: true,
+    }));
+  }, [key]);
+  const setInpaintStrokes = useCallback<React.Dispatch<React.SetStateAction<BrushStroke[]>>>(
+    next => change(previous => ({ ...previous, inpaintStrokes: typeof next === 'function' ? next(previous.inpaintStrokes) : next })),
+    [change],
+  );
+  const setAnnotationStrokes = useCallback<React.Dispatch<React.SetStateAction<BrushStroke[]>>>(
+    next => change(previous => ({ ...previous, annotationStrokes: typeof next === 'function' ? next(previous.annotationStrokes) : next })),
+    [change],
+  );
+  const setBrushSize = useCallback((brushSize: number) => change(previous => ({ ...previous, brushSize })), [change]);
+  return { ...data, setInpaintStrokes, setAnnotationStrokes, setBrushSize };
 }

@@ -24,7 +24,8 @@ import { TextClipSequence } from '@/tools/video-editor/compositions/TextClip.tsx
 import { wrapWithClipEffects } from '@/tools/video-editor/effects/index.tsx';
 import { useOptionalEffectRegistryContext } from '@/tools/video-editor/effects/registry/index.ts';
 import { AudioReactiveColourSequence } from '@/tools/video-editor/compositions/AudioReactiveColour.tsx';
-import { VisualClip, VisualClipSequence } from '@/tools/video-editor/compositions/VisualClip.tsx';
+import { RenderedClipSequence, VisualClip, VisualClipSequence } from '@/tools/video-editor/compositions/VisualClip.tsx';
+import { clipCopySelection } from '@/tools/video-editor/lib/clipCopyClient.ts';
 import { ClipTransition, clipSequenceTiming } from '@/tools/video-editor/compositions/ClipTransition.tsx';
 import { UnknownClipPlaceholderSequence } from '@/tools/video-editor/compositions/UnknownClipPlaceholder.tsx';
 import { resolveTimelineRenderTheme } from '@/tools/video-editor/compositions/installed-themes.ts';
@@ -1327,6 +1328,14 @@ const VisualTrack: FC<VisualTrackProps> = ({
   const host = useAstridElementHost();
   const { entries: dynamicEntries } = useSequenceComponentRegistrySnapshot();
   const clipTypeRegistry = useClipTypeRegistrySnapshot();
+  const runtime = useContext(VideoEditorRuntimeContext);
+  const copyPreviewEnabled = !!runtime && runtime.renderExportEnabled !== false
+    && runtime.provider?.persistenceEnabled !== false && !runtime.timelineSaveReadinessHeld
+    && !runtime.shots?.canonicalDraft && runtime.timelineEditability?.checkTimeline?.().allowed !== false;
+  const renderedPreview = (clip: ResolvedTimelineClip) => (
+    <RenderedClipSequence key={clip.id} clip={clip} fps={fps} enabled={copyPreviewEnabled}
+      selection={clipCopySelection(renderConfig, runtime?.project?.projectId, clip.id)} />
+  );
   const sortedClips = sortClipsByAt(clips);
   if (sortedClips.length === 0) {
     return null;
@@ -1392,7 +1401,15 @@ const VisualTrack: FC<VisualTrackProps> = ({
         const descriptor = host.describeClipCapability(clip, dynamicEntries);
 
         if (clip.elementRef && clip.elementRef.kind !== 'transition') {
-          const astridComponent = resolveHostComponent(host, clip.elementRef);
+          const owner = host.descriptors.find(entry => entry.id === clip.elementRef!.id && entry.kind === clip.elementRef!.kind
+            && entry.packId === clip.elementRef!.packId && entry.revision === clip.elementRef!.revision);
+          const preview = owner && 'renderability' in owner && isRecord(owner.renderability)
+            ? owner.renderability.preview : undefined;
+          const extension = clip.clipType ? clipTypeRegistry.get(clip.clipType) : undefined;
+          const disabled = extension && extension.status !== 'active';
+          if (!disabled && preview === 'rendered') return renderedPreview(clip);
+          const astridComponent = !disabled && preview !== 'blocked' && preview !== 'unknown'
+            ? resolveHostComponent(host, clip.elementRef) : undefined;
           if (astridComponent && clip.elementRef.kind === 'effect') {
             return (
               <AstridEffectPreviewSequence
@@ -1519,16 +1536,17 @@ const VisualTrack: FC<VisualTrackProps> = ({
         if (clip.clipType) {
           const extensionRecord = clipTypeRegistry.get(clip.clipType);
           if (extensionRecord) {
+            const previewCap = extensionRecord.renderability.capabilities.find(c => c.route === 'preview');
+            if (extensionRecord.status === 'active' && previewCap?.status === 'rendered') {
+              return renderedPreview(clip);
+            }
             if (
               extensionRecord.status === 'active' &&
               typeof extensionRecord.renderer === 'function'
             ) {
               // Check renderability: if preview route is explicitly blocked,
               // show the placeholder instead of attempting render.
-              const previewCap = extensionRecord.renderability.capabilities.find(
-                (c) => c.route === 'preview',
-              );
-              if (previewCap && previewCap.status === 'blocked') {
+              if (previewCap && (previewCap.status === 'blocked' || previewCap.status === 'unknown')) {
                 return (
                   <UnknownClipPlaceholderSequence
                     key={clip.id}

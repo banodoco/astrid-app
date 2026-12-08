@@ -1,6 +1,6 @@
 import { getEffectiveClipVolume } from '@/tools/video-editor/lib/clip-volume.ts';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
-import { AbsoluteFill, Sequence, useCurrentFrame, useDelayRender, useRemotionEnvironment, useVideoConfig } from 'remotion';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
+import { AbsoluteFill, Sequence, Video, useCurrentFrame, useDelayRender, useRemotionEnvironment, useVideoConfig } from 'remotion';
 import { ReadinessImage } from '@astrid/packs/rendering/shared/readiness-image';
 import { ReadinessVideo } from './ReadinessVideo.tsx';
 import {
@@ -9,6 +9,7 @@ import {
   getSanitizedMediaTrimProps,
   getSanitizedPlaybackRate,
   getSanitizedVolume,
+  secondsToFrames,
 } from '@/tools/video-editor/lib/config-utils.ts';
 import { wrapWithClipEffects } from '@/tools/video-editor/effects/index.tsx';
 import { ClipTransition, clipSequenceTiming } from './ClipTransition.tsx';
@@ -29,6 +30,126 @@ import {
   type ShaderEffectRegistrySnapshot,
 } from '@/tools/video-editor/shaders/registry/index.ts';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
+import { ClipCopyNotice } from './UnknownClipPlaceholder.tsx';
+import { clipCopyFailure, clipCopyRequestKey, createClipCopyClient, type ClipCopyClient, type ClipCopyResult, type ClipCopySelection } from '../lib/clipCopyClient.ts';
+
+export const ClipCopyClientContext = createContext<ClipCopyClient | null>(null);
+
+type ClipCopyView = {
+  selectionKey: string;
+  result: ClipCopyResult | null;
+  busy: boolean;
+  rendering: boolean;
+  error: string | null;
+  retrySameRequest: boolean;
+};
+
+/** Native video preserves VP9 alpha; Safari uses the renderer's middle still. */
+export const usesClipCopyStill = (userAgent: string) => (
+  /AppleWebKit/i.test(userAgent) && /Safari\//i.test(userAgent) && !/(Chrome|Chromium|Edg|OPR|Firefox)\//i.test(userAgent)
+);
+
+export const RenderedClipSequence: FC<{
+  clip: ResolvedTimelineClip;
+  fps: number;
+  selection: ClipCopySelection | null;
+  enabled: boolean;
+}> = ({ clip, fps, selection, enabled }) => {
+  const suppliedClient = useContext(ClipCopyClientContext);
+  const client = useMemo(() => suppliedClient ?? createClipCopyClient(), [suppliedClient]);
+  const environment = useRemotionEnvironment();
+  const selectionKey = selection ? JSON.stringify(selection) : '';
+  const allowed = enabled && !!selectionKey && !environment.isRendering && !environment.isClientSideRendering;
+  const empty = (): ClipCopyView => ({ selectionKey, result: null, busy: allowed, rendering: false, error: null, retrySameRequest: false });
+  const [view, setView] = useState<ClipCopyView>(empty);
+  const [mediaFailed, setMediaFailed] = useState(false);
+  const action = useRef<((render: boolean) => void) | null>(null);
+
+  // Keep the request owner outside Sequence: scrubbing past the clip must not
+  // abandon the check->copy handoff. A new saved revision retires the old owner.
+  useEffect(() => {
+    setView(empty());
+    setMediaFailed(false);
+    if (!allowed) { action.current = null; return; }
+    const selected = JSON.parse(selectionKey) as ClipCopySelection;
+    let active = true;
+    let controller: AbortController | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let operation = { kind: 'lookup' as 'lookup' | 'render', key: clipCopyRequestKey() };
+    let previous: ClipCopyResult | null = null;
+    let uncertain = false;
+    let busy = false;
+    const run = async () => {
+      controller = new AbortController();
+      const requestController = controller;
+      busy = true;
+      setView({ selectionKey, result: previous, busy: true, rendering: operation.kind === 'render', error: null, retrySameRequest: false });
+      try {
+        const result = await client[operation.kind](selected, operation.key, requestController.signal);
+        if (!active || requestController.signal.aborted) return;
+        const failure = clipCopyFailure(result);
+        // A failed newer attempt must not erase the last usable copy.
+        previous = result.copy ? result : previous?.copy ? { ...result, copy: previous.copy } : result;
+        busy = !failure && result.phase !== 'complete';
+        uncertain = false;
+        setView({ selectionKey, result: previous, busy, rendering: operation.kind === 'render', error: failure, retrySameRequest: false });
+        if (busy) timer = setTimeout(() => { void run(); }, 1000);
+      } catch (error) {
+        if (!active || requestController.signal.aborted) return;
+        busy = false;
+        uncertain = true;
+        setView({ selectionKey, result: previous, busy: false, rendering: operation.kind === 'render',
+          error: error instanceof Error ? error.message : 'Clip preview could not be checked.', retrySameRequest: true });
+      }
+    };
+    action.current = render => {
+      if (!active || busy) return;
+      if (!uncertain) operation = { kind: render ? 'render' : 'lookup', key: clipCopyRequestKey() };
+      setMediaFailed(false);
+      void run();
+    };
+    void run();
+    return () => { active = false; controller?.abort(); clearTimeout(timer); action.current = null; };
+  }, [client, selectionKey, allowed]);
+
+  // Never paint a previous project's/revision's response during the effect turn.
+  const current = view.selectionKey === selectionKey ? view : empty();
+  const copy = allowed ? current.result?.copy : null;
+  const hasCopy = !!copy && !mediaFailed;
+  const safari = usesClipCopyStill(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+  const state = !allowed ? 'unavailable' : current.error || mediaFailed ? 'failed' : current.busy
+    ? current.rendering ? 'in-progress' : 'checking' : copy ? copy.current ? 'current' : 'out-of-date' : 'never-rendered';
+  const message = !allowed ? 'Render to see this clip' : mediaFailed ? 'Clip preview failed to load'
+    : current.error ? 'Clip render failed' : current.busy ? current.rendering
+      ? current.result?.phase === 'copy' ? 'Rendering clip…' : 'Preparing clip render…' : 'Checking clip preview…'
+      : copy && !copy.current ? 'Out of date' : safari && copy ? 'Preview in Chrome or Firefox' : 'Render to see this clip';
+  const detail = !allowed ? 'Save the timeline in an editable workspace to render this clip.'
+    : current.error ?? (copy && !copy.current && current.busy ? 'Out of date' : safari && copy && message !== 'Preview in Chrome or Firefox' ? 'Preview in Chrome or Firefox' : null);
+  const buttonLabel = current.busy ? undefined : current.retrySameRequest ? 'Check again'
+    : current.error || mediaFailed || copy && !copy.current ? 'Render again' : !copy ? 'Render clip' : undefined;
+  return (
+    <Sequence from={Math.max(0, secondsToFrames(clip.at, fps))} durationInFrames={getClipDurationInFrames(clip, fps)}>
+      <AbsoluteFill data-testid="rendered-clip" data-clip-id={clip.id} data-copy-state={state}>
+        {hasCopy && copy && (safari ? (
+          <div data-testid="clip-copy-middle-still" style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+            <img key={copy.outputs.contact_sheet.object_id} src={client.objectUrl(copy.outputs.contact_sheet.object_id)}
+              crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.contact_sheet.object_id))} alt="Rendered clip, middle frame"
+              onError={() => setMediaFailed(true)}
+              style={{ position: 'absolute', width: '300%', maxWidth: 'none', height: '100%', left: '-100%', top: 0 }} />
+          </div>
+        ) : (
+          <Video key={copy.outputs.clip_copy.object_id} data-testid="clip-copy-video"
+            src={client.objectUrl(copy.outputs.clip_copy.object_id)} crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.clip_copy.object_id))}
+            muted onError={() => setMediaFailed(true)} style={{ width: '100%', height: '100%', objectFit: 'fill' }} />
+        ))}
+        {(state !== 'current' || safari) && (
+          <ClipCopyNotice clipId={clip.id} message={message} detail={detail} hasCopy={hasCopy} busy={current.busy}
+            buttonLabel={buttonLabel} onRender={allowed ? () => action.current?.(true) : undefined} />
+        )}
+      </AbsoluteFill>
+    </Sequence>
+  );
+};
 
 // inline missing-asset placeholder body. Mirrors the
 // styling of UnknownClipPlaceholder so the two loud cases look like a pair.

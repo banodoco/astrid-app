@@ -47,9 +47,24 @@ describe('project documents: strokes', () => {
       if (!documents.has(id)) throw new ApiError(404, 'not_found', 'document not found');
       return documents.get(id);
     });
+    runtime.create.mockImplementation(async (project: string, id: string, kind: string, content: unknown) => {
+      if (documents.has(id)) throw new ApiError(409, 'conflict', 'document exists');
+      const doc = { document_id: id, project_id: project, kind, version: 1, content };
+      documents.set(id, doc);
+      return { ...doc, receipt: { project_id: project } };
+    });
+    runtime.update.mockImplementation(async (project: string, id: string, version: number, content: unknown) => {
+      const previous = documents.get(id) as { project_id: string; version: number; kind: string } | undefined;
+      if (!previous || previous.project_id !== project || previous.version !== version) {
+        throw new ApiError(409, 'conflict', 'stale version');
+      }
+      const doc = { ...previous, version: version + 1, content };
+      documents.set(id, doc);
+      return { ...doc, receipt: { project_id: project } };
+    });
   });
 
-  it('restores separate stroke arrays and brush size; local edits and clear never write while held', async () => {
+  it('restores separate stroke arrays and brush size; persists local edits and clear with CAS', async () => {
     const id = await seed('project-a', 'variant-a', { inpaintStrokes: [stroke], annotationStrokes: [stroke], brushSize: 17 });
     const { result, unmount } = renderHook(hook, { initialProps: initial });
     await waitFor(() => expect(result.current.brushSize).toBe(17));
@@ -63,11 +78,14 @@ describe('project documents: strokes', () => {
     expect(result.current.inpaintStrokes).toEqual([]);
     expect(result.current.annotationStrokes).toHaveLength(2);
     expect(result.current.brushSize).toBe(22);
+    await waitFor(() => expect(documents.get(id)).toMatchObject({
+      version: 2, content: { inpaintStrokes: [], annotationStrokes: [stroke, { ...stroke, id: 'another' }], brushSize: 22 },
+    }));
+    expect(runtime.update).toHaveBeenCalledExactlyOnceWith('project-a', id, 1,
+      { inpaintStrokes: [], annotationStrokes: [stroke, { ...stroke, id: 'another' }], brushSize: 22 }, expect.any(String));
     unmount();
     expect(runtime.get).toHaveBeenCalledWith('project-a', id);
     expect(runtime.create).not.toHaveBeenCalled();
-    expect(runtime.update).not.toHaveBeenCalled();
-    expect(documents.get(id)).toMatchObject({ version: 1, content: { brushSize: 17 } });
   });
 
   it('isolates projects, actors, media and variants and does not read old stroke keys', async () => {
@@ -93,6 +111,32 @@ describe('project documents: strokes', () => {
     expect(runtime.get.mock.calls.every(([project]) => !!project)).toBe(true);
     expect(runtime.update).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('inpaint-data-media-a-variant-variant-a')).not.toBeNull();
+  });
+
+  it('creates a scoped missing stroke draft and advances only on a receipt', async () => {
+    const id = kind + ':' + await sha256Hex(JSON.stringify([identity.realmId, identity.actorId, 'project-a', media.id, 'variant-a']));
+    const { result } = renderHook(hook, { initialProps: initial });
+    await waitFor(() => expect(runtime.identity).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    act(() => result.current.setBrushSize(31));
+    await waitFor(() => expect(documents.get(id)).toMatchObject({ version: 1, content: { brushSize: 31 } }));
+    expect(runtime.create).toHaveBeenCalledExactlyOnceWith('project-a', id, kind,
+      { inpaintStrokes: [], annotationStrokes: [], brushSize: 31 }, expect.any(String));
+    act(() => result.current.setBrushSize(32));
+    await waitFor(() => expect(documents.get(id)).toMatchObject({ version: 2, content: { brushSize: 32 } }));
+    expect(runtime.update).toHaveBeenCalledExactlyOnceWith('project-a', id, 1,
+      { inpaintStrokes: [], annotationStrokes: [], brushSize: 32 }, expect.any(String));
+  });
+
+  it('refuses actor retarget before the stroke write', async () => {
+    const id = await seed('project-a', 'variant-a', { inpaintStrokes: [], annotationStrokes: [], brushSize: 17 });
+    const { result } = renderHook(hook, { initialProps: initial });
+    await waitFor(() => expect(result.current.brushSize).toBe(17));
+    runtime.identity.mockResolvedValueOnce({ ...identity, actorId: 'bob' });
+    act(() => result.current.setBrushSize(99));
+    await waitFor(() => expect(runtime.identity).toHaveBeenCalledTimes(3));
+    expect(runtime.update).not.toHaveBeenCalled();
+    expect(documents.get(id)).toMatchObject({ version: 1, content: { brushSize: 17 } });
   });
 
   it('never applies an outstanding read to another project or overwrites a newer edit', async () => {

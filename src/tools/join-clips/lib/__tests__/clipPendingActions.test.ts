@@ -39,8 +39,21 @@ function resetRuntime() {
     if (!documents.has(id)) throw new ApiError(404, 'not_found', 'document not found');
     return documents.get(id);
   });
-  runtime.create.mockReset();
-  runtime.update.mockReset();
+  runtime.create.mockReset().mockImplementation(async (project: string, id: string, kind: string, content: unknown) => {
+      if (documents.has(id)) throw new ApiError(409, 'conflict', 'document exists');
+      const doc = { document_id: id, project_id: project, kind, version: 1, content };
+      documents.set(id, doc);
+      return { ...doc, receipt: { project_id: project } };
+    });
+  runtime.update.mockReset().mockImplementation(async (project: string, id: string, version: number, content: unknown) => {
+      const previous = documents.get(id) as { project_id: string; version: number; kind: string } | undefined;
+      if (!previous || previous.project_id !== project || previous.version !== version) {
+        throw new ApiError(409, 'conflict', 'stale version');
+      }
+      const doc = { ...previous, version: version + 1, content };
+      documents.set(id, doc);
+      return { ...doc, receipt: { project_id: project } };
+    });
 }
 
 vi.mock('@/shared/lib/errorHandling/runtimeError', () => ({
@@ -161,9 +174,10 @@ describe('clipPendingActions', () => {
       },
     });
     expect(result.acknowledgement).toMatchObject({ documentId: key, version: 3, entryIds: ['entry-a'] });
-    await expect(result.acknowledgement?.acknowledge()).rejects.toThrow('S35-2c-B');
-    expect(documents.get(key)).toMatchObject({ version: 3 });
-    expect(runtime.update).not.toHaveBeenCalled();
+    await expect(result.acknowledgement?.acknowledge()).resolves.toBeUndefined();
+    const invalid = { entryId: 'bad', videoUrl: 123, generationId: 'invalid', timestamp: now, projectId: 'project-1' };
+    expect(documents.get(key)).toMatchObject({ version: 4, content: [invalid] });
+    expect(runtime.update).toHaveBeenCalledExactlyOnceWith('project-1', key, 3, [invalid], expect.any(String));
     expect(normalizeAndPresentErrorMock).toHaveBeenCalled();
   });
 

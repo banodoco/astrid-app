@@ -59,8 +59,21 @@ function resetRuntime() {
     if (!documents.has(id)) throw new ApiError(404, 'not_found', 'document not found');
     return documents.get(id);
   });
-  runtime.create.mockReset();
-  runtime.update.mockReset();
+  runtime.create.mockReset().mockImplementation(async (project: string, id: string, kind: string, content: unknown) => {
+      if (documents.has(id)) throw new ApiError(409, 'conflict', 'document exists');
+      const doc = { document_id: id, project_id: project, kind, version: 1, content };
+      documents.set(id, doc);
+      return { ...doc, receipt: { project_id: project } };
+    });
+  runtime.update.mockReset().mockImplementation(async (project: string, id: string, version: number, content: unknown) => {
+      const previous = documents.get(id) as { project_id: string; version: number; kind: string } | undefined;
+      if (!previous || previous.project_id !== project || previous.version !== version) {
+        throw new ApiError(409, 'conflict', 'stale version');
+      }
+      const doc = { ...previous, version: version + 1, content };
+      documents.set(id, doc);
+      return { ...doc, receipt: { project_id: project } };
+    });
 }
 
 
@@ -283,9 +296,10 @@ describe('project documents: tryConsumePendingJoinClips', () => {
     expect(result.value[0].clip.durationSeconds).toBe(12);
     expect(result.value[0].clip.generationId).toBe('gen-a');
     expect(result.acknowledgement).toMatchObject({ documentId: activeKey, version: 3, entryIds: ['entry-a', 'empty'] });
-    await expect(result.acknowledgement?.acknowledge()).rejects.toThrow('S35-2c-B');
+    await expect(result.acknowledgement?.acknowledge()).resolves.toBeUndefined();
     expect(documents.get(activeKey)).toBeDefined();
-    expect(runtime.update).not.toHaveBeenCalled();
+    expect(documents.get(activeKey)).toMatchObject({ version: 4, content: [] });
+    expect(runtime.update).toHaveBeenCalledExactlyOnceWith('project-1', activeKey, 3, [], expect.any(String));
   });
 
   it('prepares scoped queues for the active project only', async () => {

@@ -36,10 +36,17 @@ interface UseHiddenShotsResult {
   toggle: (id: string) => void;
 }
 
+type HiddenOperation = { id: string; operation: 'hide' | 'unhide' | 'toggle' };
 interface HiddenView {
   key: string;
   ids: Set<string>;
   edited: boolean;
+  pending?: HiddenOperation[];
+}
+
+function applyHiddenChange(ids: Set<string>, { id, operation }: HiddenOperation) {
+  if (operation === 'unhide' || (operation === 'toggle' && ids.has(id))) ids.delete(id);
+  else ids.add(id);
 }
 
 export function useHiddenShots(projectId: string | undefined): UseHiddenShotsResult {
@@ -65,9 +72,13 @@ export function useHiddenShots(projectId: string | undefined): UseHiddenShotsRes
       void readHiddenIds(client, projectId).then(snapshot => {
         if (cancelled || scopeRef.current.version !== scopeVersion) return;
         writerRef.current = { epoch: scopeVersion, snapshot, tail: Promise.resolve(), failed: false, scheduled: null };
-        setView(current => current.key === key
-          ? current.edited ? { ...current } : { key, ids: snapshot.ids, edited: false }
-          : current);
+        setView(current => {
+          if (current.key !== key) return current;
+          if (!current.edited) return { key, ids: snapshot.ids, edited: false };
+          const ids = new Set(snapshot.ids);
+          for (const change of current.pending ?? []) applyHiddenChange(ids, change);
+          return { key, ids, edited: true };
+        });
       }).catch(() => {
         // An unavailable or malformed document never imports browser storage.
       });
@@ -82,10 +93,10 @@ export function useHiddenShots(projectId: string | undefined): UseHiddenShotsRes
     writer.scheduled = view.ids;
     const content = [...view.ids];
     writer.tail = writer.tail.then(async () => {
-      if (writer.failed || scopeRef.current.version !== writer.epoch) return;
+      if (writer.failed || writerRef.current !== writer || scopeRef.current.version !== writer.epoch) return;
       const { id, identity, version } = writer.snapshot;
       const current = await client.getRecoverableIdentity();
-      if (scopeRef.current.version !== writer.epoch) return;
+      if (writerRef.current !== writer || scopeRef.current.version !== writer.epoch) return;
       if (identity.actorId !== current.actorId || identity.realmId !== current.realmId) {
         throw new Error('Hidden shots document scope changed');
       }
@@ -109,9 +120,10 @@ export function useHiddenShots(projectId: string | undefined): UseHiddenShotsRes
         return current;
       }
       const ids = new Set(previous);
-      if (operation === 'unhide' || (operation === 'toggle' && ids.has(id))) ids.delete(id);
-      else ids.add(id);
-      return { key, ids, edited: true };
+      applyHiddenChange(ids, { id, operation });
+      const writer = writerRef.current;
+      const pending = writer?.epoch === scopeVersion ? undefined : [...(current.pending ?? []), { id, operation }];
+      return { key, ids, edited: true, pending };
     });
   }, [key, projectId, connected, scopeVersion]);
   const isHidden = useCallback((id: string) => hiddenIds.has(id), [hiddenIds]);

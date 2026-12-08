@@ -32,8 +32,9 @@ describe('project documents: effect editor acknowledgement', () => {
   it('does not overwrite typed code with late hydration or claim held save/clear succeeded', async () => {
     const id = kind + ':' + await sha256Hex(JSON.stringify([identity.realmId, identity.actorId, 'project-a']));
     let finish!: (value: unknown) => void;
-    const get = vi.fn().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const create = vi.fn(), update = vi.fn();
+    const doc = { document_id: id, project_id: 'project-a', kind, version: 1, content: { effect: 'old draft' } };
+    const get = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue(doc);
+    const create = vi.fn(), update = vi.fn().mockRejectedValue(new Error('write refused'));
     mocks.runtime.provider = { getRecoverableIdentity: vi.fn().mockResolvedValue(identity), documents: { get, create, update, onChange: () => () => {} } };
     const onApply = vi.fn();
     const { container } = render(<CustomEffectEditor category="continuous" initialSlug="effect" onApply={onApply} />);
@@ -55,6 +56,9 @@ describe('project documents: effect editor acknowledgement', () => {
     expect(mocks.publish).toHaveBeenCalledWith(expect.objectContaining({ slug: 'effect', code: 'new typed code' }));
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Effect saved; draft not cleared' }));
     expect(create).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledTimes(3);
+    expect(update).toHaveBeenNthCalledWith(1, id, { effect: 'new typed code' }, 1);
+    expect(update).toHaveBeenNthCalledWith(2, id, {}, 1);
+    expect(update).toHaveBeenNthCalledWith(3, id, {}, 1);
   });
 });

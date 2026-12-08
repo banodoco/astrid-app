@@ -155,3 +155,37 @@ describe('registry-driven output projection', () => {
     }
   });
 });
+
+describe('custom status export parity', () => {
+  it.each([false, true])('requires a document declaration for pack status (declared: %s)', (declaredInDocument) => {
+    // Paired with Agent test_export_custom_status_requires_document_declaration.
+    // The Agent fixture installs a pack with this rendering declaration; the
+    // portable document either includes it in meta or references it alone.
+    const row = {
+      id: 'x-pack-final', label: 'Pack final', colour: '#123456',
+      renders: true, description: 'Approved by the pack.',
+    };
+    const authored = config({
+      ...(declaredInDocument ? { meta: { astrid: { statuses: [row] } } } : {}),
+      tracks: [
+        { id: 'main', kind: 'visual', label: 'Main' },
+        { id: 'reference', kind: 'visual', label: 'Reference', status: 'x-pack-final' },
+        { id: 'unknown', kind: 'visual', label: 'Unknown', status: 'x-undeclared' },
+      ],
+      clips: [
+        { id: 'keep', track: 'main', at: 0, hold: 2 },
+        { id: 'ref', track: 'reference', at: 0, hold: 2 },
+        { id: 'unknown-inherited', track: 'unknown', at: 0, hold: 2 },
+        { id: 'unknown-explicit', track: 'main', at: 0, hold: 2, status: 'x-undeclared' },
+        { id: 'pack-explicit', track: 'main', at: 0, hold: 2, status: 'x-pack-final' },
+        { id: 'override', track: 'unknown', at: 0, hold: 2, status: 'output' },
+      ],
+    });
+    const before = structuredClone(authored);
+    const projected = projectOutputTimelineConfig(authored);
+    const expected = declaredInDocument ? ['keep', 'ref', 'pack-explicit', 'override'] : ['keep', 'override'];
+    expect(projected.config.clips.map(clip => clip.id)).toEqual(expected);
+    expect(outputTimeline(authored).clips).toEqual(projected.config.clips);
+    expect(authored).toEqual(before);
+  });
+});

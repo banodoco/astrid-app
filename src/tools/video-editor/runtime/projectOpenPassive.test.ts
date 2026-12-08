@@ -5,6 +5,9 @@
 // recorded and judged. A read of the installed inventory is allowed; an install, an asset fetch or a lease (the
 // step that precedes running an admitted module) is not.
 import { createHash } from 'node:crypto';
+import { RUNTIME_CLIENT_SCOPES } from '@/integrations/runtime/client';
+import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from '@/integrations/runtime/contract-metadata';
+
 import { renderHook, waitFor } from '@testing-library/react';
 import { createFakeIndexedDB } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +16,52 @@ import { useRuntimePackExtensions } from './useRuntimePackExtensions';
 
 const INVENTORY = '/api/runtime/packs/inventory';
 const HEX = (char: string) => char.repeat(64);
+
+const AUTHORITY = {
+  actor_id: 'fixture-actor', realm_id: 'fixture-realm',
+  runtime_instance_id: 'fixture-instance', runtime_session_id: 'fixture-session',
+};
+const FIXTURE_TIME = '2026-11-02T00:00:00.000Z';
+const APP_STATE = '/api/runtime/v1/app-state/user/';
+function sessionReply(url: string, method: string): unknown | undefined {
+  if (method === 'GET' && url === '/api/runtime/v1/health') {
+    return { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST,
+      runtime_epoch: 1, runtime_instance_id: AUTHORITY.runtime_instance_id,
+      runtime_session_id: AUTHORITY.runtime_session_id, identity: null };
+  }
+  if (method === 'POST' && url === '/api/runtime/v1/handshake') {
+    return { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST,
+      actor_id: AUTHORITY.actor_id, realm_id: AUTHORITY.realm_id,
+      session_id: AUTHORITY.runtime_session_id, scopes: RUNTIME_CLIENT_SCOPES,
+      capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] };
+  }
+  if (method === 'GET' && url === '/api/runtime/v1/realm') {
+    return { realm_id: AUTHORITY.realm_id, display_name: 'Fixture', version: 1, created_at: FIXTURE_TIME };
+  }
+}
+function appStateFixture() {
+  const records = new Map<string, { version: number; content: Record<string, unknown> }>();
+  return (key: string, method: string, body?: any) => {
+    const current = records.get(key);
+    const resource = (record = current) => ({
+      scope: 'user', actor_id: AUTHORITY.actor_id, key,
+      version: record?.version ?? 0, content: record?.content ?? null,
+      created_at: record ? FIXTURE_TIME : null, updated_at: record ? FIXTURE_TIME : null,
+    });
+    if (method === 'GET') return { status: 200, body: resource() };
+    if (method !== 'PUT' || !key.startsWith('ext.')) return { status: 405, body: { error: 'unexpected mutation' } };
+    const expected = body?.expected_authority;
+    if (!expected || Object.keys(expected).length !== 4
+        || Object.entries(AUTHORITY).some(([field, value]) => expected[field] !== value)
+        || body.expected_version !== (current?.version ?? 0)
+        || !body.content || typeof body.content !== 'object' || Array.isArray(body.content)) {
+      return { status: 409, body: { error: { code: 'conflict', message: 'invalid conditional app-state fixture write' } } };
+    }
+    const next = { version: (current?.version ?? 0) + 1, content: body.content };
+    records.set(key, next);
+    return { status: 200, body: { data: resource(next), receipt: null } };
+  };
+}
 
 interface Seen { url: string; method: string }
 
@@ -72,18 +121,39 @@ function admittedPack() {
 
 function recordFetch(packs: unknown[]) {
   const seen: Seen[] = [];
+  const appState = appStateFixture();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    seen.push({ url, method: (init?.method ?? 'GET').toUpperCase() });
-    if (url === INVENTORY) return inventoryResponse(packs);
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const url = new URL(raw, window.location.origin).pathname;
+    const method = (init?.method ?? 'GET').toUpperCase();
+    seen.push({ url, method });
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+      status, headers: { 'Content-Type': 'application/json' },
+    });
+    if (url === INVENTORY && method === 'GET') return inventoryResponse(packs);
+    const session = sessionReply(url, method);
+    if (session !== undefined) return json(session);
+    if (url.startsWith(APP_STATE)) {
+      const body = init?.body == null ? undefined : JSON.parse(
+        typeof init.body === 'string' ? init.body : new TextDecoder().decode(init.body as Uint8Array),
+      );
+      const reply = appState(decodeURIComponent(url.slice(APP_STATE.length)), method, body);
+      return json(reply.body, reply.status);
+    }
     return new Response('{"error":"not expected on open"}', { status: 404 });
   }));
   return seen;
 }
 
-/** Every pack request an open made, with the reads of the installed inventory set aside. */
+/** Exclude only passive inventory/metadata reads and verified-session setup.
+ * All app-state PUTs and unexpected routes still count as work on open.
+ */
 function packWork(seen: Seen[]) {
-  return seen.filter((request) => !(request.url === INVENTORY && request.method === 'GET'));
+  return seen.filter(({ url, method }) => !(
+    (method === 'GET' && (url === INVENTORY || url.startsWith(APP_STATE + 'ext.')
+      || url === '/runtime-config/v1/workspace.json'))
+    || sessionReply(url, method) !== undefined
+  ));
 }
 
 /** Mount the editor's pack wiring as a project open does, wait for it to settle, then close the project. */
@@ -114,7 +184,7 @@ describe('project open is passive', () => {
     const second = await openProject(seen);
 
     expect(seen.length).toBeGreaterThan(0);
-    expect(packWork(seen), 'an open only reads the installed inventory').toEqual([]);
+    expect(packWork(seen), 'an open only reads the installed inventory and metadata').toEqual([]);
     expect(seen.some((request) => /install/i.test(request.url))).toBe(false);
     expect(first.resolved).toEqual([]);
     expect(second.resolved).toEqual([]);
@@ -128,6 +198,7 @@ describe('project open is passive', () => {
   it('opening a project never runs an installed pack the user disabled', async () => {
     const removeImportMap = installHostImportMap();
     const pack = admittedPack();
+    const seen = recordFetch([pack]);
     const repository = createIndexedDBExtensionStateRepository();
     await repository.initialize();
     await repository.putEnablementState({
@@ -135,7 +206,9 @@ describe('project open is passive', () => {
       lastToggledAt: new Date(0).toISOString(), toggleReason: 'user disabled via manager',
     });
     await repository.dispose();
-    const seen = recordFetch([pack]);
+    expect(seen).toContainEqual({ url: APP_STATE + 'ext.state.enablement', method: 'PUT' });
+    // The user's explicit disable is setup, not part of opening the project.
+    seen.splice(0);
 
     const opened = await openProject(seen);
 

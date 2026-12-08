@@ -165,7 +165,7 @@ export const serializeForDisk = (
   // Optional carry-through of schema-lift top-level fields. Callers
   // that don't pass these keep the prior behavior; existing timelines without
   // them stay unchanged.
-  extras?: Pick<TimelineConfig, 'theme' | 'theme_overrides' | 'generation_defaults' | 'app'>,
+  extras?: Pick<TimelineConfig, 'theme' | 'theme_overrides' | 'generation_defaults' | 'meta' | 'app'>,
   rawComposition?: PreparedShotComposition | null,
 ): TimelineConfig => {
   if (rawComposition === undefined && hasDerivedStoredCap(resolved)) {
@@ -194,6 +194,9 @@ export const serializeForDisk = (
   }
   if (resolvedExtras.generation_defaults !== undefined) {
     serialized.generation_defaults = resolvedExtras.generation_defaults;
+  }
+  if (resolvedExtras.meta !== undefined) {
+    serialized.meta = cloneAppExtension(resolvedExtras.meta);
   }
   if (resolvedExtras.app !== undefined) {
     serialized.app = cloneAppExtension(resolvedExtras.app);

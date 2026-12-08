@@ -11,13 +11,16 @@ import {
   rowsToConfig,
 } from '@/tools/video-editor/lib/timeline-data';
 import { previewTimelineMutation } from '@/tools/video-editor/lib/timeline-mutation-engine';
+import { buildDataFromCurrentRegistry, buildDataFromSnapshot } from '@/tools/video-editor/lib/timeline-save-utils';
+import { compileTimelinePatch } from '@/tools/video-editor/lib/timeline-patch';
+import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection';
 import { splitClipAtPlayhead } from '@/tools/video-editor/lib/editor-utils';
 import { decideRenderRoute } from '@/tools/video-editor/lib/renderRouter';
 import { serializeForDisk, validateSerializedConfig } from '@/tools/video-editor/lib/serialize';
 import type { AssetResolver } from '@/tools/video-editor/data/AssetResolver';
 import type { DataProvider } from '@/tools/video-editor/data/DataProvider';
 import type { AssetRegistry, TimelineConfig } from '@/tools/video-editor/types';
-import { getConfigTimelineDuration } from '@/tools/video-editor/lib/timeline-domain';
+import { getConfigTimelineDuration, validateTimelineConfigSnapshot } from '@/tools/video-editor/lib/timeline-domain';
 import {
   assembleDataLanes,
   mergeDataLanes,
@@ -808,5 +811,109 @@ describe('materializeAuthoredOutput', () => {
   it('keeps authored null background fields', () => {
     const config = { ...base, output: { resolution: '640x360', fps: 24, file: 'a.mp4', background: null, background_scale: null } } as TimelineConfig;
     expect(materializeAuthoredOutput(config).output).toEqual(config.output);
+  });
+});
+
+describe('document status metadata custody', () => {
+  const makeDocument = (): TimelineConfig => ({
+    output: { resolution: '1280x720', fps: 30, file: 'out.mp4' },
+    tracks: [{ id: 'V1', kind: 'visual', label: 'Main' }],
+    clips: [
+      { id: 'keep', track: 'V1', at: 0, hold: 2, clipType: 'hold', status: 'x-foo' },
+      { id: 'drop', track: 'V1', at: 2, hold: 2, clipType: 'hold', status: 'x-muted' },
+    ],
+    meta: {
+      astrid: {
+        statuses: [
+          { id: 'x-foo', label: 'Approved', colour: '#123abc', renders: true, description: 'Ship this' },
+          { id: 'x-muted', label: 'Scratch', colour: '#456def', renders: false, description: 'Keep for editing' },
+        ],
+        other: { keep: [0, false, null, ''] },
+      },
+      custom: { nested: ['a', { keep: true }] },
+    },
+  });
+
+  it('round-trips the whole document meta through load, row edit, patch, rebuilds, disk save and reload', async () => {
+    const authored = makeDocument();
+    const before = structuredClone(authored);
+    const data = await buildTimelineData(authored, registry);
+    expect(data.config.meta).toEqual(before.meta);
+    expect(data.resolvedConfig.meta).toEqual(before.meta);
+    expect(data.config.meta).not.toBe(authored.meta);
+    expect(validateTimelineConfigSnapshot(data.config).ok).toBe(true);
+
+    const rowEdit = previewTimelineMutation(data, {
+      type: 'rows',
+      rows: data.rows,
+      metaUpdates: { keep: { opacity: 0.75 } },
+    });
+    if (!rowEdit.ok) throw new Error(rowEdit.error.message);
+    expect(rowEdit.nextData.config.clips.find(clip => clip.id === 'keep')?.opacity).toBe(0.75);
+    expect(rowEdit.nextData.config.meta).toEqual(before.meta);
+    expect(rowEdit.nextData.resolvedConfig.meta).toEqual(before.meta);
+
+    const patch = compileTimelinePatch({
+      version: 1,
+      operations: [{ op: 'clip.update', target: 'keep', payload: { opacity: 0.5 } }],
+    }, rowEdit.nextData);
+    expect(patch.valid).toBe(true);
+    const patched = patch.nextData!;
+    expect(patched.config.clips.find(clip => clip.id === 'keep')?.opacity).toBe(0.5);
+    expect(patched.config.meta).toEqual(before.meta);
+    expect(patched.resolvedConfig.meta).toEqual(before.meta);
+
+    const rebuilt = buildDataFromCurrentRegistry(patched.config, patched);
+    const restored = buildDataFromSnapshot(rebuilt.config, rebuilt.registry, rebuilt);
+    for (const snapshot of [rebuilt, restored]) {
+      expect(snapshot.config.meta).toEqual(before.meta);
+      expect(snapshot.resolvedConfig.meta).toEqual(before.meta);
+    }
+
+    const saved = serializeForDisk(restored.resolvedConfig);
+    expect(saved.meta).toEqual(before.meta);
+    expect(saved.meta).not.toBe(restored.resolvedConfig.meta);
+    expect(saved.clips.map(clip => clip.status)).toEqual(['x-foo', 'x-muted']);
+    expect(validateTimelineConfigSnapshot(saved).ok).toBe(true);
+    const reloaded = await buildTimelineData(JSON.parse(JSON.stringify(saved)), restored.registry);
+    expect(reloaded.config.meta).toEqual(before.meta);
+    expect(reloaded.resolvedConfig.meta).toEqual(before.meta);
+    expect(projectOutputTimelineConfig(reloaded.resolvedConfig).config.clips.map(clip => clip.id)).toEqual(['keep']);
+    expect(authored).toEqual(before);
+  });
+
+  it('keeps document meta in resolved-config edits, including a second edit and explicit removal', async () => {
+    const authored = makeDocument();
+    const loaded = await buildTimelineData(authored, registry);
+    const first = previewTimelineMutation(loaded, {
+      type: 'config',
+      resolvedConfig: {
+        ...loaded.resolvedConfig,
+        clips: loaded.resolvedConfig.clips.map(clip => clip.id === 'keep' ? { ...clip, opacity: 0.5 } : clip),
+      },
+    });
+    if (!first.ok) throw new Error(first.error.message);
+    expect(first.nextData.config.meta).toEqual(authored.meta);
+    expect(first.nextData.resolvedConfig.meta).toEqual(authored.meta);
+    expect(first.nextData.config.clips.find(clip => clip.id === 'keep')?.opacity).toBe(0.5);
+    const updatedMeta = { ...authored.meta, other: 'new metadata' };
+    const second = previewTimelineMutation(first.nextData, {
+      type: 'config',
+      resolvedConfig: { ...first.nextData.resolvedConfig, meta: updatedMeta },
+    });
+    if (!second.ok) throw new Error(second.error.message);
+    expect(second.nextData.config.meta).toEqual(updatedMeta);
+    expect(second.nextData.resolvedConfig.meta).toEqual(updatedMeta);
+    expect(serializeForDisk(second.nextData.resolvedConfig).meta).toEqual(updatedMeta);
+    expect(projectOutputTimelineConfig(second.nextData.resolvedConfig).config.clips.map(clip => clip.id)).toEqual(['keep']);
+
+    const removed = previewTimelineMutation(second.nextData, {
+      type: 'config',
+      resolvedConfig: { ...second.nextData.resolvedConfig, meta: undefined },
+    });
+    if (!removed.ok) throw new Error(removed.error.message);
+    expect(removed.nextData.config).not.toHaveProperty('meta');
+    expect(removed.nextData.resolvedConfig).not.toHaveProperty('meta');
+    expect(serializeForDisk(removed.nextData.resolvedConfig)).not.toHaveProperty('meta');
   });
 });

@@ -121,6 +121,7 @@ const buildDataFromSerializedConfig = (
     ...(config.theme !== undefined ? { theme: config.theme } : {}),
     ...(config.theme_overrides !== undefined ? { theme_overrides: config.theme_overrides } : {}),
     ...(config.generation_defaults !== undefined ? { generation_defaults: config.generation_defaults } : {}),
+    ...(config.meta !== undefined ? { meta: config.meta } : {}),
   };
 
   return preserveUploadingClips(

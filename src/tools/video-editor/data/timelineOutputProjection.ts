@@ -1,4 +1,5 @@
 import { timelineStatusProblem } from '@/tools/video-editor/types/index.ts';
+import { buildTimelineStatusRegistry } from './timelineStatusRegistry.ts';
 import type {
   ResolvedTimelineClip,
   ResolvedTimelineConfig,
@@ -8,6 +9,13 @@ import type {
 } from '@/tools/video-editor/types/index.ts';
 
 type JsonObject = Record<string, unknown>;
+type StatusRegistry = ReturnType<typeof buildTimelineStatusRegistry>;
+const builtinRegistry = buildTimelineStatusRegistry();
+
+// A syntactically valid but undeclared custom status never enters the export.
+function rendersStatus(status: TimelineStatus, registry: StatusRegistry): boolean {
+  return registry.get(status)?.renders ?? false;
+}
 
 export class InvalidTrackRoleError extends Error {
   readonly code = 'invalid_track_role' as const;
@@ -37,47 +45,54 @@ export function trackStatus(track: StatusRow): TimelineStatus {
   return authoredStatus(track, 'Track') ?? 'output';
 }
 
-export function isOutputTrack(track: StatusRow): boolean {
-  return trackStatus(track) === 'output';
+export function isOutputTrack(track: StatusRow, registry: StatusRegistry = builtinRegistry): boolean {
+  return rendersStatus(trackStatus(track), registry);
 }
 
 /** Binary classification for existing display consumers. Reads only the status contract. */
-export function trackRole(track: StatusRow): 'output' | 'source' {
-  return isOutputTrack(track) ? 'output' : 'source';
+export function trackRole(track: StatusRow, registry: StatusRegistry = builtinRegistry): 'output' | 'source' {
+  return isOutputTrack(track, registry) ? 'output' : 'source';
 }
 
 function isJsonObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function classifyTracks(tracks: readonly unknown[]): Map<string, boolean> {
+function classifyTracks(tracks: readonly unknown[], registry: StatusRegistry): Map<string, boolean> {
   const output = new Map<string, boolean>();
   for (const track of tracks) {
     if (!isJsonObject(track)) continue;
-    const renders = isOutputTrack(track);
+    const renders = isOutputTrack(track, registry);
     if (typeof track.id === 'string') output.set(track.id, renders);
   }
   return output;
 }
 
-function isOutputClip(clip: StatusRow & { track?: unknown }, tracks: ReadonlyMap<string, boolean>): boolean {
+function isOutputClip(
+  clip: StatusRow & { track?: unknown },
+  tracks: ReadonlyMap<string, boolean>,
+  registry: StatusRegistry,
+): boolean {
   const status = authoredStatus(clip, 'Clip');
-  if (status !== undefined) return status === 'output';
-  return typeof clip.track !== 'string' || (tracks.get(clip.track) ?? true);
+  if (status !== undefined) return rendersStatus(status, registry);
+  const inherited = typeof clip.track === 'string' ? tracks.get(clip.track) : undefined;
+  return inherited ?? rendersStatus('output', registry);
 }
 
 export function outputTrackIds(timeline: unknown): ReadonlySet<string> {
   if (!isJsonObject(timeline) || !Array.isArray(timeline.tracks)) return new Set();
-  return new Set([...classifyTracks(timeline.tracks)].filter(([, output]) => output).map(([id]) => id));
+  const registry = buildTimelineStatusRegistry(timeline.meta);
+  return new Set([...classifyTracks(timeline.tracks, registry)].filter(([, output]) => output).map(([id]) => id));
 }
 
 export function outputTimeline(timeline: unknown): JsonObject {
   if (!isJsonObject(timeline)) return {};
-  const tracks = classifyTracks(Array.isArray(timeline.tracks) ? timeline.tracks : []);
+  const registry = buildTimelineStatusRegistry(timeline.meta);
+  const tracks = classifyTracks(Array.isArray(timeline.tracks) ? timeline.tracks : [], registry);
   if (!Array.isArray(timeline.clips)) return { ...timeline };
   return {
     ...timeline,
-    clips: timeline.clips.filter((clip) => !isJsonObject(clip) || isOutputClip(clip, tracks)),
+    clips: timeline.clips.filter((clip) => !isJsonObject(clip) || isOutputClip(clip, tracks, registry)),
   };
 }
 
@@ -96,14 +111,15 @@ export function projectOutputTimelineConfig(
   config: ResolvedTimelineConfig,
 ): OutputTimelineProjection {
   const tracks = Array.isArray(config.tracks) ? config.tracks : [];
-  const outputTracks = classifyTracks(tracks);
+  const registry = buildTimelineStatusRegistry(config.meta);
+  const outputTracks = classifyTracks(tracks, registry);
   const usedTracks = new Set<string>();
   const excludedClipIds: string[] = [];
   const clips: ResolvedTimelineClip[] = [];
   const sourceAssetIds = new Set<string>();
   const outputAssetIds = new Set<string>();
   for (const clip of config.clips) {
-    if (!isOutputClip(clip, outputTracks)) {
+    if (!isOutputClip(clip, outputTracks, registry)) {
       excludedClipIds.push(clip.id);
       if (typeof clip.asset === 'string' && clip.asset.length > 0) sourceAssetIds.add(clip.asset);
       continue;
@@ -133,6 +149,7 @@ export function projectOutputTimelineConfig(
 export function outputClipBelongsToTrack(
   clip: Pick<TimelineClip, 'track' | 'status'>,
   tracks: readonly TrackDefinition[],
+  registry: StatusRegistry = builtinRegistry,
 ): boolean {
-  return isOutputClip(clip, classifyTracks(tracks));
+  return isOutputClip(clip, classifyTracks(tracks, registry), registry);
 }

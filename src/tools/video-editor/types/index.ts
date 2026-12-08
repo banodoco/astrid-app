@@ -528,6 +528,7 @@ export type TimelineConfig = {
   theme?: string;
   theme_overrides?: ThemeOverrides;
   generation_defaults?: GenerationDefaults;
+  meta?: Record<string, unknown>;
   app?: TimelineConfigAppMetadata;
 };
 
@@ -661,6 +662,7 @@ export type ResolvedTimelineConfig = {
   theme?: string;
   theme_overrides?: ThemeOverrides;
   generation_defaults?: GenerationDefaults;
+  meta?: Record<string, unknown>;
   app?: TimelineConfigAppMetadata;
   /** Parent-level effects carried through the resolver's `...config` spread; read by the seam intent and shot projection. */
   effects?: TimelineClip['effects'];

@@ -289,7 +289,7 @@ export const rowsToConfig = (
   clipOrder: ClipOrderMap,
   tracks: TrackDefinition[],
   pinnedShotGroups?: TimelineConfig['pinnedShotGroups'],
-  extras?: Pick<TimelineConfig, 'clips' | 'theme' | 'theme_overrides' | 'generation_defaults' | 'app'>,
+  extras?: Pick<TimelineConfig, 'clips' | 'theme' | 'theme_overrides' | 'generation_defaults' | 'meta' | 'app'>,
   options?: {
     preserveAuthoredLabels?: boolean;
     clipTimingEdit?: { clipId: string; patch: Partial<Pick<ClipMeta, 'from' | 'to' | 'hold' | 'speed'>> };

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { BUILTIN_TIMELINE_STATUSES, type ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { buildTimelineStatusRegistry } from './timelineStatusRegistry.ts';
 import {
   InvalidTrackRoleError,
   outputTimeline,
+  outputTrackIds,
+  outputClipBelongsToTrack,
   projectOutputTimelineConfig,
   trackRole,
 } from './timelineOutputProjection.ts';
@@ -84,5 +87,71 @@ describe('authored status in the output projection', () => {
     expect(outputTimeline(authored).clips).toEqual(projected.config.clips);
     expect(projected.config.tracks).toContainEqual(authored.tracks[0]);
     expect(projected.excludedClipIds).toEqual([authored.clips[1].id]);
+  });
+});
+
+describe('registry-driven output projection', () => {
+  const declaration = (id: string, renders: boolean) => ({
+    id, label: id, colour: '#123abc', renders, description: 'Project status',
+  });
+
+  it('uses the document registry for explicit clips, inherited tracks and overrides', () => {
+    const authored = config({
+      meta: { astrid: { statuses: [declaration('x-foo', true), declaration('x-muted', false)] } },
+      tracks: [
+        { id: 'keep', kind: 'visual', label: 'Keep', status: 'x-foo' },
+        { id: 'drop', kind: 'visual', label: 'Drop', status: 'x-muted' },
+        { id: 'default', kind: 'visual', label: 'Default' },
+      ],
+      clips: [
+        { id: 'inherits-keep', track: 'keep', at: 0, hold: 1 },
+        { id: 'inherits-drop', track: 'drop', at: 0, hold: 1 },
+        { id: 'explicit-keep', track: 'drop', at: 1, hold: 1, status: 'x-foo' },
+        { id: 'explicit-drop', track: 'keep', at: 1, hold: 1, status: 'x-muted' },
+        { id: 'default-keep', track: 'default', at: 0, hold: 1 },
+        { id: 'undeclared', track: 'default', at: 1, hold: 1, status: 'x-undeclared' },
+      ],
+    });
+    const before = structuredClone(authored);
+    const projected = projectOutputTimelineConfig(authored);
+    expect(projected.config.clips.map(clip => clip.id)).toEqual(['inherits-keep', 'explicit-keep', 'default-keep']);
+    expect(projected.excludedClipIds).toEqual(['inherits-drop', 'explicit-drop', 'undeclared']);
+    expect(projected.config.tracks.map(track => track.id)).toEqual(['keep', 'drop', 'default']);
+    expect(projected.config.meta).toEqual(authored.meta);
+    expect(outputTimeline(authored).clips).toEqual(projected.config.clips);
+    expect([...outputTrackIds(authored)]).toEqual(['keep', 'default']);
+    const registry = buildTimelineStatusRegistry(authored.meta);
+    expect(authored.clips.filter(clip => outputClipBelongsToTrack(clip, authored.tracks, registry))).toEqual(projected.config.clips);
+    expect(authored).toEqual(before);
+  });
+
+  it('does not leak a custom rendering declaration into a different timeline', () => {
+    const authored = config({
+      meta: { astrid: { statuses: [declaration('x-foo', true)] } },
+      clips: [{ id: 'custom', track: 'output', at: 0, hold: 1, status: 'x-foo' }],
+    });
+    expect(projectOutputTimelineConfig(authored).hasOutputContent).toBe(true);
+    expect(projectOutputTimelineConfig({ ...authored, meta: { astrid: { statuses: [declaration('x-foo', false)] } } }).hasOutputContent).toBe(false);
+    expect(projectOutputTimelineConfig({ ...authored, meta: undefined }).hasOutputContent).toBe(false);
+  });
+
+  it('preserves the built-in-only output predicate for every track and clip status', () => {
+    const statuses = [undefined, ...BUILTIN_TIMELINE_STATUSES] as const;
+    for (const trackStatus of statuses) {
+      for (const clipStatus of statuses) {
+        const authored = config({
+          tracks: [{ id: 'lane', kind: 'visual', label: 'Lane', ...(trackStatus === undefined ? {} : { status: trackStatus }) }],
+          clips: [{ id: 'clip', track: 'lane', at: 0, hold: 1, ...(clipStatus === undefined ? {} : { status: clipStatus }) }],
+        });
+        const expected = (clipStatus ?? trackStatus ?? 'output') === 'output';
+        const expectedTrack = (trackStatus ?? 'output') === 'output';
+        const projected = projectOutputTimelineConfig(authored);
+        expect(projected.hasOutputContent).toBe(expected);
+        expect(projected.config.clips).toEqual(expected ? authored.clips : []);
+        expect(projected.config.tracks).toEqual(expected || expectedTrack ? authored.tracks : []);
+        expect(projected.excludedClipIds).toEqual(expected ? [] : ['clip']);
+        expect(outputTimeline(authored).clips).toEqual(projected.config.clips);
+      }
+    }
   });
 });

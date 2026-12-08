@@ -117,7 +117,7 @@ export class TimelineDomainError extends Error {
   }
 }
 
-type TimelineExtras = Pick<TimelineConfig, 'theme' | 'theme_overrides' | 'generation_defaults' | 'app'>;
+type TimelineExtras = Pick<TimelineConfig, 'theme' | 'theme_overrides' | 'generation_defaults' | 'meta' | 'app'>;
 type LegacyPinnedGroupChild = { clipId: string; offset?: number; duration?: number };
 type LegacyPinnedShotGroup = PinnedShotGroup & {
   start?: number;
@@ -228,6 +228,7 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'theme',
   'theme_overrides',
   'generation_defaults',
+  'meta',
   'app',
 ]);
 
@@ -299,7 +300,7 @@ export const cloneTimelineExtras = (config: TimelineExtras): TimelineExtras => O
   Object.entries(config)
     .filter(([key, value]) => !NORMALIZED_TOP_LEVEL_KEYS.has(key)
       && (value !== undefined || !ALLOWED_TOP_LEVEL_KEYS.has(key)))
-    .map(([key, value]) => [key, key === 'app'
+    .map(([key, value]) => [key, key === 'app' || key === 'meta'
       ? cloneAppExtension(value as Record<string, unknown>)
       : ALLOWED_TOP_LEVEL_KEYS.has(key) ? value : cloneAppValue(value)]),
 );

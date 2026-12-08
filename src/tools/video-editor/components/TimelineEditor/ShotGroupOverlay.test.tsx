@@ -336,3 +336,39 @@ describe('shot band status chips (TS-12)', () => {
     expect(chip).toHaveStyle({ backgroundColor: '#abcdef' });
   });
 });
+
+describe('shot band plan chips (TS-23)', () => {
+  const identity: CanonicalShotOccurrence = {
+    projectId: 'p', occurrenceId: 'occ-1', parentDocumentId: 't', shotId: 'shot-1', revisionId: 'rev-1',
+    ordinal: 0, atMs: 0, durationMs: 1000, stableDeepLink: 'x', outputIdentity: 'y', status: 'draft', revision: {},
+  };
+  const labels = (plan?: Record<string, unknown>) => (
+    <ShotGroupLabels positionedShotGroups={[{ ...positionedShotGroups[0],
+      canonicalIdentity: { ...identity, revision: { metadata: { plan } } } }]}
+      labelWidth={0} hidden={false} showTouchActions={false} scrollLeft={0} scrollTop={0}
+      openShotGroupMenu={vi.fn()} hoveredShotGroupKey={positionedShotGroups[0].key} />
+  );
+
+  it.each([
+    ['planned', '#94a3b8'], ['in_progress', '#38bdf8'],
+    ['take_ready', '#f59e0b'], ['approved', '#22c55e'],
+  ])('shows %s beside the independent occurrence status, with a one-line hover', (status, colour) => {
+    render(labels({ status, intent: 'Keep the line\nMatch the timing' }));
+    const chip = screen.getByTestId('shot-plan-status-chip');
+    const band = chip.closest('[data-shot-group-key]')!;
+    const occurrenceChip = band.querySelector('[data-timeline-status="draft"]');
+    expect(occurrenceChip).not.toBeNull();
+    expect(chip.parentElement?.previousElementSibling).toBe(occurrenceChip);
+    expect(chip.parentElement).toHaveClass('pointer-events-auto');
+    expect(chip).toHaveTextContent(status);
+    expect(chip).toHaveStyle({ color: colour });
+    expect(chip).toHaveAttribute('title', status + ' — Keep the line Match the timing');
+    expect(chip).toHaveAttribute('aria-label', status + ' — Keep the line Match the timing');
+  });
+
+  it('does not invent a plan status on an unplanned shot', () => {
+    const { container } = render(labels());
+    expect(screen.queryByTestId('shot-plan-status-chip')).toBeNull();
+    expect(container.querySelector('[data-timeline-status="draft"]')).not.toBeNull();
+  });
+});

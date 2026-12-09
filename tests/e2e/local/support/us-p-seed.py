@@ -87,7 +87,12 @@ def put(ref, path, value):
     roots[ref] = after
     changes.append(change)
 
-put('parent', ['config', 'output', 'fps'], parent['config']['output']['fps'])
+# The corpus uses an exact rational FPS; the installed render/visualize
+# readers require a numeric FPS. Adapt the authored rate at the commit boundary.
+fps = parent['config']['output']['fps']
+if isinstance(fps, dict):
+    fps = fps['numerator'] / fps['denominator']
+put('parent', ['config', 'output', 'fps'], fps)
 put('parent', ['config', 'tracks'], [track for track in bundle['parent']['config']['tracks']
                                      if track['id'] in {row['id'] for row in parent['config']['tracks']}])
 put('parent', ['registry'], registry(parent))
@@ -132,6 +137,7 @@ document = data['canonical_document']
 assert data['document_digest'] == 'sha256:' + hashlib.sha256(canonical_json(document).encode()).hexdigest()
 bundle_from_document(document)
 actual = document['parent_revision']['payload']
+assert actual['config']['output']['fps'] == fps
 assert actual['clips'] == actual['config']['clips'] == parent['clips']
 assert len(actual['clips']) == 616 and actual['registry'] == registry(parent)
 assert len(actual['occurrences']) == 49

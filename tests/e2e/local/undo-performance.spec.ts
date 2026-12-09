@@ -14,7 +14,8 @@ const CEILING = 90_000;
 const STALLED_OBSERVATION = 5_000; // observation ceiling, not the US-P speed gate
 type Kind = 'Undo' | 'Redo';
 type Probe = { key: Kind; expected: number; started: number | null; frame: number | null;
-  historyRequests: number | null; historyPendingAtKeydown: number | null };
+  historyRequests: number | null; historyPendingAtKeydown: number | null;
+  initial: number | null; closed: boolean };
 type Post = { request: any; status: number; accepted: any };
 type BrowserProbe = { probes: Probe[]; reads: { started: number; ended: number | null }[];
   position: () => number | null };
@@ -55,15 +56,15 @@ async function installObserver(page: Page, timelineId: string) {
       const key = event.key.toLowerCase();
       const kind = key === 'z' ? (event.shiftKey ? 'Redo' : 'Undo') : key === 'y' ? 'Redo' : null;
       if (!kind) return;
-      const probe = probes.find(item => item.started === null);
+      const probe = probes.find(item => item.started === null && !item.closed);
       if (!probe || probe.key !== kind) return;
       probe.started = performance.now();
       probe.historyPendingAtKeydown = reads.filter(r => r.ended === null).length;
-      const initial = position();
+      const initial = probe.initial = position();
       // Require a genuine visible transition; a pre-existing correct state
       // must not be reported as a successful response to this key.
       const observe = () => {
-        if (!probes.includes(probe) || probe.frame !== null) return;
+        if (probe.closed || probe.frame !== null) return;
         const actual = position();
         if (initial !== null && Math.abs(initial - probe.expected) > 0.25
           && actual !== null && Math.abs(actual - probe.expected) < 0.15) {
@@ -88,7 +89,7 @@ async function armAndPress(page: Page, kind: Kind, expected: number) {
   const index = await page.evaluate(({ kind, expected }) => {
     const probe = (window as any).__usP as BrowserProbe;
     return probe.probes.push({ key: kind, expected, started: null, frame: null,
-      historyRequests: null, historyPendingAtKeydown: null }) - 1;
+      historyRequests: null, historyPendingAtKeydown: null, initial: null, closed: false }) - 1;
   }, { kind, expected });
   await page.keyboard.press(kind === 'Undo' ? 'Control+z' : 'Control+Shift+z');
   return index;
@@ -100,7 +101,15 @@ async function observed(page: Page, index: number, timeout: number): Promise<Pro
   } catch (error) {
     if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
   }
-  return page.evaluate(i => ((window as any).__usP as BrowserProbe).probes[i], index);
+  return page.evaluate(i => {
+    const { probes, reads } = (window as any).__usP as BrowserProbe;
+    const probe = probes[i];
+    probe.closed = true;
+    if (probe.started !== null && probe.frame === null) {
+      probe.historyRequests = reads.filter(r => r.started >= probe.started!).length;
+    }
+    return probe;
+  }, index);
 }
 function reportProbe(probe: Probe, soft = false) {
   const assertion = soft ? expect.soft : expect;
@@ -114,14 +123,14 @@ function acceptedAt(post: Post) {
   return post.accepted?.data?.canonical_document?.parent_revision?.payload?.clips
     ?.find((clip: any) => clip.id === 'parent-000')?.at;
 }
-function checkPost(post: Post, at: number, previous: string, target?: string) {
+function checkPost(post: Post, at: number, previous: string, target: string) {
   expect(post.status).toBe(200);
   expect(post.accepted.data.status).toBe('accepted');
   expect(post.request.base_publication_id).toBe(previous);
   expect(post.accepted.data.previous_publication_id).toBe(previous);
   expect(post.request.commands).toHaveLength(1);
   expect(post.request.commands[0].op).toBe('timeline.inverse');
-  if (target) expect(post.request.commands[0].args.publications).toContain(target);
+  expect(post.request.commands[0].args.publications[0], 'inverse targets the top of the independent history stack').toBe(target);
   expect(acceptedAt(post)).toBe(at);
   return post.accepted.receipt.receipt_id as string;
 }
@@ -148,7 +157,7 @@ test('US-PH: 616 clips, 300 publications, 20 warm keys and stalled inverse order
   const settled = async () => {
     await expect.poll(async () => {
       const rows = await commandOutboxes(page, seed.timelineId);
-      return rows.length > 0 && rows.every(row => !row.pending);
+      return rows.length > 0 && rows.every(row => !row.pending && !row.intents.length);
     }, { timeout: CEILING }).toBe(true);
     await expect.poll(() => page.evaluate(() =>
       ((window as any).__usP as BrowserProbe).reads.every(r => r.ended !== null)), { timeout: CEILING }).toBe(true);
@@ -156,7 +165,18 @@ test('US-PH: 616 clips, 300 publications, 20 warm keys and stalled inverse order
   await settled();
   let head = seed.head.publicationId;
   let at = seed.at;
-  let target = seed.edits.at(-1)!.publicationId;
+  const undoStack = seed.edits.map(edit => edit.publicationId);
+  const redoStack: string[] = [];
+  function recordInverse(post: Post, kind: Kind, expected: number) {
+    const from = kind === 'Undo' ? undoStack : redoStack;
+    const to = kind === 'Undo' ? redoStack : undoStack;
+    const target = from.at(-1);
+    expect(target, 'independent ' + kind + ' stack is not empty').toBeTruthy();
+    head = checkPost(post, expected, head, target!);
+    from.pop();
+    to.push(head);
+    at = acceptedAt(post);
+  }
   const previous = seed.edits.at(-2)!.at;
   const older = seed.edits.at(-3)!.at;
   const samples: (number | null)[] = [];
@@ -185,9 +205,7 @@ test('US-PH: 616 clips, 300 publications, 20 warm keys and stalled inverse order
     const index = await armAndPress(page, kind, next);
     const observation = await observed(page, index, CEILING);
     await expect.poll(() => posts.length, { timeout: CEILING }).toBe(count + 1);
-    head = checkPost(posts[count], next, head, target);
-    target = head;
-    at = next;
+    recordInverse(posts[count], kind, next);
     if (sample) {
       const value = reportProbe(observation, true);
       samples.push(value);
@@ -200,8 +218,6 @@ test('US-PH: 616 clips, 300 publications, 20 warm keys and stalled inverse order
     await settled();
     await expect(page.getByRole('button', { name: first, exact: true })).toBeEnabled({ timeout: CEILING });
     const count = posts.length;
-    const base = head;
-    const heldTarget = target;
     let release!: () => void;
     const waiting = new Promise<void>(resolve => { release = resolve; });
     const held = { release, waiting, held: false };
@@ -233,15 +249,12 @@ test('US-PH: 616 clips, 300 publications, 20 warm keys and stalled inverse order
     ordering.push({ name, observations: [a, b], accepted: actual.map(acceptedAt) });
     console.log(JSON.stringify({ usPOrdering: ordering.at(-1) }));
     expect.soft(actual.map(acceptedAt), name + ' accepted positions in order').toEqual([firstAt, secondAt]);
-    if (actual.length) {
-      head = checkPost(actual[0], firstAt, base, heldTarget);
-      at = firstAt;
-      target = head;
-      if (actual.length === 2) {
-        head = checkPost(actual[1], secondAt, head);
-        at = secondAt;
-        target = head;
-      }
+    if (actual.length) recordInverse(actual[0], first, firstAt);
+    if (actual.length === 2) {
+      // A refused second command must fail this case, not prevent exercising
+      // the other held-ACK ordering case on a restored setup.
+      expect.soft(actual[1].status, name + ' second inverse accepted').toBe(200);
+      if (actual[1].status === 200) recordInverse(actual[1], second, secondAt);
     }
     const current = await harness.runtimeJson('GET', routePath + '/commits?limit=1');
     expect(current.status).toBe(200);
@@ -271,7 +284,7 @@ test('US-PH: 616 clips, 300 publications, 20 warm keys and stalled inverse order
       await pair('Undo then Redo', 'Undo', 'Redo', previous, seed.at);
     });
   } finally {
-    if (gate) gate.release();
+    (gate as { release: () => void } | null)?.release();
     await page.unroute(match, handler);
     await testInfo.attach('us-p-harness.json', { contentType: 'application/json',
       body: JSON.stringify({ rawMs: samples, p95Ms: samples.length === 20 && samples.every(x => x !== null)

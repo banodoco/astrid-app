@@ -1667,7 +1667,7 @@ print(json.dumps({'revisionId': data['accepted_revision_id'], 'publicationId': r
     let at = 1;
     for (let i = 0; i < 298; i++) {
       const next = positions[(i + 1) % positions.length];
-      const change = { op: 'set', ref: 'parent', path: ['config', 'clips', 'id:parent-000', 'at'],
+      const change = { op: 'set', ref: 'parent', path: ['clips', 'id:parent-000', 'at'],
         before: { state: 'present', value: at }, value: next };
       const label = 'US-P history ' + (i + 1);
       const reads = [{ kind: 'scope', ref: 'timeline', path: [] }];
@@ -1683,7 +1683,8 @@ print(json.dumps({'revisionId': data['accepted_revision_id'], 'publicationId': r
         || data.previous_revision_id !== head.revisionId || data.previous_publication_id !== head.publicationId
         || !receipt?.receipt_id || data.canonical_document.parent_revision.payload.clips
           .find((clip: any) => clip.id === 'parent-000')?.at !== next) {
-        throw new Error('US-P history commit ' + (i + 1) + ' not accepted: ' + accepted.status);
+        throw new Error('US-P history commit ' + (i + 1) + ' not accepted: ' + accepted.status
+          + ' ' + JSON.stringify(accepted.body).slice(0, 1000));
       }
       at = next;
       head = { revisionId: data.accepted_revision_id, publicationId: receipt.receipt_id };

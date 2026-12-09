@@ -7,7 +7,7 @@ import { PreviewAudioFailureProvider } from '@/tools/video-editor/compositions/P
 import { PreviewAudioFailureNotice } from './PreviewAudioFailureNotice.tsx';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
-import { projectOutputTimelineConfig, trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { TimelineRenderer } from '@/tools/video-editor/compositions/TimelineRenderer.tsx';
 import { useEffectDiagnostic, useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
 import { getClipDurationInFrames, parseResolution, secondsToFrames } from '@/tools/video-editor/lib/config-utils.ts';
@@ -24,6 +24,7 @@ import { PreviewTransport } from './PreviewTransport.tsx';
 import {DemoPreviewCaptureContext} from './demoCaptureContext.ts';
 import {getClipTimelineDuration} from '@/tools/video-editor/lib/config-utils.ts';
 import { PREVIEW_FULLSCREEN_ATTRIBUTE, usePreviewFullscreen } from './usePreviewFullscreen.ts';
+import { projectPreviewTimelineConfig, usePreviewTimelineView } from './usePreviewTimelineView.ts';
 import {
   getPreviewPlaybackPreferences,
   setPreviewPlaybackPreferences,
@@ -262,9 +263,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     };
   }, [config, isPlaying, previewRevision, flushDeferredDelivery, setDeferredDelivery]);
 
-  const outputProjection = useMemo(() => projectOutputTimelineConfig(deferredConfig), [deferredConfig]);
-  // Preserve the ordinary preview identity/mailbox when nothing is excluded.
-  const outputConfig = outputProjection.excludedClipIds.length ? outputProjection.config : deferredConfig;
+  const { view, setView } = usePreviewTimelineView();
+  const includeNonOutput = view.mode === 'everything';
+  const outputConfig = useMemo(() => projectPreviewTimelineConfig(deferredConfig, view), [deferredConfig, view]);
   const admissionReadiness = useSyncExternalStore(subscribeAdmittedElementReadiness, getAdmittedElementReadiness, getAdmittedElementReadiness);
   const projectId = runtime?.project?.projectId;
   const hasMissingPackRef = outputConfig.clips.some(clip => {
@@ -274,7 +275,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   const admissionError = hasMissingPackRef && projectId === admissionReadiness.projectId && admissionReadiness.phase === 'error'
     && runtime?.astridElementHost?.isPreviewPreparing ? admissionReadiness.error : null;
   const hasSourceTracks = deferredConfig.tracks.some((track) => trackRole(track) === 'source');
-  const hasPlayableOutput = outputProjection.hasOutputContent;
+  const hasPlayableOutput = outputConfig.clips.length > 0;
   const shotsSettling = areShotsSettling(runtime?.shots);
   // While the onboarding tour runs, the picture over this surface is the tour's own plain <video>/<img>
   // (EditorTourTimelineDriver), so the player renders the composition's ground and no clips: it fetches and decodes
@@ -284,11 +285,12 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   const getCurrentFrame = useCallback(() => playerRef.current?.getCurrentFrame(), []);
   const inputProps = useMemo(() => ({
     config: renderedConfig,
+    includeNonOutput,
     getCurrentFrame,
     settling: shotsSettling,
     previewRevision: delivery.revision,
     ...(runtime?.astridElementHost ? { astridElementHost: runtime.astridElementHost } : {}),
-  }), [delivery.revision, renderedConfig, shotsSettling, runtime?.astridElementHost, getCurrentFrame]);
+  }), [delivery.revision, renderedConfig, includeNonOutput, shotsSettling, runtime?.astridElementHost, getCurrentFrame]);
   // The tour's demo timeline can never be saved, so "Unsaved local" and "Preview unavailable" would only be noise.
   const touring = tourIdle;
   const displayedRevisionLabel = touring ? '' : previewRevisionLabel(delivery.revision);
@@ -708,8 +710,29 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       data-preview-target={delivery.revision.unavailableTarget?.targetRevisionId}
     >
       <PreviewAudioFailureNotice />
-      {hasSourceTracks && !fullscreen && (
-        <div className="pointer-events-none absolute left-3 top-3 z-10 rounded bg-background/90 px-2 py-1 text-xs text-foreground">
+      {playerControls && !touring && !chromeIdle && (
+        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 rounded bg-background/90 p-1 text-xs text-foreground">
+          <div role="group" aria-label="Preview mode" className="flex gap-1">
+            <Button type="button" size="sm" variant={includeNonOutput ? 'secondary' : 'ghost'} aria-pressed={includeNonOutput}
+              onClick={() => setView({ mode: 'everything', soloTrackId: null })}>Everything</Button>
+            <Button type="button" size="sm" variant={includeNonOutput ? 'ghost' : 'secondary'} aria-pressed={!includeNonOutput}
+              onClick={() => setView({ mode: 'output', soloTrackId: null })}>Output only</Button>
+          </div>
+          {includeNonOutput && (
+            <label className="flex items-center gap-1 pr-1">
+              Solo
+              <select aria-label="Solo lane" className="max-w-40 rounded border border-border bg-background px-1 py-1"
+                value={deferredConfig.tracks.some(track => track.id === view.soloTrackId) ? view.soloTrackId! : ''}
+                onChange={event => setView({ mode: 'everything', soloTrackId: event.target.value || null })}>
+                <option value="">All lanes</option>
+                {deferredConfig.tracks.map(track => <option key={track.id} value={track.id}>{track.label || track.id}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {hasSourceTracks && !includeNonOutput && !fullscreen && (
+        <div className="pointer-events-none absolute left-3 top-14 z-10 rounded bg-background/90 px-2 py-1 text-xs text-foreground">
           Output · source tracks excluded
         </div>
       )}

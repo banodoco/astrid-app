@@ -135,11 +135,15 @@ export function projectOutputTimelineConfig(
       Object.entries(config.registry).filter(([assetId]) => !sourceAssetIds.has(assetId) || outputAssetIds.has(assetId)),
     )
     : config.registry;
+  // Keep the preview's delivery identity when the export view changes nothing,
+  // including its tracks. Empty non-rendering lanes still need to be removed.
+  const projectedTracks = tracks.filter((track) => outputTracks.get(track.id) || usedTracks.has(track.id));
+  const unchanged = excludedClipIds.length === 0 && projectedTracks.length === tracks.length;
   return Object.freeze({
-    config: {
+    config: unchanged ? config : {
       ...config,
       // An explicit output clip still needs its authored lane for layout.
-      tracks: tracks.filter((track) => outputTracks.get(track.id) || usedTracks.has(track.id)),
+      tracks: projectedTracks,
       clips,
       registry: projectedRegistry,
     },

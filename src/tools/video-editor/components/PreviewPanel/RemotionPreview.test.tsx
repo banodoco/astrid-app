@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { createRef } from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types';
@@ -8,6 +8,7 @@ import { exitEditorTour, startEditorTour } from '@/shared/state/editorTourStore.
 import { VideoEditorRuntimeProvider, type VideoEditorRuntimeContextValue } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import type { AstridElementHost } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 import { getAdmittedElementReadiness, refreshAdmittedElements, setAdmittedElementScope } from '@/tools/video-editor/runtime/admitted-elements.ts';
+import { projectOutputTimelineConfig } from '../../data/timelineOutputProjection.ts';
 
 const imageReadinessMock = vi.hoisted(() => ({ enabled: false }));
 
@@ -911,7 +912,7 @@ describe('RemotionPreview', () => {
 describe('output preview defaults', () => {
   it('excludes source video/audio and their extent without mutating the authored timeline', () => {
     const config = makeConfig('output', 10);
-    config.tracks.push({ id: 'references', kind: 'visual', label: 'References', role: 'source' }, { id: 'guide', kind: 'audio', label: 'Guide', role: 'source' });
+    config.tracks.push({ id: 'references', kind: 'visual', label: 'References', status: 'reference' }, { id: 'guide', kind: 'audio', label: 'Guide', status: 'reference' });
     config.clips.push({ id: 'long-source', track: 'references', at: 0, clipType: 'hold', hold: 90 }, { id: 'source-audio', track: 'guide', at: 0, clipType: 'hold', hold: 90 });
     render(<RemotionPreview config={config} onTimeUpdate={vi.fn()} playerContainerRef={createRef<HTMLDivElement>()} />);
     const props = playerPropsHistory.at(-1)!;
@@ -929,7 +930,7 @@ describe('output preview defaults', () => {
     expect(screen.getAllByRole('button', { name: 'Play' }).at(-1)).toBeDisabled();
 
     const config = makeConfig('reference', 90);
-    config.tracks[0].role = 'source';
+    config.tracks[0].status = 'reference';
     const view = render(<RemotionPreview config={config} onTimeUpdate={vi.fn()} playerContainerRef={createRef<HTMLDivElement>()} />);
     expect(playerPropsHistory.at(-1)?.config.clips).toEqual([]);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -943,5 +944,69 @@ describe('output preview defaults', () => {
       />,
     );
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Play' }).at(-1)).toBeEnabled());
+  });
+});
+
+describe('timeline preview selection', () => {
+  function statusConfig(): ResolvedTimelineConfig {
+    return {
+      output: { fps: 30, resolution: '1280x720', file: 'statuses.mp4' },
+      tracks: [
+        { id: 'draft', kind: 'visual', label: 'Draft take', status: 'draft' },
+        { id: 'guide', kind: 'audio', label: 'Guide audio', status: 'guide' },
+        { id: 'output', kind: 'visual', label: 'Approved take', status: 'output' },
+        { id: 'empty-reference', kind: 'visual', label: 'References', status: 'reference' },
+      ],
+      clips: [
+        { id: 'draft-clip', track: 'draft', at: 0, clipType: 'hold', hold: 8, asset: 'draft-asset' },
+        { id: 'guide-clip', track: 'guide', at: 0, clipType: 'hold', hold: 6 },
+        { id: 'output-clip', track: 'output', at: 0, clipType: 'hold', hold: 2, asset: 'output-asset' },
+      ],
+      registry: { 'draft-asset': { src: '/draft.png', type: 'image/png' }, 'output-asset': { src: '/output.png', type: 'image/png' } },
+    };
+  }
+
+  it('sends the exact export projection to Player in Output only, including after solo', () => {
+    const config = statusConfig();
+    const before = structuredClone(config);
+    const exported = projectOutputTimelineConfig(config).config;
+    render(<RemotionPreview config={config} onTimeUpdate={vi.fn()} playerContainerRef={createRef<HTMLDivElement>()} />);
+
+    expect(playerPropsHistory.at(-1)?.config).toEqual(exported);
+    expect(playerPropsHistory.at(-1)?.durationInFrames).toBe(60);
+    fireEvent.click(screen.getByRole('button', { name: 'Everything' }));
+    expect(playerPropsHistory.at(-1)?.config).toBe(config);
+    expect(playerPropsHistory.at(-1)?.durationInFrames).toBe(240);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Solo lane' }), { target: { value: 'draft' } });
+    expect(playerPropsHistory.at(-1)?.config.clips.map(clip => clip.id)).toEqual(['draft-clip']);
+    expect(playerPropsHistory.at(-1)?.config.tracks.map(track => track.id)).toEqual(['draft']);
+    fireEvent.click(screen.getByRole('button', { name: 'Output only' }));
+    expect(playerPropsHistory.at(-1)?.config).toEqual(exported);
+    expect(screen.queryByRole('combobox', { name: 'Solo lane' })).not.toBeInTheDocument();
+    expect(config).toEqual(before);
+  });
+
+  it('uses the exact projection even when only an empty non-rendering lane is excluded', () => {
+    const config = statusConfig();
+    config.clips = [config.clips[2]];
+    render(<RemotionPreview config={config} onTimeUpdate={vi.fn()} playerContainerRef={createRef<HTMLDivElement>()} />);
+    expect(playerPropsHistory.at(-1)?.config).toEqual(projectOutputTimelineConfig(config).config);
+    expect(playerPropsHistory.at(-1)?.config.tracks.map(track => track.id)).toEqual(['output']);
+  });
+
+  it('enables a draft-only timeline in Everything and keeps the Player mounted across mode changes', () => {
+    const config = statusConfig();
+    config.tracks = [config.tracks[0]];
+    config.clips = [config.clips[0]];
+    render(<RemotionPreview config={config} onTimeUpdate={vi.fn()} playerContainerRef={createRef<HTMLDivElement>()} />);
+    const player = screen.getByTestId('mock-player');
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Everything' }));
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled();
+    expect(playerPropsHistory.at(-1)?.config.clips.map(clip => clip.id)).toEqual(['draft-clip']);
+    expect(screen.getByTestId('mock-player')).toBe(player);
+    fireEvent.click(screen.getByRole('button', { name: 'Output only' }));
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled();
+    expect(screen.getByTestId('mock-player')).toBe(player);
   });
 });

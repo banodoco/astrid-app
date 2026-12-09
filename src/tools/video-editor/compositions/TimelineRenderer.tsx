@@ -1605,7 +1605,7 @@ const VisualTrack: FC<VisualTrackProps> = ({
   );
 };
 
-const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ config }) => {
+const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig; includeNonOutput?: boolean }> = memo(({ config, includeNonOutput = false }) => {
   const host = useAstridElementHost();
   const { entries: dynamicSequenceEntries } = useSequenceComponentRegistrySnapshot();
   const clipTypeRegistry = useClipTypeRegistrySnapshot();
@@ -1620,14 +1620,14 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
     () => liveDataRegistry?.getSnapshot(),
   );
   const renderConfig = useMemo(() => {
-    const outputConfig = projectOutputTimelineConfig(config).config;
+    const outputConfig = includeNonOutput ? config : projectOutputTimelineConfig(config).config;
     const materialized = materializeResolvedSequenceConfig(outputConfig);
     const boundedClips = boundCanonicalConfigClips(materialized.clips);
     return boundedClips.length === materialized.clips.length
       && boundedClips.every((clip, index) => clip === materialized.clips[index])
       ? materialized
       : { ...materialized, clips: boundedClips };
-  }, [config]);
+  }, [config, includeNonOutput]);
   const shaderSnapshot = useShaderEffectRegistrySnapshot();
   const fps = renderConfig.output.fps;
   const theme = useMemo(() => resolveTimelineRenderTheme(renderConfig), [renderConfig]);
@@ -1822,9 +1822,10 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
   );
 });
 
-export const TimelineRenderer: FC<{ config: ResolvedTimelineConfig; astridElementHost?: AstridElementHost }> = memo(({ config, astridElementHost }) => {
+/** includeNonOutput is an explicit editor-preview choice; export callers leave it false. */
+export const TimelineRenderer: FC<{ config: ResolvedTimelineConfig; astridElementHost?: AstridElementHost; includeNonOutput?: boolean }> = memo(({ config, astridElementHost, includeNonOutput = false }) => {
   const runtime = useContext(VideoEditorRuntimeContext);
   const inheritedHost = useContext(AstridElementHostContext);
   const host = requireAstridElementHost(astridElementHost ?? inheritedHost ?? runtime?.astridElementHost);
-  return <AstridElementHostContext.Provider value={host}><TimelineRendererBody config={config} /></AstridElementHostContext.Provider>;
+  return <AstridElementHostContext.Provider value={host}><TimelineRendererBody config={config} includeNonOutput={includeNonOutput} /></AstridElementHostContext.Provider>;
 });

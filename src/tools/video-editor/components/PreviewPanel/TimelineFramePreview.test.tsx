@@ -4,21 +4,25 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types';
 import { TimelineFramePreview, framePreviewPlacement, framePreviewSize, usePanelFramePreview } from './TimelineFramePreview';
+import { usePreviewTimelineView } from './usePreviewTimelineView.ts';
+import { projectOutputTimelineConfig } from '../../data/timelineOutputProjection.ts';
+import type { VideoEditorRuntimeContextValue } from '../../contexts/VideoEditorRuntimeContext.tsx';
 
 const mocks = vi.hoisted(() => ({
-  renders: [] as Array<{ component: unknown; frameToDisplay: number; config: ResolvedTimelineConfig }>,
+  renders: [] as Array<{ component: unknown; frameToDisplay: number; config: ResolvedTimelineConfig; includeNonOutput?: boolean }>,
   mounted: 0,
   renderer: vi.fn(() => null),
   admission: Object.freeze({ id: 'admission' }),
   readiness: Object.freeze({ id: 'readiness' }),
+  runtime: null as VideoEditorRuntimeContextValue | null,
 }));
 
 vi.mock('@remotion/player', async () => {
   const React = await import('react');
   return {
-    Thumbnail: (props: { component: React.ComponentType<any>; frameToDisplay: number; inputProps: { config: ResolvedTimelineConfig } }) => {
+    Thumbnail: (props: { component: React.ComponentType<any>; frameToDisplay: number; inputProps: { config: ResolvedTimelineConfig; includeNonOutput?: boolean } }) => {
       React.useEffect(() => { mocks.mounted += 1; return () => { mocks.mounted -= 1; }; }, []);
-      mocks.renders.push({ component: props.component, frameToDisplay: props.frameToDisplay, config: props.inputProps.config });
+      mocks.renders.push({ component: props.component, frameToDisplay: props.frameToDisplay, config: props.inputProps.config, includeNonOutput: props.inputProps.includeNonOutput });
       const clipIds = props.inputProps.config.clips.map((clip) => clip.id).join(',');
       return <div data-testid="thumbnail"><div className="mock-composition-frame" data-frame={props.frameToDisplay}>{clipIds}</div></div>;
     },
@@ -26,7 +30,7 @@ vi.mock('@remotion/player', async () => {
 });
 
 vi.mock('../../compositions/TimelineRenderer.tsx', () => ({ TimelineRenderer: mocks.renderer }));
-vi.mock('../../contexts/VideoEditorRuntimeContext.tsx', () => ({ useOptionalVideoEditorRuntime: () => null }));
+vi.mock('../../contexts/VideoEditorRuntimeContext.tsx', () => ({ useOptionalVideoEditorRuntime: () => mocks.runtime }));
 vi.mock('../../runtime/admitted-elements.ts', () => ({
   subscribeAdmittedElements: () => () => undefined,
   getAdmittedElementSelection: () => mocks.admission,
@@ -38,8 +42,8 @@ function makeConfig(label: string): ResolvedTimelineConfig {
   return {
     output: { fps: 10, resolution: '320x180', file: `${label}.mp4` },
     tracks: [
-      { id: 'V1', kind: 'visual', label: 'Output', role: 'output' },
-      { id: 'S1', kind: 'visual', label: 'Source', role: 'source' },
+      { id: 'V1', kind: 'visual', label: 'Output', status: 'output' },
+      { id: 'S1', kind: 'visual', label: 'Source', status: 'reference' },
     ],
     clips: [
       { id: `output-${label}`, at: 0, track: 'V1', clipType: 'hold', hold: 4 },
@@ -54,12 +58,47 @@ const anchor = { left: 100, top: 300, width: 40, height: 20 };
 beforeEach(() => {
   mocks.renders.length = 0;
   mocks.mounted = 0;
+  mocks.runtime = null;
 });
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('TimelineFramePreview', () => {
+  it('shares mode and solo with its editor and invalidates cached frames when the selection changes', async () => {
+    mocks.runtime = { provider: {}, project: { projectId: 'film' }, timelineId: 'timeline' } as VideoEditorRuntimeContextValue;
+    const config = makeConfig('modes');
+    config.tracks.push({ id: 'draft', kind: 'visual', label: 'Draft', status: 'draft' }, { id: 'guide', kind: 'audio', label: 'Guide', status: 'guide' });
+    config.clips.push({ id: 'draft-clip', track: 'draft', at: 0, clipType: 'hold', hold: 4 }, { id: 'guide-clip', track: 'guide', at: 0, clipType: 'hold', hold: 4 });
+    const before = structuredClone(config);
+    function Controls() {
+      const { setView } = usePreviewTimelineView();
+      return <>
+        <button onClick={() => setView({ mode: 'everything', soloTrackId: null })}>Everything</button>
+        <button onClick={() => setView({ mode: 'everything', soloTrackId: 'draft' })}>Solo draft</button>
+        <button onClick={() => setView({ mode: 'output', soloTrackId: null })}>Output only</button>
+      </>;
+    }
+    render(<><Controls /><TimelineFramePreview config={config} request={{ seconds: 1, anchor }} /></>);
+    const card = await screen.findByLabelText('Film frame preview');
+    const frozenFrame = () => card.querySelector('.transcript-frame-preview > div:first-child .mock-composition-frame');
+    await waitFor(() => expect(frozenFrame()?.textContent).toBe('output-modes'));
+    expect(mocks.renders.at(-1)?.config).toEqual(projectOutputTimelineConfig(config).config);
+    expect(mocks.renders.at(-1)?.includeNonOutput).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Everything' }));
+    await waitFor(() => expect(frozenFrame()?.textContent).toBe('output-modes,source-modes,draft-clip,guide-clip'));
+    expect(mocks.renders.at(-1)?.config).toBe(config);
+    expect(mocks.renders.at(-1)?.includeNonOutput).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Solo draft' }));
+    await waitFor(() => expect(frozenFrame()?.textContent).toBe('draft-clip'));
+    fireEvent.click(screen.getByRole('button', { name: 'Output only' }));
+    await waitFor(() => expect(frozenFrame()?.textContent).toBe('output-modes'));
+    expect(mocks.renders.at(-1)?.config).toEqual(projectOutputTimelineConfig(config).config);
+    expect(mocks.renders.at(-1)?.includeNonOutput).toBe(false);
+    expect(mocks.mounted).toBe(1);
+    expect(config).toEqual(before);
+  });
+
   it('delivers the composed output frame to one Thumbnail and excludes source clips', async () => {
     const config = makeConfig('first');
     const { rerender } = render(<TimelineFramePreview config={config} request={{ seconds: 1.26, anchor }} />);

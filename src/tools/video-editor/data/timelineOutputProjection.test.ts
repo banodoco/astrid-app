@@ -25,6 +25,18 @@ const config = (overrides: Partial<ResolvedTimelineConfig> = {}): ResolvedTimeli
 });
 
 describe('timeline output projection', () => {
+  it('preserves identity only when both the clips and lanes already equal the export view', () => {
+    const authored = config({
+      tracks: [{ id: 'output', kind: 'visual', label: 'Cut', status: 'output' }],
+      clips: [{ id: 'approved', track: 'output', at: 0, hold: 2 }],
+    });
+    expect(projectOutputTimelineConfig(authored).config).toBe(authored);
+    const emptyDraft = { ...authored, tracks: [...authored.tracks, { id: 'draft', kind: 'visual' as const, label: 'Draft', status: 'draft' as const }] };
+    expect(projectOutputTimelineConfig(emptyDraft).config).toEqual(authored);
+    expect(projectOutputTimelineConfig(emptyDraft).excludedClipIds).toEqual([]);
+    expect(emptyDraft.tracks).toHaveLength(2);
+  });
+
   it('defaults omitted statuses to output and excludes reference clips without mutating authored data', () => {
     const authored = config();
     const projected = projectOutputTimelineConfig(authored);

@@ -4,7 +4,7 @@ import { Thumbnail } from '@remotion/player';
 import type { PanelFrameAnchor, PanelPreviewService } from '@/sdk/ui.ts';
 import { TimelineRenderer } from '../../compositions/TimelineRenderer.tsx';
 import { useOptionalVideoEditorRuntime } from '../../contexts/VideoEditorRuntimeContext.tsx';
-import { projectOutputTimelineConfig } from '../../data/timelineOutputProjection.ts';
+import { projectPreviewTimelineConfig, usePreviewTimelineView } from './usePreviewTimelineView.ts';
 import { getClipDurationInFrames, parseResolution, secondsToFrames } from '../../lib/config-utils.ts';
 import { CENTISECOND_TIME_OPTIONS, formatTime } from '@/shared/lib/timeFormatting';
 import { cloneFrame, FramePreviewCache, timelineSecondsToFrame } from '../../lib/frame-preview-cache.ts';
@@ -105,7 +105,9 @@ export function TimelineFramePreview({ config, request, bounds }: { config: Reso
   const runtime = useOptionalVideoEditorRuntime();
   const admission = useSyncExternalStore(subscribeAdmittedElements, getAdmittedElementSelection, getAdmittedElementSelection);
   const readiness = useSyncExternalStore(subscribeAdmittedElementReadiness, getAdmittedElementReadiness, getAdmittedElementReadiness);
-  const output = useMemo(() => config ? projectOutputTimelineConfig(config).config : null, [config]);
+  const { view } = usePreviewTimelineView();
+  const includeNonOutput = view.mode === 'everything';
+  const output = useMemo(() => config ? projectPreviewTimelineConfig(config, view) : null, [config, view]);
   const revision = useMemo(() => ({ output, admission, readiness, host: runtime?.astridElementHost }), [output, admission, readiness, runtime?.astridElementHost]);
   const [cache] = useState(() => new FramePreviewCache<HTMLElement>());
   const [delivery, setDelivery] = useState<{ revision: object; frame: number } | null>(null);
@@ -128,7 +130,7 @@ export function TimelineFramePreview({ config, request, bounds }: { config: Reso
   const cached = frame === null ? undefined : cache.get(revision, frame);
   const preparing = Boolean(output && runtime?.project?.projectId && runtime.astridElementHost?.isPreviewPreparing?.(runtime.project.projectId, output.clips));
   const settling = areShotsSettling(runtime?.shots);
-  const inputProps = useMemo(() => ({ config: output!, ...(runtime?.astridElementHost ? { astridElementHost: runtime.astridElementHost } : {}) }), [output, runtime?.astridElementHost]);
+  const inputProps = useMemo(() => ({ config: output!, includeNonOutput, ...(runtime?.astridElementHost ? { astridElementHost: runtime.astridElementHost } : {}) }), [output, includeNonOutput, runtime?.astridElementHost]);
 
   useEffect(() => {
     if (frame !== null && !cached) setDelivery({ revision, frame });

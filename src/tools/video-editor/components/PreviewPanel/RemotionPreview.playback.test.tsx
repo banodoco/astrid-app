@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { createRef } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import {
@@ -9,16 +9,57 @@ import {
   setPreviewPlaybackPreferences,
 } from '@/tools/video-editor/components/PreviewPanel/previewPlaybackPreferences.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types';
+import { projectOutputTimelineConfig } from '../../data/timelineOutputProjection.ts';
+import { TimelineRenderer } from '../../compositions/TimelineRenderer.tsx';
 
-vi.mock('@/tools/video-editor/compositions/TimelineRenderer', () => ({
-  TimelineRenderer: () => null,
+const rendererState = vi.hoisted(() => ({ real: false }));
+
+vi.mock('@/tools/video-editor/compositions/TimelineRenderer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../compositions/TimelineRenderer.tsx')>();
+  const host = {
+    descriptors: [],
+    sequenceRegistry: {},
+    resolveComponent: () => undefined,
+    resolveSequenceClipEntry: () => undefined,
+    describeClipCapability: () => undefined,
+  };
+  return {
+    ...actual,
+    // The selection witnesses below run the actual wrapper AND TimelineRendererBody.
+    // Only the media leaves and Remotion clock are replaced with observable markers.
+    TimelineRenderer: (props: React.ComponentProps<typeof actual.TimelineRenderer>) => rendererState.real
+      ? <actual.TimelineRenderer {...props} astridElementHost={host} />
+      : null,
+  };
+});
+
+vi.mock('remotion', async (importOriginal) => ({
+  ...await importOriginal<typeof import('remotion')>(),
+  AbsoluteFill: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => <div {...props}>{children}</div>,
+  Sequence: ({ children }: React.PropsWithChildren) => <>{children}</>,
+  useCurrentFrame: () => 0,
+  useVideoConfig: () => ({ width: 1280, height: 720, fps: 30, durationInFrames: 240 }),
+  useRemotionEnvironment: () => ({ isRendering: false, isClientSideRendering: false }),
+  delayRender: () => 0,
+  continueRender: () => {},
 }));
+vi.mock('../../compositions/VisualClip.tsx', () => ({
+  VisualClipSequence: ({ clip }: { clip: { id: string } }) => <div data-rendered-visual={clip.id} />,
+  VisualClip: ({ clip }: { clip: { id: string } }) => <div data-rendered-visual={clip.id} />,
+}));
+vi.mock('../../compositions/AudioTrack.tsx', () => ({
+  AudioTrack: ({ clips }: { clips: Array<{ id: string }> }) => <>{clips.map(clip => <div key={clip.id} data-rendered-audio={clip.id} />)}</>,
+}));
+vi.mock('../../compositions/AudioAnalysisProvider.tsx', () => ({
+  AudioAnalysisProvider: ({ children }: React.PropsWithChildren) => <>{children}</>,
+}));
+vi.mock('../../compositions/LocalFontFaces.tsx', () => ({ LocalFontFaces: () => null }));
 
 type PlayerPropsRecord = {
   initialVolume: number;
   initiallyMuted: boolean;
   playbackRate: number;
-  inputProps: { config: ResolvedTimelineConfig; preparing: boolean; settling: boolean };
+  inputProps: { config: ResolvedTimelineConfig; preparing: boolean; settling: boolean; includeNonOutput?: boolean };
 };
 
 const playerListeners = new Map<string, Set<(...args: any[]) => void>>();
@@ -133,6 +174,7 @@ function renderPreview({
 }
 
 beforeEach(() => {
+  rendererState.real = false;
   window.localStorage.clear();
   resetPreviewPlaybackPreferencesForTests();
   playerListeners.clear();
@@ -149,6 +191,93 @@ afterEach(() => {
   }
   window.localStorage.clear();
   resetPreviewPlaybackPreferencesForTests();
+});
+
+describe('preview selection through TimelineRendererBody', () => {
+  beforeEach(() => { rendererState.real = true; });
+
+  function mixedConfig(): ResolvedTimelineConfig {
+    return {
+      output: { fps: 30, resolution: '1280x720', file: 'modes.mp4' },
+      tracks: [
+        { id: 'draft', kind: 'visual', label: 'Draft', status: 'draft' },
+        { id: 'guide', kind: 'visual', label: 'Guide', status: 'guide' },
+        { id: 'output', kind: 'visual', label: 'Output', status: 'output' },
+        { id: 'audio', kind: 'audio', label: 'Guide audio', status: 'guide' },
+      ],
+      // All clips overlap at frame zero; their array order differs from track order.
+      clips: [
+        { id: 'guide-clip', track: 'guide', clipType: 'hold', at: 0, hold: 3 },
+        { id: 'draft-clip', track: 'draft', clipType: 'hold', at: 0, hold: 3 },
+        { id: 'output-clip', track: 'output', clipType: 'hold', at: 0, hold: 3 },
+        { id: 'audio-clip', track: 'audio', clipType: 'media', at: 0, from: 0, to: 3,
+          asset: 'guide-audio', assetEntry: { src: '/guide.mp3', type: 'audio/mpeg' } },
+      ],
+      registry: { 'guide-audio': { src: '/guide.mp3', type: 'audio/mpeg' } },
+    };
+  }
+
+  const visualIds = (container: HTMLElement) => Array.from(container.querySelectorAll('[data-rendered-visual]'), node => node.getAttribute('data-rendered-visual'));
+  const audioIds = (container: HTMLElement) => Array.from(container.querySelectorAll('[data-rendered-audio]'), node => node.getAttribute('data-rendered-audio'));
+
+  it('renders draft and guide clips in Everything and exactly the export projection in Output only', () => {
+    const config = mixedConfig();
+    const before = structuredClone(config);
+    const { container } = renderPreview({ config });
+    expect(visualIds(container)).toEqual(['output-clip']);
+    expect(audioIds(container)).toEqual([]);
+    expect(playerPropsHistory.at(-1)?.inputProps.config).toEqual(projectOutputTimelineConfig(config).config);
+    expect(playerPropsHistory.at(-1)?.inputProps.includeNonOutput).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Everything' }));
+    expect(visualIds(container)).toEqual(['output-clip', 'guide-clip', 'draft-clip']);
+    expect(audioIds(container)).toEqual(['audio-clip']);
+    expect(playerPropsHistory.at(-1)?.inputProps.includeNonOutput).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Output only' }));
+    expect(visualIds(container)).toEqual(['output-clip']);
+    expect(audioIds(container)).toEqual([]);
+    expect(playerPropsHistory.at(-1)?.inputProps.config).toEqual(projectOutputTimelineConfig(config).config);
+    expect(config).toEqual(before);
+  });
+
+  it('solos exactly one visual or audio lane and clears solo when returning to Output only', () => {
+    const config = mixedConfig();
+    const { container } = renderPreview({ config });
+    fireEvent.click(screen.getByRole('button', { name: 'Everything' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Solo lane' }), { target: { value: 'draft' } });
+    expect(visualIds(container)).toEqual(['draft-clip']);
+    expect(audioIds(container)).toEqual([]);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Solo lane' }), { target: { value: 'audio' } });
+    expect(visualIds(container)).toEqual([]);
+    expect(audioIds(container)).toEqual(['audio-clip']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Output only' }));
+    expect(visualIds(container)).toEqual(['output-clip']);
+    expect(audioIds(container)).toEqual([]);
+    expect(playerPropsHistory.at(-1)?.inputProps.config).toEqual(projectOutputTimelineConfig(config).config);
+    fireEvent.click(screen.getByRole('button', { name: 'Everything' }));
+    expect(screen.getByRole('combobox', { name: 'Solo lane' })).toHaveValue('');
+    expect(visualIds(container)).toEqual(['output-clip', 'guide-clip', 'draft-clip']);
+  });
+
+  it('keeps D3 overlap paint order in Everything: the first authored track paints last, above lower tracks', async () => {
+    const config = mixedConfig();
+    const { container, rerender, playerContainerRef } = renderPreview({ config });
+    fireEvent.click(screen.getByRole('button', { name: 'Everything' }));
+    expect(visualIds(container)).toEqual(['output-clip', 'guide-clip', 'draft-clip']);
+
+    const reordered = { ...config, tracks: [config.tracks[2], config.tracks[0], config.tracks[1], config.tracks[3]] };
+    rerender(<RemotionPreview config={reordered} onTimeUpdate={vi.fn()} playerContainerRef={playerContainerRef} />);
+    await waitFor(() => expect(visualIds(container)).toEqual(['guide-clip', 'draft-clip', 'output-clip']));
+    expect(audioIds(container)).toEqual(['audio-clip']);
+  });
+
+  it('defaults the real renderer to the export projection when the preview-only flag is omitted', () => {
+    const { container } = render(<TimelineRenderer config={mixedConfig()} />);
+    expect(visualIds(container)).toEqual(['output-clip']);
+    expect(audioIds(container)).toEqual([]);
+  });
 });
 
 describe('RemotionPreview playback controls', () => {

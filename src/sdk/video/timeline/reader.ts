@@ -286,7 +286,7 @@ export interface TimelineSnapshot {
   extensionRequirements: readonly ProjectExtensionRequirement[];
   /** Ordered list of clip summaries (ID, track, at, clipType, duration). */
   clips: readonly TimelineClipSummary[];
-  /** Ordered list of track summaries (ID, kind, label, role, muted). */
+  /** Ordered list of track summaries (ID, kind, label, status, renders, muted). */
   tracks: readonly TimelineTrackSummary[];
   /** Asset keys present in the timeline. */
   assetKeys: readonly string[];
@@ -328,6 +328,10 @@ export interface TimelineSnapshot {
 export interface TimelineClipSummary {
   id: string;
   track: string;
+  /** Effective status: clip, then track, then enclosing shot, then output. */
+  status: TimelineTrackSummary['status'];
+  /** Whether the effective status participates in output, from the project registry. */
+  renders: boolean;
   /** Start time in seconds from the beginning of the timeline. */
   at: number;
   clipType?: string;
@@ -400,7 +404,7 @@ export interface TimelineShotSummary {
 /** Timing and media of a clip inside a shot placement. */
 export type TimelineShotClipSummary = Pick<
   TimelineClipSummary,
-  'id' | 'track' | 'at' | 'clipType' | 'duration' | 'sourceOffset' | 'sourceEnd' | 'rate' | 'assetKey' | 'assetKind'
+  'id' | 'track' | 'at' | 'clipType' | 'duration' | 'sourceOffset' | 'sourceEnd' | 'rate' | 'assetKey' | 'assetKind' | 'status' | 'renders'
 >;
 
 /** Lightweight track summary for TimelineSnapshot projection. */
@@ -408,8 +412,10 @@ export interface TimelineTrackSummary {
   id: string;
   kind: 'visual' | 'audio';
   label: string;
-  /** Omitted in authored data means output; source lanes are excluded from render. */
-  role?: 'output' | 'source';
+  /** Effective status, including the default output and project-defined statuses. */
+  status: 'output' | 'reference' | 'previs' | 'guide' | 'draft' | `x-${string}`;
+  /** Whether the effective status participates in output, from the project registry. */
+  renders: boolean;
   muted: boolean;
   /** Extension-owned app data attached to this track. */
   app?: Record<string, unknown>;

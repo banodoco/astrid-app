@@ -1646,3 +1646,44 @@ describe('createTimelineReader — live version + document revision getters', ()
     expect(reader.documentRevision()).toBe(data);
   });
 });
+
+describe('TS-15 effective status in timeline summaries', () => {
+  it('uses the project registry and clip-over-track precedence without hiding authored rows', async () => {
+    const config: TimelineConfig = {
+      output: { resolution: '1920x1080', fps: 30, file: 'out.mp4' },
+      meta: { astrid: { statuses: [
+        { id: 'x-approved', label: 'Approved', colour: '#00ff00', renders: true, description: '' },
+        { id: 'x-hidden', label: 'Hidden', colour: '#ff0000', renders: false, description: '' },
+      ] } },
+      tracks: [
+        { id: 'main', kind: 'visual', label: 'Main' },
+        { id: 'reference', kind: 'visual', label: 'Reference', status: 'reference' },
+        { id: 'custom', kind: 'visual', label: 'Custom', status: 'x-approved' },
+      ],
+      clips: [
+        { id: 'default', track: 'main', at: 0, clipType: 'hold', hold: 1 },
+        { id: 'draft', track: 'main', at: 1, clipType: 'hold', hold: 1, status: 'draft' },
+        { id: 'guide', track: 'main', at: 2, clipType: 'hold', hold: 1, status: 'guide' },
+        { id: 'previs', track: 'main', at: 3, clipType: 'hold', hold: 1, status: 'previs' },
+        { id: 'reference', track: 'reference', at: 0, clipType: 'hold', hold: 1 },
+        { id: 'explicit-output', track: 'reference', at: 1, clipType: 'hold', hold: 1, status: 'output' },
+        { id: 'custom-output', track: 'custom', at: 0, clipType: 'hold', hold: 1 },
+        { id: 'custom-hidden', track: 'custom', at: 1, clipType: 'hold', hold: 1, status: 'x-hidden' },
+      ],
+    };
+    const data = await buildTimelineData(config, emptyRegistry);
+    const snapshot = createTimelineReader({ data }).snapshot();
+    const flags = (rows: readonly { id: string; status: string; renders: boolean }[]) =>
+      Object.fromEntries(rows.map(({ id, status, renders }) => [id, [status, renders]]));
+    expect(flags(snapshot.tracks)).toEqual({
+      main: ['output', true], reference: ['reference', false], custom: ['x-approved', true],
+    });
+    expect(flags(snapshot.clips)).toEqual({
+      default: ['output', true], draft: ['draft', false], guide: ['guide', false],
+      previs: ['previs', false], reference: ['reference', false],
+      'explicit-output': ['output', true], 'custom-output': ['x-approved', true],
+      'custom-hidden': ['x-hidden', false],
+    });
+    expect(snapshot.tracks.every(track => !Object.hasOwn(track, 'role'))).toBe(true);
+  });
+});

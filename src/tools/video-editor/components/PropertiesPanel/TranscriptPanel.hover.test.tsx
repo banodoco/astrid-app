@@ -39,7 +39,7 @@ function occurrence(id: string, clipId: string, offset: number, firstTiming: 'wo
   };
 }
 
-function setup(occurrences = [occurrence('first', 'clip-1', 2)]) {
+function setup(occurrences = [occurrence('first', 'clip-1', 2)], timeline?: TimelineSnapshot) {
   vi.useFakeTimers();
   const snapshot: TranscriptPanelSnapshot = { sources: [source], occurrences };
   const adapter = {
@@ -62,7 +62,7 @@ function setup(occurrences = [occurrence('first', 'clip-1', 2)]) {
     },
   } satisfies PanelVideoAdapter;
   const panel = (visible = true) => createElement(TranscriptPanel, {
-    context: {} as ExtensionContext,
+    context: (timeline ? { creative: { reader: { snapshot: () => timeline } } } : {}) as ExtensionContext,
     instanceId: 'editor:transcript',
     visible,
     video,
@@ -149,32 +149,33 @@ describe('TranscriptPanel word frame preview', () => {
 });
 
 describe('TS-15 transcript output words', () => {
+  const clip = (id: string, status: TimelineClipSummary['status'], renders: boolean, at: number, track = 'main'): TimelineClipSummary => ({
+    id, status, renders, track, at, duration: 2, assetKey: source.assetId, assetKind: 'video', managed: false,
+  });
+  const timeline: TimelineSnapshot = {
+    projectId: 'project', baseVersion: 1, currentVersion: 1, extensionRequirements: [],
+    assetKeys: [source.assetId], app: {},
+    tracks: [
+      { id: 'main', kind: 'visual', label: 'Main', status: 'output', renders: true, muted: false },
+      { id: 'ref', kind: 'visual', label: 'Reference', status: 'reference', renders: false, muted: false },
+    ],
+    clips: [
+      clip('output', 'output', true, 0),
+      clip('draft', 'draft', false, 2),
+      clip('reference', 'reference', false, 4, 'ref'),
+      clip('guide', 'guide', false, 6),
+      clip('previs', 'previs', false, 8),
+      clip('custom-off', 'x-hidden', false, 10),
+      clip('custom-on', 'x-approved', true, 12),
+      clip('explicit-output', 'output', true, 14, 'ref'),
+    ],
+    shots: [{ id: 'placement', shotId: 'shot', name: 'Shot', at: 16, duration: 4, clips: [
+      clip('placed-off', 'draft', false, 16),
+      clip('placed-on', 'output', true, 18),
+    ] }],
+  };
+
   it('projects words only from effective rendering clips, including placed clips and overrides', () => {
-    const clip = (id: string, status: TimelineClipSummary['status'], renders: boolean, at: number, track = 'main'): TimelineClipSummary => ({
-      id, status, renders, track, at, duration: 2, assetKey: source.assetId, assetKind: 'video', managed: false,
-    });
-    const timeline: TimelineSnapshot = {
-      projectId: 'project', baseVersion: 1, currentVersion: 1, extensionRequirements: [],
-      assetKeys: [source.assetId], app: {},
-      tracks: [
-        { id: 'main', kind: 'visual', label: 'Main', status: 'output', renders: true, muted: false },
-        { id: 'ref', kind: 'visual', label: 'Reference', status: 'reference', renders: false, muted: false },
-      ],
-      clips: [
-        clip('output', 'output', true, 0),
-        clip('draft', 'draft', false, 2),
-        clip('reference', 'reference', false, 4, 'ref'),
-        clip('guide', 'guide', false, 6),
-        clip('previs', 'previs', false, 8),
-        clip('custom-off', 'x-hidden', false, 10),
-        clip('custom-on', 'x-approved', true, 12),
-        clip('explicit-output', 'output', true, 14, 'ref'),
-      ],
-      shots: [{ id: 'placement', shotId: 'shot', name: 'Shot', at: 16, duration: 4, clips: [
-        clip('placed-off', 'draft', false, 16),
-        clip('placed-on', 'output', true, 18),
-      ] }],
-    };
     const played = playedFromReader(timeline);
     const words = projectPlayedOccurrences(played.clips, [source]);
     expect(words.map(occurrence => [occurrence.clipId, occurrence.words.map(word => word.text)])).toEqual([
@@ -184,5 +185,24 @@ describe('TS-15 transcript output words', () => {
       ['placed-on', ['Hello', 'world']],
     ]);
     expect(played.clips.find(clip => clip.id === 'placed-on')?.placementId).toBe('placement');
+  });
+
+  it('hovers reader-projected words only in clips whose effective status renders', () => {
+    const view = setup([], timeline);
+    const text = view.getByRole('group', { name: 'Transcript text' });
+    expect([...text.querySelectorAll('[data-occurrence]')].map(line => line.getAttribute('data-occurrence'))).toEqual([
+      'line@output', 'line@custom-on', 'line@explicit-output', 'line@placed-on',
+    ]);
+    const explicitOutput = text.querySelector('[data-occurrence="line@explicit-output"] [data-word-id="hello"]');
+    expect(explicitOutput).not.toBeNull();
+    hover(view, explicitOutput!);
+    expect(view.showFrame).toHaveBeenCalledOnce();
+    expect(view.showFrame).toHaveBeenLastCalledWith(expect.objectContaining({ seconds: 14.2 }));
+    fireEvent.mouseLeave(explicitOutput!);
+    const placedOutput = text.querySelector('[data-occurrence="line@placed-on"] [data-word-id="hello"]');
+    expect(placedOutput).not.toBeNull();
+    hover(view, placedOutput!);
+    expect(view.showFrame).toHaveBeenCalledTimes(2);
+    expect(view.showFrame).toHaveBeenLastCalledWith(expect.objectContaining({ seconds: 18.2 }));
   });
 });

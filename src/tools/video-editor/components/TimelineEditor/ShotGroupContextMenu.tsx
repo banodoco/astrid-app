@@ -1,6 +1,10 @@
-import { useLayoutEffect, useState } from 'react';
+import { useContext, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, Clapperboard, Copy, Download, RefreshCw, Scissors, Sparkles, Trash2, Video } from 'lucide-react';
+import { TimelineStatusPicker } from '@/tools/video-editor/components/TimelineEditor/TrackLabel.tsx';
+import { VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { useTimelineEditorDataSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { isTimelineStatus } from '@/tools/video-editor/types/index.ts';
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 
 const VIEWPORT_MARGIN = 8;
@@ -51,6 +55,8 @@ export function ShotGroupContextMenu({
   onDuplicateGroup,
   onPromotePrimary,
 }: ShotGroupContextMenuProps) {
+  const runtime = useContext(VideoEditorRuntimeContext);
+  const timeline = useTimelineEditorDataSafe();
   const [adjustedPosition, setAdjustedPosition] = useState<{ left: number; top: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -84,6 +90,12 @@ export function ShotGroupContextMenu({
     return null;
   }
 
+  const occurrence = menu.canonicalIdentity;
+  const authoredOccurrence = runtime?.shots?.canonicalComposition?.contract?.occurrences.find(row => row.occurrence_id === occurrence?.occurrenceId);
+  const status = isTimelineStatus(authoredOccurrence?.status) ? authoredOccurrence.status : 'output';
+  const canEditStatus = Boolean(occurrence && authoredOccurrence && runtime?.setOccurrenceStatus
+    && runtime.timelineEditability?.checkTimeline?.().allowed !== false
+    && runtime.timelineEditability?.check({ clipId: occurrence.occurrenceId, sourceTrackId: menu.trackId, targetTrackId: menu.trackId }).allowed !== false);
   const pinActions = [
     onUnpinGroup
       ? {
@@ -174,6 +186,15 @@ export function ShotGroupContextMenu({
       }}
     >
       <div className="px-2 py-1 text-xs font-medium text-muted-foreground">{menu.shotName}</div>
+      {canEditStatus && occurrence && runtime?.setOccurrenceStatus && (
+        <div className="px-2 py-1.5">
+          <TimelineStatusPicker label="Shot status" value={status} meta={timeline?.resolvedConfig?.meta} inline
+            canDeclare={Boolean(timeline)} onSelect={async (next, declaration) => {
+              await runtime.setOccurrenceStatus!(occurrence, next, declaration);
+              closeMenu();
+            }} />
+        </div>
+      )}
       {pinActions.map((action) => {
         const Icon = action.icon;
         return (

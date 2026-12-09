@@ -13,6 +13,9 @@ import {
   ExtensionContextMenuItems,
   hasEligibleExtensionContextMenuItems,
 } from '@/tools/video-editor/components/TimelineEditor/ExtensionContextMenuItems.tsx';
+import { TimelineStatusPicker } from '@/tools/video-editor/components/TimelineEditor/TrackLabel.tsx';
+import { useTimelineEditorDataSafe, useTimelineEditorOpsSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { withTimelineRowStatus } from '@/tools/video-editor/hooks/useTimelineTrackManagement.ts';
 import { VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { useWaveformData } from '@/tools/video-editor/hooks/useWaveformData.ts';
 import { TimelineStatusChip, useTimelineStatusRecord } from './TrackLabel.tsx';
@@ -154,6 +157,16 @@ function validateContextMenuTarget(
 }
 
 function ClipContextMenu(props: ClipContextMenuProps) {
+  const timeline = useTimelineEditorDataSafe();
+  const ops = useTimelineEditorOpsSafe();
+  const runtime = useContext(VideoEditorRuntimeContext);
+  const config = timeline?.resolvedConfig;
+  const clip = config?.clips.find(row => row.id === props.actionId);
+  const status = clip?.status ?? config?.tracks.find(row => row.id === clip?.track)?.status ?? 'output';
+  const canEditStatus = Boolean(clip && clip.clipType !== 'shot' && timeline?.dataRef.current?.config.clips.some(row => row.id === props.actionId)
+    && ops && !props.hasBatchSelection && !props.isInPinnedShotGroup
+    && runtime?.timelineEditability?.checkTimeline?.().allowed !== false
+    && runtime?.timelineEditability?.check({ clipId: props.actionId, sourceTrackId: props.trackId, targetTrackId: props.trackId }).allowed !== false);
   const [adjusted, setAdjusted] = useState<{ x: number; y: number } | null>(null);
   const [createdShot, setCreatedShot] = useState<Shot | null>(null);
   const [isCreatingLocal, setIsCreatingLocal] = useState(false);
@@ -241,6 +254,20 @@ function ClipContextMenu(props: ClipContextMenuProps) {
       className="fixed z-50 min-w-[10rem] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95"
       style={{ left: pos.x, top: pos.y, visibility: adjusted ? 'visible' : 'hidden' }}
     >
+      {canEditStatus && (
+        <div className="px-2 py-1.5">
+          <TimelineStatusPicker label="Clip status" value={status} meta={config?.meta} inline
+            onSelect={(next, declaration) => {
+              const current = timeline?.dataRef.current;
+              const liveClip = current?.config.clips.find(row => row.id === props.actionId);
+              if (!current || !ops || !liveClip || liveClip.track !== props.trackId || liveClip.clipType === 'shot'
+                || runtime?.timelineEditability?.checkTimeline?.().allowed === false
+                || runtime?.timelineEditability?.check({ clipId: props.actionId, sourceTrackId: liveClip.track, targetTrackId: liveClip.track }).allowed === false) throw new Error('Clip is read-only or no longer available');
+              ops.applyEdit({ type: 'config', resolvedConfig: withTimelineRowStatus(current.resolvedConfig, 'clip', props.actionId, next, declaration) }, { selectedClipId: props.actionId });
+              props.closeMenu();
+            }} />
+        </div>
+      )}
       {!props.hasBatchSelection && !props.isInPinnedShotGroup && props.isGenerationAsset && props.onDuplicateGeneration && (
         <ClipContextMenuItem
           icon={props.isDuplicatingGeneration ? Loader2 : Copy}

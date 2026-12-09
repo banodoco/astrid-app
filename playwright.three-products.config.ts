@@ -9,7 +9,7 @@ const quick = Boolean(process.env.ASTRID_QUICK_DESCRIPTOR);
 
 export default defineConfig({
   ...direct,
-  testMatch: 'three-products.spec.ts',
+  testMatch: ['three-products.spec.ts', 'undo-performance.spec.ts'],
   outputDir: process.env.PLAYWRIGHT_OUTPUT_DIR ?? 'test-results/three-products',
   // Hang guard only (R-10): durations are reported, never judged. A case waits on Astrid calls as well as the page.
   // QUICK has no elapsed-time verdict or run deadline. Ordinary journeys retain their existing hang ceiling.

@@ -9,7 +9,7 @@
  * Everything lives in one throwaway temp directory that `stop()` removes. Child processes
  * run in their own process groups and are killed by group.
  */
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { spawn, execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { accessSync, chmodSync, constants as fsConstants, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
@@ -957,6 +957,21 @@ export class DirectHarness {
     const astridCredential = path.join(this.tmp, 'astrid-credential.json');
     const credential = existsSync(astridCredential) ? astridCredential : path.join(this.tmp, 'three-products-seed-credential.json');
     if (credential !== astridCredential) await this.provisionCredential(ASTRID_ACTOR, path.basename(credential));
+    if (payload.fixture === 'us-p') {
+      const input = JSON.stringify({ ...payload, credential, endpoint: this.runtimeUrl,
+        realm_id: this.realmId, actor_id: ASTRID_ACTOR });
+      const output = await new Promise<string>((resolve, reject) => {
+        execFile(python, [path.join(here, 'us-p-seed.py'), input], {
+          cwd: this.tmp, env: this.runtimeEnv(), encoding: 'utf8', timeout: 20 * 60_000, maxBuffer: 8 * 1024 * 1024,
+        }, (error, stdout, stderr) => {
+          if (error) reject(new Error('US-P native seed: ' + error.message + '\n' + stderr.slice(-8000)));
+          else resolve(stdout);
+        });
+      });
+      const head = JSON.parse(output.trim().split('\n').pop() ?? '{}');
+      if (!head.revisionId || !head.publicationId) throw new Error('US-P seed returned no accepted head');
+      return head;
+    }
     const script = String.raw`
 import copy, hashlib, json, sys
 from pathlib import Path
@@ -1576,6 +1591,125 @@ print(json.dumps({'revisionId': data['accepted_revision_id'], 'publicationId': r
   }
 
   /** The `file` the App publishes next to an asset's identity (dataProvider `withManagedFileRoute`): the object's route, which the Runtime keeps out of the render's frozen inputs. */
+  /** US-P: import the hash-pinned Agent corpus into an isolated real Runtime timeline.
+   * The corpus contains synthetic digests, not media bytes. Replace each distinct
+   * digest with a distinct real decodable object, preserving its registry key/type,
+   * clip, timing and shot topology. No fake commit responses or database writes.
+   */
+  async seedUndoPerformance() {
+    const { projectId } = this.seed;
+    const timelineId = randomUUID();
+    const fixturePath = path.join(here, '..', 'fixtures', 'us-p-large-shots-616.json');
+    const checkedOut = path.resolve(process.env.ASTRID_CHECKOUT ?? path.join(REPO_ROOT, '..', 'astrid-agent'),
+      'tests/fixtures/long_lived/large-shots-616.json');
+    const documentPath = existsSync(checkedOut) ? checkedOut : fixturePath;
+    const bytes = readFileSync(documentPath);
+    if (sha256Hex(bytes) !== 'sha256:25c2065848ae49130ae44f9d16d24da5bacd7ad49e509bce2e11febc0c660f94') {
+      throw new Error('US-P Agent corpus digest mismatch: ' + documentPath);
+    }
+    const document = JSON.parse(bytes.toString('utf8'));
+    const parent = document.parent_revision.payload;
+    if (parent.clips.length !== 616 || parent.occurrences.length !== 49
+      || document.internal_timeline_revisions.reduce((n: number, row: any) => n + row.payload.clips.length, 0) !== 188) {
+      throw new Error('US-P corpus shape mismatch');
+    }
+    const assets = new Map<string, { type: string }>();
+    for (const payload of [parent, ...document.internal_timeline_revisions.map((row: any) => row.payload)]) {
+      for (const asset of Object.values(payload.registry.assets) as { media_id: string; type: string }[]) {
+        const previous = assets.get(asset.media_id);
+        if (previous && previous.type !== asset.type) throw new Error('US-P media type mismatch');
+        assets.set(asset.media_id, asset);
+      }
+    }
+    const dir = path.join(this.tmp, 'us-p-media');
+    mkdirSync(dir, { recursive: true });
+    const video = path.join(dir, 'video.webm'), audio = path.join(dir, 'audio.webm');
+    ffmpegOrFail(['-f', 'lavfi', '-i', 'color=c=gray:s=64x48:r=15:d=90', '-c:v', 'libvpx',
+      '-pix_fmt', 'yuv420p', '-b:v', '32k', video], 'US-P video');
+    ffmpegOrFail(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-t', '90', '-c:a', 'libopus',
+      '-b:a', '12k', audio], 'US-P audio');
+    const streams = { video: readFileSync(video), audio: readFileSync(audio) };
+    const bindings: Record<string, { media_id: string; content_sha256: string; file: string }> = {};
+    const digests = new Set<string>();
+    let index = 0;
+    for (const [syntheticId, asset] of assets) {
+      const n = index++;
+      // Global EBML Void is legal padding; distinct contents retain the corpus's
+      // distinct source identities without making hundreds of expensive encodes.
+      const tag = Buffer.from('US-P-' + n);
+      const data = asset.type === 'image' ? makePng(64 + n % 32, 48 + Math.floor(n / 32))
+        : Buffer.concat([streams[asset.type as 'video' | 'audio'], Buffer.from([0xec, 0x80 + tag.length]), tag]);
+      const extension = asset.type === 'image' ? 'png' : 'webm';
+      const response = await this.runtimeFetch('/v1/projects/' + projectId + '/objects', {
+        method: 'POST', headers: { 'Content-Type': asset.type + '/' + extension,
+          'Idempotency-Key': randomUUID(), 'X-Original-Name': 'us-p-' + n + '.' + extension },
+        body: new Uint8Array(data),
+      });
+      if (![200, 201].includes(response.status)) throw new Error('US-P media import ' + n + ': ' + response.status);
+      const body = await response.json();
+      const digest = sha256Hex(data);
+      if (body.data.digest !== digest || digests.has(digest)) throw new Error('US-P media pin mismatch');
+      digests.add(digest);
+      bindings[syntheticId] = { media_id: body.data.object_id, content_sha256: digest.replace(/^sha256:/, ''),
+        file: '/v1/objects/' + encodeURIComponent(body.data.object_id) };
+    }
+    const bindingPath = path.join(dir, 'bindings.json');
+    writeFileSync(bindingPath, JSON.stringify(bindings));
+    const initial = await this.createCommitTimeline(projectId, timelineId, 'US-P large shots 616');
+    let head = await this.commitNativeSeed({ fixture: 'us-p', project_id: projectId, timeline_id: timelineId,
+      head_revision_id: initial.revisionId, base_publication_id: initial.publicationId,
+      document_path: documentPath, binding_path: bindingPath, idempotency_key: randomUUID() });
+    const route = '/v1/projects/' + projectId + '/timelines/' + timelineId;
+    // The bootstrap and native seed count as two publications. Every remaining
+    // entry is a real guarded commit by the App's own actor, so Undo is eligible.
+    const positions = [1, 3, 4];
+    const edits: { publicationId: string; revisionId: string; at: number }[] = [];
+    let at = 1;
+    for (let i = 0; i < 298; i++) {
+      const next = positions[(i + 1) % positions.length];
+      const change = { op: 'set', ref: 'parent', path: ['config', 'clips', 'id:parent-000', 'at'],
+        before: { state: 'present', value: at }, value: next };
+      const label = 'US-P history ' + (i + 1);
+      const reads = [{ kind: 'scope', ref: 'timeline', path: [] }];
+      const accepted = await this.runtimeJson('POST', route + '/commit', {
+        api_version: 1, project_id: projectId, timeline_id: timelineId,
+        base_revision_id: head.revisionId, base_publication_id: head.publicationId,
+        commands: [{ schema_version: 1, op: 'doc.patch', version: '1', select: null, args: { changes: [change] } }],
+        label, steps: [{ id: 'move', label, intent: label, tags: [], command_ordinals: [0], patch: [change], reads }],
+        merge: 'atomic', reads, dry_run: false, source: { via: 'app' },
+      });
+      const { data, receipt } = accepted.body ?? {};
+      if (accepted.status !== 200 || data?.status !== 'accepted' || data.publisher !== PRODUCT_ACTOR
+        || data.previous_revision_id !== head.revisionId || data.previous_publication_id !== head.publicationId
+        || !receipt?.receipt_id || data.canonical_document.parent_revision.payload.clips
+          .find((clip: any) => clip.id === 'parent-000')?.at !== next) {
+        throw new Error('US-P history commit ' + (i + 1) + ' not accepted: ' + accepted.status);
+      }
+      at = next;
+      head = { revisionId: data.accepted_revision_id, publicationId: receipt.receipt_id };
+      edits.push({ ...head, at });
+      if ((i + 1) % 50 === 0) console.log('US-P history edits accepted: ' + (i + 1));
+    }
+    const publications: string[] = [];
+    let cursor: string | null = null;
+    const seen = new Set<string>();
+    do {
+      const response: { status: number; body: any } = await this.runtimeJson('GET', route + '/commits?limit=50'
+        + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+      if (response.status !== 200) throw new Error('US-P history read failed: ' + response.status);
+      if (response.body.head.publication_id !== head.publicationId) throw new Error('US-P history head changed');
+      publications.push(...response.body.items.map((row: any) => row.publication_id));
+      cursor = response.body.next_cursor;
+      if (cursor && seen.has(cursor)) throw new Error('US-P history cursor loop');
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    if (publications.length !== 300 || new Set(publications).size !== 300
+      || !edits.every(edit => publications.includes(edit.publicationId))) throw new Error('US-P expected exactly 300 history entries, got ' + publications.length);
+    console.log(JSON.stringify({ usPHarness: { parentClips: 616, childClips: 188, occurrences: 49, media: digests.size,
+      history: publications.length, head, position: at } }));
+    return { projectId, timelineId, head, at, edits };
+  }
+
   private registryLocator(object: SeededObject): { file: string } {
     return { file: `/v1/objects/${encodeURIComponent(object.objectId)}` };
   }

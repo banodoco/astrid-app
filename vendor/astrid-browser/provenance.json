@@ -1,7 +1,35 @@
 {
-  "astrid_commit": "ec0a9f5baef2c31bc5179087b83f044524575182",
-  "astrid_tree": "83b84c79941917fde535ee3ddba5533a776cace3",
-  "refresh_command": "node scripts/astrid-landing/refresh-motion-projection.mjs --projection <verified pack> --agent-repo <Agent checkout> --destination <new dir> --profile direct-source --agent-commit 1620dc6fd3261dd5c96ebc568f9db22f003e88df",
+  "astrid_commit": "e11f3a6779cf673b04d1f5c04a9f3a42ddc26a63",
+  "astrid_tree": "cf4e5a1cd862bcef4055c85a9493e45d2ade5ed6",
+  "refresh_command": "node scripts/astrid-landing/refresh-vendor.mjs --astrid-repo <Astrid checkout> --commit e11f3a6779cf673b04d1f5c04a9f3a42ddc26a63 --motion-projection <verified pack> --motion-tool-repo <Agent checkout> --motion-profile direct-source --motion-agent-commit e11f3a6779cf673b04d1f5c04a9f3a42ddc26a63",
+  "motion_projection": {
+    "digest_rule": "pack-tree-v1",
+    "file_count": 64,
+    "pack_id": "astrid_motion",
+    "repo": "https://github.com/banodoco/poms_packs",
+    "schema": "astrid-motion-release-source/v1",
+    "transform": "identity",
+    "tree_digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf",
+    "upstream_commit": "8f392101717c18b2e84de425828de3985913a6f9",
+    "upstream_digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf",
+    "upstream_subpath": "astrid_motion",
+    "upstream_tree": "9668568025190d0a8b5742cda0aec32ffaf9d5d0"
+  },
+  "motion_agent_source": {
+    "schema": "astrid-motion-agent-source/v1",
+    "repo": "https://github.com/banodoco/astrid-agent",
+    "commit": "e11f3a6779cf673b04d1f5c04a9f3a42ddc26a63",
+    "files": {
+      "astrid/packs/rendering/shared/element_contracts.ts": {
+        "blob": "8ddfcb69c5e7edab9f80f1f2f99225d8ca23294a",
+        "sha256": "020cd57e1e3c81717eb0715c0710724522f82f95e6ec609dc86466f7ac6dc341"
+      },
+      "astrid/resources/astrid_motion_release_source.json": {
+        "blob": "138b5ef3897d969189ea2d9b8720060ec2be9f6a",
+        "sha256": "ba34c4f0c3adb074d45d1d3a69f43a11a8b25d8d50cf945124a9cd78a5cc5e42"
+      }
+    }
+  },
   "declared_files": "config/astrid-vendor-files.json",
   "excluded_files": [
     "astrid/packs/rendering/editor/live-scenes/diagnostics.ts",
@@ -22,7 +50,7 @@
   ],
   "verify_command": "node scripts/build/verify-astrid-vendor-sources.mjs",
   "files": {
-    "LICENSE": "d4b2605d17cc8f84c757f3698b2660ab1382adeee76e9a31b13d7b0d8b37e3a7",
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "astrid/packs/astrid_motion/docs/SKILL.md": "47d08517c1fb95f4779449c681efa3176644da1779240e26cdc55b31f6b39d5d",
     "astrid/packs/astrid_motion/pack.yaml": "85585b50494abfdeeca7597f88b162b2c850fe30564308910208bc53a053f5d7",
     "astrid/packs/astrid_motion/preview/make_art.py": "1d3f8f0d6aa724fcf4e41873fd8e669f4aece6b401360ef9160c0d4001303161",
@@ -134,19 +162,23 @@
     "astrid/packs/local/shared/clip-effects.ts": "418cb06503e0e330b27f388e7f1bcce72196e3ddd74e22a4af2ea9d2b3617025",
     "astrid/packs/local/shared/readiness-image.tsx": "353c117886d9dcc0932ae16e25ca4b85e2433919ceaebff7834a96142441dd99",
     "astrid/packs/rendering/editor/catalog.ts": "f4fa4077339b35ec91482ca7e6cd51dc79edc21969500122688b040ee500c94d",
-    "astrid/packs/rendering/elements/catalog.ts": "ecf73d9210dea6ddbad459f071fbb85f92c771f2d81557e6f3d87d0d51d4972f",
-    "astrid/packs/rendering/elements/public-catalog.ts": "c5c023060c288b2fc015532049d28fbe17b5c92fce2dd5a9dd1b3553bff83a3f",
-    "astrid/packs/rendering/rendering/elements/animations/fade-up/element.yaml": "2534d142fb47e573489ddc08727c26292492f377c6ba39881ee9d1005eb1081d",
-    "astrid/packs/rendering/rendering/elements/animations/fade/element.yaml": "65df111c8e261dded80fb0be284d9aaaafc926dca8052e4e378225a5dcbd864b",
-    "astrid/packs/rendering/rendering/elements/animations/scale-in/element.yaml": "f69a5e42688a7d4f34297e8f10d7e0427aae412116766896bd9e4ee5174889ca",
-    "astrid/packs/rendering/rendering/elements/animations/slide-left/element.yaml": "a5ef46a8f2c54c0a355759c049b2968ee76d69e0e31526100768a17d1c747f87",
-    "astrid/packs/rendering/rendering/elements/animations/slide-up/element.yaml": "bd3d0b249ddd8ac4f0f64e4874123ab3fdaf2afbed29dff65b0753543cb0a91b",
-    "astrid/packs/rendering/rendering/elements/animations/type-on/element.yaml": "44d95f566471cda32ad0ab522f62e7a4ed730dc41098760f704b31c838bcfb1c",
+    "astrid/packs/rendering/elements/catalog.ts": "c271954bc69dccd035b7a4ac3c703ee806dedc56e41af39af13b02c7e2b1705f",
+    "astrid/packs/rendering/elements/public-catalog.ts": "0115ec27c5b408d23ef959f6ff85864cfee384fa041329625324f3b3d883bc02",
+    "astrid/packs/rendering/pack.yaml": "7311cbec0249cc896074297155bc16d1d19797f6da77c38c75b81b220b5b5490",
+    "astrid/packs/rendering/rendering/elements/animations/fade-up/element.yaml": "cb1d70d85ec4112b684fee0db140d7643cb6ae1a8de9a0f1d5780bfe343db553",
+    "astrid/packs/rendering/rendering/elements/animations/fade/element.yaml": "4f99f4507aaa992c9d5d1ba3501c2073f8c5f6a6ad213be0fda76938742d6138",
+    "astrid/packs/rendering/rendering/elements/animations/scale-in/element.yaml": "5e0b8d36adcc55c5dd372f5313f155147dc93bdb09c78161c7f84c08ea088cb4",
+    "astrid/packs/rendering/rendering/elements/animations/slide-left/element.yaml": "28919c4c4502a91cb131c131965e0c40efdfe81917832d6cd6e4302d86443f32",
+    "astrid/packs/rendering/rendering/elements/animations/slide-up/element.yaml": "e8949a30a0fb348e5e2df99167450927ba932fde144e6592596de4fa599f1e2b",
+    "astrid/packs/rendering/rendering/elements/animations/type-on/element.yaml": "a04b36d2dfd918372b70de102b0bf828bebe71bd437e2ccde4a24e3a41bb7627",
     "astrid/packs/rendering/rendering/elements/effects/audio-reactive-colour/component.tsx": "c7b0fed74f60b78a49b5874c547bd1ef80f1e4ba625515bbca25442407b178a6",
     "astrid/packs/rendering/rendering/elements/effects/audio-reactive-colour/element.yaml": "1554e36f53f9a69f07f132a31a6db373c9b9b9b1d77281171cefe15777e306a0",
     "astrid/packs/rendering/rendering/elements/effects/text-card/element.yaml": "e478beaa5a0f949c472fcbfb8c21068381ef4181b5ed2eee7c48e1171663daea",
     "astrid/packs/rendering/rendering/elements/transitions/cross-fade/element.yaml": "d1bf5a452ff6b8637e380a7eafb1bc90d4fcf5e3e91de557622ba727b7110eb4",
     "astrid/packs/rendering/rendering/elements/transitions/fade/element.yaml": "28f1b4f74919f026418ee2b1d1d7a294a6674cb7ef5709e0db95ee6f9dc9c7c2",
+    "astrid/packs/rendering/rendering/elements/transitions/slide-push/element.yaml": "7069e4c474c0b923928026e51cb9608d38fa9102a4d9fe5f6d046483db5bef22",
+    "astrid/packs/rendering/rendering/elements/transitions/wipe/element.yaml": "30572009b44db3bb248aaaecfc7327381d2512769702ed8cbda46678af98fc8d",
+    "astrid/packs/rendering/rendering/elements/transitions/zoom-through/element.yaml": "ac50df9cba5d088e293f9dbcf2f5b182107b5556f7e9212f060cc19a597eecfb",
     "astrid/packs/rendering/shared/element_contracts.ts": "020cd57e1e3c81717eb0715c0710724522f82f95e6ec609dc86466f7ac6dc341",
     "astrid/packs/rendering/shared/managed-media-policy.ts": "712fc4cb008226ff9578f37fb857dc62ae8601c8b4ad4e2de6687fbc24d9c8d5",
     "astrid/packs/rendering/shared/managed-media.tsx": "7e010dbd196c1c4dc00eaa40178e47b43ad4a8d203de8db536697b5137c23209",
@@ -172,12 +204,11 @@
     "astrid/packs/rendering/ui/threejs-live-editor/shotStills.ts": "147d7965ec7aed6a232dcb3405a2168565c3d15525beee1ceb351016f8852b83",
     "astrid/packs/rendering/ui/threejs-live-editor/useShotStill.ts": "7bd997ed889e63172019dcbe418a77a9af9e0de1f993a9cff8bd2d786186ce03",
     "astrid/packs/rendering/ui/transcript-lane/TranscriptLane.tsx": "9eb80ec0f6cd9249a6af618cddf284c2e411bf8ff8a4475d2a87b5ab25a19555",
-    "astrid/packs/rendering/ui/transcript/TranscriptPanel.tsx": "2f315298851f579bce16c9a72253d1df37c0f772e05833d5f151f6d5c034dea4",
+    "astrid/packs/rendering/ui/transcript/TranscriptPanel.tsx": "bc8a3a9c49d51c3a964abd4ad2223c1bee2dd258e15a4588220d4faea48f3428",
     "astrid/packs/rendering/ui/transcript/extension.tsx": "870ef0dadec02b41246161fdd74653756a26fc5d53c4458d7221af67202bee1e",
-    "astrid/packs/video_editing/pack.yaml": "53ad0207af00cd880a3e8261c03f9caab69cc59b471064d141b4e8c36c125216",
-    "astrid/packs/video_editing/ui/video-editor/entry.json": "ae53de8e3eb3b8fe6157a18f7bdaabda7d0f6886a120f45482e05c982a6523b0",
+    "astrid/packs/rendering/ui/video-editor/entry.json": "ae53de8e3eb3b8fe6157a18f7bdaabda7d0f6886a120f45482e05c982a6523b0",
     "astrid/resources/astrid_motion_release_source.json": "ba34c4f0c3adb074d45d1d3a69f43a11a8b25d8d50cf945124a9cd78a5cc5e42",
-    "astrid/tools/catalog.json": "05677b1f9cd9f931c9681edee821e848f243159787e44cdc2cda2e4136fdf237",
+    "astrid/tools/catalog.json": "2ca8cd0ba2ac596ac268d6e5efc4787f3bcd5d8261b1df9a2ef3e665a0b32808",
     "remotion/public/fonts/DepartureMono-Regular.woff2": "5b4fed1daa90708aa9c6ee1190abca9dc22164a1c1def0020386e46b61038cfb",
     "remotion/public/fonts/FONT_PROVENANCE.md": "f67cf424fcb63d4fc17e5cef0e4dbeea837aae1eb3f1eb1e081170c5822e2eec",
     "remotion/public/fonts/Gelasio-Bold.woff2": "2fdaa469d51ef618d648e27819f10a1df08721ed2331614c3123850162cc147a",
@@ -191,33 +222,5 @@
     "remotion/public/fonts/OFL-1.1.txt": "c7dbb2126d9c73c641332b4f78f27c5f2bb8c7b1ed906add91d0f6ff3ee3e549",
     "remotion/public/fonts/Sixtyfour.woff2": "0c35bb8333a12a822333f10fc4fd22e607b80a254b8b31faa8eed1cd4badc24e",
     "remotion/src/fonts.ts": "5292071414d67cfaeee2eb7c04724d030809f5ef0ed6a3fbaaff58cde98d9bdb"
-  },
-  "motion_projection": {
-    "digest_rule": "pack-tree-v1",
-    "file_count": 64,
-    "pack_id": "astrid_motion",
-    "repo": "https://github.com/banodoco/poms_packs",
-    "schema": "astrid-motion-release-source/v1",
-    "transform": "identity",
-    "tree_digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf",
-    "upstream_commit": "8f392101717c18b2e84de425828de3985913a6f9",
-    "upstream_digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf",
-    "upstream_subpath": "astrid_motion",
-    "upstream_tree": "9668568025190d0a8b5742cda0aec32ffaf9d5d0"
-  },
-  "motion_agent_source": {
-    "schema": "astrid-motion-agent-source/v1",
-    "repo": "https://github.com/banodoco/astrid-agent",
-    "commit": "1620dc6fd3261dd5c96ebc568f9db22f003e88df",
-    "files": {
-      "astrid/packs/rendering/shared/element_contracts.ts": {
-        "blob": "8ddfcb69c5e7edab9f80f1f2f99225d8ca23294a",
-        "sha256": "020cd57e1e3c81717eb0715c0710724522f82f95e6ec609dc86466f7ac6dc341"
-      },
-      "astrid/resources/astrid_motion_release_source.json": {
-        "blob": "138b5ef3897d969189ea2d9b8720060ec2be9f6a",
-        "sha256": "ba34c4f0c3adb074d45d1d3a69f43a11a8b25d8d50cf945124a9cd78a5cc5e42"
-      }
-    }
   }
 }

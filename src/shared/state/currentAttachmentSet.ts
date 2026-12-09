@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { shallow } from 'zustand/shallow';
 import { useSelectionStore } from '@/shared/state/selectionStore';
 import {
-  buildSummary,
+  buildAttachedSummary,
   type SelectedMediaClip,
 } from '@/tools/video-editor/hooks/useSelectedMediaClips';
 
@@ -89,7 +89,7 @@ export function useCurrentAttachmentSet(): { clips: SelectedMediaClip[]; summary
 
     return {
       clips,
-      summary: buildSummary(clips),
+      summary: buildAttachedSummary(clips.filter((clip) => !clip.isPlaceholder)) ?? '',
     };
   }, [clipDataById, selectedClipIds, selectedGalleryClips]);
 }

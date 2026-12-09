@@ -192,6 +192,7 @@ describe('current attachment set', () => {
     const { result } = renderHook(() => useCurrentAttachmentSet());
 
     expect(result.current.clips).toHaveLength(2);
+    expect(result.current.summary).toBe('');
 
     act(() => {
       setTimelineClipData([timelineClip('clip-a')]);
@@ -202,6 +203,7 @@ describe('current attachment set', () => {
       timelineClip('clip-a'),
       makePlaceholderClip('clip-b'),
     ]);
+    expect(result.current.summary).toBe('1 image attached');
   });
 
   it('dedupes real gallery and timeline clips by URL even when the gallery clip has a clipId', () => {

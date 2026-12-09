@@ -96,7 +96,18 @@ put('parent', ['config', 'output', 'fps'], fps)
 put('parent', ['config', 'tracks'], [track for track in bundle['parent']['config']['tracks']
                                      if track['id'] in {row['id'] for row in parent['config']['tracks']}])
 put('parent', ['registry'], registry(parent))
-put('parent', ['clips'], parent['clips'])
+# Adapt exactly one legacy effect at the reader boundary. The source does
+# not say whether this audio fade is in or out, so do not invent a direction.
+# Keep the verified source intact and compare both accepted mirrors to the
+# full projected clip list, including every other field of parent-191.
+parent_clips = copy.deepcopy(parent['clips'])
+legacy_effect_clips = [clip for clip in parent_clips if 'effects' in clip]
+assert len(legacy_effect_clips) == 1
+legacy_effect_clip = legacy_effect_clips[0]
+assert legacy_effect_clip['id'] == 'parent-191' and legacy_effect_clip['track'] == 'audio'
+assert legacy_effect_clip['effects'] == [{'duration': 1, 'type': 'fade'}]
+del legacy_effect_clip['effects']
+put('parent', ['clips'], parent_clips)
 for occurrence in parent['occurrences']:
     # The source offset and speed have equivalent rational/scalar encodings;
     # retain the source's placement and duration, while native links stay owned.
@@ -138,7 +149,7 @@ assert data['document_digest'] == 'sha256:' + hashlib.sha256(canonical_json(docu
 bundle_from_document(document)
 actual = document['parent_revision']['payload']
 assert actual['config']['output']['fps'] == fps
-assert actual['clips'] == actual['config']['clips'] == parent['clips']
+assert actual['clips'] == actual['config']['clips'] == parent_clips
 assert len(actual['clips']) == 616 and actual['registry'] == registry(parent)
 assert len(actual['occurrences']) == 49
 for expected, received in zip(parent['occurrences'], actual['occurrences']):

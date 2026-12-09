@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { timelineShotsStore, clearTimelineShots } from '@/shared/state/timelineShotsStore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -57,17 +59,32 @@ vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('@/shared/contexts/ProjectContext.tsx', () => ({
   useProjectSelectionContext: () => ({ selectedProjectId: 'astrid-project' }),
 }));
-vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
+const statusMocks = vi.hoisted(() => ({
+  applyEdit: vi.fn(),
+  flush: vi.fn(async () => 13),
+  pending: vi.fn(() => false),
+  load: vi.fn(),
+  publish: vi.fn(),
+  adopt: vi.fn(),
+  refetch: vi.fn(),
+  adapter: {} as Record<string, unknown>,
+  provider: { apiBaseUrl: 'http://bridge.fake' },
+  composition: null as Record<string, unknown> | null,
+}));
+vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx')>(),
   useVideoEditorRuntime: () => ({
     userId: null,
     timelineId: 'active-non-default',
     project: { projectId: 'astrid-project' },
-    provider: { apiBaseUrl: 'http://bridge.fake' },
+    provider: statusMocks.provider,
     shots: mocks.canonicalMode
       ? {
           canonicalOccurrences: [mocks.canonicalOccurrence],
-          shotComposition: {},
-          canonicalComposition: {},
+          shotComposition: statusMocks.adapter,
+          canonicalComposition: statusMocks.composition ?? {},
+          adoptCanonicalComposition: statusMocks.adopt,
+          refetchShots: statusMocks.refetch,
         }
       : undefined,
   }),
@@ -83,7 +100,7 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
     interactionStateRef: { current: { drag: false, resize: false } },
   }),
   useTimelineOpsSelector: (selector: (value: unknown) => unknown) => selector({
-    applyEdit: vi.fn(),
+    applyEdit: statusMocks.applyEdit,
     patchRegistry: vi.fn(),
     unpatchRegistry: vi.fn(),
     registerAsset: vi.fn(),
@@ -92,6 +109,8 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
   }),
   useTimelineChromeSelector: (selector: (value: unknown) => unknown) => selector({
     reloadFromServer: mocks.reloadFromServer,
+    flushPendingSave: statusMocks.flush,
+    isTimelineSavePending: statusMocks.pending,
   }),
 }));
 vi.mock('@/tools/video-editor/hooks/useTimelineCommandsService.ts', () => ({
@@ -150,8 +169,13 @@ vi.mock('@/tools/video-editor/components/TimelineEditor/TimelineEditorCore.tsx',
     onShotGroupNavigate?: unknown;
     onShotGroupGenerateVideo?: unknown;
     onShotGroupOpen?: (occurrence: typeof mocks.canonicalOccurrence) => void;
-  }) => (
+  }) => {
+    const runtime = useContext(VideoEditorRuntimeContext);
+    return (
     <div>
+      {runtime?.setOccurrenceStatus && <button onClick={() => void runtime.setOccurrenceStatus?.(mocks.canonicalOccurrence, 'x-review', {
+        id: 'x-review', label: 'Review', colour: '#123456', renders: false, description: '',
+      })}>Declare and set shot status</button>}
       <button onClick={() => props.onShotGroupDuplicate?.({ shotId: 'shot-a', trackId: 'V1' })}>Duplicate document shot</button>
       <button onClick={() => props.onShotGroupPromotePrimary?.({ shotId: 'shot-a', trackId: 'V1' })}>Promote document variant</button>
       {props.onShotGroupOpen && (
@@ -159,7 +183,8 @@ vi.mock('@/tools/video-editor/components/TimelineEditor/TimelineEditorCore.tsx',
       )}
       <output data-testid="relational-actions">{String(Boolean(props.onShotGroupNavigate || props.onShotGroupGenerateVideo))}</output>
     </div>
-  ),
+    );
+  },
 }));
 vi.mock('@/tools/video-editor/lib/generation-utils.ts', () => ({ duplicateGenerationAsset: vi.fn() }));
 vi.mock('@/tools/travel-between-images/components/VideoGenerationModal.tsx', () => ({ VideoGenerationModal: () => null }));
@@ -268,5 +293,45 @@ describe('AstridTimelineEditor document-derived shot consumer', () => {
     expect(dialog).toHaveClass('max-w-4xl');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByTestId('canonical-shot-editor')).not.toBeInTheDocument();
+  });
+});
+
+describe('canonical status publication owner', () => {
+  it('flushes the ordinary declaration save before using the acknowledged CAS head to write the occurrence', async () => {
+    mocks.canonicalMode = true;
+    const declaration = { id: 'x-review', label: 'Review', colour: '#123456', renders: false, description: '' };
+    const old = { ...data };
+    const basis = { projectId: 'project-001', timelineId: 'timeline-1', headRevisionId: 'before', headPublicationId: 'publication-before' };
+    const parent = { config: { ...data.config, meta: { astrid: { statuses: [declaration] } } } };
+    const graph = { schema_version: 1, project: {}, primary_timeline: {}, shot_revisions: [],
+      occurrences: [{ occurrence_id: 'occ-1', shot_id: 'shot-1', revision_id: 'rev-1' },
+        { occurrence_id: 'occ-other', shot_id: 'shot-1', revision_id: 'rev-1' }], parent_composition: parent, cases: {} };
+    Object.assign(data, { head: basis, resolvedConfig: { ...data.config, registry: {} } });
+    statusMocks.composition = { headRevisionId: 'before', contract: graph };
+    Object.assign(statusMocks.adapter, { load: statusMocks.load, publish: statusMocks.publish });
+    statusMocks.flush.mockImplementationOnce(async () => {
+      Object.assign(data, { head: { ...basis, headRevisionId: 'acknowledged', headPublicationId: 'publication-acknowledged' } });
+      return 14;
+    });
+    statusMocks.load.mockResolvedValueOnce({ headRevisionId: 'acknowledged', contract: graph });
+    statusMocks.publish.mockResolvedValueOnce({ headRevisionId: 'published', contract: graph, publicationReceipt: { expectedHead: 'acknowledged' } });
+    try {
+      render(<AstridTimelineEditor />);
+      fireEvent.click(screen.getByText('Declare and set shot status'));
+      await waitFor(() => expect(statusMocks.adopt).toHaveBeenCalledTimes(1));
+      expect(statusMocks.applyEdit).toHaveBeenCalledWith({ type: 'config', resolvedConfig: expect.objectContaining({ meta: { astrid: { statuses: [declaration] } } }) });
+      expect(statusMocks.applyEdit.mock.invocationCallOrder[0]).toBeLessThan(statusMocks.flush.mock.invocationCallOrder[0]);
+      expect(statusMocks.flush.mock.invocationCallOrder[0]).toBeLessThan(statusMocks.load.mock.invocationCallOrder[0]);
+      expect(statusMocks.load.mock.invocationCallOrder[0]).toBeLessThan(statusMocks.publish.mock.invocationCallOrder[0]);
+      expect(statusMocks.publish).toHaveBeenCalledWith({
+        projectId: 'project-001', parentDocumentId: 'timeline-1', expectedHeadRevisionId: 'acknowledged',
+        graph: { ...graph, occurrences: [{ ...graph.occurrences[0], status: 'x-review' }, graph.occurrences[1]] },
+      });
+    } finally {
+      Object.assign(data, old);
+      delete (data as typeof data & { head?: unknown }).head;
+      statusMocks.composition = null;
+      mocks.canonicalMode = false;
+    }
   });
 });

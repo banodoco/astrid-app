@@ -3,6 +3,8 @@ import {
   stableOutputIdentity,
   type ShotCompositionContract,
 } from './shotComposition.ts';
+import type { TimelineStatus } from '../types/index.ts';
+import { buildTimelineStatusRegistry } from './timelineStatusRegistry.ts';
 import { createShotCompositionAdapter } from './shotCompositionAdapter.ts';
 import { projectCanonicalComposition } from './shotCompositionProjection.ts';
 import { timelineContentExtentMs } from './shotCompositionTiming.ts';
@@ -593,6 +595,21 @@ export function moveCanonicalOccurrence(
     },
   };
   return reorderOccurrences(next);
+}
+
+/** Status is an occurrence field, never a rewrite of the shared shot revision. */
+export function updateCanonicalOccurrenceStatus(
+  graph: ShotCompositionContract,
+  occurrenceId: string,
+  status: TimelineStatus,
+): ShotCompositionContract {
+  const parentConfig = record(record(graph.parent_composition)?.config);
+  if (!buildTimelineStatusRegistry(parentConfig?.meta).has(status)) throw new Error('Undeclared timeline status');
+  const index = occurrenceIndex(graph, occurrenceId);
+  return {
+    ...graph,
+    occurrences: graph.occurrences.map((row, i) => i === index ? { ...row, status } : row),
+  };
 }
 
 export function trimCanonicalOccurrence(

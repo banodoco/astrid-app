@@ -16,9 +16,10 @@ import {
   hasEligibleExtensionContextMenuItems,
 } from '@/tools/video-editor/components/TimelineEditor/ExtensionContextMenuItems.tsx';
 import { VideoEditorRuntimeContext } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
-import { trackRole } from '@/tools/video-editor/data/timelineOutputProjection.ts';
+import { trackStatus } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { buildTimelineStatusRegistry, type TimelineStatusRecord } from '@/tools/video-editor/data/timelineStatusRegistry.ts';
-import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineEditorDataSafe, useTimelineEditorOpsSafe, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { withTimelineRowStatus } from '@/tools/video-editor/hooks/useTimelineTrackManagement.ts';
 import { isTrackMuted } from '@/tools/video-editor/lib/editor-utils.ts';
 import { trackLabelAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
 import type { TimelineDeviceClass } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
@@ -158,6 +159,92 @@ function TrackExtensionContextMenu({
   );
 }
 
+/** Shared vocabulary picker. Menus use an inline select so their outside-click
+ * dismissal never races a portalled option. Track settings keep the existing select.
+ */
+export function TimelineStatusPicker({
+  value, meta, label, disabled = false, canDeclare = true, inline = false, onSelect,
+}: {
+  value: TimelineStatus;
+  meta?: Record<string, unknown>;
+  label: string;
+  disabled?: boolean;
+  canDeclare?: boolean;
+  inline?: boolean;
+  onSelect: (status: TimelineStatus, declaration?: TimelineStatusRecord) => void | Promise<void>;
+}) {
+  const registry = buildTimelineStatusRegistry(meta);
+  const [creating, setCreating] = useState(false);
+  const [id, setId] = useState('x-');
+  const [name, setName] = useState('');
+  const [colour, setColour] = useState('#64748b');
+  const [renders, setRenders] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const submit = async (status: TimelineStatus, declaration?: TimelineStatusRecord) => {
+    setPending(true);
+    setError(null);
+    try {
+      await onSelect(status, declaration);
+      setCreating(false);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not change status');
+    } finally {
+      setPending(false);
+    }
+  };
+  const select = (next: string) => {
+    if (next === 'new-status') {
+      setCreating(true);
+      setError(null);
+    } else {
+      const row = registry.get(next as TimelineStatus);
+      if (row) void submit(row.id);
+    }
+  };
+  const options = [...registry.values()];
+  const creatingValid = /^x-[a-z0-9][a-z0-9-]*$/.test(id) && name.trim().length > 0
+    && !registry.has(id as TimelineStatus);
+  return (
+    <div className="space-y-2" onKeyDown={event => {
+      if (event.key !== 'Escape') event.stopPropagation();
+    }}>
+      {inline ? (
+        <select aria-label={label} className="w-full rounded border bg-background p-1 text-xs"
+          value={creating ? 'new-status' : value} disabled={disabled || pending}
+          onChange={event => select(event.target.value)}>
+          {options.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
+          <option value="new-status" disabled={!canDeclare}>New status…</option>
+        </select>
+      ) : (
+        <Select disabled={disabled || pending} value={creating ? 'new-status' : value} onValueChange={select}>
+          <SelectTrigger className="h-9 text-xs" aria-label={label}>
+            <SelectValue>{creating ? 'New status…' : registry.get(value)?.label ?? value}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {options.map(row => <SelectItem key={row.id} value={row.id}>{row.label}</SelectItem>)}
+            <SelectItem value="new-status" disabled={!canDeclare}>New status…</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
+      {creating && (
+        <div className="space-y-2 text-xs">
+          <label className="block">Status id<input aria-label="Status id" className="block w-full rounded border bg-background p-1" value={id} onChange={event => setId(event.target.value)} disabled={disabled || pending} /></label>
+          <label className="block">Status label<input aria-label="Status label" className="block w-full rounded border bg-background p-1" value={name} onChange={event => setName(event.target.value)} disabled={disabled || pending} /></label>
+          <label className="flex items-center gap-2">Colour<input aria-label="Status colour" type="color" value={colour} onChange={event => setColour(event.target.value)} disabled={disabled || pending} /></label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={renders} onChange={event => setRenders(event.target.checked)} disabled={disabled || pending} />Included in export</label>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" disabled={disabled || pending || !creatingValid}
+              onClick={() => void submit(id as TimelineStatus, { id: id as TimelineStatus, label: name.trim(), colour, renders, description: '' })}>Create status</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => { setCreating(false); setError(null); }}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 export function TrackSettingsFields({
   track,
   onChange,
@@ -170,27 +257,30 @@ export function TrackSettingsFields({
   className?: string;
   onChange: (trackId: string, patch: Partial<TrackDefinition>) => void;
 }) {
+  const timeline = useTimelineEditorDataSafe();
+  const ops = useTimelineEditorOpsSafe();
+  const runtime = useContext(VideoEditorRuntimeContext);
+  const meta = timeline?.resolvedConfig?.meta;
+  const status = trackStatus(track);
+  const statusRecord = buildTimelineStatusRegistry(meta).get(status);
+  const statusDisabled = disabled || runtime?.timelineEditability?.checkTimeline?.().allowed === false
+    || runtime?.timelineEditability?.check({ clipId: '__track-status__', sourceTrackId: track.id, targetTrackId: track.id }).allowed === false;
   return (
     <div className={cn('space-y-4 pt-2', className)}>
       <div className="space-y-1.5">
         <FieldLabel>Use</FieldLabel>
-        <Select
-          disabled={disabled}
-          value={trackRole(track)}
-          onValueChange={(value) => {
-            if (value === 'output' || value === 'source') {
-              onChange(track.id, { status: value === 'source' ? 'reference' : 'output' });
-            }
-          }}
-        >
-          <SelectTrigger className="h-9 text-xs" aria-label="Track role"><SelectValue>{trackRole(track) === 'source' ? 'Source' : 'Output'}</SelectValue></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="output">Output</SelectItem>
-            <SelectItem value="source">Source</SelectItem>
-          </SelectContent>
-        </Select>
+        <TimelineStatusPicker label="Track status" value={status} meta={meta} disabled={statusDisabled}
+          canDeclare={Boolean(timeline && ops)}
+          onSelect={(next, declaration) => {
+            if (runtime?.timelineEditability?.checkTimeline?.().allowed === false
+              || runtime?.timelineEditability?.check({ clipId: '__track-status__', sourceTrackId: track.id, targetTrackId: track.id }).allowed === false) throw new Error('Track is read-only');
+            if (!declaration) { onChange(track.id, { status: next }); return; }
+            const current = timeline?.dataRef.current;
+            if (!current || !ops) throw new Error('Timeline is unavailable');
+            ops.applyEdit({ type: 'config', resolvedConfig: withTimelineRowStatus(current.resolvedConfig, 'track', track.id, next, declaration) }, { selectedTrackId: track.id });
+          }} />
         <p className="text-xs text-muted-foreground">
-          {trackRole(track) === 'source' ? 'Reference material. Excluded from final output.' : 'Included in final output.'}
+          {statusRecord?.renders ? 'Included in final output.' : 'Excluded from final output.'}
           {' '}Applies to all items on this track.
         </p>
       </div>

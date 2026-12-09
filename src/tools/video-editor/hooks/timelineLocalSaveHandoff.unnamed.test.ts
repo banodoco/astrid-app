@@ -10,6 +10,8 @@ import { createLocalSaveSession } from '../commands/localSaveSession.ts';
 import { withDefaultTimelineOutput } from '../lib/defaults.ts';
 import { buildTimelineData } from '../lib/timeline-data.ts';
 import { emitTimelineSaveDiagnostic } from '../lib/timeline-diagnostics.ts';
+import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types.ts';
+import type { TimelineCommandBasis } from '../data/DataProvider.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
 import { createTimelineLocalSaveHandoff, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
 
@@ -20,7 +22,7 @@ const corpus = Object.entries(import.meta.glob('./__fixtures__/corpus/*.json', {
 // (its two clip lists may contradict), so this rule is exercised on the documents that carry config.clips.
 const shotCorpus = corpus.filter(item => item.name !== 'doc-b.json');
 
-async function mount(stored: StoredDocument, internalPayload: unknown = { tracks: [{ id: 'v1', kind: 'visual', label: 'Track' }], clips: [] }) {
+async function mount(stored: StoredDocument, internalPayload: unknown = { tracks: [{ id: 'v1', kind: 'visual', label: 'Track' }], clips: [] }, acknowledgeStatuses = false) {
   const head = { projectId: 'project-commit', timelineId: 'timeline-commit', headRevisionId: 'r0', headPublicationId: 'p0' };
   const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' }, { children: false }).data.canonical_document;
   document.parent_revision.payload = structuredClone(stored) as never;
@@ -44,10 +46,34 @@ async function mount(stored: StoredDocument, internalPayload: unknown = { tracks
   const initial = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document };
   const scope = { realmId: 'realm', actorId: 'actor', projectId: head.projectId, timelineId: head.timelineId };
   const outboxes = createCommitOutbox({ indexedDB: createFakeIndexedDB(), exclusiveLock: async (_k, work) => work() });
-  const session = await createLocalSaveSession({ scope, initial, document: toOutboxJson(document), outboxes, send: async () => { throw new Error('no send'); },
-    loadLatest: async () => initial, changed: () => {}, prepareDisplay: async () => { throw new Error('no adoption'); } } as never);
+  const send = vi.fn(async (request: CommitRequest) => {
+    if (!acknowledgeStatuses) throw new Error('no send');
+    // Simulate the server applying ONLY the transmitted patch to the verified initial parent.
+    expect(request.commands).toHaveLength(1);
+    expect(request.commands[0].op).toBe('doc.patch');
+    const changes = (request.commands[0].args as { changes: Array<{ op: string; ref: string; path: string[]; value: unknown }> }).changes;
+    expect(changes).toHaveLength(1);
+    const accepted = structuredClone(document);
+    const patch = changes[0];
+    expect(patch).toMatchObject({ op: 'set', ref: 'parent' });
+    expect(patch.path.slice(0, 2)).toEqual(['config', 'meta']);
+    let node = accepted.parent_revision.payload as Record<string, unknown>;
+    for (const key of patch.path.slice(0, -1)) node = node[key] as Record<string, unknown>;
+    node[patch.path.at(-1)!] = structuredClone(patch.value);
+    accepted.parent_revision.revision_id = 'r1';
+    accepted.parent_revision.content_digest = fixtureDigest(accepted.parent_revision.payload);
+    const response = acceptedCommit({ revision_id: 'r1', publication_id: 'p1' }, { revision_id: 'r0', publication_id: 'p0' }, { commands: request.commands });
+    response.data.canonical_document = accepted;
+    response.data.document_digest = fixtureDigest(accepted);
+    return { response, accepted: { revisionId: 'r1', publicationId: 'p1' }, canonicalDocument: accepted, graph: {}, receipt: response.receipt };
+  });
+  const session = await createLocalSaveSession({ scope, initial, document: toOutboxJson(document), outboxes, send,
+    loadLatest: async () => initial, changed: () => {}, prepareDisplay: async (basis: TimelineCommandBasis) => {
+      if (!acknowledgeStatuses) throw new Error('no adoption');
+      return { document: toOutboxJson(basis.canonicalDocument), adopt: () => {} };
+    } } as never);
   const handoff = createTimelineLocalSaveHandoff({ initial, source, session, adopted: (() => {}) as never });
-  return { built, source, handoff, session };
+  return { built, source, handoff, session, send };
 }
 type Env = Awaited<ReturnType<typeof mount>>;
 
@@ -443,5 +469,43 @@ describe.each(shotCorpus)('$name: gesture-less edits on a document with shots', 
       await refuse(env, next, registry);
       await env.session.dispose();
     });
+  });
+});
+
+describe.each(shotCorpus)('$name: project status declaration custody', ({ document }) => {
+  const declaration = { id: 'x-review', label: 'Review', colour: '#123456', renders: false, description: '' };
+
+  it('acknowledges a statuses-only change and persists it in the canonical parent payload', async () => {
+    const env = await mount(document, undefined, true);
+    try {
+      const next = structuredClone(env.source.config);
+      const oldMeta = next.meta ?? {};
+      next.meta = { ...oldMeta, astrid: { ...oldMeta.astrid as Record<string, unknown>, statuses: [declaration] } };
+      expect(await captureOutcome(() => env.handoff.capture({ ...env.source, config: next }))).toEqual({ admitted: true });
+      const accepted = await env.session.flush();
+      expect(env.send).toHaveBeenCalledTimes(1);
+      expect(accepted.head).toEqual({ revisionId: 'r1', publicationId: 'p1' });
+      expect(accepted.canonicalDocument.parent_revision.payload.config).toMatchObject({ meta: next.meta });
+      expect(writtenPayload(env).config.meta).toEqual(next.meta);
+      expect(accepted.canonicalDocument.parent_revision.payload.occurrences).toEqual(document.occurrences);
+      expect(env.session.getState().status).toBe('saved');
+    } finally { await env.session.dispose(); }
+  });
+
+  it.each(['other-meta', 'other-settings', 'invalid-id', 'missing-description'] as const)('refuses %s', async mode => {
+    const env = await mount(document);
+    try {
+      const next = structuredClone(env.source.config);
+      if (mode === 'other-meta') next.meta = { ...next.meta, unrelated: true };
+      else {
+        const oldMeta = next.meta ?? {};
+        next.meta = { ...oldMeta, astrid: { ...oldMeta.astrid as Record<string, unknown>, statuses: [
+          mode === 'invalid-id' ? { ...declaration, id: 'guide' }
+            : mode === 'missing-description' ? { id: declaration.id, label: declaration.label, colour: declaration.colour, renders: false } : declaration,
+        ] } };
+        if (mode === 'other-settings') next.output = { ...next.output, fps: 12 } as never;
+      }
+      await refuse(env, next);
+    } finally { await env.session.dispose(); }
   });
 });

@@ -29,6 +29,7 @@ function projectCase(testCase: LayeringCase, app?: ResolvedTimelineConfig['app']
       ...clip, clipType: clip.clip_type, asset: clip.asset_id, at: clip.at_ms / 1000, hold: clip.duration_ms / 1000,
     })),
     registry: parent.registry.assets as ResolvedTimelineConfig['registry'],
+    ...('meta' in parent ? { meta: parent.meta as ResolvedTimelineConfig['meta'] } : {}),
     app,
   };
   return projectCanonicalComposition(composition, base);
@@ -92,6 +93,55 @@ describe('shared Runtime shot-layering projection cases', () => {
       .toContainEqual({ id: 'source-plate', kind: 'visual', status: 'guide' });
   });
 
+
+  it('retains a shot placed on a declared rendering custom parent lane', () => {
+    const testCase = structuredClone(layeringFixture.cases.find((entry) => entry.id === 'film-picture-over-type')!);
+    const parent = testCase.input.parent_composition.config;
+    const declaration = { id: 'x-ship', label: 'Ship', colour: '#22c55e', renders: true, description: 'Included in export.' };
+    Object.assign(parent, { meta: { astrid: { statuses: [declaration] } } });
+    Object.assign(parent.tracks.find((track) => track.id === 'picture')!, { status: 'x-ship' });
+    const before = JSON.stringify(testCase);
+    const projection = projectCase(testCase);
+    const { config } = projection;
+    expect(config.meta).toMatchObject({ astrid: { statuses: [declaration] } });
+    expect(config.tracks.find((track) => track.id === 'picture')).toMatchObject({ status: 'x-ship' });
+    expect(config.tracks.map((track) => track.id)).toEqual(testCase.expected.track_order);
+    expect(config.clips.map((clip) => clip.id).sort()).toEqual([
+      'clip-0', 'occ-vision:vision-audio', 'occ-vision:vision-plate',
+      'occ-vision:vision-source-plate', 'occ-vision:vision-title',
+    ]);
+    expect(projection.occurrenceIdentities.get('occ-vision')).toBeDefined();
+    const output = projectOutputTimelineConfig(config);
+    expect(output.config.clips.map((clip) => clip.id).sort()).toEqual([
+      'clip-0', 'occ-vision:vision-audio', 'occ-vision:vision-plate', 'occ-vision:vision-title',
+    ]);
+    expect(output.excludedClipIds).toEqual(['occ-vision:vision-source-plate']);
+    expect(JSON.stringify(testCase)).toBe(before);
+  });
+
+  it('keeps a draft loose parent clip in the authored projection and removes it only at output', () => {
+    const testCase = structuredClone(layeringFixture.cases.find((entry) => entry.id === 'film-picture-over-type')!);
+    Object.assign(testCase.input.parent_composition.config.clips.find((clip) => clip.id === 'clip-0')!, { status: 'draft' });
+    const before = JSON.stringify(testCase);
+    const { config } = projectCase(testCase);
+    expect(config.clips.map((clip) => clip.id).sort()).toEqual([
+      'clip-0', 'occ-vision:vision-audio', 'occ-vision:vision-plate',
+      'occ-vision:vision-source-plate', 'occ-vision:vision-title',
+    ]);
+    expect(config.clips.find((clip) => clip.id === 'clip-0')).toMatchObject({
+      status: 'draft', track: 'type', asset: 'otter-crate',
+    });
+    expect(config.registry).toHaveProperty('otter-crate');
+    const output = projectOutputTimelineConfig(config);
+    expect(output.config.clips.map((clip) => clip.id).sort()).toEqual([
+      'occ-vision:vision-audio', 'occ-vision:vision-plate', 'occ-vision:vision-title',
+    ]);
+    expect([...output.excludedClipIds].sort()).toEqual(['clip-0', 'occ-vision:vision-source-plate']);
+    expect(output.config.registry).not.toHaveProperty('otter-crate');
+    expect(config.clips.find((clip) => clip.id === 'clip-0')?.status).toBe('draft');
+    expect(config.registry).toHaveProperty('otter-crate');
+    expect(JSON.stringify(testCase)).toBe(before);
+  });
 
   it('resolves audio statuses per occurrence without changing shared parent lanes', () => {
     const testCase = layeringFixture.cases.find((entry) => entry.id === 'audio-status-inheritance')!;

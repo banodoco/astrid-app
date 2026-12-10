@@ -851,6 +851,31 @@ describe('canonical shot-composition downstream projection', () => {
     expect(projectedAgain.config.clips.map((clip) => clip.hold)).toEqual([4, 4]);
   });
 
+  it('derives occurrence extent from rendering clips only, like Runtime and export', () => {
+    // Every clip of an occurrence records that occurrence's extent.
+    const extentOf = (source: PreparedShotComposition) => projectCanonicalComposition(
+      {...source, occurrences: [source.occurrences[0]!]}, undefined, {clampToOccurrenceDuration: false},
+    ).config.clips.find(clip => clip.id === 'occ-1:kept')?.app?.canonicalTiming?.occurrenceDurationMs;
+    const child = (clips: Record<string, unknown>[], tracks: Record<string, unknown>[], status?: 'draft') => {
+      const source = withOccurrenceRevision(prepared, 0, timeline => ({...timeline, clips, tracks}));
+      return {...source, occurrences: [{...source.occurrences[0]!, ...(status ? {status} : {})}]};
+    };
+    const output = {id: 'kept', asset: 'alpha-image', clipType: 'image', track: 'video', at: 0, hold: 1};
+    const long = {id: 'tail', asset: 'alpha-image', clipType: 'image', track: 'video', at: 0, hold: 3};
+    const outputLane = [{id: 'video', kind: 'visual', status: 'output'}];
+    const guideLane = [{id: 'video', kind: 'visual', status: 'guide'}];
+
+    // A three-second draft clip does not extend the occurrence past its output picture.
+    expect(extentOf(child([{...long, status: 'draft'}, output], outputLane))).toBe(1000);
+    // An explicit output clip on a guide lane does extend it, for its whole authored length.
+    expect(extentOf(child([{...long, status: 'output'}, output], guideLane))).toBe(3000);
+    // A guide lane, or a draft occurrence inherited by silent lanes and clips, renders nothing.
+    expect(extentOf(child([long, output], guideLane))).toBe(0);
+    expect(extentOf(child([long, output], [{id: 'video', kind: 'visual'}], 'draft'))).toBe(0);
+    // With nothing non-rendering, the extent is still the longest clip.
+    expect(extentOf(child([long, output], [{id: 'video', kind: 'visual'}]))).toBe(3000);
+  });
+
   it('preserves editor-form seconds and child trim windows when flattening a shot', () => {
     const source = withOccurrenceRevision(prepared, 0, (timeline) => ({
       ...timeline,

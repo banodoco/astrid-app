@@ -1,4 +1,5 @@
 import { normalizeClipPlacementWithFindings, type PlacementMigrationFinding } from '@banodoco/timeline-composition';
+import { clipRenders } from './timelineOutputProjection.ts';
 import { bridgeMediaUrl } from '@/shared/lib/media/bridgeMediaUrl.ts';
 import { withDefaultTimelineOutput, withNumericTimelineFps } from '@/tools/video-editor/lib/defaults.ts';
 import { cloneTimelineExtras } from '@/tools/video-editor/lib/timeline-domain.ts';
@@ -6,6 +7,7 @@ import type {
   ResolvedAssetRegistryEntry,
   ResolvedTimelineConfig,
   TimelineClip,
+  TimelineStatus,
   TrackDefinition,
 } from '@/tools/video-editor/types/index.ts';
 import type {
@@ -14,6 +16,7 @@ import type {
 } from './shotCompositionAdapter.ts';
 import {
   isActiveTimelineClip,
+  timelineClipEndMs,
   timelineContentExtentMs,
   timelineOccurrenceEffectiveDurationMs,
 } from './shotCompositionTiming.ts';
@@ -403,6 +406,37 @@ function groupedTracksFor(
   return grouped.length > 0 ? grouped : [{ id: 'video', kind: 'visual', label: 'Video' }];
 }
 
+/**
+ * The authored end of a child timeline, counting only the clips export keeps.
+ * A clip renders by its own status, then its authored child lane's, then the
+ * occurrence's, then output, against the document's status declarations: the
+ * same order projectClip stamps onto the projected clip. Non-rendering clips
+ * (draft, guide, previs) therefore do not extend the occurrence, as in Runtime.
+ */
+function renderingContentExtentMs(
+  timeline: unknown,
+  occurrenceStatus: TimelineStatus | undefined,
+  config: ResolvedTimelineConfig | null | undefined,
+): number {
+  const source = record(timeline);
+  if (!Array.isArray(source?.clips)) return 0;
+  // A lane the child does not define is the parent's lane of the same id.
+  const childLanes: readonly unknown[] = Array.isArray(source?.tracks) ? source!.tracks : [];
+  const parentLanes: readonly unknown[] = Array.isArray(config?.tracks) ? config!.tracks : [];
+  const lanes = [...parentLanes.filter(lane => !childLanes.some(child => record(child)?.id === record(lane)?.id)), ...childLanes];
+  const laneStatus = (track: unknown): unknown => {
+    const lane = lanes.find(row => record(row)?.id === track);
+    return lane && 'status' in record(lane)! ? record(lane)!.status : undefined;
+  };
+  const furthestEndMs = (source!.clips as unknown[]).reduce((maximum, rawClip) => {
+    if (!isActiveTimelineClip(rawClip)) return maximum;
+    // Clip status, then the lane's, then the occurrence's, then output.
+    const status = 'status' in rawClip ? rawClip.status : laneStatus(rawClip.track) ?? occurrenceStatus;
+    return clipRenders({...rawClip, status}, lanes, config) ? Math.max(maximum, timelineClipEndMs(rawClip)) : maximum;
+  }, 0);
+  return Math.max(0, Math.ceil(furthestEndMs - 1e-6));
+}
+
 function isAudioClip(
   rawClip: JsonObject,
   occurrence: CanonicalShotOccurrence,
@@ -708,7 +742,7 @@ export function projectCanonicalComposition(
     const identity = identityForOccurrence(occurrence);
     occurrenceIdentities.set(occurrence.occurrenceId, identity);
     const timeline = childTimeline(occurrence);
-    const contentDurationMs = timelineContentExtentMs(timeline);
+    const contentDurationMs = renderingContentExtentMs(timeline, occurrence.status, authoredBaseConfig);
     const effectiveDurationMs = timelineOccurrenceEffectiveDurationMs(
       occurrence,
       outputOccurrences,

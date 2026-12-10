@@ -1,3 +1,4 @@
+import { getSettingsStore } from '@/shared/settings/instance';
 import { timelineBasisDiagnostics } from '@/tools/video-editor/lib/timeline-basis-diagnostics.ts';
 import { PROJECT_TRANSCRIPT_KIND, parseProjectTranscriptDocument, projectTranscriptSchema, transcriptDocumentId, type ProjectTranscriptRepository } from '@/tools/video-editor/data/typed/projectTranscript.ts';
 import { ApiError, type ByteResponse, type MediaImportOperation as MediaImport, type RequestBody } from './generated.ts';
@@ -931,6 +932,10 @@ export class RuntimeDataProvider implements DataProvider {
   }
 
   async loadTimelineCommandHistory(timelineId: string, observe = timelineBasisDiagnostics(this)): Promise<TimelineCommandBasis> {
+    // A settings write that lands while a history read is open makes the Runtime refuse that read, which is then
+    // repeated in full. The settings store's debounce may still be holding one when a history read starts, so it is
+    // sent first. The flush never throws: a refused write is reported by the store and the history read goes on.
+    await getSettingsStore().flush();
     const finishLoader = observe('loader');
     // Immutable reads are complete only when their assembled closure validates.
     const pendingReads: Array<(completed: boolean) => void> = [];

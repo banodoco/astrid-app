@@ -3,6 +3,10 @@ import { createFakeAppStateApi, type FakeAppStateApi } from '@/test/settingsStor
 import { extensionSettingsGroup as getSettingsGroup } from '@/tools/video-editor/runtime/extensionSettingsBacking';
 import { disabledBuiltInExtensions, editorPreferences, skyPreviewEnvironment, tasksPaneExpandedHalf, tasksPaneLocked, themeHour } from './declarations';
 import { SettingsStore, type AppStateApi, type SettingRef } from './settingsStore';
+import { setSettingsStoreForTests } from './instance';
+import { RuntimeDataProvider } from '@/integrations/runtime/dataProvider.ts';
+import { acceptedCommit } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
+import { PROJECT_ID, json, runtimeFixture } from '@/test/fakeWorkspaceRuntime.ts';
 
 const TIMELINE_ID = '6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b';
 const PANES_SNAPSHOT = 'astrid.settings.snapshot.v1:ui.panes';
@@ -394,6 +398,87 @@ describe('flush', () => {
     await flushed;
 
     expect(fake.record('ui.editor').content).toEqual({ a: 1, b: 2 });
+  });
+});
+
+describe('a history read against a pending settings write', () => {
+  /** A real provider over the fake Runtime, whose history read records when it was asked for. */
+  function historyReader() {
+    const fixture = runtimeFixture();
+    const events: string[] = [];
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, transport: async (...args) => {
+      const [method, path] = args;
+      if (method === 'GET' && path.includes('/commits?')) {
+        events.push('history');
+        return { status: 200, headers: {}, body: json({ items: [], next_cursor: null,
+          head: { revision_id: 'r0', publication_id: 'p0' } }) };
+      }
+      if (method === 'GET' && path.includes('/composition-revisions/')) {
+        return { status: 200, headers: {}, body: json({ ...DOCUMENT.parent_revision, project_id: PROJECT_ID,
+          timeline_id: TIMELINE_ID, dependency_manifest: DOCUMENT.dependency_manifest }) };
+      }
+      return fixture.transport(...args);
+    } });
+    return { events, read: () => provider.loadTimelineCommandHistory(TIMELINE_ID) };
+  }
+  const DOCUMENT = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' },
+    { projectId: PROJECT_ID, timelineId: TIMELINE_ID }).data.canonical_document;
+
+  /** The page's store, read by the provider as the app reads it. */
+  function pageStore(api: AppStateApi): SettingsStore {
+    store.dispose();
+    store = new SettingsStore({ api, storage: window.localStorage });
+    setSettingsStoreForTests(store);
+    return store;
+  }
+
+  it('sends a pending write first, and asks for history only once that write has completed', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const events: string[] = [];
+    const api: AppStateApi = {
+      get: fake.api.get,
+      async put(key, content, expectedVersion) {
+        events.push('put:start');
+        await gate;
+        events.push('put:end');
+        return fake.api.put(key, content, expectedVersion);
+      },
+    };
+    pageStore(api);
+    const timeline = editorPreferences.ref(TIMELINE_ID);
+    store.get(timeline);
+    await settle();
+    store.set(timeline, { zoom: 3 });
+    // The change waits behind the 1.5 s debounce: nothing has been sent.
+    expect(events).toEqual([]);
+
+    const reading = historyReader().read();
+    await vi.advanceTimersByTimeAsync(0);
+    // The write was asked for at once and is still in flight: history has not been requested.
+    expect(events).toEqual(['put:start']);
+
+    release();
+    await reading;
+
+    expect(events).toEqual(['put:start', 'put:end']);
+  });
+
+  it('still reads history when the pending write is refused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    pageStore({ get: fake.api.get, put: async () => { throw Object.assign(new Error('refused'), { status: 422 }); } });
+    const timeline = editorPreferences.ref(TIMELINE_ID);
+    store.get(timeline);
+    await settle();
+    store.set(timeline, { zoom: 4 });
+
+    const reader = historyReader();
+    const basis = await reader.read();
+
+    expect(reader.events).toEqual(['history']);
+    expect(basis.head).toEqual({ revisionId: 'r0', publicationId: 'p0' });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('was refused (422)'));
+    expect(store.get(timeline)).toEqual({ zoom: 4 }); // the refused change is kept here
   });
 });
 

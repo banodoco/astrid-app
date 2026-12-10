@@ -1,4 +1,4 @@
-import { isOutputTrack } from './timelineOutputProjection.ts';
+import { clipRenders } from './timelineOutputProjection.ts';
 import type {ResolvedTimelineClip, ResolvedTimelineConfig, TrackDefinition} from '@/tools/video-editor/types/index.ts';
 
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -19,12 +19,14 @@ const MEDIA_CLIP_TYPES = new Set(['media', 'video', 'image', 'hold']);
 
 /**
  * True only when the data says the clip covers the whole frame opaquely: a
- * picture clip (media with an asset, or any clip on a declared picture track)
- * with no sub-frame geometry and full opacity. Custom elements of unknown
- * geometry require the explicit picture-track opt-in.
+ * rendering picture clip (media with an asset, or any clip on a declared
+ * picture track) with no sub-frame geometry and full opacity. Rendering is
+ * resolved the way export keeps a clip: the clip's status, then its lane's,
+ * then output, against the document's status declarations. Custom elements of
+ * unknown geometry require the explicit picture-track opt-in.
  */
 export function coversFrame(clip: ResolvedTimelineClip, track: TrackDefinition | undefined, config: ResolvedTimelineConfig): boolean {
-  if (track?.kind !== 'visual' || !isOutputTrack(track)) return false;
+  if (track?.kind !== 'visual' || !clipRenders(clip, config.tracks, config)) return false;
   if (!declaredPictureTracks(config).has(visualSeamSourceTrack(track))
     && !(MEDIA_CLIP_TYPES.has(clipType(clip)) && text(clip.asset))) return false;
   if ((finite(clip.opacity) ?? 1) < 1 || (finite(track.opacity) ?? 1) < 1) return false;

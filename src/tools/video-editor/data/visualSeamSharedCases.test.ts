@@ -69,7 +69,11 @@ describe('shared App and Runtime visual seam cases', () => {
       const timeline = canonicalTimeline(testCase);
       const report = analyzeVisualSeams(timeline);
       const clips = new Map(testCase.timeline.clips.map((clip) => [clip.id, clip]));
-      const expectedLines = testCase.expected.map((expected) => {
+      // Lane findings are reported as readable lines at their boundary frame;
+      // child-picture findings are reported with a code over a frame range.
+      const laneFindings = testCase.expected.filter((expected) => expected.code !== 'boundary/child-picture-gap');
+      const pictureFindings = testCase.expected.filter((expected) => expected.code === 'boundary/child-picture-gap');
+      const expectedLines = laneFindings.map((expected) => {
         const kind = expected.code === 'boundary/overlap' ? 'overlap'
           : expected.code === 'boundary/gap' ? 'gap' : undefined;
         expect(kind, `${testCase.name}: unknown expected code ${expected.code}`).toBeDefined();
@@ -83,9 +87,14 @@ describe('shared App and Runtime visual seam cases', () => {
           : `Gap on ${trackLabel} between '${labels[0]}' and '${labels[1]}'`;
         return `${timecode(expected.frame / timeline.output.fps)} · ${detail}`;
       });
-      expect(report.structuralIssues, testCase.name).toEqual(expectedLines);
+      expect(report.structuralIssues, testCase.name).toEqual([
+        ...expectedLines,
+        ...pictureFindings.map(() => expect.stringContaining('nested picture has a gap')),
+      ]);
       expect(report.boundaries.filter(boundary => boundary.structuralIssues.length > 0).map(boundary => boundary.frame), testCase.name)
-        .toEqual(testCase.expected.map(finding => finding.frame));
+        .toEqual(laneFindings.map(finding => finding.frame));
+      // A picture gap in an occurrence is structural and blocks, with no boundary of its own.
+      expect(report.structuralFindings.map(finding => finding.code), testCase.name).toEqual(pictureFindings.map(finding => finding.code));
       if (testCase.expectedWarnings) {
         expect(report.cues.filter(cue => cue.kind === 'activation'), testCase.name).toHaveLength(testCase.expectedWarnings.activation);
         expect(report.opaqueElements, testCase.name).toHaveLength(testCase.expectedWarnings.opaque);

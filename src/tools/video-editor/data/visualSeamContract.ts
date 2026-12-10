@@ -1,4 +1,4 @@
-import { isOutputTrack } from './timelineOutputProjection.ts';
+import { clipRenders } from './timelineOutputProjection.ts';
 import type {
   ResolvedTimelineClip,
   ResolvedTimelineConfig,
@@ -77,11 +77,25 @@ export type VisualSeamReport = Readonly<{
   boundaries: readonly VisualSeamBoundary[];
   opaqueElements: readonly VisualSeamOpaqueElement[];
   structuralIssues: readonly string[];
+  /**
+   * The same findings with a stable code and frame range, so a consumer can
+   * compare diagnostics with Runtime without parsing prose. Runtime emits
+   * these codes; the App derives the same ones from the authored config.
+   */
+  structuralFindings: readonly VisualSeamStructuralFinding[];
   cues: readonly BoundaryCue[];
   warningCount: number;
   blocked: boolean;
   /** Preserves bounded diagnostics returned by an independently validating Runtime. */
   rawDiagnostics?: Readonly<Record<string, unknown>>;
+}>;
+
+export type VisualSeamStructuralFinding = Readonly<{
+  code: 'boundary/child-picture-gap' | 'boundary/empty-child-picture';
+  /** The occurrence group, or the parent clip id for loose picture. */
+  ownerId: string;
+  startFrame: number;
+  endFrame: number;
 }>;
 
 export type VisualSeamAnalysisOptions = Readonly<{
@@ -117,6 +131,61 @@ type Cue = Readonly<{
   frame: number;
   participant: VisualSeamParticipant;
 }>;
+
+/** Reader-facing text for the structured child-picture findings, as in renderRouter. */
+const CHILD_PICTURE_TEXT: Record<VisualSeamStructuralFinding['code'], string> = {
+  'boundary/empty-child-picture': 'A nested picture has no full-screen image',
+  'boundary/child-picture-gap': 'A nested picture has a gap in its full-screen image',
+};
+
+/**
+ * Mirror Runtime's per-occurrence picture audit: ownership of a lane cannot
+ * stand in for picture. The union of an occurrence's full-frame picture must
+ * cover its extent, or each hole (or a picture-less occurrence) is structural.
+ * A declared pause on the occurrence's lane exempts a hole, as for lane gaps.
+ */
+function childPictureFindings(config: ResolvedTimelineConfig, spans: readonly ClipSpan[], fps: number): VisualSeamStructuralFinding[] {
+  const pictures = new Map<string, ClipSpan[]>();
+  for (const span of spans) {
+    if (!span.primary || !coversFrame(span.clip, span.track, config)) continue;
+    const ownerId = text(record(span.clip.app?.canonical)?.occurrenceId);
+    if (!ownerId) continue;
+    pictures.set(ownerId, [...(pictures.get(ownerId) ?? []), span]);
+  }
+  const gaps = record(record(config.app)?.visualSeamContract)?.gaps;
+  const audited = new Set<string>();
+  const findings: VisualSeamStructuralFinding[] = [];
+  for (const clip of config.clips) {
+    const app = record(clip.app);
+    const ownerId = text(record(app?.canonical)?.occurrenceId);
+    if (!ownerId || audited.has(ownerId)) continue;
+    audited.add(ownerId);
+    const timing = record(app?.canonicalTiming);
+    // Without occurrence bounds there is no extent to audit a hole against.
+    const startMs = finite(timing?.occurrenceStartMs);
+    const durationMs = finite(timing?.occurrenceDurationMs);
+    if (startMs === undefined || durationMs === undefined) continue;
+    const startFrame = Math.round(startMs / 1000 * fps);
+    const endFrame = Math.round((startMs + durationMs) / 1000 * fps);
+    const lane = text(timing?.occurrenceTrackId) ?? clip.track;
+    const rows = (pictures.get(ownerId) ?? []).sort((left, right) => left.startFrame - right.startFrame);
+    if (rows.length === 0) {
+      findings.push({code: 'boundary/empty-child-picture', ownerId, startFrame, endFrame});
+      continue;
+    }
+    let covered = startFrame;
+    for (const row of rows) {
+      if (row.startFrame > covered && !pauseCovers(gaps, lane, covered, row.startFrame)) {
+        findings.push({code: 'boundary/child-picture-gap', ownerId, startFrame: covered, endFrame: row.startFrame});
+      }
+      covered = Math.max(covered, row.endFrame);
+    }
+    if (covered < endFrame && !pauseCovers(gaps, lane, covered, endFrame)) {
+      findings.push({code: 'boundary/child-picture-gap', ownerId, startFrame: covered, endFrame});
+    }
+  }
+  return findings;
+}
 
 type BoundaryCandidate = Readonly<{
   frame: number;
@@ -166,11 +235,14 @@ function clipType(clip: ResolvedTimelineClip): string {
 function isPrimaryVisualClip(
   clip: ResolvedTimelineClip,
   track: TrackDefinition | undefined,
+  config: ResolvedTimelineConfig,
 ): boolean {
-  if (track?.kind !== 'visual' || !isOutputTrack(track) || AUXILIARY_CLIP_TYPES.has(clipType(clip))) return false;
-  // Runtime picture_clip (240d5bb): any other clip on a visual, non-source track is picture, whatever its type;
+  // Rendering follows export: clip status, then lane status, then output.
+  if (track?.kind !== 'visual' || !clipRenders(clip, config.tracks, config) || AUXILIARY_CLIP_TYPES.has(clipType(clip))) return false;
+  // Runtime picture_clip (240d5bb): any other clip on a visual, rendering track is picture, whatever its type;
   // Runtime does not read a pictureTracks declaration either.
   return !['effect', 'animation', 'transition'].includes(String(record(clip.elementRef)?.kind));
+
 }
 
 export function timecode(seconds: number): string {
@@ -357,7 +429,7 @@ function buildSpans(config: ResolvedTimelineConfig): ClipSpan[] {
         track,
         startFrame,
         endFrame: startFrame + durationFrames,
-        primary: isPrimaryVisualClip(clip, track),
+        primary: isPrimaryVisualClip(clip, track, config),
       };
     });
 }
@@ -612,6 +684,8 @@ export function analyzeVisualSeams(
     }));
   }
 
+  const structuralFindings = childPictureFindings(config, localSpans, fps);
+  structuralIssues.push(...structuralFindings.map(finding => `${timecode(finding.startFrame / fps)}–${timecode(finding.endFrame / fps)} · ${CHILD_PICTURE_TEXT[finding.code]}`));
   const warningCount = boundaries.filter((boundary) => boundary.unacknowledgedRisk).length;
   const blocked = structuralIssues.length > 0 || (options.enforceIntent === true && boundaries.some((boundary) => boundary.requiresIntent));
   return Object.freeze({
@@ -621,6 +695,7 @@ export function analyzeVisualSeams(
     boundaries: Object.freeze(boundaries.sort((left, right) => left.frame - right.frame)),
     opaqueElements: Object.freeze(opaqueElements),
     structuralIssues: Object.freeze(structuralIssues),
+    structuralFindings: Object.freeze(structuralFindings),
     cues: Object.freeze(owners.flatMap(o => o.disclosure.cues).sort((a, b) => a.frame - b.frame)),
     warningCount,
     blocked,

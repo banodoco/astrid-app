@@ -81,6 +81,30 @@ function isOutputClip(
   return inherited ?? rendersStatus('output', registry);
 }
 
+type RenderingLanes = Readonly<{byLane: ReadonlyMap<string, boolean>; registry: StatusRegistry}>;
+const renderingLanes = new WeakMap<readonly unknown[], {meta: unknown; lanes: RenderingLanes}[]>();
+
+/**
+ * Whether export keeps this clip, resolved exactly as projectOutputTimelineConfig
+ * does: the clip's own status, then its lane's, then output, against the
+ * document registry. Consumers that must agree with export (seam coverage,
+ * picture classification) call this instead of reading the lane's status alone.
+ * Lane classification is memoized per tracks array; timelines are treated as immutable here.
+ */
+export function clipRenders(clip: StatusRow & { track?: unknown }, tracks: readonly unknown[], config: unknown): boolean {
+  const meta = isJsonObject(config) ? config.meta : undefined;
+  // The same lanes can appear under a different status declaration, so both
+  // the lanes and the declaration they are read with identify the entry.
+  const entries = renderingLanes.get(tracks) ?? [];
+  let lanes = entries.find(entry => entry.meta === meta)?.lanes;
+  if (!lanes) {
+    const registry = buildTimelineStatusRegistry(meta);
+    lanes = {byLane: classifyTracks(Array.isArray(tracks) ? tracks : [], registry), registry};
+    renderingLanes.set(tracks, [...entries, {meta, lanes}]);
+  }
+  return isOutputClip(clip, lanes.byLane, lanes.registry);
+}
+
 export function outputTrackIds(timeline: unknown): ReadonlySet<string> {
   if (!isJsonObject(timeline) || !Array.isArray(timeline.tracks)) return new Set();
   const registry = buildTimelineStatusRegistry(timeline.meta);

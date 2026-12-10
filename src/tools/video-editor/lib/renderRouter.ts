@@ -1212,6 +1212,16 @@ export function normalizeRuntimeVisualSeamReport(value: unknown, timeline?: unkn
     boundaries: Object.freeze(boundaries),
     opaqueElements: Object.freeze(opaqueElements),
     structuralIssues: Object.freeze(structuralIssues),
+    structuralFindings: Object.freeze(rawIssues.flatMap((issue) => {
+      const source = jsonRecord(issue);
+      const code = source?.code;
+      if (code !== 'boundary/child-picture-gap' && code !== 'boundary/empty-child-picture') return [];
+      const startFrame = typeof source.startFrame === 'number' ? source.startFrame : 0;
+      const endFrame = typeof source.endFrame === 'number' ? source.endFrame : startFrame;
+      const path = Array.isArray(source.path) ? source.path.filter((part): part is string => typeof part === 'string') : [];
+      const ownerId = path.length >= 4 && path[1] === 'occurrence' ? path[2] : String(path.at(-1) ?? '');
+      return [{code, ownerId, startFrame, endFrame}];
+    })),
     cues: Object.freeze(cues),
     warningCount,
     blocked,

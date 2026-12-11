@@ -21,10 +21,8 @@ import {
   timelineOccurrenceEffectiveDurationMs,
 } from './shotCompositionTiming.ts';
 import { analyzeVisualSeams } from './visualSeamContract.ts';
-import {
-  projectOutputTimelineConfig,
-  trackRole,
-} from './timelineOutputProjection.ts';
+import { buildTimelineStatusRegistry } from './timelineStatusRegistry.ts';
+import { projectOutputTimelineConfig } from './timelineOutputProjection.ts';
 
 type JsonObject = Record<string, unknown>;
 
@@ -635,6 +633,61 @@ export type CanonicalCompositionProjectionOptions = Readonly<{
   clampToOccurrenceDuration?: boolean;
 }>;
 
+/** Carry document-owned status definitions into the detached flattened config. */
+function mergePlacedStatusDeclarations(
+  parentMeta: ResolvedTimelineConfig['meta'],
+  parentRows: readonly unknown[],
+  children: readonly JsonObject[],
+): ResolvedTimelineConfig['meta'] {
+  function records(meta: unknown): Map<string, JsonObject> {
+    buildTimelineStatusRegistry(meta);
+    const rows = record(record(meta)?.astrid)?.statuses;
+    return new Map(Array.isArray(rows) ? rows.map(row => [row.id as string, row as JsonObject]) : []);
+  }
+
+  const parent = records(parentMeta);
+  const merged = new Map(parent);
+  const localRegistries = children.map(child => ({child, local: records(child.meta)}));
+  const fields = ['label', 'colour', 'renders', 'description'];
+  for (const {local} of localRegistries) {
+    for (const [status, row] of local) {
+      const previous = merged.get(status);
+      if (previous && fields.some(field => previous[field] !== row[field])) {
+        throw new CanonicalCompositionProjectionError('unsupported_placement', `conflicting timeline status declaration: ${status}`);
+      }
+      if (!previous) merged.set(status, row);
+    }
+  }
+
+  // A newly imported child-only definition must not grant output permission
+  // to an undeclared status on the parent or an unrelated child.
+  const imported = new Set([...merged].filter(([status, row]) => !parent.has(status) && row.renders === true).map(([status]) => status));
+  function checkOwner(rows: readonly unknown[], local: ReadonlyMap<string, JsonObject>) {
+    for (const row of rows) {
+      const status = record(row)?.status;
+      if (typeof status === 'string' && imported.has(status) && !local.has(status)) {
+        throw new CanonicalCompositionProjectionError('unsupported_placement', `conflicting timeline status ownership: ${status}`);
+      }
+    }
+  }
+  checkOwner(parentRows, parent);
+  for (const {child, local} of localRegistries) {
+    checkOwner([
+      ...(Array.isArray(child.tracks) ? child.tracks : []),
+      ...(Array.isArray(child.clips) ? child.clips : []),
+    ], local);
+  }
+
+  if (merged.size === parent.size) return parentMeta;
+  return {
+    ...(record(parentMeta) ?? {}),
+    astrid: {
+      ...(record(record(parentMeta)?.astrid) ?? {}),
+      statuses: structuredClone([...merged.values()]),
+    },
+  } as ResolvedTimelineConfig['meta'];
+}
+
 export function projectCanonicalComposition(
   composition: PreparedShotComposition,
   baseConfig?: ResolvedTimelineConfig | null,
@@ -643,7 +696,7 @@ export function projectCanonicalComposition(
   const placementFindings: ShotPlacementFinding[] = [];
   let authoredBaseConfig = baseConfig;
   // Publication carries pinned parent bytes without a separate resolved config.
-  // Read authored track roles before constructing the output-only projection.
+  // Preserve the authored parent config; output filtering belongs to the output boundary.
   if (!authoredBaseConfig) {
     const parent = record(composition.contract.parent_composition);
     const authored = record(parent?.config);
@@ -673,7 +726,7 @@ export function projectCanonicalComposition(
     authoredBaseConfig = result.config as unknown as ResolvedTimelineConfig;
     placementFindings.push(...result.findings.map(finding => ({...finding, scope: 'parent' as const})));
   }
-  // Normalize each immutable child before output projection loses its canvas and track context.
+  // Normalize each immutable child with its authored canvas and track context.
   // Occurrences are copied independently so repeated revisions retain their identity in diagnostics.
   composition = {...composition, occurrences: composition.occurrences.map(occurrence => {
     const internal = record(occurrence.revision.internal_timeline_revision);
@@ -702,27 +755,23 @@ export function projectCanonicalComposition(
     placementFindings.push(...result.findings.map(finding => ({...finding, scope: 'child' as const, occurrenceId: occurrence.occurrenceId, shotId: occurrence.shotId, revisionId: occurrence.revisionId})));
     return {...occurrence, revision: {...occurrence.revision, internal_timeline_revision: {...internal, timeline: result.config}}};
   })};
-  const parentTrackRoles = new Map(
-    (authoredBaseConfig?.tracks ?? []).map((track) => [track.id, trackRole(track)]),
-  );
-  const outputBaseConfig = authoredBaseConfig
-    ? projectOutputTimelineConfig(authoredBaseConfig).config
-    : undefined;
-  // Parent lane identity is classified from the unfiltered authored tracks.
-  // This must happen before output projection removes Source tracks; otherwise
-  // a child track reusing the same ID can make a Source occurrence look legacy.
-  const outputOccurrences = composition.occurrences.filter((occurrence) => (
-    !occurrence.trackId || parentTrackRoles.get(occurrence.trackId) !== 'source'
-  ));
+  // Preserve existing parent status/declaration validation, but never feed
+  // the filtered result back into the authored composition. A placement lane
+  // anchors its child group; it is not a veto on the child's own status.
+  if (authoredBaseConfig) projectOutputTimelineConfig(authoredBaseConfig);
+  const authoredOccurrences = composition.occurrences;
   assertDependencies(composition);
+  const mergedMeta = mergePlacedStatusDeclarations(authoredBaseConfig?.meta, [
+    ...(authoredBaseConfig?.tracks ?? []), ...(authoredBaseConfig?.clips ?? []), ...composition.occurrences,
+  ], composition.occurrences.map(childTimeline));
   const clips: TimelineClip[] = [];
   const clipIdentities = new Map<string, CanonicalProjectedClipIdentity>();
   const occurrenceIdentities = new Map<string, CanonicalClipIdentity>();
   const warnings: CanonicalProjectionWarning[] = [];
-  const outputTracks = groupedTracksFor(composition, outputBaseConfig, outputOccurrences, warnings);
-  const { registry, assetAliases } = assetRegistryFor(composition, outputBaseConfig, outputOccurrences);
+  const projectedTracks = groupedTracksFor(composition, authoredBaseConfig, authoredOccurrences, warnings);
+  const { registry, assetAliases } = assetRegistryFor(composition, authoredBaseConfig, authoredOccurrences);
 
-  for (const occurrence of outputOccurrences) {
+  for (const occurrence of authoredOccurrences) {
     const authored = composition.contract.occurrences.find((entry) => entry.occurrence_id === occurrence.occurrenceId);
     const authoredOpacity = authored?.opacity;
     const authoredOpacityChangesPicture = authoredOpacity !== undefined
@@ -745,7 +794,7 @@ export function projectCanonicalComposition(
     const contentDurationMs = renderingContentExtentMs(timeline, occurrence.status, authoredBaseConfig);
     const effectiveDurationMs = timelineOccurrenceEffectiveDurationMs(
       occurrence,
-      outputOccurrences,
+      authoredOccurrences,
       contentDurationMs,
     );
     const effectiveOccurrence = { ...occurrence, durationMs: effectiveDurationMs };
@@ -755,7 +804,7 @@ export function projectCanonicalComposition(
     const audioTrackIds = new Set([
       ...childTracks.filter((track) => record(track)?.kind === 'audio')
         .flatMap((track) => text(record(track)?.id) ?? []),
-      ...(outputBaseConfig?.tracks ?? []).filter((track) => track.kind === 'audio' && !childTrackIds.has(track.id))
+      ...(authoredBaseConfig?.tracks ?? []).filter((track) => track.kind === 'audio' && !childTrackIds.has(track.id))
         .map((track) => track.id),
     ]);
     if (rawClips.length === 0) {
@@ -773,7 +822,7 @@ export function projectCanonicalComposition(
           effectiveOccurrence,
           index,
           clipIdentities,
-          outputBaseConfig?.tracks ?? [],
+          authoredBaseConfig?.tracks ?? [],
           registry,
           options.clampToOccurrenceDuration !== false,
           occurrence.durationMs,
@@ -799,8 +848,8 @@ export function projectCanonicalComposition(
   }
 
   // Legacy parent shot clips are replaced by the immutable child projection;
-  // every other parent clip remains part of the rendered/editor timeline.
-  const parentClips = (outputBaseConfig?.clips ?? []).filter((clip) => clip.clipType !== 'shot');
+  // every other parent clip remains part of the authored/editor timeline.
+  const parentClips = (authoredBaseConfig?.clips ?? []).filter((clip) => clip.clipType !== 'shot');
   // `baseConfig` is already resolved, but projected child clips are created
   // from the persisted canonical graph after that resolution step. Attach the
   // corresponding resolved registry entry here so the renderer can consume
@@ -823,28 +872,29 @@ export function projectCanonicalComposition(
       : clip.hold;
     return { ...clip, clipType, ...(hold !== undefined ? { hold } : {}), ...(asset ? { asset } : {}), assetEntry: asset ? registry[asset] : undefined };
   });
-  if (!outputBaseConfig?.output?.resolution && projectedClips.some(clip => clip.asset && outputTracks.find(track => track.id === clip.track)?.kind !== 'audio')) {
+  if (!authoredBaseConfig?.output?.resolution && projectedClips.some(clip => clip.asset && projectedTracks.find(track => track.id === clip.track)?.kind !== 'audio')) {
     throw new CanonicalCompositionProjectionError('unsupported_placement', 'Parent timeline property output.resolution is required for visual media');
   }
-  const output = outputBaseConfig?.output ?? { resolution: '1920x1080', fps: 30, file: `timeline-${composition.parentDocumentId}.mp4` };
-  const baseApp = record(outputBaseConfig?.app) ?? {};
+  const output = authoredBaseConfig?.output ?? { resolution: '1920x1080', fps: 30, file: `timeline-${composition.parentDocumentId}.mp4` };
+  const baseApp = record(authoredBaseConfig?.app) ?? {};
   const configBase: ResolvedTimelineConfig = {
-    ...(outputBaseConfig ? cloneTimelineExtras(outputBaseConfig) : {}),
+    ...(authoredBaseConfig ? cloneTimelineExtras(authoredBaseConfig) : {}),
+    ...(mergedMeta === undefined ? {} : {meta: mergedMeta}),
     output,
-    tracks: outputTracks,
+    tracks: projectedTracks,
     clips: projectedClips,
     registry,
-    ...(outputBaseConfig?.effects ? {effects: outputBaseConfig.effects} : {}),
-    ...(outputBaseConfig?.theme ? { theme: outputBaseConfig.theme } : {}),
-    ...(outputBaseConfig?.theme_overrides ? { theme_overrides: outputBaseConfig.theme_overrides } : {}),
-    ...(outputBaseConfig?.generation_defaults ? { generation_defaults: outputBaseConfig.generation_defaults } : {}),
+    ...(authoredBaseConfig?.effects ? {effects: authoredBaseConfig.effects} : {}),
+    ...(authoredBaseConfig?.theme ? { theme: authoredBaseConfig.theme } : {}),
+    ...(authoredBaseConfig?.theme_overrides ? { theme_overrides: authoredBaseConfig.theme_overrides } : {}),
+    ...(authoredBaseConfig?.generation_defaults ? { generation_defaults: authoredBaseConfig.generation_defaults } : {}),
     app: {
       ...baseApp,
       canonicalComposition: {
         projectId: composition.projectId,
         parentDocumentId: composition.parentDocumentId,
         headRevisionId: composition.headRevisionId,
-        occurrenceIds: outputOccurrences.map((occurrence) => occurrence.occurrenceId),
+        occurrenceIds: authoredOccurrences.map((occurrence) => occurrence.occurrenceId),
         warnings,
       },
     },

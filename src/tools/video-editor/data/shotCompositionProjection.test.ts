@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import fixture from './shotComposition.fixture.json';
+import layeringFixture from './shot-layering-v1.fixture.json';
+import { outputTimeline, projectOutputTimelineConfig } from './timelineOutputProjection.ts';
 import orderFixture from './shotTrackOrder.fixture.json';
 import { collectBuiltInKnownIds, collectExtensionDeclaredIds, scanExportConfig } from '@/tools/video-editor/runtime/exportGuard.ts';
 import mediaProjectionFixture from './occurrenceMediaProjection.fixture.json';
@@ -1199,4 +1201,76 @@ it('projects four positionless opening images without inventing a child canvas',
   expect(timeline).not.toHaveProperty('output');
   expect(projection.placementFindings.filter(finding => finding.scope === 'child' && finding.kind === 'canvas')).toEqual([]);
   expect(projection.placementFindings).toEqual(expect.arrayContaining([expect.objectContaining({scope: 'child', occurrenceId: 'occ-1', kind: 'canvas-not-required', source: 'no-canvas-dependent-scale-bake'})]));
+});
+
+
+// RS1.11: use the same film fixture and declaration in all three repositories.
+function statusPlacementCase(renders = true) {
+  const source = structuredClone(layeringFixture.cases.find(entry => entry.id === 'film-picture-over-type')!.input);
+  const child = source.shot_revisions[0].internal_timeline_revision.timeline;
+  const declaration = {id: 'x-final', label: 'Final', colour: '#123456', renders, description: 'Final picture'};
+  const output = {resolution: '1920x1080', fps: 30, file: 'layers.mp4'};
+  Object.assign(child, {output, meta: {astrid: {statuses: [declaration]}}});
+  Object.assign(child.clips.find(clip => clip.id === 'vision-plate')!, {status: 'x-final'});
+  const first = source.occurrences[0];
+  const repeated = {...first, occurrence_id: 'occ-repeat', at_ms: 40000, ordinal: 1,
+    stable_deep_link: first.stable_deep_link.replace('occ-vision', 'occ-repeat'),
+    output_identity: first.output_identity.replace('occ-vision', 'occ-repeat')};
+  Object.assign(source, {occurrences: [first, repeated]});
+  return {source, child, declaration, output, repeated};
+}
+
+function projectStatusPlacement(source: ReturnType<typeof statusPlacementCase>['source']) {
+  const parent = source.parent_composition.config;
+  const base = {
+    ...parent, output: {resolution: '1920x1080', fps: 30, file: 'layers.mp4'},
+    tracks: parent.tracks.map(track => ({label: track.id, ...track})),
+    clips: parent.clips.map(clip => ({...clip, clipType: clip.clip_type, asset: clip.asset_id,
+      at: clip.at_ms / 1000, hold: clip.duration_ms / 1000})),
+    registry: parent.registry.assets,
+  } as unknown as ResolvedTimelineConfig;
+  const composition = createShotCompositionAdapter({load: async () => source}).prepare(source);
+  return projectCanonicalComposition(composition, base).config;
+}
+
+describe('child status declaration ownership (RS1.11)', () => {
+  it.each([true, false])('keeps standalone rendering meaning across repeated placements: %s', renders => {
+    const {source, child, declaration} = statusPlacementCase(renders);
+    Object.assign(source.parent_composition.config, {meta: {astrid: {retained: 'parent'}, other: {value: 1}}});
+    const before = structuredClone(source);
+    const standalone = (outputTimeline(child).clips as {id: string}[]).map(clip => clip.id).sort();
+    expect(standalone.includes('vision-plate')).toBe(renders);
+    const projected = projectStatusPlacement(source);
+    expect(projected.meta).toEqual({astrid: {retained: 'parent', statuses: [declaration]}, other: {value: 1}});
+    const actual = projectOutputTimelineConfig(projected).config.clips.map(clip => clip.id);
+    for (const occurrence of ['occ-vision', 'occ-repeat']) {
+      expect(actual.filter(id => id.startsWith(occurrence + ':')).map(id => id.split(':')[1]).sort()).toEqual(standalone);
+    }
+    expect(actual).toContain('clip-0');
+    expect(source).toEqual(before);
+  });
+
+  it.each(['parent', 'sibling', 'undeclared-parent'])('refuses conflicting ownership: %s', owner => {
+    const {source, declaration, repeated} = statusPlacementCase();
+    const conflict = {...declaration, renders: false};
+    let message = 'conflicting timeline status declaration: x-final';
+    if (owner === 'parent') {
+      Object.assign(source.parent_composition.config, {meta: {astrid: {statuses: [conflict]}}});
+    } else if (owner === 'sibling') {
+      const first = source.shot_revisions[0];
+      const sibling = structuredClone(first);
+      Object.assign(sibling, {revision_id: 'vision-rev-2'});
+      Object.assign(sibling.internal_timeline_revision, {revision_id: 'vision-timeline-2'});
+      Object.assign(sibling.internal_timeline_revision.timeline, {meta: {astrid: {statuses: [conflict]}}});
+      Object.assign(source, {shot_revisions: [first, sibling]});
+      Object.assign(repeated, {revision_id: 'vision-rev-2',
+        stable_deep_link: repeated.stable_deep_link.replace('vision-rev-1', 'vision-rev-2')});
+    } else {
+      Object.assign(source.parent_composition.config.clips[0], {status: 'x-final'});
+      message = 'conflicting timeline status ownership: x-final';
+    }
+    const before = structuredClone(source);
+    expect(() => projectStatusPlacement(source)).toThrow(message);
+    expect(source).toEqual(before);
+  });
 });

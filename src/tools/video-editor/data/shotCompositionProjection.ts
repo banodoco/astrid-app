@@ -18,6 +18,7 @@ import {
   timelineOccurrenceEffectiveDurationMs,
 } from './shotCompositionTiming.ts';
 import { analyzeVisualSeams } from './visualSeamContract.ts';
+import { buildTimelineStatusRegistry } from './timelineStatusRegistry.ts';
 import {
   projectOutputTimelineConfig,
   trackRole,
@@ -601,6 +602,61 @@ export type CanonicalCompositionProjectionOptions = Readonly<{
   clampToOccurrenceDuration?: boolean;
 }>;
 
+/** Carry document-owned status definitions into the detached flattened config. */
+function mergePlacedStatusDeclarations(
+  parentMeta: ResolvedTimelineConfig['meta'],
+  parentRows: readonly unknown[],
+  children: readonly JsonObject[],
+): ResolvedTimelineConfig['meta'] {
+  function records(meta: unknown): Map<string, JsonObject> {
+    buildTimelineStatusRegistry(meta);
+    const rows = record(record(meta)?.astrid)?.statuses;
+    return new Map(Array.isArray(rows) ? rows.map(row => [row.id as string, row as JsonObject]) : []);
+  }
+
+  const parent = records(parentMeta);
+  const merged = new Map(parent);
+  const localRegistries = children.map(child => ({child, local: records(child.meta)}));
+  const fields = ['label', 'colour', 'renders', 'description'];
+  for (const {local} of localRegistries) {
+    for (const [status, row] of local) {
+      const previous = merged.get(status);
+      if (previous && fields.some(field => previous[field] !== row[field])) {
+        throw new CanonicalCompositionProjectionError('unsupported_placement', `conflicting timeline status declaration: ${status}`);
+      }
+      if (!previous) merged.set(status, row);
+    }
+  }
+
+  // A newly imported child-only definition must not grant output permission
+  // to an undeclared status on the parent or an unrelated child.
+  const imported = new Set([...merged].filter(([status, row]) => !parent.has(status) && row.renders === true).map(([status]) => status));
+  function checkOwner(rows: readonly unknown[], local: ReadonlyMap<string, JsonObject>) {
+    for (const row of rows) {
+      const status = record(row)?.status;
+      if (typeof status === 'string' && imported.has(status) && !local.has(status)) {
+        throw new CanonicalCompositionProjectionError('unsupported_placement', `conflicting timeline status ownership: ${status}`);
+      }
+    }
+  }
+  checkOwner(parentRows, parent);
+  for (const {child, local} of localRegistries) {
+    checkOwner([
+      ...(Array.isArray(child.tracks) ? child.tracks : []),
+      ...(Array.isArray(child.clips) ? child.clips : []),
+    ], local);
+  }
+
+  if (merged.size === parent.size) return parentMeta;
+  return {
+    ...(record(parentMeta) ?? {}),
+    astrid: {
+      ...(record(record(parentMeta)?.astrid) ?? {}),
+      statuses: structuredClone([...merged.values()]),
+    },
+  } as ResolvedTimelineConfig['meta'];
+}
+
 export function projectCanonicalComposition(
   composition: PreparedShotComposition,
   baseConfig?: ResolvedTimelineConfig | null,
@@ -681,6 +737,9 @@ export function projectCanonicalComposition(
     !occurrence.trackId || parentTrackRoles.get(occurrence.trackId) !== 'source'
   ));
   assertDependencies(composition);
+  const mergedMeta = mergePlacedStatusDeclarations(authoredBaseConfig?.meta, [
+    ...(authoredBaseConfig?.tracks ?? []), ...(authoredBaseConfig?.clips ?? []), ...composition.occurrences,
+  ], composition.occurrences.map(childTimeline));
   const clips: TimelineClip[] = [];
   const clipIdentities = new Map<string, CanonicalProjectedClipIdentity>();
   const occurrenceIdentities = new Map<string, CanonicalClipIdentity>();
@@ -796,6 +855,7 @@ export function projectCanonicalComposition(
   const baseApp = record(outputBaseConfig?.app) ?? {};
   const configBase: ResolvedTimelineConfig = {
     ...(outputBaseConfig ? cloneTimelineExtras(outputBaseConfig) : {}),
+    ...(mergedMeta === undefined ? {} : {meta: mergedMeta}),
     output,
     tracks: outputTracks,
     clips: projectedClips,

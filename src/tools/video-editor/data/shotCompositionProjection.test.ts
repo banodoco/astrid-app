@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import fixture from './shotComposition.fixture.json';
 import layeringFixture from './shot-layering-v1.fixture.json';
-import { outputTimeline, projectOutputTimelineConfig } from './timelineOutputProjection.ts';
 import orderFixture from './shotTrackOrder.fixture.json';
 import { collectBuiltInKnownIds, collectExtensionDeclaredIds, scanExportConfig } from '@/tools/video-editor/runtime/exportGuard.ts';
 import mediaProjectionFixture from './occurrenceMediaProjection.fixture.json';
@@ -14,6 +13,7 @@ import {
   projectCanonicalComposition,
 } from './shotCompositionProjection.ts';
 import { timelineContentExtentMs } from './shotCompositionTiming.ts';
+import { outputTimeline, projectOutputTimelineConfig } from './timelineOutputProjection.ts';
 import { boundCanonicalClipToOccurrence } from '@/tools/video-editor/lib/canonicalRenderBounds.ts';
 import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
@@ -603,12 +603,12 @@ describe('canonical shot-composition downstream projection', () => {
     });
   });
 
-  it.each([undefined, 'output'] as const)('keeps child Source visuals in their occurrence with sibling role %s', (role) => {
+  it.each([undefined, 'output'] as const)('keeps child reference visuals in their occurrence with sibling status %s', (status) => {
     const normalized = withOccurrenceRevision(prepared, 0, (timeline) => ({
       ...timeline,
       tracks: [
-        { id: 'source-video', kind: 'visual', label: 'Interview', role: 'source' },
-        { id: 'video', kind: 'visual', label: 'Output cut', ...(role ? { role } : {}) },
+        { id: 'source-video', kind: 'visual', label: 'Interview', status: 'reference' },
+        { id: 'video', kind: 'visual', label: 'Output cut', ...(status ? { status } : {}) },
       ],
       clips: [
         { id: 'long-source', asset: 'missing-source', clipType: 'media', track: 'source-video', at_ms: 0, duration_ms: 90000 },
@@ -618,45 +618,58 @@ describe('canonical shot-composition downstream projection', () => {
     const projection = projectCanonicalComposition(normalized, {
       output: { resolution: '1280x720', fps: 30, file: 'canonical.mp4' },
       tracks: [
-        { id: 'video', kind: 'visual', label: 'Parent source', role: 'source' },
+        { id: 'video', kind: 'visual', label: 'Parent source', status: 'reference' },
         { id: 'overlay', kind: 'visual', label: 'Overlay' },
       ],
       clips: [{ id: 'parent-source', at: 0, track: 'video', asset: 'missing-parent', hold: 90 }],
       registry: {},
     });
 
-    expect(projection.config.clips.map((clip) => clip.id)).toEqual(expect.arrayContaining([
+    const renderingIds = [
       'occ-2:alpha-video',
       'occ-2:alpha-audio',
       'occ-3:alpha-video-b',
       'occ-4:beta-video',
       'occ-5:alpha-copy-video',
       'occ-1:short-output',
-      'occ-1:long-source',
-    ]));
-    expect(projection.config.clips).toHaveLength(7);
+    ];
+    expect(projection.config.clips.map((clip) => clip.id).sort()).toEqual([
+      ...renderingIds, 'occ-1:long-source', 'parent-source',
+    ].sort());
+    expect(projection.config.clips).toHaveLength(8);
     expect(projection.config.clips.find((clip) => clip.id === 'occ-1:long-source'))
       .toMatchObject({ track: 'occ-1~source-video', hold: 4 });
-    expect(projection.config.clips.some((clip) => clip.id === 'parent-source')).toBe(false);
-    expect(projection.config.tracks.find((track) => track.id === 'occ-1~source-video')).toMatchObject({
-      kind: 'visual', role: 'output', app: { group: { id: 'occ-1', sourceTrack: 'source-video' } },
+    expect(projection.config.clips.find((clip) => clip.id === 'parent-source'))
+      .toMatchObject({ track: 'video', asset: 'missing-parent', hold: 90 });
+    expect(projection.config.tracks.find((track) => track.id === 'video')).toMatchObject({
+      kind: 'visual', status: 'reference',
     });
-    expect(projection.config.tracks.find((track) => track.id === 'occ-1~video')).toMatchObject({ kind: 'visual' });
-    expect(projection.config.tracks.find((track) => track.id === 'occ-1~video')?.role).toBe(role);
+    expect(projection.config.tracks.find((track) => track.id === 'occ-1~source-video')).toMatchObject({
+      kind: 'visual', status: 'reference', app: { group: { id: 'occ-1', sourceTrack: 'source-video' } },
+    });
+    expect(projection.config.tracks.find((track) => track.id === 'occ-1~video')).toMatchObject({
+      kind: 'visual', app: { group: { id: 'occ-1', sourceTrack: 'video' } },
+    });
+    expect(projection.config.tracks.find((track) => track.id === 'occ-1~video')?.status).toBe(status);
     expect(projection.config.clips.find((clip) => clip.id === 'occ-1:short-output')?.hold).toBe(4);
     expect(projection.config.clips.find((clip) => clip.id === 'occ-1:short-output')?.app?.canonicalTiming)
       .toMatchObject({ occurrenceDurationMs: 4000 });
     expect(projection.config.registry).not.toHaveProperty('missing-source');
     expect(projection.config.registry).not.toHaveProperty('missing-parent');
+    const output = projectOutputTimelineConfig(projection.config);
+    expect(output.config.clips.map((clip) => clip.id).sort()).toEqual(renderingIds.sort());
+    expect([...output.excludedClipIds].sort()).toEqual(['occ-1:long-source', 'parent-source']);
+    expect(output.config.tracks.some((track) => track.id === 'occ-1~source-video' || track.id === 'video')).toBe(false);
+    expect(output.config.tracks.find((track) => track.id === 'occ-1~video')?.status).toBe(status);
     expect((normalized.occurrences[0].revision.internal_timeline_revision as {
       timeline: { tracks: unknown[] };
     }).timeline.tracks).toEqual([
-      { id: 'source-video', kind: 'visual', label: 'Interview', role: 'source' },
-      { id: 'video', kind: 'visual', label: 'Output cut', ...(role ? { role } : {}) },
+      { id: 'source-video', kind: 'visual', label: 'Interview', status: 'reference' },
+      { id: 'video', kind: 'visual', label: 'Output cut', ...(status ? { status } : {}) },
     ]);
   });
 
-  it('classifies parent Source ownership before filtering tracks, even when a child reuses the ID', () => {
+  it('keeps parent reference ownership distinct from child lanes reusing its ID', () => {
     const composition: PreparedShotComposition = {
       ...prepared,
       occurrences: prepared.occurrences.map((occurrence, index) => index === 0
@@ -666,20 +679,43 @@ describe('canonical shot-composition downstream projection', () => {
     const projection = projectCanonicalComposition(composition, {
       output: { resolution: '1280x720', fps: 30, file: 'canonical.mp4' },
       tracks: [
-        { id: 'video', kind: 'visual', label: 'Parent source', role: 'source' },
-        { id: 'output-lane', kind: 'visual', label: 'Parent output', role: 'output' },
+        { id: 'video', kind: 'visual', label: 'Parent source', status: 'reference' },
+        { id: 'output-lane', kind: 'visual', label: 'Parent output', status: 'output' },
       ],
       clips: [{ id: 'parent-source', at: 0, track: 'video', asset: 'parent-source-asset', hold: 60 }],
       registry: { 'parent-source-asset': { file: 'parent-source-object', type: 'image/png' } },
     });
 
-    expect(projection.config.clips.some((clip) => clip.id.startsWith('occ-1:'))).toBe(false);
-    expect(projection.config.clips.some((clip) => clip.id === 'occ-2:alpha-video')).toBe(true);
-    expect(projection.config.clips.some((clip) => clip.id === 'parent-source')).toBe(false);
-    expect(projection.config.tracks.find((track) => track.id === 'occ-2~video')).toMatchObject({ kind: 'visual' });
-    expect(projection.config.tracks.find((track) => track.id === 'occ-2~video')?.role).not.toBe('source');
-    expect(projection.config.registry).not.toHaveProperty('parent-source-asset');
-    expect(projection.config.app?.canonicalComposition).toMatchObject({ occurrenceIds: ['occ-2', 'occ-3', 'occ-4', 'occ-5'] });
+    const { config } = projection;
+    expect(config.clips.find((clip) => clip.id === 'occ-1:alpha-video')).toMatchObject({ track: 'occ-1~video' });
+    expect(config.clips.find((clip) => clip.id === 'occ-2:alpha-video')).toMatchObject({ track: 'occ-2~video' });
+    expect(config.clips.find((clip) => clip.id === 'parent-source')).toMatchObject({
+      track: 'video', asset: 'parent-source-asset',
+    });
+    expect(config.tracks.find((track) => track.id === 'video')).toMatchObject({ kind: 'visual', status: 'reference' });
+    for (const occurrenceId of ['occ-1', 'occ-2']) {
+      const track = config.tracks.find((track) => track.id === `${occurrenceId}~video`);
+      expect(track).toMatchObject({ kind: 'visual', app: { group: { id: occurrenceId, sourceTrack: 'video' } } });
+      expect(track?.status).not.toBe('reference');
+    }
+    const ids = config.tracks.map((track) => track.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.indexOf('occ-1~video')).toBeLessThan(ids.indexOf('video'));
+    expect(ids.indexOf('occ-2~video')).toBeGreaterThan(ids.indexOf('video'));
+    expect(ids.indexOf('occ-2~video')).toBeLessThan(ids.indexOf('output-lane'));
+    expect(config.registry['parent-source-asset']).toMatchObject({ file: 'parent-source-object' });
+    expect(config.app?.canonicalComposition).toMatchObject({ occurrenceIds: ['occ-1', 'occ-2', 'occ-3', 'occ-4', 'occ-5'] });
+    expect([...projection.occurrenceIdentities.keys()]).toEqual(['occ-1', 'occ-2', 'occ-3', 'occ-4', 'occ-5']);
+
+    const output = projectOutputTimelineConfig(config);
+    expect(output.excludedClipIds).toEqual(['parent-source']);
+    expect(output.config.clips.map((clip) => clip.id).sort()).toEqual([
+      'occ-1:alpha-video', 'occ-1:alpha-audio', 'occ-2:alpha-video', 'occ-2:alpha-audio',
+      'occ-3:alpha-video-b', 'occ-4:beta-video', 'occ-5:alpha-copy-video',
+    ].sort());
+    expect(output.config.tracks.some((track) => track.id === 'video')).toBe(false);
+    expect(output.config.tracks.find((track) => track.id === 'occ-2~video')?.status).not.toBe('reference');
+    expect(output.config.registry).not.toHaveProperty('parent-source-asset');
   });
 
   it('keeps linked occurrences distinct while retaining their shared revision identity', () => {

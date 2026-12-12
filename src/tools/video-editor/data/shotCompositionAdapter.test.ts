@@ -174,3 +174,27 @@ describe('occurrence status read (TS-12)', () => {
     expect(() => createShotCompositionAdapter({ load: vi.fn() }).prepare(graph)).toThrow('Invalid occurrence status');
   });
 });
+
+describe('authored status admission (RS1.14)', () => {
+  it.each([
+    ['occurrences', {role: 'source', status: 'output'}, 'Invalid occurrence role'],
+    ['occurrences', {role: null}, 'Invalid occurrence role'],
+    ['occurrences', {status: 'bogus'}, 'Invalid occurrence status'],
+    ['occurrences', {status: null}, 'Invalid occurrence status'],
+    ['clips', {role: 'source'}, 'clips[0].role'],
+    ['tracks', {role: 'source'}, 'tracks[0].role'],
+    ['clips', {status: 'x-Bad'}, 'clips[0].status'],
+    ['tracks', {status: null}, 'tracks[0].status'],
+  ] as const)('refuses %s with %j before preparing the placement', (rows, fields, message) => {
+    const graph = structuredClone(fixture);
+    const occurrence = graph.occurrences[0];
+    const revision = graph.shot_revisions.find(row =>
+      row.shot_id === occurrence.shot_id && row.revision_id === occurrence.revision_id)!;
+    const child = revision.internal_timeline_revision.timeline;
+    for (const track of child.tracks) Object.assign(track, {status: 'output'});
+    Object.assign(rows === 'occurrences' ? occurrence : child[rows][0], fields);
+    const before = structuredClone(graph);
+    expect(() => createShotCompositionAdapter({load: vi.fn()}).prepare(graph)).toThrow(message);
+    expect(graph).toEqual(before);
+  });
+});

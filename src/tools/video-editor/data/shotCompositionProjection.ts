@@ -3,6 +3,8 @@ import { clipRenders } from './timelineOutputProjection.ts';
 import { bridgeMediaUrl } from '@/shared/lib/media/bridgeMediaUrl.ts';
 import { withDefaultTimelineOutput, withNumericTimelineFps } from '@/tools/video-editor/lib/defaults.ts';
 import { cloneTimelineExtras } from '@/tools/video-editor/lib/timeline-domain.ts';
+import { timelineStatusProblem } from '@/tools/video-editor/types/index.ts';
+import type { ShotCompositionContract } from './shotComposition.ts';
 import type {
   ResolvedAssetRegistryEntry,
   ResolvedTimelineConfig,
@@ -146,6 +148,35 @@ function identityForOccurrence(occurrence: CanonicalShotOccurrence): CanonicalCl
     internalTimelineRevisionId: internalTimelineRevisionId(occurrence),
     outputIdentity: occurrence.outputIdentity,
   });
+}
+
+/** Check the wire rows and any detached editor placements before normalization or inheritance. */
+export function shotCompositionStatusProblem(
+  contract: ShotCompositionContract,
+  placements: readonly CanonicalShotOccurrence[] = [],
+): string | undefined {
+  for (const occurrence of [...contract.occurrences, ...placements]) {
+    const problem = timelineStatusProblem(occurrence);
+    if (problem) return `Invalid occurrence ${problem.key}: ${problem.message}`;
+  }
+
+  const revisions = new Set(contract.shot_revisions);
+  for (const placement of placements) revisions.add(placement.revision);
+  for (const revision of revisions) {
+    const timeline = record(record(revision.internal_timeline_revision)?.timeline);
+    for (const collection of ['tracks', 'clips']) {
+      const rows = timeline?.[collection];
+      if (!Array.isArray(rows)) continue;
+      for (const [index, raw] of rows.entries()) {
+        const row = record(raw);
+        if (!row) continue;
+        const problem = timelineStatusProblem(row);
+        if (problem) {
+          return `Shot ${String(revision.shot_id)} timeline.${collection}[${index}].${problem.key}: ${problem.message}`;
+        }
+      }
+    }
+  }
 }
 
 function assertDependencies(composition: PreparedShotComposition): void {
@@ -414,19 +445,19 @@ function groupedTracksFor(
 function renderingContentExtentMs(
   timeline: unknown,
   occurrenceStatus: TimelineStatus | undefined,
-  config: ResolvedTimelineConfig | null | undefined,
+  config: Pick<ResolvedTimelineConfig, 'tracks' | 'meta'>,
 ): number {
   const source = record(timeline);
   if (!Array.isArray(source?.clips)) return 0;
   // A lane the child does not define is the parent's lane of the same id.
   const childLanes: readonly unknown[] = Array.isArray(source?.tracks) ? source!.tracks : [];
-  const parentLanes: readonly unknown[] = Array.isArray(config?.tracks) ? config!.tracks : [];
+  const parentLanes: readonly unknown[] = Array.isArray(config.tracks) ? config.tracks : [];
   const lanes = [...parentLanes.filter(lane => !childLanes.some(child => record(child)?.id === record(lane)?.id)), ...childLanes];
   const laneStatus = (track: unknown): unknown => {
     const lane = lanes.find(row => record(row)?.id === track);
     return lane && 'status' in record(lane)! ? record(lane)!.status : undefined;
   };
-  const furthestEndMs = (source!.clips as unknown[]).reduce((maximum, rawClip) => {
+  const furthestEndMs = (source!.clips as unknown[]).reduce<number>((maximum, rawClip) => {
     if (!isActiveTimelineClip(rawClip)) return maximum;
     // Clip status, then the lane's, then the occurrence's, then output.
     const status = 'status' in rawClip ? rawClip.status : laneStatus(rawClip.track) ?? occurrenceStatus;
@@ -693,6 +724,8 @@ export function projectCanonicalComposition(
   baseConfig?: ResolvedTimelineConfig | null,
   options: CanonicalCompositionProjectionOptions = {},
 ): CanonicalCompositionProjection {
+  const problem = shotCompositionStatusProblem(composition.contract, composition.occurrences);
+  if (problem) throw new CanonicalCompositionProjectionError('unsupported_placement', problem);
   const placementFindings: ShotPlacementFinding[] = [];
   let authoredBaseConfig = baseConfig;
   // Publication carries pinned parent bytes without a separate resolved config.
@@ -791,7 +824,10 @@ export function projectCanonicalComposition(
     const identity = identityForOccurrence(occurrence);
     occurrenceIdentities.set(occurrence.occurrenceId, identity);
     const timeline = childTimeline(occurrence);
-    const contentDurationMs = renderingContentExtentMs(timeline, occurrence.status, authoredBaseConfig);
+    // Clip bounds must use the same declarations as output, including rendering child statuses.
+    const contentDurationMs = renderingContentExtentMs(timeline, occurrence.status, {
+      tracks: authoredBaseConfig?.tracks ?? [], meta: mergedMeta,
+    });
     const effectiveDurationMs = timelineOccurrenceEffectiveDurationMs(
       occurrence,
       authoredOccurrences,

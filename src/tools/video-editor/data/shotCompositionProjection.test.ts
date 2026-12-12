@@ -16,7 +16,7 @@ import { timelineContentExtentMs } from './shotCompositionTiming.ts';
 import { outputTimeline, projectOutputTimelineConfig } from './timelineOutputProjection.ts';
 import { boundCanonicalClipToOccurrence } from '@/tools/video-editor/lib/canonicalRenderBounds.ts';
 import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
-import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { BUILTIN_TIMELINE_STATUSES, type ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
 
 const prepared = createShotCompositionAdapter({ load: async () => fixture }).prepare(fixture);
 
@@ -1293,6 +1293,42 @@ function projectStatusPlacement(source: ReturnType<typeof statusPlacementCase>['
   const composition = createShotCompositionAdapter({load: async () => source}).prepare(source);
   return projectCanonicalComposition(composition, base).config;
 }
+
+describe('authored status validation before output (RS1.14)', () => {
+  it.each([
+    ['contract', {role: 'source'}, 'Invalid occurrence role'],
+    ['contract', {status: 'bogus'}, 'Invalid occurrence status'],
+    ['placement', {role: 'source'}, 'Invalid occurrence role'],
+    ['placement', {status: 'bogus'}, 'Invalid occurrence status'],
+    ['clips', {role: 'source'}, 'clips[0].role'],
+    ['clips', {role: null, disabled: true}, 'clips[0].role'],
+    ['tracks', {role: 'source'}, 'tracks[0].role'],
+  ] as const)('rejects %s with %j even after preparation', (target, fields, message) => {
+    const composition = withOccurrenceRevision(structuredClone(prepared), 0, timeline => {
+      const child = structuredClone(timeline);
+      for (const track of child.tracks as object[]) Object.assign(track, {status: 'output'});
+      if (target === 'clips' || target === 'tracks') Object.assign((child[target] as object[])[0], fields);
+      return child;
+    });
+    if (target === 'contract') Object.assign(composition.contract.occurrences[0], fields);
+    if (target === 'placement') Object.assign(composition.occurrences[0], fields);
+    expect(() => projectOutputTimelineConfig(projectCanonicalComposition(composition).config))
+      .toThrow(expect.objectContaining({code: 'unsupported_placement', message: expect.stringContaining(message)}));
+  });
+
+  it.each([...BUILTIN_TIMELINE_STATUSES, 'x-review-2'])('keeps %s and unrelated roles through output', status => {
+    const {source, child} = statusPlacementCase();
+    Object.assign(source.occurrences[0], {status, meta: {notes: {role: 'source'}}});
+    Object.assign(child.clips[0], {meta: {notes: {role: 'source'}}});
+    const before = structuredClone(source);
+    const output = projectOutputTimelineConfig(projectStatusPlacement(source));
+    const ids = output.config.clips.map(clip => clip.id);
+    expect(ids).toContain('occ-vision:vision-plate'); // Explicit, declared x-final.
+    expect(ids.includes('occ-vision:vision-title')).toBe(status === 'output');
+    expect(ids).toContain('occ-repeat:vision-title');
+    expect(source).toEqual(before);
+  });
+});
 
 describe('child status declaration ownership (RS1.11)', () => {
   it.each([true, false])('keeps standalone rendering meaning across repeated placements: %s', renders => {

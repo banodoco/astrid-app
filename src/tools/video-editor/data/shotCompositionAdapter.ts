@@ -10,7 +10,7 @@ import {
 } from './shotCompositionTiming.ts';
 import { assertVisualSeamAdmission } from './visualSeamContract.ts';
 import { isTimelineStatus, type TimelineStatus } from '@/tools/video-editor/types/index.ts';
-import { projectCanonicalComposition } from './shotCompositionProjection.ts';
+import { projectCanonicalComposition, shotCompositionStatusProblem } from './shotCompositionProjection.ts';
 
 type JsonObject = Record<string, unknown>;
 
@@ -193,6 +193,8 @@ function publicationReceipt(value: unknown): ShotCompositionPublicationReceipt |
 }
 
 function prepareContract(contract: ShotCompositionContract): PreparedShotComposition {
+  const problem = shotCompositionStatusProblem(contract);
+  if (problem) throw new ShotCompositionUnavailableError(problem);
   const project = record(contract.project, 'project');
   const primaryTimeline = record(contract.primary_timeline, 'primary_timeline');
   const head = record(primaryTimeline.head, 'primary_timeline.head');
@@ -209,9 +211,6 @@ function prepareContract(contract: ShotCompositionContract): PreparedShotComposi
   const occurrences = contract.occurrences
     .map((rawOccurrence) => {
       const occurrence = record(rawOccurrence, 'occurrence');
-      if (occurrence.status !== undefined && !isTimelineStatus(occurrence.status)) {
-        throw new ShotCompositionUnavailableError(`Invalid occurrence status: ${JSON.stringify(occurrence.status)}`);
-      }
       const shotId = requiredString(occurrence.shot_id, 'occurrence.shot_id');
       const revisionId = requiredString(occurrence.revision_id, 'occurrence.revision_id');
       const revision = revisions.get(`${shotId}\u0000${revisionId}`);

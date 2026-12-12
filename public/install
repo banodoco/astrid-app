@@ -4,34 +4,235 @@ set -eu
 umask 077
 UV_VERSION=0.11.32
 PYTHON_VERSION=3.11.13
+# Plan 09-B3r: every target volume keeps this many bytes free beyond the
+# per-destination peaks and margins the manifest already states.
+PREFLIGHT_SAFETY_MARGIN_BYTES=16777216
+# A refusal may leave only this log behind, never larger than this many bytes.
+REFUSAL_LOG_MAX_BYTES=4096
 case "$(uname -s)" in
     Darwin) data_home="$HOME/.local/share"; log="$HOME/Library/Logs/Astrid Runtime/install.log" ;;
     Linux) data_home=${XDG_DATA_HOME:-$HOME/.local/share}; log="${XDG_STATE_HOME:-$HOME/.local/state}/astrid-runtime/logs/install.log" ;;
-    *) echo 'Astrid installs on Windows from PowerShell. Open PowerShell and run: irm https://astrid.haus/install.ps1 | iex' >&2; exit 1 ;; esac
+    *) echo 'Astrid installs on Windows from PowerShell. Open PowerShell and run: irm https://astrid.haus/install.ps1 | iex' >&2; exit 1 ;;
+esac
 bootstrap="$data_home/astrid/bootstrap"
-mkdir -p "$bootstrap" "$(dirname "$log")"
-chmod 700 "$(dirname "$log")"
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/astrid-install.XXXXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+temp_root=${TMPDIR:-/tmp}
+stage=
+budgets=
+cleanup() { if [ -n "$stage" ]; then rm -rf "$stage"; fi; }
+trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 143' TERM
 # Let the foreground installer finish its rollback after the first Ctrl+C.
 trap ':' INT
 fetch() {
     if command -v curl >/dev/null 2>&1; then
-        curl --fail --silent --show-error --location "$1" --output "$2"
+        curl --fail --silent --show-error --location "$1" --output "$2" --max-filesize "$3"
     else
-        wget -q "$1" -O "$2"
+        wget -q "$1" -O "$2" --quota="$3"
+    fi
+}
+fetch_stdout() {
+    if command -v curl >/dev/null 2>&1; then
+        curl --fail --silent --show-error --location "$1"
+    else
+        wget -q "$1" -O -
     fi
 }
 # What failed, in one plain line, then where the full story is.
-fail() { echo "Astrid couldn't finish. Your work is kept." >&2; echo "$1" >&2; echo "Details: $log" >&2; exit 1; }
+fail() {
+    mkdir -p "$(dirname "$log")" 2>/dev/null || :
+    chmod 700 "$(dirname "$log")" 2>/dev/null || :
+    echo "Astrid couldn't finish. Your work is kept." >&2
+    echo "$1" >&2
+    echo "Details: $log" >&2
+    exit 1
+}
+# A refusal is the one path that may leave a log behind. The entry is capped,
+# and so is the file it lands in.
+refuse() {
+    mkdir -p "$(dirname "$log")" 2>/dev/null || :
+    chmod 700 "$(dirname "$log")" 2>/dev/null || :
+    { printf '%s\n' "$1"; printf 'Details: %s\n' "$log"; } | head -c "$REFUSAL_LOG_MAX_BYTES" >>"$log" 2>/dev/null || :
+    if [ -f "$log" ]; then
+        size=$(wc -c <"$log" 2>/dev/null || printf 0)
+        if [ "$size" -gt "$REFUSAL_LOG_MAX_BYTES" ]; then
+            if tail -c "$REFUSAL_LOG_MAX_BYTES" "$log" >"$log.bound" 2>/dev/null; then mv "$log.bound" "$log"; else rm -f "$log.bound"; fi
+        fi
+    fi
+    printf '%s\n' "Astrid couldn't finish. Your work is kept." >&2
+    printf '%s\n' "$1" >&2
+    printf 'Details: %s\n' "$log" >&2
+    exit 1
+}
+# The nearest existing ancestor, so a root that does not exist yet still
+# resolves to the volume that will hold it.
+resolve_dir() {
+    p=$1
+    while [ ! -d "$p" ]; do
+        [ "$p" = "/" ] && break
+        p=$(dirname "$p")
+    done
+    printf '%s' "$p"
+}
+# "mount<TAB>free bytes" for the volume holding $1, or nothing when the volume
+# cannot be measured. Parsing from the right survives a long filesystem name
+# that df wraps onto its own line and a mount point that contains spaces.
+measure() {
+    df -Pk "$(resolve_dir "$1")" 2>/dev/null | awk '
+        { line = $0 }
+        END {
+            count = split(line, field, /[ \t]+/)
+            percent = 0
+            for (i = count; i >= 1; i--) if (field[i] ~ /^[0-9]+%$/) { percent = i; break }
+            if (percent < 4) exit 1
+            if (field[percent - 1] !~ /^[0-9]+$/) exit 1
+            mount = ""
+            for (i = percent + 1; i <= count; i++) mount = mount (mount == "" ? "" : " ") field[i]
+            if (mount == "") exit 1
+            printf "%s\t%d\n", mount, field[percent - 1] * 1024
+        }'
+}
+# POSIX awk only: no jq, no Python, and nothing may be written before the
+# measurement. Prints "<path><TAB><value>" for every scalar under $1.
+json_scalars() {
+    awk -v prefix="$1" '
+        { text = text $0 "\n" }
+        END {
+            n = length(text); i = 1; level = 0
+            while (i <= n) {
+                c = substr(text, i, 1)
+                if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+                if (c == "{" || c == "[") {
+                    level++
+                    obj[level] = (c == "{")
+                    idx[level] = 0
+                    want[level] = 1
+                    i++
+                    continue
+                }
+                if (c == "}" || c == "]") { level--; i++; continue }
+                if (c == ",") {
+                    if (obj[level]) want[level] = 1
+                    else idx[level]++
+                    i++
+                    continue
+                }
+                if (c == ":") { i++; continue }
+                if (c == "\"") {
+                    i++
+                    s = ""
+                    while (i <= n) {
+                        d = substr(text, i, 1)
+                        if (d == "\\") {
+                            e = substr(text, i + 1, 1)
+                            if (e == "u") { s = s "?"; i += 6; continue }
+                            if (e == "n") s = s "\n"
+                            else if (e == "t") s = s "\t"
+                            else if (e == "r") s = s "\r"
+                            else s = s e
+                            i += 2
+                            continue
+                        }
+                        if (d == "\"") { i++; break }
+                        s = s d
+                        i++
+                    }
+                    if (obj[level] && want[level]) { key[level] = s; want[level] = 0; continue }
+                    emit(s)
+                    continue
+                }
+                v = ""
+                while (i <= n && substr(text, i, 1) ~ /[-+0-9.eE]/) { v = v substr(text, i, 1); i++ }
+                if (v == "") { while (i <= n && substr(text, i, 1) ~ /[a-z]/) { v = v substr(text, i, 1); i++ } }
+                if (v == "") { i++; continue }
+                emit(v)
+            }
+        }
+        function emit(v,    p, l) {
+            p = ""
+            for (l = 1; l <= level; l++) {
+                if (obj[l]) p = p "." key[l]
+                else p = p "[" idx[l] "]"
+            }
+            p = substr(p, 2)
+            if (index(p, prefix) == 1) print p "\t" v
+        }'
+}
+peak_of() {
+    printf '%s\n' "$scalars" | awk -F'\t' -v key="capacity.targets.$target.destinations.$1.peak_bytes" '$1 == key { print $2; exit }'
+}
+volumes=
+# "$1" is a path on the volume, "$2" the bytes the plan spends there.
+add_volume() {
+    line=$(measure "$1") || return 1
+    volumes="$volumes$line	$2
+"
+}
+tree_bytes() {
+    bytes=$(du -sk "$1" 2>/dev/null | awk '{ print $1 * 1024 }')
+    printf '%s' "${bytes:-0}"
+}
+file_bytes() {
+    if [ -f "$1" ]; then wc -c <"$1" 2>/dev/null || printf 0; else printf 0; fi
+}
+# Plan 09-B3r (d): the bytes this run has added on $1, measured from the trees
+# it owns: staging, the permanent bootstrap, and the log.
+volume_used() {
+    total=0
+    if [ "${stage_mount:-}" = "$1" ]; then
+        used=$(tree_bytes "$stage") || used=0
+        total=$((total + used))
+    fi
+    if [ "${bootstrap_mount:-}" = "$1" ]; then
+        used=$(tree_bytes "$bootstrap") || used=0
+        used=$((used - bootstrap_base))
+        [ "$used" -gt 0 ] && total=$((total + used))
+    fi
+    if [ "${log_mount:-}" = "$1" ]; then
+        used=$(file_bytes "$log") || used=0
+        used=$((used - log_base))
+        [ "$used" -gt 0 ] && total=$((total + used))
+    fi
+    printf '%s' "$total"
+}
+# What a download may still add on the staging volume.
+download_remaining() {
+    line=$(measure "$stage") || return 1
+    mount=${line%%	*}
+    budget=$(printf '%s\n' "$budgets" | awk -F'\t' -v mount="$mount" '$1 == mount { print $2; exit }')
+    [ -n "$budget" ] || return 1
+    used=$(volume_used "$mount") || return 1
+    remaining=$((budget - used))
+    [ "$remaining" -gt 0 ] || return 1
+    printf '%s' "$remaining"
+}
+# Plan 09-B3r (d): re-measure at defined steps. This catches a download or a
+# child process that used more than the plan between two checkpoints; it
+# cannot see a single write that crosses the budget between them, and it does
+# not measure space other processes take on the same volume.
+check_budget() {
+    budget_message=
+    while IFS="	" read -r mount budget; do
+        [ -n "$mount" ] || continue
+        used=$(volume_used "$mount") || { budget_message="It couldn't measure the space this install used on $mount."; break; }
+        if [ "$used" -gt "$budget" ]; then
+            budget_message="The install used more disk space than planned on $mount: the plan allowed $budget bytes and the install had used $used bytes."
+            break
+        fi
+    done <<EOF
+$budgets
+EOF
+    [ -z "$budget_message" ] || refuse "$budget_message"
+}
 download_failed="It couldn't download what it needs. Check your internet connection, then run the same command again."
 prepare_failed="It couldn't prepare Python on this computer. Check that the disk has free space, then run the same command again."
-echo 'Getting Astrid ready. The first time takes a few minutes.'
-manifest="$tmp/manifest.json"
+manifest=
 manifest_next=0
 manifest_provided=0
+root_arg=
+root_next=0
+data_root_arg=
+data_root_next=0
 for arg in "$@"; do
     if [ "$manifest_next" -eq 1 ]; then
         manifest=$arg
@@ -39,19 +240,118 @@ for arg in "$@"; do
         manifest_next=0
         continue
     fi
+    if [ "$root_next" -eq 1 ]; then root_arg=$arg; root_next=0; continue; fi
+    if [ "$data_root_next" -eq 1 ]; then data_root_arg=$arg; data_root_next=0; continue; fi
     case "$arg" in
         --manifest) manifest_next=1; manifest_provided=1 ;;
         --manifest=*) manifest=${arg#--manifest=}; manifest_provided=1 ;;
+        --root) root_next=1 ;;
+        --root=*) root_arg=${arg#--root=} ;;
+        --data-root) data_root_next=1 ;;
+        --data-root=*) data_root_arg=${arg#--data-root=} ;;
     esac
 done
-if [ "$manifest_next" -eq 1 ] || [ -z "$manifest" ]; then
+if [ "$manifest_next" -eq 1 ] || { [ "$manifest_provided" -eq 1 ] && [ -z "$manifest" ]; }; then
     echo 'A path is required after --manifest.' >&2
     exit 2
 fi
+# The manifest is read into memory, so no file exists before the measurement.
 if [ "$manifest_provided" -ne 1 ]; then
     manifest_url=${ASTRID_INSTALL_MANIFEST_URL:-https://astrid.haus/install-manifest.json}
-    fetch "$manifest_url" "$manifest" 2>>"$log" || fail "$download_failed"
+    manifest_json=$(fetch_stdout "$manifest_url") || fail "$download_failed"
+else
+    manifest_json=$(cat "$manifest") || fail 'It couldn'"'"'t read the supplied install manifest.'
 fi
+target=
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) target=macos-arm64 ;;
+    Darwin-x86_64) target=macos-x64 ;;
+    Linux-aarch64|Linux-arm64) target=linux-arm64 ;;
+    Linux-x86_64) target=linux-x64 ;;
+esac
+if [ -z "$target" ]; then
+    refuse 'It couldn'"'"'t determine how much disk space this install needs. Astrid has no capacity measurement for this platform.'
+fi
+scalars=$(printf '%s\n' "$manifest_json" | json_scalars "capacity.targets.$target.")
+capacity_status=$(printf '%s\n' "$scalars" | awk -F'\t' -v key="capacity.targets.$target.status" '$1 == key { print $2; exit }')
+if [ -z "$scalars" ]; then
+    refuse 'It couldn'"'"'t determine how much disk space this install needs. The install manifest has no capacity record for this platform.'
+fi
+if [ "$capacity_status" = "unmeasured" ]; then
+    refuse 'It couldn'"'"'t determine how much disk space this install needs. The install manifest has not measured disk space for this platform yet.'
+fi
+for destination in program python uv_cache npm_cache browser_cache temp packs; do
+    value=$(peak_of "$destination")
+    case "$value" in
+        ''|*[!0-9]*) refuse "It couldn't determine how much disk space this install needs. The install manifest's capacity record for $destination is missing or malformed." ;;
+    esac
+done
+peak_program=$(peak_of program)
+peak_python=$(peak_of python)
+peak_uv_cache=$(peak_of uv_cache)
+peak_npm_cache=$(peak_of npm_cache)
+peak_browser_cache=$(peak_of browser_cache)
+peak_temp=$(peak_of temp)
+peak_packs=$(peak_of packs)
+# Every destination is charged to the volume that will hold it: the Astrid
+# data root, an explicit --root/--data-root, the temp root used for caches and
+# staging, and the log directory.
+data_need=$peak_python
+[ -n "$root_arg" ] || data_need=$((data_need + peak_program))
+[ -n "$data_root_arg" ] || data_need=$((data_need + peak_packs))
+temp_need=$((peak_uv_cache + peak_npm_cache + peak_browser_cache + peak_temp))
+unknown=
+add_volume "$data_home" "$data_need" || unknown="$data_home"
+if [ -n "$root_arg" ]; then add_volume "$root_arg" "$peak_program" || unknown="$root_arg"; fi
+if [ -n "$data_root_arg" ]; then add_volume "$data_root_arg" "$peak_packs" || unknown="$data_root_arg"; fi
+add_volume "$temp_root" "$temp_need" || unknown="$temp_root"
+add_volume "$(dirname "$log")" 0 || unknown="$(dirname "$log")"
+if [ -n "$unknown" ]; then
+    refuse "It couldn't measure the free space on a volume it needs to write to ($unknown). Astrid refuses to install when it cannot measure every target volume."
+fi
+volume_report=$(printf '%s' "$volumes" | awk -F'\t' '
+    { if (!($1 in seen)) { seen[$1] = 1; order[++count] = $1; free[$1] = $2 }
+      need[$1] += $3 }
+    END { for (i = 1; i <= count; i++) print order[i] "\t" free[order[i]] "\t" need[order[i]] }')
+short=0
+report=
+while IFS="	" read -r mount free need; do
+    [ -n "$mount" ] || continue
+    total=$((need + PREFLIGHT_SAFETY_MARGIN_BYTES))
+    if [ "$free" -lt "$total" ]; then short=1; fi
+    report="$report
+  $mount needs $total bytes; $free bytes available."
+done <<EOF
+$volume_report
+EOF
+if [ "$short" -ne 0 ]; then
+    refuse "This computer doesn't have enough free disk space to install Astrid:$report"
+fi
+# The bytes this run may add on each volume: the plan's peaks plus the margin.
+budgets=$(printf '%s\n' "$volume_report" | awk -F'\t' -v margin="$PREFLIGHT_SAFETY_MARGIN_BYTES" '
+    { print $1 "\t" ($3 + margin) }')
+echo 'Getting Astrid ready. The first time takes a few minutes.'
+mkdir -p "$bootstrap" "$(dirname "$log")"
+chmod 700 "$(dirname "$log")"
+# Baselines for the two permanent trees the install may grow.
+bootstrap_base=$(tree_bytes "$bootstrap") || bootstrap_base=0
+log_base=$(file_bytes "$log") || log_base=0
+stage=$(mktemp -d "$temp_root/astrid-install.XXXXXXXX")
+# Every temporary, cache and child-process write stays in this one directory.
+export TMPDIR="$stage" TMP="$stage" TEMP="$stage"
+export UV_CACHE_DIR="$stage/uv-cache" PIP_CACHE_DIR="$stage/pip-cache"
+export PYTHONPYCACHEPREFIX="$stage/pycache" npm_config_cache="$stage/npm-cache"
+export XDG_CACHE_HOME="$stage/cache"
+# Which volume each measured tree lives on, taken once after they exist.
+stage_mount=$(measure "$stage" | awk -F'\t' '{ print $1 }') || stage_mount=
+bootstrap_mount=$(measure "$bootstrap" | awk -F'\t' '{ print $1 }') || bootstrap_mount=
+log_mount=$(measure "$(dirname "$log")" | awk -F'\t' '{ print $1 }') || log_mount=
+if [ "$manifest_provided" -ne 1 ]; then
+    remaining=$(download_remaining) || { refuse "It couldn't measure the free space on $temp_root before downloading the install manifest."; }
+    fetch "$manifest_url" "$stage/manifest.json" "$remaining" 2>>"$log" || fail "$download_failed"
+    manifest="$stage/manifest.json"
+fi
+check_budget
 uv="$bootstrap/uv"
 uv_matches=0
 if [ -x "$uv" ]; then
@@ -61,18 +361,21 @@ if [ -x "$uv" ]; then
     esac
 fi
 if [ "$uv_matches" -ne 1 ]; then
-    fetch "https://astral.sh/uv/$UV_VERSION/install.sh" "$tmp/uv.sh" 2>>"$log" || fail "$download_failed"
-    UV_UNMANAGED_INSTALL="$bootstrap" UV_NO_MODIFY_PATH=1 sh "$tmp/uv.sh" >>"$log" 2>&1 || fail "$download_failed"
+    remaining=$(download_remaining) || { refuse "It couldn't measure the free space on $temp_root before downloading uv."; }
+    fetch "https://astral.sh/uv/$UV_VERSION/install.sh" "$stage/uv.sh" "$remaining" 2>>"$log" || fail "$download_failed"
+    UV_UNMANAGED_INSTALL="$bootstrap" UV_NO_MODIFY_PATH=1 sh "$stage/uv.sh" >>"$log" 2>&1 || fail "$download_failed"
+    check_budget
 fi
 export UV_PYTHON_INSTALL_DIR="$bootstrap/python"
 export ASTRID_INSTALL_UV="$uv"
 "$uv" python install "$PYTHON_VERSION" --no-bin >>"$log" 2>&1 || fail "$prepare_failed"
+check_budget
 # With curl | sh, uv would inherit the script pipe and forward a second
 # SIGINT after the terminal already delivered one. Keep interactive stdin.
 if (: </dev/tty) 2>/dev/null; then exec 3</dev/tty; else exec 3</dev/null; fi
 # Keep stdout live and retain its status independently of the progress reader.
-mkfifo "$tmp/progress"
-tee -i "$tmp/core.out" <"$tmp/progress" &
+mkfifo "$stage/progress"
+tee -i "$stage/core.out" <"$stage/progress" &
 progress_pid=$!
 # This only resolves manifest pins and hands off; the package owns every step.
 if "$uv" run --no-project --python "$PYTHON_VERSION" python -u -I -c '
@@ -118,12 +421,12 @@ args = [uv, "run", "--no-project", "--python", str(python), "python", "-u", "-I"
 if not has_manifest: args.extend(["--manifest", manifest])
 args.extend(flags)
 os.execv(args[0], args)
-' "$tmp/bootstrap-venv" "$manifest" "$@" <&3 >"$tmp/progress" 2>>"$log"; then status=0; else status=$?; fi
+' "$stage/bootstrap-venv" "$manifest" "$@" <&3 >"$stage/progress" 2>>"$log"; then status=0; else status=$?; fi
 wait "$progress_pid"
 if [ "$status" -ne 0 ]; then
     # The installer's own failure paragraph, or its run receipt (which ends with a
     # Details line), already said what happened; only a silent exit gets this one.
-    if ! grep -Fq "Astrid couldn't finish. Your work is kept." "$tmp/core.out" && ! grep -q '^Details: ' "$tmp/core.out"; then
+    if ! grep -Fq "Astrid couldn't finish. Your work is kept." "$stage/core.out" && ! grep -q '^Details: ' "$stage/core.out"; then
         echo "Astrid couldn't finish. Your work is kept." >&2
         echo "Details: $log" >&2
     fi

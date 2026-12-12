@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { capacityRevision, emitCapacity } from './pin.mjs';
 
 const execute = promisify(execFile);
 export const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -22,8 +23,20 @@ if os.environ.get('MOCK_UNICODE_OUTPUT') and args[:1] == ['run']:
 if args == ['--version']:
     print(os.environ.get('MOCK_UV_VERSION', 'uv 0.11.32 (x86_64-unknown-linux-gnu)'))
     sys.exit(0)
+if os.environ.get('MOCK_RECORD_ENV'):
+    names = ['TMPDIR', 'TMP', 'TEMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache']
+    pathlib.Path(os.environ['MOCK_RECORD_ENV']).write_text(json.dumps({name: os.environ.get(name) for name in names}))
 if args[:2] == ['python', 'install']:
     while os.environ.get('MOCK_PYTHON_RELEASE') and not pathlib.Path(os.environ['MOCK_PYTHON_RELEASE']).exists(): time.sleep(0.01)
+    if os.environ.get('MOCK_STAGE_BYTES'):
+        # A child process filling the volume it was given, between checkpoints.
+        size = int(os.environ['MOCK_STAGE_BYTES'])
+        with open(pathlib.Path(os.environ['TMPDIR']) / 'mock-stage-bytes.bin', 'wb') as stream:
+            written = 0
+            while written < size:
+                chunk = min(65536, size - written)
+                stream.write(b'x' * chunk)
+                written += chunk
     size = int(os.environ.get('MOCK_VOLUME_BYTES', '0'))
     if size:
         print('o' * size)
@@ -89,6 +102,31 @@ if os.environ.get('MOCK_CORE_EXIT'):
 print('Astrid was uninstalled.' if '--uninstall' in args else 'Astrid is ready.')
 `;
 
+// The bootstrap refuses an install whose manifest carries no measured capacity
+// for this platform, so every fixture manifest states one. These peaks are test
+// inputs, not platform measurements.
+const fixturePeaks = { program: 4096, python: 2048, uv_cache: 1024, npm_cache: 1024, browser_cache: 1024, temp: 4096, packs: 2048 };
+
+function platformTarget() {
+  if (process.platform === 'darwin') return process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64';
+  return process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64';
+}
+
+function withCapacity(manifest, peaks) {
+  const destinations = Object.fromEntries(Object.entries(peaks).map(([name, bytes]) => [name, { measured_peak_bytes: bytes, margin_bytes: bytes > 0 ? 1024 : 0 }]));
+  const receipt = {
+    schema_version: 1,
+    revision: capacityRevision(manifest),
+    targets: {
+      [platformTarget()]: {
+        evidence: { url: 'https://example.invalid/capacity', sha256: 'a'.repeat(64), method: 'fixture peaks; no platform measurement is claimed' },
+        destinations,
+      },
+    },
+  };
+  return { ...manifest, capacity: emitCapacity(manifest, receipt) };
+}
+
 export async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'astrid-bootstrap-test-'));
   const home = path.join(root, 'home');
@@ -114,21 +152,29 @@ export async function fixture() {
     MOCK_CALLS: path.join(root, 'calls.jsonl'),
     MOCK_LOG: installLog,
   };
-  for (const key of ['MOCK_PYTHON_EXIT', 'MOCK_CORE_EXIT', 'MOCK_REMOVE_BOOTSTRAP', 'MOCK_FETCH_EXIT', 'MOCK_VOLUME_BYTES', 'MOCK_UV_VERSION', 'MOCK_STAGE_RELEASE', 'MOCK_INTERRUPTED', 'MOCK_CORE_RAW_EXIT', 'MOCK_CORE_APPEND_LOG', 'MOCK_REQUIRE_TTY', 'MOCK_CORE_DISK_FAILURE', 'MOCK_UNICODE_OUTPUT', 'MOCK_ACL_FAILURE', 'MOCK_PYTHON_RELEASE', 'MOCK_CORE_RECEIPT']) delete env[key];
+  for (const key of ['MOCK_PYTHON_EXIT', 'MOCK_CORE_EXIT', 'MOCK_REMOVE_BOOTSTRAP', 'MOCK_FETCH_EXIT', 'MOCK_VOLUME_BYTES', 'MOCK_UV_VERSION', 'MOCK_STAGE_RELEASE', 'MOCK_INTERRUPTED', 'MOCK_CORE_RAW_EXIT', 'MOCK_CORE_APPEND_LOG', 'MOCK_REQUIRE_TTY', 'MOCK_CORE_DISK_FAILURE', 'MOCK_UNICODE_OUTPUT', 'MOCK_ACL_FAILURE', 'MOCK_PYTHON_RELEASE', 'MOCK_CORE_RECEIPT', 'MOCK_STAGE_BYTES', 'MOCK_RECORD_ENV', 'MOCK_CURL_ARGS', 'MOCK_UNMEASURABLE']) delete env[key];
   await writeFile(path.join(bootstrap, 'uv'), mockUv, { mode: 0o755 });
   await writeFile(path.join(bin, 'curl'), `#!/usr/bin/env python3
-import os, pathlib, shutil, sys
+import json, os, pathlib, shutil, sys
+if os.environ.get('MOCK_CURL_ARGS'):
+    with open(os.environ['MOCK_CURL_ARGS'], 'a') as stream: stream.write(json.dumps(sys.argv[1:]) + '\\n')
 if os.environ.get('MOCK_FETCH_EXIT'): sys.exit(int(os.environ['MOCK_FETCH_EXIT']))
 assert not sys.argv[5].endswith('runtime.lock'), 'bootstrap must not fetch the dependency lock'
 if sys.argv[5].endswith('/developer-manifest.json') or sys.argv[5].endswith('/install-manifest.json'):
     pathlib.Path(os.environ['MOCK_FETCHED']).write_text(sys.argv[5])
-shutil.copyfile(os.environ['MOCK_MANIFEST'], sys.argv[sys.argv.index('--output') + 1])
+if '--output' in sys.argv:
+    shutil.copyfile(os.environ['MOCK_MANIFEST'], sys.argv[sys.argv.index('--output') + 1])
+else:
+    # A preflight download reads the manifest on stdout: nothing is written.
+    sys.stdout.buffer.write(pathlib.Path(os.environ['MOCK_MANIFEST']).read_bytes())
 `, { mode: 0o755 });
   env.MOCK_FETCHED = path.join(root, 'fetched-url');
+  const peaks = { ...fixturePeaks };
+  const serialize = (value) => JSON.stringify(withCapacity(value, peaks));
   return {
-    root, home, bootstrap, manifest, env,
+    root, home, bootstrap, manifest, env, peaks, target: platformTarget(), serialize,
     async run(file, args, overrides = {}, timeout = 30_000) {
-      await writeFile(manifestFile, JSON.stringify(manifest));
+      await writeFile(manifestFile, serialize(manifest));
       try {
         const result = await execute(file, args, { cwd: repo, env: { ...env, ...overrides }, timeout });
         return { ...result, code: 0 };
@@ -138,7 +184,7 @@ shutil.copyfile(os.environ['MOCK_MANIFEST'], sys.argv[sys.argv.index('--output')
       }
     },
     async start(file, args, overrides = {}) {
-      await writeFile(manifestFile, JSON.stringify(manifest));
+      await writeFile(manifestFile, serialize(manifest));
       return spawn(file, args, { cwd: repo, env: { ...env, ...overrides }, timeout: 30_000 });
     },
     async calls() {
@@ -265,7 +311,7 @@ Copy-Item -LiteralPath $env:MOCK_UV_SOURCE -Destination (Join-Path $env:UV_UNMAN
 '@)
     } else {
         if ($Uri.EndsWith('/developer-manifest.json') -or $Uri.EndsWith('/install-manifest.json')) { [IO.File]::WriteAllText($env:MOCK_FETCHED, $Uri) }
-        Copy-Item $env:MOCK_MANIFEST $OutFile
+        if ($OutFile) { Copy-Item $env:MOCK_MANIFEST $OutFile } else { Get-Content -Raw -Encoding UTF8 $env:MOCK_MANIFEST }
     }
 }
 if ($env:MOCK_PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE = $env:MOCK_PROCESSOR_ARCHITECTURE }

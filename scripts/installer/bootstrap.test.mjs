@@ -53,7 +53,7 @@ for (const manifestFlag of ['--manifest', '--manifest=']) {
     const localPins = structuredClone(context.manifest);
     localPins.agent.sha = 'a'.repeat(40);
     localPins.runtime.sha = 'b'.repeat(40);
-    await writeFile(localManifest, JSON.stringify(localPins));
+    await writeFile(localManifest, context.serialize(localPins));
     const supplied = manifestFlag === '--manifest' ? [manifestFlag, localManifest] : [`${manifestFlag}${localManifest}`];
     const managerArgs = ['--root', '/Astrid Program/Selected', '--data-root', '/Astrid Data/Selected', '--update-job', 'f'.repeat(32)];
     const result = await run(context, [...managerArgs, ...supplied]);
@@ -83,7 +83,7 @@ test('POSIX keeps its bootstrap environment private to each run, even when a sup
   // uninstall) failed in uv venv with "A virtual environment already exists".
   const supplied = path.join(context.root, 'release', 'install-manifest.json');
   await mkdir(path.dirname(supplied), { recursive: true });
-  await writeFile(supplied, JSON.stringify(context.manifest));
+  await writeFile(supplied, context.serialize(context.manifest));
   const temporary = path.join(context.root, 'tmp');
   await mkdir(temporary);
   for (const action of [['--update'], ['--uninstall']]) {

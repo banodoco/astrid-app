@@ -287,7 +287,7 @@ for (const manifestFlag of ['--manifest', '--manifest=']) {
     const localPins = structuredClone(context.manifest);
     localPins.agent.sha = 'a'.repeat(40);
     localPins.runtime.sha = 'b'.repeat(40);
-    await writeFile(localManifest, JSON.stringify(localPins));
+    await writeFile(localManifest, context.serialize(localPins));
     const supplied = manifestFlag === '--manifest' ? [manifestFlag, localManifest] : [`${manifestFlag}${localManifest}`];
     const managerArgs = ['--root', '/Astrid Program/Selected', '--data-root', '/Astrid Data/Selected', '--update-job', 'f'.repeat(32)];
     const result = await run([...managerArgs, ...supplied]);
@@ -579,7 +579,7 @@ for (const coreExit of ['0', '23']) {
     await writeFile(path.join(context.manifest.agent.repo, 'source-marker.txt'), '# changed checkout source\n');
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify(context.manifest));
+      response.end(context.serialize(context.manifest));
     });
     await new Promise((resolve, reject) => {
       server.once('error', reject);

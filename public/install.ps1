@@ -15,6 +15,14 @@
     $PreparationFailure = $null
     $LogReady = $false
     $NativeExitCode = 1
+    # Plan 09-B3r: every target volume keeps this many bytes free beyond the
+    # per-destination peaks and margins the manifest already states.
+    $PreflightSafetyMarginBytes = 16777216
+    # A refusal may leave only this log behind, never larger than this many bytes.
+    $RefusalLogMaxBytes = 4096
+    $Refusal = $null
+    $Budgets = $null
+    $CreatedDirectories = @()
     [Console]::WriteLine('Getting Astrid ready. The first time takes a few minutes.')
 
     # The readers run in .NET so stderr never becomes a PS 5.1 terminating
@@ -64,6 +72,137 @@
         if (-not $OwnerAccess) { throw 'Astrid directories require owner access.' }
     }
 
+    # Plan 09-B3r (a): measure every volume the install will write to. The
+    # organization-policy gate needs the admitted log directory first, so the
+    # Astrid directories precede this measurement; a refusal removes the ones
+    # this run created and leaves only the bounded refusal log.
+    function Get-VolumeFree([string]$Path) {
+        $Full = [IO.Path]::GetFullPath($Path)
+        $Root = [IO.Path]::GetPathRoot($Full)
+        if ([string]::IsNullOrEmpty($Root)) { throw "Astrid could not determine the volume for $Path." }
+        $Drive = [IO.DriveInfo]::new($Root)
+        if (-not $Drive.IsReady) { throw "Astrid could not measure the free space on $Root." }
+        return @{ Root = $Root; Free = [int64]$Drive.AvailableFreeSpace; Path = $Full }
+    }
+
+    function Get-TreeBytes([string]$Path) {
+        if (-not (Test-Path -LiteralPath $Path)) { return [int64]0 }
+        $Sum = (Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        if ($null -eq $Sum) { return [int64]0 }
+        return [int64]$Sum
+    }
+
+    function Get-VolumeUsed([string]$Root) {
+        $Total = [int64]0
+        if ($script:StageMount -eq $Root) { $Total += Get-TreeBytes $Staging }
+        if ($script:BootstrapMount -eq $Root) {
+            $Growth = (Get-TreeBytes $Bootstrap) - $script:BaselineBootstrap
+            if ($Growth -gt 0) { $Total += $Growth }
+        }
+        if ($script:LogMount -eq $Root) {
+            $Growth = (Get-TreeBytes $Log) - $script:BaselineLog
+            if ($Growth -gt 0) { $Total += $Growth }
+        }
+        return $Total
+    }
+
+    function Get-CapacityTarget {
+        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { return 'windows-x64' }
+        $Arm64 = $false
+        try { $Arm64 = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -eq 'Arm64' } catch { }
+        if ($IsMacOS) { if ($Arm64) { return 'macos-arm64' } return 'macos-x64' }
+        if ($Arm64) { return 'linux-arm64' }
+        return 'linux-x64'
+    }
+
+    # Each manifest allocation class is charged to the volume that will hold it.
+    function Get-DestinationRoot([string]$Name) {
+        if ($Name -eq 'program') {
+            if ($script:RootArgument) { return $script:RootArgument }
+            return $env:LOCALAPPDATA
+        }
+        if ($Name -eq 'packs') {
+            if ($script:DataRootArgument) { return $script:DataRootArgument }
+            return $env:LOCALAPPDATA
+        }
+        if ($Name -eq 'python') { return $env:LOCALAPPDATA }
+        return [IO.Path]::GetTempPath()
+    }
+
+    function Write-RefusalLog([string]$Message) {
+        try {
+            if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+            $Text = $Message + [Environment]::NewLine + "Details: $Log" + [Environment]::NewLine
+            $Bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
+            if ($Bytes.Length -gt $RefusalLogMaxBytes) { $Bytes = $Bytes[0..($RefusalLogMaxBytes - 1)] }
+            $Stream = [IO.FileStream]::new($Log, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+            try { $Stream.Write($Bytes, 0, $Bytes.Length) } finally { $Stream.Dispose() }
+            if ((Get-Item -LiteralPath $Log).Length -gt $RefusalLogMaxBytes) {
+                $All = [IO.File]::ReadAllBytes($Log)
+                [IO.File]::WriteAllBytes($Log, $All[($All.Length - $RefusalLogMaxBytes)..($All.Length - 1)])
+            }
+        } catch { }
+    }
+
+    function Invoke-Refusal([string]$Message) {
+        $script:Refusal = $Message
+        Write-RefusalLog $Message
+        throw $Message
+    }
+
+    function Invoke-Preflight([string]$Json) {
+        $Manifest = $Json | ConvertFrom-Json
+        $Target = Get-CapacityTarget
+        $Entry = $Manifest.capacity.targets.$Target
+        if ($null -eq $Entry -or $null -eq $Entry.destinations) {
+            $Why = if ($Entry.status -eq 'unmeasured') { 'has not measured disk space for this platform yet' } else { 'has no capacity record for this platform' }
+            Invoke-Refusal "It couldn't determine how much disk space this install needs. The install manifest $Why."
+        }
+        $Needs = @{}
+        foreach ($Name in @('program','python','uv_cache','npm_cache','browser_cache','temp','packs')) {
+            $Peak = $Entry.destinations.$Name.peak_bytes
+            if ($null -eq $Peak -or "$Peak" -notmatch '^[0-9]+$') {
+                Invoke-Refusal "It couldn't determine how much disk space this install needs. The install manifest's capacity record for $Name is missing or malformed."
+            }
+            $Root = Get-DestinationRoot $Name
+            if (-not $Needs.ContainsKey($Root)) { $Needs[$Root] = [int64]0 }
+            $Needs[$Root] = [int64]$Needs[$Root] + [int64]$Peak
+        }
+        if (-not $Needs.ContainsKey($LogDir)) { $Needs[$LogDir] = [int64]0 }
+        $Volumes = @{}
+        foreach ($Root in @($Needs.Keys)) {
+            try { $Volume = Get-VolumeFree $Root }
+            catch { Invoke-Refusal "It couldn't measure the free space on a volume it needs to write to ($Root). Astrid refuses to install when it cannot measure every target volume." }
+            if (-not $Volumes.ContainsKey($Volume.Root)) { $Volumes[$Volume.Root] = @{ Free = $Volume.Free; Need = [int64]0; Path = $Volume.Path } }
+            $Volumes[$Volume.Root].Need = [int64]$Volumes[$Volume.Root].Need + $Needs[$Root]
+        }
+        $Report = ''
+        $Short = $false
+        foreach ($Root in @($Volumes.Keys)) {
+            $Total = [int64]$Volumes[$Root].Need + [int64]$PreflightSafetyMarginBytes
+            if ([int64]$Volumes[$Root].Free -lt $Total) { $Short = $true }
+            $Report += [Environment]::NewLine + "  $Root needs $Total bytes; $($Volumes[$Root].Free) bytes available."
+        }
+        if ($Short) { Invoke-Refusal "This computer doesn't have enough free disk space to install Astrid:$Report" }
+        $script:BaselineBootstrap = Get-TreeBytes $Bootstrap
+        $script:BaselineLog = Get-TreeBytes $Log
+        $script:Budgets = $Volumes
+    }
+
+    # Plan 09-B3r (d): re-measure at defined steps. A single child-process write
+    # that crosses the budget between two checkpoints is not seen until the next
+    # one, and space other processes take on the volume is not measured at all.
+    function Assert-VolumeBudget {
+        if ($null -eq $script:Budgets) { return }
+        foreach ($Root in @($script:Budgets.Keys)) {
+            $Budget = [int64]$script:Budgets[$Root].Need + [int64]$PreflightSafetyMarginBytes
+            $Used = Get-VolumeUsed $Root
+            if ([int64]$Used -gt $Budget) {
+                Invoke-Refusal "The install used more disk space than planned on $Root: the plan allowed $Budget bytes and the install had used $Used bytes."
+            }
+        }
+    }
+
     try {
         if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
             $PreparationFailure = 'Astrid does not support Windows ARM64 yet.'
@@ -100,8 +239,23 @@ public static class AstridInstallerDirectoryV1 {
         }
         # Only Astrid-owned roots get private ACLs; LOCALAPPDATA is untouched.
         foreach ($Directory in @((Split-Path $Bootstrap), $Bootstrap, (Split-Path $LogDir), $LogDir, $Temp)) {
+            # The log directory survives a refusal: it holds the bounded refusal log.
+            if ($Directory -ne $LogDir -and $Directory -ne (Split-Path $LogDir) -and -not (Test-Path -LiteralPath $Directory)) { $CreatedDirectories += $Directory }
             Initialize-PrivateDirectory $Directory
         }
+        # Plan 09-B3r (b): every temporary and cache write stays in this run's
+        # staging directory, which the finally block removes.
+        $Staging = Join-Path $Temp 'stage'
+        [IO.Directory]::CreateDirectory($Staging) | Out-Null
+        $env:TEMP = $Staging
+        $env:TMP = $Staging
+        $env:UV_CACHE_DIR = Join-Path $Staging 'uv-cache'
+        $env:PIP_CACHE_DIR = Join-Path $Staging 'pip-cache'
+        $env:PYTHONPYCACHEPREFIX = Join-Path $Staging 'pycache'
+        $env:npm_config_cache = Join-Path $Staging 'npm-cache'
+        $script:StageMount = (Get-VolumeFree $Staging).Root
+        $script:BootstrapMount = (Get-VolumeFree $Bootstrap).Root
+        $script:LogMount = (Get-VolumeFree $LogDir).Root
         $LogReady = $true
         $Policy = Get-ExecutionPolicy -List
         $Enforced = $Policy | Where-Object { $_.Scope -in @('MachinePolicy','UserPolicy') -and $_.ExecutionPolicy -in @('Restricted','AllSigned') }
@@ -187,6 +341,8 @@ public sealed class AstridInstallerProcessV4 {
         }
         $Manifest = Join-Path $Temp 'manifest.json'
         $ManifestProvided = $false
+        $script:RootArgument = $null
+        $script:DataRootArgument = $null
         for ($Index = 0; $Index -lt $InstallerArgs.Count; $Index++) {
             $Argument = [string]$InstallerArgs[$Index]
             if ($Argument -ceq '--manifest') {
@@ -198,11 +354,51 @@ public sealed class AstridInstallerProcessV4 {
                 $Manifest = $Argument.Substring('--manifest='.Length)
                 if (-not $Manifest) { throw 'A path is required after --manifest.' }
                 $ManifestProvided = $true
+            } elseif ($Argument -ceq '--root') {
+                if ($Index + 1 -ge $InstallerArgs.Count) { throw 'A path is required after --root.' }
+                $script:RootArgument = [string]$InstallerArgs[$Index + 1]
+                $Index++
+            } elseif ($Argument.StartsWith('--root=', [StringComparison]::Ordinal)) {
+                $script:RootArgument = $Argument.Substring('--root='.Length)
+            } elseif ($Argument -ceq '--data-root') {
+                if ($Index + 1 -ge $InstallerArgs.Count) { throw 'A path is required after --data-root.' }
+                $script:DataRootArgument = [string]$InstallerArgs[$Index + 1]
+                $Index++
+            } elseif ($Argument.StartsWith('--data-root=', [StringComparison]::Ordinal)) {
+                $script:DataRootArgument = $Argument.Substring('--data-root='.Length)
+            }
+        }
+        # Plan 09-B3r (a): read the manifest into memory, so the measurement
+        # happens before this run downloads a file or prepares any tool.
+        $ManifestText = $null
+        if (-not $ManifestProvided) {
+            $ManifestUrl = if ($env:ASTRID_INSTALL_MANIFEST_URL) { $env:ASTRID_INSTALL_MANIFEST_URL } else { 'https://astrid.haus/install-manifest.json' }
+            $Response = Invoke-WebRequest -UseBasicParsing $ManifestUrl
+            if ($Response -and $Response.Content) {
+                $ManifestText = if ($Response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($Response.Content) } else { [string]$Response.Content }
+            }
+        } else {
+            $ManifestText = Get-Content -Raw -Encoding UTF8 $Manifest
+        }
+        if ($ManifestText) {
+            try { Invoke-Preflight $ManifestText }
+            catch {
+                foreach ($Directory in $CreatedDirectories) { Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction SilentlyContinue }
+                throw
             }
         }
         if (-not $ManifestProvided) {
-            $ManifestUrl = if ($env:ASTRID_INSTALL_MANIFEST_URL) { $env:ASTRID_INSTALL_MANIFEST_URL } else { 'https://astrid.haus/install-manifest.json' }
-            Invoke-WebRequest -UseBasicParsing $ManifestUrl -OutFile $Manifest
+            if ($ManifestText) {
+                [IO.File]::WriteAllText($Manifest, $ManifestText, [Text.UTF8Encoding]::new($false))
+            } else {
+                Invoke-WebRequest -UseBasicParsing $ManifestUrl -OutFile $Manifest
+                $ManifestText = Get-Content -Raw -Encoding UTF8 $Manifest
+                try { Invoke-Preflight $ManifestText }
+                catch {
+                    foreach ($Directory in $CreatedDirectories) { Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction SilentlyContinue }
+                    throw
+                }
+            }
         }
         $Pins = Get-Content -Raw -Encoding UTF8 $Manifest | ConvertFrom-Json
         if ($Pins.tools.uv.version -ne $UvVersion -or $Pins.tools.python.version -ne $PythonVersion) {
@@ -225,11 +421,13 @@ public sealed class AstridInstallerProcessV4 {
             $PowerShell = Join-Path $PSHOME $PowerShellName
             $Result = Invoke-InstallerCommand $PowerShell @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$UvScript) -LogOutput
             if ($Result.ExitCode -ne 0) { throw 'uv setup failed. Group Policy can override process-level execution-policy Bypass; see the log.' }
+            Assert-VolumeBudget
         }
         $env:UV_PYTHON_INSTALL_DIR = Join-Path $Bootstrap 'python'
         $env:ASTRID_INSTALL_UV = $Uv
         $Result = Invoke-InstallerCommand $Uv @('python','install',$PythonVersion,'--no-bin','--no-registry') -LogOutput
         if ($Result.ExitCode -ne 0) { throw 'uv could not prepare Python.' }
+        Assert-VolumeBudget
         function Get-GitRequirement([string]$Name) {
             $Pin = $Pins.$Name
             $Sha = $Pin.sha
@@ -268,6 +466,7 @@ public sealed class AstridInstallerProcessV4 {
         $ClientRequirement = $RuntimeRequirement + '#subdirectory=packages/python'
         $Result = Invoke-InstallerCommand $Uv @('pip','install','--python',$VenvPython,'--no-deps',$RuntimeRequirement,$ClientRequirement,$AgentRequirement) -LogOutput
         if ($Result.ExitCode -ne 0) { throw 'The pinned Astrid packages could not be installed.' }
+        Assert-VolumeBudget
         $RunArgs = @('run', '--no-project', '--python', $VenvPython, 'python','-u','-I','-X','utf8','-m','astrid','install')
         if (-not $ManifestProvided) { $RunArgs += @('--manifest', $Manifest) }
         $RunArgs += $InstallerArgs
@@ -307,14 +506,16 @@ public sealed class AstridInstallerProcessV4 {
     } catch {
         if ($NativeExitCode -eq 0) { $NativeExitCode = 1 }
         $FailureMessage = $_.Exception.Message
-        try {
-            if (-not $LogReady) { throw 'The installer log directory was not admitted.' }
-            $ErrorText = ($_ | Out-String) + [Environment]::NewLine
-            $ErrorBytes = [Text.UTF8Encoding]::new($false).GetBytes($ErrorText)
-            $ErrorStream = [IO.FileStream]::new($Log, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
-            try { $ErrorStream.Write($ErrorBytes, 0, $ErrorBytes.Length) } finally { $ErrorStream.Dispose() }
-        } catch { }
-        $Message = if ($CoreFailure) { $CoreFailure } elseif ($PreparationFailure) { $PreparationFailure } elseif (-not $LogReady) { $FailureMessage } else { "Astrid couldn't finish. Your work is kept.`nDetails: $Log" }
+        if (-not $script:Refusal) {
+            try {
+                if (-not $LogReady) { throw 'The installer log directory was not admitted.' }
+                $ErrorText = ($_ | Out-String) + [Environment]::NewLine
+                $ErrorBytes = [Text.UTF8Encoding]::new($false).GetBytes($ErrorText)
+                $ErrorStream = [IO.FileStream]::new($Log, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+                try { $ErrorStream.Write($ErrorBytes, 0, $ErrorBytes.Length) } finally { $ErrorStream.Dispose() }
+            } catch { }
+        }
+        $Message = if ($script:Refusal) { $script:Refusal } elseif ($CoreFailure) { $CoreFailure } elseif ($PreparationFailure) { $PreparationFailure } elseif (-not $LogReady) { $FailureMessage } else { "Astrid couldn't finish. Your work is kept.`nDetails: $Log" }
         $global:LASTEXITCODE = $NativeExitCode
         if ($FileInvocation) {
             [Console]::Error.WriteLine($Message)

@@ -9,6 +9,9 @@ PYTHON_VERSION=3.11.13
 PREFLIGHT_SAFETY_MARGIN_BYTES=16777216
 # A refusal may leave only this log behind, never larger than this many bytes.
 REFUSAL_LOG_MAX_BYTES=4096
+# An uninstall has no measured budget, because free space must never stop it.
+# Its own tool downloads still get a fixed allowance.
+UNINSTALL_DOWNLOAD_ALLOWANCE_BYTES=1073741824
 case "$(uname -s)" in
     Darwin) data_home="$HOME/.local/share"; log="$HOME/Library/Logs/Astrid Runtime/install.log" ;;
     Linux) data_home=${XDG_DATA_HOME:-$HOME/.local/share}; log="${XDG_STATE_HOME:-$HOME/.local/state}/astrid-runtime/logs/install.log" ;;
@@ -18,16 +21,36 @@ bootstrap="$data_home/astrid/bootstrap"
 temp_root=${TMPDIR:-/tmp}
 stage=
 budgets=
+uninstall=0
+DOWNLOAD_REFUSAL=
 cleanup() { if [ -n "$stage" ]; then rm -rf "$stage"; fi; }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 143' TERM
 # Let the foreground installer finish its rollback after the first Ctrl+C.
 trap ':' INT
+# wget --quota limits a whole session, never one file, so a wget-only machine
+# asks the server for Content-Length first and refuses what cannot fit.
+wget_content_length() {
+    wget --spider --server-response --tries=1 --timeout=30 "$1" 2>&1 | awk '
+        { line = $0 }
+        tolower(line) ~ /^ *content-length:/ {
+            value = line
+            sub(/^[^:]*:[ \t]*/, "", value)
+            sub(/[ \t\r].*$/, "", value)
+            if (value ~ /^[0-9]+$/) last = value
+        }
+        END { if (last != "") print last }'
+}
 fetch() {
     if command -v curl >/dev/null 2>&1; then
         curl --fail --silent --show-error --location "$1" --output "$2" --max-filesize "$3"
     else
+        length=$(wget_content_length "$1") || length=
+        if [ -n "$length" ] && [ "$length" -gt "$3" ]; then
+            DOWNLOAD_REFUSAL="A download needs $length bytes, but only $3 bytes remain in this install's disk budget."
+            return 2
+        fi
         wget -q "$1" -O "$2" --quota="$3"
     fi
 }
@@ -197,6 +220,10 @@ volume_used() {
 }
 # What a download may still add on the staging volume.
 download_remaining() {
+    if [ "$uninstall" -eq 1 ]; then
+        printf '%s' "$UNINSTALL_DOWNLOAD_ALLOWANCE_BYTES"
+        return 0
+    fi
     line=$(measure "$stage") || return 1
     mount=${line%%	*}
     budget=$(printf '%s\n' "$budgets" | awk -F'\t' -v mount="$mount" '$1 == mount { print $2; exit }')
@@ -249,6 +276,7 @@ for arg in "$@"; do
         --root=*) root_arg=${arg#--root=} ;;
         --data-root) data_root_next=1 ;;
         --data-root=*) data_root_arg=${arg#--data-root=} ;;
+        --uninstall) uninstall=1 ;;
     esac
 done
 if [ "$manifest_next" -eq 1 ] || { [ "$manifest_provided" -eq 1 ] && [ -z "$manifest" ]; }; then
@@ -262,70 +290,74 @@ if [ "$manifest_provided" -ne 1 ]; then
 else
     manifest_json=$(cat "$manifest") || fail 'It couldn'"'"'t read the supplied install manifest.'
 fi
-target=
-case "$(uname -s)-$(uname -m)" in
-    Darwin-arm64) target=macos-arm64 ;;
-    Darwin-x86_64) target=macos-x64 ;;
-    Linux-aarch64|Linux-arm64) target=linux-arm64 ;;
-    Linux-x86_64) target=linux-x64 ;;
-esac
-if [ -z "$target" ]; then
-    refuse 'It couldn'"'"'t determine how much disk space this install needs. Astrid has no capacity measurement for this platform.'
-fi
-scalars=$(printf '%s\n' "$manifest_json" | json_scalars "capacity.targets.$target.")
-capacity_status=$(printf '%s\n' "$scalars" | awk -F'\t' -v key="capacity.targets.$target.status" '$1 == key { print $2; exit }')
-if [ -z "$scalars" ]; then
-    refuse 'It couldn'"'"'t determine how much disk space this install needs. The install manifest has no capacity record for this platform.'
-fi
-if [ "$capacity_status" = "unmeasured" ]; then
-    refuse 'It couldn'"'"'t determine how much disk space this install needs. The install manifest has not measured disk space for this platform yet.'
-fi
-for destination in program python uv_cache npm_cache browser_cache temp packs; do
-    value=$(peak_of "$destination")
-    case "$value" in
-        ''|*[!0-9]*) refuse "It couldn't determine how much disk space this install needs. The install manifest's capacity record for $destination is missing or malformed." ;;
+# An uninstall only removes files, so it never measures free space: a full disk
+# must not stop it. A first install and an update still are measured.
+if [ "$uninstall" -ne 1 ]; then
+    target=
+    case "$(uname -s)-$(uname -m)" in
+        Darwin-arm64) target=macos-arm64 ;;
+        Darwin-x86_64) target=macos-x64 ;;
+        Linux-aarch64|Linux-arm64) target=linux-arm64 ;;
+        Linux-x86_64) target=linux-x64 ;;
     esac
-done
-peak_program=$(peak_of program)
-peak_python=$(peak_of python)
-peak_uv_cache=$(peak_of uv_cache)
-peak_npm_cache=$(peak_of npm_cache)
-peak_browser_cache=$(peak_of browser_cache)
-peak_temp=$(peak_of temp)
-peak_packs=$(peak_of packs)
-# Every destination is charged to the volume that will hold it: the Astrid
-# data root, an explicit --root/--data-root, the temp root used for caches and
-# staging, and the log directory.
-data_need=$peak_python
-[ -n "$root_arg" ] || data_need=$((data_need + peak_program))
-[ -n "$data_root_arg" ] || data_need=$((data_need + peak_packs))
-temp_need=$((peak_uv_cache + peak_npm_cache + peak_browser_cache + peak_temp))
-unknown=
-add_volume "$data_home" "$data_need" || unknown="$data_home"
-if [ -n "$root_arg" ]; then add_volume "$root_arg" "$peak_program" || unknown="$root_arg"; fi
-if [ -n "$data_root_arg" ]; then add_volume "$data_root_arg" "$peak_packs" || unknown="$data_root_arg"; fi
-add_volume "$temp_root" "$temp_need" || unknown="$temp_root"
-add_volume "$(dirname "$log")" 0 || unknown="$(dirname "$log")"
-if [ -n "$unknown" ]; then
-    refuse "It couldn't measure the free space on a volume it needs to write to ($unknown). Astrid refuses to install when it cannot measure every target volume."
-fi
-volume_report=$(printf '%s' "$volumes" | awk -F'\t' '
-    { if (!($1 in seen)) { seen[$1] = 1; order[++count] = $1; free[$1] = $2 }
-      need[$1] += $3 }
-    END { for (i = 1; i <= count; i++) print order[i] "\t" free[order[i]] "\t" need[order[i]] }')
-short=0
-report=
-while IFS="	" read -r mount free need; do
-    [ -n "$mount" ] || continue
-    total=$((need + PREFLIGHT_SAFETY_MARGIN_BYTES))
-    if [ "$free" -lt "$total" ]; then short=1; fi
-    report="$report
-  $mount needs $total bytes; $free bytes available."
-done <<EOF
-$volume_report
+    if [ -z "$target" ]; then
+        refuse 'It couldn'"'"'t determine how much disk space this install needs. Astrid has no capacity measurement for this platform.'
+    fi
+    scalars=$(printf '%s\n' "$manifest_json" | json_scalars "capacity.targets.$target.")
+    capacity_status=$(printf '%s\n' "$scalars" | awk -F'\t' -v key="capacity.targets.$target.status" '$1 == key { print $2; exit }')
+    if [ -z "$scalars" ]; then
+        refuse 'It couldn'"'"'t determine how much disk space this install needs. The install manifest has no capacity record for this platform.'
+    fi
+    if [ "$capacity_status" = "unmeasured" ]; then
+        refuse 'It couldn'"'"'t determine how much disk space this install needs. The install manifest has not measured disk space for this platform yet.'
+    fi
+    for destination in program python uv_cache npm_cache browser_cache temp packs; do
+        value=$(peak_of "$destination")
+        case "$value" in
+            ''|*[!0-9]*) refuse "It couldn't determine how much disk space this install needs. The install manifest's capacity record for $destination is missing or malformed." ;;
+        esac
+    done
+    peak_program=$(peak_of program)
+    peak_python=$(peak_of python)
+    peak_uv_cache=$(peak_of uv_cache)
+    peak_npm_cache=$(peak_of npm_cache)
+    peak_browser_cache=$(peak_of browser_cache)
+    peak_temp=$(peak_of temp)
+    peak_packs=$(peak_of packs)
+    # Every destination is charged to the volume that will hold it: the Astrid
+    # data root, an explicit --root/--data-root, the temp root used for caches and
+    # staging, and the log directory.
+    data_need=$peak_python
+    [ -n "$root_arg" ] || data_need=$((data_need + peak_program))
+    [ -n "$data_root_arg" ] || data_need=$((data_need + peak_packs))
+    temp_need=$((peak_uv_cache + peak_npm_cache + peak_browser_cache + peak_temp))
+    unknown=
+    add_volume "$data_home" "$data_need" || unknown="$data_home"
+    if [ -n "$root_arg" ]; then add_volume "$root_arg" "$peak_program" || unknown="$root_arg"; fi
+    if [ -n "$data_root_arg" ]; then add_volume "$data_root_arg" "$peak_packs" || unknown="$data_root_arg"; fi
+    add_volume "$temp_root" "$temp_need" || unknown="$temp_root"
+    add_volume "$(dirname "$log")" 0 || unknown="$(dirname "$log")"
+    if [ -n "$unknown" ]; then
+        refuse "It couldn't measure the free space on a volume it needs to write to ($unknown). Astrid refuses to install when it cannot measure every target volume."
+    fi
+    volume_report=$(printf '%s' "$volumes" | awk -F'\t' '
+        { if (!($1 in seen)) { seen[$1] = 1; order[++count] = $1; free[$1] = $2 }
+          need[$1] += $3 }
+        END { for (i = 1; i <= count; i++) print order[i] "\t" free[order[i]] "\t" need[order[i]] }')
+    short=0
+    report=
+    while IFS="	" read -r mount free need; do
+        [ -n "$mount" ] || continue
+        total=$((need + PREFLIGHT_SAFETY_MARGIN_BYTES))
+        if [ "$free" -lt "$total" ]; then short=1; fi
+        report="$report
+      $mount needs $total bytes; $free bytes available."
+    done <<EOF
+    $volume_report
 EOF
-if [ "$short" -ne 0 ]; then
-    refuse "This computer doesn't have enough free disk space to install Astrid:$report"
+    if [ "$short" -ne 0 ]; then
+        refuse "This computer doesn't have enough free disk space to install Astrid:$report"
+    fi
 fi
 # The bytes this run may add on each volume: the plan's peaks plus the margin.
 budgets=$(printf '%s\n' "$volume_report" | awk -F'\t' -v margin="$PREFLIGHT_SAFETY_MARGIN_BYTES" '
@@ -348,7 +380,7 @@ bootstrap_mount=$(measure "$bootstrap" | awk -F'\t' '{ print $1 }') || bootstrap
 log_mount=$(measure "$(dirname "$log")" | awk -F'\t' '{ print $1 }') || log_mount=
 if [ "$manifest_provided" -ne 1 ]; then
     remaining=$(download_remaining) || { refuse "It couldn't measure the free space on $temp_root before downloading the install manifest."; }
-    fetch "$manifest_url" "$stage/manifest.json" "$remaining" 2>>"$log" || fail "$download_failed"
+    fetch "$manifest_url" "$stage/manifest.json" "$remaining" 2>>"$log" || { [ -z "$DOWNLOAD_REFUSAL" ] || refuse "$DOWNLOAD_REFUSAL"; fail "$download_failed"; }
     manifest="$stage/manifest.json"
 fi
 check_budget
@@ -362,7 +394,7 @@ if [ -x "$uv" ]; then
 fi
 if [ "$uv_matches" -ne 1 ]; then
     remaining=$(download_remaining) || { refuse "It couldn't measure the free space on $temp_root before downloading uv."; }
-    fetch "https://astral.sh/uv/$UV_VERSION/install.sh" "$stage/uv.sh" "$remaining" 2>>"$log" || fail "$download_failed"
+    fetch "https://astral.sh/uv/$UV_VERSION/install.sh" "$stage/uv.sh" "$remaining" 2>>"$log" || { [ -z "$DOWNLOAD_REFUSAL" ] || refuse "$DOWNLOAD_REFUSAL"; fail "$download_failed"; }
     UV_UNMANAGED_INSTALL="$bootstrap" UV_NO_MODIFY_PATH=1 sh "$stage/uv.sh" >>"$log" 2>&1 || fail "$download_failed"
     check_budget
 fi

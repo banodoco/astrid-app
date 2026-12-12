@@ -22,6 +22,13 @@
     $RefusalLogMaxBytes = 4096
     $Refusal = $null
     $Budgets = $null
+    # Plan 09-B3r repair: irm | iex runs in the user's session, so every
+    # process environment variable this bootstrap redirects is saved here and
+    # restored in the finally block, whatever way the run ends.
+    $SavedProcessEnvironment = @{}
+    foreach ($Name in @('TEMP','TMP','UV_CACHE_DIR','PIP_CACHE_DIR','PYTHONPYCACHEPREFIX','npm_config_cache')) {
+        $SavedProcessEnvironment[$Name] = [Environment]::GetEnvironmentVariable($Name, [EnvironmentVariableTarget]::Process)
+    }
     $CreatedDirectories = @()
     [Console]::WriteLine('Getting Astrid ready. The first time takes a few minutes.')
 
@@ -339,7 +346,7 @@ public sealed class AstridInstallerProcessV4 {
 }
 '@
         }
-        $Manifest = Join-Path $Temp 'manifest.json'
+        $Manifest = Join-Path $Staging 'manifest.json'
         $ManifestProvided = $false
         $script:RootArgument = $null
         $script:DataRootArgument = $null
@@ -380,7 +387,7 @@ public sealed class AstridInstallerProcessV4 {
         } else {
             $ManifestText = Get-Content -Raw -Encoding UTF8 $Manifest
         }
-        if ($ManifestText) {
+        if ($ManifestText -and -not ($InstallerArgs -contains '--uninstall')) {
             try { Invoke-Preflight $ManifestText }
             catch {
                 foreach ($Directory in $CreatedDirectories) { Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction SilentlyContinue }
@@ -393,10 +400,12 @@ public sealed class AstridInstallerProcessV4 {
             } else {
                 Invoke-WebRequest -UseBasicParsing $ManifestUrl -OutFile $Manifest
                 $ManifestText = Get-Content -Raw -Encoding UTF8 $Manifest
-                try { Invoke-Preflight $ManifestText }
-                catch {
-                    foreach ($Directory in $CreatedDirectories) { Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction SilentlyContinue }
-                    throw
+                if (-not ($InstallerArgs -contains '--uninstall')) {
+                    try { Invoke-Preflight $ManifestText }
+                    catch {
+                        foreach ($Directory in $CreatedDirectories) { Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction SilentlyContinue }
+                        throw
+                    }
                 }
             }
         }
@@ -413,7 +422,7 @@ public sealed class AstridInstallerProcessV4 {
             $InstallUv = $VersionParts.Count -lt 2 -or $VersionParts[0] -ne 'uv' -or $VersionParts[1] -ne $UvVersion
         }
         if ($InstallUv) {
-            $UvScript = Join-Path $Temp 'uv.ps1'
+            $UvScript = Join-Path $Staging 'uv.ps1'
             Invoke-WebRequest -UseBasicParsing "https://astral.sh/uv/$UvVersion/install.ps1" -OutFile $UvScript
             $env:UV_UNMANAGED_INSTALL = $Bootstrap
             $env:UV_NO_MODIFY_PATH = '1'
@@ -458,7 +467,7 @@ public sealed class AstridInstallerProcessV4 {
             return 'git+' + $RepoUrl.AbsoluteUri + '@' + $Sha
         }
         $AgentRequirement = Get-GitRequirement 'agent'
-        $Venv = Join-Path $Temp 'venv'
+        $Venv = Join-Path $Staging 'venv'
         $Result = Invoke-InstallerCommand $Uv @('venv',$Venv,'--python',$PythonVersion) -LogOutput
         if ($Result.ExitCode -ne 0) { throw 'The installer environment could not be prepared.' }
         $VenvPython = Join-Path $Venv 'Scripts/python.exe'
@@ -515,7 +524,7 @@ public sealed class AstridInstallerProcessV4 {
                 try { $ErrorStream.Write($ErrorBytes, 0, $ErrorBytes.Length) } finally { $ErrorStream.Dispose() }
             } catch { }
         }
-        $Message = if ($script:Refusal) { $script:Refusal } elseif ($CoreFailure) { $CoreFailure } elseif ($PreparationFailure) { $PreparationFailure } elseif (-not $LogReady) { $FailureMessage } else { "Astrid couldn't finish. Your work is kept.`nDetails: $Log" }
+        $Message = if ($script:Refusal) { "Astrid couldn't finish. Your work is kept.`n" + $script:Refusal + "`nDetails: $Log" } elseif ($CoreFailure) { $CoreFailure } elseif ($PreparationFailure) { $PreparationFailure } elseif (-not $LogReady) { $FailureMessage } else { "Astrid couldn't finish. Your work is kept.`nDetails: $Log" }
         $global:LASTEXITCODE = $NativeExitCode
         if ($FileInvocation) {
             [Console]::Error.WriteLine($Message)
@@ -524,6 +533,11 @@ public sealed class AstridInstallerProcessV4 {
         # Throw instead of exit: irm | iex must never close the user's shell.
         throw $Message
     } finally {
+        if ($null -ne $SavedProcessEnvironment) {
+            foreach ($Name in @($SavedProcessEnvironment.Keys)) {
+                [Environment]::SetEnvironmentVariable($Name, $SavedProcessEnvironment[$Name], [EnvironmentVariableTarget]::Process)
+            }
+        }
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $Temp
     }
 } ([bool]$PSCommandPath -and $MyInvocation.MyCommand -is [Management.Automation.ExternalScriptInfo]) @args

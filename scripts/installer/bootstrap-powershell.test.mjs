@@ -420,6 +420,96 @@ nodeTest('PowerShell bootstrap source stops quietly after a streamed receipt wit
   assert.match(script.slice(receipt, generic), /if \(\$FileInvocation\) \{ exit \$NativeExitCode \}\s*return/);
 });
 
+// Static checks run without pwsh; the matching runtime tests below declare the
+// pwsh-unavailable skip and run in CI's installer-powershell job.
+nodeTest('PowerShell source keeps bootstrap downloads and the venv under staging and restores the caller environment', async () => {
+  const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  for (const path of ["Join-Path $Staging 'manifest.json'", "Join-Path $Staging 'uv.ps1'", "Join-Path $Staging 'venv'"]) {
+    assert.ok(script.includes(path), path);
+  }
+  assert.doesNotMatch(script, /Join-Path \$Temp '(manifest\.json|uv\.ps1|venv)'/);
+  assert.match(script, /if \(\$script:StageMount -eq \$Root\) \{ \$Total \+= Get-TreeBytes \$Staging \}/);
+  for (const name of ['TEMP', 'TMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache']) {
+    assert.match(script, new RegExp(`'${name}'`), name);
+  }
+  assert.match(script, /\$SavedProcessEnvironment\[\$Name\] = \[Environment\]::GetEnvironmentVariable\(\$Name, \[EnvironmentVariableTarget\]::Process\)/);
+  const finallyBlock = script.indexOf('} finally {');
+  const restore = script.indexOf('foreach ($Name in @($SavedProcessEnvironment.Keys))');
+  assert.ok(restore > finallyBlock, 'the environment is restored in the finally block');
+  assert.match(script.slice(restore), /\[Environment\]::SetEnvironmentVariable\(\$Name, \$SavedProcessEnvironment\[\$Name\], \[EnvironmentVariableTarget\]::Process\)/);
+});
+
+nodeTest('PowerShell source skips the preflight for --uninstall and refuses with the standard line', async () => {
+  const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  assert.match(script, /if \(\$ManifestText -and -not \(\$InstallerArgs -contains '--uninstall'\)\) \{/);
+  const download = script.indexOf('Invoke-WebRequest -UseBasicParsing $ManifestUrl -OutFile $Manifest');
+  const fallbackGuard = script.indexOf("if (-not ($InstallerArgs -contains '--uninstall'))", download);
+  assert.ok(download >= 0 && fallbackGuard > download, 'the downloaded-manifest preflight is guarded too');
+  assert.match(script, /"Astrid couldn't finish\. Your work is kept\.`n" \+ \$script:Refusal \+ "`nDetails: \$Log"/);
+  // The fixture's mock returns a Content object, so the in-memory path is real.
+  const fixtureSource = await readFile(path.join(repo, 'scripts/installer/fixture.mjs'), 'utf8');
+  assert.match(fixtureSource, /\[pscustomobject\]@\{ Content = \(Get-Content -Raw -Encoding UTF8 \$env:MOCK_MANIFEST\) \}/);
+  assert.match(script, /if \(\$Response -and \$Response\.Content\)/);
+});
+
+test('PowerShell uninstall skips the free-space preflight', () => scenario(async (context, run) => {
+  // The preflight's volume measurement throws; an uninstall must never reach it.
+  let script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  if (process.platform !== 'win32') script = script.replace('$PowerShell = Join-Path $PSHOME $PowerShellName', '$PowerShell = (Get-Process -Id $PID).Path');
+  script = script.replace('try { $Volume = Get-VolumeFree $Root }', 'try { throw "It could not measure the free space on a volume." }');
+  const target = path.join(context.root, 'unmeasurable-install.ps1');
+  await writeFile(target, script);
+  context.env.MOCK_INSTALL_SCRIPT = target;
+  const result = await run(['--uninstall'], process.platform === 'win32' ? {} : { MOCK_REMOVE_BOOTSTRAP: '1' });
+  alive(result);
+  assert.match(result.stdout, /Astrid was uninstalled\./);
+  assert.doesNotMatch(result.stdout, /CAUGHT: It could not measure the free space/);
+}));
+
+test('PowerShell refusal names the standard line and the log', () => scenario(async (context, run) => {
+  const unmeasured = { ...context.manifest, capacity: { schema_version: 1, revision: 'sha256:' + '0'.repeat(64), targets: { [context.target]: { status: 'unmeasured' } } } };
+  const manifest = path.join(context.root, 'unmeasured.json');
+  await writeFile(manifest, JSON.stringify(unmeasured));
+  const result = await run([], { MOCK_MANIFEST: manifest });
+  alive(result);
+  assert.match(result.stdout, /CAUGHT: Astrid couldn't finish\. Your work is kept\.\r?\nIt couldn't determine how much disk space/);
+  assert.equal((result.stdout.match(/Details:/g) || []).length, 1);
+}));
+
+test('PowerShell restores the caller process environment after a refusal and a failure', () => scenario(async (context) => {
+  const prior = {
+    TEMP: 'prior-temp', TMP: 'prior-tmp', UV_CACHE_DIR: 'prior-uv', PIP_CACHE_DIR: 'prior-pip',
+    PYTHONPYCACHEPREFIX: 'prior-pycache', npm_config_cache: 'prior-npm',
+  };
+  const harness = await context.powershell();
+  const lines = Object.entries(prior).map(([name, value]) => `$env:${name} = '${value}'`).join('\n');
+  const prints = Object.keys(prior).map((name) => `[Console]::WriteLine('ENV-${name}:' + $env:${name})`).join('\n');
+  await writeFile(harness, `
+$ErrorActionPreference = 'Continue'
+${lines}
+function Invoke-WebRequest {
+    param([switch]$UseBasicParsing, [Parameter(Position=0)][string]$Uri, [string]$OutFile)
+    if ($env:MOCK_FETCH_EXIT) { throw 'The fixture download failed.' }
+    [pscustomobject]@{ Content = (Get-Content -Raw -Encoding UTF8 $env:MOCK_MANIFEST) }
+}
+try { & ([scriptblock]::Create([IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT))) } catch { }
+${prints}
+[Console]::WriteLine('SHELL-ALIVE')
+`);
+  const failure = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', harness], { MOCK_FETCH_EXIT: '7' });
+  alive(failure);
+  const unmeasured = { ...context.manifest, capacity: { schema_version: 1, revision: 'sha256:' + '0'.repeat(64), targets: { [context.target]: { status: 'unmeasured' } } } };
+  const manifest = path.join(context.root, 'unmeasured.json');
+  await writeFile(manifest, JSON.stringify(unmeasured));
+  const refusal = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', harness], { MOCK_MANIFEST: manifest });
+  alive(refusal);
+  for (const result of [failure, refusal]) {
+    for (const [name, value] of Object.entries(prior)) {
+      assert.ok(result.stdout.includes(`ENV-${name}:${value}`), `${name} was not restored:\n${result.stdout}`);
+    }
+  }
+}));
+
 test('PowerShell preserves the installer low-space failure without adding a second error', () => scenario(async (context, run) => {
   const result = await run([], { MOCK_CORE_DISK_FAILURE: '1' });
   alive(result);

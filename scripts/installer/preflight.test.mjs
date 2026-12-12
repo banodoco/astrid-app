@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { failure, fixture, observe, repo, terminalInterrupt } from './fixture.mjs';
+import { failure, fixture, observe, preparation, repo, terminalInterrupt } from './fixture.mjs';
 
 const execute = promisify(execFile);
 const installer = path.join(repo, 'public/install');
@@ -45,20 +45,10 @@ async function tree(root) {
   return entries;
 }
 
-const fixtureRoots = ['bin/', 'home/', 'data/', 'state/', 'cache/', 'config/'];
 const fixtureFiles = ['source-manifest.json', 'calls.jsonl', 'fetched-url'];
 
 function destinationPeaks(context) {
   return JSON.parse(context.serialize(context.manifest)).capacity.targets[context.target].destinations;
-}
-
-async function assertNothingOutsideStaging(context, stagingPrefix, allowed = []) {
-  const outside = (await tree(context.root)).filter((entry) =>
-    !fixtureRoots.some((root) => entry.startsWith(root))
-    && !fixtureFiles.includes(entry)
-    && !(stagingPrefix && entry.startsWith(stagingPrefix))
-    && !allowed.some((prefix) => entry.startsWith(prefix)));
-  assert.deepEqual(outside, [], `files outside staging and the Astrid roots: ${outside.join(', ')}`);
 }
 
 async function stagingDirectories(directory) {
@@ -176,29 +166,62 @@ test('POSIX preflight refuses a manifest without any capacity record', () => sce
 test('POSIX confines downloads, caches and child-process temporaries to one staging directory', () => scenario(async (context) => {
   const temporary = path.join(context.root, 'confined-tmp');
   await mkdir(temporary);
-  const record = path.join(os.tmpdir(), `astrid-env-${process.pid}.json`);
+  const record = path.join(os.tmpdir(), `astrid-env-${process.pid}.jsonl`);
+  // Each sandbox command can reuse the same pid, so never append to an old run.
+  await rm(record, { force: true });
   const release = path.join(context.root, 'release-stage');
+  const before = await tree(context.root);
   const child = await context.start('/bin/sh', [installer], {
     TMPDIR: temporary, MOCK_STAGE_RELEASE: release, MOCK_RECORD_ENV: record, MOCK_STAGE_BYTES: '4096',
   });
   const output = observe(child);
+  // Capture while the child is blocked, then assert only after it has exited, so
+  // a failing assertion cannot leave a child behind.
+  let staging = [];
+  let recordText = '';
+  let additions = [];
+  let stagedBytes = 0;
   try {
     await output.until('Installing Astrid.');
-    const staging = (await stagingDirectories(temporary)).map((name) => path.join(temporary, name));
-    assert.equal(staging.length, 1, 'exactly one staging directory');
-    assert.equal(await stat(path.join(staging[0], 'mock-stage-bytes.bin')).then((info) => info.size).catch(() => 0), 4096,
-      'a child-process temporary lands inside staging');
-    const recorded = JSON.parse(await readFile(record, 'utf8'));
-    for (const name of ['TMPDIR', 'TMP', 'TEMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache']) {
-      assert.ok(recorded[name]?.startsWith(staging[0]), `${name} is ${recorded[name]}`);
-    }
-    await assertNothingOutsideStaging(context, `${path.relative(context.root, staging[0])}/`, [`${path.relative(context.root, temporary)}/`]);
+    staging = (await stagingDirectories(temporary)).map((name) => path.join(temporary, name));
+    recordText = await readFile(record, 'utf8');
+    additions = (await tree(context.root)).filter((entry) => !before.includes(entry));
+    stagedBytes = await stat(path.join(staging[0], 'mock-stage-bytes.bin')).then((info) => info.size).catch(() => 0);
   } finally { await writeFile(release, 'continue'); }
   const result = await output.result;
   assert.equal(result.code, 0, result.stderr);
+  assert.equal(staging.length, 1, 'exactly one staging directory');
+  assert.equal(stagedBytes, 4096, 'a child-process temporary lands inside staging');
+  // Every mock child, not just the last one, sees every variable the installer
+  // claims to redirect. Removing XDG_CACHE_HOME (or any other export) from
+  // public/install fails here.
+  const records = recordText.trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(records.length >= 2, `only ${records.length} mock children recorded`);
+  for (const recorded of records) {
+    for (const name of ['TMPDIR', 'TMP', 'TEMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache', 'XDG_CACHE_HOME']) {
+      assert.ok(recorded[name]?.startsWith(staging[0]), `${name} is ${recorded[name]}`);
+    }
+  }
+  // Scan the whole fixture, data/, cache/ and home/ included: no stray write
+  // may land anywhere but staging, the admitted log or the bootstrap tree.
+  const stagingPrefix = `${path.relative(context.root, staging[0])}/`;
+  const bootstrapPrefix = path.relative(context.root, context.bootstrap);
+  const logPrefix = path.relative(context.root, path.dirname(context.env.MOCK_LOG));
+  const within = (entry, prefix) => {
+    const name = entry.replace(/\/$/, '');
+    return name === prefix || name.startsWith(`${prefix}/`) || `${prefix}/`.startsWith(`${name}/`);
+  };
+  const outside = additions.filter((entry) => !entry.startsWith(stagingPrefix)
+    && !fixtureFiles.includes(entry)
+    && !within(entry, bootstrapPrefix)
+    && !within(entry, logPrefix));
+  assert.deepEqual(outside, [], `files outside staging and the Astrid roots: ${outside.join(', ')}`);
+  assert.deepEqual(additions.filter((entry) => entry.startsWith('cache/')), [], 'XDG cache is redirected to staging');
+  assert.deepEqual(additions.filter((entry) => entry.startsWith('home/') && !within(entry, logPrefix)), [], 'home is untouched');
+  assert.deepEqual(additions.filter((entry) => entry.startsWith('data/') && !within(entry, bootstrapPrefix)), [], 'data is untouched');
   assert.match(result.stdout, /Astrid is ready\./);
   assert.deepEqual(await stagingDirectories(temporary), [], 'staging is removed on success');
-}));
+}))
 
 test('POSIX removes staging after a failed install', () => scenario(async (context) => {
   const temporary = path.join(context.root, 'failed-tmp');
@@ -255,6 +278,86 @@ test('POSIX caps every download by the remaining budget', () => scenario(async (
     assert.ok(Number.isSafeInteger(cap) && cap > 0, JSON.stringify(call));
     assert.ok(cap <= free, `cap ${cap} exceeds the ${free} bytes available`);
   }
+}));
+
+test('POSIX uninstall succeeds on a full disk because it skips the free-space preflight', () => scenario(async (context) => {
+  const temporary = path.join(context.root, 'full-tmp');
+  await mkdir(temporary);
+  // The fixture's df reports a volume with no free bytes at all.
+  await refuseWithVolume(context, { directory: temporary, mount: '/full-disk', free: 0 });
+  const result = await run(context, ['--uninstall'], { TMPDIR: temporary, MOCK_REMOVE_BOOTSTRAP: '1' });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), `${preparation}\nAstrid was uninstalled.`);
+  assert.doesNotMatch(result.stderr, /doesn't have enough free disk space/);
+  assert.deepEqual(await stagingDirectories(temporary), [], 'staging is removed on success');
+}));
+
+test('POSIX --update is still refused by a short volume, truthfully', () => scenario(async (context) => {
+  const temporary = path.join(context.root, 'short-tmp');
+  await mkdir(temporary);
+  await refuseWithVolume(context, { directory: temporary, mount: '/short-disk', free: 0 });
+  const result = await run(context, ['--update'], { TMPDIR: temporary });
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /Astrid couldn't finish\. Your work is kept\./);
+  assert.match(result.stderr, /This computer doesn't have enough free disk space to install Astrid:/);
+  assert.match(result.stderr, /\/short-disk needs [0-9]+ bytes; 0 bytes available\./);
+  assert.deepEqual(await stagingDirectories(temporary), []);
+  assert.equal((await context.calls()).filter((args) => args.includes('-m')).length, 0, 'the core never runs');
+}));
+
+for (const [signal, code] of [['SIGHUP', 129], ['SIGTERM', 143]]) {
+  test(`POSIX exits ${code} on ${signal} and removes staging once the child finishes`, () => scenario(async (context) => {
+    const temporary = path.join(context.root, `${signal.toLowerCase()}-tmp`);
+    await mkdir(temporary);
+    const release = path.join(context.root, `release-${signal}`);
+    const child = await context.start('/bin/sh', [installer], { TMPDIR: temporary, MOCK_STAGE_RELEASE: release });
+    const output = observe(child);
+    try {
+      await output.until('Installing Astrid.');
+      assert.equal((await stagingDirectories(temporary)).length, 1, 'staging exists while the child runs');
+      child.kill(signal);
+    } finally { await writeFile(release, 'continue'); }
+    const result = await output.result;
+    assert.equal(result.code, code, result.stderr);
+    assert.deepEqual(await stagingDirectories(temporary), [], 'staging is removed after the signal');
+    assert.doesNotMatch(result.stderr, /Astrid couldn't finish/);
+  }));
+}
+
+// Only wget exists on this machine: no curl, so the capped-download fallback runs.
+async function wgetOnlyPath(context) {
+  const directory = path.join(context.root, 'wget-only-bin');
+  await mkdir(directory, { recursive: true });
+  for (const folder of ['/bin', '/usr/bin']) {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      if (entry.name === 'curl' || entry.name === 'wget') continue;
+      const target = path.join(folder, entry.name);
+      try { await access(target, 1); } catch { continue; }
+      await symlink(target, path.join(directory, entry.name)).catch(() => {});
+    }
+  }
+  await writeFile(path.join(directory, 'wget'), await readFile(path.join(context.root, 'bin/wget')), { mode: 0o755 });
+  return directory;
+}
+
+test('POSIX wget fallback checks Content-Length before a download and refuses what cannot fit', () => scenario(async (context) => {
+  const arguments_ = path.join(context.root, 'wget-args.jsonl');
+  const localManifest = path.join(context.root, 'local-wget-manifest.json');
+  await writeFile(localManifest, context.serialize(context.manifest));
+  const result = await context.run('/bin/sh', [installer, '--manifest', localManifest], {
+    PATH: await wgetOnlyPath(context),
+    MOCK_WGET_ARGS: arguments_,
+    MOCK_WGET_SPIDER_LENGTH: String(64 * 1024 * 1024 * 1024),
+    // A mismatching uv forces the bootstrap to download uv.sh through wget.
+    MOCK_UV_VERSION: 'uv 0.0.1',
+  });
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /Astrid couldn't finish\. Your work is kept\./);
+  assert.match(result.stderr, /A download needs [0-9]+ bytes, but only [0-9]+ bytes remain in this install's disk budget\./);
+  const calls = (await readFile(arguments_, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(calls.some((call) => call.includes('--spider')), JSON.stringify(calls));
+  const downloads = calls.filter((call) => call.includes('-O') && call[call.indexOf('-O') + 1] !== '-');
+  assert.deepEqual(downloads, [], `no file download after the refusal: ${JSON.stringify(downloads)}`);
 }));
 
 test('PowerShell source measures every target volume after the admitted roots and bounds the refusal log', async () => {

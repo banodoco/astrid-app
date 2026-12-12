@@ -24,8 +24,8 @@ if args == ['--version']:
     print(os.environ.get('MOCK_UV_VERSION', 'uv 0.11.32 (x86_64-unknown-linux-gnu)'))
     sys.exit(0)
 if os.environ.get('MOCK_RECORD_ENV'):
-    names = ['TMPDIR', 'TMP', 'TEMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache']
-    pathlib.Path(os.environ['MOCK_RECORD_ENV']).write_text(json.dumps({name: os.environ.get(name) for name in names}))
+    names = ['TMPDIR', 'TMP', 'TEMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache', 'XDG_CACHE_HOME']
+    with open(os.environ['MOCK_RECORD_ENV'], 'a') as stream: stream.write(json.dumps({name: os.environ.get(name) for name in names}) + '\\n')
 if args[:2] == ['python', 'install']:
     while os.environ.get('MOCK_PYTHON_RELEASE') and not pathlib.Path(os.environ['MOCK_PYTHON_RELEASE']).exists(): time.sleep(0.01)
     if os.environ.get('MOCK_STAGE_BYTES'):
@@ -152,7 +152,7 @@ export async function fixture() {
     MOCK_CALLS: path.join(root, 'calls.jsonl'),
     MOCK_LOG: installLog,
   };
-  for (const key of ['MOCK_PYTHON_EXIT', 'MOCK_CORE_EXIT', 'MOCK_REMOVE_BOOTSTRAP', 'MOCK_FETCH_EXIT', 'MOCK_VOLUME_BYTES', 'MOCK_UV_VERSION', 'MOCK_STAGE_RELEASE', 'MOCK_INTERRUPTED', 'MOCK_CORE_RAW_EXIT', 'MOCK_CORE_APPEND_LOG', 'MOCK_REQUIRE_TTY', 'MOCK_CORE_DISK_FAILURE', 'MOCK_UNICODE_OUTPUT', 'MOCK_ACL_FAILURE', 'MOCK_PYTHON_RELEASE', 'MOCK_CORE_RECEIPT', 'MOCK_STAGE_BYTES', 'MOCK_RECORD_ENV', 'MOCK_CURL_ARGS', 'MOCK_UNMEASURABLE']) delete env[key];
+  for (const key of ['MOCK_PYTHON_EXIT', 'MOCK_CORE_EXIT', 'MOCK_REMOVE_BOOTSTRAP', 'MOCK_FETCH_EXIT', 'MOCK_VOLUME_BYTES', 'MOCK_UV_VERSION', 'MOCK_STAGE_RELEASE', 'MOCK_INTERRUPTED', 'MOCK_CORE_RAW_EXIT', 'MOCK_CORE_APPEND_LOG', 'MOCK_REQUIRE_TTY', 'MOCK_CORE_DISK_FAILURE', 'MOCK_UNICODE_OUTPUT', 'MOCK_ACL_FAILURE', 'MOCK_PYTHON_RELEASE', 'MOCK_CORE_RECEIPT', 'MOCK_STAGE_BYTES', 'MOCK_RECORD_ENV', 'MOCK_CURL_ARGS', 'MOCK_UNMEASURABLE', 'MOCK_WGET_ARGS', 'MOCK_WGET_SPIDER_LENGTH']) delete env[key];
   await writeFile(path.join(bootstrap, 'uv'), mockUv, { mode: 0o755 });
   await writeFile(path.join(bin, 'curl'), `#!/usr/bin/env python3
 import json, os, pathlib, shutil, sys
@@ -167,6 +167,24 @@ if '--output' in sys.argv:
 else:
     # A preflight download reads the manifest on stdout: nothing is written.
     sys.stdout.buffer.write(pathlib.Path(os.environ['MOCK_MANIFEST']).read_bytes())
+`, { mode: 0o755 });
+  await writeFile(path.join(bin, 'wget'), `#!/usr/bin/env python3
+import json, os, pathlib, shutil, sys
+if os.environ.get('MOCK_WGET_ARGS'):
+    with open(os.environ['MOCK_WGET_ARGS'], 'a') as stream: stream.write(json.dumps(sys.argv[1:]) + '\\n')
+if '--spider' in sys.argv:
+    # A HEAD/--spider request answers with the headers wget -S would print.
+    if os.environ.get('MOCK_WGET_SPIDER_LENGTH'):
+        print('  Content-Length: ' + os.environ['MOCK_WGET_SPIDER_LENGTH'], file=sys.stderr)
+        sys.exit(0)
+    sys.exit(1)
+if any(argument.endswith('/developer-manifest.json') or argument.endswith('/install-manifest.json') for argument in sys.argv):
+    pathlib.Path(os.environ['MOCK_FETCHED']).write_text(sys.argv[-1])
+output = sys.argv[sys.argv.index('-O') + 1] if '-O' in sys.argv else None
+if output == '-':
+    sys.stdout.buffer.write(pathlib.Path(os.environ['MOCK_MANIFEST']).read_bytes())
+elif output:
+    shutil.copyfile(os.environ['MOCK_MANIFEST'], output)
 `, { mode: 0o755 });
   env.MOCK_FETCHED = path.join(root, 'fetched-url');
   const peaks = { ...fixturePeaks };
@@ -311,7 +329,7 @@ Copy-Item -LiteralPath $env:MOCK_UV_SOURCE -Destination (Join-Path $env:UV_UNMAN
 '@)
     } else {
         if ($Uri.EndsWith('/developer-manifest.json') -or $Uri.EndsWith('/install-manifest.json')) { [IO.File]::WriteAllText($env:MOCK_FETCHED, $Uri) }
-        if ($OutFile) { Copy-Item $env:MOCK_MANIFEST $OutFile } else { Get-Content -Raw -Encoding UTF8 $env:MOCK_MANIFEST }
+        if ($OutFile) { Copy-Item $env:MOCK_MANIFEST $OutFile } else { [pscustomobject]@{ Content = (Get-Content -Raw -Encoding UTF8 $env:MOCK_MANIFEST) } }
     }
 }
 if ($env:MOCK_PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE = $env:MOCK_PROCESSOR_ARCHITECTURE }

@@ -252,7 +252,7 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  const observer=new ResizeObserver(resize);observer.observe(canvas);resize()
  function activate(id:string){if(id&&!paused){forget();state.tap(id);refresh()}}
  return {
-   actions,activate,pick,
+   actions,activate,pick,steer:state.steer,
    setSky(hours:number,darkness:number,dawn:number,dusk:number){
      state.sky({hours,darkness,dawn,dusk});refresh()
    },

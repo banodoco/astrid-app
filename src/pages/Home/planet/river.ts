@@ -1,4 +1,3 @@
-import {dist as hoursApart} from './score'
 import * as T from 'three'
 import {elevation,heightAt,waterLevel,riverCourse,course} from './relief'
 import {anchor,ball,box,cyl,ease,fuse,group,hit,place,shadow,type Update} from './kit'
@@ -192,20 +191,19 @@ export function buildRiver(world:T.Group):Update {
     const r=sample.length()
     return 1+elevation(sample.normalize())-r
   }
-  let walk=-1,heading=-34,previousHour=NaN,held=0,stride=0
+  let walk=-1,heading=-34,stride=0
   let lastTap=-Infinity,lastCrest=-Infinity,splash=-Infinity,jump=false
   return f=>{
-    const gone=f.hour>=f.dusk-.5||f.hour<f.dawn+2
+    const hour=f.routine(1.8)
+    const gone=hour>=f.dusk-.5||hour<f.dawn+2
     // Only the first frame resolves the schedule outright. Even beyond the
     // river's horizon, his cap and porch can still clear the crest of the hill.
     if(walk<0) {
       walk=gone?8:0
       heading=gone?90:-34
     }
-    if(hoursApart(f.hour,previousHour)>.003)held=.4
-    previousHour=f.hour
-    held=Math.max(0,held-f.dt)
-    const dt=held>0||f.focus==='turn'?0:f.dt
+    const requested=f.hour>=f.dusk-.5||f.hour<f.dawn+2
+    const dt=requested!==gone||f.focus==='turn'?0:f.dt
     const direction=gone?1:-1
     const previous=walk
     const aim=gone?98:-82

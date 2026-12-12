@@ -370,45 +370,32 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(window.location.pathname).toBe('/home');
   });
 
-  it('captures the pullback once and releases its pose when the room switches', async () => {
+  it('starts the room fade immediately without moving the live planet', async () => {
     window.history.replaceState(null, '', '/vision');
     render(<PublicAstridSite />);
     deferTransitions();
     const stage = document.querySelector<HTMLElement>('.planet-stage')!;
     stage.parentElement!.dataset.live = '';
-    let landed!: () => void;
-    const finished = new Promise<void>(resolve => { landed = resolve; });
-    const cancel = vi.fn();
-    const animate = vi.fn(() => ({ finished, cancel }));
+    const animate = vi.fn();
     Object.defineProperty(stage, 'animate', { value: animate });
     fireEvent.click(screen.getByRole('link', { name: 'Astrid home' }));
-    expect(animate).toHaveBeenCalledOnce();
-    expect(transitions).toHaveLength(0);
-    expect(stage.isConnected).toBe(true);
-    await act(async () => { landed(); await finished; });
+    expect(animate).not.toHaveBeenCalled();
     expect(transitions).toHaveLength(1);
-    expect(cancel).not.toHaveBeenCalled();
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('crossfade');
+    expect(stage.isConnected).toBe(true);
     await update(transitions[0]);
-    expect(cancel).toHaveBeenCalledOnce();
     expect(stage.isConnected).toBe(false);
     await finish(transitions[0]);
   });
 
-  it('cancels the departing camera on a quick reversal', async () => {
+  it('keeps the original planet on a quick reversal before capture', async () => {
     window.history.replaceState(null, '', '/vision');
     render(<PublicAstridSite />);
     deferTransitions();
     const stage = document.querySelector<HTMLElement>('.planet-stage')!;
-    stage.parentElement!.dataset.live = '';
-    let cancelMove!: () => void;
-    const finished = new Promise<void>(resolve => { cancelMove = resolve; });
-    const cancel = vi.fn(cancelMove);
-    Object.defineProperty(stage, 'animate', { value: () => ({ finished, cancel }) });
     fireEvent.click(screen.getByRole('link', { name: 'Astrid home' }));
     historyAt('/vision');
-    await act(async () => { await Promise.resolve(); });
-    expect(cancel).toHaveBeenCalledOnce();
-    expect(transitions).toHaveLength(1);
+    expect(transitions[0].skipTransition).toHaveBeenCalledOnce();
     await update(transitions[0]);
     await finish(transitions[0]);
     expect(document.querySelector('.planet-stage')).toBe(stage);

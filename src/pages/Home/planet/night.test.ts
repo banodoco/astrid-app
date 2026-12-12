@@ -14,6 +14,10 @@ import {collision} from './collisionProbe'
 import {elevation} from './relief'
 
 const sky=(hours:number)=>({hours,dawn:6,dusk:18,darkness:1})
+// Acceptance is staggered. Include the wait in the sampled window, so the
+// first step is still observed and the last stride is never cut off.
+const wait={Oriel:1.42,Sable:1.1,Fern:1.64,Sienna:1.24,Fennec:1.82}
+const frames=(delay:number,travel:number,dt=.05)=>Math.ceil((delay+travel)/dt)
 function garden(hour=3.5) {
   const world=new T.Group()
   const run=buildNight(world),s=score(sky(hour))
@@ -96,36 +100,55 @@ describe('Sheep at the bell',()=>{
 
 describe('Sleep routes stay continuous during a turn',()=>{
   it.each([
+    ['Sable',9,17],['Sienna',0,8],['Fennec',0,9],['Fern',21,18],
+  ] as const)('waits for %s’s own wake-up delay before emerging',(name,bedtime,awake)=>{
+    const {turn,get,advance}=garden(bedtime)
+    const actor=get(name)
+    turn(awake)
+    advance(wait[name]-.1)
+    expect(actor.visible).toBe(false)
+    advance(.1)
+    expect(actor.visible).toBe(true)
+  })
+  it.each([
     ['Oriel',4,4.5,6],['Sable',8,8.6,9.3],['Sienna',21.9,22.2,2.7],
     ['Fennec',23.5,.1,2.7],['Fern',19,20.5,1],
   ] as const)('keeps %s on the route through a turn and reversal',(name,awake,asleep,edge)=>{
     const {turn,get,advance}=garden(awake)
     const resident=get(name)
+    if(name==='Fern')advance(2.2) // Let Fern reach the listening spot before measuring the return.
     expect(resident.visible).toBe(true)
-    turn(asleep);advance(1.75)
+    turn(asleep);advance(wait[name]-.1)
+    const start=resident.position.clone()
+    advance(1.45)
     const pos=resident.position.clone(),q=resident.quaternion.clone()
+    expect(pos.distanceTo(start)).toBeGreaterThan(.01)
     turn(edge)
     expect(resident.visible).toBe(true)
     expect(resident.position.distanceTo(pos)).toBeLessThan(.02)
     turn(awake)
     expect(resident.quaternion.angleTo(q)).toBeLessThan(.45)
-    advance(3)
+    advance(wait[name]+3.5)
     expect(resident.visible).toBe(true)
-    turn(asleep);advance(5.3)
+    expect(resident.position.distanceTo(start)).toBeLessThan(.01)
+    turn(asleep);advance(wait[name]+4.9)
     expect(resident.visible).toBe(name==='Oriel')
+    expect(resident.position.distanceTo(start)).toBeGreaterThan(.1)
   })
 })
 
 describe('Overnight routes',()=>{
   it('takes Fern around the seed from either side and pauses when the dial moves',()=>{
-    for(const seconds of [0,6.9,12]){
+    for(const seconds of [0,5.7,12]){
       const {get,turn,advance}=garden(18)
       advance(seconds)
       const fern=get('Fern')
       turn(20.3)
-      for(let i=0;i<105;i++){
-        if(i===41){
+      for(let i=0;i<frames(wait.Fern,5.4);i++){
+        if(i===frames(wait.Fern,1.65)){
           const p=fern.position.clone()
+          expect(p.z).toBeGreaterThan(-.10)
+          expect(Math.abs(p.z)).toBeGreaterThan(.01)
           for(const hour of [22.8,23.99,.01,3.8,8.5,10,20.3])turn(hour)
           expect(fern.position.distanceTo(p)).toBeLessThan(.001)
         }
@@ -145,7 +168,7 @@ describe('Overnight routes',()=>{
     const route=(hour:number)=>{
       turn(hour)
       let prev=oriel.position.clone(),q=oriel.quaternion.clone()
-      for(let i=0;i<120;i++){
+      for(let i=0;i<frames(wait.Oriel,5.6);i++){
         advance(.05)
         ledge.parent!.updateWorldMatrix(true,true)
         const {x,z,y}=oriel.position
@@ -182,12 +205,14 @@ describe('Overnight routes',()=>{
     const {get,turn,advance}=garden(21)
     function inspectPassage(hour:number){
       turn(hour)
-      for(let i=0;i<110;i++){
+      const crossed=new Set<string>()
+      for(let i=0;i<frames(wait.Fennec,5.1);i++){
         advance(.05)
         for(const [name,door] of [['Sienna','Study door'],['Fennec','Loft door']]){
           const {x,z}=get(name).position
           expect(z).toBeGreaterThan(.032)
           if(z>.205&&z<.249){
+            crossed.add(name)
             expect(Math.abs(Math.abs(x)-.09)).toBeLessThan(.013)
             expect(Math.abs(get(door).position.x)).toBeLessThan(.02)
           }
@@ -212,6 +237,7 @@ describe('Overnight routes',()=>{
           }
         }
       }
+      expect([...crossed]).toEqual(hour===0?['Sienna','Fennec']:hour===8?['Sienna']:['Fennec'])
     }
     inspectPassage(0)
     for(const name of ['Sienna','Fennec']){
@@ -228,7 +254,11 @@ describe('Overnight routes',()=>{
     const {get,world,turn,advance,s}=garden(21)
     const studio=get('Studio')
     s.tap('studio')
-    for(const [hour,steps] of [[21,17],[0,20],[21,20],[0,36],[21,20],[0,20],[21,36]]){
+    const complete=frames(wait.Fennec,5,.15)
+    // A reversal on the way out leads back to the outbound starting
+    // position, one tail length closer to the door than the sleeping spot.
+    for(const [hour,steps,endZ] of [[21,17],[0,20],[21,complete,.073],[0,complete,.377],
+      [21,20],[0,complete,.326],[21,complete,.073]] as const){
       turn(hour)
       for(let i=0;i<steps;i++){
         advance(.15)
@@ -238,12 +268,24 @@ describe('Overnight routes',()=>{
           expect(hit?.point,name+' at '+hour+' step '+i).toBeUndefined()
         }
       }
+      for(const name of ['Sienna','Fennec']){
+        const actor=get(name)
+        if(steps===20){
+          expect(actor.visible).toBe(true)
+          expect(actor.position.z).toBeGreaterThan(.08)
+          expect(actor.position.z).toBeLessThan(.32)
+        }else if(endZ!==undefined){
+          expect(actor.visible).toBe(hour===21)
+          expect(actor.position.z).toBeCloseTo(endZ)
+        }
+      }
     }
   },15000)
   it('uses the open ends of both burrows and keeps all five walkers above the terrain',()=>{
     const {get,world,turn,advance}=garden(3.5)
     const p=new T.Vector3()
-    for(const [hour,steps] of [[9,108],[17,105],[21,110],[18,57],[21,47],[0,110],[8,110]]){
+    const complete=frames(wait.Fennec,5.1)
+    for(const [hour,steps] of [[9,complete],[17,complete],[21,complete],[18,57],[21,47],[0,complete],[8,complete]]){
       turn(hour)
       for(let i=0;i<steps;i++){
         advance(.05)
@@ -325,13 +367,14 @@ function publicCamera(){
 }
 describe('Midnight proportions',()=>{
   it('can see Oriel cross the whole ledge at dawn and emerge on the evening side',()=>{
-    const {rotate,advance,exposed}=publicCamera()
+    const {rotate,advance,exposed,get}=publicCamera()
     for(const hour of [4.25,22]){
       rotate(hour)
-      for(let i=0;i<27;i++){
+      for(let i=0;i<frames(wait.Oriel,5,.2);i++){
         advance(.2)
         expect(exposed('Oriel'),hour+' at '+(i+1)*.2).toBe(true)
       }
+      expect(get('Oriel').position.z).toBeCloseTo(hour===22?0:-.088)
     }
   })
   it('keeps the short scope pinned to the tripod and the eyecup and lever within reach',()=>{
@@ -372,10 +415,11 @@ describe('Midnight proportions',()=>{
     checkGrip()
     for(const hour of [4.5,4]){
       turn(hour)
-      for(let i=0;i<26;i++){
+      for(let i=0;i<frames(wait.Oriel,4.8,.2);i++){
         advance(.2)
         expect(point(telescope).distanceTo(point(stand,0,.155))).toBeLessThan(.001)
       }
+      expect(telescope.position.y).toBeCloseTo(hour===4?.114:.114*.31)
     }
     checkGrip()
     s.f.elapsed=id=>id==='stars'?85.3:0
@@ -461,14 +505,18 @@ describe('Resident continuity at the old visibility cutoffs',()=>{
   ] as const)('keeps %s in place while turning across the back of the globe',(name,awake,bedtime,far)=>{
     const {turn,get,advance}=garden(awake)
     const actor=get(name)
-    turn(bedtime);advance(2.2)
+    if(name==='Fern')advance(2.2)
+    turn(bedtime);advance(wait[name]-.1)
+    const start=actor.position.clone()
+    advance(1.9)
     const position=actor.position.clone(),heading=actor.quaternion.clone()
+    expect(position.distanceTo(start)).toBeGreaterThan(.01)
     turn(far);turn(awake)
     expect(actor.visible).toBe(true)
     expect(actor.position.distanceTo(position)).toBeLessThan(.001)
     expect(actor.quaternion.angleTo(heading)).toBeLessThan(.01)
     let step=0,swing=0
-    for(let i=0;i<80;i++){
+    for(let i=0;i<frames(wait[name],4);i++){
       advance(.05)
       step=Math.max(step,actor.position.distanceTo(position))
       swing=Math.max(swing,actor.quaternion.angleTo(heading))
@@ -478,5 +526,6 @@ describe('Resident continuity at the old visibility cutoffs',()=>{
     expect(step).toBeLessThan(.021)
     expect(swing).toBeLessThan(.46)
     expect(actor.visible).toBe(true)
+    expect(actor.position.distanceTo(start)).toBeLessThan(.01)
   })
 })

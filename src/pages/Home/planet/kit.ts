@@ -1,6 +1,10 @@
 import * as T from 'three'
 import {heightAt} from './relief'
-export type Frame={hour:number, day:number, dawn:number,dusk:number,t:number,dt:number,mill:number,home:number,away:boolean,crest:number,focus:string,linger:(id:string)=>number,age:(id:string)=>number,near:(center:number,range?:number)=>boolean,elapsed:(id:string)=>number}
+export type Frame={
+  // The longitude and light are immediate. Routines sample an hour only
+  // once the visitor has stopped steering for their own reaction time.
+  routine:(delay:number)=>number,
+  hour:number, day:number, dawn:number,dusk:number,t:number,dt:number,mill:number,home:number,away:boolean,crest:number,focus:string,linger:(id:string)=>number,age:(id:string)=>number,near:(center:number,range?:number)=>boolean,elapsed:(id:string)=>number}
 export type Update=(f:Frame)=>void
 export function anchor(parent:T.Object3D, lon:number,lat:number, yaw=0,h=0):T.Group{
  const a=group(parent);return place(a,lon,lat,yaw,h)

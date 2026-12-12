@@ -15,7 +15,7 @@ function setup({ allowCoast = true, reducedMotion = false, pointerType = 'mouse'
   if (wrapped) canvas.appendChild(target);
   const d = 300 / globeRatio;
   vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, d, d));
-  const actions = { capture: vi.fn(), tap: vi.fn() };
+  const actions = { steer: vi.fn(), capture: vi.fn(), tap: vi.fn() };
   const announce = vi.fn();
   let callback: FrameRequestCallback | undefined;
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => { callback = fn; return 1; });
@@ -325,3 +325,20 @@ it('preserves earlier movement as the planet grows under a drag', () => {
   pointer('up', 60);
   expect(frame()).toBeCloseTo(1.3);
 });
+
+it('counts inertia, a held brake and cancellation as part of the same turn',()=>{
+ const {pointer,actions,flick,frame}=setup()
+ flick()
+ frame(90);frame(120)
+ expect(actions.steer.mock.calls).toEqual([[true]])
+ pointer('down',0,0,130)
+ frame(5000)
+ expect(actions.steer.mock.calls).toEqual([[true]])
+ pointer('up',0,0,5100)
+ expect(actions.steer.mock.calls).toEqual([[true],[false]])
+ flick()
+ for(let n=0;n<100;n++)frame(5200+n*17)
+ expect(actions.steer.mock.calls).toEqual([[true],[false],[true],[false]])
+ pointer('down');pointer('move',15);pointer('cancel')
+ expect(actions.steer).toHaveBeenLastCalledWith(false)
+})

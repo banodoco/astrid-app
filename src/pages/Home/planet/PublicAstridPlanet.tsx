@@ -30,7 +30,7 @@ const labels: Record<string, string> = {
   mill: 'Waterwheel', fish: 'Riverbank', tea: 'Tea table', meadow: 'Meadow', maple: 'Maple', ball: 'Stitched ball',
   elder: 'Elder', stars: 'Telescope', rose: 'Rose', sheep: 'Sheep', seed: 'Split seed', studio: 'Studio',
   derrick: 'Derrick', hand: 'Helping hand', monolith: 'Monolith', library: 'Flying library',
-  courier: 'Courier', plane: 'Plane', moth: 'Moth', quarry: 'Quarry', door: 'Hillside door',
+  swifts: 'Swifts', courier: 'Courier', plane: 'Plane', moth: 'Moth', quarry: 'Quarry', door: 'Hillside door',
   balloons: 'Library balloons', cave: 'Cave paintings', samara: 'Winged seed',
 };
 const places = ['The telescope ridge', 'The rose garden', 'The elder’s shore', 'The meadow',
@@ -232,6 +232,7 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
     const announce = () => setAnnouncement(formatHour(session.getSnapshot().hours));
     // Keep the same pointer capture when the poster gives way to the live canvas.
     return attachDial(surface, session, {
+      steer: active => target.current?.steer(active),
       tap: (x, y) => target.current?.tap(x, y),
       capture(x, y) {
         const id = target.current?.pick(x, y);

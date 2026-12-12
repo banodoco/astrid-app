@@ -69,6 +69,7 @@ clips = [
         "Across the sill",
         "Watch the twins take turns at the mill cottage door.",
     ),
+    ("Page", "roadmap", "From hillside to roadmap", "Watch the bank through the panel, then follow the last lines beside Strategy as the blur clears."),
     (
         "Page",
         "edge",
@@ -111,6 +112,7 @@ clips = [
         "Phone arrival",
         "Check the rising horizon and the space between the story and the next chapter.",
     ),
+    ("Sky", "skyroute", "The morning circuit", "Watch the swifts bank over the ridge and the plane leave the rails without a tap."),
     (
         "Sky",
         "plane",
@@ -123,6 +125,8 @@ clips = [
         "The flying library",
         "Watch the balloons rise before the cabin, then follow the shadow across the ground to the far dock.",
     ),
+    ("Hills", "wait", "A slow start", "Watch the quarry after sunrise. The sculptors pause before turning toward their work."),
+    ("Hills", "chisel", "The apprentice", "Follow the mallet through two strikes and watch the apprentice copy the gesture."),
     (
         "Hills",
         "quarry",
@@ -165,6 +169,7 @@ clips = [
         "Field notes",
         "Watch the movement between the instrument and the page.",
     ),
+    ("Meadow", "leaf", "One more catch", "Watch Ash toss and catch the leaf on each tap."),
     (
         "Meadow",
         "ball",

@@ -205,7 +205,7 @@ function tea(world:T.Group):Update {
   let sipClock=0,last=0,stepsP=0,stepsM=0
   let previousP=0,previousM=0
   return (f:Frame)=>{
-    const atHome = f.hour>=f.dusk+.5 || f.hour<f.dawn+65/60
+    const atHome = f.routine(1.72)>=f.dusk+.5 || f.routine(1.72)<f.dawn+65/60
     const awake = f.elapsed('tea')
     const tap = f.age('tea')
     if(route<0) route=atHome?10:0
@@ -402,7 +402,7 @@ function meadow(world:T.Group):Update {
     const invite=f.near(9.5,.76)||tap<3||(play%39>3&&play%39<13)
     const dt=Math.min(f.dt,Math.max(0,time-last))
     last=time
-    const resting=f.hour>=f.dusk-1/3 || f.hour<f.dawn+35/60
+    const resting=f.routine(1.28)>=f.dusk-1/3 || f.routine(1.28)<f.dawn+35/60
     // The den is visible at dawn. Stagger the three exits and finish each lap
     // around the rim instead of drawing a straight chord across the water.
     if(dawnWalk===undefined)dawnWalk=resting?0:8
@@ -436,17 +436,21 @@ function meadow(world:T.Group):Update {
       const rx=.249+.075*wide-cut+i*.008, rz=.175+.061*wide-cut+i*.008
       const atDoor=i*1.24
       const departure=ease(dawnWalk,atDoor,atDoor+1.42)
-      const route=ease(dawnWalk,atDoor+1.16,atDoor+5.52)
+      // Bramble takes the southern bend first, leaving the den’s north
+      // approach open while Clover crosses from the inner lane.
+      const route=ease(dawnWalk,atDoor+(i===0?2.45:1.16),atDoor+5.52)
       r.m.root.visible=departure>0
       if(!r.m.root.visible){r.entry(r.m.root,0);continue}
       const a=r.angle
       if(route<1){
         // The middle runner cuts inside. The last takes the outer shoulder,
         // keeping three distinct lanes all the way to the mouth of the den.
-        const lane=[-.14,-1.55,-.88][i]
+        const lane=[.22,-1.55,-.88][i]
         const arc=Math.atan2(Math.sin(a-lane),Math.cos(a-lane))
         const b=lane+arc*route
-        const offset=[0,-.025,.066][i]*(1-ease(route,.71,1))
+        // Restore Clover’s rim radius before taking the inside track. A paw
+        // dipped at sunset must not send the return route through the water.
+        const offset=[.005,cut-.067,.092][i]*(1-ease(route,.76,1))
         const lon=59+(37.5+(rx+offset)*Math.cos(b)*59-59)*departure
         // Clover uses the north side of the mound while Bramble is crossing
         // the worn patch below. Both meet the same den once the lane is free.
@@ -719,7 +723,7 @@ function maple(world:T.Group):Update {
   let comingBack=false,hasReturned=false
   return f=>{
     const yawDt=f.focus==='turn'?0:f.dt
-    const asleep=f.hour>=f.dusk+.25||f.hour<f.dawn+.75
+    const asleep=f.routine(1.15)>=f.dusk+.25||f.routine(1.15)<f.dawn+.75
     if(threshold===undefined)threshold=asleep?0:7
     if(f.focus!=='turn')threshold=Math.max(0,Math.min(7,threshold+(asleep?-1:1)*f.dt))
     const time=f.elapsed('maple')
@@ -828,24 +832,59 @@ function elder(world:T.Group):Update {
   const leaf=group(ledge)
   leaf.name='ash-leaf'
   const rootThreshold=new T.Vector3(-.128,.041,.025)
-  let catchLeaf=0
+  const hand=new T.Vector3(),home=new T.Vector3(.056,.026,.015)
+  const seated=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),-22*pi/180)
+  let lastCall=-Infinity,tossedAt=-Infinity,queued=false,catches=0
   ball(leaf,0xffbb27,0,0,0,.051,.011,.029)
   box(leaf,0x9c4617,.014,.006,0,.047,.003,.003)
   fuse(leaf)
   return f=>{
     const yawDt=f.focus==='turn'?0:f.dt
-    const asleep=f.hour>=f.dusk-.75||f.hour<5
+    const asleep=f.routine(1.58)>=f.dusk-.75||f.routine(1.58)<5
     if(arrival===undefined)arrival=asleep?0:4
     if(f.focus!=='turn')arrival=Math.max(0,Math.min(4,arrival+(asleep?-1:1)*f.dt))
     const t=f.elapsed('elder')
     const tap=f.age('elder')
     const fall=ease(t,5.14,8.41)
-    if(Number.isFinite(tap))catchLeaf=Math.max(catchLeaf,ease(tap,.17,1.3))
-    const think=pulse(tap,.32,.94,3.8,5.6)
-    const drop=Math.max(fall,catchLeaf)
-    leaf.position.set(-.013-.029*drop+Math.sin(drop*tau)*.046+(.127+.021*think)*catchLeaf,
-      .207-.151*drop+(.015+.011*think)*catchLeaf+.089*Math.sin(catchLeaf*pi),-.047+.023*drop+.072*catchLeaf)
-    leaf.rotation.set(-.32,.3+drop*pi,.5+tau*drop+.58*wave(drop,1.2)-.32*catchLeaf)
+    // A second touch can request another throw without cutting short a
+    // catch already in progress. Never launch from an empty seat at night.
+    const stamp=f.t-tap
+    if(stamp>lastCall+1e-5){
+      lastCall=stamp
+      queued=arrival===4
+    }
+    if(arrival<4)queued=false
+    if(queued&&f.t-tossedAt>=1.95){
+      tossedAt=f.t
+      catches++
+      queued=false
+    }
+    const age=f.t-tossedAt,again=catches>1
+    const windup=again?pulse(age,0,.14,.15,.3):0
+    const flick=again?pulse(age,.14,.32,.35,.72):0
+    const follow=pulse(age,.04,.48,.78,1.34)
+    const catchIt=pulse(age,.88,1.23,1.31,1.72)
+    const think=pulse(age,1.23,1.51,1.62,1.94)
+    const paw:[number,number,number]=[
+      .041+.013*flick+.019*catchIt-.006*windup,
+      .041+.033*flick+.015*catchIt-.008*windup,
+      .034+.007*catchIt,
+    ]
+    hand.set(paw[0]+.003,paw[1]+.011,paw[2]).applyQuaternion(seated).add(home)
+    const flight=Number.isFinite(age)?Math.max(0,Math.min(1,(age-(again?.3:.06))/(again?1.01:1.25))):0
+    const arc=4*flight*(1-flight)
+    const held=again?1:ease(flight)
+    const drop=Math.max(fall,held)
+    // The first gust lifts the leaf from its current branch or tail.
+    // Later throws start and finish in the paw. A twist shows the underside.
+    leaf.position.set(-.013-.029*fall+Math.sin(fall*tau)*.046,.207-.151*fall,-.047+.023*fall)
+    leaf.position.lerp(hand,held)
+    leaf.position.x+=arc*((again?.072:.022)+.026*Math.sin(tau*flight))
+    leaf.position.y+=arc*(again?.147:.118)
+    leaf.position.z+=arc*(catches%2?.074:.039)
+    const tilt=.5+tau*fall+.58*wave(fall,1.2)
+    leaf.rotation.set(-.32+.81*arc,.3+pi*drop,
+      tilt+(.08-tilt)*held+tau*ease(flight)+arc*.48+.26*flick-.23*think)
     // A fallen leaf follows Ash to the roots from its actual position, whether
     // caught by a paw or balanced on the tail when the dial crossed dawn.
     const tuck=(1-ease(arrival,0,3.85))*drop
@@ -860,15 +899,14 @@ function elder(world:T.Group):Update {
       ash.pose({time:f.t,curl,eyesClosed:curl>.88,walk:stretch,step:step*tau*1.94*(asleep?-1:1),sit:1-stretch,lean:.17,look:-.09})
       return
     }
-    ash.root.position.set(.056,.026,.015)
+    ash.root.position.copy(home)
     ash.root.rotation.y=ashYaw(-22,yawDt)*pi/180
     const listen=pulse(t,8.63,9.1,9.54,10.43)
     const breathe=wave(f.t,6.4)
     const attention=(1-pulse(t,4.7,5.1,10.5,11.1))*f.linger('elder')*(1-think)
-    ash.pose({eyesClosed:true,sit:1,lean:.17+.53*think+.046*breathe,reach:.24,look:-.09-.48*think+.038*breathe+.092*attention,turn:-.17*listen-.18*attention,time:f.t*.47,
-      paw:[.037+.022*think,.041+.011*think,.014],farPaw:[.033,.041,-.006]})
-
-
+    ash.pose({eyesClosed:age>2.25,sit:1,lean:.17+.26*think+.046*breathe+.16*windup,
+      reach:.24,look:-.09-.32*think+.038*breathe+.092*attention+.96*follow-.23*windup,
+      turn:-.17*listen-.18*attention-.32*follow,time:f.t*.47,paw,farPaw:[.033,.041+.011*flick,-.006]})
   }
 }
 

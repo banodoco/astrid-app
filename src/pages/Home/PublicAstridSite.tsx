@@ -29,10 +29,8 @@ function pageAtLocation(): PublicAstridPage {
 }
 
 /**
- * Home and Vision & Issues are two rooms of one page rather than two page loads, so moving between them is
- * a single View Transition: the brand glides between the hero and Vision's header, the BETA stamp opens
- * out into Vision's "Vision & Issues" label (and folds back into the stamp on the way home), and the rest
- * crossfades with the home page receding behind Vision. The sky is the same on both, so it holds still.
+ * Capture Home and Vision as complete scenes so the sky, planet and header
+ * keep their stacking order throughout navigation in either direction.
  * Home stays mounted while Vision is open, so coming back keeps App/Agent, the editor and the scroll
  * position exactly as they were.
  */
@@ -78,8 +76,7 @@ export function PublicAstridSite() {
     // glide that mink home while the off-screen document content crossfades.
     // Do not restore off-screen hero/label morphs or change scroll ownership.
     const scrolled = outgoingScroll > 72 || incomingScroll > 72;
-    const presentation = !scrolled ? 'shared'
-      : next === 'home' && incomingScroll <= 72 && !environment.phone ? 'brand' : 'crossfade';
+    const presentation = scrolled && next === 'home' && incomingScroll <= 72 && !environment.phone ? 'brand' : 'crossfade';
     const commit = () => {
       const previous = pageRef.current;
       if (previous === 'home' && next === 'vision') homeScrollRef.current = homeScrollTarget(outgoingScroll);

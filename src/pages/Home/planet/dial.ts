@@ -58,7 +58,7 @@ function coastFrom(hour: number, speed: number) {
 }
 
 export function attachDial(surface: HTMLElement, session: PublicAstridSkySession,
-  actions: { tap(x: number, y: number): void; capture?(x: number, y: number): (() => void) | undefined },
+  actions: { steer?(active: boolean): void; tap(x: number, y: number): void; capture?(x: number, y: number): (() => void) | undefined },
   announce: () => void,
   allowCoast = true,
 ) {
@@ -68,6 +68,12 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
   let released = false;
   let coast: ReturnType<typeof coastFrom> | undefined;
   let ownWrite = false;
+  let steering = false;
+  const steer = (value: boolean) => {
+    if (steering === value) return;
+    steering = value;
+    actions.steer?.(value);
+  };
   const clearDrag = () => {
     const id = drag?.id;
     drag = undefined;
@@ -75,6 +81,7 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
     if (id !== undefined && surface.hasPointerCapture?.(id)) surface.releasePointerCapture(id);
   };
   const cancel = () => {
+    steer(false);
     clearDrag();
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -95,7 +102,7 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
       frame = requestAnimationFrame(flush);
     } else {
       coast = undefined;
-      if (released) announce();
+      if (released) { steer(false); announce(); }
       released = false;
     }
   };
@@ -153,6 +160,7 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
       if (Math.hypot(dx, dy) < 8) return;
       if (Math.abs(dx) <= 1.3 * Math.abs(dy)) { cancel(); return; }
       drag.dragging = true;
+      steer(true);
       surface.dataset.dragging = 'true';
       if (e.type === 'pointermove') surface.setPointerCapture?.(e.pointerId);
     }
@@ -178,6 +186,7 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
         coast = coastFrom(pending, speed);
       }
     } else if (drag.braking) {
+      steer(false);
       announce();
     } else if (drag.excursion < 6 && e.timeStamp - drag.at < 300) {
       if (drag.captured) drag.captured();

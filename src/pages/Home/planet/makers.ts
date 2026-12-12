@@ -436,8 +436,11 @@ export function buildMakers(world:T.Group):Update{
     const tap=pulse(age,0,.23,.38,1.24)*(1-ease(h,0,.5))
     const fixed=ease(t,10,10.9)
     const running=ease(t,11.6,13.3)*(1-ease(h,0,2.9))
-    rotation+=f.dt*running*.78
-    wheel.rotation.z=-pi*.5*ease(t,2,4.23)+.115*ease(t,4.23,4.74)-.048*ease(t,4.74,5.25)-rotation-.17*tap
+    // A jammed wheel strains against the peg. Once free it takes the
+    // siblings' push and coasts, keeping the distance it has travelled.
+    const push=pulse(age,.13,.35,.55,1.66)
+    rotation+=f.dt*running*(.78+push*2.35)
+    wheel.rotation.z=-pi*.5*ease(t,2,4.23)+.115*ease(t,4.23,4.74)-.048*ease(t,4.74,5.25)-rotation-.36*tap*(1-running)
     pin.rotation.z=-.66*(1-fixed)+.18*pulse(t,9.53,10.17,10.54,10.87)+.09*tap
     pin.position.z=.087-.009*fixed
     gate.position.y=.045-.068*ease(h,0,1.92)

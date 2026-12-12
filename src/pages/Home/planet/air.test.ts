@@ -23,7 +23,7 @@ describe('night sky',()=>{
    run(2)
    const balloons=find('balloons')[0],home=balloons.parent!
    expect(home.position.length()).toBeCloseTo(1.008)
-   run(7)
+   s.tap('library');run(7)
    expect(home.position.length()).toBeGreaterThan(1.09)
    s.tap('balloons');run(1);s.tap('balloons');run(1)
    expect(balloons.children.filter(o=>o.visible)).toHaveLength(12)
@@ -32,10 +32,10 @@ describe('night sky',()=>{
    expect(home.position.length()).toBeCloseTo(1.008)
    expect(Math.atan2(home.position.x,home.position.z)*180/Math.PI).toBeCloseTo(-113)
  })
- it('keeps midnight free of flying visitors',()=>{
+ it('keeps the dock and courier quiet at midnight while the night flight passes',()=>{
     const {find,run}=study(0)
     run(1)
-    const grounded=['plane','courier','samara'].map(id=>find(id)[0])
+    const grounded=['courier','samara'].map(id=>find(id)[0])
     const starts=grounded.map(g=>g.position.clone())
     run(60)
     grounded.forEach((g,i)=>expect(g.position.distanceTo(starts[i])).toBeLessThan(.0001))
@@ -73,6 +73,8 @@ describe('the dial preserves a flight already in progress',()=>{
     const lark=home.getObjectByName('Lark')!
     s.sky(at(22.6));run(.2)
     expect(lark.visible).toBe(true)
+    run(1)
+    expect(lark.position.x).toBeCloseTo(-.113)
     run(1.7)
     expect(lark.position.x).toBeGreaterThan(-.06)
     run(2)
@@ -95,7 +97,9 @@ describe('the morning mooring',()=>{
     }
     run(6)
     expect(lark.visible).toBe(true)
-    run(8)
+    run(65)
+    expect(home.position.distanceTo(start)).toBeLessThan(.0001)
+    s.tap('balloons');run(8)
     expect(home.position.distanceTo(start)).toBeGreaterThan(.01)
     s.sky(at(20.5))
     let maxStep=0
@@ -214,30 +218,30 @@ describe('requesting departures',()=>{
     expect(cabin.position.distanceTo(start)).toBeLessThan(.0001)
   })
 
-  it('reserves one takeoff per waiting craft and lets an active flight finish',()=>{
-    const {run,find,s}=study(12)
+  it('never sends the house out or back without a tap, even while the plane is flying',()=>{
+    const {run,find,s}=study(18)
     run(.1)
-    const house=find('balloons')[0].parent!,plane=find('plane')[0],flock=find('courier')[0]
-    const before=[house,plane,flock].map(o=>o.position.clone())
-    s.tap('plane');run(.5)
-    s.tap('library');run(1);s.tap('balloons');run(1)
-    s.tap('courier');run(.5);s.tap('library');run(6)
-    expect(plane.position.distanceTo(before[1])).toBeGreaterThan(.1)
-    expect(house.position.distanceTo(before[0])).toBeLessThan(.0001)
-    run(7)
-    expect(plane.position.distanceTo(before[1])).toBeLessThan(.0001)
-    expect(house.position.distanceTo(before[0])).toBeGreaterThan(.15)
-    expect(flock.position.distanceTo(before[2])).toBeLessThan(.0001)
-    run(15)
-    expect(house.position.length()).toBeCloseTo(1.008)
-    expect(flock.position.distanceTo(before[2])).toBeGreaterThan(.1)
-    run(8)
-    expect(house.position.length()).toBeCloseTo(1.008)
+    const house=find('balloons')[0].parent!,start=house.position.clone()
+    run(75)
+    expect(house.position.distanceTo(start)).toBeLessThan(.0001)
+    s.sky(at(12));run(12)
+    expect(find('plane')[0].position.length()).toBeGreaterThan(1.3)
+    s.tap('library');run(1.5)
+    expect(house.position.distanceTo(start)).toBeGreaterThan(.04)
+    run(13)
+    const dock=house.position.clone()
+    expect(dock.distanceTo(start)).toBeGreaterThan(.3)
+    for(const h of [23,7.8,8,17,20.5,0,12]){
+      s.sky(at(h));run(20)
+      expect(house.position.distanceTo(dock)).toBeLessThan(.0001)
+    }
+    s.tap('balloons');run(15)
+    expect(house.position.distanceTo(start)).toBeLessThan(.0001)
   })
 
   it.each([[8.75,'plane',12],[10,'plane',12],[12,'plane',12],[18,'balloons',14],[20.5,'balloons',14]] as const)(
-    'takes off unprompted at %s and keeps %s clear of the upper crop',(h,id,duration)=>{
-      const {find,run,world}=study(h)
+    'launches on tap at %s and keeps the local %s pass clear of the upper crop',(h,id,duration)=>{
+      const {find,run,world,s}=study(h)
       run(1)
       const craft=id==='balloons'?find(id)[0].parent!:find(id)[0]
       const origin=craft.position.clone()
@@ -263,6 +267,7 @@ describe('requesting departures',()=>{
           expect(hit).toBe(target.userData.hit)
         }
       }
+      s.tap(id)
       let highest=0,maxStep=0,clearance=Infinity,right=-Infinity
       const pt=new T.Vector3()
       for(let i=0;i<(duration+3)*10;i++){
@@ -298,14 +303,14 @@ describe('requesting departures',()=>{
       expect(maxStep).toBeLessThan(.085)
       expect(highest).toBeLessThan(.55)
       const end=craft.position.clone()
-      run(6)
+      run(3)
       expect(craft.position.distanceTo(end)).toBeLessThan(.0001)
     })
 })
 
 it('keeps the entire flying library inside the drawing buffer on either horizon',()=>{
-  const {world,find,run}=study(20.5)
-  run(1)
+  const {world,find,run,s}=study(20.5)
+  run(1);s.tap('library')
   const craft=find('balloons')[0].parent!
   expect(craft.userData.airborne).toBe(true)
   const radius=Math.sqrt(1+1/Math.pow(.79*Math.tan(13*Math.PI/180),2))

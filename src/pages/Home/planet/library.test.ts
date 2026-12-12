@@ -59,8 +59,9 @@ describe('suspended library',()=>{
 describe('library porch',()=>{
   it('rests the full-size cabin on the planks at both moorings',()=>{
     const {advance,clock,home,world}=dock()
-    const pads=world.children.filter(o=>o.userData.hit==='library'&&o!==home)
+    const pads=world.children.filter(o=>o.name==='Library dock')
     expect(pads).toHaveLength(2)
+    expect(pads.every(p=>!p.userData.hit)).toBe(true)
     for(const pad of pads){
       world.updateMatrixWorld(true)
       for(const axis of home.getWorldScale(new T.Vector3()).toArray())expect(axis).toBeCloseTo(1)
@@ -94,12 +95,12 @@ describe('library porch',()=>{
         }
       }
     }
-    sample(23,43)
+    sample(23,54)
     expect(reader.visible).toBe(false)
-    sample(12,43)
+    sample(12,54)
     expect(reader.visible).toBe(true)
-    sample(23,19);sample(12,21)
-    sample(23,10);sample(12,55)
+    sample(23,29);sample(12,31)
+    sample(23,20);sample(12,65)
     expect(reader.visible).toBe(true)
   })
 })

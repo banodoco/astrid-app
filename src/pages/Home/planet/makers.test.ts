@@ -26,7 +26,7 @@ describe('mill crossing',()=>{
    for(const reverseAt of [10.05,10.43,11,11.38,13.6]){
      const s=score(sky(16.75))
      s.f.home=8
-     for(let frame=0;frame<760;frame++){
+     for(let frame=0;frame<850;frame++){
        if(s.f.home>=reverseAt-.00001&&s.f.away)s.sky(sky(16.5))
        s.tick(1/60)
        update(s.f)
@@ -79,7 +79,7 @@ describe('mill crossing',()=>{
    expect(s.f.home).toBe(19)
    run(5.9,1)
    run(6.3,5*fps)
-   run(12,16*fps)
+   run(12,18*fps)
    expect(s.f.home).toBe(0)
    // Physical travel stays within one stride per frame even on steep banks.
    expect(fastest).toBeLessThan(.65)
@@ -266,4 +266,21 @@ describe('solid buildings on the mill route',()=>{
       }
     }
   },15000)
+})
+
+it('takes a push after repair and sends a single wave without rewinding the wheel',()=>{
+  const world=new Group(),update=buildMakers(world),s=score(sky(12))
+  const wheel=world.getObjectByName('Mill wheel')!
+  const run=(frames:number)=>{for(let i=0;i<frames;i++){s.tick(.05);update(s.f)}}
+  run(500)
+  const start=wheel.rotation.z
+  s.tap('mill');run(10)
+  expect(s.f.crest).toBeCloseTo(-.05)
+  s.tap('mill');run(12)
+  expect(s.f.crest).toBeCloseTo(.55)
+  run(18)
+  expect(start-wheel.rotation.z).toBeGreaterThan(3)
+  expect(s.f.mill).toBe(24)
+  run(12);s.tap('mill');run(20)
+  expect(s.f.crest).toBeCloseTo(.45)
 })

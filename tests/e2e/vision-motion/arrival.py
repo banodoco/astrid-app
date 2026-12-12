@@ -8,8 +8,8 @@ from playwright.sync_api import sync_playwright
 out = Path(os.environ.get("MOTION_DIR", "test-results/vision-motion"))
 out.mkdir(exist_ok=True, parents=True)
 name = sys.argv[1]
-if name not in ("edge", "arrival", "midnight", "before", "phone", "roundtrip", "return-phone"):
-    raise SystemExit("Use edge, arrival, midnight, before, phone, roundtrip or return-phone")
+if name not in ("roadmap", "edge", "arrival", "midnight", "before", "phone", "roundtrip", "return-phone"):
+    raise SystemExit("Use roadmap, edge, arrival, midnight, before, phone, roundtrip or return-phone")
 url = os.environ.get("VISION_URL", "http://127.0.0.1:3000/vision")
 hour = float(sys.argv[2]) if len(sys.argv) > 2 else {"midnight": 0, "edge": 13.5}.get(name, 12)
 roundtrip = name in ("roundtrip", "return-phone")
@@ -37,7 +37,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         frames.append((msg["metadata"]["timestamp"], path))
 
     c.on("Page.screencastFrame", capture)
-    c.send("Page.startScreencast", dict(format="jpeg", quality=91, everyNthFrame=1))
+    def record():
+        c.send("Page.startScreencast", dict(format="jpeg", quality=91, everyNthFrame=1))
+
+    if name != "roadmap":
+        record()
+    elif os.getenv("VISION_FEED"):
+        p.route("**/vision-published/vision.json*", lambda r: r.fulfill(
+            path=os.environ["VISION_FEED"], content_type="application/json"))
+
     p.goto(urljoin(url, "/home") if roundtrip else url, wait_until="domcontentloaded")
     vision_link = p.locator('a.astrid-beta[aria-label="Vision"]').first
     settled = "() => !document.documentElement.dataset.astridPageTransition"
@@ -65,6 +73,26 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert not p.locator("[data-arriving], [data-panning]").count()
         p.wait_for_function(settled)
         p.wait_for_timeout(1350)
+    elif name == "roadmap":
+        p.locator("#astrid-vision-roadmap").wait_for()
+        p.evaluate("document.fonts.ready")
+        record()
+        for selector, top in [(".astrid-vision-chapters", 325), ("#astrid-vision-roadmap", 102)]:
+            p.locator(selector).evaluate("""(el, top) => window.scrollTo({
+                top: el.getBoundingClientRect().top + scrollY - top, behavior: 'smooth'
+            })""", top)
+            p.wait_for_timeout(2250)
+        p.locator(".astrid-roadmap-focus").first.click()
+        card = p.locator("#astrid-roadmap-details")
+        card.wait_for()
+        p.wait_for_timeout(1400)
+        assert card.get_attribute("data-more-below") is not None
+        card.locator(".astrid-roadmap-detail-body").evaluate(
+            "el => el.scrollTo({top: el.scrollHeight, behavior:'smooth'})")
+        p.wait_for_timeout(1300)
+        assert card.get_attribute("data-more-below") is None
+        p.keyboard.press("Escape")
+        p.wait_for_timeout(500)
     elif name == "edge":
         # At 13:30 the dock faces the left horizon. Click the balloon cluster
         # on the integrated page and keep the headline in the capture.

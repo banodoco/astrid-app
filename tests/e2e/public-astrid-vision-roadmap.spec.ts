@@ -34,7 +34,7 @@ async function showRoadmap(page: Page, feed: PublicVisionContent) {
 test('releases lead into their milestone, with compact hover and keyboard details', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const roadmap = await showRoadmap(page, roadmapVisionFixture());
-  expect(await roadmap.evaluate(element => element.previousElementSibling?.id)).toBe('astrid-vision-standards');
+  expect(await roadmap.evaluate(element => element.previousElementSibling?.lastElementChild?.id)).toBe('astrid-vision-standards');
   await expect(page.getByRole('navigation', { name: 'Vision page sections' }).getByRole('link', { name: /Roadmap$/ }))
     .toHaveAttribute('href', '#astrid-vision-roadmap');
   await expect(roadmap.locator('.astrid-roadmap-version')).toHaveText(['0.0', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1.0']);
@@ -56,12 +56,17 @@ test('releases lead into their milestone, with compact hover and keyboard detail
   await expect(roadmap.getByRole('button', { name: /^Release 12:/ })).toHaveCount(0);
   await expect(roadmap.locator('.astrid-roadmap-milestone .astrid-roadmap-focus > span')).toHaveCount(20);
   await expect(roadmap.locator('.astrid-roadmap-footer')).toHaveCount(0);
-  await expect(roadmap.locator('.astrid-roadmap-sigil')).toHaveCount(11);
+  await expect(roadmap.locator('.astrid-roadmap-sigil')).toHaveCount(10);
   await expect(roadmap.locator('.astrid-roadmap-stage')).toContainText('0.0 → 0.1');
   await expect(roadmap.locator('.astrid-roadmap-stage')).not.toContainText('is next');
   await expect(roadmap.locator('.astrid-roadmap-interval[data-current-interval]')).toHaveAttribute('data-version', '0.1');
   await expect(first.locator('.astrid-roadmap-focus')).toHaveCSS('font-weight', '700');
-  await expect(roadmap.locator('.astrid-roadmap-origin .astrid-roadmap-focus')).toHaveCSS('font-weight', '400');
+  await expect(roadmap.locator('.astrid-roadmap-origin')).toHaveText('0.0');
+  const ticks = roadmap.locator('.astrid-roadmap-version');
+  for (const [index, title] of [first, second].entries()) {
+    const midpoint = (await center(ticks.nth(index)) + await center(ticks.nth(index + 1))) / 2;
+    expect(Math.abs(await center(title.locator('.astrid-roadmap-focus')) - midpoint)).toBeLessThan(1);
+  }
   await expect(second.locator('.astrid-roadmap-target-count')).toBeVisible();
   await expect(second.locator('.astrid-roadmap-target-count')).toContainText('1');
   await expect(second.locator('.astrid-roadmap-release-count')).not.toBeVisible();

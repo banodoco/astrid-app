@@ -49,7 +49,7 @@ async function openShot(s,start){
  $('h2').textContent=s.title;$('p').textContent=s.note
  $('#source').textContent=s.group==='Orbit'?'One revolution in ten seconds at a constant rate on the simulation clock. Both studies use the same longitude and lighting sequence.':s.group==='Page'?'Real-time Chromium recording with software rendering. Repeated frames preserve stalls.':'Three.js scene detail at '+s.fps+' fps on a controlled clock. This close-up shows choreography. Use the page recordings to judge loading and playback.'
  for(const b of list.querySelectorAll('button'))b.setAttribute('aria-current',String(b.id===s.key))
- v.style.aspectRatio=s.key==='phone'?'390/844':s.group==='Orbit'?'1':'1.6';v.style.maxHeight=s.key==='phone'||s.group==='Orbit'?'65vh':'';tick();if(start)v.play().catch(()=>{})
+ v.style.aspectRatio=s.key.endsWith('phone')?'390/844':s.group==='Orbit'?'1':'1.6';v.style.maxHeight=s.key.endsWith('phone')||s.group==='Orbit'?'65vh':'';tick();if(start)v.play().catch(()=>{})
 }
 for(const s of shots){
  if(s.group!==group){group=s.group;list.append(Object.assign(document.createElement('small'),{textContent:group}))}

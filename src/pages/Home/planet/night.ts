@@ -298,7 +298,7 @@ function observatory(world:T.Group):Update {
     [-.327,-.008,-.034],[-.327,-.009,-.088],
   ],'bed')
   return f=>{
-    const sleeping=f.hour>=4.25&&f.hour<13.25
+    const sleeping=f.routine(1.42)>=4.25&&f.routine(1.42)<13.25
     const away=path(f,!sleeping,-.134,0,0,.007)
     lamp((1-f.day)*(1-.62*ease(away,.74,1)))
     ambient((1-f.day)*.086)
@@ -540,7 +540,7 @@ function roseGarden(world:T.Group):Update {
     const elapsed=f.elapsed('rose')
     if(!enRoute)t+=elapsed-last
     last=elapsed
-    const q=path(f,f.hour<8.5||f.hour>=16.5,.124-.024*ease(t,7.6,9.33),0,pi,.014)
+    const q=path(f,f.routine(1.1)<8.5||f.routine(1.1)>=16.5,.124-.024*ease(t,7.6,9.33),0,pi,.014)
     enRoute=q>0
     glow.material.opacity=(1-f.day)*.56
     bounce(.11*(1-f.day))
@@ -626,7 +626,7 @@ function grove(world:T.Group):Update {
     const a=pi*(1-u)
     const x=(.171-.033*approach+.024*wave(t,5,5.7,7.88,8.6))*Math.cos(a)
     const z=.132*Math.sin(a)
-    const q=path(f,f.hour<f.dusk+2.25&&f.hour>=f.dawn+1.5,x,z,-pi*u)
+    const q=path(f,f.routine(1.64)<f.dusk+2.25&&f.routine(1.64)>=f.dawn+1.5,x,z,-pi*u)
     enRoute=q>0
     bounce((1-f.day)*.079)
     const left=.57*wave(t,8.2,8.86,9.3,10.22)+.38*wave(age,0,.12,.43,.65)+.09*f.linger('seed')
@@ -840,8 +840,8 @@ function studio(world:T.Group):Update {
   const leaveRight=commute(fox,'Fennec',()=>porch(1),'studio')
   return f=>{
     const t=f.elapsed('studio'), age=f.age('studio')
-    const q=leaveLeft(f,f.hour>=7.75&&f.hour<22,-.09,.073,1.05)
-    const r=leaveRight(f,f.hour>=8.5&&f.hour<23+2/3,.09,.073,pi-1.05)
+    const q=leaveLeft(f,f.routine(1.24)>=7.75&&f.routine(1.24)<22,-.09,.073,1.05)
+    const r=leaveRight(f,f.routine(1.82)>=8.5&&f.routine(1.82)<23+2/3,.09,.073,pi-1.05)
     const left=wave(q,.035,.23,.935,.999),right=wave(r,.035,.23,.935,.999)
     doors[0].panel.position.x=-.09+.083*left
     doors[1].panel.position.x=.09-.083*right

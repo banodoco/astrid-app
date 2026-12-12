@@ -9,7 +9,7 @@ function fixture() {
   const session = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: false, phone: false } });
   session.setManualHours(12);
   const api = { setSky: vi.fn(), setVisible: vi.fn(), setPaused: vi.fn(), activate: vi.fn(),
-    actions: () => ['mill'], pick: vi.fn(), tap: vi.fn(), dispose: vi.fn() };
+    actions: () => ['mill'], pick: vi.fn(), steer: vi.fn(), tap: vi.fn(), dispose: vi.fn() };
   const initPlanetEngine = vi.fn((_c: HTMLCanvasElement, { onReady }: { onReady: () => void }) => {
     onReady();
     return api;

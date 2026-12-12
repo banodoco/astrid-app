@@ -28,6 +28,10 @@ cases = {
     "watchlog": (0, 0, 1, 5.5, "", ["Oriel", "Telescope"]),
     "plane": (8.75, 8.75, 0, 14, "plane", ["fabric flyer"]),
     "library": (18, 18, 0.44, 17.5, "library", ["Lark"]),
+    "skyroute": (10, 10, 0, 36, "", ["fabric flyer", "Swift leader", "Swift right"]),
+    "wait": (7, 7.5, 0.2, 8, "", ["Fig", "Pippin", "Quarry statue"]),
+    "chisel": (10.75, 10.75, 0, 5.2, "quarry", ["Fig", "Pippin", "Quarry statue"]),
+    "leaf": (6.5, 6.5, 0.24, 6.2, "elder", ["ash", "ash-leaf"]),
     "quarry": (0, 10.75, 0, 10, "", ["Fig", "Pippin", "Quarry statue"]),
     "watch": (7, 0, 1, 7, "", ["Oriel", "Telescope", "Watch shelter"]),
     "ball": (8.9, 8.9, 0.04, 4.2, "maple", ["maple", "stitched-ball"]),
@@ -134,7 +138,7 @@ with sync_playwright() as pw:
                     current,
                     dark,
                     samples,
-                    tap if i == round((9.15 if key == "elder" else 0.55) * fps) else "",
+                    tap if i == round((9.15 if key == "elder" else 0.55) * fps) or (key == "leaf" and i == round(3.2 * fps)) else "",
                 ],
             )
 
@@ -156,6 +160,9 @@ with sync_playwright() as pw:
             - h / 2
             - (0.064 * side if key == "library" else 0),
         ]
+        if key == "skyroute":
+            side = 350
+            rect = [side, side, (side-w)/2, (side-h)/2]
         print(key, rect, flush=True)
         reset(False)
         p.evaluate("rect=>{window.rect=rect}", rect)

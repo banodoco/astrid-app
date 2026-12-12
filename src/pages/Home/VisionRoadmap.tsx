@@ -120,6 +120,27 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
   </>;
 }
 
+// The two detail cards scroll independently. Measure after placement, then
+// again if loading a font or wrapping a project title changes the content.
+function watchDetailOverflow(card: HTMLDivElement | null) {
+  const body = card?.querySelector<HTMLElement>('.astrid-roadmap-detail-body');
+  if (!card || !body) return;
+  const measure = () => {
+    const remaining = body.scrollHeight - body.clientHeight - body.scrollTop;
+    card.toggleAttribute('data-more-below', remaining > 1);
+    card.style.setProperty('--detail-fade', String(clamp(remaining / 28, 0, 1)));
+  };
+  measure();
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+  observer?.observe(body);
+  for (const child of Array.from(body.children)) observer?.observe(child);
+  body.addEventListener('scroll', measure, { passive: true });
+  return () => {
+    observer?.disconnect();
+    body.removeEventListener('scroll', measure);
+  };
+}
+
 /** All positions are version intervals, not a calendar or a publication forecast. */
 export function VisionRoadmap({ milestones, projects }: {
   milestones: PublicVisionMilestone[]; projects: PublicVisionProject[];
@@ -270,7 +291,10 @@ export function VisionRoadmap({ milestones, projects }: {
     const child = releasePopover.current;
     const parent = popover.current;
     const placement = primaryPlacement.current;
-    if (!child || !parent || !secondary || !placement || isPhone()) return;
+    if (!child || !parent || !secondary) return;
+    const body = child.querySelector<HTMLElement>('.astrid-roadmap-detail-body');
+    if (body) body.scrollTop = 0;
+    if (!placement || isPhone()) return;
     const { side, topLimit, bottomLimit, childWidth } = placement;
     const margin = 12;
     const gap = 8;
@@ -283,9 +307,10 @@ export function VisionRoadmap({ milestones, projects }: {
     child.style.left = clamp(left, margin, document.documentElement.clientWidth - childWidth - margin) + 'px';
     child.style.top = clamp(row.top, topLimit, bottomLimit - height) + 'px';
     child.style.visibility = 'visible';
-    const body = child.querySelector<HTMLElement>('.astrid-roadmap-detail-body');
-    if (body) body.scrollTop = 0;
   }, [secondary]);
+
+  useLayoutEffect(() => watchDetailOverflow(popover.current), [open, projects]);
+  useLayoutEffect(() => watchDetailOverflow(releasePopover.current), [secondary, projects]);
 
   useEffect(() => {
     const element = scroll.current;
@@ -384,12 +409,10 @@ export function VisionRoadmap({ milestones, projects }: {
     <div ref={scroll} className="astrid-roadmap-scroll" role="region" aria-label="Roadmap timeline" onScroll={() => { if (active.current) dismiss(); }}>
       <div className="astrid-roadmap-track">
         <div className="astrid-roadmap-origin" data-progress="complete">
-          <VisionRoadmapSigil version="0.0" />
-          <MilestoneLabel title="Starting point" />
           <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
           <span className="astrid-roadmap-version">0.0</span>
         </div>
-        {milestones.map(milestone => {
+        {milestones.map((milestone, index) => {
           const target: Target = { kind: 'milestone', milestone };
           const releases = milestone.releases;
           const complete = releases.some(release => release.kind !== 'patch' && release.state === 'Final');
@@ -419,8 +442,11 @@ export function VisionRoadmap({ milestones, projects }: {
               aria-label={'Version ' + milestone.version + ': ' + milestone.title}
               aria-describedby={releases.length || milestone.targetedProjectIds.length ? 'astrid-roadmap-summary-' + milestone.version : undefined}
               {...bindings(target)}>
-              <VisionRoadmapSigil version={milestone.version} />
-              <MilestoneLabel title={milestone.title} />
+              <span className="astrid-roadmap-from" aria-hidden="true">{milestones[index - 1]?.version ?? '0.0'}</span>
+              <span className="astrid-roadmap-caption">
+                <VisionRoadmapSigil version={milestone.version} />
+                <MilestoneLabel title={milestone.title} />
+              </span>
               <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
               <span className="astrid-roadmap-version">{milestone.version}</span>
               <span aria-hidden="true" className="astrid-roadmap-more">+</span>

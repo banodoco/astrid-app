@@ -157,16 +157,17 @@ describe('visible dawn routes',()=>{
     const active=()=>actors.filter(a=>a.visible).length
     expect(active()).toBe(0)
     s.sky(sky(6.7));advance(.2);expect(active()).toBe(0)
+    advance(.95);expect(active()).toBe(0)
     advance(.7);expect(active()).toBe(1)
     advance(1);expect(active()).toBe(2)
     advance(1);expect(active()).toBe(3)
     const previous=actors.map(a=>a.position.clone())
     s.sky(sky(6.5));frame(.05)
     actors.forEach((a,i)=>expect(a.position.distanceTo(previous[i])).toBeLessThan(.001))
-    advance(4)
+    advance(5.4)
     expect(active()).toBe(0)
     s.sky(sky(7))
-    advance(9)
+    advance(10)
     expect(active()).toBe(3)
     actors.forEach(a=>expect(a.position.length()).toBeGreaterThan(.97))
   })
@@ -176,15 +177,18 @@ describe('visible dawn routes',()=>{
     expect(ash.visible).toBe(true)
     expect(ash.position.y).toBeCloseTo(.026,4)
     expect(ash.children[0].position.y).toBeLessThan(.023)
-    s.sky(sky(5.1));advance(2)
+    s.sky(sky(5.1));advance(1.45)
+    expect(ash.position.x).toBeCloseTo(-.102,4)
+    advance(1.7)
     expect(ash.visible).toBe(true)
     const halfway=ash.position.clone()
     expect(halfway.x).toBeLessThan(0)
+    expect(halfway.x).toBeGreaterThan(-.095)
     s.sky(sky(4.95));advance(.25)
     expect(halfway.distanceTo(ash.position)).toBeLessThan(.001)
     s.sky(sky(5.1));advance(4)
     expect(ash.position.x).toBeGreaterThan(.04)
-    s.sky(sky(4.95));advance(5)
+    s.sky(sky(4.95));advance(5.8)
     expect(ash.visible).toBe(true)
     expect(ash.position.y).toBeCloseTo(.026,4)
     expect(ash.children[0].position.y).toBeLessThan(.023)
@@ -198,7 +202,7 @@ it('carries the caught leaf without a jump when the clock crosses dawn',()=>{
   expect(leaf.position.x).toBeGreaterThan(.07)
   s.sky(sky(4.95))
   const previous=leaf.position.clone()
-  for(let i=0;i<270;i++){
+  for(let i=0;i<360;i++){
     frame(1/60)
     expect(leaf.position.distanceTo(previous)).toBeLessThan(.004)
     previous.copy(leaf.position)
@@ -206,13 +210,13 @@ it('carries the caught leaf without a jump when the clock crosses dawn',()=>{
   expect(leaf.position.x).toBeLessThan(-.12)
 })
 
-it.each([.1,11,22,22.1,40,40.1])('keeps runners in separate lanes returning from %ss of play',seconds=>{
+it.each([.1,6,10,11,12.5,22,22.1,28,31,40,40.1])('keeps runners in separate lanes returning from %ss of play',seconds=>{
   const {scene,s,frame}=study(9.5)
   const actors=['bramble','clover','juniper'].map(n=>scene.getObjectByName(n)!)
   for(let i=0;i<seconds*60;i++)frame(1/60)
   s.sky(sky(6.31))
   let closest=Infinity
-  for(let i=0;i<540;i++){
+  for(let i=0;i<600;i++){
     frame(1/60)
     for(const [j,a] of actors.entries())for(const b of actors.slice(j+1)){
       if(a.visible&&b.visible&&Math.min(a.position.length(),b.position.length())>.98){
@@ -220,6 +224,8 @@ it.each([.1,11,22,22.1,40,40.1])('keeps runners in separate lanes returning from
       }
     }
   }
+  expect(actors.some(a=>a.visible)).toBe(false)
+  expect(closest).toBeLessThan(Infinity)
   expect(closest).toBeGreaterThan(.04)
 })
 
@@ -231,10 +237,10 @@ it('keeps Maple clear of a returning kick and the moving door during the dawn wa
   const b=new T.Vector3(),p=new T.Vector3(),local=new T.Vector3()
   const inv=new T.Matrix4(),previous=maple.position.clone()
   let clearance=Infinity,fastest=0
-  for(let i=0;i<30*23;i++){
+  for(let i=0;i<30*25;i++){
     if(i===0||i===90||i===180||i===270)s.tap('ball')
     if(i===210)s.sky(sky(6.6))
-    if(i===450)s.sky(sky(8.9))
+    if(i===480){expect(maple.visible).toBe(false);s.sky(sky(8.9))}
     frame(1/30)
     scene.updateMatrixWorld(true)
     axle.getWorldPosition(b)
@@ -257,6 +263,7 @@ it('keeps Maple clear of a returning kick and the moving door during the dawn wa
     }
     previous.copy(maple.position)
   }
+  expect(maple.visible).toBe(true)
   expect(clearance).toBeGreaterThan(.043)
   expect(fastest).toBeLessThan(.36)
 })
@@ -265,10 +272,10 @@ it('keeps tea companions apart on the evening trail and return, even after a tap
   const {scene,s,frame}=study(14.5)
   const pip=scene.getObjectByName('Pip')!,milo=scene.getObjectByName('Milo')!
   let closest=Infinity
-  for(let i=0;i<24*30;i++){
+  for(let i=0;i<26*30;i++){
     if(!i)s.sky(sky(19))
-    if(i===335){s.tap('tea');expect(pip.visible||milo.visible).toBe(false)}
-    if(i===360)s.sky(sky(14.5))
+    if(i===360){s.tap('tea');expect(pip.visible||milo.visible).toBe(false)}
+    if(i===390)s.sky(sky(14.5))
     frame(1/30)
     if(pip.visible&&milo.visible)closest=Math.min(closest,pip.position.distanceTo(milo.position))
   }
@@ -296,7 +303,7 @@ describe('Daytime contact and reversals',()=>{
     for(let i=0;i<42*30;i++){
       if(i===11*30)s.tap('tea')
       if(i===15*30)s.sky(sky(19))
-      if(i===26*30)s.sky(sky(14.5))
+      if(i===27*30){expect(pip.visible||milo.visible).toBe(false);s.sky(sky(14.5))}
       frame(1/30);scene.updateMatrixWorld(true)
       inv.copy(table.matrixWorld).invert()
       if(i<15*30)separation=Math.min(separation,tea.getWorldPosition(a).distanceTo(dry.getWorldPosition(b)))
@@ -376,10 +383,12 @@ it('threads every daytime doorway without striking roof, jamb, rear wall or door
   ].map(([house,...names])=>({house:find(house),walkers:names.map(find)}))
   const through=new Set<string>()
   const local=new T.Vector3()
-  for(let i=0;i<690;i++){
-    if(i===0||i===86||i===494)s.sky(sky(9))
-    if(i===64||i===310||i===518)s.sky(sky(20))
+  for(let i=0;i<930;i++){
+    if(i===0||i===136||i===640)s.sky(sky(9))
+    if(i===88||i===400||i===692)s.sky(sky(20))
     if(i===44)s.tap('meadow')
+    if(i===135)expect(s.f.routine(1.72)).toBe(20)
+    if(i===691)expect(s.f.routine(1.72)).toBe(9)
     frame(.05)
     scene.updateMatrixWorld(true)
     for(const {house,walkers} of doors){
@@ -407,7 +416,7 @@ it('keeps runners’ heads and shoulders above the grassy bank on a lap and retu
     const lon=Math.atan2(v.x,v.z)*180/Math.PI,lat=Math.asin(v.y/v.length())*180/Math.PI
     return v.length()-1-heightAt(lon,lat)
   }
-  for(let i=0;i<450;i++){
+  for(let i=0;i<470;i++){
     if(i===0)s.sky(sky(9.5))
     if(i===350)s.sky(sky(20))
     frame(1/12)
@@ -422,6 +431,54 @@ it('keeps runners’ heads and shoulders above the grassy bank on a lap and retu
       }
     }
   }
+  expect(runners.some(a=>a.visible)).toBe(false)
   expect(head).toBeGreaterThan(.014)
   expect(chest).toBeGreaterThan(0)
+})
+
+describe('Ash and the yellow leaf',()=>{
+  it.each([0,9.5])('catches the leaf at %ss and tosses it again from the resting paw',start=>{
+    const {scene,s,advance,frame}=study(6.5)
+    const ash=scene.getObjectByName('ash')!,leaf=scene.getObjectByName('ash-leaf')!
+    const paw=ash.children[7],head=ash.children[0],eyes=head.children[1]
+    advance(start)
+    for(let toss=0;toss<3;toss++){
+      const origin=leaf.position.clone()
+      let peak=0,lift=0,step=0
+      s.tap('elder')
+      for(let i=0;i<78;i++){
+        const previous=leaf.position.clone()
+        frame(1/30)
+        scene.updateMatrixWorld(true)
+        peak=Math.max(peak,leaf.position.y)
+        lift=Math.max(lift,head.rotation.z)
+        step=Math.max(step,previous.distanceTo(leaf.position))
+        expect(collision(leaf,head)).toBeNull()
+        if(i===18){
+          expect(eyes.scale.y).toBeGreaterThan(.1)
+          expect(collision(leaf,paw)).toBeNull()
+        }
+      }
+      expect(peak).toBeGreaterThan(.17)
+      expect(lift).toBeGreaterThan(.65)
+      expect(step).toBeLessThan(.028)
+      expect(eyes.scale.y).toBeLessThan(.1)
+      expect(collision(leaf,paw)).not.toBeNull()
+      if(toss)expect(leaf.position.distanceTo(origin)).toBeLessThan(.0001)
+    }
+  })
+  it('finishes the first catch before honoring a tap in midair',()=>{
+    const {scene,s,advance}=study(6.5)
+    const leaf=scene.getObjectByName('ash-leaf')!
+    s.tap('elder');advance(.7)
+    const previous=leaf.position.clone()
+    s.tap('elder');advance(.05)
+    expect(leaf.position.distanceTo(previous)).toBeLessThan(.03)
+    advance(1)
+    expect(leaf.position.y).toBeLessThan(.09)
+    advance(1)
+    expect(leaf.position.y).toBeGreaterThan(.2)
+    advance(2)
+    expect(leaf.position.y).toBeLessThan(.09)
+  })
 })

@@ -1,7 +1,9 @@
 import * as T from 'three'
 import {anchor,ball,box,cyl,ease,fuse,group,hit,place,shadow,type Update} from './kit'
 import {mink} from './rig'
-import {direction,heightAt} from './relief'
+import {heightAt} from './relief'
+import {buildPlane} from './plane'
+import {buildSwifts} from './swifts'
 
 const pi=Math.PI,sin=Math.sin
 function library(world:T.Group){
@@ -65,7 +67,7 @@ function library(world:T.Group){
     }
     cyl(p,oak,.121,.045,-.07,.006,.09,.006)
     fuse(p)
-    hit(p,'library')
+    p.name='Library dock'
   }
   const flag=box(pad,0xd6411e,.137,.078,-.07,.033,.021,.006)
   // Only one book and one envelope. They travel on the same porch.
@@ -88,7 +90,7 @@ function library(world:T.Group){
   for(let i=0;i<3;i++)box(tray,oak,-.022*i,.006*i,0,.025,.02,.065)
   box(tray,0xc68a44,-.027,.023,0,.065,.01,.054)
   fuse(tray)
-  hit(tray,'library')
+  tray.name='Library tray'
   const lantern=ball(base,0xffeb9f,.121,.082,-.07,.024,.027,.024)
   const shade=group(world)
   const umbra=shadow(shade,0,0,.09,.062,.007)
@@ -97,53 +99,7 @@ function library(world:T.Group){
 }
 export function buildAir(world:T.Group):Update {
   const {home,shutter,bunch,shade,umbra,flag,balloons,windows,mail,leaf,librarian,lantern,base}=library(world)
-  const plane=group(world)
-  hit(plane,'plane')
-  ball(plane,0xc8482e,0,0,0,.159,.044,.047)
-  for(const y of [.035,-.021]){
-    box(plane,0xe7be79,.006,y,0,.055,.009,.205)
-    for(const side of [-1,1]){
-      box(plane,0xc8482e,.006,y,side*.084,.056,.01,.009)
-      ball(plane,0xe7be79,.006,y,side*.1,.055,.009,.023)
-    }
-  }
-  for(const z of [-.072,.072]){
-    for(const sign of [-1,1])cyl(plane,0x704131,.004+sign*.012,.006,z,.004,.057,.004).rotateZ(-sign*.23)
-  }
-  cyl(plane,0x66392b,.067,0,0,.033,.014,.033).rotateZ(pi/2)
-  ball(plane,0xefaf44,.084,0,0,.02,.018,.018)
-  box(plane,0xc24828,-.066,.018,0,.035,.038,.007).rotateZ(.33)
-  box(plane,0xf1d095,-.065,.01,0,.038,.006,.075)
-  // A pair of skids meets the same two runners at both ends of a circuit.
-  const rack=anchor(world,58,27,90,.047)
-  for(const z of [-.028,.028]){
-    box(plane,0x56352a,0,-.045,z,.104,.007,.008)
-    for(const x of [-.027,.027])box(plane,0xb06e38,x,-.035,z,.006,.02,.006)
-    box(rack,0x945f39,0,.005,z,.242,.024,.016)
-    for(const x of [-.105,0,.105])box(rack,0x724830,x,-.038,z,.012,.092,.016)
-  }
-  for(const x of [-.104,-.052,0,.052,.104])box(rack,0x71442b,x,-.003,0,.013,.01,.102)
-  fuse(rack)
-  hit(rack,'plane')
-  fuse(plane)
-  plane.name='fabric flyer'
-  const prop=box(plane,0x684128,.078,0,0,.007,.084,.013)
-  // One continuous circuit, parameterized by distance. The first and last
-  // points lie on the same meridian for a straight run along the rails.
-  const path=new T.CatmullRomCurve3([
-    [58,27],[58,31],[56,35],[48,37],[30,36],[14,33],[7,26],[10,19],
-    [23,15],[41,14],[52,15],[57,18],[58,22]
-  ].map(([lon,lat])=>direction(lon,lat)),true)
-  path.arcLengthDivisions=512
-  const length=path.getLength(),dock=direction(58,27),rail=1+heightAt(58,27)+.1125
-  const up=new T.Vector3(),forward=new T.Vector3(),wing=new T.Vector3()
-  const lead=new T.Vector3(),trail=new T.Vector3(),axes=new T.Matrix4()
-  const spool=anchor(world,51,23)
-  hit(spool,'plane')
-  for(const y of [.005,.04])cyl(spool,0x935135,0,y,0,.058,.007,.058)
-  cyl(spool,0xc42e29,0,.022,0,.042,.034,.042)
-  box(spool,0xc52c24,.065,.006,0,.109,.003,.003)
-  fuse(spool)
+  const plane=buildPlane(world),swifts=buildSwifts(world)
   const flock=group(world);hit(flock,'courier')
   const courier=mink(flock,0xb85d24,.58)
   const birds=Array.from({length:7},(_,i)=>{
@@ -179,11 +135,11 @@ export function buildAir(world:T.Group):Update {
   ball(note,0x9b3632,0,.005,0,.01,.008,.01)
   fuse(note)
   note.name='folded letter'
-  let posted=false,folded=false,seedDown=false,atRose=false,propAngle=0
+  let posted=false,folded=false,seedDown=false,atRose=false
   const delivery=anchor(world,130,-17,-18,.025)
   const carried=new T.Vector3(),released=new T.Vector3()
   const slingAngle=new T.Quaternion(),releaseAngle=new T.Quaternion()
-  let falling=false,wind=0,tug=0,twitch=0
+  let falling=false,tug=0,twitch=0
   const seed=group(world);hit(seed,'samara')
   ball(seed,0xd4824e,0,0,0,.036,.036,.036)
   for(const s of [-1,1])ball(seed,0xe6b850,.026*s,.019,0,.073,.017,.028).rotateZ(.49*s)
@@ -195,8 +151,9 @@ export function buildAir(world:T.Group):Update {
   fuse(moss)
   // A high flyer can still silhouette against the sky well behind the
   // horizon. Let the depth buffer, not its ground anchor, occlude it.
-  for(const node of [home,plane,flock,moth,note,seed])node.userData.airborne=true
-  let flight='',age=0,last=-Infinity,loss=0,landed=false
+  for(const node of [home,flock,moth,note,seed])node.userData.airborne=true
+  let flight='',age=0,last=-Infinity
+  let passageAge=0,soar=false,returningHome=false,requested=false,loss=0,landed=false
   const queue=new Set<string>()
   const tapTimes=new Map<string,number>()
   const lastPass=new Map<string,number>()
@@ -205,6 +162,7 @@ export function buildAir(world:T.Group):Update {
   librarian.root.name='Lark'
   const target=new T.Vector3()
   return f=>{
+    plane(f);swifts(f)
     const h=f.hour
     if(lastHour===-1){
       landed=h>=22.5||h<7.5
@@ -212,10 +170,9 @@ export function buildAir(world:T.Group):Update {
     }
     const turn=Math.abs(lastHour-h)
     if(lastHour>=0&&Math.min(turn,24-turn)>.004)rest=0
-    rest+=f.dt
+    rest=f.focus==='turn'?0:rest+f.dt
     lastHour=h
-    // A tap on any part of a craft or either dock reserves the next
-    // departure. Repeated taps during its flight belong to that performance.
+    // Consume an activation once even if two display frames share a time.
     const tapped=(id:string)=>{
       const stamp=f.t-f.age(id)
       if(stamp<=(tapTimes.get(id)??-Infinity)+.0001)return false
@@ -224,45 +181,43 @@ export function buildAir(world:T.Group):Update {
     }
     const balloonTap=tapped('balloons')
     const houseTap=tapped('library')||balloonTap
-    const inTransit=flight==='balloons'||flight==='return'
-    if(houseTap&&!inTransit)queue.add('balloons')
-    for(const id of ['plane','courier','samara']){
+    // Neither end of the crossing is scheduled. A tap during unloading
+    // waits for the envelope, never for a plane or a courier to land.
+    if(houseTap&&!soar)requested=true
+    const unloading=landed&&!delivered&&f.t-mooredAt<2.55
+    if(requested&&!unloading){
+      requested=false;soar=true;passageAge=0
+      returningHome=landed
+      if(returningHome){landed=false;delivered=true;firstDrop=secondDrop=-1}
+      else libraryTime=Math.max(libraryTime,4)
+    }
+    const local=f.routine(1.34)
+    if(local>=17&&local<22.5&&rest>.4&&!landed)libraryTime+=f.dt
+    for(const id of ['courier','samara']){
       if(tapped(id)&&flight!==id&&!(id==='samara'&&seedDown))queue.add(id)
     }
-    // Only spontaneous departures wait for the viewer to settle. The
-    // plane's ridge is in view even as the mill is doing its morning work.
-    const byLibrary=h>=17&&h<22.5
-    if(byLibrary&&rest>.4&&!landed)libraryTime+=f.dt
-    const morningReturn=landed&&h>=7.5&&h<8.5
-    const next=morningReturn||(byLibrary&&!landed)?'balloons':
-      h>=8.5&&h<13?'plane':h>=5&&h<8.5?'courier':
-      h>=2&&h<5&&!folded?'moth':h>=16&&h<17&&!seedDown?'samara':''
+    const next=local>=5&&local<8.5?'courier':
+      local>=2&&local<5&&!folded?'moth':local>=16&&local<17&&!seedDown?'samara':''
     const request=queue.values().next().value
-    const delay=next==='balloons'?4.1:next==='plane'?2.8:3.4
-    // One scheduled demonstration per visit. Once parked the spool and rack
-    // remain available for an explicit encore.
     const pause=next==='courier'?65:49
-    const auto=next&&!(next==='plane'&&lastPass.has(next))&&rest>=delay&&(!f.focus||f.focus==='mill'||f.focus==='home')&&
+    const auto=next&&rest>=3.4&&(!f.focus||f.focus==='mill'||f.focus==='home')&&
       f.t-last>=9&&f.t-(lastPass.get(next)??-Infinity)>pause
     const route=request||(auto?next:'')
-    const unloading=landed&&!delivered&&f.t-mooredAt<2.55
-    if(!flight&&route&&f.t-last>=.4&&!(route==='balloons'&&unloading)){
+    if(!flight&&route&&f.t-last>=.4){
       queue.delete(route)
-      flight=route==='balloons'&&landed?'return':route
+      flight=route
       age=0
       lastPass.set(route,f.t)
-      if(flight==='return'){landed=false;delivered=true;firstDrop=secondDrop=-1}
-      if(flight==='balloons')libraryTime=Math.max(libraryTime,4)
     }
     const packed=libraryTime>=4
-    const awake=h>=7.5&&h<22.5
+    const awake=local>=7.5&&local<22.5
     const knock=Math.min(f.age('library'),f.age('balloons'))
     const attention=sin(pi*ease(knock,0,1.9))
     const pageTurn=sin(pi*ease(libraryTime,2.1,3.1))+.68*attention
     leaf.rotation.z=pageTurn*1.6
     leaf.position.y=.043+.014*pageTurn
     // Stay on the porch until the house docks. Walk inside along the boards.
-    const working=awake||flight==='balloons'||flight==='return'
+    const working=awake||soar
     // Finish a committed crossing before turning around. The narrow
     // doorway is never used as a turning circle when the dial reverses.
     const porchTime=3.35
@@ -291,31 +246,24 @@ export function buildAir(world:T.Group):Update {
       turn:attention*.74*(1-rise),reach:(.42+.53*pageTurn)*(1-rise),look:-.3+.5*attention,
       walk:ease(routeTime,.25,.6)*(1-nest),step:gait,curl:nest})
     // A turn changes the viewpoint. A launched flyer still finishes its route.
-    const returningHome=flight==='return'
-    const duration=flight==='balloons'||returningHome?14:flight==='moth'?7:flight==='plane'?12:9
+    const duration=flight==='moth'?7:9
     if(flight)age+=f.dt
-    const soar=flight==='balloons'||returningHome
-    const eased=ease(age,0,duration)
-    // Taper the last length of cable and the final glide to zero speed.
-    // The two craft keep their quick response at takeoff.
-    const phase=Math.min(1,age/duration)
-    const brake=ease(phase,.78,1)
-    const glide=phase+(1-phase)*brake
-    const u=(soar||flight==='plane')?.65*eased+.35*glide:eased
-    if(balloonTap&&inTransit&&loss<2&&age<duration){
+    const u=ease(age,0,duration)
+    if(soar)passageAge+=f.dt
+    if(balloonTap&&soar&&passageAge>f.dt&&loss<2&&passageAge<14){
       loss++
-      if(loss===1)firstDrop=age
-      else secondDrop=age
+      if(loss===1)firstDrop=passageAge
+      else secondDrop=passageAge
     }
     // The lines pull taut first. The load follows, catches a long thermal,
     // then sinks onto the boards with no further swing of the floor.
-    const passage=soar?phase:0
+    const passage=soar?Math.min(1,passageAge/14):0
     const taut=ease(passage,0,.105)*(1-ease(passage,.92,1))
     const loft=ease(passage,.015,.27)*(1-ease(passage,.73,1))
     const crossing=ease(passage,.01,1)
     const progress=landed?1:returningHome?1-crossing:crossing
     const thermal=sin(pi*crossing)**2
-    const dip=(loss>=1?.032*ease(age-firstDrop,0,.8):0)+(loss>=2?.028*ease(age-secondDrop,0,.8):0)
+    const dip=(loss>=1?.032*ease(passageAge-firstDrop,0,.8):0)+(loss>=2?.028*ease(passageAge-secondDrop,0,.8):0)
     const lift=(.425+.062*thermal-dip)*loft
     // Keep moving toward the far mooring as the radius grows. A constant
     // angular speed would carry the cabin beyond its berth in projection.
@@ -361,38 +309,6 @@ export function buildAir(world:T.Group):Update {
       if(rest>.4)foldTime=Math.min(1.34,foldTime+f.dt*Number(h<2||h>=5||!!flight))
       if(foldTime>=1.34){folded=false;foldTime=0}
     }
-    // Build revs before moving. Integrate the speed ramps so the skids
-    // accelerate along the wood, and run out the last inches after contact.
-    const flying=flight==='plane'
-    const taxi=flying?Math.max(0,age-.26):0
-    const flightTime=11.74,accel=1.38,braking=1.82
-    const speed=length/(flightTime-(accel+braking)/2)
-    const remaining=Math.max(0,flightTime-taxi)
-    const travelled=taxi<accel?speed*taxi*taxi/(2*accel):
-      remaining<braking?length-speed*remaining*remaining/(2*braking):speed*(taxi-accel/2)
-    const progressAir=travelled/length
-    path.getPointAt(progressAir,up).normalize()
-    path.getTangentAt(progressAir,forward).projectOnPlane(up).normalize()
-    // Look ahead through the turns. The signed change of course rolls the
-    // wings into the bend; taps only give the propeller a burst of speed.
-    path.getTangentAt(Math.min(1,progressAir+.032),lead)
-    path.getTangentAt(Math.max(0,progressAir-.032),trail)
-    wing.crossVectors(forward,up).normalize()
-    const bank=Math.atan(wing.dot(lead.sub(trail))*.74)
-    const departure=ease(travelled,.055,.325),approach=ease(length-travelled,.06,.37)
-    const climb=departure*approach
-    const runway=rail/Math.max(.94,dock.dot(up))
-    const height=runway+(1.337-runway)*climb
-    plane.position.copy(up).multiplyScalar(height)
-    plane.quaternion.setFromRotationMatrix(axes.makeBasis(forward,up,wing))
-    const pitch=.33*sin(pi*departure)-.23*sin(pi*approach)
-    plane.rotateZ(pitch+(1-climb)*Math.asin(forward.dot(dock)))
-    plane.rotateX(bank*climb)
-    const motor=flying?ease(age,0,.55)*(1-ease(age,10.6,12)):0
-    wind+=(sin(pi*ease(f.age('plane'),0,2.4))-wind)*(1-Math.exp(-11*f.dt))
-    propAngle+=f.dt*(19*motor+4*wind)
-    prop.rotation.x=propAngle
-
     // Travel alternates between real perches. Leave the letter by the rose
     // and let the next flight carry the empty sling home.
     const mailFlight=flight==='courier',leg=mailFlight?(atRose?1-u:u):Number(atRose)
@@ -404,7 +320,7 @@ export function buildAir(world:T.Group):Update {
     flock.rotateZ(tug*.25*spread)
     flock.rotateY(-.29*tug*spread)
     courier.pose({time:f.t,sit:1,look:.02+.25*spread+.28*tug,reach:.23+.77*spread,
-      turn:-.24*tug,eyesClosed:!mailFlight&&(h>=23||h<4.75)})
+      turn:-.24*tug,eyesClosed:!mailFlight&&(local>=23||local<4.75)})
     birds.forEach(([l,r],i)=>{
       const flightWing=sin(f.t*8-i*.66)
       const g=l.parent!
@@ -452,11 +368,14 @@ export function buildAir(world:T.Group):Update {
       .149-.123*drift+.194*eddy+.036*twitch)
     seed.rotateZ(eddy*(.45+.53*sin(6*pi*drift))+.29*twitch)
     seed.rotateX(.29*eddy+.73*ease(drift,.84,1))
-    if(flight&&age>=duration){
+    if(soar&&passageAge>=14){
       if(returningHome){
         loss=0;libraryTime=0;delivered=false;mooredAt=-1
         firstDrop=secondDrop=-1
-      }else if(soar){landed=true;mooredAt=f.t}
+      }else{landed=true;mooredAt=f.t}
+      soar=false;returningHome=false
+    }
+    if(flight&&age>=duration){
       if(flight==='moth')folded=true
       if(flight==='courier')atRose=!atRose
       if(flight==='samara')seedDown=true

@@ -188,7 +188,7 @@
   width: min(100%, 1360px);
   padding: clamp(24px, 3.2vw, 48px) clamp(18px, 2.5vw, 34px);
   border-radius: 20px;
-  background: color-mix(in oklab, var(--astrid-panel) 86%, var(--astrid-paper));
+  background: color-mix(in oklab, var(--astrid-panel) 82%, transparent);
   border: 1px solid color-mix(in oklab, var(--astrid-line) 70%, transparent);
   box-shadow: 0 -12px 48px #291b110a;
 }

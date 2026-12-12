@@ -146,15 +146,20 @@ function quarry(world:T.Group):Update{
   mallet.name='Quarry mallet'
   const chisel=box(fig.root,iron,.067,.07,-.018,.056,.008,.008)
   chisel.name='Quarry chisel'; shutter.name='Quarry shutter'
-  const chip=box(court,chalk,.089,.04,.019,.009,.012,.014)
-  const correction=box(court,0xf5ebca,.073,.077,.022,.035,.003,.005).rotateY(-.33)
-  const rag=box(court,0x5782ac,.061,.042,.034,.041,.008,.026)
+  // The polishing cloth is folded over the lip; nobody lifts it from afar.
+  const cloth=group(court,-.026,.0375,.053)
+  box(cloth,0x5782ac,0,.0015,-.009,.033,.003,.019)
+  box(cloth,0x44698a,0,-.006,.002,.033,.016,.004)
+  box(cloth,0xd3c2a0,0,-.01,.004,.033,.002,.001)
+  fuse(cloth)
+  const chip=box(court,chalk,.088,.054,.019,.014,.006,.007)
+  chip.name='Quarry flake'
   let rest=-1,previousHour=-1,outbound=0
   const gait=[0,0],walked=[0,0]
-  let t=0,lastElapsed=0
+  let t=0,lastElapsed=0,response=Infinity,flakeAge=Infinity,cut=false
   return f=>{
     const age=f.age('quarry')
-    const awake=f.hour>=f.dawn+1.25&&f.hour<f.dusk-.25
+    const awake=f.routine(1.47)>=f.dawn+1.25&&f.routine(1.47)<f.dusk-.25
     const turning=previousHour>=0&&hoursApart(f.hour,previousHour)>.003
     previousHour=f.hour
     if(rest<0){rest=awake?0:8;outbound=awake?1:0}
@@ -165,10 +170,12 @@ function quarry(world:T.Group):Update{
     shutter.scale.y=.063*(.12+.88*closed)
     shutter.position.y=.081-.044*closed
     lamp.material.emissive.setHex(0xf99239).multiplyScalar(.68*closed+1.6*pulse(age,0,.21,1.3,2.4))
-    const polish=pulse(age,.08,.54,1.56,2.32)*(1-ease(rest,0,.64))
-    rag.rotation.x=.1+polish*.6
-    rag.position.set(.057,.044+.043*polish,.058-.01*polish)
-    rag.rotation.y=polish*1.14
+    // Let Fig finish a pair of cuts if tapped twice. A fresh request brings
+    // the tools back to the same working position, even late in a visit.
+    if(age<=f.dt+.00001&&response>=4.7&&rest===0&&awake)response=0
+    const previous=response
+    response+=f.dt
+    const working=pulse(response,0,.58,3.92,4.7)
     fig.root.visible=pippin.root.visible=rest<7.5
     // Resolve the sheltered positions even on a night entry. A dawn reveal
     // starts from the same two mats, never the positions at the plinth.
@@ -177,34 +184,41 @@ function quarry(world:T.Group):Update{
     chisel.scale.set(.056,.008,.008).multiplyScalar(1-stow)
     apron.scale.setScalar(1-ease(rest,1.18,1.74))
     const elapsed=f.elapsed('quarry')
-    if(rest===0)t+=elapsed-lastElapsed
+    const before=t
+    if(rest===0&&!working)t+=elapsed-lastElapsed
     lastElapsed=elapsed
     const late=t>22
     const tap1=pulse(t,4.24,4.58,4.59,4.84)
     const tap2=pulse(t,6.6,6.95,6.97,7.23)
-    const look=pulse(age,.21,1.2,2.9,4)
+    const look=pulse(response,1.75,2.52,3.21,4.03)
     const inspect=pulse((t+13)%47,2,3,7,9)*Number(late)
-    const back=Math.max(ease(t,10,13)*(1-inspect),look,ease(rest,.5,1.43))
-    const lowering=Math.max(ease(t,8,9.3),look,ease(rest,.1,.76))
+    const back=Math.max(ease(t,10,13)*(1-inspect)*(1-working),look,ease(rest,.5,1.43))
+    const lowering=Math.max(ease(t,8,9.3)*(1-working),look,ease(rest,.1,.76))
     const workX=.155+.075*back
     fig.root.position.set(workX,ground(workX,.018),.018)
     fig.root.rotation.set(0,PI,0)
     const lean=.12*(1-back)
-    const strike=(tap1+tap2)*(1-lowering)
+    const raise=pulse(response,.06,.47,.54,.79)+pulse(response,.93,1.22,1.31,1.52)
+    const knock=pulse(response,.57,.79,.87,1.05)+pulse(response,1.34,1.52,1.63,1.86)
+    const strike=((tap1+tap2)*(1-working)+knock)*(1-lowering)
     const ax=.025-.006*lowering,ay=.046-.008*lowering+.005*strike-.015*sin(strike*PI)
     const chiselY=.078-.008*lowering
     if(rest<=1.23)track(fig.root,0,.45*sin(back*PI))
-    fig.pose({time:f.t,lean,step:-back*8,walk:.45*sin(back*PI),look:.35*back-.1*(1-back),
-      turn:-.47*pulse(t,15,16,19,21),paw:[ax,ay,.039],farPaw:[.061-.016*lowering,chiselY,-.006]})
+    fig.pose({time:f.t,lean,step:-back*8,walk:.45*sin(back*PI),look:.35*back-.1*(1-back)-.12*strike,
+      turn:-.47*pulse(t,15,16,19,21)*(1-working)+.42*look,paw:[ax,ay,.039],farPaw:[.061-.016*lowering,chiselY,-.006]})
     mallet.position.set(ax,ay,.039)
-    mallet.rotation.set(-1.19*strike,.05,(.58-.31*ease(t,.6,3))*(1-strike)+.47*lowering)
+    mallet.rotation.set(.95*raise-1.19*strike,.05,(.58-.31*ease(t,.6,3))*(1-strike)+.47*lowering)
     chisel.position.set(.072-.027*lowering,chiselY,-.002)
-    const hold=pulse(t,13,14,17,18)
+    // Pippin braces for the cuts, then tries the carved mink's proud pose.
+    const hold=pulse(t,13,14,17,18)*(1-working)
+    const crouch=pulse(response,.12,.55,1.52,1.84)*(1-ease(rest,0,.1))
+    const proud=pulse(response,1.64,2.06,2.87,3.71)*(1-ease(rest,0,.1))
     pippin.root.position.set(-.144,ground(-.144,.018),.018)
-    const pipLook=.49-.73*hold+.32*look
-    pippin.root.rotation.set(0,-.19+.45*hold+.42*look,0)
+    const pipLook=.49-.73*hold+.26*proud-.65*crouch
+    pippin.root.rotation.set(0,-.19+.45*hold+.37*crouch+.58*proud,0)
     if(rest<=.1)track(pippin.root,0,0)
-    pippin.pose({time:f.t+1.5,look:pipLook,turn:-.47*hold,lean:.34*hold,sit:hold*.34})
+    pippin.pose({time:f.t+1.5,look:pipLook,turn:-.47*hold-.32*proud,
+      lean:.34*hold+.36*crouch,sit:hold*.34+.65*crouch,reach:.64*proud})
     // Back away before turning. Cross behind the plinth, then back onto
     // separate mats. Reversals use the same path and wind up facing out.
     for(const [actor,side,delay] of [[fig,1,1.23],[pippin,-1,.1]] as const){
@@ -230,11 +244,17 @@ function quarry(world:T.Group):Update{
         lean:(side<0?.34*hold:0)*leaving+.41*inside,sit:side<0?.34*hold*leaving:0,
         curl,eyesClosed:curl>.8})
     }
-    chip.visible=t>=6.95
-    const fall=ease(t,6.95,7.48)
-    chip.position.set(.088-.046*fall,.043+.008*(1-fall)+.034*Math.abs(sin(fall*PI)),.02+.03*fall)
-    chip.rotation.z=fall*4
-    correction.visible=age>=3&&age<Infinity
+    // One chip from the second impact, then a short bounce on the ledge.
+    // The fall uses real elapsed time so a change of focus can't suspend it.
+    flakeAge+=f.dt
+    if(!cut&&rest===0&&((before<6.95&&t>=6.95)||(previous<1.52&&response>=1.52))){
+      flakeAge=0;cut=true
+    }
+    chip.visible=cut
+    const fall=Math.min(1,flakeAge/.44),bounce=sin(PI*ease(flakeAge,.44,.61))
+    chip.position.set(.092-.032*ease(fall,.61,1),.054-.0134*fall+.027*4*fall*(1-fall)+.004*bounce,
+      .02+.029*ease(fall,0,.68))
+    chip.rotation.z=PI*(fall-1)
   }
 }
 
@@ -317,7 +337,7 @@ function derrick(world:T.Group):Update {
   let returning=false,lastTravel=0,gait=0
   let retirement:number|undefined
   return f=>{
-    const live=f.hour>=f.dawn+5/6&&f.hour<f.dusk+1
+    const live=f.routine(1.62)>=f.dawn+5/6&&f.routine(1.62)<f.dusk+1
     if(retirement===undefined)retirement=live?0:5.8
     else if(f.focus!=='turn')retirement=Math.max(0,Math.min(5.8,retirement+(live?-f.dt:f.dt)))
     const r=retirement
@@ -411,11 +431,16 @@ function hand(world:T.Group):Update {
   shadow(bench,0,0,.097,.057)
   for(const x of [-.057,.057])box(base,wood,x,.015,0,.023,.041,.092)
   for(const z of [-.044,0,.044])box(base,0x915834,0,.043,z,.172,.013,.042)
-  const palm=group(bench,-.024,.066,0)
-  palm.rotation.z=.33
+  // The wrist rotates on its axle, keeping the heel attached to the vise.
+  const hinge=group(bench,-.055,.065,0)
+  hinge.name='Hand hinge'
+  const palm=group(hinge,.03,0,0)
   box(palm,0xdba255,0,0,0,.054,.023,.066)
-  cyl(base,0x582e20,-.055,.065,0,.041,.054,.041).rotateX(PI/2)
-  box(base,brass,-.056,.086,0,.02,.006,.017)
+  cyl(base,0x582e20,-.055,.065,0,.023,.084,.023).rotateX(PI/2)
+  for(const z of [-.04,.04]){
+    box(base,wood,-.055,.058,z,.025,.028,.009)
+    cyl(base,brass,-.055,.065,z,.017,.013,.017).rotateX(PI/2)
+  }
   fuse(base)
   const joints=[-2,-1,0,1,2,3].map(i=>{
     const thumb=i===3
@@ -431,9 +456,11 @@ function hand(world:T.Group):Update {
     box(end,0xffcc81,.009,0,0,.02,.011,.01)
     return {bone,end}
   })
+  let a=Infinity
   return f=>{
-    const a=f.age('hand')
-    palm.rotation.z=.33+.79*pulse(a,0,.24,1.2,2)
+    if(f.age('hand')<=f.dt+.00001&&a>=2.17)a=0
+    a+=f.dt
+    hinge.rotation.z=.2+.87*pulse(a,0,.37,1.48,2.17)
     for(const [i,{bone,end}] of joints.entries()){
       const t=a-(i===0?.37:i*.03)
       const flex=pulse(t,.11,.52,1.19,1.66)

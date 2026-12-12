@@ -91,7 +91,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
   environmentRef.current = environment;
   const operationRef = useRef(0);
   const mountedRef = useRef(true);
-  const pendingRef = useRef<{ id: number; commit: () => void; transition?: PublicViewTransition; pullback?: Animation; committed: boolean } | null>(null);
+  const pendingRef = useRef<{ id: number; commit: () => void; transition?: PublicViewTransition; committed: boolean } | null>(null);
   const markerOwnerRef = useRef<number | null>(null);
 
   const clearMarker = useCallback((id: number) => {
@@ -116,12 +116,11 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     pendingRef.current = null;
     if (pending) {
       clearMarker(pending.id);
-      pending.pullback?.cancel();
       pending.transition?.skipTransition?.();
     }
   }, [clearMarker]);
 
-  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: 'shared' | 'brand' | 'crossfade' = 'shared') => {
+  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: 'brand' | 'crossfade' = 'crossfade') => {
     invalidate();
     const id = operationRef.current;
     let wordmarkOrigin: DOMRect | null = null;
@@ -132,7 +131,6 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
       if (!mountedRef.current || operationRef.current !== id || pending.committed) return;
       pending.committed = true;
       flushSync(commit);
-      pending.pullback?.cancel();
       if (markerOwnerRef.current === id && wordmarkOrigin && minkOrigin) prepareBrandBeta(wordmarkOrigin, minkOrigin);
     };
     const doc = document as TransitionDocument;
@@ -159,30 +157,14 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
       clearMarker(id);
       if (pendingRef.current?.id === id) pendingRef.current = null;
     };
-    const start = () => {
-      if (operationRef.current !== id || !mountedRef.current) return;
-      try {
-        pending.transition = doc.startViewTransition
-          ? doc.startViewTransition(apply)
-          : fadeRooms(page!, apply);
-        void pending.transition.finished.then(finish, finish);
-      } catch {
-        finish();
-      }
-    };
-    // Ease back from the terrain before the browser takes the outgoing
-    // snapshot. The route marker has already paused the WebGL renderer.
-    // Keep a scrolled header or an interrupted arrival on its ordinary path.
-    const stage = page === 'home' && presentation === 'shared'
-      ? document.querySelector<HTMLElement>('.astrid-vision-planet[data-live]:not([data-panning]) .planet-stage')
-      : null;
-    if (!stage?.animate) { start(); return; }
-    const pullback = stage.animate([
-      { transform: 'none' },
-      { transform: inputs.phone ? 'translateY(12vh) scale(.62)' : 'translate(12vw, -2vh) scale(.62)' },
-    ], { duration: 460, easing: 'cubic-bezier(.45,0,.24,1)', fill: 'forwards' });
-    pending.pullback = pullback;
-    void pullback.finished.then(start, start);
+    try {
+      pending.transition = doc.startViewTransition
+        ? doc.startViewTransition(apply)
+        : fadeRooms(page!, apply);
+      void pending.transition.finished.then(finish, finish);
+    } catch {
+      finish();
+    }
   }, [clearMarker, invalidate]);
 
   useEffect(() => {

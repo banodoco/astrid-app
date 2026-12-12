@@ -59,6 +59,6 @@
   },
   "manifest": "contract/artifacts.json",
   "producer": "astrid-runtime",
-  "producer_version": "sha256:c303d9bb078fd808b2e789d11eb3d1aeef4fe069924389e84a0745db430c55cd",
-  "source_commit": "ed4c1feab5d8a6b06dcc6fe57c2d9d2780e29e56"
+  "producer_version": "sha256:feaf0da429200cdb31fc48957875af309bfb855f9e85e0fbbac7dc154f19c60d",
+  "source_commit": "56e0871dc2f5ed75008d1567ce192e7c4313462d"
 }

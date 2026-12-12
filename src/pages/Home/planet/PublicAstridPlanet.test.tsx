@@ -179,3 +179,16 @@ it('matches a still to local twilight before the first live frame', () => {
   expect(img.src).toBe(angle);
   expect(img.style.filter).not.toBe(dim);
 });
+
+it('lets a first grab shorten the pan without starting the live camera move again', async () => {
+  const { props, initPlanetEngine } = fixture();
+  const ui = render(<PublicAstridPlanet {...props} live />);
+  const stage = ui.container.querySelector('.planet-stage')!;
+  const updatePlaybackRate = vi.fn();
+  Object.defineProperty(stage, 'getAnimations', { value: () => [{ updatePlaybackRate }] });
+  fireEvent.pointerDown(stage, { pointerId: 1, clientX: 120, clientY: 40 });
+  expect(updatePlaybackRate).toHaveBeenCalledWith(2.5);
+  expect(ui.container.querySelector('[data-arriving]')).toBeNull();
+  await waitFor(() => expect(initPlanetEngine).toHaveBeenCalledOnce());
+  expect(initPlanetEngine.mock.calls[0][2]).toMatchObject({ entrance: false });
+});

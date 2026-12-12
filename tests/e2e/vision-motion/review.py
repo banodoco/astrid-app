@@ -71,6 +71,12 @@ clips = [
     ),
     (
         "Page",
+        "midnight",
+        "Moonrise",
+        "Follow the near clouds past the moon. The sky comes to rest as the ridge fills the frame.",
+    ),
+    (
+        "Page",
         "arrival",
         "Arrival",
         "Watch the first paint, the approach and the change to the live globe.",
@@ -79,7 +85,7 @@ clips = [
         "Page",
         "before",
         "Previous arrival",
-        "Compare the delay at the wide angle and the jump to the close view.",
+        "Compare where the globe first enters the frame in the two dawn recordings.",
     ),
     (
         "Page",

@@ -39,7 +39,7 @@
   pointer-events: none;
   color: var(--astrid-ink);
 }
-.astrid-vision-planet:is([data-wide], [data-arriving]) {
+.astrid-vision-planet[data-wide] {
   --zoom: .54;
   --east: min(22vw, 373px);
 }
@@ -49,7 +49,8 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  transform: translate(calc(-50% + var(--east)), calc(-50% + var(--south))) scale(var(--zoom));
+  translate: calc(-50% + var(--east)) calc(-50% + var(--south));
+  scale: var(--zoom);
   user-select: none;
 }
 .planet-stage > :is(img, canvas) {
@@ -94,9 +95,54 @@
 @media (prefers-reduced-motion: no-preference) {
   /* Start the approach as soon as the illustration paints. Both layers
      share the same transform throughout shader compilation and reveal. */
-  .planet-stage { transition: transform 2.25s cubic-bezier(.36,.02,.16,1); }
-  .astrid-vision-planet[data-arriving] .planet-stage { will-change: transform; }
-  .astrid-vision-planet[data-wide] .planet-stage { transition-duration: .85s; }
+  .astrid-vision {
+    --approach: 2.75s cubic-bezier(.27,.26,.18,1);
+  }
+  .planet-stage {
+    transition: translate var(--approach), scale 2.75s cubic-bezier(.44,.03,.18,1);
+  }
+  /* The first painted pixel starts beyond the viewport. The diameter
+     grows as the near bank crosses the much slower celestial backdrop. */
+  .astrid-vision-planet[data-arriving] {
+    --east: calc(50vw + var(--disc) * .096);
+    --south: calc(-.5 * var(--overlap) - var(--disc) * .1);
+    --zoom: .135;
+  }
+  .astrid-vision-planet::before {
+    content: "";
+    position: absolute;
+    top: calc(50% - var(--overlap) * .5 - var(--disc) * .21);
+    left: 68%;
+    width: clamp(74px, var(--disc) * .155, 155px);
+    aspect-ratio: 1;
+    background: var(--arrival-body, none) center / contain no-repeat;
+    image-rendering: pixelated;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    transition: transform var(--approach), opacity .36s ease 1.65s;
+  }
+  .astrid-vision-planet[data-arriving]::before {
+    transform: translate(calc(-50% + 5vw), -62%);
+    opacity: 1;
+  }
+  /* Opening pan only. Overscan keeps the left edge filled. */
+  .astrid-vision > .astrid-sky canvas {
+    transform-origin: right center;
+    transition: translate var(--approach), scale var(--approach);
+  }
+  .astrid-vision:has(.astrid-vision-planet[data-arriving]) > .astrid-sky canvas {
+    --pan: .025;
+    translate: calc(100vw * var(--pan)) -1vh;
+    scale: calc(1 + var(--pan));
+  }
+  .astrid-vision:has(.astrid-vision-planet[data-arriving]) > .astrid-sky [data-layer=far] { --pan: .065; }
+  .astrid-vision:has(.astrid-vision-planet[data-arriving]) > .astrid-sky [data-layer=near] { --pan: .13; }
+  .astrid-vision-planet .planet-zoom { transition: opacity .4s ease 1.75s; }
+  .astrid-vision-planet[data-arriving] .planet-zoom { opacity: 0; }
+  .astrid-vision-planet .planet-zoom:focus-visible { transition: none; opacity: 1; }
+  .astrid-vision-planet[data-arriving] .planet-stage { will-change: translate, scale; }
+  .astrid-vision-planet[data-wide] .planet-stage,
+  .planet-stage[data-steering] { transition-duration: .85s; }
   .astrid-vision-planet[data-live] .planet-stage img { transition: opacity .25s ease-out; }
 }
 /* Only a keyboard-focused control occupies the lower margin. No pointer toolbar. */
@@ -155,11 +201,13 @@
     height: calc(var(--disc) * 1.09);
     --east: 0px;
   }
-  .astrid-vision-planet:is([data-wide], [data-arriving]) {
+  .astrid-vision-planet[data-wide] {
     --east: 0px;
 
   }
-  .astrid-vision-planet[data-arriving] { --south: calc(var(--disc) * -.19); }
+
+  .astrid-vision-planet::before { left: 32%; }
+  .astrid-vision-planet[data-arriving] { --south: calc(var(--disc) * -.28); }
   .astrid-vision-planet[data-wide] { height: calc(var(--disc) * .76); }
   .astrid-vision-planet .planet-zoom { top: 0; right: 0; }
   .planet-keys, .planet-actions { left: 50%; }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
+import { renderPublicAstridSky } from '../publicAstridSkyRender';
 import { attachDial, formatHour, wrap24 } from './dial';
 import planetStill from "./planet-12.webp";
 import './PublicAstridPlanet.css';
@@ -74,6 +75,29 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   const visible = active && inView;
   const interactive = canRender && ready && !!engine;
 
+  // Paint a small, distant version of the site's sun or moon once. Its
+  // phase and light come from the same clock as the destination. It slips
+  // behind the nearer hillside and never follows a later turn of the dial.
+  useLayoutEffect(() => {
+    const field = stageRef.current?.parentElement;
+    if (!field || !playEntrance.current || typeof CanvasRenderingContext2D === 'undefined') return;
+    const { state, phase, settings } = session.getSnapshot();
+    if (!settings.enabled || state.body === 'none') return;
+    const art = document.createElement('canvas');
+    const size = 72;
+    art.width = art.height = size;
+    const pen = art.getContext('2d');
+    if (!pen) return;
+    const image = pen.createImageData(size, size);
+    renderPublicAstridSky({
+      columns: size, rows: size, state: { ...state, progress: .5, altitude: 1 },
+      phase, path: 'arc', size: .44, lift: -.43, layer: 'sky', intensity: .44,
+    }, image.data);
+    pen.putImageData(image, 0, 0);
+    field.style.setProperty('--arrival-body', `url("${art.toDataURL()}")`);
+    return () => { field.style.removeProperty('--arrival-body'); };
+  }, [session]);
+
   // The shared Astrid loader can still cover the whole page after mount.
   // Wait for the illustrated globe to be visible before beginning the move.
   const approachStart = useRef(0);
@@ -142,7 +166,7 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
           // Let the compositor carry the fast part of the approach before
           // shader compilation can stall it. A grab releases this immediately.
           while (valid() && playEntrance.current && !visited.has(session) &&
-            (!approachStart.current || performance.now() - approachStart.current < 1450)) {
+            (!approachStart.current || performance.now() - approachStart.current < 2050)) {
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
           }
         }
@@ -221,6 +245,15 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   }, [engine, interactive, visible, paused]);
 
   function takeControl() {
+    if (playEntrance.current) {
+      // Keep the frame already under the pointer. Speed up the remaining
+      // approach without restarting it or jumping to its final position.
+      const stage = stageRef.current;
+      if (stage) {
+        stage.dataset.steering = 'true';
+        for (const move of stage.getAnimations?.() ?? []) move.updatePlaybackRate?.(2.5);
+      }
+    }
     playEntrance.current = false;
     setApproaching(false);
   }

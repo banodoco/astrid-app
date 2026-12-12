@@ -1,20 +1,18 @@
 import * as T from 'three'
 import {buildThicket} from './thicket'
-import {approachSeconds,viewpoint} from './approach'
+import {flightAspect,viewpoint} from './approach'
 import {ease} from './kit'
 import {buildMakers} from './makers'
-import {buildTerrain} from './terrain'
+import {buildTerrain,buildTerrainSteps} from './terrain'
 import {buildDay} from './day'
 import {buildNight} from './night'
 import {buildRiver} from './river'
 import {buildAir} from './air'
 import {buildCarvings} from './carvings'
-import {score,dist,type Sky} from './score'
+import {score,type Sky} from './score'
 
 type Hooks={onReady:()=>void,onError:()=>void}
-// The Home and Vision routes share a sky session. Keep just the CPU scene
-// with that session, so leaving the page doesn't rewind anyone's walk.
-// Each mount still owns and disposes its own GPU resources and listeners.
+// Also preserve the CPU visit across context loss or a change to reduced motion.
 const builders=[buildTerrain,buildThicket,buildMakers,buildDay,buildNight,buildRiver,buildAir,buildCarvings]
 function buildVisit(options:Sky){
  const world=new T.Group()
@@ -31,16 +29,28 @@ export async function prepareVisit(key:object,options:Sky,valid:()=>boolean){
  const update:ReturnType<typeof buildVisit>['update']=[]
  for(const make of builders){
    if(!valid())return
-   update.push(make(world))
-   if(make===buildTerrain||make===buildDay||make===buildCarvings)
-     await new Promise<void>(resolve=>setTimeout(resolve,0))
+   if(make===buildTerrain){
+     const steps=buildTerrainSteps(world)
+     let deadline=performance.now()+9
+     for(;;){
+       const step=steps.next()
+       if(step.done){update.push(step.value);break}
+       if(performance.now()<deadline)continue
+       await new Promise<void>(resolve=>setTimeout(resolve,0))
+       if(!valid())return
+       deadline=performance.now()+9
+     }
+   }else update.push(make(world))
+   await new Promise<void>(resolve=>setTimeout(resolve,0))
  }
  if(valid()&&!visits.has(key))visits.set(key,{world,state:score(options),update})
 }
-export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sky & {fixedPose:boolean, entrance?:boolean,session?:object}){
+export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sky & {fixedPose:boolean,manualFrames?:boolean,session?:object}){
  let gl:T.WebGLRenderer
  try{gl=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'low-power'})}catch{return null}
- const scene=new T.Scene(),camera=new T.PerspectiveCamera(2*Math.atan(Math.tan(13*Math.PI/180)*1.15)*180/Math.PI,1,.1,16)
+ // The live frame has horizontal headroom for flight. Review stills stay square.
+ const aspect=options.fixedPose||options.manualFrames?1:flightAspect
+ const scene=new T.Scene(),camera=new T.PerspectiveCamera(2*Math.atan(Math.tan(13*Math.PI/180)*1.15)*180/Math.PI,aspect,.1,16)
  const radius=Math.sqrt(1+1/Math.pow(.79*Math.tan(13*Math.PI/180),2))
  camera.position.set(0,Math.sin(Math.PI/15)*radius,Math.cos(Math.PI/15)*radius)
  camera.lookAt(0,0,0);camera.updateMatrixWorld()
@@ -70,29 +80,16 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  const gold=new T.Color(0xffe4af),blue=new T.Color(0x82bdff),pink=new T.Color(0xffc18c)
  const ray=new T.Raycaster(),ndc=new T.Vector2(),pos=new T.Vector3()
 
- // The sky clock owns longitude. Entering and scrolling only move the camera.
- let travel=options.entrance&&!options.fixedPose?0:approachSeconds
- // The initial eye sees the same meridian as the nearest three-hour still.
- const meridian=(options.hours-Math.round(options.hours/3)*3)*Math.PI/12
- let retreat=0,dirty=true
+ // The first presented frame already has the exact local longitude.
+ // Only the compositor moves the planet during the entrance.
+ let dirty=true
  function scroll(){forget();dirty=true}
- // A hand can catch the globe partway through the transfer from its still.
- // Anchor the first sample to the longitude on screen, then remove the
- // equivalent camera offset in the same frame as the new globe rotation.
- function turnOrigin(){
-   if(travel>=approachSeconds)return
-   return f.hour-viewpoint(travel,retreat,meridian).azimuth*12/Math.PI
- }
- function frameCamera(dt:number){
-   const previous=travel
-   travel=Math.min(approachSeconds,travel+dt)
-   if(!dirty&&travel===previous)return
-   if(dirty){
-     const r=canvas.getBoundingClientRect()
-     retreat=options.fixedPose?0:ease((window.scrollY-Math.max(0,r.top+window.scrollY))/Math.max(1,r.height),0,.92)
-     dirty=false
-   }
-   const {distance,azimuth,altitude}=viewpoint(travel,retreat,meridian)
+ function frameCamera(){
+   if(!dirty)return
+   const r=canvas.getBoundingClientRect()
+   const retreat=options.fixedPose?0:ease((window.scrollY-Math.max(0,r.top+window.scrollY))/Math.max(1,r.height),0,.92)
+   dirty=false
+   const {distance,azimuth,altitude}=viewpoint(retreat)
    camera.position.setFromSphericalCoords(radius*distance,Math.PI/2-altitude,azimuth)
    camera.lookAt(0,0,0)
    camera.updateMatrixWorld()
@@ -148,13 +145,13 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
    })
    return [...keys]
  }
- // One nonblocking fence keeps shader compilation and the first draw behind
- // the still. Never build a backlog of frames while the GPU is warming up.
+ // Keep at most one outstanding draw. Don't queue more work on a slow GPU
+ // while the browser is trying to capture the page for a transition.
  const context=gl.getContext() as WebGL2RenderingContext
- let firstDraw:WebGLSync|null=null
+ let pendingDraw:WebGLSync|null=null
  function reveal(){
-   if(firstDraw)context.deleteSync(firstDraw)
-   firstDraw=null;ready=true;previous=0;hooks.onReady()
+   if(pendingDraw)context.deleteSync(pendingDraw)
+   pendingDraw=null;ready=true;previous=0;hooks.onReady()
  }
  function render(){
    const d=f.day
@@ -175,26 +172,35 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
    // Keep the horizon and anything that might extend into the sky.
    pos.copy(eye).applyAxisAngle(world.up,-world.rotation.y)
    for(const node of world.children){
-     if(node.visible && node.position.dot(pos)<-.64){
+     if(node.visible && !node.userData.airborne && node.position.dot(pos)<-.64){
        node.visible=false;hidden.push(node)
      }
    }
    gl.render(scene,camera)
    for(const node of hidden)node.visible=true
    hidden.length=0
+   if(!options.fixedPose&&!options.manualFrames){
+     pendingDraw=context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE,0)
+     if(pendingDraw)context.flush()
+   }
    if(!ready){
-     if(options.entrance)firstDraw=context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE,0)
-     if(firstDraw){context.flush();schedule()}
+     if(pendingDraw)schedule()
      else reveal()
    }
  }
  function frame(now:number){
    raf=0
    if(dead||lost||!live||document.hidden)return
-   if(firstDraw){
-     const result=context.clientWaitSync(firstDraw,0,0)
+   if(pendingDraw){
+     const result=context.clientWaitSync(pendingDraw,0,0)
      if(result===context.TIMEOUT_EXPIRED){schedule();return}
-     reveal()
+     if(!ready){
+       reveal()
+       schedule()
+       return
+     }
+     context.deleteSync(pendingDraw)
+     pendingDraw=null
    }
    const elapsed=previous?(now-previous)/1000:0
    // Catch up a slow display in small simulation steps, with only one draw.
@@ -210,18 +216,14 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
        for(const run of update)run(f)
      }
      need=false;state.tick(active?dt:0)
-     frameCamera(active?Math.min(elapsed,.32):0)
-     // On a slow device, doubling the number of pixels just after entry
-     // stalls the first gesture. Stay at the entry budget until it recovers.
+     frameCamera()
+     // Upgrade detail only after sustained headroom, never on a camera cue.
      if(active&&elapsed>0){
-       slow=elapsed>.095?slow+1:0
-       smooth=elapsed<.032?smooth+1:0
-     }
-     const nextBudget=active&&(slow>=4||(limited&&smooth<90))
-     if(limited!==nextBudget||(landing&&travel===approachSeconds)){
-       limited=nextBudget
-       landing=travel<approachSeconds
-       sizeBuffer()
+       slow=elapsed>.075?slow+1:0
+       smooth=elapsed<.026?smooth+1:0
+       if((!limited&&slow>=5)||(limited&&smooth>=90)){
+         limited=!limited;slow=smooth=0;sizeBuffer()
+       }
      }
      try{render()}catch(error){console.error(error);hooks.onError();return}
    }
@@ -230,11 +232,14 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  function schedule(){if(!dead&&!raf&&live&&!lost&&!document.hidden)raf=requestAnimationFrame(frame)}
  function refresh(){need=true;schedule()}
  // Keep buffer dimensions independent of the animated CSS scale.
- let landing=travel<approachSeconds,limited=false,slow=0,smooth=0
+ let limited=!options.fixedPose,slow=0,smooth=0
  function sizeBuffer(){
-   const pixels=parseFloat(getComputedStyle(canvas).width)*1.08
-   const width=Math.min((landing||limited)?880:1536,Math.max(1,Math.round(pixels*Math.min(2,Math.max(1.25,devicePixelRatio)))))
-   if(width!==canvas.width||canvas.height!==width)gl.setSize(width,width,false)
+   // A parked portal has no layout box. Retain the completed framebuffer.
+   if(!canvas.isConnected||!canvas.clientHeight)return
+   const pixels=parseFloat(getComputedStyle(canvas).height)*1.08
+   const height=Math.min(limited?1000:1536,Math.max(1,Math.round(pixels*Math.min(2,Math.max(1.25,devicePixelRatio)))))
+   const width=Math.round(height*aspect)
+   if(width!==canvas.width||canvas.height!==height)gl.setSize(width,height,false)
  }
  function resize(){
    dirty=true;sizeBuffer();refresh()
@@ -247,12 +252,11 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  const observer=new ResizeObserver(resize);observer.observe(canvas);resize()
  function activate(id:string){if(id&&!paused){forget();state.tap(id);refresh()}}
  return {
-   actions,activate,pick,turnOrigin,
+   actions,activate,pick,
    setSky(hours:number,darkness:number,dawn:number,dusk:number){
-     if(travel<approachSeconds&&dist(hours,f.hour)>.003){travel=approachSeconds;dirty=true}
      state.sky({hours,darkness,dawn,dusk});refresh()
    },
-   setVisible(v:boolean){live=v;visibility()},setPaused(v:boolean){paused=v;if(v)travel=approachSeconds;visibility()},
+   setVisible(v:boolean){live=v;if(!v){cancelAnimationFrame(raf);raf=0}visibility()},setPaused(v:boolean){paused=v;visibility()},
    tap(x:number,y:number){activate(pick(x,y))},
 
    dispose(){
@@ -261,7 +265,7 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
      canvas.removeEventListener('pointerleave',forget)
      window.removeEventListener('scroll',scroll)
      dead=true;cancelAnimationFrame(raf);observer.disconnect()
-     if(firstDraw)context.deleteSync(firstDraw)
+     if(pendingDraw)context.deleteSync(pendingDraw)
      canvas.removeEventListener('webglcontextlost',loss);canvas.removeEventListener('webglcontextrestored',restore)
      document.removeEventListener('visibilitychange',visibility)
      const disposed=new Set<T.BufferGeometry|T.Material|T.Texture>()

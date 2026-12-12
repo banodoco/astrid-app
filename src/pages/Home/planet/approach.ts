@@ -1,14 +1,8 @@
-import { ease } from './kit'
+// Live canvas width relative to height. Keep the sky at the sides of
+// the disc large enough for the canopy at the widest point of its orbit.
+export const flightAspect = 1.24
 
-export const approachSeconds = 1.65
-const latitude=17*Math.PI/180
-
-// The axis stays fixed through the whole turn. Only the opening still may
-// need a short correction from its rounded longitude to the visitor's time.
-export function viewpoint(seconds:number, retreat:number, meridian=0, _hour?:number) {
-  return {
-    distance:1+.085*retreat,
-    azimuth:seconds>=approachSeconds?0:meridian*(1-ease(seconds,0,approachSeconds)),
-    altitude:latitude,
-  }
+// Dragging changes longitude alone. Scrolling gently draws the camera back.
+export function viewpoint(retreat:number) {
+  return { distance: 1 + .085 * retreat, azimuth: 0, altitude: 17 * Math.PI / 180 }
 }

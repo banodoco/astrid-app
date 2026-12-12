@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { PublicAstridPlanet } from './planet/PublicAstridPlanet';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
 import { PublicAstridVision } from './PublicAstridVision.tsx';
 import { VISION_PATH } from './publicAstridLinks';
@@ -37,6 +39,15 @@ function pageAtLocation(): PublicAstridPage {
 export function PublicAstridSite() {
   const [page, setPage] = useState<PublicAstridPage>(pageAtLocation);
   const [homeMounted, setHomeMounted] = useState(page === 'home');
+  // Keep the WebGL surface and its last presented frame with the visit.
+  // Only Vision's hero borrows it. Home never mounts a second page or scene.
+  const [planetHost] = useState(() => {
+    const host = document.createElement('div');
+    host.style.display = 'contents';
+    return host;
+  });
+  const [visionMounted, setVisionMounted] = useState(page === 'vision');
+  const [planetObscured, setPlanetObscured] = useState(false);
   const [experience, setExperience] = useState(readPublicAstridExperience);
   const environment = usePublicAstridEnvironment();
   const skySession = usePublicAstridSkySession(undefined, environment);
@@ -75,6 +86,7 @@ export function PublicAstridSite() {
       pageRef.current = next;
       document.title = PUBLIC_ASTRID_SHARE_PAGES[next].title;
       setPage(next);
+      if (next === 'vision') setVisionMounted(true);
       if (next === 'home') {
         setHomeMounted(true);
         setExperience(nextExperience!);
@@ -155,7 +167,12 @@ export function PublicAstridSite() {
           />
         </div>
       )}
-      {page === 'vision' && <PublicAstridVision onGoHome={goHome} environment={environment} skySession={skySession} />}
+      {page === 'vision' && <PublicAstridVision onGoHome={goHome} environment={environment} skySession={skySession}
+        planetHost={planetHost} onPlanetObscured={setPlanetObscured} />}
+      {visionMounted && createPortal(
+        <PublicAstridPlanet session={skySession} live={!environment.reducedMotion}
+          active={page === 'vision' && environment.visible && !planetObscured} />, planetHost,
+      )}
       {skyPreview && <PublicAstridSkyPreview session={skySession} request={skyPreview} />}
     </>
   );

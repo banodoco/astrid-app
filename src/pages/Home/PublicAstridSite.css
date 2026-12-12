@@ -42,16 +42,24 @@
 :root[data-astrid-page-transition] .astrid-landing-grid { view-transition-name: astrid-home-content; }
 :root[data-astrid-page-transition] .astrid-vision-manifesto { view-transition-name: astrid-vision-content; }
 @keyframes astrid-page-recede { to { opacity: 0; transform: scale(.98); } }
-@keyframes astrid-page-rise { from { opacity: 0; transform: translateY(14px); } }
-@keyframes astrid-page-sink { to { opacity: 0; transform: translateY(10px); } }
+/* Let the landscape glide back into its exact resting frame on repeat
+   visits. The long journey from the sky belongs only to the first visit. */
+@keyframes astrid-page-rise {
+  from { opacity: 0; transform: translateX(4vw); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes astrid-page-sink {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateX(6vw); }
+}
 @keyframes astrid-page-return { from { opacity: 0; transform: translateY(10px); } }
 :root[data-astrid-page-transition]::view-transition-group(astrid-home-content),
 :root[data-astrid-page-transition]::view-transition-group(astrid-vision-content) { animation: none; }
 /* One page clears before the other arrives, so the two never show through each other. */
 :root[data-astrid-page-transition="vision"]::view-transition-old(astrid-home-content) { animation: astrid-page-recede 320ms cubic-bezier(.4, 0, 1, 1) both; }
 :root[data-astrid-page-transition="vision"]::view-transition-new(astrid-vision-content) { animation: astrid-page-rise 640ms cubic-bezier(.22, .61, .36, 1) 280ms both; }
-:root[data-astrid-page-transition="home"]::view-transition-old(astrid-vision-content) { animation: astrid-page-sink 320ms cubic-bezier(.4, 0, 1, 1) both; }
-:root[data-astrid-page-transition="home"]::view-transition-new(astrid-home-content) { animation: astrid-page-return 640ms cubic-bezier(.22, .61, .36, 1) 280ms both; }
+:root[data-astrid-page-transition="home"]::view-transition-old(astrid-vision-content) { animation: astrid-page-sink 510ms cubic-bezier(.45, 0, .7, 1) both; }
+:root[data-astrid-page-transition="home"]::view-transition-new(astrid-home-content) { animation: astrid-page-return 585ms cubic-bezier(.22, .61, .36, 1) 390ms both; }
 /* The editor's panels and labels keep their own layers (the tilted editor is drawn as one; taking its
    name away flattens it until the transition ends, so it would jump), and move with the rest of home. */
 /* The player controls and the Agent launcher float above the panels, so they get layers of their own too;
@@ -69,7 +77,7 @@
 :root[data-astrid-page-transition="home"]::view-transition-new(astrid-panels),
 :root[data-astrid-page-transition="home"]::view-transition-new(astrid-labels),
 :root[data-astrid-page-transition="home"]::view-transition-new(astrid-transport),
-:root[data-astrid-page-transition="home"]::view-transition-new(astrid-launcher) { animation: astrid-page-return 640ms cubic-bezier(.22, .61, .36, 1) 280ms both; }
+:root[data-astrid-page-transition="home"]::view-transition-new(astrid-launcher) { animation: astrid-page-return 585ms cubic-bezier(.22, .61, .36, 1) 390ms both; }
 :root[data-astrid-page-transition]::view-transition-old(root),
 :root[data-astrid-page-transition]::view-transition-new(root) { animation-duration: 640ms; }
 

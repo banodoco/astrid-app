@@ -1,7 +1,26 @@
 import {it,expect} from 'vitest'
-import {IcosahedronGeometry} from 'three'
+import {Group,IcosahedronGeometry,Mesh} from 'three'
 import {mergeVertices} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import {terrainSphere} from './terrain'
+import {buildTerrainSteps,terrainSphere} from './terrain'
+
+it('allows a pause before painting and preserves the terrain normals and draw count',()=>{
+  const world=new Group()
+  const build=buildTerrainSteps(world)
+  let step=build.next()
+  expect(step.done).toBe(false)
+  const meshes:Mesh[]=[]
+  const inspect=()=>world.traverse(o=>{if(o instanceof Mesh)meshes.push(o)})
+  inspect()
+  expect(meshes).toHaveLength(0)
+  while(!step.done)step=build.next()
+  expect(typeof step.value).toBe('function')
+  inspect()
+  expect(meshes).toHaveLength(4)
+  const terrain=meshes.find(mesh=>mesh.geometry.index?.count===174960)!.geometry
+  const normals=terrain.attributes.normal.array.slice()
+  terrain.computeVertexNormals()
+  expect(normals.findIndex((v,i)=>!Object.is(v,terrain.attributes.normal.array[i]))).toBe(-1)
+})
 
 it('preserves every terrain vertex and triangle in the seeded painting order',()=>{
   const old=new IcosahedronGeometry(1,53)

@@ -193,6 +193,9 @@ export function buildAir(world:T.Group):Update {
   ball(moss,0x77873d,0,0,0,.121,.023,.079)
   for(let i=0;i<5;i++)box(moss,0x9fab4c,.04-.02*i,.009,-.022,.008,.035,.004).rotateZ(.37+i*.08)
   fuse(moss)
+  // A high flyer can still silhouette against the sky well behind the
+  // horizon. Let the depth buffer, not its ground anchor, occlude it.
+  for(const node of [home,plane,flock,moth,note,seed])node.userData.airborne=true
   let flight='',age=0,last=-Infinity,loss=0,landed=false
   const queue=new Set<string>()
   const tapTimes=new Map<string,number>()

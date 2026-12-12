@@ -58,7 +58,7 @@ function coastFrom(hour: number, speed: number) {
 }
 
 export function attachDial(surface: HTMLElement, session: PublicAstridSkySession,
-  actions: { turnOrigin?(): number | undefined; tap(x: number, y: number): void; capture?(x: number, y: number): (() => void) | undefined },
+  actions: { tap(x: number, y: number): void; capture?(x: number, y: number): (() => void) | undefined },
   announce: () => void,
   allowCoast = true,
 ) {
@@ -115,7 +115,7 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
     const live = surface.querySelector('.astrid-vision-planet-canvas');
     const artwork = live?.getBoundingClientRect().width ? live : surface.querySelector('img') ?? surface;
     const r = artwork.getBoundingClientRect();
-    const diameter = r.width * globeRatio;
+    const diameter = r.height * globeRatio;
     if (!diameter) return;
     // A wing can travel a finger-width before release, even beyond the rim.
     const captured = actions.capture?.(e.clientX, e.clientY);
@@ -152,14 +152,13 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
     if (!drag.dragging) {
       if (Math.hypot(dx, dy) < 8) return;
       if (Math.abs(dx) <= 1.3 * Math.abs(dy)) { cancel(); return; }
-      drag.start = actions.turnOrigin?.() ?? drag.start;
       drag.dragging = true;
       surface.dataset.dragging = 'true';
       if (e.type === 'pointermove') surface.setPointerCapture?.(e.pointerId);
     }
     // Integrate each part of the gesture at the scale actually displayed.
     // Zooming in mid-drag must not stretch earlier samples or fling the globe.
-    const diameter = drag.artwork.getBoundingClientRect().width * globeRatio;
+    const diameter = drag.artwork.getBoundingClientRect().height * globeRatio;
     if (diameter > 0 && diameter !== drag.diameter) {
       drag.start = turnHour(drag.start, previousX - drag.x, drag.diameter);
       drag.x = previousX;

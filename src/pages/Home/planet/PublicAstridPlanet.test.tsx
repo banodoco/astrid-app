@@ -9,7 +9,7 @@ function fixture() {
   const session = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: false, phone: false } });
   session.setManualHours(12);
   const api = { setSky: vi.fn(), setVisible: vi.fn(), setPaused: vi.fn(), activate: vi.fn(),
-    actions: () => ['mill'], pick: vi.fn(), turnOrigin: vi.fn(), tap: vi.fn(), dispose: vi.fn() };
+    actions: () => ['mill'], pick: vi.fn(), tap: vi.fn(), dispose: vi.fn() };
   const initPlanetEngine = vi.fn((_c: HTMLCanvasElement, { onReady }: { onReady: () => void }) => {
     onReady();
     return api;
@@ -108,24 +108,27 @@ describe('PublicAstridPlanet engine boundary', () => {
 it('retains the pause and plays the approach only once during a Home roundtrip', async () => {
   const { props, initPlanetEngine } = fixture();
   const first = render(<PublicAstridPlanet {...props} live />);
+  expect(first.container.querySelector('[data-arriving]')).toBeTruthy();
   fireEvent.click(await first.findByRole('button', { name: 'Pause motion' }));
-  expect(initPlanetEngine.mock.calls[0][2]).toMatchObject({ entrance: true });
   first.unmount();
   const second = render(<PublicAstridPlanet {...props} live />);
   expect(await second.findByRole('button', { name: 'Resume motion' })).toBeTruthy();
-  expect(initPlanetEngine.mock.calls[1][2]).toMatchObject({ entrance: false });
+  expect(second.container.querySelector('[data-arriving]')).toBeNull();
+  expect(initPlanetEngine).toHaveBeenCalledTimes(2);
 });
 
-it('reframes the same live visit without advancing the clock or loading other stills', async () => {
-  const { props, session, initPlanetEngine } = fixture();
+it('keeps a single close view and the same canvas when returning from Home', async () => {
+  const { props, session, initPlanetEngine, api } = fixture();
   const ui = render(<PublicAstridPlanet {...props} live />);
   await ui.findByRole('button', { name: 'Waterwheel' });
   const canvas = ui.container.querySelector('canvas');
   const poster = ui.container.querySelector('img')!.src;
-  fireEvent.click(ui.getByRole('button', { name: 'See whole planet' }));
-  expect(ui.container.querySelector('[data-wide]')).toBeTruthy();
-  fireEvent.click(ui.getByRole('button', { name: 'Zoom in on planet' }));
-  expect(ui.container.querySelector('[data-wide]')).toBeNull();
+  expect(ui.queryByRole('button', { name: /zoom|whole planet/i })).toBeNull();
+  ui.rerender(<PublicAstridPlanet {...props} live active={false} />);
+  expect(api.setVisible).toHaveBeenLastCalledWith(false);
+  expect(api.dispose).not.toHaveBeenCalled();
+  ui.rerender(<PublicAstridPlanet {...props} live />);
+  expect(api.setVisible).toHaveBeenLastCalledWith(true);
   expect(session.getSnapshot().hours).toBe(12);
   act(() => session.setManualHours(3));
   expect(ui.container.querySelector('img')!.src).toBe(poster);
@@ -190,5 +193,5 @@ it('lets a first grab shorten the pan without starting the live camera move agai
   expect(updatePlaybackRate).toHaveBeenCalledWith(2.5);
   expect(ui.container.querySelector('[data-arriving]')).toBeNull();
   await waitFor(() => expect(initPlanetEngine).toHaveBeenCalledOnce());
-  expect(initPlanetEngine.mock.calls[0][2]).toMatchObject({ entrance: false });
+  expect(ui.container.querySelector('[data-panning]')).toBeNull();
 });

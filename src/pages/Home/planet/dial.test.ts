@@ -15,7 +15,7 @@ function setup({ allowCoast = true, reducedMotion = false, pointerType = 'mouse'
   if (wrapped) canvas.appendChild(target);
   const d = 300 / globeRatio;
   vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, d, d));
-  const actions = { turnOrigin: vi.fn(), capture: vi.fn(), tap: vi.fn() };
+  const actions = { capture: vi.fn(), tap: vi.fn() };
   const announce = vi.fn();
   let callback: FrameRequestCallback | undefined;
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => { callback = fn; return 1; });
@@ -303,7 +303,7 @@ describe('planet dial', () => {
     const live = document.createElement('canvas');
     live.className = 'astrid-vision-planet-canvas';
     const width = 400 / globeRatio;
-    vi.spyOn(live, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, width));
+    vi.spyOn(live, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width * 1.24, width));
     surface.prepend(live);
     pointer('up', 50);
     expect(surface.dataset.dragging).toBeUndefined();
@@ -313,16 +313,6 @@ describe('planet dial', () => {
     pointer('down'); pointer('up');
     expect(actions.tap).toHaveBeenCalledTimes(1);
   });
-});
-
-it('takes over from the longitude the visitor grabbed during arrival', () => {
-  const { pointer, actions, frame } = setup({ allowCoast: false });
-  actions.turnOrigin.mockReturnValue(22.5);
-  pointer('down');
-  pointer('move', 30);
-  pointer('up', 45);
-  expect(frame()).toBeCloseTo(.3);
-  expect(actions.turnOrigin).toHaveBeenCalledOnce();
 });
 
 it('preserves earlier movement as the planet grows under a drag', () => {

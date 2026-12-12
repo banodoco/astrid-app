@@ -8,7 +8,7 @@ import {buildMakers} from './makers'
 import {buildRiver} from './river'
 import {buildDay} from './day'
 import {buildCarvings} from './carvings'
-import {viewpoint,approachSeconds} from './approach'
+import {viewpoint} from './approach'
 import {score} from './score'
 import {collision} from './collisionProbe'
 import {elevation} from './relief'
@@ -286,7 +286,7 @@ function publicCamera(){
     for(const run of prepare)run(s.f)
     world.rotation.y=(h-12)*Math.PI/12
     world.updateMatrixWorld(true)
-    const {distance,altitude,azimuth}=viewpoint(approachSeconds,0)
+    const {distance,altitude,azimuth}=viewpoint(0)
     camera.position.setFromSphericalCoords(radius*distance,Math.PI/2-altitude,azimuth)
     camera.lookAt(0,0,0);camera.updateMatrixWorld()
   }

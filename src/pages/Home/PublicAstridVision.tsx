@@ -234,7 +234,21 @@ function ProjectRow({ project }: { project: PublicVisionProject }) {
 
 const VISION_QUIET_TEXT = '.astrid-vision-hero-copy, .astrid-vision-section-head, .astrid-vision-standards, .astrid-vision-parts-head, .astrid-vision-part h3, .astrid-vision-part-vision, .astrid-vision-issues-head, .astrid-vision-project-list';
 
-export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment, skySession: suppliedSkySession }: { onGoHome?: () => void; environment?: PublicAstridEnvironment; skySession?: PublicAstridSkySession } = {}) {
+export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment, skySession: suppliedSkySession,
+  planetHost, onPlanetObscured,
+}: {
+  onGoHome?: () => void;
+  environment?: PublicAstridEnvironment;
+  skySession?: PublicAstridSkySession;
+  planetHost?: HTMLDivElement;
+  onPlanetObscured?: (obscured: boolean) => void;
+} = {}) {
+  const planetSlot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!planetHost || !planetSlot.current) return;
+    planetSlot.current.appendChild(planetHost);
+    return () => planetHost.remove();
+  }, [planetHost]);
   const { content, error, retry } = usePublicVisionContent();
   const loading = !content && !error;
   const [showSkeleton, setShowSkeleton] = useState(false);
@@ -261,6 +275,9 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
   const [headerCondensed, setHeaderCondensed] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState<VisionSubject | null>(null);
   const [selectedCatalog, setSelectedCatalog] = useState<'gaps' | 'projects' | null>(null);
+  useLayoutEffect(() => {
+    onPlanetObscured?.(Boolean(selectedSubject || selectedCatalog));
+  }, [onPlanetObscured, selectedSubject, selectedCatalog]);
   useEffect(() => {
     if (!visible) return;
     const update = () => {
@@ -530,8 +547,9 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
               </p>}
             </div>
           </div>
-          <PublicAstridPlanet session={skySession} live={!reducedMotion}
-            active={visible && !selectedSubject && !selectedCatalog} />
+          {planetHost ? <div ref={planetSlot} style={{ display: 'contents' }} /> :
+            <PublicAstridPlanet session={skySession} live={!reducedMotion}
+              active={visible && !selectedSubject && !selectedCatalog} />}
         </div>
       </section>
 

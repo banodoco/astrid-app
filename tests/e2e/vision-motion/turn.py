@@ -38,7 +38,7 @@ with sync_playwright() as pw:
  const c=document.querySelector('canvas'),out=document.createElement('canvas'),paint=out.getContext('2d')
  out.width=out.height=480;c.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:true})
  let step,time=100;window.requestAnimationFrame=f=>{step=f;return 1}
- const planet=initPlanetEngine(c,{onReady(){},onError(){throw Error('draw')}},{hours:12,darkness:0,dawn:6,dusk:18,fixedPose:false})
+ const planet=initPlanetEngine(c,{onReady(){},onError(){throw Error('draw')}},{hours:12,darkness:0,dawn:6,dusk:18,fixedPose:false,manualFrames:true})
  window.edges=[];window.turn=i=>{
   const h=(12+i*24/(fps*10))%24
   const d=.5-.5*Math.tanh(3*Math.cos((h-12)*Math.PI/12))

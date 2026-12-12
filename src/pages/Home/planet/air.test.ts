@@ -3,7 +3,7 @@ import * as T from 'three'
 import {buildAir} from './air'
 import {score} from './score'
 import {elevation} from './relief'
-import {approachSeconds,viewpoint} from './approach'
+import {flightAspect,viewpoint} from './approach'
 const at=(hours:number)=>({hours, darkness:1,dawn:6,dusk:18})
 function study(h:number){
  const world=new T.Group(),update=buildAir(world),s=score(at(h))
@@ -241,7 +241,7 @@ describe('requesting departures',()=>{
       run(1)
       const craft=id==='balloons'?find(id)[0].parent!:find(id)[0]
       const origin=craft.position.clone()
-      const {distance,altitude,azimuth}=viewpoint(approachSeconds,0,0,h)
+      const {distance,altitude,azimuth}=viewpoint(0)
       const radius=Math.sqrt(1+1/Math.pow(.79*Math.tan(13*Math.PI/180),2))
       const camera=new T.PerspectiveCamera(2*Math.atan(Math.tan(13*Math.PI/180)*1.15)*180/Math.PI,1,.1,16)
       camera.position.setFromSphericalCoords(radius*distance,Math.PI/2-altitude,azimuth)
@@ -301,4 +301,38 @@ describe('requesting departures',()=>{
       run(6)
       expect(craft.position.distanceTo(end)).toBeLessThan(.0001)
     })
+})
+
+it('keeps the entire flying library inside the drawing buffer on either horizon',()=>{
+  const {world,find,run}=study(20.5)
+  run(1)
+  const craft=find('balloons')[0].parent!
+  expect(craft.userData.airborne).toBe(true)
+  const radius=Math.sqrt(1+1/Math.pow(.79*Math.tan(13*Math.PI/180),2))
+  const camera=new T.PerspectiveCamera(2*Math.atan(Math.tan(13*Math.PI/180)*1.15)*180/Math.PI,flightAspect,.1,16)
+  camera.position.setFromSphericalCoords(radius,Math.PI/2-viewpoint(0).altitude,0)
+  camera.lookAt(0,0,0);camera.updateMatrixWorld()
+  const point=new T.Vector3()
+  let left=0,right=0
+  for(let i=0;i<70;i++){
+    run(.2)
+    for(const hour of [13.5,23.25]){
+      world.rotation.y=(hour-12)*Math.PI/12
+      craft.updateWorldMatrix(true,true)
+      craft.traverseVisible(node=>{
+        if(!(node instanceof T.Mesh))return
+        const a=node.geometry.attributes.position
+        const matrix=camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).multiply(node.matrixWorld)
+        for(let j=0;j<a.count;j++){
+          point.fromBufferAttribute(a,j).applyMatrix4(matrix)
+          left=Math.min(left,point.x)
+          right=Math.max(right,point.x)
+        }
+      })
+    }
+    world.rotation.y=0
+  }
+  expect(left).toBeLessThan(-.85)
+  expect(right).toBeGreaterThan(.85)
+  expect(Math.max(-left,right)).toBeLessThan(.99)
 })

@@ -186,9 +186,14 @@ describe('public Site lifecycle and navigation ownership', () => {
     await paint();
     vi.spyOn(window, 'scrollY', 'get').mockReturnValue(427);
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    let planet: Element | null = null;
     for (let trip = 0; trip < 3; trip += 1) {
       fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
       expect(window.location.pathname).toBe('/vision');
+      const stage = document.querySelector('.astrid-vision .planet-stage');
+      expect(stage).not.toBeNull();
+      if (trip === 0) planet = stage;
+      else expect(stage).toBe(planet);
       expect(home).toHaveAttribute('data-astrid-lifecycle', 'retained');
       expect(home.parentElement).toHaveAttribute('inert');
       expect(home.parentElement).toHaveAttribute('aria-hidden', 'true');
@@ -215,6 +220,7 @@ describe('public Site lifecycle and navigation ownership', () => {
       fireEvent.click(screen.getByRole('link', { name: 'Astrid home' }));
       expect(back).toHaveBeenCalledTimes(trip + 1);
       historyAt('/home?experience=agent');
+      expect(planet?.isConnected).toBe(false);
       expect(document.querySelector('.astrid-public-site')).toBe(home);
       expect(screen.getByTestId('editor')).toBe(editor);
       expect(screen.getByTestId('selection')).toHaveTextContent('second');
@@ -362,6 +368,51 @@ describe('public Site lifecycle and navigation ownership', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }), { [modifier]: true });
     expect(push).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe('/home');
+  });
+
+  it('captures the pullback once and releases its pose when the room switches', async () => {
+    window.history.replaceState(null, '', '/vision');
+    render(<PublicAstridSite />);
+    deferTransitions();
+    const stage = document.querySelector<HTMLElement>('.planet-stage')!;
+    stage.parentElement!.dataset.live = '';
+    let landed!: () => void;
+    const finished = new Promise<void>(resolve => { landed = resolve; });
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({ finished, cancel }));
+    Object.defineProperty(stage, 'animate', { value: animate });
+    fireEvent.click(screen.getByRole('link', { name: 'Astrid home' }));
+    expect(animate).toHaveBeenCalledOnce();
+    expect(transitions).toHaveLength(0);
+    expect(stage.isConnected).toBe(true);
+    await act(async () => { landed(); await finished; });
+    expect(transitions).toHaveLength(1);
+    expect(cancel).not.toHaveBeenCalled();
+    await update(transitions[0]);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stage.isConnected).toBe(false);
+    await finish(transitions[0]);
+  });
+
+  it('cancels the departing camera on a quick reversal', async () => {
+    window.history.replaceState(null, '', '/vision');
+    render(<PublicAstridSite />);
+    deferTransitions();
+    const stage = document.querySelector<HTMLElement>('.planet-stage')!;
+    stage.parentElement!.dataset.live = '';
+    let cancelMove!: () => void;
+    const finished = new Promise<void>(resolve => { cancelMove = resolve; });
+    const cancel = vi.fn(cancelMove);
+    Object.defineProperty(stage, 'animate', { value: () => ({ finished, cancel }) });
+    fireEvent.click(screen.getByRole('link', { name: 'Astrid home' }));
+    historyAt('/vision');
+    await act(async () => { await Promise.resolve(); });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(transitions).toHaveLength(1);
+    await update(transitions[0]);
+    await finish(transitions[0]);
+    expect(document.querySelector('.planet-stage')).toBe(stage);
+    expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
   });
 
   it('opens Home from direct Vision without retaining a second active sky', async () => {

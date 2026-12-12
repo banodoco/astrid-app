@@ -8,7 +8,7 @@
   --copy-width: min(36vw, 510px);
   width: auto;
   margin-inline: calc(-1 * var(--astrid-vision-gutter));
-  overflow: clip;
+  overflow-x: clip;
   align-content: start;
   min-height: calc(var(--opening) + var(--overlap));
   margin-bottom: calc(-1 * var(--overlap));
@@ -30,7 +30,7 @@
   /* Place the rim relative to the copy and the actual globe diameter.
      The extra space clears the high balloon cluster on its way around. */
   --half-column: min(50vw - var(--astrid-vision-gutter) * .75, 680px);
-  --east: calc(var(--copy-width) - var(--half-column) + var(--disc) * .56 + 54px);
+  --east: calc(var(--copy-width) - var(--half-column) + var(--disc) * .56 + 54px + clamp(12px, 1.6vw, 28px));
   /* The lower portion behind the chapters is outside the visible opening. */
   --south: calc(-.5 * var(--overlap));
   --zoom: 1;
@@ -38,10 +38,6 @@
   inset: 0;
   pointer-events: none;
   color: var(--astrid-ink);
-}
-.astrid-vision-planet[data-wide] {
-  --zoom: .54;
-  --east: min(22vw, 373px);
 }
 .planet-stage {
   width: calc(var(--disc) / .79);
@@ -62,6 +58,9 @@
   object-fit: contain;
   transform: scale(1.08);
 }
+/* Extend the horizontal camera gate for the balloon canopy and the
+   courier. The projected planet and its centre stay at the poster scale. */
+.planet-stage > canvas:not([data-square]) { width: 124%; left: -12%; }
 .planet-stage img { z-index: 1; }
 .planet-stage canvas { opacity: 0; }
 .astrid-vision-planet[data-live] .planet-stage img { opacity: 0; }
@@ -74,31 +73,12 @@
   -webkit-touch-callout: none;
 }
 .planet-stage[data-dragging] > :is(img, canvas) { cursor: grabbing !important; }
-.astrid-vision-planet .planet-zoom {
-  display: grid;
-  place-items: center;
-  pointer-events: auto;
-  position: absolute;
-  top: 24px;
-  right: max(24px, (100% - 1350px) / 2);
-  width: 44px;
-  height: 44px;
-  z-index: 2;
-  cursor: pointer;
-  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-  background: color-mix(in srgb, var(--astrid-paper) 74%, transparent);
-  border-radius: 50%;
-  color: inherit;
-}
-.planet-zoom:hover { background: var(--astrid-paper); }
-.planet-zoom:focus-visible { outline: 2px solid currentColor; }
 @media (prefers-reduced-motion: no-preference) {
-  /* Start the approach as soon as the illustration paints. Both layers
-     share the same transform throughout shader compilation and reveal. */
+  /* The first live frame travels with its own sky. */
   .astrid-vision {
     --approach: 2.75s cubic-bezier(.27,.26,.18,1);
   }
-  .planet-stage {
+  .astrid-vision-planet:is([data-panning], :has([data-steering])) .planet-stage {
     transition: translate var(--approach), scale 2.75s cubic-bezier(.44,.03,.18,1);
   }
   /* The first painted pixel starts beyond the viewport. The diameter
@@ -137,13 +117,9 @@
   }
   .astrid-vision:has(.astrid-vision-planet[data-arriving]) > .astrid-sky [data-layer=far] { --pan: .065; }
   .astrid-vision:has(.astrid-vision-planet[data-arriving]) > .astrid-sky [data-layer=near] { --pan: .13; }
-  .astrid-vision-planet .planet-zoom { transition: opacity .4s ease 1.75s; }
-  .astrid-vision-planet[data-arriving] .planet-zoom { opacity: 0; }
-  .astrid-vision-planet .planet-zoom:focus-visible { transition: none; opacity: 1; }
   .astrid-vision-planet[data-arriving] .planet-stage { will-change: translate, scale; }
-  .astrid-vision-planet[data-wide] .planet-stage,
-  .planet-stage[data-steering] { transition-duration: .85s; }
-  .astrid-vision-planet[data-live] .planet-stage img { transition: opacity .25s ease-out; }
+  .astrid-vision-planet .planet-stage[data-steering] { transition-duration: .85s; }
+
 }
 /* Only a keyboard-focused control occupies the lower margin. No pointer toolbar. */
 .planet-keys, .planet-actions {
@@ -154,7 +130,7 @@
   pointer-events: auto;
   font: 500 13px/1.35 Inter, system-ui, sans-serif;
 }
-.astrid-vision-planet button:not(.planet-zoom) {
+.astrid-vision-planet button {
   position: absolute;
   transform: translate(-50%, -50%);
   color: inherit;
@@ -165,11 +141,11 @@
   border: none;
   border-radius: 3px;
 }
-.astrid-vision-planet button:not(.planet-zoom):focus-visible {
+.astrid-vision-planet button:focus-visible {
   outline: 2px solid currentColor;
   background: var(--astrid-paper, transparent);
 }
-.astrid-vision-planet button:not(.planet-zoom):not(:focus-visible), .planet-caption {
+.astrid-vision-planet button:not(:focus-visible), .planet-caption {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -187,7 +163,6 @@
     min-height: 0;
     padding-block: 26px 0;
   }
-  .astrid-vision-manifesto:has(.astrid-vision-planet[data-wide]) { --overlap: 0px; }
   /* Keep the whole canvas below the attribution, including the high
      roofline when the river turns toward the reader. */
   .astrid-vision .astrid-vision-hero {
@@ -201,15 +176,9 @@
     height: calc(var(--disc) * 1.09);
     --east: 0px;
   }
-  .astrid-vision-planet[data-wide] {
-    --east: 0px;
-
-  }
 
   .astrid-vision-planet::before { left: 32%; }
   .astrid-vision-planet[data-arriving] { --south: calc(var(--disc) * -.28); }
-  .astrid-vision-planet[data-wide] { height: calc(var(--disc) * .76); }
-  .astrid-vision-planet .planet-zoom { top: 0; right: 0; }
   .planet-keys, .planet-actions { left: 50%; }
 }
 

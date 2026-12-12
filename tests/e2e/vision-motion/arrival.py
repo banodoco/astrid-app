@@ -1,17 +1,19 @@
 """Record a real-time cold navigation, including stalls between presented frames."""
 
 import os, base64, datetime, subprocess, tempfile, sys
+from urllib.parse import urljoin
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 out = Path(os.environ.get("MOTION_DIR", "test-results/vision-motion"))
 out.mkdir(exist_ok=True, parents=True)
 name = sys.argv[1]
-if name not in ("arrival", "midnight", "before", "phone"):
-    raise SystemExit("Use arrival, midnight, before or phone")
+if name not in ("edge", "arrival", "midnight", "before", "phone", "roundtrip", "return-phone"):
+    raise SystemExit("Use edge, arrival, midnight, before, phone, roundtrip or return-phone")
 url = os.environ.get("VISION_URL", "http://127.0.0.1:3000/vision")
-hour = float(sys.argv[2]) if len(sys.argv) > 2 else (0 if name == "midnight" else 12)
-w, h = (390, 844) if name == "phone" else (1120, 700)
+hour = float(sys.argv[2]) if len(sys.argv) > 2 else {"midnight": 0, "edge": 13.5}.get(name, 12)
+roundtrip = name in ("roundtrip", "return-phone")
+w, h = (390, 844) if name in ("phone", "return-phone") else (1120, 700)
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     b = pw.chromium.launch(
         executable_path=os.getenv("CHROMIUM"),
@@ -36,9 +38,41 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
 
     c.on("Page.screencastFrame", capture)
     c.send("Page.startScreencast", dict(format="jpeg", quality=91, everyNthFrame=1))
-    p.goto(url, wait_until="domcontentloaded")
+    p.goto(urljoin(url, "/home") if roundtrip else url, wait_until="domcontentloaded")
+    vision_link = p.locator('a.astrid-beta[aria-label="Vision"]').first
+    settled = "() => !document.documentElement.dataset.astridPageTransition"
+    if roundtrip:
+        vision_link.wait_for()
+        p.wait_for_timeout(3000)
+        vision_link.click()
+        p.wait_for_selector(".astrid-vision-planet[data-arriving]")
     p.wait_for_selector(".astrid-vision-planet[data-live]", timeout=30000)
-    p.wait_for_timeout(5700)
+    p.wait_for_selector(".astrid-vision-planet[data-panning]", state="detached")
+    if roundtrip:
+        p.wait_for_timeout(1100)
+        stage = p.locator(".planet-stage canvas").element_handle()
+        assert stage
+        assert stage.evaluate("c => Math.abs(c.width/c.height - 1.24) < .01")
+        assert not p.locator(".planet-zoom").count()
+        p.locator("a.astrid-vision-brand").click()
+        vision_link.wait_for()
+        p.wait_for_function(settled)
+        assert not stage.evaluate("c => c.isConnected")
+        p.wait_for_timeout(750)
+        vision_link.click()
+        p.wait_for_selector(".astrid-vision-planet[data-live]")
+        assert stage.evaluate("c => c === document.querySelector('.planet-stage canvas')")
+        assert not p.locator("[data-arriving], [data-panning]").count()
+        p.wait_for_function(settled)
+        p.wait_for_timeout(1350)
+    elif name == "edge":
+        # At 13:30 the dock faces the left horizon. Click the balloon cluster
+        # on the integrated page and keep the headline in the capture.
+        p.wait_for_timeout(650)
+        p.mouse.click(489, 411)
+        p.wait_for_timeout(20500)
+    else:
+        p.wait_for_timeout(2400)
     c.send("Page.stopScreencast")
     b.close()
     # Screencast acknowledgments can resolve out of order.

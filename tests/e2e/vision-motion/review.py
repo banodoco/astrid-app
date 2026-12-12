@@ -71,6 +71,24 @@ clips = [
     ),
     (
         "Page",
+        "edge",
+        "Past the headline",
+        "At 13:30, the balloons rise behind the text and pass beneath the translucent navigation bar.",
+    ),
+    (
+        "Page",
+        "roundtrip",
+        "There and back",
+        "Follow the first approach, the return to Astrid and the same shoreline on the second visit.",
+    ),
+    (
+        "Page",
+        "return-phone",
+        "Phone round trip",
+        "Follow the globe across two visits to Vision on a phone.",
+    ),
+    (
+        "Page",
         "midnight",
         "Moonrise",
         "Follow the near clouds past the moon. The sky comes to rest as the ridge fills the frame.",
@@ -79,7 +97,7 @@ clips = [
         "Page",
         "arrival",
         "Arrival",
-        "Watch the first paint, the approach and the change to the live globe.",
+        "Watch the camera ease into the riverbank before the residents start moving.",
     ),
     (
         "Page",

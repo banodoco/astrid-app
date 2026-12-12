@@ -62,10 +62,21 @@ export function windsweptTree(parent:T.Group,palette=0,variant=0){
   return a
 }
 
+function finish<T>(steps:Generator<void,T,void>):T {
+  for(;;){
+    const step=steps.next()
+    if(step.done)return step.value
+  }
+}
+
+export function terrainSphere():T.BufferGeometry {
+  return finish(sphereSteps())
+}
+
 // Emit shared vertices directly. The old detail-53 polyhedron first produced
 // 174,960 separate corners, then welded them and discarded their normals and
 // UVs. Keep its exact first-visit order because the turf tint is seeded by it.
-export function terrainSphere():T.BufferGeometry {
+function* sphereSteps():Generator<void,T.BufferGeometry,void> {
   const divisions=54
   const positions=new Float32Array((10*divisions*divisions+2)*3)
   const triangles=new Uint16Array(60*divisions*divisions)
@@ -96,6 +107,7 @@ export function terrainSphere():T.BufferGeometry {
   let previous=row(),current=row()
   const left=new T.Vector3(),right=new T.Vector3()
   for(let f=0;f<corners.count;f+=3){
+    yield
     // Three emits each unsubdivided face in B, C, A order.
     const a=corner(f+2),b=corner(f),c=corner(f+1)
     for(let i=0;i<=divisions;i++){
@@ -118,11 +130,53 @@ export function terrainSphere():T.BufferGeometry {
 }
 
 export function buildTerrain(world:T.Group):Update {
+  return finish(buildTerrainSteps(world))
+}
+
+// Keep the trees, bridge and plants in one draw without baking 100k
+// corners in a single task. Each batch uses the same local origin.
+function* bakeScenery(scenery:T.Group):Generator<void,void,void>{
+  const children=scenery.children.slice()
+  const parts:T.BufferGeometry[]=[]
+  const batch=new T.Group()
+  let count=0
+  for(const [i,child] of children.entries()){
+    batch.add(child)
+    child.traverse(o=>{
+      if(o instanceof T.Mesh)count+=o.geometry.index?.count??o.geometry.attributes.position.count
+    })
+    if(i!==children.length-1&&(count<4096||i===children.length-2))continue
+    fuse(batch)
+    const mesh=batch.children.find(o=>o instanceof T.Mesh) as T.Mesh
+    parts.push(mesh.geometry)
+    batch.clear()
+    count=0
+    yield
+  }
+  const geometry=new T.BufferGeometry()
+  const size=parts.reduce((sum,part)=>sum+part.attributes.position.count*3,0)
+  for(const name of ['position','normal','color']){
+    const buffer=new Float32Array(size)
+    let offset=0
+    for(const part of parts){
+      const values=part.attributes[name].array
+      buffer.set(values,offset)
+      offset+=values.length
+    }
+    geometry.setAttribute(name,new T.BufferAttribute(buffer,3))
+    yield
+  }
+  scenery.add(new T.Mesh(geometry,new T.MeshLambertMaterial({vertexColors:true,flatShading:true})))
+}
+
+// A caller with a frame budget can stop between small pieces of the seeded
+// painting. The synchronous path drains this same generator in the same order.
+export function* buildTerrainSteps(world:T.Group):Generator<void,Update,void> {
   let seed = 891
   const rng=()=> (seed = Math.imul(1664525,seed)+1013904223 >>> 0) / 4294967296
   const scenery = group(world)
   // Soft patches of local colour follow the sphere, including across midnight.
-  const earth=terrainSphere()
+  const earth=yield* sphereSteps()
   const verts = earth.getAttribute('position'), cols:number[] = []
   const zones = [
     [127,-14,49,22,0xe5bb79], [-95,32,37,10,0x537454],
@@ -132,6 +186,7 @@ export function buildTerrain(world:T.Group):Update {
   const low = new T.Color(0x739449), high = new T.Color(0xc0c959)
   let tint = 1
   for(let i=0;i<verts.count;i++){
+    if(i%256===0)yield
     p.fromBufferAttribute(verts,i)
     const {x,y,z}=p
     const noise = Math.sin(9*x+7*z-5*y)+.55*Math.cos(17*y+8*x+7*z)+.27*Math.sin(30*z+20*x)
@@ -147,11 +202,32 @@ export function buildTerrain(world:T.Group):Update {
     p.multiplyScalar(1+h)
     verts.setXYZ(i,p.x,p.y,p.z)
   }
+  yield
   earth.setAttribute('color',new T.Float32BufferAttribute(cols,3))
-  earth.computeVertexNormals()
-  const normal=earth.getAttribute('normal'), tones=earth.getAttribute('color'),n=new T.Vector3()
+  // Match Three's area-weighted normals, but split the 58,320 faces into
+  // batches. Normalisation can share the subsequent stone-tint pass.
+  const normal=new T.BufferAttribute(new Float32Array(verts.count*3),3)
+  earth.setAttribute('normal',normal)
+  const indices=earth.getIndex()!.array
+  const a=new T.Vector3(),b=new T.Vector3(),n=new T.Vector3()
+  for(let i=0;i<indices.length;i+=3){
+    if(i%3072===0)yield
+    b.fromBufferAttribute(verts,indices[i+1])
+    a.fromBufferAttribute(verts,indices[i]).sub(b)
+    n.fromBufferAttribute(verts,indices[i+2]).sub(b).cross(a)
+    for(let j=i;j<i+3;j++){
+      const offset=indices[j]*3
+      normal.array[offset]+=n.x
+      normal.array[offset+1]+=n.y
+      normal.array[offset+2]+=n.z
+    }
+  }
+  const tones=earth.getAttribute('color')
   for(let i=0;i<verts.count;i++){
+    if(i%2048===0)yield
     p.fromBufferAttribute(verts,i).normalize()
+    n.fromBufferAttribute(normal,i).normalize()
+    normal.setXYZ(i,n.x,n.y,n.z)
     n.fromBufferAttribute(normal,i)
     const steep=1-p.dot(n)
     color.fromBufferAttribute(tones,i).lerp(ridge,ease(steep,.11,.345)*.86)
@@ -207,7 +283,7 @@ export function buildTerrain(world:T.Group):Update {
     return Math.max(1.7,dist-1.6)
   }
   const flow:number[]=[]
-  function ribbon(points:Point[],width:number,water=false,lake=false) {
+  function* ribbon(points:Point[],width:number,water=false,lake=false) {
     const line=new T.CatmullRomCurve3(points.map(([x,y])=>new T.Vector3(x,y,0)))
     const count=Math.ceil(line.getLength()/(water?.66:.9))
     const bands=lake?[-1.2,-1,-.82,-.63,-.44,-.22,0,.24,.49,.69,.88,1.05,1.23]:water?[-1.28,-1.06,-.88,-.60,.37,.78,1,1.22]:[-1,-.72,.8,1]
@@ -215,6 +291,7 @@ export function buildTerrain(world:T.Group):Update {
     let prev:T.Vector3[]=[],previousFlow:number[][]=[],downstream=0
     const prior=line.getPoint(0)
     for(let i=0;i<=count;i++){
+      if(i%24===0)yield
       const t=i/count, p=line.getPoint(t), d=line.getTangent(t)
       const lonScale=Math.cos(p.y*rad)
       const normal=new T.Vector2(-d.y,d.x*lonScale).normalize()
@@ -253,19 +330,20 @@ export function buildTerrain(world:T.Group):Update {
       previousFlow=rowFlow
     }
   }
-  ribbon(riverCourse,3.95,true)
-  ribbon(lakeCourse,3.85,true,true)
-  ribbon(approach,1.54)
-  ribbon(cottagePath,1.9)
-  ribbon([[-42,-13],[-50,-18],[-62,-15],[-73,-7]],1.54)
-  ribbon([[41,-29],[49,-32],[61,-34]],1.35)
-  ribbon([[-64,25],[-75,24],[-83,30],[-94,32],[-101,23],[-97,14],[-90,3]],1.04)
-  ribbon([[-113,2],[-121,0],[-124,-7],[-133,-14]],.97)
-  ribbon([[-132,-19],[-148,-2],[-157,13],[-155,25],[-159,37],[-152,49],[-160,55]],1.25)
-  ribbon([[87,32],[92,25],[91,14],[98,9]],1.2)
-  ribbon([[31,13],[36,9],[45,6],[51,2],[56,0]],1.2)
+  yield* ribbon(riverCourse,3.95,true)
+  yield* ribbon(lakeCourse,3.85,true,true)
+  yield* ribbon(approach,1.54)
+  yield* ribbon(cottagePath,1.9)
+  yield* ribbon([[-42,-13],[-50,-18],[-62,-15],[-73,-7]],1.54)
+  yield* ribbon([[41,-29],[49,-32],[61,-34]],1.35)
+  yield* ribbon([[-64,25],[-75,24],[-83,30],[-94,32],[-101,23],[-97,14],[-90,3]],1.04)
+  yield* ribbon([[-113,2],[-121,0],[-124,-7],[-133,-14]],.97)
+  yield* ribbon([[-132,-19],[-148,-2],[-157,13],[-155,25],[-159,37],[-152,49],[-160,55]],1.25)
+  yield* ribbon([[87,32],[92,25],[91,14],[98,9]],1.2)
+  yield* ribbon([[31,13],[36,9],[45,6],[51,2],[56,0]],1.2)
   // Scattered stone treads appear in the worn part of a steep trail.
   // Sink each lower lip into the slope and leave a broken edge of grass.
+  yield
   const pavingFacet=new T.IcosahedronGeometry(.5,0)
   const paving=(points:Point[],count:number,span:number)=>{
     const trail=new T.CatmullRomCurve3(points.map(([x,y])=>new T.Vector3(x,y,0)))
@@ -289,6 +367,7 @@ export function buildTerrain(world:T.Group):Update {
   paving([[-65,25],[-75,24],[-83,30],[-94,32]],16,.05)
   paving(cottagePath,14,.063)
   paving(approach,13,.05)
+  yield
   const ribbons = new T.BufferGeometry()
   ribbons.setAttribute('position',new T.Float32BufferAttribute(pos,3))
   ribbons.setAttribute('color',new T.Float32BufferAttribute(colors,3))
@@ -301,6 +380,7 @@ export function buildTerrain(world:T.Group):Update {
   paths.name='River, lake and trails'
   world.add(paths)
 
+  yield
   // Each tread follows the same arch that the makers walk.
   seed=1485755129 // Path changes should never reshuffle the foliage.
   const deck=group(scenery)
@@ -367,7 +447,10 @@ export function buildTerrain(world:T.Group):Update {
     [-76,47,1.14,1],[-73,39,.72,1],[-119,38,1.03,1],[-125,44,.64,0],
     [-112,-16,1.01,2],[-107,-19,.69,0],[-146,6,.68,1],
     [158,5,.8,0],[154,11,.5,1],[122,26,.64,0],
-  ])tree(x,y,s,k)
+  ]){
+    yield
+    tree(x,y,s,k)
+  }
 
   // Weathered slabs share a sloping bedding plane. The individual fracture lines,
   // heights and lichen caps change from one outcrop to the next.
@@ -417,9 +500,13 @@ export function buildTerrain(world:T.Group):Update {
     [-2,-51,.91],[81,-50,.88],[-113,-43,1.32],[172,-43,.97],
     [45,20,1.22],[39,16,.65],[-40,9,.83],[-89,-24,.72],[94,1,.99],[135,7,.58],
     [-129,44,.53],[-149,31,.72],[-145,30,.31],[68,-25,.67],[-35,-35,.6],
-  ])stones(x,y,s)
+  ]){
+    yield
+    stones(x,y,s)
+  }
   // Low splinters of the same stone hold the soil on the steep side of the water.
   for(const [x,y,turn] of [[-5,32,.43],[9,25,-.48],[10,23.8,.22],[-15,26.5,.44],[-11,33,.37],[-12,31,.11],[-26,18,.73],[.8,11,.96],[-15,-1,-.7],[-2,-8,-.72],[-30,-26,-.95]]){
+    yield
     const shelf=prop(x,y)
     shelf.rotateY(turn)
     shade(x,y,.095,.044,.008,.003,.34,.0055)
@@ -432,6 +519,7 @@ export function buildTerrain(world:T.Group):Update {
     [37,31],[56,7],[-27,50],[-5,58],[71,-26],[98,22],[160,-11],[-168,-10],[-147,29],
     [-120,28],[-81,16],[-116,-28],[-62,-23],[-99,-4],[7,-33],[29,6],[-13,33],[-44,-4],[20,-17],[28,-25],[43,-24],[53,-15],[44,1],[34,2],
     [-1,18],[0,-3],[-8,-9],[-16,-16],[-16,7],[-31,-29],[0,-24],[-3,-41]]){
+    yield
     const flower = rng()>.48
     for(let i=0;i<6;i++) {
       const a=prop(lon+(rng()-.5)*8,lat+(rng()-.5)*4)
@@ -460,6 +548,7 @@ export function buildTerrain(world:T.Group):Update {
     [-120,6],[-119,12],[-136,21],[-105,21],[-88,4],[-80,23],[-114,34],
     [-162,-22],[-144,-29],[-121,-23],[-93,-11],[-72,-30],
   ]) {
+    yield
     const patch=prop(lon,lat)
     patch.rotateY((rng()-.5)*1.5)
     shade(lon,lat,.105,.061,0,.002,.21)
@@ -478,6 +567,7 @@ export function buildTerrain(world:T.Group):Update {
   }
   for(const [x,y,size] of [[-126,23,1.3],[-120,22,.86],[-116,18,.49],[-112,18,.7],
     [-132,19,.49],[-167,-16,1.12],[-173,-15,.6],[-174,-13,.34],[-75,13,.79],[-77,12,.51]]) {
+    yield
     stones(x,y,size)
     const moss=prop(x,y)
     for(const dir of [-1,1]) {
@@ -501,6 +591,8 @@ export function buildTerrain(world:T.Group):Update {
     ball(a,0xbe9355,w*s,.001,0,w,.003,w*1.41)
     ball(a,0xf7cf8e,w*s,.002,.006,w*.72,.002,w*.65)
   }
-  fuse(scenery)
+  yield
+  yield* bakeScenery(scenery)
+  yield
   return buildCurrent(world,paths)
 }

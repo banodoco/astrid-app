@@ -19,6 +19,9 @@
   width: 100%;
   max-width: 1120px;
   margin-inline: auto;
+  /* The surrounding panel already marks the start of this chapter. */
+  border-top: 0;
+  padding-top: 0;
 }
 .astrid-roadmap-scroll {
   overflow-x: auto;

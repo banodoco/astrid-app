@@ -53,7 +53,7 @@ setup = """async ([initial,fps,samples]) => {
     const canvas=document.querySelector('canvas');
     const ctx=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:true});
     window.requestAnimationFrame=(f)=>{ cb=f;return 1 };
-    const instance=initPlanetEngine(canvas,{onReady:()=>{},onError:()=>{throw Error('WebGL')}},{hours:initial,darkness:0,dawn:6,dusk:18,fixedPose:false});
+    const instance=initPlanetEngine(canvas,{onReady:()=>{},onError:()=>{throw Error('WebGL')}},{hours:initial,darkness:0,dawn:6,dusk:18,fixedPose:false,manualFrames:true});
     window.rehearse=([hour,dark,steps,tap])=>{
       if(tap)instance.activate(tap)
       instance.setSky(hour,dark,6,18)

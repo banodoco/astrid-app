@@ -205,7 +205,7 @@
             $Budget = [int64]$script:Budgets[$Root].Need + [int64]$PreflightSafetyMarginBytes
             $Used = Get-VolumeUsed $Root
             if ([int64]$Used -gt $Budget) {
-                Invoke-Refusal "The install used more disk space than planned on $Root: the plan allowed $Budget bytes and the install had used $Used bytes."
+                Invoke-Refusal "The install used more disk space than planned on ${Root}: the plan allowed $Budget bytes and the install had used $Used bytes."
             }
         }
     }

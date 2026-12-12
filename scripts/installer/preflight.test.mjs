@@ -386,3 +386,21 @@ test('PowerShell source measures every target volume after the admitted roots an
   assert.match(script, /\$env:UV_CACHE_DIR = Join-Path \$Staging/);
   assert.match(script, /Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \$Temp/);
 });
+
+// PowerShell reads "$Name:" in a double-quoted string as a scope-qualified variable
+// reference (like $env:PATH) and refuses to parse the script when ':' is not followed
+// by a valid name. Only ${Name}: delimits it. Hosted PowerShell caught this once; this
+// guard catches it on a machine that has no pwsh.
+test('PowerShell double-quoted strings never put a colon directly after a bare variable name', async () => {
+  const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  const scoped = new Set(['env', 'script', 'global', 'local', 'private', 'using', 'variable', 'function', 'alias']);
+  const offenders = [];
+  script.split('\n').forEach((line, index) => {
+    for (const quoted of line.matchAll(/"((?:[^"`]|`.)*)"/g)) {
+      for (const match of quoted[1].matchAll(/\$([A-Za-z_][A-Za-z0-9_]*):(?![A-Za-z_{$])/g)) {
+        if (!scoped.has(match[1].toLowerCase())) offenders.push(`install.ps1:${index + 1}: $${match[1]}:`);
+      }
+    }
+  });
+  assert.deepEqual(offenders, [], 'write ${Name}: when a colon follows a variable in a double-quoted string');
+});

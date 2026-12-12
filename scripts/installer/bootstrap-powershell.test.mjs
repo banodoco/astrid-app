@@ -473,7 +473,10 @@ test('PowerShell refusal names the standard line and the log', () => scenario(as
   const result = await run([], { MOCK_MANIFEST: manifest });
   alive(result);
   assert.match(result.stdout, /CAUGHT: Astrid couldn't finish\. Your work is kept\.\r?\nIt couldn't determine how much disk space/);
-  assert.equal((result.stdout.match(/Details:/g) || []).length, 1);
+  // The harness echoes the install log after the caught message, and the refusal log
+  // carries its own Details line: count the message the user sees, not the echo.
+  const shown = result.stdout.split('INSTALL-LOG:')[0];
+  assert.equal((shown.match(/Details:/g) || []).length, 1, shown);
 }));
 
 test('PowerShell restores the caller process environment after a refusal and a failure', () => scenario(async (context) => {
@@ -495,6 +498,7 @@ function Invoke-WebRequest {
 try { & ([scriptblock]::Create([IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT))) } catch { }
 ${prints}
 [Console]::WriteLine('SHELL-ALIVE')
+[Console]::WriteLine('PREFERENCE: ' + $ErrorActionPreference)
 `);
   const failure = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', harness], { MOCK_FETCH_EXIT: '7' });
   alive(failure);

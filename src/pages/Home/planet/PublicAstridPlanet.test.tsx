@@ -9,7 +9,7 @@ function fixture() {
   const session = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: false, phone: false } });
   session.setManualHours(12);
   const api = { setSky: vi.fn(), setVisible: vi.fn(), setPaused: vi.fn(), activate: vi.fn(),
-    actions: () => ['mill'], pick: vi.fn(), tap: vi.fn(), dispose: vi.fn() };
+    actions: () => ['mill'], pick: vi.fn(), turnOrigin: vi.fn(), tap: vi.fn(), dispose: vi.fn() };
   const initPlanetEngine = vi.fn((_c: HTMLCanvasElement, { onReady }: { onReady: () => void }) => {
     onReady();
     return api;
@@ -143,4 +143,22 @@ it('cancels the GPU start if navigation interrupts CPU preparation', async () =>
   complete();
   await Promise.resolve();
   expect(initPlanetEngine).not.toHaveBeenCalled();
+});
+
+it('keeps the last turned illustration during the live handoff', async () => {
+  const { props, api, session } = fixture();
+  let ready!: () => void;
+  const initPlanetEngine = vi.fn((_c: HTMLCanvasElement, hooks: { onReady(): void }) => {
+    ready = hooks.onReady;
+    return api;
+  });
+  const ui = render(<PublicAstridPlanet {...props} live loadEngine={async () => ({ initPlanetEngine })} />);
+  await waitFor(() => expect(initPlanetEngine).toHaveBeenCalledOnce());
+  const img = ui.container.querySelector('img')!;
+  const noon = img.src;
+  act(() => session.setManualHours(18));
+  const dusk = img.src;
+  expect(dusk).not.toEqual(noon);
+  act(() => ready());
+  expect(img.src).toEqual(dusk);
 });

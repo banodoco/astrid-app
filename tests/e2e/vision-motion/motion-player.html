@@ -5,7 +5,7 @@
 *{box-sizing:border-box}body{margin:0 auto;padding:32px 5vw;background:#131918;color:#f6f1dd;font:16px/1.5 system-ui;max-width:1480px}header,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #41463f;padding-bottom:22px;margin-bottom:32px}h1,h2{font:normal clamp(27px,3vw,44px)/1.2 Georgia;margin:0}h1 span{color:#e6aa73}small,p,output{color:#bdc6bd;margin:0}main{display:grid;grid-template-columns: minmax(0,1fr) minmax(235px,26%);gap:4vw}video{display:block;width:100%;aspect-ratio:1.6;border-radius:12px;background:#0e100f}button,a,select{font:inherit;color:inherit;background:transparent;border:1px solid #59605a;border-radius:8px;padding:8px 13px;cursor:pointer;text-decoration:none}button:hover,select,button[aria-current=true]{background:#29312f}button[aria-current=true]{color:#ffcb98}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #ffcb98}input{width:100%;margin:16px 0;accent-color:#efb481;cursor:pointer}.bar{font-size:14px;gap:8px}output{margin-left:auto;font:13px monospace}h2{font-size:29px;margin:24px 0 8px}aside{max-height:80vh;overflow:auto;padding-right:10px}aside button{display:flex;text-align:left;justify-content:space-between;width:100%;border:0;font-size:15px;margin-bottom:3px}aside small{display:block;margin:20px 10px 6px;font-size:11px;text-transform:uppercase;letter-spacing:2px;color:#dca978}aside small:first-child{margin-top:0}time{color:#a7afa8;font-size:13px;font-variant-numeric:tabular-nums}#source{display:block;margin:16px 0 12px;color:#abb6ac;font-size:13px}#play{background:#f1bf88;color:#141818;width:76px}a{font-size:14px}
 @media(max-width:740px){body{padding:18px 4vw}main{display:block}aside{max-height:none;margin-top:22px}header{margin-bottom:20px;padding-bottom:15px}output{margin-left:0}button,select{padding:9px 11px}}
 </style>
-<header><h1><span>✳</span> Astrid · Motion studies</h1><small id="count"></small></header>
+<header><h1><span>✳︎</span> Astrid · Motion studies</h1><small id="count"></small></header>
 <main><section>
 <video id="v" playsinline muted loop preload="auto" aria-label="Selected recording"></video>
 <input type="range" min="0" value="0" step="1" id="scrub" aria-label="Frame">
@@ -47,9 +47,9 @@ async function openShot(s,start){
  }
  v.src=source;v.playbackRate=+rate.value
  $('h2').textContent=s.title;$('p').textContent=s.note
- $('#source').textContent=s.group==='Page'?'Real-time Chromium recording with software rendering. Repeated frames preserve stalls.':'Three.js scene detail at '+s.fps+' fps on a controlled clock. This close-up shows choreography. Use the page recordings to judge loading and playback.'
+ $('#source').textContent=s.group==='Orbit'?'One revolution in ten seconds at a constant rate on the simulation clock. Both studies use the same longitude and lighting sequence.':s.group==='Page'?'Real-time Chromium recording with software rendering. Repeated frames preserve stalls.':'Three.js scene detail at '+s.fps+' fps on a controlled clock. This close-up shows choreography. Use the page recordings to judge loading and playback.'
  for(const b of list.querySelectorAll('button'))b.setAttribute('aria-current',String(b.id===s.key))
- v.style.aspectRatio=s.key==='phone'?'390/844':'1.6';v.style.maxHeight=s.key==='phone'?'65vh':'';tick();if(start)v.play().catch(()=>{})
+ v.style.aspectRatio=s.key==='phone'?'390/844':s.group==='Orbit'?'1':'1.6';v.style.maxHeight=s.key==='phone'||s.group==='Orbit'?'65vh':'';tick();if(start)v.play().catch(()=>{})
 }
 for(const s of shots){
  if(s.group!==group){group=s.group;list.append(Object.assign(document.createElement('small'),{textContent:group}))}

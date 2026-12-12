@@ -15,7 +15,7 @@ function setup({ allowCoast = true, reducedMotion = false, pointerType = 'mouse'
   if (wrapped) canvas.appendChild(target);
   const d = 300 / globeRatio;
   vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, d, d));
-  const actions = { capture: vi.fn(), tap: vi.fn() };
+  const actions = { turnOrigin: vi.fn(), capture: vi.fn(), tap: vi.fn() };
   const announce = vi.fn();
   let callback: FrameRequestCallback | undefined;
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => { callback = fn; return 1; });
@@ -124,10 +124,12 @@ describe('planet dial', () => {
     expect(c - b).toBeLessThan(b - a);
     expect(c).toBeGreaterThan(b);
     expect(announce).not.toHaveBeenCalled();
+    for (let t = 400; t < 1500; t += 20) frame(t);
     const end = frame(1500);
     expect(end).toBeGreaterThan(c);
+    const writes = write.mock.calls.length;
     expect(frame(2000)).toEqual(end);
-    expect(write).toHaveBeenCalledTimes(5);
+    expect(write).toHaveBeenCalledTimes(writes);
     expect(announce).toHaveBeenCalledTimes(1);
     expect(actions.tap).not.toHaveBeenCalled();
   });
@@ -140,6 +142,40 @@ describe('planet dial', () => {
     const released = frame(90);
     expect(released).toBeCloseTo(1.9);
     expect(frame(200)).toBeGreaterThan(released);
+  });
+
+  it('keeps a fast phone swipe from landing back on the starting meridian', () => {
+    const { frame, flick, announce } = setup({ pointerType: 'touch' });
+    // A 245 px swipe across this 300 px disc used to complete a full turn.
+    flick(245);
+    const released = frame(80);
+    expect(released).toBeCloseTo(9.3);
+    for (let t = 96; t <= 992; t += 16) frame(t);
+    expect(announce).not.toHaveBeenCalled();
+    for (let t = 1008; t <= 1088; t += 16) frame(t);
+    const stopped = frame(1104);
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(stopped - released).toBeGreaterThan(4.5);
+    expect(stopped - released).toBeLessThan(5);
+    expect(frame(1600)).toBe(stopped);
+  });
+
+  it.each([-1, 1])('bounds a stalled coast in direction %i without skipping ahead', direction => {
+    const { frame, flick, announce } = setup();
+    flick(245 * direction);
+    const released = frame(80);
+    let last = released;
+    for (const t of [680, 696, 896, 1346, 1796, 2246, 2696, 3146, 3596, 4046, 4496, 4946]) {
+      const current = frame(t);
+      const step = (current - last) * direction;
+      expect(step).toBeGreaterThanOrEqual(0);
+      expect(step * 15).toBeLessThanOrEqual(12);
+      if (t === 680) expect(step).toBeGreaterThan(0);
+      if (t === 696) expect(step).toBeLessThan(.3);
+      last = current;
+    }
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect((last - released) * direction).toBeCloseTo(4.88, 2);
   });
 
   it('coasts in the release direction, farther at speed, independent of frame rate', () => {
@@ -236,9 +272,12 @@ describe('planet dial', () => {
     pointer('down'); pointer('move', 75, 0, 60); pointer('move', 42, 0, 92);
     pointer('up', 40, 0, 101);
     expect(frame(105)).toBeCloseTo(1.1);
-    expect(frame(210)).toBeGreaterThan(20);
+    expect(frame(210)).toBeLessThan(1.1);
+    expect(frame(315)).toBeGreaterThan(23);
+    for (let t = 331; t < 1900; t += 16) frame(t);
     const stop = frame(1900);
-    expect(stop).toBeLessThan(20);
+    expect(stop).toBeGreaterThan(20);
+    expect(stop).toBeLessThan(22);
     expect(frame(2400)).toBe(stop);
   });
 
@@ -274,4 +313,25 @@ describe('planet dial', () => {
     pointer('down'); pointer('up');
     expect(actions.tap).toHaveBeenCalledTimes(1);
   });
+});
+
+it('takes over from the longitude the visitor grabbed during arrival', () => {
+  const { pointer, actions, frame } = setup({ allowCoast: false });
+  actions.turnOrigin.mockReturnValue(22.5);
+  pointer('down');
+  pointer('move', 30);
+  pointer('up', 45);
+  expect(frame()).toBeCloseTo(.3);
+  expect(actions.turnOrigin).toHaveBeenCalledOnce();
+});
+
+it('preserves earlier movement as the planet grows under a drag', () => {
+  const { pointer, frame, surface } = setup({ allowCoast: false });
+  pointer('down');
+  pointer('move', 30);
+  expect(frame()).toBeCloseTo(.7);
+  const size = 600 / globeRatio;
+  vi.mocked(surface.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, size, size));
+  pointer('up', 60);
+  expect(frame()).toBeCloseTo(1.3);
 });

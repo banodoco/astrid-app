@@ -1,3 +1,4 @@
+import {dist as hoursApart} from './score'
 import * as T from 'three'
 import {anchor, ball, box, cyl, ease, fuse, group, hit, shadow, type Update} from './kit'
 import {mink} from './rig'
@@ -97,7 +98,7 @@ function quarry(world:T.Group):Update{
   return f=>{
     const age=f.age('quarry')
     const awake=f.hour>=f.dawn+1.25&&f.hour<f.dusk-.25
-    const turning=previousHour>=0&&Math.abs(f.hour-previousHour)>.003
+    const turning=previousHour>=0&&hoursApart(f.hour,previousHour)>.003
     previousHour=f.hour
     if(rest<0){rest=awake?0:8;outbound=awake?1:0}
     else if(!turning&&f.focus!=='turn')rest=Math.max(0,Math.min(8,rest+(awake?-f.dt:f.dt)))

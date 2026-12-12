@@ -13,6 +13,7 @@ type Sample = { at: number; x: number };
 type Drag = {
   id: number; x: number; y: number; start: number; diameter: number; at: number;
   lastX: number; excursion: number; dragging: boolean;
+  artwork: Element;
   captured?: () => void;
   braking: boolean; history: Sample[];
 };
@@ -29,7 +30,10 @@ function releaseSpeed(drag: Drag, now: number) {
   const grip = Math.min(1, Math.max(0, (100 - (now - last.at)) / 70));
   const speed = 1000 * Math.abs(dx) / (elapsed * drag.diameter);
   const threshold = Math.max(.65, 220 / drag.diameter);
-  return Math.sign(dx) * Math.min(4, Math.max(0, speed * grip - threshold));
+  // Ease into a ceiling of 1.5 diameters/s. Even the quickest flick
+  // carries at most another 4.88 clock hours over 0.97 seconds.
+  const excess = Math.max(0, speed * grip - threshold);
+  return Math.sign(dx) * 1.5 * Math.tanh(excess / 1.5);
 }
 
 // Exact integral of exponential drag plus a small constant friction term.
@@ -38,17 +42,23 @@ function coastFrom(hour: number, speed: number) {
   const tau = .32, friction = .075;
   const initial = Math.abs(speed) + friction;
   const duration = tau * Math.log(initial / friction);
-  let start: number | undefined;
+  let previous: number | undefined;
+  let t = 0;
   return (now: number) => {
-    start ??= now;
-    const t = Math.min(duration, Math.max(0, (now - start) / 1000));
+    const elapsed = Math.max(0, (now - (previous ?? now)) / 1000);
+    previous = now;
+    // Drop time lost to stalls instead of jumping to the far side. Since
+    // velocity only decreases, this bounds each visible step to 12 degrees.
+    const velocity = initial * Math.exp(-t / tau) - friction;
+    const step = velocity > 0 ? 12 / (180 * velocity) : duration;
+    t = Math.min(duration, t + Math.min(elapsed, step));
     const distance = initial * tau * (1 - Math.exp(-t / tau)) - friction * t;
     return { hour: wrap24(hour + Math.sign(speed) * 12 * distance), done: t >= duration };
   };
 }
 
 export function attachDial(surface: HTMLElement, session: PublicAstridSkySession,
-  actions: { tap(x: number, y: number): void; capture?(x: number, y: number): (() => void) | undefined },
+  actions: { turnOrigin?(): number | undefined; tap(x: number, y: number): void; capture?(x: number, y: number): (() => void) | undefined },
   announce: () => void,
   allowCoast = true,
 ) {
@@ -102,9 +112,9 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
         !surface.contains(e.target)) { cancel(); return; }
     // A stable stage can own a gesture across the poster-to-WebGL handoff.
     // The projected diameter belongs to its scaled artwork, not the stage.
-    const liveBounds = surface.querySelector('.astrid-vision-planet-canvas')?.getBoundingClientRect();
-    const r = liveBounds?.width ? liveBounds :
-      surface.querySelector('img')?.getBoundingClientRect() ?? surface.getBoundingClientRect();
+    const live = surface.querySelector('.astrid-vision-planet-canvas');
+    const artwork = live?.getBoundingClientRect().width ? live : surface.querySelector('img') ?? surface;
+    const r = artwork.getBoundingClientRect();
     const diameter = r.width * globeRatio;
     if (!diameter) return;
     // A wing can travel a finger-width before release, even beyond the rim.
@@ -117,7 +127,7 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
     if (frame) { cancelAnimationFrame(frame); flush(e.timeStamp); }
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: session.getSnapshot().hours, diameter,
       at: e.timeStamp, lastX: e.clientX, excursion: 0, dragging: false,
-      captured, braking, history: [{ at: e.timeStamp, x: e.clientX }] };
+      artwork, captured, braking, history: [{ at: e.timeStamp, x: e.clientX }] };
   };
   const move = (e: PointerEvent) => {
     if (!drag || drag.id !== e.pointerId) return;
@@ -137,15 +147,25 @@ export function attachDial(surface: HTMLElement, session: PublicAstridSkySession
       samples.push({ at: e.timeStamp, x: e.clientX });
       while (samples.length > 2 && e.timeStamp - samples[0].at > 96) samples.shift();
     }
+    const previousX = drag.lastX;
     drag.lastX = e.clientX;
     if (!drag.dragging) {
       if (Math.hypot(dx, dy) < 8) return;
       if (Math.abs(dx) <= 1.3 * Math.abs(dy)) { cancel(); return; }
+      drag.start = actions.turnOrigin?.() ?? drag.start;
       drag.dragging = true;
       surface.dataset.dragging = 'true';
       if (e.type === 'pointermove') surface.setPointerCapture?.(e.pointerId);
     }
-    pending = turnHour(drag.start, dx, drag.diameter);
+    // Integrate each part of the gesture at the scale actually displayed.
+    // Zooming in mid-drag must not stretch earlier samples or fling the globe.
+    const diameter = drag.artwork.getBoundingClientRect().width * globeRatio;
+    if (diameter > 0 && diameter !== drag.diameter) {
+      drag.start = turnHour(drag.start, previousX - drag.x, drag.diameter);
+      drag.x = previousX;
+      drag.diameter = diameter;
+    }
+    pending = turnHour(drag.start, e.clientX - drag.x, drag.diameter);
     if (!frame) frame = requestAnimationFrame(flush);
   };
   const end = (e: PointerEvent) => {

@@ -1,3 +1,4 @@
+import {dist as hoursApart} from './score'
 import * as T from 'three'
 import {elevation,heightAt,waterLevel,riverCourse,course} from './relief'
 import {anchor,ball,box,cyl,ease,fuse,group,hit,place,shadow,type Update} from './kit'
@@ -186,7 +187,7 @@ export function buildRiver(world:T.Group):Update {
       walk=gone?8:0
       heading=gone?90:-34
     }
-    if(Math.abs(f.hour-previousHour)>.003)held=.4
+    if(hoursApart(f.hour,previousHour)>.003)held=.4
     previousHour=f.hour
     held=Math.max(0,held-f.dt)
     const dt=held>0||f.focus==='turn'?0:f.dt

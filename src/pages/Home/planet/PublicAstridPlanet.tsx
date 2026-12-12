@@ -56,8 +56,11 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   const slot = useSyncExternalStore(session.subscribe,
     () => Math.round(session.getSnapshot().hours / 3) % 8);
   // The live mesh owns every turn. Don't fetch other angles underneath it.
-  const initialSlot = useRef(slot);
-  const poster = posters['./planet-' + (ready ? initialSlot.current : slot) * 3 + '.webp'];
+  // Keep the last painted still under the fade, including any turns made
+  // while waiting for the first GPU frame.
+  const lastStill = useRef(slot);
+  useEffect(() => { if (!ready) lastStill.current = slot; }, [ready, slot]);
+  const poster = posters['./planet-' + (ready ? lastStill.current : slot) * 3 + '.webp'];
   const visible = active && inView;
   const interactive = canRender && ready && !!engine;
 
@@ -185,6 +188,7 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
     // Keep the same pointer capture when the poster gives way to the live canvas.
     return attachDial(surface, session, {
       tap: (x, y) => target.current?.tap(x, y),
+      turnOrigin: () => target.current?.turnOrigin(),
       capture(x, y) {
         const id = target.current?.pick(x, y);
         return id ? () => target.current?.activate(id) : undefined;

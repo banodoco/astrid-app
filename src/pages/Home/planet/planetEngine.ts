@@ -9,7 +9,7 @@ import {buildNight} from './night'
 import {buildRiver} from './river'
 import {buildAir} from './air'
 import {buildCarvings} from './carvings'
-import {score,type Sky} from './score'
+import {score,dist,type Sky} from './score'
 
 type Hooks={onReady:()=>void,onError:()=>void}
 // The Home and Vision routes share a sky session. Keep just the CPU scene
@@ -74,24 +74,25 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  let travel=options.entrance&&!options.fixedPose?0:approachSeconds
  // The initial eye sees the same meridian as the nearest three-hour still.
  const meridian=(options.hours-Math.round(options.hours/3)*3)*Math.PI/12
- let retreat=0,dirty=true,finishRate=1,cameraHour=-1
+ let retreat=0,dirty=true
  function scroll(){forget();dirty=true}
- function takeOver(){
-   forget()
-   // Release the camera to the visitor in at most 120ms, even on first touch.
-   finishRate=Math.max(finishRate,(approachSeconds-travel)/.12)
+ // A hand can catch the globe partway through the transfer from its still.
+ // Anchor the first sample to the longitude on screen, then remove the
+ // equivalent camera offset in the same frame as the new globe rotation.
+ function turnOrigin(){
+   if(travel>=approachSeconds)return
+   return f.hour-viewpoint(travel,retreat,meridian).azimuth*12/Math.PI
  }
  function frameCamera(dt:number){
    const previous=travel
-   travel=Math.min(approachSeconds,travel+dt*finishRate)
-   if(!dirty&&travel===previous&&cameraHour===f.hour)return
-   cameraHour=f.hour
+   travel=Math.min(approachSeconds,travel+dt)
+   if(!dirty&&travel===previous)return
    if(dirty){
      const r=canvas.getBoundingClientRect()
      retreat=options.fixedPose?0:ease((window.scrollY-Math.max(0,r.top+window.scrollY))/Math.max(1,r.height),0,.92)
      dirty=false
    }
-   const {distance,azimuth,altitude}=viewpoint(travel,retreat,meridian,cameraHour)
+   const {distance,azimuth,altitude}=viewpoint(travel,retreat,meridian)
    camera.position.setFromSphericalCoords(radius*distance,Math.PI/2-altitude,azimuth)
    camera.lookAt(0,0,0)
    camera.updateMatrixWorld()
@@ -129,7 +130,7 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  }
  canvas.addEventListener('pointermove',glance)
  canvas.addEventListener('pointerleave',forget)
- canvas.addEventListener('pointerdown',takeOver)
+ canvas.addEventListener('pointerdown',forget)
  function actions(){
    const keys=new Set<string>()
    const rect=canvas.getBoundingClientRect()
@@ -246,16 +247,19 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  canvas.addEventListener('webglcontextlost',loss);canvas.addEventListener('webglcontextrestored',restore)
  document.addEventListener('visibilitychange',visibility)
  const observer=new ResizeObserver(resize);observer.observe(canvas);resize()
- function activate(id:string){if(id&&!paused){takeOver();state.tap(id);refresh()}}
+ function activate(id:string){if(id&&!paused){forget();state.tap(id);refresh()}}
  return {
-   actions,activate,pick,
-   setSky(hours:number,darkness:number,dawn:number,dusk:number){if(Math.abs(hours-f.hour)>.003)takeOver();state.sky({hours,darkness,dawn,dusk});refresh()},
+   actions,activate,pick,turnOrigin,
+   setSky(hours:number,darkness:number,dawn:number,dusk:number){
+     if(travel<approachSeconds&&dist(hours,f.hour)>.003){travel=approachSeconds;dirty=true}
+     state.sky({hours,darkness,dawn,dusk});refresh()
+   },
    setVisible(v:boolean){live=v;visibility()},setPaused(v:boolean){paused=v;if(v)travel=approachSeconds;visibility()},
    tap(x:number,y:number){activate(pick(x,y))},
 
    dispose(){
      canvas.removeEventListener('pointermove',glance)
-     canvas.removeEventListener('pointerdown',takeOver)
+     canvas.removeEventListener('pointerdown',forget)
      canvas.removeEventListener('pointerleave',forget)
      window.removeEventListener('scroll',scroll)
      dead=true;cancelAnimationFrame(raf);observer.disconnect()

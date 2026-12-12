@@ -10,6 +10,18 @@ folder.mkdir(exist_ok=True, parents=True)
 # review question, rather than a blanket verdict, for each shot
 clips = [
     (
+        "Orbit",
+        "turn",
+        "A full turn",
+        "Follow the horizon through midnight. The camera keeps one fixed angle throughout the rotation.",
+    ),
+    (
+        "Orbit",
+        "turn-before",
+        "Previous turn",
+        "Compare the height of the roof and the meadow as the old camera tips up and down.",
+    ),
+    (
         "Page",
         "arrival",
         "Arrival",
@@ -37,7 +49,7 @@ clips = [
         "Sky",
         "library",
         "The flying library",
-        "Follow the cabin across the trees. Watch the rigging after the floorboards touch down.",
+        "Watch the balloons rise before the cabin, then follow the shadow across the ground to the far dock.",
     ),
     (
         "Hills",

@@ -361,7 +361,9 @@ function observatory(world:T.Group):Update {
 // Either target can start this one shared encounter. A visitor holding a
 // pointer still, turning the globe or revisiting the garden never starts it.
 function curiousSheep(stage:T.Group,dome:T.Mesh){
-  const flock=group(stage,-.232,-.013,.16)
+  // Keep the resting fleeces clear of the brass rim at the eastern edge
+  // of the garden. Nose takes the longer diagonal to the same glass pane.
+  const flock=group(stage,-.25,-.013,.17)
   hit(flock,'sheep')
   ball(flock,0xb68b59,0,-.055,.012,.254,.111,.21)
   // Keep the padded target on the patch between the two animals. Invisible
@@ -415,8 +417,8 @@ function curiousSheep(stage:T.Group,dome:T.Mesh){
       const dir=i?1:-1
       const move=i?approach:0
       const step=Math.abs(Math.sin(move*pi*2))
-      root.position.set(dir*.048+move*(.033-.019*open),
-        -.006+.007*step+.005*raised,.012-move*.103)
+      root.position.set(dir*.048+move*(.051-.019*open),
+        -.006+.007*step+.005*raised,.012-move*.113)
       root.rotation.y=(i?.76:.33)+move*.35-(i?0:graze*.57)
       head.rotation.z=.38*raised-(i?0:1.04*graze)
       head.position.y=.044+.008*raised-(i?.008*move*open:.022*graze)

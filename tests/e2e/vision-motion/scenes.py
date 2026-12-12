@@ -132,13 +132,15 @@ with sync_playwright() as pw:
         w, h = 576, 360
         pad_x, pad_y = (0.095, 0.086) if key.startswith("elder") else (0.13, 0.154)
         side = min(3400, w / (pad_x + max(x) - min(x)), h / (pad_y + max(y) - min(y)))
+        if key == "library":
+            side *= 0.84
         rect = [
             side,
             side,
             (min(x) + max(x)) * side / 2 - w / 2,
             (min(y) + max(y)) * side / 2
             - h / 2
-            - (0.027 * side if key == "library" else 0),
+            - (0.039 * side if key == "library" else 0),
         ]
         print(key, rect, flush=True)
         reset(False)

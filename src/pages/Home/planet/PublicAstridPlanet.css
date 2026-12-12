@@ -4,7 +4,8 @@
   --disc: min(70vw, 112svh, 1216px);
   --opening: min(100svh - 114px, 85vw);
   --overlap: max(0px, var(--disc) * 1.3 - var(--opening));
-  --column: min(100% - var(--astrid-vision-gutter) * 2, 1220px);
+  --column: min(100% - var(--astrid-vision-gutter) * 1.5, 1360px);
+  --copy-width: min(36vw, 510px);
   width: auto;
   margin-inline: calc(-1 * var(--astrid-vision-gutter));
   overflow: clip;
@@ -23,10 +24,13 @@
 .astrid-vision-hero-copy {
   position: relative;
   z-index: 1;
-  width: min(36vw, 510px);
+  width: var(--copy-width);
 }
 .astrid-vision-planet {
-  --east: min(34vw, 590px);
+  /* Place the rim relative to the copy and the actual globe diameter.
+     On short, wide screens a viewport offset would open a large gap. */
+  --half-column: min(50vw - var(--astrid-vision-gutter) * .75, 680px);
+  --east: calc(var(--copy-width) - var(--half-column) + var(--disc) * .56 + 22px);
   /* The lower portion behind the chapters is outside the visible opening. */
   --south: calc(-.5 * var(--overlap));
   --zoom: 1;
@@ -131,6 +135,7 @@
 }
 @media (max-width: 760px), (max-width: 960px) and (orientation: portrait) {
   .astrid-vision > .astrid-vision-manifesto {
+    --column: calc(100% - var(--astrid-vision-gutter) * 2);
     --disc: min(148vw, 680px);
     --overlap: calc(var(--disc) * .08);
     min-height: 0;

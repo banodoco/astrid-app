@@ -141,14 +141,14 @@
   .astrid-vision-hero-copy { width: 100%; }
   .astrid-vision-planet {
     position: relative;
-    height: calc(var(--disc) * 1.28);
+    height: calc(var(--disc) * 1.09);
     --east: 0px;
   }
   .astrid-vision-planet:is([data-wide], [data-arriving]) {
     --east: 0px;
 
   }
-  .astrid-vision-planet[data-arriving] { --south: calc(var(--disc) * -.26); }
+  .astrid-vision-planet[data-arriving] { --south: calc(var(--disc) * -.19); }
   .astrid-vision-planet[data-wide] { height: calc(var(--disc) * .76); }
   .astrid-vision-planet .planet-zoom { top: 0; right: 0; }
   .planet-keys, .planet-actions { left: 50%; }

@@ -16,7 +16,7 @@
 </section><aside aria-label="Recordings"></aside></main>
 <script>
 const shots=/*MANIFEST*/[], $=s=>document.querySelector(s),v=$('video'),scrub=$('#scrub'),rate=$('#rate'),play=$('#play'),list=$('aside')
-let active,group=''
+let active,group='',blob,request=0
 $('#count').textContent=shots.length+' recordings'
 function tick(){
  if(!active)return
@@ -29,8 +29,23 @@ function seek(i){v.pause();v.currentTime=(Math.min(active.frames-1,Math.max(0,i)
 scrub.oninput=()=>seek(+scrub.value)
 $('#prev').onclick=()=>seek(+scrub.value-1);$('#next').onclick=()=>seek(+scrub.value+1)
 play.onclick=v.onclick=()=>v.paused?v.play():v.pause();rate.onchange=()=>v.playbackRate=+rate.value
-function openShot(s,start){
- active=s;v.pause();scrub.max=s.frames-1;v.src=s.key+'.mp4';v.playbackRate=+rate.value;$('#save').href=v.src;
+async function openShot(s,start){
+ const myRequest=++request,url=s.key+'.mp4'
+ active=s;v.pause();scrub.max=s.frames-1;$('#save').href=url
+ // Some private file previews serve whole files without byte ranges.
+ // A local blob keeps exact frame seeking available on those hosts.
+ let source=url
+ if(location.protocol!=='file:'){
+   try{
+    const response=await fetch(url)
+    if(!response.ok)throw Error(response.status)
+    const data=await response.blob()
+    if(myRequest!==request)return
+    if(blob)URL.revokeObjectURL(blob)
+    source=blob=URL.createObjectURL(data)
+   }catch{if(myRequest!==request)return}
+ }
+ v.src=source;v.playbackRate=+rate.value
  $('h2').textContent=s.title;$('p').textContent=s.note
  $('#source').textContent=s.group==='Page'?'Real-time Chromium recording with software rendering. Repeated frames preserve stalls.':'Three.js scene detail at '+s.fps+' fps on a controlled clock. This close-up shows choreography. Use the page recordings to judge loading and playback.'
  for(const b of list.querySelectorAll('button'))b.setAttribute('aria-current',String(b.id===s.key))

@@ -212,8 +212,17 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
      }
      need=false;state.tick(active?dt:0)
      frameCamera(active?Math.min(elapsed,.32):0)
-     if(landing&&travel===approachSeconds){
-       landing=false;sizeBuffer()
+     // On a slow device, doubling the number of pixels just after entry
+     // stalls the first gesture. Stay at the entry budget until it recovers.
+     if(active&&elapsed>0){
+       slow=elapsed>.095?slow+1:0
+       smooth=elapsed<.032?smooth+1:0
+     }
+     const nextBudget=active&&(slow>=4||(limited&&smooth<90))
+     if(limited!==nextBudget||(landing&&travel===approachSeconds)){
+       limited=nextBudget
+       landing=travel<approachSeconds
+       sizeBuffer()
      }
      try{render()}catch(error){console.error(error);hooks.onError();return}
    }
@@ -221,12 +230,11 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  }
  function schedule(){if(!dead&&!raf&&live&&!lost&&!document.hidden)raf=requestAnimationFrame(frame)}
  function refresh(){need=true;schedule()}
- // The distant globe needs fewer pixels. Switch to full detail once,
- // leaving buffer size independent of every intermediate CSS transform.
- let landing=travel<approachSeconds
+ // Keep buffer dimensions independent of the animated CSS scale.
+ let landing=travel<approachSeconds,limited=false,slow=0,smooth=0
  function sizeBuffer(){
    const pixels=parseFloat(getComputedStyle(canvas).width)*1.08
-   const width=Math.min(landing?880:1536,Math.max(1,Math.round(pixels*Math.min(2,Math.max(1.25,devicePixelRatio)))))
+   const width=Math.min((landing||limited)?880:1536,Math.max(1,Math.round(pixels*Math.min(2,Math.max(1.25,devicePixelRatio)))))
    if(width!==canvas.width||canvas.height!==width)gl.setSize(width,width,false)
  }
  function resize(){

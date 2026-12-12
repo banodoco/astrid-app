@@ -61,12 +61,24 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   const visible = active && inView;
   const interactive = canRender && ready && !!engine;
 
-  // Begin on the first painted still, independently of WebGL readiness.
+  // The shared Astrid loader can still cover the whole page after mount.
+  // Wait for the illustrated globe to be visible before beginning the move.
+  const approachStart = useRef(0);
   useEffect(() => {
     if (!approaching) return;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setApproaching(false));
-    });
+    let frame = 0;
+    const began = performance.now();
+    const begin = (now: number) => {
+      if (now - began < 2000 && (document.getElementById('boot') ||
+          document.documentElement.dataset.astridPageTransition === 'vision' ||
+          !stageRef.current?.querySelector('img')?.complete)) {
+        frame = requestAnimationFrame(begin);
+        return;
+      }
+      approachStart.current = now;
+      setApproaching(false);
+    };
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(begin); });
     return () => cancelAnimationFrame(frame);
   }, [approaching]);
 
@@ -88,6 +100,7 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
       generation++;
       target.current = null;
       setReady(false);
+      approachStart.current = performance.now() - 1500;
       setApproaching(false);
       setEngine(null);
       current?.dispose();
@@ -113,6 +126,12 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
           } while (valid() && document.documentElement.dataset.astridPageTransition === 'vision');
           if (!valid()) return;
           await prepareVisit(session, skyOf(session), valid);
+          // Let the compositor carry the fast part of the approach before
+          // shader compilation can stall it. A grab releases this immediately.
+          while (valid() && playEntrance.current && !visited.has(session) &&
+            (!approachStart.current || performance.now() - approachStart.current < 1450)) {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          }
         }
         if (!valid()) return;
         last = skyOf(session);

@@ -1,10 +1,9 @@
 """Record a real-time cold navigation, including stalls between presented frames."""
 
-import os, base64, datetime, json, subprocess, tempfile, time, sys
+import os, base64, datetime, subprocess, tempfile, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-here = Path(__file__).parent
 out = Path(os.environ.get("MOTION_DIR", "test-results/vision-motion"))
 out.mkdir(exist_ok=True, parents=True)
 name = sys.argv[1]
@@ -42,6 +41,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     p.wait_for_timeout(5700)
     c.send("Page.stopScreencast")
     b.close()
+    # Screencast acknowledgments can resolve out of order.
+    frames.sort(key=lambda pair: pair[0])
     print(len(frames), [round(t - frames[0][0], 2) for t, _ in frames], flush=True)
     listing = Path(tmp) / "movie.txt"
     listing.write_text(
@@ -63,6 +64,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             "0",
             "-i",
             str(listing),
+            "-t",
+            str(frames[-1][0] - frames[0][0] + 0.04),
             "-vf",
             "fps=25,format=yuv420p",
             "-c:v",

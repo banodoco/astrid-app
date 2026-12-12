@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createPublicAstridSkySession } from '../publicAstridSkySession';
+import { PublicAstridPlanet } from './PublicAstridPlanet';
+
+function fixture() {
+  const session = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: false, phone: false } });
+  session.setManualHours(12);
+  const api = { setSky: vi.fn(), setVisible: vi.fn(), setPaused: vi.fn(), activate: vi.fn(),
+    actions: () => ['mill'], pick: vi.fn(), tap: vi.fn(), dispose: vi.fn() };
+  const initPlanetEngine = vi.fn((_c: HTMLCanvasElement, { onReady }: { onReady: () => void }) => {
+    onReady();
+    return api;
+  });
+  const loadEngine = vi.fn(async () => ({ initPlanetEngine }));
+  return { props: { session, loadEngine }, session, api, initPlanetEngine, loadEngine };
+}
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('PublicAstridPlanet engine boundary', () => {
+  it('keeps time controls functional in still mode without requesting Three', () => {
+    const { props, session, loadEngine } = fixture();
+    const ui = render(<PublicAstridPlanet {...props} live={false} />);
+    expect(ui.container.querySelector('canvas')).toBeNull();
+    expect(loadEngine).not.toHaveBeenCalled();
+    const later = ui.getByRole('button', { name: 'Later' });
+    fireEvent.click(later);
+    expect(session.getSnapshot().hours).toBe(15);
+    fireEvent.keyDown(later, { key: 'ArrowLeft', shiftKey: true });
+    expect(session.getSnapshot().hours).toBe(12);
+    const reset = vi.spyOn(session, 'setNow');
+    fireEvent.click(ui.getByRole('button', { name: 'Return to now' }));
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot().settings.hours).toBeNull();
+  });
+  it('shows no clock or scene picker in the review and keeps rotation accessible', () => {
+    vi.stubGlobal('__astridReviewNoon', true);
+    const { props } = fixture();
+    const ui = render(<PublicAstridPlanet {...props} live={false} />);
+    expect(ui.queryByRole('combobox')).toBeNull();
+    expect(ui.container.querySelector('[title], .planet-hour, .planet-dial')).toBeNull();
+    expect(ui.queryByText('12:00')).toBeNull();
+    expect(ui.getByRole('group', {name:'Rotate planet'})).toBeTruthy();
+  });
+  it('keeps the full-size poster with no pending rendering frames without WebGL2', () => {
+    vi.stubGlobal('WebGL2RenderingContext', undefined);
+    const { session } = fixture();
+    const frame = vi.spyOn(window, 'requestAnimationFrame');
+    const page = render(<PublicAstridPlanet session={session} live />);
+    expect(page.container.querySelector('canvas, [data-arriving]')).toBeNull();
+    expect(page.container.querySelector('.planet-stage img')).toBeTruthy();
+    expect(frame).not.toHaveBeenCalled();
+  });
+  it('cancels late initialization and reads the current sky before drawing', async () => {
+    const { props, initPlanetEngine, loadEngine } = fixture();
+    let resolve!: (value: Awaited<ReturnType<typeof loadEngine>>) => void;
+    const loader = vi.fn(() => new Promise<Awaited<ReturnType<typeof loadEngine>>>(done => { resolve = done; }));
+    const late = render(<PublicAstridPlanet {...props} live loadEngine={loader} />);
+    await waitFor(() => expect(loader).toHaveBeenCalled());
+    late.unmount();
+    resolve({ initPlanetEngine });
+    await Promise.resolve();
+    expect(initPlanetEngine).not.toHaveBeenCalled();
+  });
+  it('handles StrictMode, external sky, keyboard discovery and pause without writing the clock', async () => {
+    const { props, session, api, initPlanetEngine } = fixture();
+    const write = vi.spyOn(session, 'setManualHours');
+    const page = render(<StrictMode><PublicAstridPlanet {...props} live fixedPose /></StrictMode>);
+    await waitFor(() => expect(initPlanetEngine).toHaveBeenCalledTimes(1));
+    expect(initPlanetEngine.mock.calls[0][0]).toBe(page.container.querySelector('canvas'));
+    expect(initPlanetEngine.mock.calls[0][2]).toMatchObject({ hours: 12, fixedPose: true });
+    fireEvent.click(await page.findByRole('button', { name: 'Waterwheel' }));
+    expect(api.activate).toHaveBeenCalledWith('mill');
+    fireEvent.click(page.getByRole('button', { name: 'Pause motion' }));
+    expect(api.setPaused).toHaveBeenCalledWith(true);
+    act(() => session.patchSettings({ hours: 18 }));
+    expect(api.setSky).toHaveBeenCalledWith(18, expect.any(Number), expect.any(Number), expect.any(Number));
+    expect(write).not.toHaveBeenCalled();
+    page.unmount();
+    act(() => session.patchSettings({ hours: 19 }));
+    expect(api.setSky).toHaveBeenCalledTimes(1);
+    expect(api.dispose).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the poster until ready and rebuilds once after context loss with the latest hour', async () => {
+    const { props, session, api, initPlanetEngine } = fixture();
+    const page = render(<PublicAstridPlanet {...props} live />);
+    const canvas = page.container.querySelector('canvas')!;
+    const isLive = () => !!page.container.querySelector('[data-live]');
+    expect(isLive()).toBe(false);
+    await waitFor(() => expect(isLive()).toBe(true));
+    fireEvent(canvas, new Event('webglcontextlost', { cancelable: true }));
+    expect(isLive()).toBe(false);
+    expect(api.dispose).toHaveBeenCalledTimes(1);
+    act(() => session.patchSettings({ hours: 7 }));
+    fireEvent(canvas, new Event('webglcontextrestored'));
+    await waitFor(() => expect(isLive()).toBe(true));
+    expect(initPlanetEngine.mock.calls[1][2]).toMatchObject({ hours: 7 });
+    fireEvent(canvas, new Event('webglcontextlost'));
+    fireEvent(canvas, new Event('webglcontextrestored'));
+    expect(isLive()).toBe(false);
+    expect(initPlanetEngine).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('retains the pause and plays the approach only once during a Home roundtrip', async () => {
+  const { props, initPlanetEngine } = fixture();
+  const first = render(<PublicAstridPlanet {...props} live />);
+  fireEvent.click(await first.findByRole('button', { name: 'Pause motion' }));
+  expect(initPlanetEngine.mock.calls[0][2]).toMatchObject({ entrance: true });
+  first.unmount();
+  const second = render(<PublicAstridPlanet {...props} live />);
+  expect(await second.findByRole('button', { name: 'Resume motion' })).toBeTruthy();
+  expect(initPlanetEngine.mock.calls[1][2]).toMatchObject({ entrance: false });
+});
+
+it('reframes the same live visit without advancing the clock or loading other stills', async () => {
+  const { props, session, initPlanetEngine } = fixture();
+  const ui = render(<PublicAstridPlanet {...props} live />);
+  await ui.findByRole('button', { name: 'Waterwheel' });
+  const canvas = ui.container.querySelector('canvas');
+  const poster = ui.container.querySelector('img')!.src;
+  fireEvent.click(ui.getByRole('button', { name: 'See whole planet' }));
+  expect(ui.container.querySelector('[data-wide]')).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: 'Zoom in on planet' }));
+  expect(ui.container.querySelector('[data-wide]')).toBeNull();
+  expect(session.getSnapshot().hours).toBe(12);
+  act(() => session.setManualHours(3));
+  expect(ui.container.querySelector('img')!.src).toBe(poster);
+  expect(ui.container.querySelector('canvas')).toBe(canvas);
+  expect(initPlanetEngine).toHaveBeenCalledTimes(1);
+});
+
+it('cancels the GPU start if navigation interrupts CPU preparation', async () => {
+  const { props, initPlanetEngine } = fixture();
+  let complete!: () => void;
+  const prepareVisit = vi.fn(() => new Promise<void>(resolve => { complete = resolve; }));
+  const ui = render(<PublicAstridPlanet {...props} live loadEngine={async () => ({ initPlanetEngine, prepareVisit })} />);
+  await waitFor(() => expect(prepareVisit).toHaveBeenCalledTimes(1));
+  ui.unmount();
+  complete();
+  await Promise.resolve();
+  expect(initPlanetEngine).not.toHaveBeenCalled();
+});

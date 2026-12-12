@@ -1,0 +1,181 @@
+/* Give the landscape the edge of the page, keeping the copy on the site grid.
+   Reserve the whole bank down to its southern shore, even during approach. */
+.astrid-vision > .astrid-vision-manifesto {
+  --disc: min(70vw, 112svh, 1216px);
+  --opening: min(100svh - 114px, 85vw);
+  --overlap: max(0px, var(--disc) * 1.3 - var(--opening));
+  --column: min(100% - var(--astrid-vision-gutter) * 2, 1220px);
+  width: auto;
+  margin-inline: calc(-1 * var(--astrid-vision-gutter));
+  overflow: clip;
+  align-content: start;
+  min-height: calc(var(--opening) + var(--overlap));
+  margin-bottom: calc(-1 * var(--overlap));
+  padding: 0;
+}
+.astrid-vision .astrid-vision-hero {
+  width: var(--column);
+  margin-inline: auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: var(--opening);
+  padding-block: 36px;
+}
+.astrid-vision-hero-copy {
+  position: relative;
+  z-index: 1;
+  width: min(36vw, 510px);
+}
+.astrid-vision-planet {
+  --east: min(34vw, 590px);
+  /* The lower portion behind the chapters is outside the visible opening. */
+  --south: calc(-.5 * var(--overlap));
+  --zoom: 1;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--astrid-ink);
+}
+.astrid-vision-planet:is([data-wide], [data-arriving]) {
+  --zoom: .54;
+  --east: min(22vw, 373px);
+}
+.planet-stage {
+  width: calc(var(--disc) / .79);
+  aspect-ratio: 1;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(calc(-50% + var(--east)), calc(-50% + var(--south))) scale(var(--zoom));
+  user-select: none;
+}
+.planet-stage > :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: scale(1.08);
+}
+.planet-stage img { z-index: 1; }
+.planet-stage canvas { opacity: 0; }
+.astrid-vision-planet[data-live] .planet-stage img { opacity: 0; }
+.astrid-vision-planet:not([data-live]) .planet-stage img,
+.astrid-vision-planet[data-live] .planet-stage canvas {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: pan-y pinch-zoom;
+  -webkit-touch-callout: none;
+}
+.planet-stage[data-dragging] > :is(img, canvas) { cursor: grabbing !important; }
+.astrid-vision-planet .planet-zoom {
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  position: absolute;
+  top: 24px;
+  right: max(24px, (100% - 1350px) / 2);
+  width: 44px;
+  height: 44px;
+  z-index: 2;
+  cursor: pointer;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, var(--astrid-paper) 74%, transparent);
+  border-radius: 50%;
+  color: inherit;
+}
+.planet-zoom:hover { background: var(--astrid-paper); }
+.planet-zoom:focus-visible { outline: 2px solid currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  /* Start the approach as soon as the illustration paints. Both layers
+     share the same transform throughout shader compilation and reveal. */
+  .planet-stage { transition: transform 2.25s cubic-bezier(.36,.02,.16,1); }
+  .astrid-vision-planet[data-arriving] .planet-stage { will-change: transform; }
+  .astrid-vision-planet[data-wide] .planet-stage { transition-duration: .85s; }
+  .astrid-vision-planet[data-live] .planet-stage img { transition: opacity .25s ease-out; }
+}
+/* Only a keyboard-focused control occupies the lower margin. No pointer toolbar. */
+.planet-keys, .planet-actions {
+  position: absolute;
+  bottom: calc(var(--overlap) + 32px);
+  left: 70%;
+  z-index: 2;
+  pointer-events: auto;
+  font: 500 13px/1.35 Inter, system-ui, sans-serif;
+}
+.astrid-vision-planet button:not(.planet-zoom) {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: inherit;
+  background: transparent;
+  white-space: nowrap;
+  font: inherit;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 3px;
+}
+.astrid-vision-planet button:not(.planet-zoom):focus-visible {
+  outline: 2px solid currentColor;
+  background: var(--astrid-paper, transparent);
+}
+.astrid-vision-planet button:not(.planet-zoom):not(:focus-visible), .planet-caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (max-width: 760px), (max-width: 960px) and (orientation: portrait) {
+  .astrid-vision > .astrid-vision-manifesto {
+    --disc: min(148vw, 680px);
+    --overlap: calc(var(--disc) * .08);
+    min-height: 0;
+    padding-block: 26px 0;
+  }
+  .astrid-vision-manifesto:has(.astrid-vision-planet[data-wide]) { --overlap: 0px; }
+  .astrid-vision .astrid-vision-hero { row-gap: 48px; min-height: 0; padding-block: 0; }
+  .astrid-vision-hero-copy { width: 100%; }
+  .astrid-vision-planet {
+    position: relative;
+    height: calc(var(--disc) * 1.28);
+    --east: 0px;
+  }
+  .astrid-vision-planet:is([data-wide], [data-arriving]) {
+    --east: 0px;
+
+  }
+  .astrid-vision-planet[data-arriving] { --south: calc(var(--disc) * -.26); }
+  .astrid-vision-planet[data-wide] { height: calc(var(--disc) * .76); }
+  .astrid-vision-planet .planet-zoom { top: 0; right: 0; }
+  .planet-keys, .planet-actions { left: 50%; }
+}
+
+/* One continuous sheet sits in front of the lower bank. Preserve the same
+   chapter anchors and the same reading width as the rest of Vision. */
+.astrid-vision > .astrid-vision-chapters {
+  width: min(100%, 1360px);
+  padding: clamp(24px, 3.2vw, 48px) clamp(18px, 2.5vw, 34px);
+  border-radius: 20px;
+  background: color-mix(in oklab, var(--astrid-panel) 86%, var(--astrid-paper));
+  border: 1px solid color-mix(in oklab, var(--astrid-line) 70%, transparent);
+  box-shadow: 0 -12px 48px #291b110a;
+}
+.astrid-vision-chapters > section { max-width: 1120px; margin-inline: auto; }
+.astrid-vision-chapters .astrid-vision-north-star > .astrid-vision-section-head {
+  border-top: 0;
+  padding-top: 0;
+}
+.astrid-vision-chapters .astrid-vision-standards { margin-top: clamp(42px, 5vw, 72px); }
+.astrid-vision-chapters + .astrid-vision-roadmap { margin-top: clamp(32px, 4vw, 60px); }
+@media (max-width: 760px) {
+  .astrid-vision > .astrid-vision-chapters {
+    width: auto;
+    margin-inline: calc(8px - var(--astrid-vision-gutter));
+    padding-inline: calc(var(--astrid-vision-gutter) - 9px);
+    border-radius: 16px;
+  }
+}

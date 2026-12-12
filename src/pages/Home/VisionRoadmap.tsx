@@ -394,7 +394,8 @@ export function VisionRoadmap({ milestones, projects }: {
           const releases = milestone.releases;
           const complete = releases.some(release => release.kind !== 'patch' && release.state === 'Final');
           const progress = complete ? 'complete' : milestone.version === nextMilestone?.version ? 'current' : 'future';
-          return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version} data-has-releases={releases.length > 0 || undefined}
+          return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version}
+            data-has-targets={milestone.targetedProjectIds.length > 0 || undefined} data-has-releases={releases.length > 0 || undefined}
             data-progress={progress}
             data-current-interval={progress === 'current' || undefined}
             data-release-count={Math.min(releases.length, 3)}>
@@ -428,7 +429,8 @@ export function VisionRoadmap({ milestones, projects }: {
                 {releases.length > 0 && <span className="astrid-roadmap-release-count">{releases.length} {releases.length === 1 ? 'release' : 'releases'}</span>}
                 {milestone.targetedProjectIds.length > 0 && <span className="astrid-roadmap-target-count"
                   aria-label={milestone.targetedProjectIds.length + ' targeted projects, not allocated to releases'}>
-                  {milestone.targetedProjectIds.length} <span className="astrid-roadmap-target-word">project </span>{milestone.targetedProjectIds.length === 1 ? 'target' : 'targets'}
+                  <span className="astrid-roadmap-target-number">{milestone.targetedProjectIds.length}</span>{' '}
+                  <span className="astrid-roadmap-target-label"><span className="astrid-roadmap-target-word">project </span>{milestone.targetedProjectIds.length === 1 ? 'target' : 'targets'}</span>
                 </span>}
               </span>}
             </button>

@@ -13,6 +13,7 @@ import { VisionDetailDialog } from './VisionDetailDialog';
 import { VisionDialog } from './VisionDialog';
 import { VisionPrincipleSigil } from './VisionPrincipleSigil';
 import { VisionSectionNav } from './VisionSectionNav';
+import { PublicAstridPlanet } from './planet/PublicAstridPlanet';
 import { VisionRoadmap } from './VisionRoadmap';
 import { aspirationsForSubject, type VisionSubject } from './visionHierarchy';
 import type { PublicVisionContent } from './publicVisionContent';
@@ -87,35 +88,6 @@ function SubjectCounts({ content, subject }: { content: PublicVisionContent; sub
     <span>{gaps} {gaps === 1 ? 'gap' : 'gaps'}</span><span aria-hidden="true"> · </span>
     <span>{projects} {projects === 1 ? 'project' : 'projects'}</span>
   </span>;
-}
-
-const JUGGLED_ITEMS = [
-  { name: 'reel', x: 20, y: 1 },
-  { name: 'chip', x: 1, y: 20 },
-  { name: 'brush', x: 49, y: 19 },
-] as const;
-
-/**
- * The juggling mink, with the three items as separate sprites so they can drift above its paws. The mink
- * is a strip of hand-finished keyframes: it lifts its head and paws, settles, then dips them, and the items
- * rise and sink a beat behind, as if held up by magic.
- */
-function Juggler() {
-  return (
-    <div className="astrid-vision-juggler" aria-hidden="true">
-      <span className="astrid-vision-juggler-mink" />
-      {JUGGLED_ITEMS.map((item) => (
-        <img
-          key={item.name}
-          className="astrid-vision-juggled"
-          data-item={item.name}
-          src={`/astrid-juggler-${item.name}.png`}
-          alt=""
-          style={{ '--x': item.x, '--y': item.y } as CSSProperties}
-        />
-      ))}
-    </div>
-  );
 }
 
 /** The mink at its workbench; the sparks are a looping sprite sheet anchored to the soldering iron's tip. */
@@ -557,7 +529,8 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
               </p>}
             </div>
           </div>
-          <Juggler />
+          <PublicAstridPlanet session={skySession} live={!reducedMotion}
+            active={visible && !selectedSubject && !selectedCatalog} />
         </div>
       </section>
 
@@ -585,58 +558,60 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
         </div>
       )}
       {content && (<>
-      <section id="astrid-vision-pillars" className="astrid-vision-north-star" aria-labelledby="astrid-vision-north-star-title">
-        <div className="astrid-vision-section-head" data-reveal>
-          <p className="astrid-vision-eyebrow" data-index="02">Pillars</p>
-          <h2 id="astrid-vision-north-star-title">What we’re building</h2>
-        </div>
-        <ol className="astrid-vision-principles" ref={principlesRef}>
-          {PILLARS.map((pillar, index) => (
-            <li key={pillar.id} data-ns-host data-reveal
-              data-play={playing === index || centred === index || undefined}
-              style={{ '--reveal-delay': (index % 2) * 90 + 'ms' } as CSSProperties}
-              onClick={() => play(index)}>
-              <span className="astrid-vision-pillar-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-              <div className="astrid-vision-pillar-stage"><NorthStarMink art={pillar.art} /></div>
-              <h3>{pillar.title}</h3>
-              <p>{pillar.descriptor}</p>
-              <span className="astrid-vision-pillar-details">
-                <SubjectCounts content={content} subject={{ kind: 'pillar', id: pillar.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
-              </span>
-              <button type="button" className="astrid-vision-card-open"
-                aria-label={'Explore ' + pillar.title + ': gaps and projects'}
-                onClick={event => openSubject({ kind: 'pillar', id: pillar.id }, event.currentTarget)} />
-            </li>
-          ))}
-        </ol>
-      </section>
+      <div className="astrid-vision-chapters">
+        <section id="astrid-vision-pillars" className="astrid-vision-north-star" aria-labelledby="astrid-vision-north-star-title">
+          <div className="astrid-vision-section-head" data-reveal>
+            <p className="astrid-vision-eyebrow" data-index="02">Pillars</p>
+            <h2 id="astrid-vision-north-star-title">What we’re building</h2>
+          </div>
+          <ol className="astrid-vision-principles" ref={principlesRef}>
+            {PILLARS.map((pillar, index) => (
+              <li key={pillar.id} data-ns-host data-reveal
+                data-play={playing === index || centred === index || undefined}
+                style={{ '--reveal-delay': (index % 2) * 90 + 'ms' } as CSSProperties}
+                onClick={() => play(index)}>
+                <span className="astrid-vision-pillar-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                <div className="astrid-vision-pillar-stage"><NorthStarMink art={pillar.art} /></div>
+                <h3>{pillar.title}</h3>
+                <p>{pillar.descriptor}</p>
+                <span className="astrid-vision-pillar-details">
+                  <SubjectCounts content={content} subject={{ kind: 'pillar', id: pillar.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
+                </span>
+                <button type="button" className="astrid-vision-card-open"
+                  aria-label={'Explore ' + pillar.title + ': gaps and projects'}
+                  onClick={event => openSubject({ kind: 'pillar', id: pillar.id }, event.currentTarget)} />
+              </li>
+            ))}
+          </ol>
+        </section>
 
-      <section id="astrid-vision-standards" className="astrid-vision-standards" aria-labelledby="astrid-vision-standards-title">
-        <div className="astrid-vision-section-head" data-reveal>
-          <p className="astrid-vision-eyebrow" data-index="03">Principles</p>
-          <h2 id="astrid-vision-standards-title">What guides us</h2>
-        </div>
-        <ol className="astrid-vision-standards-list" ref={sigilsRef}>
-          {content.principles.map(principle => (
-            <li key={principle.id} data-reveal data-principle={principle.id}
-              data-sigil-active={centeredSigil === principle.id || undefined}>
-              <VisionPrincipleSigil principleId={principle.id} />
-              <div>
-                <h3>{principle.title}</h3>
-                {principle.statement
-                  ? <p className="astrid-vision-principle-statement">{principle.statement}</p>
-                  : <MarkdownText value={principle.bodyMarkdown} />}
-              </div>
-              <span className="astrid-vision-principle-corner">
-                <SubjectCounts content={content} subject={{ kind: 'principle', id: principle.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
-              </span>
-              <button type="button" className="astrid-vision-card-open"
-                aria-label={'Explore ' + principle.title + ': gaps and projects'}
-                onClick={event => openSubject({ kind: 'principle', id: principle.id }, event.currentTarget)} />
-            </li>
-          ))}
-        </ol>
-      </section>
+        <section id="astrid-vision-standards" className="astrid-vision-standards" aria-labelledby="astrid-vision-standards-title">
+          <div className="astrid-vision-section-head" data-reveal>
+            <p className="astrid-vision-eyebrow" data-index="03">Principles</p>
+            <h2 id="astrid-vision-standards-title">What guides us</h2>
+          </div>
+          <ol className="astrid-vision-standards-list" ref={sigilsRef}>
+            {content.principles.map(principle => (
+              <li key={principle.id} data-reveal data-principle={principle.id}
+                data-sigil-active={centeredSigil === principle.id || undefined}>
+                <VisionPrincipleSigil principleId={principle.id} />
+                <div>
+                  <h3>{principle.title}</h3>
+                  {principle.statement
+                    ? <p className="astrid-vision-principle-statement">{principle.statement}</p>
+                    : <MarkdownText value={principle.bodyMarkdown} />}
+                </div>
+                <span className="astrid-vision-principle-corner">
+                  <SubjectCounts content={content} subject={{ kind: 'principle', id: principle.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
+                </span>
+                <button type="button" className="astrid-vision-card-open"
+                  aria-label={'Explore ' + principle.title + ': gaps and projects'}
+                  onClick={event => openSubject({ kind: 'principle', id: principle.id }, event.currentTarget)} />
+              </li>
+            ))}
+          </ol>
+        </section>
+      </div>
       {content.roadmap && <VisionRoadmap milestones={content.roadmap} projects={content.projects} />}
 
       </>)}

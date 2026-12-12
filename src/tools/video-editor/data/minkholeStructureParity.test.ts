@@ -124,15 +124,16 @@ describe('TS-19 Minkhole fixture: Output-only projection (the render report)', (
   });
 });
 
-describe('TS-19 frame timing: preview (with gaps) vs Agent export (gapless)', () => {
-  // The App preview keeps authored placements: output clips sit at their
-  // timeline instants and the two planned shots without an approved take
-  // (s05, s14) leave black gaps. The phase-1 Agent export is a gapless
-  // concat of the same 13 placeholders (1095 frames). Parity is therefore
-  // defined segment-by-segment, not by absolute frame index.
+describe('TS-19 frame timing: preview and Agent export at every absolute index', () => {
+  // TS-19 phase 5: "frame for frame" means the same frame count and the
+  // same frame at every index. Both sides keep authored placements:
+  // output clips sit at their timeline instants and the two planned
+  // shots without an approved take (s05, s14) are black gaps in both
+  // the preview and the real Agent export (1269 frames). The phase-1
+  // gapless 1095-frame concat was the Agent test harness's own
+  // construction, not the Agent renderer (see TS19-PHASE5-REPORT.md).
   const STARTS = [0, 286, 348, 415, 571, 648, 694, 969, 1017, 1077, 1137, 1197, 1245];
   const DURATIONS = [286, 62, 67, 60, 77, 46, 197, 48, 60, 60, 60, 48, 24];
-  const EXPORT_OFFSETS = [0, 286, 348, 415, 475, 552, 598, 795, 843, 903, 963, 1023, 1071];
 
   it('places output clips at authored frames with exactly two gaps (174 frames)', () => {
     const config = minkholeConfig();
@@ -153,19 +154,31 @@ describe('TS-19 frame timing: preview (with gaps) vs Agent export (gapless)', ()
     expect(DURATIONS.reduce((a, b) => a + b, 0)).toBe(1095);
   });
 
-  it('maps every gapless export frame into its segment preview span', () => {
-    const EXPORT_FRAMES = 1095;
-    for (let frame = 0; frame < EXPORT_FRAMES; frame += 1) {
-      const segment = EXPORT_OFFSETS.findLastIndex((offset) => offset <= frame);
-      expect(segment).toBeGreaterThanOrEqual(0);
-      const within = frame - EXPORT_OFFSETS[segment]!;
-      const previewFrame = STARTS[segment]! + within;
-      expect(within).toBeLessThan(DURATIONS[segment]!);
-      expect(previewFrame).toBeGreaterThanOrEqual(STARTS[segment]!);
-      expect(previewFrame).toBeLessThan(STARTS[segment]! + DURATIONS[segment]!);
+  it('assigns every absolute index to its segment source frame or a black gap', () => {
+    const config = minkholeConfig();
+    const output = projectOutputTimelineConfig(config).config;
+    const total = getTimelineDurationInFrames(output, FPS);
+    expect(total).toBe(1269);
+    // Owner of each absolute index: "clipId#sourceOffset" inside a
+    // segment span, null inside a gap. Preview and export agree by
+    // absolute index, so this one table is both sides' expectation.
+    const owners: Array<string | null> = Array.from({ length: total }, () => null);
+    output.clips.forEach((clip, i) => {
+      for (let offset = 0; offset < DURATIONS[i]!; offset += 1) {
+        owners[STARTS[i]! + offset] = `${clip.id}#${offset}`;
+      }
+    });
+    for (let index = 0; index < total; index += 1) {
+      const segment = STARTS.findLastIndex((start) => start <= index);
+      const inSegment = segment >= 0 && index < STARTS[segment]! + DURATIONS[segment]!;
+      if (inSegment) {
+        expect(owners[index]).toBe(`${OUTPUT_IDS[segment]}#${index - STARTS[segment]!}`);
+      } else {
+        expect(owners[index]).toBeNull();
+        expect((index >= 475 && index < 571) || (index >= 891 && index < 969)).toBe(true);
+      }
     }
-    // Before the first gap the two indexes agree; after it they differ by 96, then 174.
-    expect(STARTS[4]! - EXPORT_OFFSETS[4]!).toBe(96);
-    expect(STARTS[7]! - EXPORT_OFFSETS[7]!).toBe(174);
+    expect(owners.filter((owner) => owner !== null)).toHaveLength(1095);
+    expect(owners.filter((owner) => owner === null)).toHaveLength(174);
   });
 });

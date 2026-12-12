@@ -115,14 +115,28 @@ export async function fixture() {
     MOCK_LOG: installLog,
   };
   for (const key of ['MOCK_PYTHON_EXIT', 'MOCK_CORE_EXIT', 'MOCK_REMOVE_BOOTSTRAP', 'MOCK_FETCH_EXIT', 'MOCK_VOLUME_BYTES', 'MOCK_UV_VERSION', 'MOCK_STAGE_RELEASE', 'MOCK_INTERRUPTED', 'MOCK_CORE_RAW_EXIT', 'MOCK_CORE_APPEND_LOG', 'MOCK_REQUIRE_TTY', 'MOCK_CORE_DISK_FAILURE', 'MOCK_UNICODE_OUTPUT', 'MOCK_ACL_FAILURE', 'MOCK_PYTHON_RELEASE', 'MOCK_CORE_RECEIPT']) delete env[key];
+  // Test double for the already-active volume supervisor. Keep the reservation
+  // trace outside the installer's transient directory so cleanup cannot hide it.
+  env.ASTRID_INSTALL_BUDGET = path.join(bin, process.platform === 'win32' ? 'budget.cmd' : 'budget');
+  env.MOCK_BUDGET_TRACE = path.join(root, 'budget-trace');
+  await writeFile(env.ASTRID_INSTALL_BUDGET, process.platform === 'win32' ? `@echo off
+echo %* >> "%MOCK_BUDGET_TRACE%"
+if "%MOCK_DENY%"=="%3" exit /b 1
+echo covered-v1
+` : `#!/bin/sh
+echo "$@" >> "$MOCK_BUDGET_TRACE"
+[ "$MOCK_DENY" != "$3" ] || exit 1
+echo covered-v1
+`, { mode: 0o755 });
   await writeFile(path.join(bootstrap, 'uv'), mockUv, { mode: 0o755 });
   await writeFile(path.join(bin, 'curl'), `#!/usr/bin/env python3
 import os, pathlib, shutil, sys
 if os.environ.get('MOCK_FETCH_EXIT'): sys.exit(int(os.environ['MOCK_FETCH_EXIT']))
-assert not sys.argv[5].endswith('runtime.lock'), 'bootstrap must not fetch the dependency lock'
-if sys.argv[5].endswith('/developer-manifest.json') or sys.argv[5].endswith('/install-manifest.json'):
-    pathlib.Path(os.environ['MOCK_FETCHED']).write_text(sys.argv[5])
-shutil.copyfile(os.environ['MOCK_MANIFEST'], sys.argv[sys.argv.index('--output') + 1])
+assert not sys.argv[-1].endswith('runtime.lock'), 'bootstrap must not fetch the dependency lock'
+if sys.argv[-1].endswith('/developer-manifest.json') or sys.argv[-1].endswith('/install-manifest.json'):
+    pathlib.Path(os.environ['MOCK_FETCHED']).write_text(sys.argv[-1])
+assert '--output' not in sys.argv
+sys.stdout.buffer.write(pathlib.Path(os.environ.get('MOCK_BODY') or os.environ['MOCK_MANIFEST']).read_bytes())
 `, { mode: 0o755 });
   env.MOCK_FETCHED = path.join(root, 'fetched-url');
   return {
@@ -256,16 +270,17 @@ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:MOCK_SYSTEM_POWERSHELL_SOU
       const harness = path.join(root, 'invoke.ps1');
       await writeFile(harness, `
 $ErrorActionPreference = 'Continue'
-function Invoke-WebRequest {
-    param([switch]$UseBasicParsing, [Parameter(Position=0)][string]$Uri, [string]$OutFile)
+function Open-MockResponse {
+    param([string]$Uri)
+    if ($env:MOCK_BODY) { return [IO.File]::OpenRead($env:MOCK_BODY) }
     if ($env:MOCK_FETCH_EXIT) { throw 'The fixture download failed.' }
     if ($Uri.StartsWith('https://astral.sh/')) {
-        [IO.File]::WriteAllText($OutFile, @'
+        [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes(@'
 Copy-Item -LiteralPath $env:MOCK_UV_SOURCE -Destination (Join-Path $env:UV_UNMANAGED_INSTALL 'uv.exe') -Force
-'@)
+'@))
     } else {
         if ($Uri.EndsWith('/developer-manifest.json') -or $Uri.EndsWith('/install-manifest.json')) { [IO.File]::WriteAllText($env:MOCK_FETCHED, $Uri) }
-        Copy-Item $env:MOCK_MANIFEST $OutFile
+        [IO.File]::OpenRead($env:MOCK_MANIFEST)
     }
 }
 if ($env:MOCK_PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE = $env:MOCK_PROCESSOR_ARCHITECTURE }
@@ -277,9 +292,9 @@ if ($env:MOCK_INSTALLER_ARGS) {
 }
 try {
     if ($InstallerArgs.Count) {
-        & ([scriptblock]::Create([IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT))) @InstallerArgs
+        & ([scriptblock]::Create([IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT).Replace('$Client.OpenRead($Uri)', '(Open-MockResponse $Uri)'))) @InstallerArgs
     } else {
-        Invoke-Expression ([IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT))
+        Invoke-Expression ([IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT).Replace('$Client.OpenRead($Uri)', '(Open-MockResponse $Uri)'))
     }
 } catch {
     [Console]::WriteLine('CAUGHT: ' + $_.Exception.Message)

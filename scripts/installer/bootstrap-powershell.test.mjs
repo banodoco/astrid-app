@@ -48,7 +48,7 @@ test('PowerShell opens install log appends with sharing compatible with the runn
 test('PowerShell bootstrap source selects local manifest pins before download and forwards args in the child scope', async () => {
   const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
   const manifestScan = script.indexOf('for ($Index = 0; $Index -lt $InstallerArgs.Count; $Index++)');
-  const download = script.indexOf('Invoke-WebRequest -UseBasicParsing $ManifestUrl -OutFile $Manifest');
+  const download = script.indexOf('Save-BootstrapDownload $ManifestUrl $Manifest');
   const pinRead = script.indexOf('Get-Content -Raw -Encoding UTF8 $Manifest | ConvertFrom-Json');
   const coreArgs = script.indexOf("$RunArgs = @('run', '--no-project'");
   const forwardArgs = script.indexOf('$RunArgs += $InstallerArgs');
@@ -318,18 +318,18 @@ test('PowerShell scriptblock invocation forwards --update and Pinokio root argum
   const harness = await context.powershell();
   await writeFile(harness, `
 $ErrorActionPreference = 'Continue'
-function Invoke-WebRequest {
-    param([switch]$UseBasicParsing, [Parameter(Position=0)][string]$Uri, [string]$OutFile)
+function Open-MockResponse {
+    param([string]$Uri)
     if ($Uri.StartsWith('https://astral.sh/')) {
-        [IO.File]::WriteAllText($OutFile, @'
+        [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes(@'
 Copy-Item -LiteralPath $env:MOCK_UV_SOURCE -Destination (Join-Path $env:UV_UNMANAGED_INSTALL 'uv.exe') -Force
-'@)
+'@))
     } else {
-        Copy-Item $env:MOCK_MANIFEST $OutFile
+        [IO.File]::OpenRead($env:MOCK_MANIFEST)
     }
 }
 Remove-Item Alias:irm -Force -ErrorAction SilentlyContinue
-function irm { param([string]$Uri) [IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT) }
+function irm { param([string]$Uri) [IO.File]::ReadAllText($env:MOCK_INSTALL_SCRIPT).Replace('$Client.OpenRead($Uri)', '(Open-MockResponse $Uri)') }
 try {
     & ([scriptblock]::Create((irm https://astrid.haus/install.ps1))) --update --managed-by pinokio --root '/Pinokio Apps/Astrid'
 } catch { [Console]::WriteLine('CAUGHT: ' + $_.Exception.Message) }
@@ -719,3 +719,45 @@ $Info = Invoke-InstallerCommand 'native-child' @('python','-u','-I','-m','astrid
   assert.equal(info.StandardErrorEncoding, 'utf-8');
   assert.equal(info.Arguments, '"python" "-u" "-I" "-m" "astrid" "install"');
 }));
+
+test('PowerShell refuses missing coverage before setup and denied reservations before fetching', () => scenario(async (context, run) => {
+  const unknown = await run([], { ASTRID_INSTALL_BUDGET: '' });
+  alive(unknown);
+  assert.match(unknown.stdout, /CAUGHT: Astrid cannot verify the installation disk budget/);
+  await assert.rejects(readFile(context.env.MOCK_LOG), { code: 'ENOENT' });
+  const denied = await run([], { MOCK_DENY: 'reserve' });
+  alive(denied);
+  assert.match(denied.stdout, /cannot verify the installation disk budget/);
+  await assert.rejects(readFile(context.env.MOCK_FETCHED), { code: 'ENOENT' });
+  assert.deepEqual(await context.calls(), []);
+}));
+
+for (const name of ['manifest.json', 'uv.ps1']) {
+  test(`PowerShell refuses a short-lived oversized ${name} before file creation`, () => scenario(async (context, run) => {
+    const source = path.join(context.root, 'body');
+    await writeFile(source, Buffer.alloc(131072));
+    const args = name === 'uv.ps1' ? ['--manifest', context.env.MOCK_MANIFEST] : [];
+    if (args.length) await rm(path.join(context.env.MOCK_UV_BOOTSTRAP, 'uv.exe'), { force: true });
+    const result = await run(args, { MOCK_BODY: source });
+    alive(result);
+    assert.match(result.stdout, /Bootstrap download exceeds disk budget/);
+    const trace = await readFile(context.env.MOCK_BUDGET_TRACE, 'utf8');
+    assert.ok(trace.replaceAll('"', '').trimEnd().endsWith(`${name} 65536`), trace);
+    assert.deepEqual(await context.calls(), []);
+
+    // Call the same reader with a file URI and no installer cleanup. A failed
+    // oversized transfer must never open the destination, even transiently.
+    const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+    const functions = script.slice(script.indexOf('    function Assert-InstallBudget'), script.indexOf('    # The readers run'));
+    const dest = path.join(context.root, name);
+    const transfer = () => context.run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference = 'Stop'\n" + functions + '\nSave-BootstrapDownload $env:SOURCE $env:DEST'],
+    { SOURCE: pathToFileURL(source).href, DEST: dest });
+    assert.notEqual((await transfer()).code, 0);
+    await assert.rejects(readFile(dest), { code: 'ENOENT' });
+    await writeFile(source, Buffer.alloc(4096, 42));
+    const control = await transfer();
+    assert.equal(control.code, 0, control.stderr);
+    assert.deepEqual(await readFile(dest), await readFile(source));
+  }));
+}

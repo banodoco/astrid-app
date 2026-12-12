@@ -17,6 +17,36 @@
     $NativeExitCode = 1
     [Console]::WriteLine('Getting Astrid ready. The first time takes a few minutes.')
 
+    function Assert-InstallBudget {
+        if (-not $env:ASTRID_INSTALL_BUDGET -or -not [IO.Path]::IsPathRooted($env:ASTRID_INSTALL_BUDGET)) {
+            throw 'Astrid cannot verify the installation disk budget.'
+        }
+        $Receipt = & $env:ASTRID_INSTALL_BUDGET v1 $PID @args
+        if ($LASTEXITCODE -ne 0 -or $Receipt -isnot [string] -or $Receipt -cne 'covered-v1') {
+            throw 'Astrid cannot verify the installation disk budget.'
+        }
+    }
+
+    function Save-BootstrapDownload([string]$Uri, [string]$Path) {
+        Assert-InstallBudget reserve $Path 65536
+        $Client = [Net.WebClient]::new()
+        try {
+            $Source = $Client.OpenRead($Uri)
+            try {
+                $Buffer = [byte[]]::new(65537)
+                $Count = 0
+                while ($Count -lt $Buffer.Length) {
+                    $Read = $Source.Read($Buffer, $Count, $Buffer.Length - $Count)
+                    if ($Read -eq 0) { break }
+                    $Count += $Read
+                }
+                if ($Count -gt 65536) { throw 'Bootstrap download exceeds disk budget.' }
+            } finally { $Source.Dispose() }
+        } finally { $Client.Dispose() }
+        $OutputFile = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+        try { $OutputFile.Write($Buffer, 0, $Count) } finally { $OutputFile.Dispose() }
+    }
+
     # The readers run in .NET so stderr never becomes a PS 5.1 terminating
     # error, and progress bypasses the function's captured success output.
     function Invoke-InstallerCommand([string]$FilePath, [string[]]$Arguments, [switch]$LogOutput, [switch]$StreamOutput) {
@@ -69,6 +99,8 @@
             $PreparationFailure = 'Astrid does not support Windows ARM64 yet.'
             throw $PreparationFailure
         }
+        # Attach before Add-Type can create compiler scratch files.
+        Assert-InstallBudget attach $Bootstrap $Log $Temp
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         if (-not ('AstridInstallerDirectoryV1' -as [type])) {
             Add-Type -TypeDefinition @'
@@ -202,7 +234,7 @@ public sealed class AstridInstallerProcessV4 {
         }
         if (-not $ManifestProvided) {
             $ManifestUrl = if ($env:ASTRID_INSTALL_MANIFEST_URL) { $env:ASTRID_INSTALL_MANIFEST_URL } else { 'https://astrid.haus/install-manifest.json' }
-            Invoke-WebRequest -UseBasicParsing $ManifestUrl -OutFile $Manifest
+            Save-BootstrapDownload $ManifestUrl $Manifest
         }
         $Pins = Get-Content -Raw -Encoding UTF8 $Manifest | ConvertFrom-Json
         if ($Pins.tools.uv.version -ne $UvVersion -or $Pins.tools.python.version -ne $PythonVersion) {
@@ -218,7 +250,7 @@ public sealed class AstridInstallerProcessV4 {
         }
         if ($InstallUv) {
             $UvScript = Join-Path $Temp 'uv.ps1'
-            Invoke-WebRequest -UseBasicParsing "https://astral.sh/uv/$UvVersion/install.ps1" -OutFile $UvScript
+            Save-BootstrapDownload "https://astral.sh/uv/$UvVersion/install.ps1" $UvScript
             $env:UV_UNMANAGED_INSTALL = $Bootstrap
             $env:UV_NO_MODIFY_PATH = '1'
             $PowerShellName = if ($PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }

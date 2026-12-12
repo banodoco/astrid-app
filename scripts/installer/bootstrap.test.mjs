@@ -271,3 +271,40 @@ test('POSIX piped bootstrap preserves terminal stdin for uv cancellation', () =>
   assert.equal(terminal.output.split(failure).length - 1, 1);
   assert.equal((terminal.output.match(/Details:/g) || []).length, 1);
 }));
+
+test('POSIX refuses unknown coverage before setup and denied reservations before fetching', () => scenario(async (context) => {
+  const unknown = await run(context, [], { ASTRID_INSTALL_BUDGET: '' });
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /cannot verify the installation disk budget/);
+  await assert.rejects(stat(path.dirname(context.env.MOCK_LOG)), { code: 'ENOENT' });
+  assert.equal((await run(context, [], { MOCK_DENY: 'reserve' })).code, 1);
+  await assert.rejects(stat(context.env.MOCK_FETCHED), { code: 'ENOENT' });
+  assert.deepEqual(await context.calls(), []);
+}));
+
+for (const name of ['manifest.json', 'uv.sh']) {
+  test(`POSIX refuses a short-lived oversized ${name} before file creation`, () => scenario(async (context) => {
+    const source = path.join(context.root, 'body');
+    await writeFile(source, Buffer.alloc(131072));
+    const args = name === 'uv.sh' ? ['--manifest', context.env.MOCK_MANIFEST] : [];
+    if (args.length) await chmod(path.join(context.bootstrap, 'uv'), 0o600);
+    const result = await run(context, args, { MOCK_BODY: source });
+    assert.equal(result.code, 1);
+    assert.match(await readFile(context.env.MOCK_LOG, 'utf8'), /exceeds disk budget/);
+    const trace = await readFile(context.env.MOCK_BUDGET_TRACE, 'utf8');
+    assert.ok(trace.trimEnd().endsWith(`/${name} 65536`), trace);
+    assert.deepEqual(await context.calls(), []);
+
+    // Repeat the exact shipped function without the EXIT cleanup. An endpoint
+    // scan after the full entry point exits cannot distinguish write + unlink.
+    const script = await readFile(path.join(repo, 'public/install'), 'utf8');
+    const functions = ['budget', 'fetch'].map((fn) => script.match(new RegExp(fn + '\\(\\) \\{[^]*?\\n\\}'))[0]);
+    const dest = path.join(context.root, name);
+    const transfer = () => context.run('/bin/sh', ['-c', functions.join('\n') + '\nfetch "$1" "$2"', 'sh', 'fixture', dest], { MOCK_BODY: source });
+    assert.notEqual((await transfer()).code, 0);
+    await assert.rejects(stat(dest), { code: 'ENOENT' });
+    await writeFile(source, Buffer.alloc(4096, 42));
+    assert.equal((await transfer()).code, 0);
+    assert.deepEqual(await readFile(dest), await readFile(source));
+  }));
+}

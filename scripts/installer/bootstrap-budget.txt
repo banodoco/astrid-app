@@ -1,0 +1,54 @@
+# Bootstrap allocation contract for 09-B4
+
+The 65,536-byte limit is an App policy for **each** manifest or uv installer
+response. It is independent of the unread manifest and is not a measured
+installation margin. Both readers accept at most that many bytes, check one
+extra byte in memory and only then create a new destination. A local manifest
+skips only its own reservation. An absent or mismatched uv still needs one.
+
+## Required launcher and controller
+
+Before starting the shell or PowerShell, the trusted launcher must put the
+whole process tree under hard per-volume allocation limits. It passes the
+absolute path of its native controller in `ASTRID_INSTALL_BUDGET`. The client
+does not install the controller from the network. The controller must verify
+the requesting process and its membership in the live limit domain. A path,
+PID, environment flag, static receipt or sample alone cannot prove confinement.
+The controller and launcher are required inputs for joined proof. The test
+double in fixture.mjs only tests client behavior and cannot qualify a target.
+
+Calls use individual argv entries, with the following forms.
+
+    v1 PID attach BOOTSTRAP LOG TEMP
+    v1 PID reserve DESTINATION 65536
+
+Success requires exit zero and exactly one stdout line, `covered-v1`. Every
+other result refuses the operation. Attach precedes mkdir and Add-Type. TEMP
+is the POSIX temp parent or the new Windows temp directory. The controller
+must resolve existing ancestors, identify actual volumes including mount
+points, and prevent redirection outside the enforced domain. Attach covers
+directory metadata, log, compiler scratch, progress pipe and transcript, uv
+setup, Python, the temporary venv, packages, caches and any other descendant
+writes. Unknown destinations must be denied by the underlying enforcement
+before allocation, even if the controller later exits.
+
+Reserve atomically admits a transfer against the destination's remaining
+limit including allocation rounding and metadata. Alias paths debit the same
+volume. Independent volumes have independent balances. Count all live charges
+and outstanding reservations once, including concurrent children, partial
+output, open deleted files and cleanup. Convert reservations into actual
+charges under the same enforcement. Never refund on unlink alone. Keep a
+reservation until safe release is proven, or conservatively until domain
+teardown. Failure, cancellation and recovery stay in that domain.
+
+## Agent handoff
+
+The Agent inherits the same controller and enforcement domain through uv
+and Python. It must join the existing ledger before its first allocation,
+preserve the existing pre-download check, and apply the remaining per-volume
+limits to staging, expansion, children, backups and recovery. No budget reset
+on exec or fresh manifest selection. Refuse missing coverage, stale domains,
+unattributed writes and lost accounting. No production launcher or aggregate
+enforcement is claimed by this App-only change. An unsupervised invocation
+fails closed. Production use requires the joined 09-B4 implementation and
+the separately authorized target proofs.

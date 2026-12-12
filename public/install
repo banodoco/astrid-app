@@ -9,6 +9,17 @@ case "$(uname -s)" in
     Linux) data_home=${XDG_DATA_HOME:-$HOME/.local/share}; log="${XDG_STATE_HOME:-$HOME/.local/state}/astrid-runtime/logs/install.log" ;;
     *) echo 'Astrid installs on Windows from PowerShell. Open PowerShell and run: irm https://astrid.haus/install.ps1 | iex' >&2; exit 1 ;; esac
 bootstrap="$data_home/astrid/bootstrap"
+# The budget service must already confine this process tree. In particular,
+# mkdir, compiler scratch, progress, logs and uv caches precede Agent checks.
+budget() {
+    case ${ASTRID_INSTALL_BUDGET:-} in /*) ;; *) return 1 ;; esac
+    receipt=$("$ASTRID_INSTALL_BUDGET" v1 "$$" "$@") || return 1
+    [ "$receipt" = "covered-v1" ]
+}
+budget attach "$bootstrap" "$log" "${TMPDIR:-/tmp}" || {
+    echo 'Astrid cannot verify the installation disk budget. Nothing was installed.' >&2
+    exit 1
+}
 mkdir -p "$bootstrap" "$(dirname "$log")"
 chmod 700 "$(dirname "$log")"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/astrid-install.XXXXXXXX")
@@ -18,11 +29,30 @@ trap 'exit 143' TERM
 # Let the foreground installer finish its rollback after the first Ctrl+C.
 trap ':' INT
 fetch() {
+    # Never give the downloader a file. Read one byte past the ceiling in
+    # memory, including chunked responses. Check child status before creation.
+    budget reserve "$2" 65536 || return 1
     if command -v curl >/dev/null 2>&1; then
-        curl --fail --silent --show-error --location "$1" --output "$2"
+        set -- "$2" curl -q --fail --silent --show-error --location -- "$1"
     else
-        wget -q "$1" -O "$2"
+        set -- "$2" wget -q -O - -- "$1"
     fi
+    perl -MFcntl=:DEFAULT -e '
+        use strict;
+        my $path = shift;
+        open my $source, "-|", @ARGV or die "Cannot start download";
+        my $body = "";
+        while (length($body) <= 65536) {
+            my $n = read $source, $body, 65537 - length($body), length($body);
+            die "Download read failed" unless defined $n;
+            last unless $n;
+        }
+        die "Bootstrap download exceeds disk budget" if length($body) > 65536;
+        close $source or die "Download failed";
+        sysopen my $out, $path, O_WRONLY|O_CREAT|O_EXCL, 0600 or die "Cannot create download";
+        print {$out} $body or die "Download write failed";
+        close $out or die "Download close failed";
+    ' "$@"
 }
 # What failed, in one plain line, then where the full story is.
 fail() { echo "Astrid couldn't finish. Your work is kept." >&2; echo "$1" >&2; echo "Details: $log" >&2; exit 1; }

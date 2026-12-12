@@ -9,8 +9,10 @@ PYTHON_VERSION=3.11.13
 PREFLIGHT_SAFETY_MARGIN_BYTES=16777216
 # A refusal may leave only this log behind, never larger than this many bytes.
 REFUSAL_LOG_MAX_BYTES=4096
-# An uninstall has no measured budget, because free space must never stop it.
-# Its own tool downloads still get a fixed allowance.
+# An uninstall is never refused by the free-space preflight. It still downloads
+# uv, installs Python and builds the venv before the core uninstall runs, so on a
+# truly full disk those steps can still fail; only the preflight refusal is removed.
+# Those downloads get a fixed allowance instead of a measured budget.
 UNINSTALL_DOWNLOAD_ALLOWANCE_BYTES=1073741824
 case "$(uname -s)" in
     Darwin) data_home="$HOME/.local/share"; log="$HOME/Library/Logs/Astrid Runtime/install.log" ;;
@@ -292,6 +294,7 @@ else
 fi
 # An uninstall only removes files, so it never measures free space: a full disk
 # must not stop it. A first install and an update still are measured.
+volume_report=''
 if [ "$uninstall" -ne 1 ]; then
     target=
     case "$(uname -s)-$(uname -m)" in

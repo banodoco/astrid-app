@@ -289,6 +289,7 @@ test('POSIX uninstall succeeds on a full disk because it skips the free-space pr
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout.trim(), `${preparation}\nAstrid was uninstalled.`);
   assert.doesNotMatch(result.stderr, /doesn't have enough free disk space/);
+  assert.doesNotMatch(result.stderr, /unbound variable|parameter not set/, 'an uninstall prints no shell error');
   assert.deepEqual(await stagingDirectories(temporary), [], 'staging is removed on success');
 }));
 

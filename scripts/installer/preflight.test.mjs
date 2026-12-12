@@ -111,6 +111,7 @@ test('POSIX preflight refuses a volume that is one unit short and names every vo
   assert.match(result.stderr, /This computer doesn't have enough free disk space to install Astrid:/);
   const lines = result.stderr.split('\n').filter((line) => /needs [0-9]+ bytes; [0-9]+ bytes available\./.test(line));
   assert.ok(lines.length >= 2, result.stderr);
+  for (const line of lines) assert.match(line, /^  \S/, `a volume line is indented by exactly two spaces: ${JSON.stringify(line)}`);
   const mount = second ? (await df(directory)).mount : '/second-volume';
   const short = lines.find((line) => line.includes(mount));
   assert.ok(short, result.stderr);

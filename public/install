@@ -354,9 +354,9 @@ if [ "$uninstall" -ne 1 ]; then
         total=$((need + PREFLIGHT_SAFETY_MARGIN_BYTES))
         if [ "$free" -lt "$total" ]; then short=1; fi
         report="$report
-      $mount needs $total bytes; $free bytes available."
+  $mount needs $total bytes; $free bytes available."
     done <<EOF
-    $volume_report
+$volume_report
 EOF
     if [ "$short" -ne 0 ]; then
         refuse "This computer doesn't have enough free disk space to install Astrid:$report"

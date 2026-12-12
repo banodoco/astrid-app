@@ -63,6 +63,9 @@ jobs:
       - name: Install App dependencies
         working-directory: astrid-app
         run: npm ci --legacy-peer-deps
+      - name: Install the Playwright browser for the checkout lane
+        working-directory: astrid-app
+        run: npx playwright install chromium
       - name: Build the Agent venv for the checkout lane (with the sibling Runtime)
         working-directory: astrid-agent
         run: |

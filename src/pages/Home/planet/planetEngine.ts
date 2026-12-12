@@ -45,7 +45,7 @@ export async function prepareVisit(key:object,options:Sky,valid:()=>boolean){
  }
  if(valid()&&!visits.has(key))visits.set(key,{world,state:score(options),update})
 }
-export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sky & {fixedPose:boolean,manualFrames?:boolean,session?:object}){
+export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sky & {fixedPose:boolean,fromPoster?:boolean,manualFrames?:boolean,session?:object}){
  let gl:T.WebGLRenderer
  try{gl=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'low-power'})}catch{return null}
  // The live frame has horizontal headroom for flight. Review stills stay square.
@@ -80,8 +80,10 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  const gold=new T.Color(0xffe4af),blue=new T.Color(0x82bdff),pink=new T.Color(0xffc18c)
  const ray=new T.Raycaster(),ndc=new T.Vector2(),pos=new T.Vector3()
 
- // The first presented frame already has the exact local longitude.
- // Only the compositor moves the planet during the entrance.
+ // The illustration is one of eight longitudes. Start the 3D view at
+ // that longitude, then carry its small remaining turn on the same axis
+ // as a drag. The actual clock and residents always use the selected hour.
+ let alignment=0,alignedAt=0
  let dirty=true
  function scroll(){forget();dirty=true}
  function frameCamera(){
@@ -155,7 +157,12 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  }
  function render(){
    const d=f.day
-   world.rotation.y=(f.hour-12)*Math.PI/12
+   if(!ready&&options.fromPoster){
+     alignment=Math.round(f.hour/3)*3-f.hour
+     alignedAt=f.t
+   }
+   const offset=alignment*(1-ease(f.t-alignedAt,0,1.08))
+   world.rotation.y=(f.hour-12+offset)*Math.PI/12
    fill.color.set(0x779ada).lerp(skyLight,d);fill.groundColor.set(0x626799).lerp(earthLight,d)
    fill.intensity=1.48-.37*d
    sun.color.copy(blue).lerp(pink,Math.min(d*3,1)).lerp(gold,d*d)
@@ -205,7 +212,7 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
    const elapsed=previous?(now-previous)/1000:0
    // Catch up a slow display in small simulation steps, with only one draw.
    // Visibility changes reset previous, so returning never skips a walk.
-   const span=Math.min(.45,elapsed)
+   const span=Math.max(0,Math.min(.45,elapsed))
    const steps=Math.max(1,Math.ceil(span/.1-1e-8))
    const dt=span/steps
    previous=now
@@ -217,12 +224,13 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
      }
      need=false;state.tick(active?dt:0)
      frameCamera()
-     // Upgrade detail only after sustained headroom, never on a camera cue.
+     // Leave headroom for the initial page fade. Raise detail only on a sustained run of fast frames.
      if(active&&elapsed>0){
        slow=elapsed>.075?slow+1:0
-       smooth=elapsed<.026?smooth+1:0
-       if((!limited&&slow>=5)||(limited&&smooth>=90)){
-         limited=!limited;slow=smooth=0;sizeBuffer()
+       smooth=elapsed<(quality===0?.045:.026)?smooth+1:0
+       if(quality>0&&slow>=5||quality<2&&smooth>=(quality===0?18:90)){
+         quality+=slow>=5?-1:1
+         slow=smooth=0;sizeBuffer()
        }
      }
      try{render()}catch(error){console.error(error);hooks.onError();return}
@@ -232,12 +240,12 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
  function schedule(){if(!dead&&!raf&&live&&!lost&&!document.hidden)raf=requestAnimationFrame(frame)}
  function refresh(){need=true;schedule()}
  // Keep buffer dimensions independent of the animated CSS scale.
- let limited=!options.fixedPose,slow=0,smooth=0
+ let quality=options.fixedPose||options.manualFrames?2:0,slow=0,smooth=0
  function sizeBuffer(){
    // A parked portal has no layout box. Retain the completed framebuffer.
    if(!canvas.isConnected||!canvas.clientHeight)return
    const pixels=parseFloat(getComputedStyle(canvas).height)*1.08
-   const height=Math.min(limited?1000:1536,Math.max(1,Math.round(pixels*Math.min(2,Math.max(1.25,devicePixelRatio)))))
+   const height=Math.min([768,1000,1536][quality],Math.max(1,Math.round(pixels*Math.min(2,Math.max(1.25,devicePixelRatio)))))
    const width=Math.round(height*aspect)
    if(width!==canvas.width||canvas.height!==height)gl.setSize(width,height,false)
  }
@@ -256,7 +264,15 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
    setSky(hours:number,darkness:number,dawn:number,dusk:number){
      state.sky({hours,darkness,dawn,dusk});refresh()
    },
-   setVisible(v:boolean){live=v;if(!v){cancelAnimationFrame(raf);raf=0}visibility()},setPaused(v:boolean){paused=v;visibility()},
+   setVisible(v:boolean){
+     if(live===v)return
+     live=v
+     if(!v){cancelAnimationFrame(raf);raf=0}
+     visibility()
+     // Count only time since reattachment, never the stay on Home.
+     if(v&&ready)previous=performance.now()-1000/60
+   },
+   setPaused(v:boolean){if(paused!==v){paused=v;visibility()}},
    tap(x:number,y:number){activate(pick(x,y))},
 
    dispose(){

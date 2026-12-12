@@ -41,13 +41,24 @@ function skyOf(session: PublicAstridSkySession) {
   return { hours, darkness, dawn: times.sunrise, dusk: times.sunset };
 }
 
+// A pointer, keyboard focus or touch on Vision can start the two downloads
+// before navigation. Never build a world or open a GPU context on Home.
+export function preloadPlanet(session: PublicAstridSkySession) {
+  if (typeof WebGL2RenderingContext === 'undefined' || visited.has(session)) return;
+  const slot = Math.round(session.getSnapshot().hours / 3) % 8;
+  const image = new Image();
+  image.src = posters['./planet-' + slot * 3 + '.webp'];
+  void loadPlanetEngine().catch(() => undefined);
+}
+
 export function PublicAstridPlanet({ live, active = true, session, loadEngine = loadPlanetEngine,
   fixedPose = typeof window !== 'undefined' && new URLSearchParams(location.search).get('planet-test-pose') === 'fixed',
 }: Props) {
   // A browser without WebGL2 can still turn the illustrated globe without
   // scheduling GPU work or downloading Three. An injected renderer owns its own support check.
   const canRender = live && (loadEngine !== loadPlanetEngine || typeof WebGL2RenderingContext !== 'undefined');
-  const [approaching, setApproaching] = useState(() => canRender && !fixedPose && !visited.has(session));
+  const firstApproach = useRef(canRender && !fixedPose && !visited.has(session));
+  const [approaching, setApproaching] = useState(firstApproach.current);
   const stageRef = useRef<HTMLDivElement>(null);
   const target = useRef<Engine | null>(null);
   const [panning, setPanning] = useState(approaching);
@@ -69,7 +80,7 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   const still = ready ? lastStill.current : { slot, shade };
   const gain = exposure(still.shade) / exposure(paintedNight[still.slot]);
   const poster = posters['./planet-' + still.slot * 3 + '.webp'];
-  const visible = active && (inView || approaching);
+  const visible = active && (inView || panning);
   const mounted = canRender && (active || !!engine);
   const interactive = canRender && ready && !!engine;
 
@@ -96,27 +107,29 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
     return () => { field.style.removeProperty('--arrival-body'); };
   }, [session, panning]);
 
-  // Move a single, fully drawn scene into frame. A still rounded to three
-  // hours can differ from the actual shoreline by more than twenty degrees.
-  // Keep the poster for reduced motion, unavailable WebGL or failed startup.
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!approaching || !active || !(ready || failed)) return;
+  // The sky and the illustrated globe share one compositor move. Start
+  // inside the page fade even if the 3D module has not arrived yet.
+  useLayoutEffect(() => {
+    if (!active || !approaching || !canRender) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    // Establish the starting transform before the first change of style.
+    void getComputedStyle(stage).translate;
     let frame = 0;
     const begin = () => {
-      if (document.getElementById('boot') || document.documentElement.dataset.astridPageTransition) {
+      if (document.getElementById('boot')) {
         frame = requestAnimationFrame(begin);
         return;
       }
+      visited.add(session);
       setApproaching(false);
     };
-    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(begin); });
+    frame = requestAnimationFrame(begin);
     return () => cancelAnimationFrame(frame);
-  }, [approaching, active, ready, failed]);
+  }, [approaching, active, canRender, session]);
 
-  // During the pan the compositor moves the first actual WebGL frame.
-  // Don't contend for GPU time, change resolution or advance any journeys
-  // until the camera lands. A grab releases the simulation immediately.
+  // A parked portal has no transition to finish. A quick Back must not
+  // re-arm the entrance or leave input disabled when the canvas returns.
   useLayoutEffect(() => {
     if (!panning || approaching) return;
     const stage = stageRef.current;
@@ -132,7 +145,6 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!mounted || !canvas) return;
-    setFailed(false);
     let disposed = false, restored = false;
     let current: Engine | null = null;
     let generation = 0;
@@ -148,7 +160,6 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
       generation++;
       target.current = null;
       setReady(false);
-      setFailed(true);
       setEngine(null);
       current?.dispose();
       current = null;
@@ -160,20 +171,21 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
         const { initPlanetEngine, prepareVisit } = await loadEngine();
         if (!valid()) return;
         if (prepareVisit && !fixedPose) {
-          // Fetch during the transition, build only once it has settled.
-          while (valid() && (!canvas.isConnected || document.documentElement.dataset.astridPageTransition)) {
-            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-          }
-          if (!valid()) return;
           await prepareVisit(session, skyOf(session), valid);
+        }
+        // CPU preparation can overlap the fade. Opening a WebGL context
+        // during the snapshot, however, can block its compositor. The
+        // illustrated approach is already in flight. A retained canvas
+        // bypasses this startup path altogether.
+        while (valid() && document.documentElement.dataset.astridPageTransition) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
         }
         if (!valid()) return;
         last = skyOf(session);
         const instance = initPlanetEngine(canvas, {
-          onReady: () => { if (valid()) { visited.add(session); setReady(true); setFailed(false); } },
+          onReady: () => { if (valid()) { visited.add(session); setReady(true); restored = false; } },
           onError: () => { if (valid()) stop(); },
-        }, { ...last, fixedPose, session });
-        if (!instance && valid()) setFailed(true);
+        }, { ...last, fixedPose, session, fromPoster: firstApproach.current && !restored && !pausedVisits.has(session) });
         if (!valid()) { instance?.dispose(); return; }
         current = instance ?? null;
         setEngine(current);
@@ -189,16 +201,12 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
     canvas.addEventListener('webglcontextlost', lost);
     canvas.addEventListener('webglcontextrestored', restore);
     const unsubscribe = session.subscribe(sync);
-    const observer = typeof IntersectionObserver === 'function'
-      ? new IntersectionObserver(([entry]) => setInView(entry.isIntersecting)) : null;
-    observer?.observe(canvas);
     // Allow the editorial page and its poster to paint before building the world.
     const frame = requestAnimationFrame(() => { if (!disposed) void boot(); });
     return () => {
       disposed = true;
       cancelAnimationFrame(frame);
       unsubscribe();
-      observer?.disconnect();
       canvas.removeEventListener('webglcontextlost', lost);
       canvas.removeEventListener('webglcontextrestored', restore);
       target.current = null;
@@ -208,18 +216,26 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
     };
   }, [mounted, session, fixedPose, loadEngine]);
 
-  // Pause before a route snapshot, even on a slow GPU. The same canvas
-  // stays parked off the page until the incoming room has finished moving.
+  // A detached canvas reports an empty intersection. Observe only the
+  // current attachment so a late callback cannot keep the next visit still.
   useLayoutEffect(() => {
-    if (!engine) return;
-    const root = document.documentElement;
-    const sync = () => engine.setVisible(visible && !(ready && panning) && !root.dataset.astridPageTransition);
-    sync();
-    if (!visible) return;
-    const observer = new MutationObserver(sync);
-    observer.observe(root, { attributes: true, attributeFilter: ['data-astrid-page-transition'] });
-    return () => observer.disconnect();
-  }, [engine, visible, ready, panning]);
+    const canvas = canvasRef.current;
+    if (!active || !canvas || typeof IntersectionObserver !== 'function') return;
+    let observing = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (observing) setInView(entry.isIntersecting);
+    });
+    observer.observe(canvas);
+    return () => {
+      observing = false;
+      observer.disconnect();
+      setInView(true);
+    };
+  }, [active, canRender]);
+
+  // The incoming page is live throughout a View Transition. Resume on
+  // attachment so the river is moving underneath the outgoing snapshot.
+  useLayoutEffect(() => { engine?.setVisible(visible); }, [engine, visible]);
   useEffect(() => {
     if (paused) pausedVisits.add(session);
     else pausedVisits.delete(session);
@@ -265,6 +281,7 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
         for (const move of stage.getAnimations?.() ?? []) move.updatePlaybackRate?.(2.5);
       }
     }
+    firstApproach.current = false;
     setPanning(false);
     setApproaching(false);
   }

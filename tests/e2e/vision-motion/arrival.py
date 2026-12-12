@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         vision_link.wait_for()
         p.wait_for_timeout(3000)
         vision_link.click()
-        p.wait_for_selector(".astrid-vision-planet[data-arriving]")
+        p.wait_for_selector(".astrid-vision-planet[data-panning]")
     p.wait_for_selector(".astrid-vision-planet[data-live]", timeout=30000)
     p.wait_for_selector(".astrid-vision-planet[data-panning]", state="detached")
     if roundtrip:

@@ -84,7 +84,7 @@ describe('PublicAstridPlanet engine boundary', () => {
     expect(api.setSky).toHaveBeenCalledTimes(1);
     expect(api.dispose).toHaveBeenCalledTimes(1);
   });
-  it('keeps the poster until ready and rebuilds once after context loss with the latest hour', async () => {
+  it('keeps the poster until ready and recovers each context loss at the latest hour', async () => {
     const { props, session, api, initPlanetEngine } = fixture();
     const page = render(<PublicAstridPlanet {...props} live />);
     const canvas = page.container.querySelector('canvas')!;
@@ -101,7 +101,8 @@ describe('PublicAstridPlanet engine boundary', () => {
     fireEvent(canvas, new Event('webglcontextlost'));
     fireEvent(canvas, new Event('webglcontextrestored'));
     expect(isLive()).toBe(false);
-    expect(initPlanetEngine).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(isLive()).toBe(true));
+    expect(initPlanetEngine).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -194,4 +195,56 @@ it('lets a first grab shorten the pan without starting the live camera move agai
   expect(ui.container.querySelector('[data-arriving]')).toBeNull();
   await waitFor(() => expect(initPlanetEngine).toHaveBeenCalledOnce());
   expect(ui.container.querySelector('[data-panning]')).toBeNull();
+});
+
+
+it('starts the approach inside the incoming fade while the renderer is still loading', async () => {
+  const { props, initPlanetEngine } = fixture();
+  const loadEngine = vi.fn(() => new Promise<{ initPlanetEngine: typeof initPlanetEngine }>(() => {}));
+  document.documentElement.dataset.astridPageTransition = 'vision';
+  try {
+    const ui = render(<PublicAstridPlanet {...props} live loadEngine={loadEngine} />);
+    const field = ui.container.querySelector('.astrid-vision-planet')!;
+    expect(field.hasAttribute('data-arriving')).toBe(true);
+    await waitFor(() => expect(field.hasAttribute('data-arriving')).toBe(false));
+    expect(field.hasAttribute('data-live')).toBe(false);
+    expect(loadEngine).toHaveBeenCalledOnce();
+    expect(initPlanetEngine).not.toHaveBeenCalled();
+  } finally {
+    delete document.documentElement.dataset.astridPageTransition;
+  }
+});
+
+it('runs the river during the approach and resumes under the fade despite a stale intersection', async () => {
+  const { props, api, initPlanetEngine, loadEngine } = fixture();
+  const observations: IntersectionObserverCallback[] = [];
+  const OriginalObserver = window.IntersectionObserver;
+  window.IntersectionObserver = class extends OriginalObserver {
+    constructor(callback: IntersectionObserverCallback) {
+      super(callback);
+      observations.push(callback);
+    }
+  };
+  try {
+    const ui = render(<PublicAstridPlanet {...props} live />);
+    const stage = ui.container.querySelector('.planet-stage')!;
+    let land!: () => void;
+    const finished = new Promise<void>(resolve => { land = resolve; });
+    Object.defineProperty(stage, 'getAnimations', { value: () => [{ finished }] });
+    await waitFor(() => expect(api.setVisible).toHaveBeenLastCalledWith(true));
+    expect(ui.container.querySelector('[data-panning]')).toBeTruthy();
+    await act(async () => { land(); await finished; });
+    expect(ui.container.querySelector('[data-panning]')).toBeNull();
+    ui.rerender(<PublicAstridPlanet {...props} live active={false} />);
+    expect(api.setVisible).toHaveBeenLastCalledWith(false);
+    document.documentElement.dataset.astridPageTransition = 'vision';
+    ui.rerender(<PublicAstridPlanet {...props} live />);
+    act(() => observations[0]([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(api.setVisible).toHaveBeenLastCalledWith(true);
+    expect(loadEngine).toHaveBeenCalledOnce();
+    expect(initPlanetEngine).toHaveBeenCalledOnce();
+  } finally {
+    window.IntersectionObserver = OriginalObserver;
+    delete document.documentElement.dataset.astridPageTransition;
+  }
 });

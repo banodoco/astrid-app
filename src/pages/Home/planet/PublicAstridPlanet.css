@@ -74,17 +74,19 @@
 }
 .planet-stage[data-dragging] > :is(img, canvas) { cursor: grabbing !important; }
 @media (prefers-reduced-motion: no-preference) {
-  /* The first live frame travels with its own sky. */
+  /* The canvas starts from the same longitude as the illustration.
+     Dissolve the painted light only once the real frame is complete. */
+  .astrid-vision-planet[data-live] .planet-stage img { transition: opacity 160ms ease-out; }
   .astrid-vision {
     --approach: 2.75s cubic-bezier(.27,.26,.18,1);
   }
   .astrid-vision-planet:is([data-panning], :has([data-steering])) .planet-stage {
     transition: translate var(--approach), scale 2.75s cubic-bezier(.44,.03,.18,1);
   }
-  /* The first painted pixel starts beyond the viewport. The diameter
+  /* The first sliver of terrain is visible inside the page fade. The diameter
      grows as the near bank crosses the much slower celestial backdrop. */
   .astrid-vision-planet[data-arriving] {
-    --east: calc(50vw + var(--disc) * .096);
+    --east: calc(50vw + var(--disc) * .027);
     --south: calc(-.5 * var(--overlap) - var(--disc) * .1);
     --zoom: .135;
   }

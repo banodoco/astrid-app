@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PublicAstridPlanet } from './planet/PublicAstridPlanet';
+import { preloadPlanet, PublicAstridPlanet } from './planet/PublicAstridPlanet';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
 import { PublicAstridVision } from './PublicAstridVision.tsx';
 import { VISION_PATH } from './publicAstridLinks';
@@ -117,6 +117,11 @@ export function PublicAstridSite() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [show]);
 
+  const prepareVision = (event: React.SyntheticEvent) => {
+    if (visionMounted || !environment.visible || environment.reducedMotion) return;
+    if (event.target instanceof Element && event.target.closest('a.astrid-beta')) preloadPlanet(skySession);
+  };
+
   const openVision = useCallback(() => {
     if (pageAtLocation() === 'vision' || pendingBackRef.current) return;
     homeUrlRef.current = window.location.href;
@@ -154,7 +159,8 @@ export function PublicAstridSite() {
       {homeMounted && (
         // Set aside rather than display: none, which would restart the editor's entrance animations when
         // the page comes back (see [data-astrid-page-away] in PublicAstridSite.css). Inert while away.
-        <div data-astrid-page-away={page !== 'home' || undefined} aria-hidden={page !== 'home' || undefined} {...(page !== 'home' ? { inert: '' } : {})}>
+        <div onPointerOver={prepareVision} onFocus={prepareVision} onPointerDown={prepareVision}
+          data-astrid-page-away={page !== 'home' || undefined} aria-hidden={page !== 'home' || undefined} {...(page !== 'home' ? { inert: '' } : {})}>
           <PublicAstridShell
             onOpenVision={openVision}
             lifecycle={page === 'home' ? 'active' : 'retained'}

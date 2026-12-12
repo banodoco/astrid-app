@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {shinePool} from './current'
 import {anchor, ball, box, cyl, ease, fuse, group, hit, place, shadow, type Frame, type Update} from './kit'
 import {mink} from './rig'
 import {windsweptTree} from './terrain'
@@ -46,6 +47,65 @@ function cup(parent:T.Group, filled:boolean) {
   hoop(g,.008,.0028,glaze).position.set(filled?-.016:.016,.012,0)
   fuse(g)
   return g
+}
+
+// A real passage under the turf. The dark timber lining and rear wall sit
+// behind the mouth so a crossing animal can enter the earth under the roof.
+function tunnel(root:T.Group, meadow=false){
+  const green=meadow?0x7d913f:0x748239
+  for(const sign of [-1,1]){
+    const post=group(root,sign*.08,.032,-.05)
+    box(post,0x52341e,0,0,0,.022,.142,.222)
+    ball(post,green,sign*.037,-.036,-.007,.102,.227,.256)
+    ball(post,bark,0,.008,.113,.029,.149,.042).rotation.z=sign*.15
+    ball(post,0x91a345,sign*.009,.069,.077,.103,.057,.105)
+    ball(post,green,sign*.035,.03,-.084,.095,.154,.126)
+  }
+  box(root,0x44291d,0,.111,-.048,.147,.017,.23)
+  box(root,0x39271e,0,.026,-.168,.148,.156,.014)
+  ball(root,green,0,.014,-.195,.235,.227,.077)
+  ball(root,meadow?0x849742:0x82923e,0,.126,-.074,.301,.046,.314)
+  ball(root,green,0,.104,-.158,.229,.067,.135)
+  daisies(root,.036,-.11,.141)
+}
+
+// Lock the animal to the entrance axis while any part of its silhouette is
+// under the roof. If the sky changes here it backs up before turning around.
+function passage(den:T.Group, maple=false){
+  const target=new T.Vector3(), facing=new T.Quaternion(),up=new T.Vector3(0,1,0)
+  const pitch=new T.Quaternion(),side=new T.Vector3(1,0,0)
+  let outward=true
+  return (root:T.Group,q:number)=>{
+    if(q>=1){outward=false;return 0}
+    if(q<=0)outward=true
+    const z=-.046+.348*Math.max(0,q)
+    const free=ease(q,.76,1)
+    const curl=1-ease(z,-.044,.056)
+    const tilt=(maple?.46:.43)*ease(z,.072,.135)
+    target.set((outward?1:-1)*.01*curl,0,z).applyQuaternion(den.quaternion).add(den.position)
+    facing.setFromAxisAngle(up,outward?-pi/2:pi/2).premultiply(pitch.setFromAxisAngle(side,tilt)).premultiply(den.quaternion)
+    root.quaternion.slerp(facing,1-free)
+    // Project the curved transition back to the turf, including the lateral
+    // turns. A chord between two positions passes below the surface.
+    root.position.lerp(target,1-free).normalize()
+    root.position.multiplyScalar(1+elevation(root.position)+(1-free)*(.002-.005*pulse(z,.09,.13,.16,.21)+(maple?.012:0)*curl))
+    return curl
+  }
+}
+
+// Let both paws follow the slope of the trail, including a cross-slope.
+const along=new T.Vector3(),across=new T.Vector3()
+function groundFeet(root:T.Group,p=.5){
+  const weight=pulse(p,0,.13,.86,.96)
+  if(!weight)return
+  function grade(x:number,z:number){
+    along.set(x,0,z).applyQuaternion(root.quaternion)
+    const high=elevation(across.copy(root.position).add(along).normalize())
+    const low=elevation(across.copy(root.position).sub(along).normalize())
+    return Math.atan2(high-low,.06)*weight
+  }
+  const slope=grade(.03,0),bank=grade(0,.03)
+  root.rotateZ(slope);root.rotateX(-bank)
 }
 
 // At 14:30 the camera is north of the table. The negative Z edge is nearest the visitor.
@@ -109,15 +169,12 @@ function tea(world:T.Group):Update {
     ball(blade,0x8c9734,-.01,.028,0,.011,.078,.01).rotation.z=.34
   }
   fuse(stalk)
-  const hollow=anchor(world,-74,-7,127)
+  const hollow=anchor(world,-74,-7,53)
+  hollow.name='Tea burrow'
   hit(hollow,'tea')
   const roots=group(hollow)
-  ball(roots,0x748239,0,-.013,-.064,.32,.294,.29)
-  ball(roots,0x40291e,0,.032,.069,.132,.146,.029)
-  for(let i=-1;i<=1;i+=2){
-    ball(roots,bark,.074*i,.041,.067,.036,.167,.051).rotation.z=i*.36
-    ball(roots,0x91a345,.076*i,.108,.023,.129,.054,.106)
-  }
+  tunnel(roots)
+  const pipEntry=passage(hollow),miloEntry=passage(hollow)
   daisies(roots,-.104,.064,-.007)
   fuse(roots)
   const cloth=group(hollow,.067,.067,.092)
@@ -142,20 +199,6 @@ function tea(world:T.Group):Update {
     animal.worldToLocal(prop.localToWorld(point))
     return [point.x,point.y,point.z]
   }
-  // Let both paws follow the slope of the trail, including a cross-slope.
-  const along=new T.Vector3(),across=new T.Vector3()
-  function groundFeet(root:T.Group,p:number){
-    const weight=pulse(p,0,.13,.86,.96)
-    if(!weight)return
-    function grade(x:number,z:number){
-      along.set(x,0,z).applyQuaternion(root.quaternion)
-      const high=elevation(across.copy(root.position).add(along).normalize())
-      const low=elevation(across.copy(root.position).sub(along).normalize())
-      return Math.atan2(high-low,.06)*weight
-    }
-    const slope=grade(.03,0),bank=grade(0,.03)
-    root.rotateZ(slope);root.rotateX(-bank)
-  }
   const hostYaw=heading(),guestYaw=heading()
   let route = -1, direction=1
   let laid = false
@@ -176,7 +219,7 @@ function tea(world:T.Group):Update {
     basket.visible=route>.05
     basket.scale.setScalar(ease(route,.05,.43))
     const carry=ease(route,1.58,2.1)
-    basket.position.set(.048-.066*carry,.062+.015*carry,-.017-.044*Math.sin(carry*pi))
+    basket.position.set(.048-.066*carry,.062-.022*carry,-.017-.044*Math.sin(carry*pi))
     const bend = pulse(f.crest,1.33,1.58,1.7,2.2)
     stalk.rotation.z=.049*wave(f.t,4.7)+.5*bend
     pip.root.visible=route<8.4
@@ -248,12 +291,14 @@ function tea(world:T.Group):Update {
     previousP=walkP;previousM=walkM
     place(pip.root,pLon+(-72-pLon)*walkP,path(walkP)-.73*lift+.54*distance,
       hostYaw((22+7*distance-6*lift)*(1-pull)+(facing(walkP)-(direction<0?180:0))*pull,strideDt),
-      .007*(1-pull)-.165*ease(route,7.63,8.4))
+      .007*(1-pull))
     place(milo.root,longitude+6.6+(-72-longitude-6.6)*walkM-1.11*distance,path(walkM)+8.38*around,
       guestYaw((158-83*glance)*(1-pull)+(facing(walkM)-(direction<0?180:0))*pull-89*pulse(route,1.9,2.31,3.12,3.85)+37*pulse(route,5.86,6.29,6.91,7.53),strideDt),
-      .007*(1-pull)-.165*ease(route,9.08,9.85))
+      .007*(1-pull))
     groundFeet(pip.root,walkP)
     groundFeet(milo.root,walkM)
+    const pipCurl=pipEntry(pip.root,(8.4-route)/3.35)
+    const miloCurl=miloEntry(milo.root,(9.85-route)/3.35)
     // Lift one piece at a time just over the straw rim, then lower it out
     // of view. Reverse the same path when the table is laid in the morning.
     const mug=ease(route,.24,.71),saucer=ease(route,.72,1.15),kettle=ease(route,1.13,1.57)
@@ -284,12 +329,12 @@ function tea(world:T.Group):Update {
     dry[0]+=(.044-dry[0])*release
     dry[1]+=(.045-dry[1])*release
     dry[2]+=(-.017-dry[2])*release
-    pip.pose({time:f.t,lean:.19+.1*lift+.55*slide+.27*pack-.19*answer,
+    pip.pose({time:f.t,curl:pipCurl,eyesClosed:pipCurl>.92,lean:.19+.1*lift+.55*slide+.27*pack-.19*answer,
       look:-.26*lift-.31*distance+.19*answer+.08*share,
       turn:-.34*lift-.63*answer-.49*share-.46*slide,sit:(1-pull)*(1-.9*lift),walk:pulse(route,1.6,2,8.2,8.45),
       step:stepsP*tau,reach:pull,
       paw:pull?undefined:[.039,.047,.013],farPaw:pull?undefined:grip})
-    milo.pose({time:f.t+.62,lean:.26+.19*sample+.33*drink-.27*surprise-.26*glance,
+    milo.pose({time:f.t+.62,curl:miloCurl,eyesClosed:miloCurl>.92,lean:.26+.19*sample+.33*drink-.27*surprise-.26*glance,
       look:-.14-.21*sample+.12*drink+.27*surprise+.38*glance-.28*thanks+.22*notice,
       turn:.37*sample-.26*drink+.43*surprise-.36*offer-.62*glance+.46*share-.46*notice,
       sit:1-pull,walk:pulse(route,2.6,3,9.62,9.91),step:stepsM*tau,
@@ -300,16 +345,19 @@ function tea(world:T.Group):Update {
 
 function meadow(world:T.Group):Update {
   const hollow=anchor(world,37.5,-12)
+  hollow.name='Meadow pond'
   hit(hollow,'meadow')
   const still=group(hollow)
   ball(still,0x89995b,0,-.009,0,.329,.024,.219)
-  ball(still,0x5ca199,0,-.005,0,.284,.022,.175)
-  ball(still,0x6db8b5,-.02,-.003,.009,.202,.019,.13)
+  const water=group(hollow)
+  ball(water,0x5ca199,0,-.005,0,.284,.022,.175)
+  ball(water,0x6db8b5,-.02,-.003,.009,.202,.019,.13)
+  fuse(water)
+  shinePool(world,water,'pond')
   for(let i=0;i<8;i++){
     const a=1+i*.36
     ball(still,i%2?0x95836b:0xc2aa89,.132*Math.cos(a),.002,.087*Math.sin(a),.024+.013*i%0.021,.028,.028)
   }
-  for(const z of [-.045,-.02,.049]) box(still,0xd3e0c3,.025+z,.006,z,.053,.001,.005)
   daisies(still,-.128,-.066,-.009)
   daisies(still,.116,.087,-.008)
   fuse(still)
@@ -318,20 +366,20 @@ function meadow(world:T.Group):Update {
   ring.rotation.x=pi/2
   ring.position.y=.008
   const tracks=[0,1].map(i=>ball(hollow,0x766140,.12+i*.031,-.009,-.029-i*.021,.017,.007,.012))
-  const bank=anchor(world,59,1,-125)
+  const bank=anchor(world,59,3.8,-67)
+  bank.name='Meadow burrow'
   hit(bank,'meadow')
   const mound=group(bank)
-  ball(mound,0x7d913f,0,-.013,-.009,.22,.21,.18)
-  ball(mound,0x4a3728,0,.02,.067,.1,.082,.038)
-  daisies(mound,.029,.041,.067)
-  daisies(mound,-.059,.024,.06)
+  tunnel(mound,true)
+  daisies(mound,.029,.041,.138)
+  daisies(mound,-.059,.024,.132)
   fuse(mound)
   // Speeds are in ground units per second. Bramble cuts in, while Juniper takes the passing lane.
   const runners=[0xf48326,0xcd5423,0xe39336].map((fur,i)=>{
     const m=mink(world,fur,.82)
     hit(m.root,'meadow')
     m.root.name=['bramble','clover','juniper'][i]
-    return {m,angle:.63-i*2.35,step:i,lon:0,lat:0,yaw:heading()}
+    return {m,entry:passage(bank),angle:.63-i*2.35,step:i,lon:0,lat:0,yaw:heading()}
   })
   // Once, after the first reflection breaks, a cabbage white tries the tip of
   // Clover's nose. Hide it in the oxeye daisies rather than re-running the trick.
@@ -360,7 +408,7 @@ function meadow(world:T.Group):Update {
     if(dawnWalk===undefined)dawnWalk=resting?0:8
     if(f.focus!=='turn')dawnWalk=Math.max(0,Math.min(8,dawnWalk+(resting?-1:1)*f.dt))
     if(dawnWalk===8&&invite)play+=dt
-    bank.rotation.z=.02*pulse(tap,.1,.48,.6,1)
+    mound.rotation.z=.02*pulse(tap,.1,.48,.6,1)
     const t=play%39
     const surprise=pulse(play,9.21,9.78,10.36,10.98)
     const flutter=pulse(play,10.19,10.33,10.37,10.62)
@@ -390,7 +438,7 @@ function meadow(world:T.Group):Update {
       const departure=ease(dawnWalk,atDoor,atDoor+1.42)
       const route=ease(dawnWalk,atDoor+1.16,atDoor+5.52)
       r.m.root.visible=departure>0
-      if(!r.m.root.visible)continue
+      if(!r.m.root.visible){r.entry(r.m.root,0);continue}
       const a=r.angle
       if(route<1){
         // The middle runner cuts inside. The last takes the outer shoulder,
@@ -409,12 +457,15 @@ function meadow(world:T.Group):Update {
         const forward=yaw+turn*(1-ease(route,.81,1))
         const lead=forward-360*Math.round((forward-204)/360)
         const steering=204+(lead-204)*ease(departure,.68,1)
-        place(r.m.root,lon,lat,r.yaw(steering+(resting?180:0),f.focus==='turn'?0:f.dt),-.117*(1-departure))
+        place(r.m.root,lon,lat,r.yaw(steering+(resting?180:0),f.focus==='turn'?0:f.dt))
+        groundFeet(r.m.root)
+        const curl=r.entry(r.m.root,(dawnWalk-atDoor)/2.75)
         if(r.lon && f.dt>0)r.step+=tau*Math.hypot((lon-r.lon)*.017,(lat-r.lat)*.01745)/(.085*.82)
         r.lon=lon;r.lat=lat
-        r.m.pose({time:f.t+i,walk:1,step:r.step,lean:.45*(1-departure)})
+        r.m.pose({time:f.t+i,curl,eyesClosed:curl>.92,walk:1,step:r.step,lean:.45*(1-departure)})
         continue
       }
+      r.entry(r.m.root,1)
       r.angle+=dt*speed/Math.hypot(rx*Math.sin(a),rz*Math.cos(a))
       const x=rx*Math.cos(r.angle),z=rz*Math.sin(r.angle)
       const lon=37.5+x*59,lat=-12-z*57.296
@@ -423,6 +474,7 @@ function meadow(world:T.Group):Update {
       const dir = Math.atan2(-rz*Math.cos(a),-rx*Math.sin(a))
       const yaw = dir + wait*(clover? -pi/2 : -.72)
       place(r.m.root,lon,lat,r.yaw(yaw*180/pi,f.focus==='turn'?0:f.dt))
+      groundFeet(r.m.root)
       const lean=clover?Math.max(stop*.5,contact)-.35*surprise:0
       // Pin the pad to the actual edge of the puddle. The ring starts at
       // this same spot only after contact, including on an interrupted lap.
@@ -477,7 +529,7 @@ function rootBank(bank:T.Group){
   const positions:number[]=[], colors:number[]=[]
   const courses=[
     [-.29,-.084],[-.236,-.014],[-.176,.068],[-.107,.11],[-.047,.139],
-    [.018,.149],[.061,.144],[.086,.132],[.092,.119],[.073,.099],[.071,-.034]
+    [.018,.149],[.061,.144],[.086,.132],[.092,.124],[.073,.108],[.071,-.034]
   ]
   // Sample the same relief as the public globe at the edge of each course.
   // Sink the outer row into that surface, including the downhill shoulder.
@@ -501,6 +553,7 @@ function rootBank(bank:T.Group){
   const grid=courses.map((_,j)=>Array.from({length:15},(_,i)=>v(i-7,j)))
   for(let j=0;j<courses.length-1;j++){
     for(let i=-7;i<7;i++){
+      if(j===courses.length-2&&i>=-2&&i<2)continue
       const a=grid[j][i+7],b=grid[j][i+8],c=grid[j+1][i+7],d=grid[j+1][i+8]
       const tone=j<2?0x758844:j<6?0xa4ad52:j<8?0x809143:j===8?0x624b2a:0x493622
       const color=new T.Color(tone).multiplyScalar(.94+.09*Math.sin(i*1.7-j*4.8))
@@ -513,8 +566,7 @@ function rootBank(bank:T.Group){
   turf.computeVertexNormals()
   bank.add(new T.Mesh(turf,new T.MeshLambertMaterial({vertexColors:true,flatShading:true})))
   // A low line of cut stone, a dark rebate, then moss creeping over the sill.
-  const inside=cyl(bank,0x36231a,0,.055,.084,.144,.012,.144)
-  inside.rotation.x=pi/2
+  for(const side of [-1,1])box(bank,0x493622,.071*side,.041,-.05,.014,.131,.246)
   for(let i=-2;i<=14;i++){
     const a=pi*i/12
     const r=.076+.002*Math.sin(13*i)
@@ -522,9 +574,8 @@ function rootBank(bank:T.Group){
       r*Math.cos(a),.056+r*Math.sin(a),.085+.005*Math.cos(i),.023,.019,.045)
     stone.rotation.z=a
   }
-  const sill=group(bank,0,0,.113)
-  box(sill,0x967454,0,-.013,0,.163,.029,.064)
-  box(sill,0xd7b891,-.01,.003,-.002,.139,.009,.048)
+  const sill=group(bank,0,-.048,.136)
+  for(const sign of [-1,1])box(sill,0x967454,.076*sign,-.013,0,.041,.029,.064)
   box(sill,0xae895c,.072,-.007,.014,.078,.017,.056).rotation.y=-.12
   ball(sill,0x66462c,.075,.001,.012,.062,.007,.038)
   for(const sign of [-1,1]){
@@ -617,6 +668,7 @@ export function stitchedBall(){
 
 function maple(world:T.Group):Update {
   const hill=anchor(world,68.8,-34,-106)
+  hill.name='Maple bank'
   hit(hill,'door')
   rootBank(group(hill))
   shadow(hill,-.121,.109,.052,.025,-.008,.42)
@@ -658,7 +710,7 @@ function maple(world:T.Group):Update {
   contact.name='Ball contact'
   const m=mink(world,0xea7430,1.01)
   hit(m.root,'maple')
-  const mapleYaw=heading()
+  const mapleYaw=heading(),entry=passage(hill,true)
   m.root.name='maple'
   let threshold:number|undefined
   let watch=0, last=0, lastTap=-Infinity, sincePush=Infinity, nudged=false
@@ -712,9 +764,9 @@ function maple(world:T.Group):Update {
     const listen=quiet*f.linger('door')
     tuft.rotation.z=.36*pulse(sincePush,0,.08,.23,.47)+.19*quiet*f.linger('ball')
     knocker.rotation.x=-.24*listen-1.24*pulse(knock,0,.4,.48,.65)-.26*pulse(knock,.65,.76,.76,.91)
-    door.rotation.y=-1.89*pulse(threshold,.02,.72,5.51,6.43)
+    door.rotation.y=-1.89*pulse(threshold,0,.26,5.51,6.43)
     m.root.visible=threshold>.2
-    if(!m.root.visible)return
+    if(!m.root.visible){entry(m.root,0);return}
     // Give Maple a beat to notice the kick. Two short steps follow with a
     // separate speed limit, so her paws never tow the ball or ride its bounce.
     const distance=ease(40-roll.lon,1.5,9.5)
@@ -733,12 +785,13 @@ function maple(world:T.Group):Update {
       const emerge=ease(threshold,.65,2.11)
       const traveling=ease(threshold,1.97,6.72)
       place(m.root,68.8-8.91*emerge+(station-59.89)*traveling,-34+2.36*emerge-.36*traveling,
-        mapleYaw(164+16*emerge-180*(asleep?1-ease(traveling,.35,.64):0),yawDt),
-        .024*pulse(threshold,.83,1.87,2.6,3.8)-.126*(1-ease(threshold,.21,1.17)))
-      m.pose({time:f.t,walk:pulse(threshold,.61,.8,6.35,6.91),lean:pulse(threshold,1.47,1.84,2,2.4),
+        mapleYaw(164+16*emerge-180*(asleep?1-ease(traveling,.35,.64):0),yawDt))
+      const curl=entry(m.root,(threshold-.2)/5.25)
+      m.pose({time:f.t,curl,eyesClosed:curl>.92,walk:pulse(threshold,.21,.55,6.35,6.91),lean:pulse(threshold,1.47,1.84,2,2.4),
         reach:.3,step:(asleep?-1:1)*tau*(1.12*emerge+1.79*traveling)})
       return
     }
+    entry(m.root,1)
     // The lean already meets the leather. Keep the seated hips planted.
     place(m.root,station,-32,mapleYaw(180+12*(1-walking),yawDt))
     const extraRise=heightAt(station+8,-31)-heightAt(station,-32)-.012
@@ -774,7 +827,7 @@ function elder(world:T.Group):Update {
   let arrival:number|undefined
   const leaf=group(ledge)
   leaf.name='ash-leaf'
-  const rootThreshold=new T.Vector3(-.128,.041,.002)
+  const rootThreshold=new T.Vector3(-.128,.041,.025)
   let catchLeaf=0
   ball(leaf,0xffbb27,0,0,0,.051,.011,.029)
   box(leaf,0x9c4617,.014,.006,0,.047,.003,.003)
@@ -784,7 +837,6 @@ function elder(world:T.Group):Update {
     const asleep=f.hour>=f.dusk-.75||f.hour<5
     if(arrival===undefined)arrival=asleep?0:4
     if(f.focus!=='turn')arrival=Math.max(0,Math.min(4,arrival+(asleep?-1:1)*f.dt))
-    ash.root.visible=arrival>0
     const t=f.elapsed('elder')
     const tap=f.age('elder')
     const fall=ease(t,5.14,8.41)
@@ -800,11 +852,12 @@ function elder(world:T.Group):Update {
     leaf.position.lerp(rootThreshold,tuck)
     leaf.rotation.z+=tuck*pulse(tap,.08,.56,.64,1.38)*1.6
     if(arrival<4){
-      const step=ease(arrival,.1,3.54)
+      const step=ease(arrival,.7,3.54)
+      const curl=1-ease(arrival,.05,.97)
       const stretch=pulse(arrival,.32,.94,2.77,3.85)
-      ash.root.position.set(-.133+.189*step,.026-.15*(1-ease(arrival,0,1.13)),.015+.025*Math.sin(pi*step))
-      ash.root.rotation.y=ashYaw(asleep?158:-22,yawDt)*pi/180
-      ash.pose({time:f.t,walk:stretch,step:step*tau*2.35*(asleep?-1:1),sit:1-stretch,lean:.17,look:-.09})
+      ash.root.position.set(-.102+.158*step,.026,.015+.02*Math.sin(pi*step))
+      ash.root.rotation.y=ashYaw(asleep?158-180*curl:-22,yawDt)*pi/180
+      ash.pose({time:f.t,curl,eyesClosed:curl>.88,walk:stretch,step:step*tau*1.94*(asleep?-1:1),sit:1-stretch,lean:.17,look:-.09})
       return
     }
     ash.root.position.set(.056,.026,.015)

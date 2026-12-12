@@ -2,6 +2,8 @@ import {describe, it, expect} from 'vitest'
 import * as T from 'three'
 import {buildCarvings} from './carvings'
 import {score} from './score'
+import {collision} from './collisionProbe'
+import {elevation} from './relief'
 
 const at=(hours:number)=>({hours, darkness:0,dawn:6,dusk:18})
 
@@ -52,6 +54,38 @@ describe('the quarry',()=>{
     expect(pip.rotation.y-head).toBeGreaterThan(.28)
     expect(fig.position.x-start).toBeGreaterThan(.06)
   })
+
+  it('keeps feet, chests and noses above the actual hillside through both turns',()=>{
+    const {world,s,fig,pip,run}=stage(12)
+    const point=new T.Vector3()
+    // Sample the shift change, a reversal at the crest and both directions
+    // through the shelter. Check the posed surfaces, including each sole.
+    for(const [hour,frames] of [[12,12],[20,132],[12,48],[20,210],[12,282]]){
+      s.sky(at(hour))
+      for(let i=0;i<frames;i+=6){
+        if(hour===12&&i===0)s.tap('quarry')
+        run(6)
+        world.updateMatrixWorld(true)
+        for(const actor of [fig,pip]){
+          if(!actor.visible)continue
+          let closest=Infinity
+          // Head, bib, near and far arms, thighs and feet. The rig handles
+          // the flexible tail separately from the weight-bearing stance.
+          for(const index of [0,2,4,5,6,7,8,9])actor.children[index].traverseVisible(mesh=>{
+            if(!(mesh instanceof T.Mesh))return
+            const vertices=mesh.geometry.attributes.position
+            for(let j=0;j<vertices.count;j++){
+              point.fromBufferAttribute(vertices,j).applyMatrix4(mesh.matrixWorld)
+              const gap=point.length()-1-elevation(point.normalize())
+              if(gap<0)throw Error(JSON.stringify({actor:actor.name,hour,i,index,gap}))
+              closest=Math.min(closest,gap)
+            }
+          })
+          if(actor.position.z===.018)expect(closest).toBeLessThan(.01)
+        }
+      }
+    }
+  },15000)
 })
 
 describe('resident continuity during a spin',()=>{
@@ -186,3 +220,57 @@ it('lands both blows on the tool with the mallet clear of Fig’s face',()=>{
     run(1)
   }
 })
+
+it('passes through the canvas entrance, staying above the boards and between the poles',()=>{
+  const {world,s,run}=stage(16)
+  const actor=world.getObjectByName('Daniel')!,tent=world.getObjectByName('Daniel tent')!
+  const v=new T.Vector3(),mat=new T.Matrix4(),worst=[0,0,0],where=['','','']
+  for(const [h,frames] of [[20,200],[16,210],[20,108],[16,45],[20,76],[16,52],[20,84],[16,60],[20,60],[16,201]]){
+    s.sky(at(h))
+    for(let i=0;i<frames;i++){
+      run(1)
+      actor.parent!.updateWorldMatrix(true,true)
+      const inv=tent.matrixWorld.clone().invert()
+      actor.traverse(mesh=>{
+        if(!(mesh instanceof T.Mesh)||mesh.material.transparent)return
+        mat.multiplyMatrices(inv,mesh.matrixWorld)
+        const a=mesh.geometry.attributes.position
+        for(let j=0;j<a.count;j++){
+          v.fromBufferAttribute(a,j).applyMatrix4(mat)
+          if(v.z<-.083)continue
+          const violation=[Math.abs(v.x)+.75*v.y-.104,v.z-.082,.001-v.y]
+          for(let k=0;k<3;k++)if(violation[k]>worst[k]){
+            worst[k]=violation[k]
+            where[k]=JSON.stringify({h,i,local:v,child:actor.children.indexOf(mesh)})
+          }
+        }
+      })
+    }
+  }
+  expect(worst,where.join(' ')).toEqual([0,0,0])
+})
+
+it('checks real solid surfaces at either doorway in both directions and through turnarounds',()=>{
+  const {world,s,fig,pip,run}=stage(16)
+  const daniel=world.getObjectByName('Daniel')!,tent=world.getObjectByName('Daniel tent')!
+  const shelter=world.getObjectByName('Quarry shelter')!.parent!
+  const tower=world.getObjectByName('Derrick tower')!
+  const tin=world.getObjectByName('Daniel tin')!,lid=world.getObjectByName('Daniel lid')!
+  for(const [h,frames] of [[20,260],[16,270],[20,108],[16,39],[20,120],[16,42],[20,110],[16,88],[20,33],[16,192]]){
+    s.sky(at(h))
+    for(let i=0;i<frames;i++){
+      run(1)
+      if(i%4)continue
+      world.updateMatrixWorld(true)
+      for(const [actor,set] of [[fig,shelter],[pip,shelter],[daniel,tent],[daniel,tower],[daniel,tin],[daniel,lid]]){
+        if(actor!==daniel&&actor.position.z>-.18)continue
+        if(actor===daniel&&set!==tent&&actor.position.z>.19)continue
+        const hit=collision(actor,set)
+        if(hit){
+          const local=set.worldToLocal(hit.point).toArray()
+          throw new Error(JSON.stringify({actor:actor.name,obstacle:set.name||hit.obstacle.parent!.name,h,i,local}))
+        }
+      }
+    }
+  }
+},20000)

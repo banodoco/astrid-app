@@ -10,31 +10,33 @@ function library(world:T.Group){
   const cabin=group(home)
   hit(cabin,'library')
   const oak=0x613629,copper=0xc55f30,ivory=0xffd49a
-  box(cabin,oak,0,.012,0,.164,.012,.128)
-  box(cabin,0x32706a,0,.054,0,.117,.086,.084)
+  cabin.name='Library cabin'
+  // Hollow walls and a clear, level threshold. The porch is deep enough
+  // to turn from the lectern without sweeping the tail through the eaves.
+  box(cabin,oak,-.029,.0085,.039,.246,.019,.234)
+  box(cabin,0x32706a,0,.056,-.073,.117,.081,.008)
+  box(cabin,0x32706a,0,.092,.04,.117,.01,.008)
   for(const x of [-1,1]){
-    box(cabin,copper,x*.048,.1,0,.088,.012,.119).rotateZ(-x*.52)
-    for(let i=0;i<4;i++)box(cabin,0xb0492d,x*.048,.105,i*.028-.044,.084,.005,.006).rotateZ(-x*.52)
+    box(cabin,0x32706a,.055*x,.056,-.016,.008,.081,.112)
+    box(cabin,0x32706a,.047*x,.056,.04,.024,.081,.008)
+    box(cabin,copper,x*.048,.1,-.013,.088,.012,.143).rotateZ(-x*.52)
+    for(let i=0;i<5;i++)box(cabin,0xb0492d,x*.048,.105,i*.028-.07,.084,.005,.006).rotateZ(-x*.52)
+    for(const z of [-.074,.042])box(cabin,ivory,x*.055,.054,z,.008,.077,.007)
+    box(cabin,oak,x*.036,.052,.044,.005,.07,.009)
   }
-  for(const z of [-1,1]){
-
-    for(const x of [-1,1])box(cabin,ivory,x*.055,.054,.042*z,.008,.077,.007)
-    // Keep the walk from the lectern to the cabin clear of the rail.
-    if(z<0){
-      for(let i=0;i<6;i++)box(cabin,oak,.016*i-.04,.029,z*.06,.004,.03,.004)
-      box(cabin,ivory,0,.044,z*.06,.165,.005,.006)
-    }else{
-      box(cabin,oak,-.022,.012,.066,.215,.012,.047)
-      box(cabin,ivory,.062,.044,.083,.043,.005,.006)
-      for(const x of [.045,.081])box(cabin,oak,x,.029,.083,.004,.03,.004)
-    }
-  }
-  box(cabin,0x905439,0,.103,0,.067,.05,.083).rotateZ(pi/4)
+  box(cabin,ivory,0,.086,.045,.077,.005,.009)
+  box(cabin,ivory,.062,.047,.15,.043,.005,.006)
+  for(const x of [.045,.081])box(cabin,oak,x,.032,.15,.004,.03,.004)
+  box(cabin,0x905439,0,.113,-.013,.067,.05,.13).rotateZ(pi/4)
   box(cabin,oak,-.04,.126,.019,.02,.065,.022)
   fuse(cabin)
+  const shutter=group(cabin,0,.084,.043)
+  box(shutter,0x9a4933,0,-.033,0,.066,.066,.004)
+  for(let i=1;i<=5;i++)box(shutter,oak,0,-.011*i,.002,.064,.002,.002)
+  fuse(shutter)
   const windows=group(cabin)
-  for(const z of [-1,1])for(const x of [-.03,0,.03]){
-    const pane=box(windows,0xffd082,x,.065,z*.045,.019,.032,.006)
+  for(const z of [-.078,.047])for(const x of [-.045,.045]){
+    const pane=box(windows,0xffd082,x,.06,z,.012,.032,.005)
     pane.material.emissive.set(0xff9a26)
   }
   const balloons=group(home)
@@ -54,14 +56,20 @@ function library(world:T.Group){
   const pad=anchor(world,-90,2)
   const base=anchor(world,-113,1)
   for(const p of [pad,base]){
-    for(let i=-3;i<=3;i++)box(p,i%2?0xa57448:0xb68b55,i*.024,.003,0,.023,.009,.118)
-    cyl(p,oak,.083,.045,-.042,.006,.09,.006)
+    // Weathered boards grow shorter toward the mooring post. Let the
+    // grassy bank show through at the corners when the house is away.
+    for(let i=-4;i<=4;i++){
+      const cut=Math.max(0,Math.abs(i)-2)
+      const length=.245-.014*cut*cut+.007*Math.sin(i*3.4)
+      box(p,i%2?0x876344:0x997853,i*.032-.02,.003,.022+.005*Math.cos(i*2),.03,.009,length)
+    }
+    cyl(p,oak,.121,.045,-.07,.006,.09,.006)
     fuse(p)
     hit(p,'library')
   }
-  const flag=box(pad,0xd6411e,.1,.078,-.042,.033,.021,.006)
+  const flag=box(pad,0xd6411e,.137,.078,-.07,.033,.021,.006)
   // Only one book and one envelope. They travel on the same porch.
-  const lectern=group(home,-.107,.018,-.015)
+  const lectern=group(home,-.114,.018,-.012)
   hit(lectern,'library')
   box(lectern,oak,0,-.008,0,.078,.018,.116)
   box(lectern,0x346052,0,.029,-.007,.068,.015,.05)
@@ -71,24 +79,24 @@ function library(world:T.Group){
   }
   fuse(lectern)
   const leaf=box(lectern,0xe8c98d,.015,.043,-.007,.031,.002,.044)
-  const librarian=mink(home,0xb56939,.58)
+  const librarian=mink(home,0xb56939,.51)
   librarian.root.position.set(-.098,.023,.064)
   librarian.root.rotation.y=1.63
   hit(librarian.root,'library')
   const mail=box(home,0xffedc4,-.124,.077,-.015,.043,.005,.034)
-  const tray=group(base,-.104,.022,.005)
+  const tray=group(base,-.171,.022,.005)
   for(let i=0;i<3;i++)box(tray,oak,-.022*i,.006*i,0,.025,.02,.065)
   box(tray,0xc68a44,-.027,.023,0,.065,.01,.054)
   fuse(tray)
   hit(tray,'library')
-  const lantern=ball(base,0xffeb9f,.082,.082,-.042,.024,.027,.024)
+  const lantern=ball(base,0xffeb9f,.121,.082,-.07,.024,.027,.024)
   const shade=group(world)
   const umbra=shadow(shade,0,0,.09,.062,.007)
-  home.scale.setScalar(.64)
-  return {home,bunch,shade,umbra,flag,balloons,windows,mail,leaf,librarian,lantern,base}
+  home.scale.setScalar(1)
+  return {home,shutter,bunch,shade,umbra,flag,balloons,windows,mail,leaf,librarian,lantern,base}
 }
 export function buildAir(world:T.Group):Update {
-  const {home,bunch,shade,umbra,flag,balloons,windows,mail,leaf,librarian,lantern,base}=library(world)
+  const {home,shutter,bunch,shade,umbra,flag,balloons,windows,mail,leaf,librarian,lantern,base}=library(world)
   const plane=group(world)
   hit(plane,'plane')
   ball(plane,0xc8482e,0,0,0,.159,.044,.047)
@@ -190,7 +198,7 @@ export function buildAir(world:T.Group):Update {
   const tapTimes=new Map<string,number>()
   const lastPass=new Map<string,number>()
   let lastHour=-1,rest=0,libraryTime=0,mooredAt=-1,delivered=false,firstDrop=-1,secondDrop=-1
-  let bedtime=-1,returning=0,foldTime=0,gait=0,walked=0
+  let bedtime=-1,foldTime=0,gait=0,walked=0
   librarian.root.name='Lark'
   const target=new T.Vector3()
   return f=>{
@@ -252,19 +260,33 @@ export function buildAir(world:T.Group):Update {
     leaf.position.y=.043+.014*pageTurn
     // Stay on the porch until the house docks. Walk inside along the boards.
     const working=awake||flight==='balloons'||flight==='return'
-    if(bedtime<0)bedtime=working?0:3
-    else if(rest>.4)bedtime=Math.max(0,Math.min(3,bedtime+f.dt*(working?-1:1)))
-    if(rest>.4)returning=Math.max(0,Math.min(1,returning+(working?1:-1)*f.dt/.44))
-    const rise=ease(bedtime,.08,.56),cross=ease(bedtime,.5,1.71),enter=ease(bedtime,1.64,2.77)
-    librarian.root.visible=bedtime<2.88
-    librarian.root.position.set(-.098+.102*cross,.023-.006*cross,.064-.071*enter)
-    librarian.root.rotation.y=1.63*(1-rise+ease(bedtime,1.48,1.93))+pi*rise*ease(returning)
-    const distance=cross*.102+enter*.071
-    gait+=Math.abs(distance-walked)*2*pi/(.58*.085)
+    // Finish a committed crossing before turning around. The narrow
+    // doorway is never used as a turning circle when the dial reverses.
+    const porchTime=3.35
+    if(bedtime<0)bedtime=working?0:porchTime
+    else if(rest>.4){
+      if(bedtime<porchTime&&(bedtime>0||!working))bedtime=Math.min(porchTime,bedtime+f.dt)
+      else if(bedtime>=porchTime&&(bedtime>porchTime||working)){
+        bedtime+=f.dt
+        if(bedtime>=2*porchTime)bedtime=0
+      }
+    }
+    const leaving=bedtime>porchTime
+    const routeTime=leaving?2*porchTime-bedtime:bedtime
+    const rise=ease(routeTime,.05,.48),cross=ease(routeTime,.43,1.58)
+    const enter=ease(routeTime,1.72,2.88),corner=ease(routeTime,1.41,1.86)
+    const nest=ease(routeTime,2.53,3.04)
+    shutter.scale.y=1-.999*ease(routeTime,1.04,1.55)*(1-ease(routeTime,3.04,3.32))
+    librarian.root.visible=routeTime<3.33
+    librarian.root.position.set(-.113*(1-cross),.019+.004*nest,.067+.054*ease(cross,0,.72)-.133*enter)
+    const facing=leaving?pi+.5*pi*corner:.5*pi*corner
+    librarian.root.rotation.y=1.63*(1-rise)+facing*rise
+    const distance=cross*.125+enter*.133
+    gait+=Math.abs(distance-walked)*2*pi/(.51*.085)
     walked=distance
     librarian.pose({time:f.t,sit:1-rise,lean:(.29+.6*pageTurn)*(1-rise),
-      turn:attention*.74,reach:(.42+.53*pageTurn)*(1-rise),look:-.3+.5*attention,
-      walk:sin(pi*ease(bedtime,.27,2.81)),step:gait,curl:enter})
+      turn:attention*.74*(1-rise),reach:(.42+.53*pageTurn)*(1-rise),look:-.3+.5*attention,
+      walk:ease(routeTime,.25,.6)*(1-nest),step:gait,curl:nest})
     // A turn changes the viewpoint. A launched flyer still finishes its route.
     const returningHome=flight==='return'
     const duration=flight==='balloons'||returningHome?14:flight==='moth'?7:flight==='plane'?12:9
@@ -295,7 +317,7 @@ export function buildAir(world:T.Group):Update {
     // Keep moving toward the far mooring as the radius grows. A constant
     // angular speed would carry the cabin beyond its berth in projection.
     const lon=-90-23*progress/(1+lift)
-    const lat=2-progress+20*loft+4*thermal
+    const lat=2-progress+18.55*loft+4*thermal
     const pull=(returningHome?-1:1)*(1-2*crossing)
     place(home,lon,lat,9-14*thermal,.008+lift-heightAt(lon,lat))
     home.rotateX(-.32*loft)
@@ -311,7 +333,7 @@ export function buildAir(world:T.Group):Update {
     lantern.material.emissive.setHex(0xff9d37).multiplyScalar(landed?1.2:.17)
     mail.position.set(-.124,.077+.033*attention,-.015)
     if(landed){
-      target.set(-.129,.041,.005)
+      target.set(-.196,.048,.005)
       base.localToWorld(target);home.worldToLocal(target)
       mail.position.lerp(target,handoff)
       mail.position.y+=.043*sin(pi*handoff)

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { elevation } from './relief'
 import { ball, clamp, fuse, group, shadow } from './kit'
 
 type Point = readonly [number, number, number]
@@ -38,7 +39,7 @@ function skin(parent:T.Group, rings:number, sides:number, color:(i:number,j:numb
   meshGeo.boundingSphere=new T.Sphere(new T.Vector3(),.23)
   parent.add(mesh)
   const along=new T.Vector3(), belly=new T.Vector3(), cross=new T.Vector3()
-  return (s:Slice[],axis:'profile'|'face'|'tail'='profile')=>{
+  return (s:Slice[],axis:'profile'|'face'|'tail'='profile',support?:(points:T.Vector3[])=>void)=>{
     for(let i=0;i<rings;i++){
       const lo=s[Math.max(0,i-1)],hi=s[Math.min(rings-1,i+1)]
       const [x,y,z,depth,width=depth]=s[i]
@@ -54,6 +55,7 @@ function skin(parent:T.Group, rings:number, sides:number, color:(i:number,j:numb
           .addScaledVector(cross,width*sin(a)).multiplyScalar(.001)
       }
     }
+    support?.(points)
     for(let k=0;k<count;k++){
       const p=points[map[k]]
       positions.setXYZ(k,p.x,p.y,p.z)
@@ -69,7 +71,39 @@ export function mink(parent:T.Object3D, fur=0xf17928, scale=1){
   shadow(root,-.009,0,.068,.035,.002,.25)
   const dark=new T.Color(fur).multiplyScalar(.42).getHex()
   const chest=skin(root,8,12,(i,j)=>j<[0,1,2,2,3,3,3][i]?cream:fur)
-  const tail=skin(root,8,8,(i,j)=>i>=5 || i===4&&j===3 ? dark : fur)
+  const shapeTail=skin(root,8,8,(i,j)=>i>=5 || i===4&&j===3 ? dark : fur)
+  // The tail can span a whole bank. Sample under the rings in the planet's
+  // own coordinates so spinning the globe never changes the contact point.
+  const toLand=new T.Matrix4(), fromLand=new T.Matrix4(), sample=new T.Vector3()
+  const lift=new T.Vector3()
+  function supportTail(points:T.Vector3[]){
+    toLand.identity()
+    for(let node:T.Object3D=root;node.parent&&!(node.parent instanceof T.Scene);node=node.parent){
+      if(node.matrixAutoUpdate)node.updateMatrix()
+      toLand.premultiply(node.matrix)
+    }
+    const size=toLand.getMaxScaleOnAxis()
+    let inverted=false
+    // Each section is an octagon. Check its underside and both flanks,
+    // then move the entire section together to keep the tail round.
+    for(let start=8;start<points.length;start+=8){
+      let rise=0
+      for(let j=-2;j<=2;j++){
+        sample.copy(points[start+((j+8)%8)]).applyMatrix4(toLand)
+        const radius=sample.length()
+        if(radius<.8||radius>1.21)continue
+        const gap=1+elevation(sample.normalize())+.001*size-radius
+        if(gap>rise){
+          rise=gap
+          lift.copy(sample)
+        }
+      }
+      if(!rise)continue
+      if(!inverted){fromLand.copy(toLand).invert();inverted=true}
+      lift.transformDirection(fromLand).multiplyScalar(rise/size)
+      for(let j=start;j<start+8;j++)points[j].add(lift)
+    }
+  }
   const face=skin(head,7,12,(i,j)=>j<[0,1,2,3,3,3][i]?cream:fur)
   face([[-19,0,0,0],[-13,0,0,15,16],[0,1,0,19,19],[13,0,0,17,17],
     [23,-3,0,11,12],[36,-4,0,7,7],[39,-4,0,0]],'face')
@@ -115,10 +149,10 @@ export function mink(parent:T.Object3D, fur=0xf17928, scale=1){
     // The hip leads the tail by about a quarter second at a walking pace.
     const sway=sin(time*1.68+phase)*4+sin(step-1.6)*w*10
     const tip=sin(time*1.21+phase)*3
-    tail([[-27,hipY,0,0],[-40,hipY-3,0,10],[-58,hipY-7,6*c,13],
+    shapeTail([[-27,hipY,0,0],[-40,hipY-3,0,10],[-58,hipY-7,6*c,13],
       [-74+2*c,15+w*15,14*c+sway*.2,14],[-93+22*c,15+w*12,32*c+sway*.4,15],
       [-113+59*c,16+w*9,48*c+sway*.6,14],[-134+101*c,19+tip,54*c+sway,10],
-      [-149+132*c,23+tip,52*c+sway,0]],'tail')
+      [-149+132*c,23+tip,52*c+sway,0]],'tail',supportTail)
     for(const {side,arm,thigh,foot} of limbs){
       // Alternating diagonal pairs. A planted foot recedes exactly half a stride.
       const stride=((step/(PI*2)+(side<0?.5:0))%1+1)%1

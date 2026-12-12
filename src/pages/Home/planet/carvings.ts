@@ -25,23 +25,80 @@ function quarry(world:T.Group):Update{
   plinth.name='Quarry plinth'
   fuse(plinth)
   const point=new T.Vector3(),level=court.position.length()
+  // A tangent-plane offset also changes the radial direction on this hill.
+  // Reproject at the new height to sample the ground under the actual paw.
   function ground(x:number,z:number){
-    point.set(x,0,z).applyQuaternion(court.quaternion).add(court.position)
-    const radius=1+elevation(point.normalize())
-    return Math.sqrt(radius*radius-x*x-z*z)-level
+    let y=0
+    for(let i=0;i<3;i++){
+      point.set(x,y,z).applyQuaternion(court.quaternion).add(court.position)
+      const radius=1+elevation(point.normalize())
+      y=Math.sqrt(radius*radius-x*x-z*z)-level
+    }
+    return y
   }
   // Leave a full turning circle behind the stone, even for the longer tail.
-  const beds=-.372,bedY=ground(0,beds)+.007
+  // Set the floor from the high side of the entrance, clear of the ridge.
+  const beds=-.372,bedY=ground(-.08,beds+.074)+.002
+  const support=new T.Vector3()
+  function track(root:T.Group,inside:number,walk:number){
+    const terrain=1-ease(inside,0,.26)
+    if(!terrain)return
+    const {x,y,z}=root.position
+    function grade(dx:number,dz:number){
+      support.set(dx,0,dz).applyQuaternion(root.quaternion)
+      return Math.atan2(ground(x+support.x,z+support.z)-ground(x-support.x,z-support.z),.06)*terrain
+    }
+    // At the plinth Fig braces upright to keep the mallet in the chisel plane.
+    const brace=root===fig.root?(1-ease(x,.155,.20))*ease(z,-.04,.018):0
+    root.rotateZ(grade(.03,0)*(1-brace)+.09*brace)
+    root.rotateX(-grade(0,.03)*(1-brace))
+    // Keep both rows of paws on top of the curved trail. Their reach
+    // lengthens as the upright stance gives way to a four-footed walk.
+    let up=0
+    for(const a of [-.03-.014*walk,-.011,.008,.008+.035*walk,.008+.059*walk])for(const side of [-.023,.023]){
+      support.set(a,0,side).multiplyScalar(root.scale.x).applyQuaternion(root.quaternion)
+      up=Math.max(up,ground(x+support.x,z+support.z)-support.y-y)
+    }
+    root.position.y+=up+.0016*terrain
+  }
   const bunk=group(court,0,bedY,beds)
   const walls=group(bunk)
+  walls.name='Quarry shelter'
   box(walls,0x806149,0,.029,-.081,.226,.12,.018)
-  box(walls,0x906543,0,-.02,-.007,.226,.053,.147)
+  box(walls,0x906543,0,-.061,-.007,.226,.135,.147)
+  // Leave dark seams between the worn boards and recess the supporting sill.
+  box(walls,0x684d38,0,-.016,.098,.161,.028,.061)
+  for(const [i,tone] of [0xa9815b,0xb08b63,0xa07e58].entries()){
+    box(walls,tone,i===1?.002:-.002,.0035,.076+.026*i,.18-.004*i,.011,.022)
+      .rotateX(.048)
+  }
   for(const sign of [-1,1]){
     box(walls,0xb08d64,.104*sign,.032,-.007,.018,.104,.143)
-    ball(walls,0x956946,.048*sign,.008,.007,.084,.013,.094)
+    ball(walls,0x956946,.048*sign,.007,.007,.084,.009,.094)
   }
-  box(walls,0xb49675,0,.09,-.007,.241,.017,.169).rotateZ(-.025)
-  box(walls,0x888348,-.036,.1,-.014,.104,.01,.072).rotateY(-.1)
+  // Stagger the joints of the split shakes. The deck under the seams leaves
+  // the same headroom at the shutter, even under the low edge of the roof.
+  box(walls,0x68543d,0,.0855,-.009,.225,.008,.15)
+  const shakes=[0x99805e,0x877557,0xa18a68,0x917d5b,0x8c795e]
+  for(let row=0;row<5;row++){
+    const offset=row%2?.026:0
+    for(let i=0;i<5;i++){
+      const left=Math.max(-.118,-.118+.059*i-offset)
+      const right=Math.min(.118,-.118+.059*(i+1)-offset)
+      if(right<=left)continue
+      const wear=sin(17*row+5*i)
+      box(walls,shakes[(i+2*row)%5],(left+right)/2,.097-.001*row,
+        -.072+.0325*row+.0015*wear,right-left-.0018,.008,.035)
+        .rotateX(.14+.024*wear)
+    }
+  }
+  // Moss runs round the damp uphill corner and thins along the eaves.
+  for(let i=0;i<9;i++){
+    const x=i<5?-.099+.024*i:-.094+.006*sin(i*3)
+    const z=i<5?-.069+.007*sin(2*i):-.055+.022*(i-5)
+    ball(walls,i%3===0?0x758045:0x858849,x,.098-.001*(i%3),z,
+      .031+.009*sin(i),.012,.03+.007*sin(i*5))
+  }
   fuse(walls)
   const shutter=box(bunk,0x755137,0,.05,.069,.19,.063,.008)
   const lamp=ball(bunk,0xf2bc62,.102,.043,.073,.018,.024,.016)
@@ -131,12 +188,12 @@ function quarry(world:T.Group):Update{
     const lowering=Math.max(ease(t,8,9.3),look,ease(rest,.1,.76))
     const workX=.155+.075*back
     fig.root.position.set(workX,ground(workX,.018),.018)
-    fig.root.rotation.y=PI
-    fig.root.rotation.z=.09+.1*back
+    fig.root.rotation.set(0,PI,0)
     const lean=.12*(1-back)
     const strike=(tap1+tap2)*(1-lowering)
     const ax=.025-.006*lowering,ay=.046-.008*lowering+.005*strike-.015*sin(strike*PI)
     const chiselY=.078-.008*lowering
+    if(rest<=1.23)track(fig.root,0,.45*sin(back*PI))
     fig.pose({time:f.t,lean,step:-back*8,walk:.45*sin(back*PI),look:.35*back-.1*(1-back),
       turn:-.47*pulse(t,15,16,19,21),paw:[ax,ay,.039],farPaw:[.061-.016*lowering,chiselY,-.006]})
     mallet.position.set(ax,ay,.039)
@@ -145,8 +202,9 @@ function quarry(world:T.Group):Update{
     const hold=pulse(t,13,14,17,18)
     pippin.root.position.set(-.144,ground(-.144,.018),.018)
     const pipLook=.49-.73*hold+.32*look
+    pippin.root.rotation.set(0,-.19+.45*hold+.42*look,0)
+    if(rest<=.1)track(pippin.root,0,0)
     pippin.pose({time:f.t+1.5,look:pipLook,turn:-.47*hold,lean:.34*hold,sit:hold*.34})
-    pippin.root.rotation.y=-.19+.45*hold+.42*look
     // Back away before turning. Cross behind the plinth, then back onto
     // separate mats. Reversals use the same path and wind up facing out.
     for(const [actor,side,delay] of [[fig,1,1.23],[pippin,-1,.1]] as const){
@@ -158,15 +216,16 @@ function quarry(world:T.Group):Update{
       const x=side*(lane-(lane-.048)*cross)-(side*lane-actor.root.position.x)*(1-start)
       const z=.018-.199*step+(beds+.181)*inside
       const floor=ground(x,z)
-      actor.root.position.set(x,floor+(bedY+.013-floor)*ease(inside,.26,.61),z)
+      actor.root.position.set(x,floor+(bedY+.013+.003*curl-floor)*ease(inside,0,.26),z)
       const heading=PI/2+side*PI*(.5*ease(r,1.8,2.5)+.5*ease(r,3.17,3.88)+ease(outbound)*(1-ease(r,3.17,3.88)))
       actor.root.rotation.y+=(heading-actor.root.rotation.y)*ease(r,.29,.88)
-      actor.root.rotation.z*=1-start
+      const walk=pulse(r,0,.56,4.53,4.97)
+      track(actor.root,inside,walk)
       const distance=(side<0?.013*start:0)+.199*step+(lane-.048)*cross+(-beds-.181)*inside
       gait[k]+=Math.abs(distance-walked[k])*2*PI/(.085*actor.root.scale.x)
       walked[k]=distance
       const leaving=1-ease(r,0,.43)
-      actor.pose({time:f.t+(side<0?1.5:0),walk:pulse(r,0,.56,4.53,4.97),step:gait[k],
+      actor.pose({time:f.t+(side<0?1.5:0),walk,step:gait[k],
         look:(side<0?pipLook:.35)*leaving-.32*inside,turn:side<0?-.47*hold*leaving:0,
         lean:(side<0?.34*hold:0)*leaving+.41*inside,sit:side<0?.34*hold*leaving:0,
         curl,eyesClosed:curl>.8})
@@ -183,6 +242,7 @@ function derrick(world:T.Group):Update {
   const site=anchor(world,-63.75,24,27)
   hit(site,'derrick')
   const tower=group(site)
+  tower.name='Derrick tower'
   shadow(site,0,0,.116,.077)
   box(tower,wood,0,.009,0,.138,.025,.113)
   for(const i of [-1,1])for(const j of [-1,1]){
@@ -215,43 +275,68 @@ function derrick(world:T.Group):Update {
   const bunk=group(site,.078,-.033,.245)
   bunk.rotation.set(.244,0,-.078)
   const fabric=group(bunk)
-  box(fabric,wood,0,.003,0,.15,.018,.154)
-  box(fabric,0x697868,0,.015,0,.109,.016,.14)
+  bunk.name='Daniel tent'; fabric.name='Daniel canvas'
+  // The short knee walls leave room for the shoulders and head below the
+  // sloping canvas. The peak and both jambs stop clear of the doorway.
+  box(fabric,wood,0,-.008,.006,.173,.018,.17)
+  box(fabric,0x697868,0,-.003,0,.146,.012,.155)
   for(const sign of [-1,1]){
-    box(fabric,sign<0?0xb3905d:0xc9ae78,sign*.041,.053,0,.013,.142,.159).rotateZ(.644*sign)
-    for(const z of [-.079,.077])timber(fabric,wood,[0,.111,z],[.079*sign,.005,z],.007)
+    const linen=sign<0?0xb3905d:0xc9ae78
+    box(fabric,linen,sign*.08,.017,.006,.012,.05,.17)
+    box(fabric,linen,sign*.041,.091,.006,.013,.142,.17).rotateZ(.644*sign)
+    for(const z of [-.079,.089])timber(fabric,wood,[0,.149,z],[.079*sign,.043,z],.007)
   }
-  box(fabric,oak,0,.113,0,.014,.013,.185)
-  box(fabric,0x86734e,0,.04,.073,.075,.078,.007)
+  box(fabric,oak,0,.151,.006,.014,.013,.197)
+  box(fabric,0x86734e,0,.069,.086,.128,.116,.007)
   shadow(bunk,0,0,.113,.11,.001)
   fuse(fabric)
-  const flap=group(bunk,0,.096,-.078)
-  box(flap,0x947348,0,-.059,0,.102,.049,.008)
-  box(flap,0xb1945e,0,-.021,0,.047,.046,.008)
+  const flap=group(bunk,0,.136,-.085)
+  flap.name='Daniel flap'
+  const cut=new T.Shape()
+  cut.moveTo(0,.012)
+  cut.lineTo(.081,-.093)
+  cut.lineTo(.081,-.133)
+  cut.lineTo(-.081,-.133)
+  cut.lineTo(-.081,-.093)
+  cut.closePath()
+  flap.add(new T.Mesh(new T.ExtrudeGeometry(cut,{depth:.004,bevelEnabled:false}),
+    new T.MeshLambertMaterial({color:0xb1945e,flatShading:true})))
+  box(flap,0x947348,0,-.129,0,.165,.009,.008)
+  box(flap,0x947348,0,-.074,-.001,.004,.119,.003)
   fuse(flap)
   const worker=mink(site,0xc37236,.75)
   worker.root.name='Daniel'
   worker.root.position.set(.155,-.008,.05)
   worker.root.rotation.y=PI
-  const lid=group(site,.102,.018,.042)
-  box(site,0x58777a,.102,.009,.059,.048,.023,.037)
-  box(lid,0x86afa0,0,.003,.017,.048,.008,.037)
+  const lid=group(site,.101,.012,-.01)
+  lid.name='Daniel lid'
+  box(site,0x58777a,.101,.002,.007,.043,.023,.033).name='Daniel tin'
+  box(lid,0x86afa0,0,.003,.017,.043,.008,.033)
   const ash=ball(lid,0x281f1b,0,.008,.016,.009,.009,.009)
-  let returning=0,lastTravel=0,gait=0
+  const localStart=new T.Vector3(.155,-.013,.05).sub(bunk.position).applyQuaternion(bunk.quaternion.clone().invert())
+  let returning=false,lastTravel=0,gait=0
   let retirement:number|undefined
   return f=>{
     const live=f.hour>=f.dawn+5/6&&f.hour<f.dusk+1
-    if(retirement===undefined){retirement=live?0:5.8;returning=live?1:0}
+    if(retirement===undefined)retirement=live?0:5.8
     else if(f.focus!=='turn')retirement=Math.max(0,Math.min(5.8,retirement+(live?-f.dt:f.dt)))
-    if(f.focus!=='turn')returning=Math.max(0,Math.min(1,returning+(live?1:-1)*f.dt/.46))
     const r=retirement
-    const travel=ease(r,1.4,4.27),settle=ease(r,4.23,5.58)
-    const z=.05+.195*travel
-    const x=.155-.077*ease(r,1.38,3.33)
-    worker.root.position.set(x,-(x*x+z*z)*.51+.026*ease(r,2.38,3.54),z)
-    worker.root.rotation.set(z,PI+.5*PI*ease(r,.63,1.47)-.61*pulse(r,.87,1.46,2.75,3.49)+.52*settle-PI*ease(returning)*pulse(r,.57,1.42,4.24,5.23),-x)
-    flap.rotation.x=-1.52*pulse(r,1.46,2.43,4.59,5.34)
-    worker.root.visible=r<5.4
+    // Finish turning in the open or behind the closed flap. If interrupted
+    // in the doorway, back out along the same line instead of swinging a
+    // full-length tail through the side canvas.
+    if(r>=5.48)returning=true
+    if(r<=.52)returning=false
+    const travel=ease(r,1.4,4.36),settle=ease(r,3.54,4.68)
+    const lane=1-ease(travel,0,.67),align=ease(r,.6,1.45)
+    const x=localStart.x*lane+(returning?-.016:.016)*settle
+    const y=localStart.y+(.005-localStart.y)*ease(travel,0,.42)+.002*settle
+    const z=localStart.z+(-.002-localStart.z)*travel
+    worker.root.position.set(x,y,z).applyQuaternion(bunk.quaternion).add(bunk.position)
+    worker.root.quaternion.copy(bunk.quaternion)
+    worker.root.rotateY(PI-.51*(1-ease(r,.15,.68))+align*((returning?-.5:.5)*PI-.58*(1-ease(travel,.26,.66))))
+    if(returning)worker.root.rotateZ(-.22*ease(r,.52,.9)*(1-ease(travel,.2,.6)))
+    flap.scale.y=1-.94*pulse(r,.25,1.26,4.69,5.42)
+    worker.root.visible=r<5.45
     const a=f.age('derrick')
     const flare=(live?1:.6)*pulse(a,.09,.58,1.5,3)
     beam.rotation.z=.19*sin(f.t*1.04)*(1-pulse(a,0,.21,1.42,2.7))*(1-ease(r,0,1.1))
@@ -260,15 +345,15 @@ function derrick(world:T.Group):Update {
     flame.visible=flare>0
     flame.scale.y=.055*flare*(1+.11*sin(f.t*21))
     flame.position.y=.2+flame.scale.y*.38
-    lid.rotation.x=1.27*(1-ease(a===Infinity?0:a,.5,1.38))*(1-ease(r,0,.5))
+    lid.rotation.x=-1.27*(1-ease(a===Infinity?0:a,.5,1.38))*(1-ease(r,0,.5))
     ash.visible=r<.5&&isFinite(a)&&a>1.45
     if(ash.visible)ash.position.y=.008+.135*(1-ease(a,1.45,2))
     gait+=Math.abs(travel-lastTravel)*.217/(.75*.085)*PI*2
     lastTravel=travel
     worker.pose({
       time:f.t,sit:1-ease(r,.3,.87),lean:(.49+.4*flare)*(1-ease(r,.46,1.1)),
-      look:(-.48+.92*flare)*(1-ease(r,.31,.89)),reach:.47*(1-ease(r,.4,.89)),
-      step:gait,walk:pulse(r,1.09,1.45,4.04,4.54),curl:settle
+      look:(-.48+.92*flare)*(1-ease(r,.31,.89)),reach:.23*(1-ease(r,.4,.89)),
+      step:gait,walk:pulse(r,1.09,1.45,4.04,4.54),curl:settle,eyesClosed:settle>.87
     })
   }
 }

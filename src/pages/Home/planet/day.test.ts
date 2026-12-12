@@ -3,6 +3,7 @@ import * as T from 'three'
 import {buildDay,stitchedBall} from './day'
 import {heightAt} from './relief'
 import {score} from './score'
+import {collision} from './collisionProbe'
 
 const sky=(hours:number)=>({hours,darkness:0,dawn:6,dusk:18})
 function study(h:number){
@@ -172,7 +173,9 @@ describe('visible dawn routes',()=>{
   it('brings Ash up from the roots, retaining position when a drag crosses dawn',()=>{
     const {scene,s,advance}=study(4.95)
     const ash=scene.getObjectByName('ash')!
-    expect(ash.visible).toBe(false)
+    expect(ash.visible).toBe(true)
+    expect(ash.position.y).toBeCloseTo(.026,4)
+    expect(ash.children[0].position.y).toBeLessThan(.023)
     s.sky(sky(5.1));advance(2)
     expect(ash.visible).toBe(true)
     const halfway=ash.position.clone()
@@ -182,7 +185,9 @@ describe('visible dawn routes',()=>{
     s.sky(sky(5.1));advance(4)
     expect(ash.position.x).toBeGreaterThan(.04)
     s.sky(sky(4.95));advance(5)
-    expect(ash.visible).toBe(false)
+    expect(ash.visible).toBe(true)
+    expect(ash.position.y).toBeCloseTo(.026,4)
+    expect(ash.children[0].position.y).toBeLessThan(.023)
   })
 })
 
@@ -359,4 +364,64 @@ describe('Daytime contact and reversals',()=>{
     s.tap('elder');advance(2)
     expect(distance(7)).toBeLessThan(.01)
   })
+})
+
+it('threads every daytime doorway without striking roof, jamb, rear wall or door, even on a reversal',()=>{
+  const {scene,s,frame}=study(6)
+  const find=(k:string)=>scene.getObjectByName(k)!
+  const doors=[
+    ['Tea burrow','Pip','Milo'],
+    ['Meadow burrow','bramble','clover','juniper'],
+    ['Maple bank','maple']
+  ].map(([house,...names])=>({house:find(house),walkers:names.map(find)}))
+  const through=new Set<string>()
+  const local=new T.Vector3()
+  for(let i=0;i<690;i++){
+    if(i===0||i===86||i===494)s.sky(sky(9))
+    if(i===64||i===310||i===518)s.sky(sky(20))
+    if(i===44)s.tap('meadow')
+    frame(.05)
+    scene.updateMatrixWorld(true)
+    for(const {house,walkers} of doors){
+      for(const actor of walkers){
+        if(!actor.visible||actor.position.distanceTo(house.position)>.39)continue
+        house.worldToLocal(local.copy(actor.position))
+        if(Math.abs(local.z-.069)<.013&&Math.abs(local.x)<.02)through.add(actor.name)
+        const foot=actor.position
+        const lon=Math.atan2(foot.x,foot.z)*180/Math.PI,lat=Math.asin(foot.y/foot.length())*180/Math.PI
+        expect(foot.length()-1-heightAt(lon,lat)).toBeGreaterThan(-.004)
+        const hit=collision(actor,house)
+        if(hit)throw Error(actor.name+' hit '+house.name+' on frame '+i+' at '+house.worldToLocal(hit.point).toArray())
+      }
+    }
+  }
+  expect(through.size).toBe(6)
+},60000)
+
+it('keeps runners’ heads and shoulders above the grassy bank on a lap and return',()=>{
+  const {scene,s,frame}=study(6)
+  const runners=['bramble','clover','juniper'].map(name=>scene.getObjectByName(name)!)
+  const v=new T.Vector3()
+  let head=Infinity,chest=Infinity
+  function altitude(){
+    const lon=Math.atan2(v.x,v.z)*180/Math.PI,lat=Math.asin(v.y/v.length())*180/Math.PI
+    return v.length()-1-heightAt(lon,lat)
+  }
+  for(let i=0;i<450;i++){
+    if(i===0)s.sky(sky(9.5))
+    if(i===350)s.sky(sky(20))
+    frame(1/12)
+    for(const actor of runners){
+      if(!actor.visible)continue
+      actor.children[0].getWorldPosition(v)
+      head=Math.min(head,altitude())
+      const torso=actor.children[2] as T.Mesh
+      for(const id of [0,222,365]){
+        torso.localToWorld(v.fromBufferAttribute(torso.geometry.attributes.position,id))
+        chest=Math.min(chest,altitude())
+      }
+    }
+  }
+  expect(head).toBeGreaterThan(.014)
+  expect(chest).toBeGreaterThan(0)
 })

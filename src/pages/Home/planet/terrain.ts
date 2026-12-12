@@ -193,7 +193,8 @@ export function buildTerrain(world:T.Group):Update {
     for(const v of [a,b,c]){pos.push(v.x,v.y,v.z); colors.push(col.r,col.g,col.b)}
   }
   // Cut the near bank back from the walking route. Leave room for both paws.
-  const approach:Point[]=[[6,40],[7,32],[3,25],[-10,22],[-17,18]]
+  const approach:Point[]=[[10.8,34.6],[10.14,31.12],[7,32],[3,25],[-10,22],[-13.6,17.4],[-15.5,16.9],[-17,18]]
+  const cottagePath:Point[]=[[-23,28],[-27.1,27.15],[-30.7,21.5],[-36.69,16.6],[-44.28,17.36],[-43.73,23.06],[-41.53,27.94],[-40,31]]
   function bankClearance(x:number,y:number) {
     let dist=10
     for(let i=1;i<approach.length;i++){
@@ -205,12 +206,14 @@ export function buildTerrain(world:T.Group):Update {
     dist=Math.min(dist,Math.hypot(x+10,y-6)-.28)
     return Math.max(1.7,dist-1.6)
   }
+  const flow:number[]=[]
   function ribbon(points:Point[],width:number,water=false,lake=false) {
     const line=new T.CatmullRomCurve3(points.map(([x,y])=>new T.Vector3(x,y,0)))
     const count=Math.ceil(line.getLength()/(water?.66:.9))
     const bands=lake?[-1.2,-1,-.82,-.63,-.44,-.22,0,.24,.49,.69,.88,1.05,1.23]:water?[-1.28,-1.06,-.88,-.60,.37,.78,1,1.22]:[-1,-.72,.8,1]
     const tones=lake?[0xc8aa6d,0x699e84,0x53b1ab,0x3da4ab,0x379ba5,0x328c98,0x318090,0x328897,0x3995a2,0x4ea7a4,0x699e84,0xc3a76a]:water?[0xb29462,0x786040,0x62b8ae,0x2d99a2,0x278791,0x65b7ae,0xc0a067]:[0xa98051,0xd3a768,0xb38b4e]
-    let prev:T.Vector3[]=[]
+    let prev:T.Vector3[]=[],previousFlow:number[][]=[],downstream=0
+    const prior=line.getPoint(0)
     for(let i=0;i<=count;i++){
       const t=i/count, p=line.getPoint(t), d=line.getTangent(t)
       const lonScale=Math.cos(p.y*rad)
@@ -220,6 +223,10 @@ export function buildTerrain(world:T.Group):Update {
         .18+.82*ease(Math.min(t,1-t)*count,0,3.8)
       const w=width*taper*(1+(lake?.042:.067)*Math.sin(i*.65))*(lake? (1+2.42*ease(t,.07,.63))*shore:1)
       const clearance=water&&!lake?bankClearance(p.x,p.y):10
+      const rowFlow:number[][]=[]
+      downstream+=Math.hypot((p.x-prior.x)*lonScale,p.y-prior.y)*rad
+      prior.copy(p)
+      const spill=ease(t,.077,.11)-ease(t,.19,.228)+ease(t,.592,.626)-ease(t,.684,.716)
       const row=bands.map((b,j)=>{
         const near = t>.76 ? b<0 : b>0
         const offset=(near?Math.min(clearance,w):w)*b*(1+(rng()-.5)*.11)
@@ -227,19 +234,29 @@ export function buildTerrain(world:T.Group):Update {
         const edge=j===0||j===bands.length-1
         const level=lake?-.056:waterLevel(t)
         const height=water?(edge?ground(v)+.001:level+.007):ground(v)+.0058
-        return v.multiplyScalar(1+height)
+        v.multiplyScalar(1+height)
+        if(water){
+          const fade=1-ease(Math.abs(b),.66,.983)
+          // Current follows arc length around bends. Wind on the wider lake
+          // travels in one direction, even as the shore curves round it.
+          rowFlow.push(lake?[(v.x*.951+v.z*.309),-v.y,0,fade]:[offset*rad,downstream,1+spill,fade])
+        }
+        return v
       })
       if(i)for(let k=0;k<row.length-1;k++){
         tri(prev[k],row[k],row[k+1],tones[k],.95+.1*rng())
         tri(prev[k],row[k+1],prev[k+1],tones[k],.95+.1*rng())
+        if(water)flow.push(...previousFlow[k],...rowFlow[k],...rowFlow[k+1],
+          ...previousFlow[k],...rowFlow[k+1],...previousFlow[k+1])
       }
       prev=row
+      previousFlow=rowFlow
     }
   }
   ribbon(riverCourse,3.95,true)
   ribbon(lakeCourse,3.85,true,true)
   ribbon(approach,1.54)
-  ribbon([[-23,28],[-30,26],[-36,21],[-41,21],[-37,31]],1.9)
+  ribbon(cottagePath,1.9)
   ribbon([[-42,-13],[-50,-18],[-62,-15],[-73,-7]],1.54)
   ribbon([[41,-29],[49,-32],[61,-34]],1.35)
   ribbon([[-64,25],[-75,24],[-83,30],[-94,32],[-101,23],[-97,14],[-90,3]],1.04)
@@ -258,8 +275,9 @@ export function buildTerrain(world:T.Group):Update {
       trail.getPoint(t,a);trail.getTangent(t,v)
       if(i%11===7||i%11===8)continue
       const x=a.x+.31*Math.sin(i*9),y=a.y+.2*Math.cos(i*7)
+      if(points===cottagePath&&Math.abs(x+36.3)<2.5)continue
       const yaw=Math.atan2(v.y,v.x*Math.cos(y*rad))/rad-90
-      const stone=anchor(scenery,x,y,yaw+Math.sin(i)*7,.007)
+      const stone=anchor(scenery,x,y,yaw+Math.sin(i)*7,points===cottagePath?.002:.007)
       const w=span*(.72+.2*Math.sin(i*1.73))
       const face=ball(stone,[0xb49268,0xac8c63,0xcfac7e,0xb09777][i%4],0,-.004,0,w,.018,.036)
       face.geometry=pavingFacet
@@ -269,13 +287,19 @@ export function buildTerrain(world:T.Group):Update {
   paving([[-119,0],[-124,-7],[-130,-12]],8,.055)
   paving([[-140,-15],[-148,-2],[-157,13],[-155,25],[-159,37],[-152,49]],28,.051)
   paving([[-65,25],[-75,24],[-83,30],[-94,32]],16,.05)
-  paving([[-23,28],[-30,26],[-36,21],[-41,21],[-37,31]],14,.063)
-  paving([[5,34],[7,32],[3,25],[-10,22],[-17,18]],13,.05)
+  paving(cottagePath,14,.063)
+  paving(approach,13,.05)
   const ribbons = new T.BufferGeometry()
   ribbons.setAttribute('position',new T.Float32BufferAttribute(pos,3))
   ribbons.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   ribbons.computeVertexNormals()
-  world.add(new T.Mesh(ribbons,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})))
+  // Dry trails retain zero coverage in the shared mesh.
+  const waterFlow=new Float32Array(pos.length/3*4)
+  waterFlow.set(flow)
+  ribbons.setAttribute('waterFlow',new T.BufferAttribute(waterFlow,4))
+  const paths=new T.Mesh(ribbons,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}))
+  paths.name='River, lake and trails'
+  world.add(paths)
 
   // Each tread follows the same arch that the makers walk.
   seed=1485755129 // Path changes should never reshuffle the foliage.
@@ -290,14 +314,13 @@ export function buildTerrain(world:T.Group):Update {
     for(const side of [-1,1]){
       box(a,0x69402c,0,-.017,side*.048,.023/Math.cos(plankAngle(t)),.018,.016)
       // Each approach comes in from the side. Stop the rail before the turn.
-      if((side>0&&i<3)||(side<0&&i>7)) continue
+      if(i<3||i>7) continue
       box(a,0xb47c48,0,.038,side*.058,.023/Math.cos(plankAngle(t)),.009,.009)
     }
   }
-  for(const t of [0,.25,.5,.75,1]){
+  for(const t of [.32,.68]){
     const a=arch(t)
     for(const side of [-1,1]){
-      if((side>0&&t===0)||(side<0&&t===1)) continue
       box(a,0x754028,0,.021,side*.058,.012,.062,.012)
       box(a,0xe0b06c,0,.053,side*.058,.014,.006,.014)
     }
@@ -390,13 +413,13 @@ export function buildTerrain(world:T.Group):Update {
     if(s>.92) slab(a,-.027,.049,.043,height*.41,.029,true)
   }
   for(const [x,y,s] of [[21,66,1.48],[41,66,.75],[-57,63,1.12],[-131,68,1.27],[133,58,1.31],
-    [-30,18,.65],[-27,15,.31],[-6,34,.45],[3,9,.53],[0,2,.29],[-32,-22,.39],
+    [-29,13,.65],[-27,15,.31],[-6,34,.45],[3,9,.53],[0,2,.29],[-32,-22,.39],
     [-2,-51,.91],[81,-50,.88],[-113,-43,1.32],[172,-43,.97],
-    [45,20,1.22],[39,16,.65],[-40,13,.83],[-89,-24,.72],[94,1,.99],[135,7,.58],
+    [45,20,1.22],[39,16,.65],[-40,9,.83],[-89,-24,.72],[94,1,.99],[135,7,.58],
     [-129,44,.53],[-149,31,.72],[-145,30,.31],[68,-25,.67],[-35,-35,.6],
   ])stones(x,y,s)
   // Low splinters of the same stone hold the soil on the steep side of the water.
-  for(const [x,y,turn] of [[-5,32,.43],[4.4,28,-.48],[5.9,26.8,.22],[-13,21.5,.44],[-11,33,.37],[-12,31,.11],[-26,18,.73],[.8,11,.96],[-15,-1,-.7],[-2,-8,-.72],[-30,-26,-.95]]){
+  for(const [x,y,turn] of [[-5,32,.43],[9,25,-.48],[10,23.8,.22],[-15,26.5,.44],[-11,33,.37],[-12,31,.11],[-26,18,.73],[.8,11,.96],[-15,-1,-.7],[-2,-8,-.72],[-30,-26,-.95]]){
     const shelf=prop(x,y)
     shelf.rotateY(turn)
     shade(x,y,.095,.044,.008,.003,.34,.0055)
@@ -405,7 +428,7 @@ export function buildTerrain(world:T.Group):Update {
   }
   seed=46554429 // Keep the original scattering of meadow flowers.
   // Group blades into small clumps. Many lone strokes would obscure the figures.
-  for(const [lon,lat] of [[-25,10],[8,14],[-36,4],[-39,16],[15,39],[3,-12],[24,-28],[-38,-29],
+  for(const [lon,lat] of [[-25,10],[8,14],[-36,4],[-39,9],[15,39],[3,-12],[24,-28],[-38,-29],
     [37,31],[56,7],[-27,50],[-5,58],[71,-26],[98,22],[160,-11],[-168,-10],[-147,29],
     [-120,28],[-81,16],[-116,-28],[-62,-23],[-99,-4],[7,-33],[29,6],[-13,33],[-44,-4],[20,-17],[28,-25],[43,-24],[53,-15],[44,1],[34,2],
     [-1,18],[0,-3],[-8,-9],[-16,-16],[-16,7],[-31,-29],[0,-24],[-3,-41]]){
@@ -479,5 +502,5 @@ export function buildTerrain(world:T.Group):Update {
     ball(a,0xf7cf8e,w*s,.002,.006,w*.72,.002,w*.65)
   }
   fuse(scenery)
-  return buildCurrent(world)
+  return buildCurrent(world,paths)
 }

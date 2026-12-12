@@ -61,6 +61,25 @@ afterEach(() => {
 });
 
 describe('active sky scheduling', () => {
+  it('keeps Vision clouds fixed through a turn while twilight and stars follow the clock', () => {
+    const owner = session();
+    const raster = vi.spyOn(owner.renderer, 'paint');
+    const view = render(<PublicAstridSky session={owner} stationary />);
+    settle();
+    const last = () => raster.mock.calls[raster.mock.calls.length - 1][0];
+    const night = last().state;
+    expect(night.night).toBe(1);
+    expect(night.stars).toBeGreaterThan(0);
+    act(() => owner.setManualHours(12));
+    settle();
+    expect(last().state).toMatchObject({ body: 'none', hours: night.hours, night: 0, stars: 0 });
+    expect(last().tick).toBe(0);
+    expect(last().reveal).toBe(1);
+    for (const canvas of view.container.querySelectorAll('canvas')) expect(canvas.style.transform).toBe('none');
+    view.unmount();
+    owner.destroy();
+  });
+
   it('coalesces raster bursts and makes parallax-only updates without any raster writes or allocations', () => {
     const owner = session();
     const geometry = root();

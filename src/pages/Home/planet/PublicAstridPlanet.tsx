@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import { attachDial, formatHour, wrap24 } from './dial';
 import planetStill from "./planet-12.webp";
@@ -6,6 +6,12 @@ import './PublicAstridPlanet.css';
 
 const visited = new WeakSet<PublicAstridSkySession>();
 const pausedVisits = new WeakSet<PublicAstridSkySession>();
+// The eight stills are painted in the fixed UTC light of 12 December.
+// Match the local exposure while the GPU takes over, especially near dawn.
+const paintedNight = [1, 1, .737, 0, 0, 0, .816, 1];
+function exposure(night: number) {
+  return Math.sqrt(1 - .78 * night);
+}
 const posters = import.meta.glob<string>('./planet-*.webp', { eager: true, import: 'default' });
 type PlanetModule = typeof import('./planetEngine');
 const loadPlanetEngine = (): Promise<Pick<PlanetModule, 'initPlanetEngine'> &
@@ -58,9 +64,13 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   // The live mesh owns every turn. Don't fetch other angles underneath it.
   // Keep the last painted still under the fade, including any turns made
   // while waiting for the first GPU frame.
-  const lastStill = useRef(slot);
-  useEffect(() => { if (!ready) lastStill.current = slot; }, [ready, slot]);
-  const poster = posters['./planet-' + (ready ? lastStill.current : slot) * 3 + '.webp'];
+  const shade = useSyncExternalStore(session.subscribe,
+    () => ready ? 0 : Math.round(session.getSnapshot().darkness * 100) / 100);
+  const lastStill = useRef({ slot, shade });
+  useLayoutEffect(() => { if (!ready) lastStill.current = { slot, shade }; }, [ready, slot, shade]);
+  const still = ready ? lastStill.current : { slot, shade };
+  const gain = exposure(still.shade) / exposure(paintedNight[still.slot]);
+  const poster = posters['./planet-' + still.slot * 3 + '.webp'];
   const visible = active && inView;
   const interactive = canRender && ready && !!engine;
 
@@ -227,7 +237,7 @@ export function PublicAstridPlanet({ live, active = true, session, loadEngine = 
   return (
     <div className="astrid-vision-planet" data-wide={wide || undefined} data-live={interactive || undefined} data-arriving={canRender && approaching || undefined}>
       <div className="planet-stage" ref={stageRef} onPointerDownCapture={takeControl}>
-        <img src={poster || planetStill} loading="eager" alt="" draggable={false} />
+        <img src={poster || planetStill} style={{ filter: Math.abs(gain - 1) > .01 ? `brightness(${gain.toFixed(3)})` : undefined }} loading="eager" alt="" draggable={false} />
         {canRender && <canvas ref={canvasRef} aria-hidden="true" className="astrid-vision-planet-canvas" />}
       </div>
       <button className="planet-zoom" type="button" aria-label={wide ? 'Zoom in on planet' : 'See whole planet'}

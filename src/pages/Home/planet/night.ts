@@ -2,6 +2,7 @@ import * as T from 'three'
 import {anchor, ball, box, cyl, ease, fuse, group, hit, shadow, type Frame, type Update} from './kit'
 import {mink} from './rig'
 import {windsweptTree} from './terrain'
+import {shinePool} from './current'
 
 const pi = Math.PI
 const gold = 0xe7a857, brass = 0xa96838, oak = 0x784132, ink = 0x39283b, cream = 0xffe6af
@@ -39,6 +40,7 @@ function halo(p:T.Object3D,x:number,y:number,z:number,width:number, color:number
 }
 function lantern(parent:T.Group,x:number,y:number,z:number){
   const frame=group(parent,x,y,z)
+  frame.scale.setScalar(.78)
   cyl(frame,brass,0,.005,0,.038,.01,.038)
   cyl(frame,brass,0,.055,0,.043,.01,.043)
   cyl(frame,oak,0,.062,0,.026,.008,.026)
@@ -71,7 +73,7 @@ function commute(m:ReturnType<typeof mink>,name:string,trail:(x:number,z:number)
   m.root.name=name
   const openBed=rest==='bed'
   let q:number|undefined,route:T.CatmullRomCurve3|undefined
-  let heading=0,stride=0,leavingStudio=false
+  let heading=0,stride=0,leavingShelter=false
   const p=new T.Vector3(),v=new T.Vector3()
   return (f:Frame,awake:boolean,x:number,z:number,yaw:number,y=0)=>{
     const target=awake?0:1,dt=f.focus==='turn'?0:f.dt
@@ -85,21 +87,21 @@ function commute(m:ReturnType<typeof mink>,name:string,trail:(x:number,z:number)
       m.root.visible=true
       m.root.position.set(x,y,z)
       m.root.rotation.y=heading=yaw
-      leavingStudio=false
+      leavingShelter=false
       route=undefined
       return 0
     }
     // Inside the closed studio the sleeping animal has room to turn in
     // its own time. Start the outbound walk already facing the opening,
     // a tail's length from the rear wall.
-    if(rest==='studio'&&q===1&&awake&&dt>0){
-      leavingStudio=true
-      route=undefined
-      heading=pi/2
+    const emerging=!openBed&&q===1&&awake&&dt>0
+    if(emerging){
+      leavingShelter=true
+      if(rest==='studio')route=undefined
     }
     if(!route){
       const points:Waypoint[]=[[x,y,z],...trail(x,z)]
-      if(leavingStudio)points[points.length-1][2]=.222
+      if(rest==='studio'&&leavingShelter)points[points.length-1][2]=.326
       route=new T.CatmullRomCurve3(points.map(([X,Y,Z])=>new T.Vector3(X,Y,Z)))
     }
     const arrival=openBed?.81:.94
@@ -112,17 +114,21 @@ function commute(m:ReturnType<typeof mink>,name:string,trail:(x:number,z:number)
       const shoulder=T.MathUtils.clamp(distance+direction*(.02+.18*span),0,1)
       const hip=T.MathUtils.clamp(distance-direction*(.02+.045*span),0,1)
       route.getPointAt(shoulder,v).sub(route.getPointAt(hip,p)).multiplyScalar(direction)
-    }else route.getTangentAt(distance,v)
+    }else{
+      // On the way out let the tail clear the sides before turning.
+      const trail=rest==='burrow'&&leavingShelter?.14:0
+      route.getTangentAt(Math.min(1,distance+trail),v)
+    }
     // At an open bed, turn round on the mat before tucking in. Even a cold
     // start must face the way out, so the sleeper doesn't spin on waking.
     // If the dial reverses in a doorway, back through the narrow passage.
-    const returning=rest==='studio'&&q>.42?leavingStudio:awake
+    const returning=openBed?awake:leavingShelter
     const travel=Math.atan2(-v.z,v.x)+(returning?pi:openBed?pi*ease(q,.81,.97):0)
     // Back clear of the brass legs before the long tail swings around.
     const turn=openBed&&!awake?ease(q,.3,.44):ease(q,0,.15)
     const aim=yaw+turn*Math.atan2(Math.sin(travel-yaw),Math.cos(travel-yaw))
     const delta=Math.atan2(Math.sin(aim-heading),Math.cos(aim-heading))
-    heading=initial?aim:heading+T.MathUtils.clamp(delta,-dt*8,dt*8)
+    heading=initial||emerging?aim:heading+T.MathUtils.clamp(delta,-dt*8,dt*8)
     // Settle before retracing steps; the gait follows distance, never a reversed clock.
     if(Math.abs(delta)<.65||q<=.16||q>=.94)q+=Math.sign(target-q)*Math.min(dt/4.5,Math.abs(target-q))
     const along=ease(q,.16,arrival)
@@ -131,8 +137,8 @@ function commute(m:ReturnType<typeof mink>,name:string,trail:(x:number,z:number)
     m.root.position.copy(p)
     m.root.rotation.y=heading
     m.root.visible=openBed||q<1
-    if(q>0)m.pose({time:f.t,walk:openBed?ease(q,.12,.22):ease(q,.04,.16),
-      step:stride,curl:leavingStudio?0:ease(q,.82,.99),eyesClosed:!leavingStudio&&q>.965})
+    if(q>0)m.pose({time:f.t,walk:openBed?ease(q,.12,.22):rest==='studio'?ease(q,.18,.39):ease(q,.04,.16),
+      step:stride,curl:leavingShelter&&rest==='studio'?0:ease(q,.82,.99),eyesClosed:!leavingShelter&&q>.965})
     return q
   }
 }
@@ -204,7 +210,7 @@ function watchShelter(ledge:T.Group){
     box(roof,[0x485266,0x465269,0x384759][i],0,.079+i*.012,-.25+i*.072,.19,.015,.086).rotation.x=-.14
   box(roof,0xb47648,0,.101,-.064,.19,.014,.012)
   fuse(roof)
-  return lantern(ledge,-.245,.02,-.178)
+  return lantern(ledge,-.236,.023,-.247)
 }
 
 function observatory(world:T.Group):Update {
@@ -428,6 +434,32 @@ function curiousSheep(stage:T.Group,dome:T.Mesh){
   }
 }
 
+// A cut through the bank, open at the walking end. The crown and both
+// flanks are separate pieces so the dark opening has real depth.
+function burrow(stage:T.Group,wood:boolean){
+  const den=group(stage,wood?.154:.259,wood?.041:.028,wood?-.19:.19)
+  den.name=wood?'Hollow log':'Sandstone den'
+  if(!wood)ball(stage,0xb88959,.26,-.063,.132,.276,.082,.343)
+  // The bank rises behind the opening. A mound of packed bedding brings
+  // the curled head and chest up onto that shelf instead of through it.
+  ball(stage,wood?0x756044:0xb47749,den.position.x,wood?-.021:-.038,wood?-.156:.153,.19,.09,.207)
+  if(wood)den.rotation.y=pi
+  for(const s of [-1,1]){
+    box(den,wood?0x70442c:0xba8455,s*.087,-.018,0,.026,.13,.195)
+    box(den,wood?0x875434:0xd69b65,s*.07,.059,0,.062,.025,.201).rotation.z=-s*.69
+    if(wood){
+      for(const x of [.027,.068,.096])
+        box(den,oak,s*x,.092-x*x*5,.007,.012,.014,.194)
+    }else{
+      ball(den,0xb17a52,s*.115,-.011,.005,.081,.129,.19)
+      ball(den,0xe6ac61,s*.098,.047,-.021,.067,.056,.145)
+    }
+  }
+  box(den,wood?0x98603f:0xd19968,0,.085,0,.104,.024,.204)
+  box(den,wood?0x462e25:0x593842,0,-.015,.104,.165,.172,.013)
+  fuse(den)
+}
+
 function roseGarden(world:T.Group):Update {
   const stage=anchor(world,127.5,-15,-6)
   stage.scale.setScalar(1.11)
@@ -487,11 +519,7 @@ function roseGarden(world:T.Group):Update {
     beam(cactus,0x739256,0,.043,0,.038*side,.06,0,.023)
     cyl(cactus,0x739256,.038*side,.072+side*.009,0,.024,.05,.024)
   }
-  for(const [x,z,r] of [[.243,.137,.128],[.285,.105,.093],[.196,.139,.066],[.232,.101,.082]]){
-    ball(sand,0xad7d55,x,-.011,z,r*1.1,r,r*.74)
-    ball(sand,0xe6ac61,x,.021,z,r*.97,r*.55,r*.69)
-  }
-  ball(sand,0x513642,.225,.002,.088,.084,.085,.064)
+  burrow(stage,false)
   fuse(sand)
   const glow=halo(plant,.081,.064,.024,.352,0xf4974b)
   const lanternFoot=group(stage,.005,.018,.065)
@@ -504,7 +532,7 @@ function roseGarden(world:T.Group):Update {
   hit(keeper.root,'rose')
   const bounce=lamplight(keeper.root)
   const path=commute(keeper,'Sable',()=>[
-    [.169,.009,.017],[.219,-.007,.056],[.225,-.03,.095],[.238,-.04,.127],
+    [.174,.004,.008],[.244,-.012,.03],[.259,-.005,.077],[.259,.01,.127],
   ])
   shadow(stage,.114,0,.075,.038,.018)
   let t=0,last=0,enRoute=false
@@ -558,8 +586,7 @@ function grove(world:T.Group):Update {
       ball(grove,cream,x*.76+.02*Math.cos(a),.019,.063+.029*Math.sin(a),.013,.018,.013)
     }
   }
-  beam(grove,oak,.189,-.006,-.08,.121,.023,-.163,.118)
-  beam(grove,ink,.19,-.006,-.079,.176,.001,-.097,.087)
+  burrow(stage,true)
   fuse(grove)
   const core=ball(stage,cream,0,.056,0,.087,.11,.08)
   const scales=[-1,1].map(s=>{
@@ -586,7 +613,7 @@ function grove(world:T.Group):Update {
     for(let a=Math.atan2(z,x)-.41;a>.08;a-=.41)
       steps.push([.15*Math.cos(a),-.004,.15*Math.sin(a)])
     if(z>.03||x<0)steps.push([.152,0,0])
-    steps.push([.176,-.004,-.05],[.188,-.018,-.081],[.154,-.026,-.126])
+    steps.push([.154,-.003,-.05],[.154,.012,-.081],[.154,.027,-.126])
     return steps
   })
   let last=0,t=0,enRoute=false
@@ -666,8 +693,8 @@ function terrace(workshop:T.Group) {
   // The desk sits in a small sunken yard. The retaining courses wrap the two
   // sides, opening toward the footpath at the threshold.
   const base=group(workshop)
-  slab(base,0,-.076,.046,.45,.129,.421,.01,0x885940,1)
-  slab(base,0,-.016,.031,.478,.02,.393,-.025,0xbc8659,2)
+  slab(base,0,-.086,.1,.572,.129,.529,.01,0x885940,1)
+  slab(base,0,-.016,.094,.59,.02,.537,-.025,0xbc8659,2)
   const palette=[0x9a705b,0xc09772,0x674945,0xac8873,0x89654f]
   let seed=5
   for(const side of [-1,1]){
@@ -676,7 +703,7 @@ function terrace(workshop:T.Group) {
       for(let j=0;j<5;j++){
         if(j<k-1 || (j===0 && k>1) || (j<3&&side===1&&k===3))continue
         const z=start+j*.081
-        const x=side*(.205+.012*k-.034*(j===4?1:0))
+        const x=side*(.285+.012*k-.034*(j===4?1:0))
         slab(base,x,-.083+k*.043,z,.083,.045,.089,(j===4?.68:.12)*side,palette[seed%5],seed++)
       }
     }
@@ -684,8 +711,8 @@ function terrace(workshop:T.Group) {
       const x=side*(.119+i*.068)
       slab(base,x,-.037,-.137,.085,.081,.064,(.14+i*.39)*side,0xab8063,seed++)
     }
-    slab(base,side*.244,-.042,.19,.099,.151,.182,-side*.27,0x695a4c,seed++)
-    slab(base,side*.25,.028,.193,.096,.051,.157,-side*.27,0x81783c,seed++)
+    slab(base,side*.301,-.042,.19,.099,.151,.182,-side*.27,0x695a4c,seed++)
+    slab(base,side*.31,.028,.193,.096,.051,.157,-side*.27,0x81783c,seed++)
     for(let j=0;j<3;j++)
       slab(base,side*(.209+j*.018),-.073+j*.016,-.082+j*.035,.085,.083,.05,side*.27,0x826656,seed++)
   }
@@ -698,21 +725,25 @@ function terrace(workshop:T.Group) {
 }
 
 function studio(world:T.Group):Update {
-  const stage=anchor(world,-135,-16,12,.044)
+  const stage=group(anchor(world,-135,-16,12,.044),0,0,-.052)
   hit(stage,'studio')
-  const workshop=group(stage)
-  const yard=group(stage)
+  const set=group(stage)
+  set.name='Studio'
+  const workshop=group(set)
+  const yard=group(set)
+  workshop.name='Studio walls and workbench'
+  yard.name='Studio terrace'
   terrace(yard)
   fuse(yard)
   const reflected=lamplight(yard)
-  const wall=group(workshop,0,0,.203)
+  const wall=group(workshop,0,0,.307)
   // Recess both doorways into the façade. The last tail clears the sill
   // before the glazed panels slide back over it.
-  box(wall,0x95513c,0,.053,.175,.294,.209,.014)
-  box(wall,0x95513c,0,.144,.036,.294,.028,.227)
-  box(wall,0x95513c,0,.052,.035,.088,.164,.224)
-  box(wall,0x613c38,0,-.045,.049,.294,.09,.252)
-  for(const side of [-1,1])box(wall,0x95513c,side*.14,.053,.049,.014,.169,.252)
+  box(wall,0x95513c,0,.053,.175,.358,.209,.014)
+  box(wall,0x95513c,0,.144,.036,.358,.028,.227)
+  box(wall,0x95513c,0,.052,.035,.026,.164,.224)
+  box(wall,0x613c38,0,-.08,.049,.358,.16,.252)
+  for(const side of [-1,1])box(wall,0x95513c,side*.172,.053,.049,.014,.169,.252)
   for(const x of [-.14,-.046,.045,.14]) box(wall,oak,x,.064,-.081,.018,.193,.018)
   for(const s of [-1,1]){
     const roof=group(wall,s*.082,.182,.042)
@@ -726,34 +757,34 @@ function studio(world:T.Group):Update {
   box(wall,0xba7451,-.091,.243,.057,.054,.021,.054)
   const doors=[-1,1].map(side=>{
     const x=side*.09
-    const panel=group(stage,x,0,.12)
+    const panel=group(set,x,0,.224)
     panel.name=side===1?'Loft door':'Study door'
     box(panel,ink,0,.055,0,.076,.133,.008)
     box(panel,brass,0,.096,-.014,.007,.052,.006)
     box(panel,brass,0,.096,-.014,.067,.007,.006)
     box(wall,oak,x,.127,-.09,.091,.012,.014)
-    box(wall,oak,x,-.007,-.131,.084,.013,.105).rotation.x=.1
+    box(wall,oak,x,-.01,-.131,.084,.013,.105).rotation.x=.06
     fuse(panel)
     const pane=box(panel,cream,0,.093,-.008,.061,.043,.005)
     luminous(pane,side===1?0xffd075:0xffae51)
     return {panel,pane}
   })
   const lower=doors[0].pane,upper=doors[1].pane
-  const desk=group(workshop,0,0,-.036)
-  for(const x of [-.127,.127]){
+  const desk=group(workshop,0,0,-.058)
+  for(const x of [-.023,.023]){
     box(desk,oak,x,.014,0,.021,.081,.099)
     box(desk,ink,x,.052,0,.044,.008,.123)
   }
   for(const z of [-1,0,1]) box(desk,z?0xb97043:0xd1925d,0,.057,z*.041,.326,.012,.04)
-  box(desk,oak,.108,.107,.041,.013,.125,.013)
-  box(desk,oak,.091,.166,.041,.049,.008,.013)
-  cyl(desk,0x43736d,.078,.149,.041,.065,.028,.065)
-  cyl(desk,gold,.078,.134,.041,.071,.007,.071)
-  const bulb=ball(stage,cream,.078,.126,.005,.041,.028,.041)
+  box(desk,oak,.152,.107,.01,.013,.125,.013)
+  box(desk,oak,.135,.166,.01,.049,.008,.013)
+  cyl(desk,0x43736d,.122,.149,.01,.065,.028,.065)
+  cyl(desk,gold,.122,.134,.01,.071,.007,.071)
+  const bulb=ball(set,cream,.122,.126,-.048,.041,.028,.041)
   luminous(bulb,0xffed95)
-  const light=halo(stage,.078,.111,-.009,.379,0xff8631)
-  const leftGlow=halo(stage,-.09,.104,.1,.25,0xff9f40)
-  const rightGlow=halo(stage,.09,.104,.1,.25,0xff9f40)
+  const light=halo(stage,.122,.111,-.048,.379,0xff8631)
+  const leftGlow=halo(stage,-.09,.104,.204,.25,0xff9f40)
+  const rightGlow=halo(stage,.09,.104,.204,.25,0xff9f40)
   // Ink diagram of the cuff pinned to the corner of the table.
   const sheet=group(desk,.11,.066,-.017)
   sheet.rotation.y=.17
@@ -762,7 +793,8 @@ function studio(world:T.Group):Update {
   for(let i=-2;i<=2;i++) box(sheet,oak,.006*i,.002,-.016,.004,.001,.019-.001*i*i).rotation.y=-.14*i
   box(sheet,oak,-.016,.002,0,.004,.001,.02).rotation.y=.8
   fuse(workshop)
-  const board=group(stage,-.061,.079,-.04)
+  const board=group(set,-.061,.079,-.063)
+  board.name='Drawing board'
   board.rotation.x=-.24
   box(board,0x263244,0,0,0,.114,.008,.079)
   for(const s of [-1,1]) box(board,gold,0,.003,.038*s,.114,.005,.004)
@@ -774,7 +806,8 @@ function studio(world:T.Group):Update {
     box(line,cream,.021,0,0,.042,.003,.003)
     return line
   })
-  const flask=group(stage,.034,.064,-.05)
+  const flask=group(set,.034,.064,-.034)
+  flask.name='Studio flask'
   cyl(flask,brass,0,.004,0,.058,.008,.058)
   ball(flask,0x8257b9,0,.032,0,.067,.061,.067)
   cyl(flask,0x9d87c3,0,.063,0,.022,.021,.022)
@@ -798,20 +831,21 @@ function studio(world:T.Group):Update {
     g.rotation.x=.46*s;fuse(g)
     return g
   })
-  // Round the desk legs, then walk straight through separate doorways.
+  // Two straight aisles. With the supports under the centre of the desk,
+  // the full length of either tail fits beneath the table when turning.
   const porch=(side:number):Waypoint[]=>[
-    [side*.145,.001,.056],[side*.094,.002,.086],[side*.09,.003,.121],[side*.09,.004,.273],
+    [side*.09,.003,.132],[side*.09,.003,.2],[side*.09,.004,.256],[side*.09,.004,.377],
   ]
   const leaveLeft=commute(artist,'Sienna',()=>porch(-1),'studio')
   const leaveRight=commute(fox,'Fennec',()=>porch(1),'studio')
   return f=>{
     const t=f.elapsed('studio'), age=f.age('studio')
-    const q=leaveLeft(f,f.hour>=7.75&&f.hour<22,-.145,.036,.72)
-    const r=leaveRight(f,f.hour>=8.5&&f.hour<23+2/3,.145,.036,pi-.72)
+    const q=leaveLeft(f,f.hour>=7.75&&f.hour<22,-.09,.073,1.05)
+    const r=leaveRight(f,f.hour>=8.5&&f.hour<23+2/3,.09,.073,pi-1.05)
     const left=wave(q,.035,.23,.935,.999),right=wave(r,.035,.23,.935,.999)
     doors[0].panel.position.x=-.09+.083*left
     doors[1].panel.position.x=.09-.083*right
-    doors[1].panel.position.z=.12-.023*right
+    doors[1].panel.position.z=.224-.023*right
     const flame=1-ease(r,.7,1)
     lower.visible=q<.72
     upper.visible=bulb.visible=flame>0
@@ -840,13 +874,14 @@ function studio(world:T.Group):Update {
     board.rotation.y=-.38*ease(t,12.33,14.4)
     if(!q){
       const paint=wave(t,0,.55,2.77,3.66)+wave(t,5.8,6.6,8.3,9)
-      artist.pose({time:f.t,lean:.2+.67*paint+.56*wave(t,9.1,9.66,10.62,11.5),
-        look:-.47+.31*lift+.29*wave(t,3.1,3.54,4.39,5),reach:paint,sit:.5*ease(t,14,16)})
+      artist.pose({time:f.t,lean:.2+.54*paint+.48*wave(t,9.1,9.66,10.62,11.5),
+        look:-.25+.31*lift+.2*wave(t,3.1,3.54,4.39,5),reach:.65*paint,sit:.5*ease(t,14,16),
+        farPaw:[.047+.03*paint,.059+.017*paint,-.016]})
     }
     if(!r){
       const step=wave(age,3.3,3.6,4.6,5.19)
-      fox.pose({time:f.t,lean:.63-.35*lift,turn:-.32*wave(t,3,4,6,7),look:-.3+.64*lift,
-        reach:.7,walk:.52*step,step:4*pi*ease(age,3.25,4.95)})
+      fox.pose({time:f.t,lean:.54-.35*lift,turn:-.32*wave(t,3,4,6,7),look:-.23+.6*lift,
+        reach:.7,walk:.15*step,step:4*pi*ease(age,3.25,4.95)})
     }
   }
 }
@@ -981,7 +1016,10 @@ function crescent(world:T.Group) {
   geo.setAttribute('position',new T.Float32BufferAttribute(pts,3))
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geo.computeVertexNormals()
-  world.add(new T.Mesh(geo,new T.MeshLambertMaterial({vertexColors:true,emissive:0x06121c})))
+  const water=new T.Mesh(geo,new T.MeshLambertMaterial({vertexColors:true,emissive:0x06121c}))
+  water.name='Moon pool surface'
+  world.add(water)
+  shinePool(world,water,'moon')
   const silver=group(world)
   for(const [x,y,w] of [[152,25,.017],[165,17,.025],[168,18,.018],[174,6,.037],[177,5,.021],[182,9,.044],[192,13,.019],[189,14,.029]]){
     const a=anchor(silver,x,y,0,.005)
@@ -1028,7 +1066,7 @@ function pool(world:T.Group):Update {
   // from its reflection when viewed from almost directly above.
   box(rocks,0x101220,.026,.153,-.018,.136,.306,.034)
   box(rocks,0x6e8295,.026,.307,-.018,.136,.003,.034)
-  box(rocks,0x394a60,.093,.153,-.018,.004,.306,.035)
+  box(rocks,0x586f87,.093,.153,-.018,.004,.306,.035)
   box(rocks,0x162f3b,.026,.001,.03,.12,.003,.076).rotation.x=.032
   fuse(rocks)
   const reed=group(stage,-.081,.003,-.049)

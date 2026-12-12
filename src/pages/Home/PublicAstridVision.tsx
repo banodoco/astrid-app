@@ -487,6 +487,7 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
         active={visible && !selectedSubject && !selectedCatalog}
         geometryRoot={pageRef}
         geometryOwner="vision"
+        stationary
         reducedMotion={reducedMotion}
         quietBehind={VISION_QUIET_TEXT}
       />}

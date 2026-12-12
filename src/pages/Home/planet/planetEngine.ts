@@ -163,10 +163,8 @@ export function initPlanetEngine(canvas:HTMLCanvasElement,hooks:Hooks,options:Sk
    fill.intensity=1.48-.37*d
    sun.color.copy(blue).lerp(pink,Math.min(d*3,1)).lerp(gold,d*d)
    sun.intensity=1.65+d*1.45
-   // Skim the ridge with a little extra rim light as the camera passes over it.
-   const glint=Math.sin(Math.PI*travel/approachSeconds)
-   edge.color.copy(blue).lerp(gold,d);edge.intensity=2.2-d+1.6*glint
-   sun.intensity+=.28*glint*d
+   // Hold exposure through the approach. Only the sky clock relights the scene.
+   edge.color.copy(blue).lerp(gold,d);edge.intensity=2.2-d
    if(lastHour!==f.hour)forget()
    else attend()
    for(const run of update)run(f)

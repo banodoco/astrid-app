@@ -28,9 +28,9 @@
 }
 .astrid-vision-planet {
   /* Place the rim relative to the copy and the actual globe diameter.
-     On short, wide screens a viewport offset would open a large gap. */
+     The extra space clears the high balloon cluster on its way around. */
   --half-column: min(50vw - var(--astrid-vision-gutter) * .75, 680px);
-  --east: calc(var(--copy-width) - var(--half-column) + var(--disc) * .56 + 22px);
+  --east: calc(var(--copy-width) - var(--half-column) + var(--disc) * .56 + 54px);
   /* The lower portion behind the chapters is outside the visible opening. */
   --south: calc(-.5 * var(--overlap));
   --zoom: 1;
@@ -142,7 +142,13 @@
     padding-block: 26px 0;
   }
   .astrid-vision-manifesto:has(.astrid-vision-planet[data-wide]) { --overlap: 0px; }
-  .astrid-vision .astrid-vision-hero { row-gap: 48px; min-height: 0; padding-block: 0; }
+  /* Keep the whole canvas below the attribution, including the high
+     roofline when the river turns toward the reader. */
+  .astrid-vision .astrid-vision-hero {
+    row-gap: calc(var(--disc) * .18 + 6px);
+    min-height: 0;
+    padding-block: 0;
+  }
   .astrid-vision-hero-copy { width: 100%; }
   .astrid-vision-planet {
     position: relative;

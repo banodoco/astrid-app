@@ -10,6 +10,8 @@ import {buildDay} from './day'
 import {buildCarvings} from './carvings'
 import {viewpoint,approachSeconds} from './approach'
 import {score} from './score'
+import {collision} from './collisionProbe'
+import {elevation} from './relief'
 
 const sky=(hours:number)=>({hours,dawn:6,dusk:18,darkness:1})
 function garden(hour=3.5) {
@@ -131,7 +133,7 @@ describe('Overnight routes',()=>{
         expect(Math.hypot(fern.position.x,fern.position.z)).toBeGreaterThan(.119)
       }
       expect(fern.visible).toBe(false)
-      expect(fern.position.distanceTo(new T.Vector3(.154,-.026,-.126))).toBeLessThan(.005)
+      expect(fern.position.distanceTo(new T.Vector3(.154,.027,-.126))).toBeLessThan(.005)
     }
   })
   it('keeps Oriel on the steps, visible in the shelter and back on the blanket at waking',()=>{
@@ -148,6 +150,10 @@ describe('Overnight routes',()=>{
         ledge.parent!.updateWorldMatrix(true,true)
         const {x,z,y}=oriel.position
         expect(oriel.visible).toBe(true)
+        if(i%4===0){
+          expect(collision(oriel,get('Watch canopy'))?.point).toBeUndefined()
+          expect(collision(oriel,lamp)?.point).toBeUndefined()
+        }
         expect(Math.hypot(x-lamp.position.x,z-lamp.position.z)).toBeGreaterThan(.05)
         expect(oriel.position.distanceTo(prev)).toBeLessThan(.011)
         expect(oriel.quaternion.angleTo(q)).toBeLessThan(.41)
@@ -181,12 +187,12 @@ describe('Overnight routes',()=>{
         for(const [name,door] of [['Sienna','Study door'],['Fennec','Loft door']]){
           const {x,z}=get(name).position
           expect(z).toBeGreaterThan(.032)
-          if(z>.101&&z<.145){
+          if(z>.205&&z<.249){
             expect(Math.abs(Math.abs(x)-.09)).toBeLessThan(.013)
             expect(Math.abs(get(door).position.x)).toBeLessThan(.02)
           }
           // Include all animated vertices. A curled mink still has a long tail.
-          if(z>.15&&Math.abs(get(door).position.x)>.02){
+          if(z>.254&&Math.abs(get(door).position.x)>.02){
             const actor=get(name)
             actor.updateWorldMatrix(true,true)
             const local=actor.parent!.matrixWorld.clone().invert()
@@ -202,7 +208,7 @@ describe('Overnight routes',()=>{
               }
             })
             expect(min).toBeGreaterThan(get(door).position.z+.004)
-            expect(max).toBeLessThan(.371)
+            expect(max).toBeLessThan(.475)
           }
         }
       }
@@ -218,6 +224,55 @@ describe('Overnight routes',()=>{
     inspectPassage(8.5)
     expect(get('Fennec').visible).toBe(true)
   })
+  it('clears the actual studio walls, both sliding doors and the bench, even on reversals',()=>{
+    const {get,world,turn,advance,s}=garden(21)
+    const studio=get('Studio')
+    s.tap('studio')
+    for(const [hour,steps] of [[21,17],[0,20],[21,20],[0,36],[21,20],[0,20],[21,36]]){
+      turn(hour)
+      for(let i=0;i<steps;i++){
+        advance(.15)
+        world.updateMatrixWorld(true)
+        for(const name of ['Sienna','Fennec']){
+          const hit=collision(get(name),studio)
+          expect(hit?.point,name+' at '+hour+' step '+i).toBeUndefined()
+        }
+      }
+    }
+  },15000)
+  it('uses the open ends of both burrows and keeps all five walkers above the terrain',()=>{
+    const {get,world,turn,advance}=garden(3.5)
+    const p=new T.Vector3()
+    for(const [hour,steps] of [[9,108],[17,105],[21,110],[18,57],[21,47],[0,110],[8,110]]){
+      turn(hour)
+      for(let i=0;i<steps;i++){
+        advance(.05)
+        world.updateMatrixWorld(true)
+        for(const name of ['Sable','Fern','Oriel','Sienna','Fennec']){
+          const actor=get(name)
+          if(!actor.visible)continue
+          for(const node of [actor,actor.children[6],actor.children[9]]){
+            node.getWorldPosition(p)
+            expect(p.length()-1-elevation(p.normalize()),name+' at '+hour).toBeGreaterThan(0)
+          }
+          if(name==='Sable'||name==='Fern'){
+            actor.children[0].getWorldPosition(p)
+            expect(p.length()-1-elevation(p.normalize())).toBeGreaterThan(.023)
+            const chest=actor.children[2] as T.Mesh
+            for(const id of [0,222,365]){
+              p.fromBufferAttribute(chest.geometry.attributes.position,id).applyMatrix4(chest.matrixWorld)
+              expect(p.length()-1-elevation(p.normalize())).toBeGreaterThan(0)
+            }
+          }
+        }
+        if(i%3===0){
+          for(const [actor,shelter] of [['Sable','Sandstone den'],['Fern','Hollow log']]){
+            expect(collision(get(actor),get(shelter))?.point,actor+' at '+hour+' step '+i).toBeUndefined()
+          }
+        }
+      }
+    }
+  },15000)
 })
 
 function publicCamera(){

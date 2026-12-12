@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   PUBLIC_ASTRID_SKY_PIXEL,
 } from './publicAstridSkyRender';
@@ -33,6 +33,8 @@ export { quietField } from './publicAstridSkyGeometry';
 interface PublicAstridSkyProps {
   session: PublicAstridSkySession;
   reducedMotion?: boolean;
+  /** Pin the day’s weather while the foreground globe turns under it. */
+  stationary?: boolean;
   active?: boolean;
   geometryRoot?: { readonly current: HTMLElement | null };
   geometryOwner?: string;
@@ -65,8 +67,9 @@ function useSkyGeometry(
   }, [active, owner, rootRef, selector, session]);
 }
 
-export function PublicAstridSky({ session, active = true, geometryRoot, geometryOwner = 'sky', quietBehind }: PublicAstridSkyProps) {
+export function PublicAstridSky({ session, stationary = false, active = true, geometryRoot, geometryOwner = 'sky', quietBehind }: PublicAstridSkyProps) {
   const canvasRefs = useRef<Record<SkyLayer, HTMLCanvasElement | null>>({ sky: null, stars: null, far: null, near: null });
+  const [cloudAnchor] = useState(() => session.getSnapshot().cloudHours);
   const skyRef = useRef<HTMLDivElement>(null);
   const sceneFrame = useRef<{ width: number; height: number; orientation: number; touch: boolean } | null>(null);
   const { settings } = useSkyControls(session, active);
@@ -122,12 +125,17 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       if (rasterDirty) session.renderer.paint({
         columns,
         rows,
-        state: { ...snapshot.state, hours: snapshot.cloudHours },
+        // Only the colour and star visibility change with local time. A second
+        // rising disc behind the globe would look like another moving horizon.
+        state: stationary
+          ? { ...snapshot.state, body: 'none', progress: 0, altitude: 0, rising: false,
+              clouds: snapshot.state.clouds * .68, hours: cloudAnchor }
+          : { ...snapshot.state, hours: snapshot.cloudHours },
         phase: snapshot.phase,
         // Strength is set for day and night; through twilight it moves between the two.
         intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
-        reveal: snapshot.reveal,
-        tick: snapshot.tick,
+        reveal: stationary ? 1 : snapshot.reveal,
+        tick: stationary ? 0 : snapshot.tick,
         path: settings.path,
         size: settings.size[settings.path] * bodyScale,
         lift: settings.lift[settings.path],
@@ -144,13 +152,13 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
         if (!canvas) continue;
         const width = `${columns * PUBLIC_ASTRID_SKY_PIXEL}px`;
         const height = `${rows * PUBLIC_ASTRID_SKY_PIXEL}px`;
-        const transform = `translate3d(${snapshot.parallaxX * PARALLAX_DEPTH[layer]}px, ${snapshot.parallaxY * SCROLL_DEPTH[layer]}px, 0)`;
+        const transform = stationary ? 'none' : `translate3d(${snapshot.parallaxX * PARALLAX_DEPTH[layer]}px, ${snapshot.parallaxY * SCROLL_DEPTH[layer]}px, 0)`;
         if (canvas.style.width !== width) canvas.style.width = width;
         if (canvas.style.height !== height) canvas.style.height = height;
         if (canvas.style.transform !== transform) canvas.style.transform = transform;
       }
       const nextMoonKey = [rows, snapshot.phase, settings.size[settings.path] * bodyScale, settings.moonScale].join('|');
-      if (nextMoonKey !== moonKey) {
+      if (!stationary && nextMoonKey !== moonKey) {
         moonKey = nextMoonKey;
         if (idleHandle !== null) cancelIdle(idleHandle);
         idleHandle = idle(() => {
@@ -159,7 +167,8 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
         });
       }
     }
-    const cleanups = [session.subscribeRaster(invalidate), session.subscribeGeometry(invalidate), session.subscribeParallax(schedule)];
+    const cleanups = [session.subscribeRaster(invalidate), session.subscribeGeometry(invalidate)];
+    if (!stationary) cleanups.push(session.subscribeParallax(schedule));
     window.addEventListener('resize', invalidate);
     schedule();
     return () => {
@@ -170,7 +179,7 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       window.removeEventListener('resize', invalidate);
       session.renderer.invalidate();
     };
-  }, [active, session, settings.enabled]);
+  }, [active, session, settings.enabled, stationary, cloudAnchor]);
 
   if (!settings.enabled) return null;
   const renderLayer = (layer: SkyLayer) => (

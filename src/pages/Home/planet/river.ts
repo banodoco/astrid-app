@@ -69,6 +69,8 @@ function boatman(parent:T.Group) {
 }
 
 const porchDrop=.0065
+// Stop just beyond the sill, leaving room for the brim to turn inside.
+const porchDepth=.278
 function boathouse(world:T.Group){
   const shed=anchor(world,-21,57,0)
   shed.scale.set(1.55,2.19,.91)
@@ -84,7 +86,7 @@ function boathouse(world:T.Group){
     }
     box(walls,0x694329,side*.091,.054,.091,.012,.115,.014)
   }
-  box(walls,0x442f23,0,.132,-.04,.218,.012,.327).rotateX(.10)
+  box(walls,0x442f23,0,.132,-.04,.208,.012,.327).rotateX(.10)
   // Lapped slate with staggered seams. Moss collects on the shady end.
   const slate=[0x495651,0x5b6256,0x515e55,0x49574f,0x606858]
   for(let j=0;j<7;j++){
@@ -92,8 +94,8 @@ function boathouse(world:T.Group){
     for(let i=0;i<n;i++){
       const tilt=Math.sin(j*39+i*5)
       const y=.157-j*.005+.0009*tilt
-      box(walls,slate[(i*3+j*2)%5],-.112+.224*(i+.5)/n,y,-.186+.048*j+.002*tilt,
-        .224/n-.0014,.014,.052).rotateX(.13+tilt*.018)
+      box(walls,slate[(i*3+j*2)%5],-.106+.212*(i+.5)/n,y,-.186+.048*j+.002*tilt,
+        .212/n-.0014,.014,.052).rotateX(.13+tilt*.018)
     }
   }
   for(let i=0;i<14;i++){
@@ -102,9 +104,22 @@ function boathouse(world:T.Group){
       .164-j*.005,-.186+j*.048+.017*Math.sin(i*6.92),.033,.008,.036)
   }
   for(const side of [-1,1])for(let i=0;i<11;i++){
-    box(walls,i%3===0?0x62402d:0x76513a,side*.102,-.017+i*.0134,-.067,.006,.012,.232)
+    box(walls,i%3===0?0x62402d:0x76513a,side*.1,-.017+i*.0134,-.067,.006,.012,.232)
   }
   for(let i=0;i<9;i++)box(walls,i%2?0x62442e:0x674832,0,.001+i*.014,-.194,.197,.013,.007)
+  // From the night side the rear gable is a skyline landmark. A little
+  // louvred vent and moss along the eaves break up the unlit timber.
+  box(walls,0x402c22,-.019,.077,-.199,.068,.04,.004)
+  for(let i=0;i<4;i++){
+    box(walls,i%2?0xa38559:0x886847,-.019,.062+i*.01,-.202,.059,.006,.008).rotateX(-.34)
+  }
+  for(const sign of [-1,1])box(walls,0x946d48,-.019+.034*sign,.077,-.203,.006,.047,.01)
+  box(walls,0xb58a5d,-.019,.102,-.204,.083,.005,.014)
+  for(let i=0;i<11;i++){
+    const x=.096-.008*i
+    ball(walls,i%2?0x6f7836:0x858646,x,.139+.006*sin(i*1.6),-.201,.024,.016,.028)
+    if(i<5)ball(walls,0x656e32,x,.125-.005*i,-.199,.015,.017,.012)
+  }
   box(walls,0x865f3a,0,.118,.111,.219,.009,.017)
   box(walls,0x685748,0,-.038,-.029,.194,.072,.301)
   box(walls,0x825231,0,.003,-.029,.202,.022,.31)
@@ -206,9 +221,9 @@ export function buildRiver(world:T.Group):Update {
     place(bank,-17.5-3.5*arrival,33+12.3*arrival,heading)
     const threshold=ease(walk,3.98,4.63)
     if(threshold>0){
-      const z=.231-.309*inside
+      const z=.231-porchDepth*inside
       const floor=-.001+.029*(1-ease(z,.1,.208))
-      porch.set(-.009,floor,z).applyQuaternion(shed.quaternion).add(shed.position)
+      porch.set(0,floor,z).applyQuaternion(shed.quaternion).add(shed.position)
       bank.position.lerp(porch,threshold)
       facing.setFromAxisAngle(up,heading*PI/180).premultiply(shed.quaternion)
       bank.quaternion.slerp(facing,threshold)
@@ -220,12 +235,12 @@ export function buildRiver(world:T.Group):Update {
     hung.visible=walk>=7.76
     pane.material.emissive.setHex(0xf6a039).multiplyScalar(ease(walk,7.23,7.86))
     const active=pulse(walk,.57,1.14,4.02,4.61)+pulse(walk,5.77,6.2,6.97,7.36)
-    const moved=Math.abs(arrival-ease(previous,.69,4.63))*.284+Math.abs(inside-ease(previous,5.79,7.34))*.309
+    const moved=Math.abs(arrival-ease(previous,.69,4.63))*.284+Math.abs(inside-ease(previous,5.79,7.34))*porchDepth
     stride+=moved/.098
     boots.forEach((b,i)=>{
       const phase=(stride+i*.5)%1
       const wipe=pulse(walk-i*.52,4.6,4.78,4.88,5.08)
-      b.position.y=Math.max(0,-sin(phase*2*PI))*.013*active*(1-.82*pulse(walk,3.55,4.14,5.75,6.03))+.006*wipe
+      b.position.y=Math.max(0,-sin(phase*2*PI))*.013*active*(1-.82*pulse(walk,2.52,3.16,5.75,6.03))+.006*wipe
       b.position.x=.007*(i?1:-1)+(.5-2*Math.min(phase,1-phase))*.049*active+.018*wipe
       // Boots contact different heights on the riverbank. Sample both ends
       // of each sole, then hand the contact back to the porch planks.
@@ -246,6 +261,22 @@ export function buildRiver(world:T.Group):Update {
       }
       const slope=sin(b.rotation.z)
       b.position.y+=Math.max(heel+.008*slope,toe-.023*slope)
+      // A sloping sole may clear both ends and still cut through an
+      // intermediate plank. Support both edges across the angled treads.
+      if(walk>3&&walk<6.85){
+        const span=cos(b.rotation.z)
+        let lift=0
+        for(let k=0;k<=8;k++){
+          const u=-.013+.005*k
+          const along=x+u*span
+          const tread=Math.max(plankAt(along,z-.012),plankAt(along,z+.012))
+          lift=Math.max(lift,tread-u*slope+.001-b.position.y)
+        }
+        b.position.y+=lift
+      }else if(!trail){
+        // The rounded boot extends below the flat sole on the indoor floor.
+        b.position.y+=.001
+      }
       const leg=trousers[i]
       leg.position.set(b.position.x*.5,.071+b.position.y*.5,b.position.z)
       leg.rotation.z=Math.atan2(b.position.x,.042-b.position.y)
@@ -266,15 +297,17 @@ export function buildRiver(world:T.Group):Update {
     const alert=pulse(t,.05,.26,.56,.82)*(1-turn)
     const nod=pulse(t,.75,1.02,1.17,1.71)*(1-turn)
     const settle=pulse(f.t%16.7,10.4,11.9,13.4,14.7)*(1-turn)
-    // If the visitor reverses the dial in the doorway, he straightens
-    // through the lateral turn so the brim clears the open hinge.
-    const stoop=pulse(walk,5.33,5.98,7.27,7.61)*sin(heading*PI/180)**2
-    body.position.y=.071-.006*stoop
+    // Keep his knees bent under the lintel even if he turns sideways.
+    // Draw the brim back during a reversal so it misses the door jamb.
+    const crouch=pulse(walk,5.79,6.27,6.86,7.2)
+    const stoop=crouch*sin(heading*PI/180)**4
+    body.position.y=.071-.018*crouch
     // The leap starts on the +Z side of his stance and crosses
     // toward his nose. Follow it from the shoulders before dipping the cap.
     const follow=pulse(t,.025,.23,.81,1.52)*(1-turn)
     const crossing=ease(t,.21,.87)
-    body.rotation.z=-.143-.064*nod-.21*follow+.011*sin(f.t*1.65)-.37*stoop
+    const leanBack=pulse(walk,5.08,5.29,5.62,5.8)
+    body.rotation.z=-.143-.064*nod-.21*follow+.011*sin(f.t*1.65)-.20*stoop+.16*leanBack
     body.rotation.x=-.12+.11*settle+.052*active*sin(18*arrival)
     neck.rotation.z=-.66*follow
     face.rotation.z=.365+.13*alert-.39*nod+.06*settle-.35*turn

@@ -14,6 +14,14 @@ samples = max(1, (10 + fps - 1) // fps)
 trip = ["boatman.cap", "boathouse.door", "boatman", "river.pool"]
 # Cold hour, target hour, darkness, duration, optional interaction, framing anchors.
 cases = {
+    "current": (12.55, 12.55, 0, 5.5, "", ["Mill wheel", "river.pool", "Quarry plinth"]),
+    "moonlight": (0.25, 0.25, 1, 5.5, "", ["Moon pool surface", "Monolith"]),
+    "sill": (6.68, 6.82, 0.21, 10.6, "", ["Maple door", "maple"]),
+    "studio": (21, 22.2, 0.95, 6.8, "", ["Sienna", "Study door", "Fennec", "Loft door"]),
+    "tent": (19.5, 16.5, 0.25, 6.5, "", ["Daniel", "Daniel flap"]),
+    "meadow": (4, 9.5, 0, 8, "", ["bramble", "clover", "juniper", "Meadow burrow"]),
+    "burrow": (1, 14.4, 0, 10.6, "", ["Pip", "Milo", "Tea burrow"]),
+    "threshold": (22, 14.65, 0.06, 7, "", ["Mill door", "Cora", "Rowan"]),
     "watchdawn": (0, 4.35, 0.67, 5.75, "", ["Oriel", "Telescope", "Watch shelter"]),
     "watchfocus": (22, 22, 1, 3.8, "stars", ["Oriel", "Telescope"]),
     "watchlight": (7, 17.6, 0.24, 5.75, "", ["Oriel", "Telescope", "Watch shelter"]),
@@ -114,10 +122,16 @@ with sync_playwright() as pw:
             p.evaluate("window.points=[]")
 
         def take(i):
+            # Cross the wake-up threshold mid-stride and then turn back.
+            current = hour
+            if key == "sill":
+                time = i / fps
+                reverse = max(0, min(1, (time - 3.1) / 0.25, (5.0 - time) / 0.25))
+                current += (pre - hour) * reverse
             return p.evaluate(
                 "a=>window.rehearse(a)",
                 [
-                    hour,
+                    current,
                     dark,
                     samples,
                     tap if i == round((9.15 if key == "elder" else 0.55) * fps) else "",
@@ -133,14 +147,14 @@ with sync_playwright() as pw:
         pad_x, pad_y = (0.095, 0.086) if key.startswith("elder") else (0.13, 0.154)
         side = min(3400, w / (pad_x + max(x) - min(x)), h / (pad_y + max(y) - min(y)))
         if key == "library":
-            side *= 0.84
+            side *= 0.755
         rect = [
             side,
             side,
             (min(x) + max(x)) * side / 2 - w / 2,
             (min(y) + max(y)) * side / 2
             - h / 2
-            - (0.039 * side if key == "library" else 0),
+            - (0.064 * side if key == "library" else 0),
         ]
         print(key, rect, flush=True)
         reset(False)

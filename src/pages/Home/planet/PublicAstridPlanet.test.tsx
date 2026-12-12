@@ -162,3 +162,20 @@ it('keeps the last turned illustration during the live handoff', async () => {
   act(() => ready());
   expect(img.src).toEqual(dusk);
 });
+
+it('matches a still to local twilight before the first live frame', () => {
+  const session = createPublicAstridSkySession({
+    environment: { visible: true, reducedMotion: true, phone: false },
+    now: () => Date.UTC(2026, 11, 12, 12),
+  });
+  session.setSettings({ ...session.getSnapshot().settings, location: 'UTC', hours: 12 });
+  const ui = render(<PublicAstridPlanet session={session} live={false} />);
+  const img = ui.container.querySelector('img')!;
+  expect(img.style.filter).toBe('');
+  act(() => session.setManualHours(6.1));
+  const dim = img.style.filter;
+  const angle = img.src;
+  act(() => session.setManualHours(7.45));
+  expect(img.src).toBe(angle);
+  expect(img.style.filter).not.toBe(dim);
+});

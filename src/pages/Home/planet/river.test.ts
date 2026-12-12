@@ -3,6 +3,7 @@ import {describe,expect,it} from 'vitest'
 import * as T from 'three'
 import {buildRiver} from './river'
 import {score} from './score'
+import {collision} from './collisionProbe'
 
 const at=(hours:number)=>({hours,dawn:6,dusk:18,darkness:0})
 function river(hour:number,fps=60){
@@ -15,7 +16,7 @@ function river(hour:number,fps=60){
   const man=find('boatman'),bank=man.parent!
   const coat=find('boathouse.coat'),door=find('boathouse.door')
   const latitude=()=>Math.asin(bank.position.y/bank.position.length())*180/Math.PI
-  return {frame,run,turn,s,man,bank,coat,door,latitude,find}
+  return {world,frame,run,turn,s,man,bank,coat,door,latitude,find}
 }
 
 describe('riverbank',()=>{
@@ -212,4 +213,32 @@ it('keeps both ends of each boot above the porch boards on both trips',()=>{
     expect(samples).toBeGreaterThan(30)
     expect(low).toBeGreaterThan(-.001)
   }
+})
+
+it('clears the actual shed, swinging door and steps on entry, exit and reversals',()=>{
+  const {world,frame,turn,man,door}=river(12,30)
+  const shed=door.parent!
+  const feet=new T.Vector3()
+  let samples=0
+  // Sample the swinging panel and pivots more often than the walk.
+  // The last two reversals put the brim directly below the lintel.
+  for(const [hour,frames] of [[18,300],[12,300],[18,210],[12,30],[18,300],[12,63],[18,39],[12,300]]){
+    turn(hour)
+    for(let i=1;i<=frames;i++){
+      frame()
+      if(!man.visible)continue
+      const swinging=door.rotation.y>.15&&door.rotation.y<1.6
+      if(i%9!==0 && !(swinging&&i%2===0) && !(frames<=63&&i%3===0))continue
+      world.updateMatrixWorld(true)
+      shed.worldToLocal(man.getWorldPosition(feet))
+      if(feet.z>.30)continue
+      const hit=collision(man,shed)
+      if(hit){
+        const where=shed.worldToLocal(hit.point).toArray().join(', ')
+        throw Error(`Boatman intersects shed at ${where}, hour ${hour}, frame ${i} of ${frames}`)
+      }
+      samples++
+    }
+  }
+  expect(samples).toBeGreaterThan(50)
 })

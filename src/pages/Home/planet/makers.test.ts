@@ -1,3 +1,5 @@
+import {collision} from './collisionProbe'
+import {buildRiver} from './river'
 import {elevation} from './relief'
 import {describe,expect,it} from 'vitest'
 import {Group,Matrix4,Mesh,Quaternion,Vector3} from 'three'
@@ -216,4 +218,52 @@ it('clears the wheel on departure and the high bank at both ends of the bridge c
     expect(wheelGap).toBeGreaterThan(0)
     expect(bankGap).toBeGreaterThan(0)
   }
+})
+
+describe('solid buildings on the mill route',()=>{
+  it.each(['mill','cottage'])('clears the %s on both trips and when turning back',stage=>{
+    const world=new Group(),update=buildMakers(world),s=score(sky(12))
+    const {f}=s
+    const mill=stage==='mill'
+    const workers=['Cora','Rowan'].map(n=>world.getObjectByName(n)!)
+    const buildings=[world.getObjectByName(mill?'Water mill':'Makers’ cottage')!]
+    if(mill){
+      // The service path rounds the far post of the neighbouring boathouse.
+      const river=buildRiver(world)
+      river(f)
+      buildings.push(world.getObjectByName('boathouse.door')!.parent!)
+    }
+    function check(){
+      update(f)
+      world.updateMatrixWorld(true)
+      for(const actor of workers)for(const building of buildings){
+        const hit=collision(actor,building)
+        if(hit)throw new Error([actor.name,hit.actor.name,building.name||'boathouse',f.home,
+          f.away?'inbound':'outbound',building.worldToLocal(hit.point).toArray()].join(' '))
+      }
+    }
+    // Sweep each region in both directions. The mill is stopped here, so
+    // neither worker should have a paw braced against a moving spoke.
+    const start=mill?0:7,end=mill?5.4:16
+    f.dt=1/10
+    for(const away of [true,false]){
+      f.away=away
+      for(let i=0;i<=(end-start)*10;i++){
+        f.home=away?start+i/10:end-i/10
+        check()
+      }
+    }
+    // Reverse right beside the wheel, in the arch and in the sleeping room.
+    // These are actual 180 degree sweeps. Checking only the endpoints misses
+    // the long tail crossing sideways through the jamb.
+    const turns=mill?[1.32,1.8,2.1,2.82,3.55,4.35]:[7.62,8.35,9.3,9.98,10.22,10.63,11.27,12.12,12.72,13.4]
+    f.dt=.07
+    for(const h of turns){
+      f.home=h
+      for(const away of [true,false]){
+        f.away=away
+        for(let i=0;i<5;i++){f.t+=f.dt;check()}
+      }
+    }
+  },15000)
 })

@@ -14,22 +14,24 @@ function disc(g:T.Group,color:number,x:number,y:number,z:number,r:number,w:numbe
 }
 
 function millwork(world:T.Group){
-  const site=anchor(world,0,42,-7)
+  const site=anchor(world,1.8,41.25,-7)
+  site.name="Water mill"
   hit(site,'mill')
   const banks=group(site)
   // Narrow headrace, two dry stones for the workers, and a weathered timber bearing.
   ball(banks,0x39949b,0,-.013,.002,.187,.055,.274)
   for(const s of [-1,1]){
     const x=s>0?.161:-.18, z=s>0?.106:.012
-    ball(banks,rock[1],x,-.011,z,.148,.053,.105).rotateY(s*.33)
+    ball(banks,rock[1],x,-.011,z,.143,.048,.093).rotateY(s*.33)
     for(let i=0;i<5;i++){
-      const dz=-.115+i*.056
+      const dz=-.115+i*.055
       ball(banks,rock[(i+(s+1))%4],s*(.083+Math.sin(i)*.01),-.006,dz,.064,.046,.069).rotateY(i*.63)
     }
     for(let i=0;i<6;i++){
-      const dx=x+s*.054*Math.sin(i*1.25), dz=z+.069*Math.cos(i*1.25)
+      const dx=x+s*.086*(.85+.15*Math.sin(i*1.25))
+      const dz=s>0?-.086+.054*Math.cos(i*1.25):z+.104*Math.cos(i*1.25)
       ball(banks,i%2?0xa9b441:0x819442,dx,-.015,dz,.042,.034,.036)
-      if(i%3===0)ball(banks,0xffcb53,dx,.008,dz,.014,.024,.016)
+      if(i%3===(s>0?1:0))ball(banks,0xffcb53,dx,.001,dz,.014,.016,.016)
     }
     box(banks,oak,s*.036,.035,-.086,.014,.083,.018).rotation.z=s*.48
     box(banks,rock[2],s*.06,.011,.078,.042,.034,.039)
@@ -58,7 +60,7 @@ function millwork(world:T.Group){
   disc(wheel,endgrain,0,0,.074,.014,.013)
   box(banks,0x734423,0,.085,.078,.147,.018,.021)
   box(banks,honey,.04,.116,.048,.017,.108,.019).rotateZ(.79).rotateX(-.52)
-  const pin=group(site,.075,.091,.087)
+  const pin=group(site,.049,.071,.087)
   disc(pin,iron,0,0,0,.021,.022)
   disc(pin,endgrain,0,0,.014,.013,.01)
   box(pin,0xd97536,.011,.007,.021,.017,.041,.01)
@@ -80,7 +82,7 @@ function turfBank(wall:T.Group){
     for(const v of [a,b,c,a,c,d]){
       positions.push(v.x,v.y,v.z)
       colors.push(light.r,light.g,light.b)
-      uv.push(.51+v.x*1.52+.32*v.y,.71+v.z*1.8-.39*v.y)
+      uv.push(.51+v.x*1.52+1.24*v.y,.71+v.z*1.8-.71*v.y)
     }
   }
   const rings:T.Vector3[][]=[]
@@ -99,11 +101,16 @@ function turfBank(wall:T.Group){
         ring.push(new T.Vector3(rootX+(frontX-rootX)*w,rootY+(frontY-rootY)*w,frontZ-.019*(1-w)))
       }else{
         const t=(j-3)/10
-        const rise=.016*Math.sin(pi*t*1.41)-.31*ease(t,.49-.07*k,1)
-        const shear=Math.sin(t*pi)*(.075*u-.016+.013*Math.sin(10*t+u))
-        const y=frontY+rise+(.018*Math.cos(t*7+i*.36)+.004*Math.sin(52*t+2*i))*Math.sin(t*pi)
-        const z=frontZ-(.437+.014*Math.cos(i*.61))*t+.085*k*k*t
-        ring.push(new T.Vector3(frontX+shear,y,z))
+        const rise=.016*Math.sin(pi*t*1.41)-.31*ease(t,.61-.04*k,1)
+        const shear=Math.sin(t*pi)*(.028*u-.012+.009*Math.sin(10*t+u))
+        const rim=ease(t,0,.21)*(1-ease(t,.66,.94))
+        // The root cellar broadens under the sod. Roll the shoulders down
+        // close to the edge, with the longer bank running out behind it.
+        const crown=.209-.012*u-.287*k**4.9
+        const y=frontY+(crown-frontY)*rim+rise
+          +(.012*Math.cos(t*7+i*.36)+.004*Math.sin(52*t+2*i))*Math.sin(t*pi)
+        const z=frontZ-(.506+.014*Math.cos(i*.61))*t+.057*k*k*t
+        ring.push(new T.Vector3(frontX+shear-.025*u*k**2*ease(t,.6,.87),y,z))
       }
     }
     rings.push(ring)
@@ -113,6 +120,26 @@ function turfBank(wall:T.Group){
       const tone=j<2?0x593721:j===2?0x93633b:j===3?0x7b8231:grass[(i+j*3)%grass.length]
       const falloff=1-.32*ease(Math.abs(i-9),4,10)
       quad(old[i],old[i+1],ring[i+1],ring[i],tone,falloff*(1.1+.08*Math.sin(i+j*3)))
+    }
+  }
+  // Three uneven runners hang down over the retaining stones. The leaves
+  // follow the actual outer facets of the roof as its shoulder turns.
+  const ivy=[0x57722c,0x748b36,0x94a540,0x8a9b39,0x6a8034]
+  for(const [row,length] of [[5,7],[6,4],[8,9],[9,5]]){
+    const crown=rings[row][18],lip=rings[row][19],edge=rings[row][20]
+    let prev=crown.clone()
+    for(let i=0;i<length;i++){
+      const p=i<4?crown.clone().lerp(lip,(i+1)/4):lip.clone().lerp(edge,(i-3)/7)
+      p.x+=.002
+      p.z+=.006*Math.sin(i+row)
+      const mid=p.clone().lerp(prev,.5)
+      const stem=cyl(wall,0x5b6222,mid.x,mid.y,mid.z,.004,p.distanceTo(prev),.004)
+      stem.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),prev.sub(p).normalize())
+      for(const s of [-1,1]){
+        const leaf=ball(wall,ivy[(i*3+row+(s>0?1:0))%5],p.x+.002,p.y+.004*s,p.z+s*.008,.008,.023,.014)
+        leaf.rotateX(s*-.67).rotateZ(.27*Math.cos(i))
+      }
+      prev=p
     }
   }
   const terrain=new T.BufferGeometry()
@@ -167,26 +194,39 @@ function turfBank(wall:T.Group){
 }
 
 function cottage(world:T.Group){
-  const home=anchor(world,-37,31,-24)
+  const home=anchor(world,-40,31,-24)
+  home.name="Makers’ cottage"
   hit(home,'mill')
   const wall=group(home)
-  box(wall,iron,0,.036,-.113,.191,.102,.015)
-  disc(wall,iron,0,.077,-.113,.091,.015)
-  box(wall,oak,0,-.007,-.009,.187,.024,.219)
+  // Keep a narrow arched mouth and widen into a sleeping chamber behind it.
+  box(wall,iron,0,.044,-.208,.271,.106,.012)
+  box(wall,oak,0,-.007,-.054,.275,.024,.309)
   for(const s of [-1,1]){
-    box(wall,0x704024,s*.097,.046,-.009,.018,.116,.21)
-    ball(wall,0xa97b4d,s*.041,.006,-.03,.083,.012,.115)
+    box(wall,0x704024,s*.144,.031,-.066,.012,.103,.265)
+    ball(wall,0xa97b4d,s*.041,.003,-.03,.083,.01,.115)
     box(wall,0x8e5732,s*.091,.041,.092,.019,.099,.034)
     box(wall,iron,s*.091,.025,.092,.02,.008,.036)
   }
   for(let i=0;i<15;i++){
     const arch=group(wall,0,.079,0)
     arch.rotation.z=(i-7)*pi/14
-    box(arch,0x613720,0,.09,-.004,.022,.015,.19)
+    box(arch,0x613720,0,.09,.076,.022,.015,.046)
     box(arch,i%2?0x925228:0xa36236,0,.086,.093,.021,.014,.026)
     if(i%3===1) disc(arch,endgrain,0,.086,.108,.003,.003)
   }
   turfBank(wall)
+  // Courses of old fieldstone hold the eastern lip. Let the sod and
+  // a trailing vine bury the larger stones, leaving the low ones bare.
+  const shale=[0x92846a,0xa39577,0x89765f,0x887963,0xb19c78]
+  for(let row=0;row<4;row++){
+    for(let i=0;i<6;i++){
+      const z=-.182+.042*i+(row%2)*.018
+      const x=.151+.006*Math.cos(3.2*i+row)-.002*row
+      const y=-.017+.029*row+.003*Math.sin(5.1*i+row)
+      const block=ball(wall,shale[(2*i+row)%5],x,y,z,.034,.039,.061)
+      block.rotateX(.25*Math.sin(i+row)).rotateY(.18*Math.cos(4*i))
+    }
+  }
   // An old square post, crooked lantern arm and a worn tread on the uphill side.
   box(wall,0x734227,-.156,.069,.14,.012,.176,.015).rotateZ(.07)
   box(wall,honey,-.177,.142,.14,.07,.009,.012).rotateZ(.06)
@@ -196,9 +236,9 @@ function cottage(world:T.Group){
     const x=-.15+.043*Math.sin(4.21*i),z=.111-.023*i
     ball(wall,rock[i%4],x,.003,z,.036+.007*i,.03+.001*i,.049)
   }
-  ball(wall,rock[2],0,-.007,.132,.19,.031,.072)
-  box(wall,honey,.123,.088,.106,.016,.014,.049)
-  const mitten=group(home,.123,.088,.131)
+  ball(wall,rock[2],0,-.011,.132,.19,.031,.072)
+  box(wall,honey,.119,.106,.1,.016,.014,.04)
+  const mitten=group(home,.119,.106,.12)
   ball(mitten,0xa34129,0,-.021,0,.024,.037,.015)
   ball(mitten,0xa34129,-.012,-.018,0,.014,.018,.014)
   box(mitten,endgrain,0,-.005,0,.025,.01,.018)
@@ -214,7 +254,7 @@ function cottage(world:T.Group){
   box(door,oak,.08,.037,.021,.005,.039,.005)
   box(door,oak,.08,.037,.021,.039,.005,.005)
   door.remove(porthole)
-  const glow=ball(home,0xffbb46,0,.118,-.098,.081,.06,.02)
+  const glow=ball(home,0xffbb46,0,.118,-.193,.081,.06,.02)
   const lamp=box(home,0xffcf53,-.195,.103,.14,.028,.037,.026)
   for(const y of [.082,.123]) box(wall,iron,-.195,y,.14,.034,.006,.031)
   for(const side of [-1,1])box(wall,iron,-.195+side*.014,.103,.152,.003,.037,.003)
@@ -234,18 +274,19 @@ function local(g:T.Group,t:number,x:number,y:number,z:number,onTrail=false):Stop
 }
 function buildJourney(site:T.Group,home:T.Group,cora:boolean){
   const stops:Stop[] = cora ? [
-    local(site,1.05,-.18,.016,.012),local(site,1.82,-.127,.013,-.113,true),
-    local(site,2.50,-.018,.001,-.164,true),local(site,3.04,.113,.013,-.125,true),
-    local(site,3.82,.145,.013,.053)
-  ]:[local(site,2.73,.161,.016,.106),local(site,3.06,.152,.008,.154,true)]
+    local(site,1.05,-.18,.016,.012),local(site,1.54,-.163,.031,-.088),local(site,1.98,-.085,.031,-.133),
+    local(site,2.50,-.008,.024,-.191),local(site,3.04,.16,.021,-.131),
+    local(site,3.82,.171,.018,.062),local(site,4.15,.167,.019,.177)
+  ]:[local(site,2.73,.161,.016,.106),local(site,3.14,.166,.019,.177)]
   const delay=cora?.94:0
   const side=cora?1:-1
   const path:Stop[]=[
     [3.47,7,32,.007],[4.31,3,25,.007],[5.64,-10,22,.007],
-    [6.45,-17,18,.008],[7.73,-23,28,.008],
-    local(home,8.35,.191,-.016,.093,true),local(home,8.89,.123,-.026,.218,true),
-    local(home,9.36,.039,-.026,.255,true),
-    local(home,9.78,.013,.009,.161),local(home,10.29,.013,.006,.062),
+    [6.08,-13.6,17.4,.011],[6.26,-15.5,16.9,.012],
+    [6.45,-17,18,.012],[7.73,-23,28,.014],[7.93,-27.1,27.15,.021],
+    local(home,8.47,.212,-.016,.092,true),local(home,8.89,.161,-.026,.217,true),
+    local(home,9.36,.032,-.026,.258,true),
+    local(home,9.78,.001,.009,.161),local(home,10.29,0,.009,.062),
     local(home,11.1,side*.039,.011,-.05)
   ]
   for (const [t,x,y,z] of path) stops.push([t+delay,x,y,z])
@@ -282,7 +323,7 @@ function buildJourney(site:T.Group,home:T.Group,cora:boolean){
     const travel=ease(t,stops[0][0]-.59,stops[0][0])
     let face=angles[0]
     for(let i=1;i<angles.length;i++){
-      const corner=stops[i][0]
+      const corner=stops[i][0]+(stops[i][0]===7.73+delay?.14*returning:0)
       if(t<corner-.21)break
       face=turn(face,angles[i],ease(t,corner-.21,corner+.21))
     }
@@ -295,7 +336,7 @@ function buildJourney(site:T.Group,home:T.Group,cora:boolean){
     // Lift the rear paw over the lip before it takes the slope of the ramp.
     // Follow the planks into each bank. On the west side the last tread
     // rises into the ground, so the shoulders crest before the hind paws.
-    const lip=.008*pulse(t-delay,6.17,6.4,6.47,6.66)+.016*pulse(t-delay,7.11,7.48,7.72,7.97)
+    const lip=.016*pulse(t-delay,6,6.24,6.47,6.74)+.018*pulse(t-delay,7.11,7.48,7.91,8.17)
     place(g,p.lon,p.lat,yaw,p.h+lip)
     if(travel<1) g.quaternion.slerp(stance,1-ease(travel,0,.52))
     const bridge=(t-delay-6.45)/1.28
@@ -337,8 +378,36 @@ function buildJourney(site:T.Group,home:T.Group,cora:boolean){
       }
       tailLift=Math.min(.45,tailLift)*ease(t,stops[0][0],stops[0][0]+.31)*(1-ease(pathTime,9.78,10.02))
     }
-    return {step:2*pi*cycle,walk,travel,tailLift}
+    // The front paw reaches well past the hips. At a bank or a change
+    // of grade, land on the rising path instead of tracing the hip plane.
+    const forepaw=(side:number):[number,number,number]|undefined=>{
+      if(walk<.999||travel<1||pathTime>=9.78)return
+      const phase=((cycle+(side>0?.5:0))%1+1)%1
+      const x=.04+.0425*(.5-2*Math.min(phase,1-phase)),z=.019*side
+      const air=phase<.5?0:Math.sin(phase*2*pi)**2*.013
+      const lift=Math.max(0,support(g,x,z)+.007)*(1-ease(pathTime,9.55,9.78))
+      return [x,.007+Math.max(air,lift),z]
+    }
+    return {step:2*pi*cycle,walk,travel,tailLift,near:forepaw(1),far:forepaw(-1)}
   }
+}
+
+// Fold the long tip up behind the hip on tight turns. Bend the skin around
+// an arc, preserving the length and thickness of the tail beside the handrail.
+function tuckTail(tail:T.Mesh,amount:number){
+  if(amount<.001)return
+  const p=tail.geometry.attributes.position
+  const radius=.032/amount
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
+    const s=-x-.027
+    if(s<=0)continue
+    const a=s/radius
+    const across=(y-.025)*.96+z*.28
+    const bend=(1-Math.cos(a))*(radius-across)
+    p.setXYZ(i,-.027-Math.sin(a)*(radius-across),y+.96*bend,z+.28*bend)
+  }
+  p.needsUpdate=true
 }
 
 export function buildMakers(world:T.Group):Update{
@@ -351,7 +420,7 @@ export function buildMakers(world:T.Group):Update{
     const character=mink(walker,cora?0xd37431:0xb55a24)
     // The fourth mink child is the separate tail skin. Its first ring
     // stays at the walking hip while the tip follows the bank.
-    const tail=character.root.children[3]
+    const tail=character.root.children[3] as T.Mesh
     tail.name=walker.name+'.tail'
     tail.pivot=new T.Vector3(-.027,.037,0)
     return {walker,cora,character,tail,journey:buildJourney(site,home,cora)}
@@ -371,11 +440,11 @@ export function buildMakers(world:T.Group):Update{
     wheel.rotation.z=-pi*.5*ease(t,2,4.23)+.115*ease(t,4.23,4.74)-.048*ease(t,4.74,5.25)-rotation-.17*tap
     pin.rotation.z=-.66*(1-fixed)+.18*pulse(t,9.53,10.17,10.54,10.87)+.09*tap
     pin.position.z=.087-.009*fixed
-    gate.position.y=.045*(1-ease(h,0,2.31))
+    gate.position.y=.045-.068*ease(h,0,1.92)
     // The wedge of light narrows, stops for the trailing tail, then closes.
     const inbound=pulse(h,8.05,9.12,11.47,12.15)+.43*pulse(h,11.61,12.06,12.53,13.35)
     const doorOpen=inbound+(pulse(h,7.99,8.83,12.32,13.21)-inbound)*returning
-    door.rotation.y=-1.9*doorOpen
+    door.rotation.y=-2.03*doorOpen
     const rockAge=age<1.6?age:h-13.25
     mitten.rotation.z=h>0 && rockAge>=0 && rockAge<1.6?Math.sin(10*rockAge)*.48*Math.exp(-2*rockAge):0
     const warmth=1-ease(h,16.3,18.75)
@@ -387,8 +456,9 @@ export function buildMakers(world:T.Group):Update{
       // Let Rowan lead by a full body and tail along the narrow bank.
       // Ease back into the original marks at the doorstep and the wheel.
       const lead=cora?-.54*pulse(h,3.23,5.17,9.79,11.97):0
-      const {step,walk,travel,tailLift}=journey(walker,h+lead,returning)
+      const {step,walk,travel,tailLift,near,far}=journey(walker,h+lead,returning)
       const work=1-travel,night=h-(cora?.94:0)
+      const path=night+lead,turning=Math.sin(returning*pi)
       const interest=cora?pulse(t,5.4,6.45,7.16,7.98):pulse(t,6.75,7.12,7.83,8.52)
       const glance=cora?pulse(t,14.4,14.94,16.25,17.38):ease(t,15,15.65)
       const retry=cora?pulse(t,17.17,17.91,18.1,18.83):0
@@ -398,9 +468,9 @@ export function buildMakers(world:T.Group):Update{
       // Cora's near paw sits on the tilted oak rim, Rowan's on the bearing.
       const lean=(cora?.32:.22)*reach
       character.root.position.x=(cora?.019:.009)*reach
-      const pawX=.021+((cora?.074:.069)-.021)*reach
+      const pawX=.021+((cora?.074:.0614)-.021)*reach
       const pawY=.044+((cora?.081:.072)-.044)*reach
-      const settle=ease(night,11.46,12.61)
+      const settle=Math.max(ease(night,11.46,12.61),turning*pulse(path,9.3,9.83,11.37,12.39))
       const rest=ease(night,12.84,15.43)
       const sniff=pulse(night,11.54,12.15,12.47,13)*(1-returning)
       const stretch=pulse(night,11.36,11.92,12.23,13.1)*returning
@@ -410,15 +480,29 @@ export function buildMakers(world:T.Group):Update{
       tail.rotation.y=-(cora?.42*returning:.24*(1-returning))*pulse(h,10.43,10.78,11.31,11.67)
       character.pose({
         time:f.t+(cora?.28:0),step,walk,lean:lean+.47*sniff+.68*stretch,
-        look:work*(-.06+.35*interest+.24*retry+.1*glance+.03*hold)+scent-.35*sniff+.31*stretch,
-        turn:work*((cora?-.65:.71)*glance+.19*interest+(cora?-.24:.43)*hold)+.56*pulse(night,9.05,9.47,9.7,10.05),
+        look:work*(-.06+.35*interest+.24*retry+.1*glance+.03*hold)+scent-.35*sniff+.31*stretch+.94*turning*pulse(path,7.77,8.05,8.54,8.85),
+        turn:work*((cora?-.65:.71)*glance+.19*interest+(cora?-.24:.43)*hold)+.56*pulse(night,9.05,9.47,9.7,10.05)+1.08*turning*pulse(path,7.83,8.05,8.47,8.7),
         sit:work*(cora?ease(t,22,23.44):ease(t,19.86,21.04))*(1-tap)*(1-ease(h,0,.69))+settle,
-        reach:reach+.66*stretch,curl:rest,
+        reach:reach+.66*stretch,curl:rest,paw:near,farPaw:far,
         ...(reach>.001?{
           paw:[pawX,pawY,cora?.018-.029*reach:.012] as [number,number,number],
           farPaw:[pawX,pawY-.006,cora?-.024-.009*reach:-.008] as [number,number,number]
         }:{})
       })
+      // Bend the tail close to the back around posts and doorways.
+      // On the narrow span it goes upright to clear both guardrails.
+      const onSpan=pulse(path,4.92,5.27,7.49,7.88)
+      const tight=Math.max(
+        ease(turning,0,.39)*pulse(h,cora?.6:2.33,cora?1:2.64,4.87,5.3),
+        ease(turning,0,.39)*pulse(path,4.87,5.25,11.97,12.84),
+        pulse(path,7.09,7.38,8.15,8.56),
+        cora?returning*pulse(h,11.75,12.15,13.87,14.53):0,
+        cora?pulse(h,1.05,1.32,2.77,3.08):0
+      )
+      tail.rotation.z-=.84*tight
+      const high=onSpan*Math.max(ease(turning,0,.26),.65*pulse(path,5.18,5.46,6.31,6.69))
+      tail.rotation.z+=(-1.58-tail.rotation.z)*high
+      tuckTail(tail,tight*(1-high))
     }
   }
 }

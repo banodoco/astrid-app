@@ -10,7 +10,8 @@ const download = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/runtime/browserDownloadRuntime.ts', () => ({ downloadBlobAsFile: download }));
 beforeEach(() => download.mockClear());
 
-const mediaSha = 'b'.repeat(64);
+// SHA-256 of the 12-byte "media-stream" payload the export tests serve.
+const mediaSha = 'dd78e962e96c55a0ca2a1f16bfcda82991de1f31b699c3839cf8d1121fce18c8';
 const artifactDigest = 'sha256:' + 'a'.repeat(64);
 
 function preparedJson(media = true) {
@@ -200,6 +201,86 @@ describe('timeline transfer workflows', () => {
     expect(errors).toContain("Couldn't export T: disk full");
     expect(cancelled).toBe(true);
     expect(pulls).toBeLessThanOrEqual(3);
+  });
+
+  function servedMediaPlan(sha = mediaSha, size = 12) {
+    return { manifest: { format: 'astrid.timeline/1', media: [{ sha256: sha, size }], elements: [], transcripts: [] }, timeline: {}, transcripts: {}, media: [{ sha256: sha, size }] };
+  }
+
+  function streamedMediaClient() {
+    return {
+      listCapabilities: vi.fn(async () => ({ items: [{ capability_id: 'rendering.timeline_export_plan', definition_digest: 'sha256:cap', status: 'ready', estimated_scratch_bytes: 0, estimated_output_bytes: 1 }], next_cursor: null })),
+      admitTask: vi.fn(async () => ({ task_id: 'export-task', state: 'succeeded' })),
+      getTask: vi.fn(),
+      listManagedOutputs: vi.fn(async () => ({ items: [{ output_port: 'plan', digest: artifactDigest }], next_cursor: null })),
+      ingestProjectObject: vi.fn(), listProjectObjects: vi.fn(), importTimeline: vi.fn(),
+    };
+  }
+
+  function streamedMediaFetch(plan: Record<string, unknown>, sha: string, chunks: Uint8Array[]) {
+    return vi.fn(async (input: RequestInfo | URL) => String(input).endsWith(sha)
+      ? new Response(new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); } }))
+      : new Response(JSON.stringify(plan))) as typeof fetch;
+  }
+
+  const mediaToast = (errors: string[]) => ({ loading: () => 'toast', update: () => undefined, success: () => undefined, warning: () => undefined, error: (_message: string, _id: unknown, description?: string) => errors.push(description ?? '') });
+
+  it('refuses same-size substituted media bytes before downloading', async () => {
+    const errors: string[] = [];
+    // "substituted!" is 12 bytes, the plan's declared size, with different contents.
+    await exportTimelineArchive({ projectId: 'p', timelineId: 't', timelineName: 'T', flushPendingSave: async () => undefined }, {
+      client: streamedMediaClient() as never,
+      fetchImpl: streamedMediaFetch(servedMediaPlan(), mediaSha, [new TextEncoder().encode('substituted!')]),
+      toast: mediaToast(errors),
+    });
+    expect(errors.join(' ')).toContain('Media object SHA-256 digest did not match its export plan.');
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('aborts the save destination without closing it when streamed media digest differs', async () => {
+    let aborted = false;
+    let closed = false;
+    (globalThis as typeof globalThis & { showSaveFilePicker?: unknown }).showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => new WritableStream<Uint8Array>({ write() { return undefined; }, abort() { aborted = true; }, close() { closed = true; } }),
+    }));
+    const errors: string[] = [];
+    await exportTimelineArchive({ projectId: 'p', timelineId: 't', timelineName: 'T', flushPendingSave: async () => undefined }, {
+      saveAs: true, client: streamedMediaClient() as never,
+      fetchImpl: streamedMediaFetch(servedMediaPlan(), mediaSha, [new TextEncoder().encode('substituted!')]),
+      toast: mediaToast(errors),
+    });
+    expect(errors.join(' ')).toContain('Media object SHA-256 digest did not match its export plan.');
+    expect(aborted).toBe(true);
+    expect(closed).toBe(false);
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('refuses truncated streamed media before downloading', async () => {
+    const errors: string[] = [];
+    await exportTimelineArchive({ projectId: 'p', timelineId: 't', timelineName: 'T', flushPendingSave: async () => undefined }, {
+      client: streamedMediaClient() as never,
+      fetchImpl: streamedMediaFetch(servedMediaPlan(), mediaSha, [new TextEncoder().encode('media-')]),
+      toast: mediaToast(errors),
+    });
+    expect(errors.join(' ')).toContain('Media object size did not match its export plan.');
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('verifies streamed media delivered in chunks unaligned to the digest block', async () => {
+    const payload = new TextEncoder().encode('streamed-media-'.repeat(14));
+    const sha = createHash('sha256').update(payload).digest('hex');
+    const plan = servedMediaPlan(sha, payload.byteLength);
+    const chunks = [payload.subarray(0, 63), payload.subarray(63, 64), payload.subarray(64, 129), payload.subarray(129)];
+    const errors: string[] = [];
+    await exportTimelineArchive({ projectId: 'p', timelineId: 't', timelineName: 'T', flushPendingSave: async () => undefined }, {
+      client: streamedMediaClient() as never,
+      fetchImpl: streamedMediaFetch(plan, sha, chunks),
+      toast: mediaToast(errors),
+    });
+    expect(errors).toEqual([]);
+    expect(download).toHaveBeenCalledTimes(1);
+    const exported = await readStoredZip(download.mock.calls[0]![0] as Blob);
+    expect(await exported.find((entry) => entry.name === `media/${sha}`)!.blob.text()).toBe(new TextDecoder().decode(payload));
   });
 
   it('does not export after a save failure and applies the named large-archive fallback rule', async () => {

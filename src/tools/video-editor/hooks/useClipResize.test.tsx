@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { useClipResize, type ClipEdgeResizeSession } from './useClipResize';
+import { useClipResize, type ClipEdgeResizeSession, type OccurrenceWindowResizeContext } from './useClipResize';
 import { computeResizePreview, resolveClipEdgeResizeContext } from './useClipResizeGesture.helpers';
 import type { ClipRetimeMode } from '../lib/source-clip-resize';
 import { applyClipEdgeMove, type ClipEdgeResizeContext, type ResizeDir } from '../lib/resize-math';
@@ -764,5 +764,96 @@ describe('useClipResize — naming a single-clip trim for the local save', () =>
     });
     expect(applyEdit).toHaveBeenCalledOnce();
     expect(applyEdit.mock.calls[0][1]?.gestureBasis).toBeUndefined();
+  });
+});
+
+describe('useClipResize — occurrence end edge (SWN-4 occurrence-window basis)', () => {
+  const FPS = 24;
+  function occurrenceData(): TimelineData {
+    const config: TimelineConfig = {
+      output: { resolution: '1920x1080', fps: FPS, file: 'out.mp4' },
+      tracks: [{ id: 'v1', kind: 'visual', label: 'Video' }, { id: 'v2', kind: 'visual', label: 'Spare' }],
+      clips: [
+        ...['u1', 'u2'].map((id, index) => ({
+          id: `${id}:alpha-video`, track: 'v1', clipType: 'hold' as const, at: index * 3, hold: 3,
+          app: { canonical: { occurrenceId: id, rawClipId: 'alpha-video', clipRef: `occurrence:${id}/clip:alpha-video` } },
+        })),
+        { id: 'parent-clip', track: 'v2', clipType: 'hold' as const, at: 0, hold: 2 },
+      ],
+    };
+    const rowData = configToRows(config);
+    return {
+      config, configVersion: 1, registry: { assets: {} }, resolvedConfig: { ...config, registry: {} },
+      rows: rowData.rows, meta: rowData.meta, effects: rowData.effects, assetMap: {}, output: config.output,
+      tracks: config.tracks ?? [], clipOrder: rowData.clipOrder, signature: '', stableSignature: '',
+    } as unknown as TimelineData;
+  }
+  const occurrenceSession = (occurrenceId: string, clipId: string, index: number): ClipEdgeResizeSession => {
+    const context: OccurrenceWindowResizeContext = {
+      kind: 'occurrence', occurrenceId, trackId: 'v1', clipId,
+      initialStart: index * 3, initialEnd: index * 3 + 3, initialDurationMs: 3000, fps: FPS,
+    };
+    return { pointerId: 1, rowId: 'v1', clipId, edge: 'right', cursorOffsetPx: 0,
+      initialBoundaryTime: context.initialEnd, context, siblingTimes: [] };
+  };
+  function endOccurrenceResize(session: ClipEdgeResizeSession, end: number, cancelled = false) {
+    const data = occurrenceData();
+    const applyEdit = vi.fn<Parameters<TimelineApplyEdit>>();
+    const { result } = renderHook(() => useClipResize({ dataRef: { current: data }, applyEdit }));
+    const start = (session.context as OccurrenceWindowResizeContext).initialStart;
+    act(() => {
+      result.current.onClipEdgeResizeEnd({ session, updates: [{ clipId: session.clipId, start, end }], cancelled });
+    });
+    return { applyEdit, data };
+  }
+
+  it("u2's end 12 frames left calls applyEdit once with { kind: 'occurrence-window', occurrenceId: 'u2', durationMs: 2500 } and the clip id", () => {
+    const { applyEdit, data } = endOccurrenceResize(occurrenceSession('u2', 'u2:alpha-video', 1), 6 - 12 / FPS);
+    expect(applyEdit).toHaveBeenCalledOnce();
+    const [mutation, options] = applyEdit.mock.calls[0];
+    expect(options?.gestureBasis).toEqual({
+      kind: 'occurrence-window', occurrenceId: 'u2', durationMs: 2500, clipId: 'u2:alpha-video',
+      config: data.config, registry: data.registry,
+    });
+    expect(options?.transactionId).toEqual(expect.any(String));
+    // No clip moves: the edit carries the timeline's own groups and nothing else.
+    expect(mutation).toEqual({ type: 'pinnedShotGroups', pinnedShotGroups: [] });
+  });
+
+  it('snaps the end to a whole frame before naming whole milliseconds', () => {
+    const { applyEdit } = endOccurrenceResize(occurrenceSession('u2', 'u2:alpha-video', 1), 5.5 + 0.3 / FPS);
+    expect(applyEdit.mock.calls[0][1]?.gestureBasis).toMatchObject({ durationMs: 2500 });
+    const oneFrame = endOccurrenceResize(occurrenceSession('u2', 'u2:alpha-video', 1), 3 + 1 / FPS);
+    expect(oneFrame.applyEdit.mock.calls[0][1]?.gestureBasis).toMatchObject({ durationMs: 42 });
+  });
+
+  it.each([
+    ['a cancelled drag', 5.5, true],
+    ['a drag right past the window', 6.5, false],
+    ['an unchanged end', 6, false],
+    ['an end within half a frame of the current end', 6 - 0.4 / FPS, false],
+    ['an end at the start (zero length)', 3, false],
+    ['an end before the start', 2, false],
+  ])('%s calls nothing', (_name, end, cancelled) => {
+    const { applyEdit } = endOccurrenceResize(occurrenceSession('u2', 'u2:alpha-video', 1), end, cancelled);
+    expect(applyEdit).not.toHaveBeenCalled();
+  });
+
+  it("never sends u2's window for u1's member clip, nor for a clip that belongs to no occurrence", () => {
+    expect(endOccurrenceResize(occurrenceSession('u2', 'u1:alpha-video', 1), 5.5).applyEdit).not.toHaveBeenCalled();
+    expect(endOccurrenceResize(occurrenceSession('u2', 'parent-clip', 1), 5.5).applyEdit).not.toHaveBeenCalled();
+    const u1 = endOccurrenceResize(occurrenceSession('u1', 'u1:alpha-video', 0), 2.5).applyEdit;
+    expect(u1).toHaveBeenCalledOnce();
+    expect(u1.mock.calls[0][1]?.gestureBasis).toMatchObject({ kind: 'occurrence-window', occurrenceId: 'u1', durationMs: 2500, clipId: 'u1:alpha-video' });
+  });
+
+  it('the preview clamps an occurrence end to the current window and one frame', () => {
+    const session = occurrenceSession('u2', 'u2:alpha-video', 1);
+    const at = (seconds: number) => computeResizePreview(session, seconds * 100, (pixel) => pixel / 100, 100, 1 / FPS);
+    expect(at(5.5).updates).toEqual([{ clipId: 'u2:alpha-video', start: 3, end: 5.5 }]);
+    expect(at(7).updates[0].end).toBe(6);
+    expect(at(0).updates[0].end).toBeCloseTo(3 + 1 / FPS, 9);
+    // Only the occurrence frame previews; no member clip geometry changes.
+    expect(at(5.5).overrides).toEqual({ 'u2:v1': { start: 3, end: 5.5 } });
   });
 });

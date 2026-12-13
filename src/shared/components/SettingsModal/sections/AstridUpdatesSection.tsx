@@ -73,9 +73,11 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
 
   const installType = operation.installType;
   const outOfDate = astridOutOfDate(connection);
-  const directionForStatus = (value: UpdateStatus): UpdateDirection => updateDirectionOf(
-    value.resolution?.installedRelease ?? value.release,
-    value.resolution?.servedRelease ?? value.servedRelease,
+  // The raw resolution numbers decide direction; the display fallback release never does, so a missing or
+  // malformed installed number is unknown, not behind.
+  const directionForStatus = (value: UpdateStatus): UpdateDirection => value.installedReleaseKnown === false ? 'unknown' : updateDirectionOf(
+    value.resolution ? value.resolution.installedRelease : value.release,
+    value.resolution ? value.resolution.servedRelease : value.servedRelease,
   );
   // A digest mismatch alone must not produce an update: it can mean this Astrid is newer, not older. Only a known
   // behind release turns the Runtime mismatch into the schema update `resolveUpdate` decides on; equal, ahead and

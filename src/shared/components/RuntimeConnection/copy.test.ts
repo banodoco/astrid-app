@@ -194,10 +194,32 @@ describe('refused card', () => {
     expect(text).toContain('--doctor');
   });
 
-  it('asks for diagnosis, not an update, when the refused direction is unknown', () => {
+  it('asks for diagnosis with only the conditional update path when the refused direction is unknown', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
     const text = refusedAgentInstructions('https://astrid.haus', BASE);
     expect(text).not.toContain('probably out of date');
+    expect(text).toContain('https://astrid.haus/install-manifest.json');
+    expect(text).toContain('only if');
+    expect(text).toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).toContain('--doctor');
+  });
+
+  it.each(['ahead', 'equal', 'unknown'] as const)('keeps the conditional Pinokio update path for a %s direction', (direction) => {
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, true, direction === 'unknown' ? 'unknown' : direction);
+    expect(text).toContain("If it is behind, update it in Pinokio (Update button); don't run the Astrid installer or its update command over a Pinokio install.");
     expect(text).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+  });
+
+  it('gives the unknown non-Pinokio brief the conditional manifest comparison and update command', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, 'unknown');
+    expect(text).not.toContain('probably out of date');
+    expect(text).toContain('https://astrid.haus/install-manifest.json');
+    expect(text).toContain('only if');
+    expect(text).toContain(ASTRID_COMMANDS.macLinuxUpdate);
     expect(text).toContain('--doctor');
   });
 

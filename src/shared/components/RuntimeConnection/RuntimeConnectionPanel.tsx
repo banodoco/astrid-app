@@ -353,17 +353,20 @@ function UpdateNeededCard({ connection, onBack }: { readonly connection: Runtime
   const operation = useInstallerUpdate(connection);
   const { updateNeeded } = COPY;
   const releaseStatus = operation.releaseStatus;
-  const direction = releaseStatus
-    ? updateDirectionOf(releaseStatus.resolution?.installedRelease ?? releaseStatus.release, releaseStatus.resolution?.servedRelease ?? releaseStatus.servedRelease)
-    : 'unknown' as const;
-  // Equal releases with a digest mismatch: the versions differ, but neither an update nor a downgrade is the fix.
-  // The capability kind lets `resolveUpdate` show its no-action error card instead of the schema update card.
-  // Ahead already resolves to the newer card, and behind keeps the schema update sentence on the same install type.
-  const compatibility = direction === 'equal'
-    ? { kind: 'capability' as const, detail: 'Astrid versions differ, so this page cannot connect to Astrid on this computer. Download diagnostics below.' }
-    : { kind: 'schema' as const, detail: updateNeededSentence(operation.installType === 'pinokio') };
+  // Direction comes from the raw resolution numbers, never the display fallback release: a missing or
+  // malformed installed number is unknown, not behind (no status yet is unknown too).
+  const direction = !releaseStatus || releaseStatus.installedReleaseKnown === false ? 'unknown' as const
+    : updateDirectionOf(
+      releaseStatus.resolution ? releaseStatus.resolution.installedRelease : releaseStatus.release,
+      releaseStatus.resolution ? releaseStatus.resolution.servedRelease : releaseStatus.servedRelease);
+  // Only a known-behind release turns the mismatch into the schema update card. Equal and unknown get the
+  // capability kind, which lets `resolveUpdate` show its no-action error card; ahead resolves to the newer
+  // card before compatibility is read. The mismatch alone never offers an update or a downgrade.
+  const compatibility = direction === 'behind'
+    ? { kind: 'schema' as const, detail: updateNeededSentence(operation.installType === 'pinokio') }
+    : { kind: 'capability' as const, detail: 'Astrid versions differ, so this page cannot connect to Astrid on this computer. Download diagnostics below.' };
   const resolution = resolveUpdate({ ...releaseStatus?.resolution, versions: releaseStatus?.versions, pageStale, compatibility, installType: operation.installType, updateNowAvailable: operation.available, updateReason: operation.updateReason });
-  return <Card title={resolution.card === 'newer' ? 'Astrid on this computer is newer' : resolution.title ?? updateNeeded.title} sentence={resolution.body ?? updateNeeded.sentence} onBack={onBack} action={<><UpdateResolutionActions resolution={resolution} operation={operation} reasonLineShown />{direction === 'equal' && <DownloadDiagnosticsButton />}</>} status={COPY.waiting} help={<HelpLink />} />;
+  return <Card title={resolution.card === 'newer' ? 'Astrid on this computer is newer' : resolution.title ?? updateNeeded.title} sentence={resolution.body ?? updateNeeded.sentence} onBack={onBack} action={<><UpdateResolutionActions resolution={resolution} operation={operation} reasonLineShown />{(direction === 'equal' || direction === 'unknown') && <DownloadDiagnosticsButton />}</>} status={COPY.waiting} help={<HelpLink />} />;
 }
 
 function RestartReloadButton() {

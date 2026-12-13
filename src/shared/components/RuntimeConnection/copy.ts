@@ -360,7 +360,8 @@ export function agentInstructions(
 /**
  * The handoff for a running Astrid that refuses this page's origin: no install, no reset, a check the agent can run,
  * and an update only when the installed release is known to be behind. A refusal alone does not show which side is
- * newer, so an unknown direction asks for diagnosis instead of an update or a downgrade.
+ * newer, so an unknown direction asks for diagnosis with only the conditional update path, never a blind update
+ * or a downgrade.
  */
 export function refusedAgentInstructions(pageOrigin: string, apiBase: string, pinokio = false, direction: UpdateDirection = 'unknown'): string {
   const platform = detectPlatform();
@@ -376,12 +377,17 @@ export function refusedAgentInstructions(pageOrigin: string, apiBase: string, pi
   const blindDiagnosis = pinokio
     ? 'Collect diagnostics instead of updating blind: share Pinokio\'s output for Astrid and the service logs named above.'
     : `Download diagnostics instead of updating blind: run \`${doctor}\`, and share the report it names.`;
+  // A Pinokio Astrid updates only in Pinokio, so every non-behind direction still names that one conditional path.
+  const pinokioConditional = "If it is behind, update it in Pinokio (Update button); don't run the Astrid installer or its update command over a Pinokio install.";
+  const unknownLine = pinokio
+    ? `If the page is https://astrid.haus, this refusal alone does not show which side is newer. Compare the installed release in the health check above with the current release, and only update Astrid if the installed release is behind. ${pinokioConditional} ${blindDiagnosis}`
+    : `If the page is https://astrid.haus, this refusal alone does not show which side is newer. Compare the installed release in the health check above with the current release at https://astrid.haus/install-manifest.json, and only if the installed release is behind run the official installer update command; read the script before running it. ${windows ? `In PowerShell: ${ASTRID_COMMANDS.windowsUpdate}\nFrom Git Bash or another shell: ${ASTRID_COMMANDS.windowsAgentUpdate}\nUpdate from Windows, not inside WSL.` : `The command: ${ASTRID_COMMANDS.macLinuxUpdate}`} ${blindDiagnosis}`;
   const directionLine = direction === 'behind' ? behindLine
     : direction === 'ahead'
-      ? `If the page is https://astrid.haus, this Astrid is newer than the current release, so do not downgrade it${pinokio ? ' in Pinokio' : ' with the installer'}. ${diagnosis}`
+      ? `If the page is https://astrid.haus, this Astrid is newer than the current release, so do not downgrade it${pinokio ? ' in Pinokio' : ' with the installer'}.${pinokio ? ` ${pinokioConditional}` : ''} ${diagnosis}`
       : direction === 'equal'
-        ? `If the page is https://astrid.haus, this Astrid reports the same release number, so the versions differ in some other way; do not update or downgrade it. ${diagnosis}`
-        : `If the page is https://astrid.haus, this refusal alone does not show which side is newer. Compare the installed release in the health check above with the current release, and only update Astrid if the installed release is behind. ${blindDiagnosis}`;
+        ? `If the page is https://astrid.haus, this Astrid reports the same release number, so the versions differ in some other way; do not update or downgrade it.${pinokio ? ` ${pinokioConditional}` : ''} ${diagnosis}`
+        : unknownLine;
   return [
     `Astrid is running on this computer and answering at ${apiBase}, but it refuses requests from the page at ${pageOrigin}, so that page can't connect. Do the work yourself and verify the result.`,
     `Check it: \`${healthCheckCommand(apiBase, pageOrigin, platform)}\`. A refusal answers 403 with no Access-Control-Allow-Origin header. Compare with \`${healthCheckCommand(apiBase, 'https://astrid.haus', platform)}\`, which should answer with health JSON.`,

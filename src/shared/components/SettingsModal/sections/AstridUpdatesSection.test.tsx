@@ -437,7 +437,7 @@ describe('Updates for an Astrid older than this page', () => {
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
 
-    expect(await within(section).findByRole('status')).toHaveTextContent(/versions differ|could not check/i);
+    expect(await within(section).findByRole('status')).toHaveTextContent('Astrid versions differ and this page cannot connect. Download diagnostics under Diagnostics.');
     expect(within(section).queryByText('Update in Pinokio')).toBeNull();
     expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
     expect(within(section).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();

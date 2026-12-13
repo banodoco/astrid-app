@@ -251,7 +251,8 @@ export function resolveRuntimeDataRoot({ platform = process.platform, env = proc
     const pathIsAbsolute = path?.isAbsolute ?? isAbsolute;
     const r1Selected = installed !== null && typeof installed === 'object' && Object.hasOwn(installed, 'r1_data_root');
     const raw = r1Selected ? installed.r1_data_root : installed?.data_root;
-    let preferred = typeof raw === 'string' ? raw.trim() : raw;
+    // The Runtime only strips to test emptiness; the selected value itself is never trimmed.
+    let preferred = typeof raw === 'string' && raw.trim() ? raw : undefined;
     if (typeof preferred === 'string' && (preferred === '~' || /^~[\\/]/.test(preferred))) {
       preferred = pathJoin(home, preferred.slice(1));
     }

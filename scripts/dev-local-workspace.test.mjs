@@ -575,13 +575,18 @@ test('install record prefers r1_data_root over data_root, like the Runtime', () 
   record({ data_root: '/selected/old-root' });
   assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/old-root');
   // Key present but unusable: the Runtime raises, so the launcher must too, never falling back.
-  for (const bad of ['', '   ', 'relative/root', null, 5, false, []]) {
+  for (const bad of ['', '   ', 'relative/root', '  /selected/r1-root', null, 5, false, []]) {
     record({ r1_data_root: bad, data_root: '/selected/old-root' });
     assert.throws(() => resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), invalid, JSON.stringify(bad));
   }
-  // Key present and valid: used (surrounding whitespace trimmed, like the Runtime).
-  record({ r1_data_root: '  /selected/r1-root  ', data_root: 'relative' });
-  assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/r1-root');
+  // Key present and valid: used verbatim. The Runtime never trims the selected value: a trailing space is part of the path.
+  record({ r1_data_root: '/selected/r1-root  ', data_root: 'relative' });
+  assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/r1-root  ');
+  // A leading ~ or ~/ expands against home, like Path.expanduser().
+  record({ r1_data_root: '~', data_root: 'relative' });
+  assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), home);
+  record({ r1_data_root: '~/data/astrid', data_root: 'relative' });
+  assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), join(home, 'data', 'astrid'));
 });
 
 test('legacy support-root and discovery values cannot select a workspace on their own', () => {

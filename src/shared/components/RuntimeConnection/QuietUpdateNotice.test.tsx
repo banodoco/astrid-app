@@ -206,6 +206,7 @@ describe('required notice while an update is under way', () => {
 
   const receiptCases = [
     { name: 'warning', status: 200, resultStatus: 'updated', lines: ["Astrid updated: Release 15 → Release 16, but its skills couldn't be refreshed.", "Next: to refresh Astrid's skills, rerun the install line with --skills on (replace this flag in the Way back line).", 'Details: /home/user/install.log'], copy: "Astrid updated: 0.0.15 → 0.1.0, but its skills couldn't be refreshed.", fallback: false, reload: true },
+    { name: 'warning with page-only version metadata', pageOnly: true, status: 200, resultStatus: 'updated', lines: ["Astrid updated: Release 15 → Release 16, but its skills couldn't be refreshed.", "Next: to refresh Astrid's skills, rerun the install line with --skills on (replace this flag in the Way back line).", 'Details: /home/user/install.log'], copy: "Astrid updated: 0.0.15 → 0.1.0, but its skills couldn't be refreshed.", fallback: false, reload: true },
     { name: 'unmapped warning', status: 200, resultStatus: 'updated', lines: ["Astrid updated: Release 15 → Release 16, but its skills couldn't be refreshed.", "Next: to refresh Astrid's skills, rerun the install line with --skills on (replace this flag in the Way back line).", 'Details: /home/user/install.log'], copy: "Astrid updated: an earlier version → 0.1.0, but its skills couldn't be refreshed.", fallback: true, reload: true },
     { name: 'failed', status: 422, resultStatus: 'failed', lines: ['Astrid did NOT update: the update stopped with an error.', 'Astrid is still Release 15.', 'Next: open astrid.haus > Settings > Updates > Download diagnostics, and send it to support.', 'Details: /home/user/install.log'], copy: 'Astrid is still 0.0.15.', fallback: false, reload: false },
     { name: 'unmapped failed', status: 422, resultStatus: 'failed', lines: ['Astrid did NOT update: the update stopped with an error.', 'Astrid is still Release 15.', 'Next: open astrid.haus > Settings > Updates > Download diagnostics, and send it to support.', 'Details: /home/user/install.log'], copy: 'Astrid is still an earlier version.', fallback: true, reload: false },
@@ -214,14 +215,20 @@ describe('required notice while an update is under way', () => {
     { name: 'unmapped rolled back', status: 422, resultStatus: 'failed', lines: ["Astrid did NOT update: the new version didn't start.", 'Astrid went back to Release 15. Your projects are unchanged.', 'Run the same command again. If it fails twice, do the next step.', 'Next: open astrid.haus > Settings > Updates > Download diagnostics, and send it to support.', 'Details: /home/user/install.log'], copy: 'Astrid went back to an earlier version. Your projects are unchanged.', fallback: true, reload: false },
     { name: 'recovered', status: 200, resultStatus: 'recovered', lines: ["Astrid did NOT update: the new version didn't start.", 'Astrid went back to Release 15. Your projects are unchanged.', 'Next: Run the same command again.', 'Details: /home/user/install.log'], copy: 'Astrid went back to 0.0.15. Your projects are unchanged.', fallback: false, reload: true },
   ] as const;
-  it.each(receiptCases)('fully-local $name uses public versions and keeps the receipt actions and diagnostics', async ({ status, resultStatus, lines, copy, fallback, reload }) => {
+  it.each(receiptCases)('fully-local $name uses public versions and keeps the receipt actions and diagnostics', async (receipt) => {
+    const { status, resultStatus, lines, copy, fallback, reload } = receipt;
+    const pageOnly = 'pageOnly' in receipt && receipt.pageOnly;
     const versions = fallback ? { '16': '0.1.0' } : renderedManifest.versions;
     const mount = await requiredPage({
       // Local launcher updates are started in Settings; the notice keeps its route there.
-      installType: 'fully-local', available: false, releaseStatus: {
+      installType: 'fully-local', available: false, releaseStatus: pageOnly ? null : {
         release: 15, servedRelease: 16, versions,
         resolution: { installedRelease: 15, servedRelease: 16, releaseBehind: true },
       },
+    });
+    if (pageOnly) hostedCheckMock.mockResolvedValue({
+      release: 15, app: 'local', servedRelease: 16, servedApp: renderedManifest.app.sha, behind: true, versions,
+      resolution: { installedRelease: 15, servedRelease: 16, releaseBehind: true },
     });
     const previousFetch = fetch;
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

@@ -4019,12 +4019,17 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   const preview = page.getByTestId('video-editor-preview-surface');
   const decodedFrame = preview.locator('[data-preview-media-src]');
   const renderedClip = preview.locator('[data-astrid-retry-token]');
+  // `clip.opacity` is a group style on the clip viewport div that wraps the media element
+  // (VisualClip.tsx viewportStyle); opacity is not inherited, so the media element that carries
+  // data-astrid-retry-token keeps a computed opacity of 1. Read the nearest ancestor that
+  // carries the opacity style.
+  const renderedClipOpacity = renderedClip.locator('xpath=ancestor::*[contains(@style, "opacity")][1]');
   await expect(decodedFrame, 'the preview contains the fixture media source').toHaveCount(1);
   await expect(decodedFrame).toHaveAttribute('data-preview-media-src', mediaUrl);
   await expect(decodedFrame, 'Chromium decoded the fixture media').toHaveAttribute('data-preview-decoded-frame', 'true');
   await expect(renderedClip, 'one fixture media surface is rendered').toHaveCount(1);
   await expect(renderedClip).toBeVisible();
-  await expect(renderedClip).toHaveCSS('opacity', '1');
+  await expect(renderedClipOpacity).toHaveCSS('opacity', '1');
 
   await agent.checkout();
   await agent.edit('--clip', String(clip.id), '--set', 'opacity=0.5');
@@ -4033,7 +4038,7 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   const astridRevisionId = astridPublished.new_head;
   await expect.poll(async () => (await currentHead(harness)), { message: 'the App observes Astrid’s published revision', timeout: 0 }).toBe(astridRevisionId);
   await expect.poll(() => reads.compositionRevisions.some((item) => item.id === astridRevisionId && item.payload?.clips?.some((candidate: any) => candidate.id === clip.id && candidate.opacity === 0.5)), { message: 'the editor reads Astrid’s edited clip content', timeout: 0 }).toBe(true);
-  await expect(renderedClip, 'Astrid’s opacity edit is visible in the rendered editor').toHaveCSS('opacity', '0.5', { timeout: 0 });
+  await expect(renderedClipOpacity, 'Astrid’s opacity edit is visible in the rendered editor').toHaveCSS('opacity', '0.5', { timeout: 0 });
 
   const appLabel = 'QUICK App edit';
   const appSaved = page.waitForResponse((response) => response.request().method() === 'POST' && SAVES.test(new URL(response.url()).pathname), CEILING);

@@ -28,7 +28,9 @@ export interface TimelineSaveSource {
 export type TimelineGestureReadBasis = {
   config: TimelineConfig;
   registry: AssetRegistry;
-} & ({ kind: 'track-label'; trackId: string; label: string } | ({ clipId: string } & ({ kind: 'split'; timeSeconds: number } | { kind: 'move'; trackId: string } | {
+} & ({ kind: 'track-label'; trackId: string; label: string } | {
+  kind: 'occurrence-window'; occurrenceId: string; durationMs: number; clipId?: string;
+} | ({ clipId: string } & ({ kind: 'split'; timeSeconds: number } | { kind: 'move'; trackId: string } | {
   kind: 'trim'; patch: Partial<Pick<TimelineConfig['clips'][number], 'from' | 'to' | 'hold' | 'speed'>>;
   preserveSourceTiming?: true;
 } | { kind: 'transition-clear'; clipIds: string[] } | { kind: 'prepared-media'; command: PlacePreparedMediaCommand } | { kind: 'element'; operation: TimelineElementOperation; context: AstridAgentElementContext })));
@@ -568,7 +570,6 @@ export function createTimelineLocalSaveHandoff(options: {
         const hasChildren = before.shot_revisions.length || before.internal_timeline_revisions.length
           || (Array.isArray(parent.occurrences) && parent.occurrences.length);
         const parentGesture = gestureBasis?.kind === 'move' || gestureBasis?.kind === 'transition-clear';
-        const trackLabelGesture = gestureBasis?.kind === 'track-label';
         // Trim and split edit one parent clip row; like move they prove that by an expected diff below.
         const clipGesture = gestureBasis?.kind === 'trim' || gestureBasis?.kind === 'split';
         if (!sourceChecked) { checkSource(initial, source); sourceChecked = true; }
@@ -645,7 +646,7 @@ export function createTimelineLocalSaveHandoff(options: {
           // the prepared-media guard below proves the one new track exactly.
           const gestureConfig = gestureBasis.kind === 'prepared-media'
             ? { ...gestureBasis.config, tracks: authoringSource.config.tracks } : gestureBasis.config;
-          if (!['split', 'trim', 'move', 'transition-clear', 'prepared-media', 'element', 'track-label'].includes(gestureBasis.kind)
+          if (!['split', 'trim', 'move', 'transition-clear', 'prepared-media', 'element', 'track-label', 'occurrence-window'].includes(gestureBasis.kind)
             || !sameConfig(gestureConfig, authoringSource.config)
             || !same(authoredJson(gestureBasis.registry), authoredJson(authoringSource.registry))) {
             refuseEdit('The timeline changed while you were editing. Try the change again.', 'gesture-basis-mismatch');
@@ -694,6 +695,40 @@ export function createTimelineLocalSaveHandoff(options: {
           if (!sameConfig(expected.config, next.config)
             || !same(authoredJson(expected.registry), authoredJson(next.registry))
             || !same(expected.bundle, next.bundle)) refuseEdit('Renaming this track would change more than its name. Try it again.');
+        }
+        if (gestureBasis?.kind === 'occurrence-window') {
+          // The window lives on the occurrence row, not on any parent clip: resolve the selected
+          // occurrence by id alone (never by ordinal or clip id) and accept exactly that one
+          // changed leaf, with the config, registry and bundle untouched.
+          const { occurrenceId, durationMs } = gestureBasis;
+          if (!Number.isInteger(durationMs) || durationMs <= 0) {
+            refuseEdit('This shot window needs a whole number of milliseconds above zero. Try the resize again.');
+          }
+          if (typeof occurrenceId !== 'string' || !occurrenceId) {
+            refuse('occurrence window binds no occurrence', 'gesture-basis-mismatch');
+          }
+          const selectedClipId = (gestureBasis as { clipId?: unknown }).clipId;
+          if (selectedClipId !== undefined) {
+            const selected = authoringSource.config.clips.filter(clip => clip.id === selectedClipId);
+            const canonical = selected.length === 1 && object(selected[0].app)
+              ? (selected[0].app as Record<string, unknown>).canonical : undefined;
+            if (selected.length !== 1 || !object(canonical) || canonical.occurrenceId !== occurrenceId) {
+              refuseEdit('This resize would change a different shot than the one selected. Try it again.', 'gesture-basis-mismatch');
+            }
+          }
+          if (!sameConfig(authoringSource.config, next.config)
+            || !same(authoredJson(authoringSource.registry), authoredJson(next.registry))
+            || !same(authoringSource.bundle, next.bundle)) {
+            refuseEdit('This resize would change more than the selected shot window. Try it again.');
+          }
+          const storedOccurrences = parent.occurrences;
+          if (!Array.isArray(storedOccurrences)
+            || storedOccurrences.filter(row => object(row) && row.occurrence_id === occurrenceId).length !== 1) {
+            refuse('occurrence window binds no unique authored occurrence', 'gesture-basis-mismatch');
+          }
+          const writtenOccurrences = payload.occurrences as unknown[];
+          const target = writtenOccurrences.find(row => object(row) && row.occurrence_id === occurrenceId) as Record<string, unknown>;
+          target.duration_ms = durationMs;
         }
         if (clipGesture) {
           // Expected = the original document plus the selected clip as the editor edited it (and, for a split,
@@ -967,7 +1002,7 @@ export function createTimelineLocalSaveHandoff(options: {
             state: Object.prototype.hasOwnProperty.call(configBefore, 'pinnedShotGroups')
               ? { state: 'present', value: (configBefore as Record<string, OutboxJson>).pinnedShotGroups } : { state: 'absent' } });
         }
-        if (gestureBasis && gestureBasis.kind !== 'prepared-media' && gestureBasis.kind !== 'element' && gestureBasis.kind !== 'transition-clear' && gestureBasis.kind !== 'track-label') {
+        if (gestureBasis && gestureBasis.kind !== 'prepared-media' && gestureBasis.kind !== 'element' && gestureBasis.kind !== 'transition-clear' && gestureBasis.kind !== 'track-label' && gestureBasis.kind !== 'occurrence-window') {
           const config = parent.config as Record<string, unknown>;
           const clips = (configBefore as Record<string, unknown>).clips;
           const clipPath = topLevelClips ? ['clips'] : ['config', 'clips'];
@@ -1064,6 +1099,7 @@ export function createTimelineLocalSaveHandoff(options: {
             : gestureBasis.kind === 'move' ? `Move ${gestureBasis.clipId} on ${gestureBasis.trackId}`
               : gestureBasis.kind === 'transition-clear' ? `Clear transitions: ${gestureBasis.clipIds.join(', ')}`
               : gestureBasis.kind === 'trim' ? `Trim ${gestureBasis.clipId}: ${canonicalJsonStringify(gestureBasis.patch)}`
+                : gestureBasis.kind === 'occurrence-window' ? `Set occurrence ${gestureBasis.occurrenceId} window to ${gestureBasis.durationMs}ms`
                 : gestureBasis.kind === 'element' ? gestureBasis.operation.name : 'Add media') : 'Save local editor changes', tags: [], ...(gestureBasis?.kind === 'element' || parentGesture ? { reads } : {}) } });
         source = { ...next,
           config: changes(source.config, source.config, next.config, ['config'], gestureBasis?.kind === 'element') as TimelineConfig,

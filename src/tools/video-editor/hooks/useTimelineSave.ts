@@ -52,6 +52,22 @@ interface PendingOriginalSaveRead {
   settled: boolean;
 }
 
+/**
+ * The config with its embedded canonical-head stamp removed, for payload
+ * equality: a draft authored on the previous head carries that head's stamp,
+ * while the loaded snapshot carries its successor's.
+ */
+function configWithoutCanonicalHeadStamp(config: TimelineConfig): TimelineConfig {
+  const app = config.app && typeof config.app === 'object' && !Array.isArray(config.app)
+    ? config.app : null;
+  const canonical = app?.canonicalComposition && typeof app.canonicalComposition === 'object'
+    && !Array.isArray(app.canonicalComposition)
+    ? { ...(app.canonicalComposition as Record<string, unknown>) } : null;
+  if (!app || !canonical || !('headRevisionId' in canonical)) return config;
+  delete canonical.headRevisionId;
+  return { ...config, app: { ...app, canonicalComposition: canonical } };
+}
+
 /** The reason to show for a local save that was rejected or removed from the queue, or null. */
 function localSaveNotice(state: LocalSaveState | null): string | null {
   if (!state) return null;
@@ -734,11 +750,19 @@ export function useTimelineSave(
         const draftBundle = draft.bundle ?? null;
         if (
           draft.config
-          && getStableConfigSignature(draft.config, draft.registry ?? { assets: {} })
-            === getStableConfigSignature(loadedData.config, loadedData.registry)
+          && getStableConfigSignature(configWithoutCanonicalHeadStamp(draft.config), draft.registry ?? { assets: {} })
+            === getStableConfigSignature(configWithoutCanonicalHeadStamp(loadedData.config), loadedData.registry)
           && canonicalJsonStringify(draftBundle) === canonicalJsonStringify(loadedBundle)
         ) {
-          if (recoveryKey === timelineId) {
+          // A slot based on a superseded head whose payload is exactly the
+          // current snapshot was accepted by that successor head: discard it
+          // as already saved instead of offering it as base-gone recovery.
+          const currentHeadRevisionId = headRevisionRef.current?.headRevisionId
+            ?? loadedData.head?.headRevisionId;
+          const alreadySaved = recoveryKey === timelineId
+            || (typeof record.baseHeadRevisionId === 'string' && Boolean(currentHeadRevisionId)
+              && record.baseHeadRevisionId !== currentHeadRevisionId);
+          if (alreadySaved) {
             void clearTimelineDraftIfSnapshotMatches(recoveryKey, record).catch(() => {});
             return;
           }

@@ -4041,15 +4041,21 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   await expect(renderedClipOpacity, 'Astrid’s opacity edit is visible in the rendered editor').toHaveCSS('opacity', '0.5', { timeout: 0 });
 
   const appLabel = 'QUICK App edit';
-  const appSaved = page.waitForResponse((response) => response.request().method() === 'POST' && SAVES.test(new URL(response.url()).pathname), CEILING);
+  // The App's mounted-document save is the commit route; legacy publication (composition-revisions) is retired.
+  const appSaved = page.waitForResponse((response) => {
+    if (response.request().method() !== 'POST' || !COMMITS.test(new URL(response.url()).pathname)) return false;
+    let body: any;
+    try { body = response.request().postDataJSON(); } catch { return false; }
+    return body?.base_revision_id === astridRevisionId;
+  }, CEILING);
   await editFirstTrackName(page, appLabel);
   const saveResponse = await appSaved;
   expect(saveResponse.ok(), `App save returned ${saveResponse.status()}`).toBe(true);
-  expect(saveResponse.request().postDataJSON().expected_head).toBe(astridRevisionId);
-  const saveEnvelope = await saveResponse.json();
-  const savedRevisionId = saveEnvelope.data?.new_head as string;
+  expect(saveResponse.request().postDataJSON().base_revision_id).toBe(astridRevisionId);
+  const saveEnvelope = (await saveResponse.json()) as CommitAcceptedMutation;
+  const savedRevisionId = saveEnvelope.data.accepted_revision_id;
   expect(savedRevisionId, 'the App response identifies its saved revision').toBeTruthy();
-  expect(saveEnvelope.data?.old_head).toBe(astridRevisionId);
+  expect(saveEnvelope.data.previous_revision_id).toBe(astridRevisionId);
   expect(savedRevisionId).not.toBe(astridRevisionId);
   expect(await currentHead(harness)).toBe(savedRevisionId);
 
@@ -4070,7 +4076,7 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   const observedRevisions = { app: revisions.appHead, astrid: revisions.astridHead, runtime: revisions.runtimeHead };
   expect(observedRevisions).toEqual(descriptor!.revisions);
   const result = { realmId: sameRealm.realmId, runtimeInstanceId: sameRealm.runtimeInstanceId, baseRevisionId, astridRevisionId, savedRevisionId,
-    astridParentRevisionId: astridPublished.old_head, appParentRevisionId: saveEnvelope.data.old_head as string, astridLabel: 'Quick Astrid edit', appLabel, revisions: observedRevisions };
+    astridParentRevisionId: astridPublished.old_head, appParentRevisionId: saveEnvelope.data.base_revision_id, astridLabel: 'Quick Astrid edit', appLabel, revisions: observedRevisions };
   mkdirSync(path.dirname(descriptor!.resultFile), { recursive: true });
   writeFileSync(descriptor!.resultFile, JSON.stringify(result, null, 2));
   journey.facts = { ...journey.facts, ...result };

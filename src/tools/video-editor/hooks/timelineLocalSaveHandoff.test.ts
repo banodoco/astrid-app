@@ -1020,7 +1020,7 @@ it.each(['valid', 'missing owner', 'wrong owner', 'stale selection', 'child sele
   });
   const form = render(createElement(AstridElementParams, { clip: data.resolvedConfig.clips[0], registry: data.resolvedConfig.registry,
     onChange: patch => hook.result.current.handleSelectedClipChange(patch, propertyOwner.context) }));
-  act(() => fireEvent.change(screen.getByLabelText('Selected Segment Index'), { target: { value: '1' } }));
+  act(() => { fireEvent.change(screen.getByLabelText('Selected Segment Index'), { target: { value: '1' } }); fireEvent.click(screen.getByTestId('astrid-element-accept')); });
   if (control === 'stale head') {
     expect(captured).toBeDefined();
     await expect(captured).rejects.toThrow('Element parameter owner changed');

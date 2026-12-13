@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getAdmittedElementSelection, subscribeAdmittedElements } from '../../runtime/admitted-elements';
 import { resolveElementInspectionState } from '@/tools/video-editor/clip-types/ClipTypeRegistry.ts';
 import { CodePathParamEditor } from '@/tools/video-editor/components/SequenceCreator/CodePathParamEditor.tsx';
@@ -39,6 +39,40 @@ function supportedSchema(schema: object): { schema: object; supportedCount: numb
   };
 }
 
+/** Byte-stable key for plain-JSON params, so basis checks ignore key order. */
+function stableParamsKey(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((entry) => stableParamsKey(entry)).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableParamsKey(entry)}`).join(',')}}`;
+}
+
+type PinnedIdentity = {
+  readonly id?: unknown;
+  readonly kind?: unknown;
+  readonly packId?: unknown;
+  readonly revision?: unknown;
+};
+
+function pinnedIdentityKey(identity: PinnedIdentity | null | undefined): string {
+  if (!identity) return '';
+  return [identity.id, identity.kind, identity.packId ?? '', identity.revision]
+    .map((part) => String(part ?? ''))
+    .join('\0');
+}
+
+/**
+ * Snapshot of the clip identity and params a staged edit was made against.
+ * Accept refuses when the live clip no longer matches this basis.
+ */
+type EditBasis = {
+  readonly clipId: string | null;
+  readonly paramsKey: string;
+  readonly identityKey: string;
+};
+
 /** Editable host-provided parameters for the exact pinned Astrid element revision. */
 export function AstridElementParams({
   clip,
@@ -49,6 +83,29 @@ export function AstridElementParams({
   useSyncExternalStore(subscribeAdmittedElements, getAdmittedElementSelection, getAdmittedElementSelection);
   const runtime = useVideoEditorRuntime();
   const descriptors = runtime.astridElementHost?.descriptors ?? [];
+
+  // Staged edits: typing updates only this draft. Nothing reaches the
+  // parameter commit path until Accept, and Cancel discards the draft, so
+  // inspecting or abandoning an edit never invokes a producer or a commit.
+  const [draft, setDraft] = useState<Record<string, unknown>>(() => ({ ...(clip?.params ?? {}) }));
+  const basisRef = useRef<EditBasis>({
+    clipId: clip?.id ?? null,
+    paramsKey: stableParamsKey(clip?.params ?? {}),
+    identityKey: pinnedIdentityKey(clip?.elementRef),
+  });
+  const clipRef = useRef(clip);
+  clipRef.current = clip;
+  const clipId = clip?.id;
+  useEffect(() => {
+    const current = clipRef.current;
+    basisRef.current = {
+      clipId: current?.id ?? null,
+      paramsKey: stableParamsKey(current?.params ?? {}),
+      identityKey: pinnedIdentityKey(current?.elementRef),
+    };
+    setDraft({ ...(current?.params ?? {}) });
+  }, [clipId]);
+
   if (!clip) return null;
 
   const reference = clip.elementRef;
@@ -109,8 +166,17 @@ export function AstridElementParams({
   );
   if (!descriptor) return null;
 
-  const params = { ...(clip.params ?? {}) };
-  const saveParams = (nextParams: Record<string, unknown>) => {
+  const resetDraftToCurrent = () => {
+    const currentParams = { ...(clip.params ?? {}) };
+    basisRef.current = {
+      clipId: clip.id,
+      paramsKey: stableParamsKey(currentParams),
+      identityKey: pinnedIdentityKey(clip.elementRef),
+    };
+    setDraft(currentParams);
+  };
+
+  const acceptDraft = () => {
     if (readOnly) return;
     const currentDescriptor = resolveAstridElementParamDescriptor(
       clip,
@@ -118,12 +184,28 @@ export function AstridElementParams({
       readOnly,
       runtime.timelineEditability,
     );
+    const basis = basisRef.current;
+    // Refuse an outdated basis: the pinned identity, the clip, or the params
+    // the draft was staged against have moved on since it was opened.
     if (!currentDescriptor
-      || currentDescriptor.id !== descriptor.id
-      || currentDescriptor.kind !== descriptor.kind
-      || currentDescriptor.packId !== descriptor.packId
-      || currentDescriptor.revision !== descriptor.revision) return;
-    onChange({ params: { ...params, ...nextParams } });
+      || basis.clipId !== clip.id
+      || pinnedIdentityKey(currentDescriptor) !== basis.identityKey
+      || stableParamsKey(clip.params ?? {}) !== basis.paramsKey) {
+      resetDraftToCurrent();
+      return;
+    }
+    const nextParams = { ...(clip.params ?? {}), ...draft };
+    basisRef.current = {
+      clipId: clip.id,
+      paramsKey: stableParamsKey(nextParams),
+      identityKey: pinnedIdentityKey(currentDescriptor),
+    };
+    setDraft({ ...nextParams });
+    onChange({ params: nextParams });
+  };
+
+  const cancelDraft = () => {
+    resetDraftToCurrent();
   };
 
   const schemaTitle = (descriptor.schema as { title?: unknown }).title;
@@ -139,18 +221,38 @@ export function AstridElementParams({
     >
       <div>
         <h3 className="text-sm font-medium text-foreground">{label} parameters</h3>
-        <p className="text-xs text-muted-foreground">Values save with this pinned element revision.</p>
+        <p className="text-xs text-muted-foreground">Staged edits save with this pinned element revision on Accept.</p>
         <p className="text-xs text-muted-foreground" data-testid="astrid-element-source-revision">
           {`Source revision ${descriptor.revision}`}
         </p>
       </div>
       {filtered.supportedCount > 0 ? (
-        <CodePathParamEditor
-          schemaJson={filtered.schema}
-          values={params}
-          allowedAssetKeys={Object.keys(registry)}
-          onChange={saveParams}
-        />
+        <>
+          <CodePathParamEditor
+            schemaJson={filtered.schema}
+            values={draft}
+            allowedAssetKeys={Object.keys(registry)}
+            onChange={(nextParams) => setDraft(nextParams)}
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="astrid-element-accept"
+              onClick={acceptDraft}
+              className="rounded-md border border-border bg-primary px-2 py-1 text-xs font-medium text-primary-foreground"
+            >
+              Accept
+            </button>
+            <button
+              type="button"
+              data-testid="astrid-element-cancel"
+              onClick={cancelDraft}
+              className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground"
+            >
+              Cancel
+            </button>
+          </div>
+        </>
       ) : (
         <p className="text-xs text-muted-foreground">
           This element revision has no editable controls the inspector supports.

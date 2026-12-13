@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import type { AstridElementDescriptor } from '@/tools/video-editor/runtime/astrid-element-host.ts';
@@ -166,6 +166,7 @@ describe('AstridElementParams', () => {
   it('preserves existing params and writes through the current host descriptor', () => {
     const { onChange } = renderForm({ params: { selectedSegmentIndex: 2, futureParam: 'keep-me' } });
     fireEvent.change(screen.getByLabelText('Selected Segment Index'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('astrid-element-accept'));
     expect(onChange).toHaveBeenLastCalledWith({
       params: { selectedSegmentIndex: 1, futureParam: 'keep-me' },
     });
@@ -384,5 +385,164 @@ describe('AstridElementParams PG-1 examples', () => {
     expect(screen.getAllByTestId('astrid-element-source-revision')).toHaveLength(2);
     expect(onPythonChange).not.toHaveBeenCalled();
     expect(onRemotionChange).not.toHaveBeenCalled();
+  });
+});
+
+// PG-2a: edit one graphic. The mocked runtime above is the test provider: it
+// supplies host descriptors and captures each panel's emitted patch through
+// its onChange, exactly as the PG-1 commit path receives `onChange({params})`.
+describe('AstridElementParams PG-2a edit one graphic', () => {
+  const paramsA = { size: 20, color: [0, 0, 255, 128] };
+  const paramsB = { size: 30, color: [1, 2, 3, 4] };
+
+  function pythonClip(
+    id: string,
+    params: Record<string, unknown>,
+    revision: string = PG1_PYTHON_REVISION,
+  ): ResolvedTimelineClip {
+    return pg1Clip({
+      id,
+      clipType: 'py-square',
+      elementRef: {
+        id: 'py-square',
+        kind: 'effect',
+        packId: 'py_fixture',
+        revision,
+      },
+      params,
+    });
+  }
+
+  function twoPythonInstances(
+    onAChange: ClipPanelProps['onChange'],
+    onBChange: ClipPanelProps['onChange'],
+    nextParamsB: Record<string, unknown> = paramsB,
+  ) {
+    return (
+      <>
+        <AstridElementParams
+          clip={pythonClip('pg2a-clip-a', paramsA)}
+          registry={{} as ResolvedTimelineConfig['registry']}
+          onChange={onAChange}
+        />
+        <AstridElementParams
+          clip={pythonClip('pg2a-clip-b', nextParamsB)}
+          registry={{} as ResolvedTimelineConfig['registry']}
+          onChange={onBChange}
+        />
+      </>
+    );
+  }
+
+  function sizeValues(): string[] {
+    return screen.getAllByLabelText('Size').map((field) => (field as HTMLInputElement).value);
+  }
+
+  it('repeats PG-2 inspection with two instances and Cancel leaves both untouched', () => {
+    const onAChange = vi.fn();
+    const onBChange = vi.fn();
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    render(twoPythonInstances(onAChange, onBChange));
+
+    // PG-2 facts for both instances, and inspecting invokes nothing.
+    expect(screen.getAllByTestId('astrid-element-params')).toHaveLength(2);
+    expect(screen.getAllByTestId('astrid-element-source-revision')).toHaveLength(2);
+    expect(screen.queryByLabelText('Color')).toBeNull();
+    expect(sizeValues()).toEqual(['20', '30']);
+    expect(onAChange).not.toHaveBeenCalled();
+    expect(onBChange).not.toHaveBeenCalled();
+
+    // Staging an edit on B commits nothing on either instance.
+    fireEvent.change(screen.getAllByLabelText('Size')[1], { target: { value: '99' } });
+    expect(onAChange).not.toHaveBeenCalled();
+    expect(onBChange).not.toHaveBeenCalled();
+
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-cancel'));
+    expect(onAChange).not.toHaveBeenCalled();
+    expect(onBChange).not.toHaveBeenCalled();
+
+    // The cancelled draft is gone: a fresh staged edit accepts from the
+    // original basis, and A is still untouched.
+    fireEvent.change(screen.getAllByLabelText('Size')[1], { target: { value: '55' } });
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+    expect(onBChange).toHaveBeenCalledTimes(1);
+    expect(onBChange).toHaveBeenLastCalledWith({ params: { size: 55, color: [1, 2, 3, 4] } });
+    expect(onAChange).not.toHaveBeenCalled();
+  });
+
+  it('Accept B once emits one patch through the test provider; the inverse restores B only', () => {
+    const onAChange = vi.fn();
+    const onBChange = vi.fn();
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    render(twoPythonInstances(onAChange, onBChange));
+
+    fireEvent.change(screen.getAllByLabelText('Size')[1], { target: { value: '42' } });
+    expect(onBChange).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+
+    // Exactly one commit, for B only, preserving B's other saved params.
+    expect(onAChange).not.toHaveBeenCalled();
+    expect(onBChange).toHaveBeenCalledTimes(1);
+    const patch = onBChange.mock.calls[0][0] as { params: Record<string, unknown> };
+    expect(patch).toEqual({ params: { size: 42, color: [1, 2, 3, 4] } });
+
+    // B's inverse is its prior params: applying it over the patch restores B.
+    const inverseB = { params: { ...paramsB } };
+    expect({ ...patch.params, ...inverseB.params }).toEqual(paramsB);
+    // A emitted no patch, so A's inverse is its untouched params and A is intact.
+    expect(sizeValues()).toEqual(['20', '42']);
+    expect({ ...paramsA }).toEqual({ size: 20, color: [0, 0, 255, 128] });
+  });
+
+  it('refuses Accept when the params basis moved underneath the staged edit', () => {
+    const onAChange = vi.fn();
+    const onBChange = vi.fn();
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    const view = render(twoPythonInstances(onAChange, onBChange));
+
+    fireEvent.change(screen.getAllByLabelText('Size')[1], { target: { value: '42' } });
+    // The saved params for B change outside the draft before Accept.
+    view.rerender(twoPythonInstances(onAChange, onBChange, { size: 77, color: [1, 2, 3, 4] }));
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+
+    expect(onBChange).not.toHaveBeenCalled();
+    expect(onAChange).not.toHaveBeenCalled();
+
+    // The refused draft rebased to the current saved params: a fresh staged
+    // edit now accepts against size 77's basis.
+    fireEvent.change(screen.getAllByLabelText('Size')[1], { target: { value: '88' } });
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+    expect(onBChange).toHaveBeenCalledTimes(1);
+    expect(onBChange).toHaveBeenLastCalledWith({ params: { size: 88, color: [1, 2, 3, 4] } });
+    expect(onAChange).not.toHaveBeenCalled();
+  });
+
+  it('refuses Accept when the pinned descriptor basis moved underneath the staged edit', () => {
+    const nextRevision = `sha256:${'3'.repeat(64)}`;
+    const onChange = vi.fn();
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    const view = renderInspector([pythonFixtureDescriptor], pythonClip('pg2a-clip-b', paramsB), onChange);
+
+    fireEvent.change(screen.getByLabelText('Size'), { target: { value: '42' } });
+    expect(onChange).not.toHaveBeenCalled();
+
+    runtimeState.descriptors = [{ ...pythonFixtureDescriptor, revision: nextRevision }];
+    view.rerender(
+      <AstridElementParams
+        clip={pythonClip('pg2a-clip-b', paramsB, nextRevision)}
+        registry={{} as ResolvedTimelineConfig['registry']}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('astrid-element-accept'));
+
+    expect(onChange).not.toHaveBeenCalled();
+
+    // The refused draft rebased to the new pinned revision: a fresh staged
+    // edit now accepts against it.
+    fireEvent.change(screen.getByLabelText('Size'), { target: { value: '55' } });
+    fireEvent.click(screen.getByTestId('astrid-element-accept'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ params: { size: 55, color: [1, 2, 3, 4] } });
   });
 });

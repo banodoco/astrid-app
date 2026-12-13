@@ -350,6 +350,27 @@ describe('useTimelineSave refused authoring edits', () => {
     } finally { harness.hook.unmount(); }
   });
 
+  it('tells the user once when a refused edit is kept because a later edit follows it', async () => {
+    const toastError = vi.spyOn(sonnerToast, 'error');
+    const harness = await mount();
+    try {
+      const original = harness.hook.result.current.dataRef.current!;
+      const b = await buildTimelineData({ ...original.config, clips: original.config.clips.map((clip) => ({ ...clip, hold: 7 })) },
+        original.registry, undefined, 1, undefined, original.head);
+      const c = await buildTimelineData({ ...b.config, output: { ...b.config.output, fps: 24 } }, b.registry, undefined, 1, undefined, b.head);
+      await act(async () => {
+        harness.hook.result.current.commitData(b, { save: true, gestureBasis: refusedBasis(original) });
+        harness.hook.result.current.commitData(c, { save: true });
+      });
+      await vi.waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+      expect(String(toastError.mock.calls[0][0])).toMatch(/The timeline changed while you were editing/);
+      expect(String(toastError.mock.calls[0][0])).not.toContain('That change was undone');
+      const screen = harness.hook.result.current.dataRef.current!;
+      expect(screen.config.clips[0].hold).toBe(7);
+      expect(screen.config.output.fps).toBe(24);
+    } finally { harness.hook.unmount(); }
+  });
+
   it('keeps an edit made after a 409 conflict in the draft instead of undoing it', async () => {
     const toastError = vi.spyOn(sonnerToast, 'error');
     const harness = await mount({ rejectFirstSend: true });

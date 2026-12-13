@@ -39,7 +39,7 @@ import { useOptionalAgentChatRegistry } from "@/shared/contexts/AgentChatContext
 import { useOptionalGlobalHeaderSlot } from "@/shared/contexts/ToolPageHeaderContext.tsx";
 import { toast } from "@/shared/components/ui/toast.tsx";
 import { useTimelineChromeContextSafe } from "@/tools/video-editor/hooks/timelineStore.ts";
-import { exportTimelineArchive, importTimelineArchive, type ShareSelectionChoice, type ShareSelectionSummary } from "@/tools/video-editor/lib/timeline-transfer.ts";
+import { backupShareChoice, exportTimelineArchive, importTimelineArchive, initialShareChoice, shareChoiceDocumentIds, shareChoiceEntries, type ShareSelectionChoice, type ShareSelectionSummary } from "@/tools/video-editor/lib/timeline-transfer.ts";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/components/ui/dialog.tsx";
 import { Checkbox } from "@/shared/components/ui/checkbox.tsx";
 import { Label } from "@/shared/components/ui/primitives/label.tsx";
@@ -128,7 +128,8 @@ function transferToast() {
   };
 }
 
-type ShareSelectionRequest = {
+export type ShareSelectionRequest = {
+  id: number;
   summary: ShareSelectionSummary;
   resolve: (choice: ShareSelectionChoice | null) => void;
 };
@@ -140,19 +141,28 @@ function formatShareBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function ShareSelectionDialog({ request, onResolve }: { request: ShareSelectionRequest; onResolve: (choice: ShareSelectionChoice | null) => void }) {
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** Mount with `key={request.id}` so each export opens with the plan's referenced documents checked. */
+export function ShareSelectionDialog({ request, onResolve }: { request: ShareSelectionRequest; onResolve: (choice: ShareSelectionChoice | null) => void }) {
   const { summary } = request;
-  const [included, setIncluded] = useState<ReadonlySet<string>>(
-    () => new Set(summary.transcripts.filter((row) => row.selectedByDefault).map((row) => row.entry)),
-  );
-  const includedCount = summary.transcripts.filter((row) => included.has(row.entry)).length;
-  const excludedCount = summary.transcripts.length - includedCount;
-  const toggle = (entry: string, checked: boolean) => setIncluded((current) => {
+  // Referenced documents start checked (and stay in); every other matching document starts unchecked.
+  const [extra, setExtra] = useState<ReadonlySet<string>>(() => {
+    const initial = initialShareChoice();
+    return new Set(initial.mode === "referenced" ? initial.extra : []);
+  });
+  const choice: ShareSelectionChoice = { mode: "referenced", extra: [...extra] };
+  const checkedIds = new Set(shareChoiceDocumentIds(summary, choice));
+  const entries = shareChoiceEntries(summary, choice);
+  const checkedCount = checkedIds.size;
+  const uncheckedCount = summary.transcripts.length - checkedCount;
+  const toggle = (documentId: string, checked: boolean) => setExtra((current) => {
     const next = new Set(current);
-    if (checked) next.add(entry); else next.delete(entry);
+    if (checked) next.add(documentId); else next.delete(documentId);
     return next;
   });
-  const finish = (choice: ShareSelectionChoice | null) => { onResolve(choice); request.resolve(choice); };
+  const finish = (result: ShareSelectionChoice | null) => { onResolve(result); request.resolve(result); };
+  const rowId = (documentId: string) => `share-transcript-${request.id}-${documentId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) finish(null); }}>
       <DialogContent>
@@ -160,41 +170,61 @@ function ShareSelectionDialog({ request, onResolve }: { request: ShareSelectionR
           <DialogTitle>Share “{summary.timelineName}”?</DialogTitle>
           <DialogDescription>
             {summary.revisionId ? `Saved revision ${summary.revisionId}. ` : ""}
-            {`Includes ${summary.mediaCount} media file${summary.mediaCount === 1 ? "" : "s"} (${formatShareBytes(summary.mediaBytes)})`}
-            {summary.elementCount ? ` and ${summary.elementCount} effect${summary.elementCount === 1 ? "" : "s"}` : ""}.
-            {" "}Only the transcripts below travel in the archive.
+            Only checked transcripts travel in the archive. Transcripts this timeline references are always included.
           </DialogDescription>
         </DialogHeader>
         {summary.transcripts.length ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2" aria-label="Matching transcripts">
             {summary.transcripts.map((row) => (
-              <div key={row.entry} className="flex items-center gap-2">
+              <div key={row.documentId} className="flex items-center gap-2">
                 <Checkbox
-                  id={`share-transcript-${row.entry.replace(/[^A-Za-z0-9_-]/g, "-")}`}
-                  checked={included.has(row.entry)}
+                  id={rowId(row.documentId)}
+                  checked={checkedIds.has(row.documentId)}
                   disabled={row.referenced}
-                  onCheckedChange={(checked) => toggle(row.entry, checked === true)}
+                  onCheckedChange={(checked) => toggle(row.documentId, checked === true)}
                 />
-                <Label htmlFor={`share-transcript-${row.entry.replace(/[^A-Za-z0-9_-]/g, "-")}`} className="font-normal">
-                  {row.sourceId}
-                  <span className="text-muted-foreground">{row.referenced ? " · referenced by this timeline" : " · additional matching transcript"}</span>
+                <Label htmlFor={rowId(row.documentId)} className="font-normal">
+                  {row.documentId}
+                  <span className="text-muted-foreground">{` · source ${row.sourceId}`}{row.referenced ? " · referenced by this timeline" : " · additional matching transcript"}</span>
                 </Label>
               </div>
             ))}
           </div>
-        ) : <p className="text-sm text-muted-foreground">This timeline has no transcripts to share.</p>}
+        ) : <p className="text-sm text-muted-foreground">This timeline has no matching transcripts.</p>}
+        {summary.planExcludedDocumentIds.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {`${plural(summary.planExcludedDocumentIds.length, "matching transcript")} not in this export plan will not be written: ${summary.planExcludedDocumentIds.join(", ")}.`}
+          </p>
+        )}
         <p className="text-sm text-muted-foreground" role="status">
-          Includes {includedCount} of {summary.transcripts.length} matching transcript{summary.transcripts.length === 1 ? "" : "s"}
-          {excludedCount ? ` · excludes ${excludedCount}` : ""}.
+          {`Includes ${checkedCount} of ${plural(summary.transcripts.length, "matching transcript")}`}
+          {uncheckedCount ? ` · excludes ${uncheckedCount}` : ""}.
         </p>
+        <div className="text-sm">
+          <p>{`Writes ${entries.length} ${entries.length === 1 ? "entry" : "entries"}:`}</p>
+          <ul className="list-disc pl-5 text-muted-foreground" aria-label="Archive entries">
+            <li>manifest.json</li>
+            <li>timeline.json</li>
+            {summary.transcripts.filter((row) => checkedIds.has(row.documentId)).map((row) => (
+              <li key={row.entry}>{`${row.entry} (transcript ${row.documentId}, source ${row.sourceId})`}</li>
+            ))}
+            {summary.media.map((row) => (
+              <li key={row.entry}>{`${row.entry} (${row.name}, ${formatShareBytes(row.size)})`}</li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground">
+            {`${plural(summary.mediaCount, "media file")} (${formatShareBytes(summary.mediaBytes)})`}
+            {summary.elementCount ? ` · ${plural(summary.elementCount, "effect")}` : ""}
+          </p>
+        </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => finish(null)}>Cancel</Button>
-          {excludedCount > 0 && (
-            <Button variant="outline" onClick={() => finish({ includedTranscriptEntries: summary.transcripts.map((row) => row.entry) })}>
-              Complete backup (all transcripts)
+          {summary.planExcludedDocumentIds.length === 0 && (
+            <Button variant="outline" onClick={() => finish(backupShareChoice())}>
+              {`Complete backup (all ${plural(summary.transcripts.length, "matching transcript")})`}
             </Button>
           )}
-          <Button onClick={() => finish({ includedTranscriptEntries: [...included] })}>Export selection</Button>
+          <Button onClick={() => finish(choice)}>Export checked transcripts</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -348,8 +378,10 @@ export default function VideoEditorPage() {
   const isHomeTool = isHomeToolPathActive(pathname, targetPath);
   const [selectorsOpen, setSelectorsOpen] = useState(false);
   const [shareSelectionRequest, setShareSelectionRequest] = useState<ShareSelectionRequest | null>(null);
+  const shareSelectionRequestId = useRef(0);
   const confirmShareSelection = useCallback((summary: ShareSelectionSummary) => new Promise<ShareSelectionChoice | null>((resolve) => {
-    setShareSelectionRequest((current) => { current?.resolve(null); return { summary, resolve }; });
+    const id = ++shareSelectionRequestId.current;
+    setShareSelectionRequest((current) => { current?.resolve(null); return { id, summary, resolve }; });
   }), []);
   const runtimeDiscovery = useRuntimeEditorDiscovery({
     enabled: true, projectId, open: selectorsOpen,
@@ -1098,8 +1130,9 @@ export default function VideoEditorPage() {
       <EditorTourSlot />
       {shareSelectionRequest && (
         <ShareSelectionDialog
+          key={shareSelectionRequest.id}
           request={shareSelectionRequest}
-          onResolve={() => setShareSelectionRequest(null)}
+          onResolve={() => setShareSelectionRequest((current) => (current?.id === shareSelectionRequest.id ? null : current))}
         />
       )}
     </div>

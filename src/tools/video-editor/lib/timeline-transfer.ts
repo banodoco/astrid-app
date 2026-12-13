@@ -20,9 +20,6 @@ type TaskClient = Pick<AstridRuntimeClient,
 
 export type TransferProgress = { phase: string; loaded: number; total: number };
 export type TransferToast = { loading(message: string): unknown; update(id: unknown, message: string): void; success(message: string, id?: unknown, description?: string): void; warning(message: string, id?: unknown, description?: string): void; error(message: string, id?: unknown, description?: string): void; dismiss?(id: unknown): void };
-export type ShareTranscriptRow = { entry: string; documentId: string; sourceId: string; mediaSha256: string; referenced: boolean; selectedByDefault: boolean };
-export type ShareSelectionSummary = { timelineName: string; revisionId: string | null; mediaCount: number; mediaBytes: number; elementCount: number; transcripts: ShareTranscriptRow[]; includedTranscriptCount: number; excludedMatchingCount: number };
-export type ShareSelectionChoice = { includedTranscriptEntries: readonly string[] };
 type TransferOptions = { saveAs?: boolean; client?: TaskClient; fetchImpl?: typeof fetch; xhrFactory?: () => XMLHttpRequest; onProgress?: (progress: TransferProgress) => void; toast?: TransferToast; existingNames?: readonly string[]; onImported?: (timelineId: string) => Promise<boolean>; confirmShareSelection?: (summary: ShareSelectionSummary) => Promise<ShareSelectionChoice | null> };
 
 /** "Name" if free, else "Name 2", "Name 3", … (same numbering as "Timeline N"). */
@@ -48,93 +45,140 @@ function transcriptEntryName(name: string): string {
   return name.startsWith('transcripts/') ? name : `transcripts/${name}`;
 }
 
-function nestedRecord(value: unknown, ...keys: string[]): Record<string, unknown> | null {
-  let current: unknown = value;
-  for (const key of keys) {
-    if (!current || typeof current !== 'object' || Array.isArray(current)) return null;
-    current = (current as Record<string, unknown>)[key];
-  }
-  return current && typeof current === 'object' && !Array.isArray(current) ? current as Record<string, unknown> : null;
+const SHA256_HEX = /^[a-f0-9]{64}$/;
+
+/** The plan-only `selection` block the Agent's export_plan returns (ARC-3). Never written to the archive. */
+export type PlanSelection = {
+  mode: 'referenced' | 'backup';
+  referenced: string[];
+  extra: string[];
+  excluded: string[];
+  snapshot: { timeline: string; referenced: string; transcripts: Record<string, string> };
+};
+
+function documentIdList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string' && item !== '')) throw new Error(`Export plan selection ${label} must list transcript document ids.`);
+  return [...value] as string[];
 }
 
-/** Document ids referenced at the one declared location: parent config bundle transcriptReferences. */
-export function referencedTranscriptDocumentIds(timeline: unknown): Set<string> {
-  const associations = nestedRecord(timeline, 'parent', 'config', 'bundle', 'transcriptReferences')?.associations;
-  const ids = new Set<string>();
-  if (Array.isArray(associations)) {
-    for (const row of associations) {
-      if (row && typeof row === 'object' && !Array.isArray(row)) {
-        const documentId = (row as Record<string, unknown>).documentId;
-        if (typeof documentId === 'string' && documentId) ids.add(documentId);
-      }
-    }
+/** Read the Agent's `selection` block: mode, referenced, extra, excluded and snapshot, and nothing else. */
+export function readPlanSelection(plan: Record<string, unknown>): PlanSelection {
+  const raw = plan.selection;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Runtime returned an export plan without its share selection. Update Astrid to share a reviewed selection.');
+  const selection = raw as Record<string, unknown>;
+  if (selection.mode !== 'referenced' && selection.mode !== 'backup') throw new Error('Export plan selection has an unknown mode.');
+  const snapshot = selection.snapshot && typeof selection.snapshot === 'object' && !Array.isArray(selection.snapshot) ? selection.snapshot as Record<string, unknown> : null;
+  const snapshotTranscripts = snapshot?.transcripts && typeof snapshot.transcripts === 'object' && !Array.isArray(snapshot.transcripts) ? snapshot.transcripts as Record<string, unknown> : null;
+  if (!snapshot || typeof snapshot.timeline !== 'string' || !SHA256_HEX.test(snapshot.timeline) || typeof snapshot.referenced !== 'string' || !SHA256_HEX.test(snapshot.referenced)
+    || !snapshotTranscripts || !Object.values(snapshotTranscripts).every((digest) => typeof digest === 'string' && SHA256_HEX.test(digest))) {
+    throw new Error('Export plan selection has an invalid dependency snapshot.');
   }
-  return ids;
-}
-
-function agentTranscriptSelection(source: unknown): { included: Set<string> | null; excluded: Set<string> | null } {
-  const read = (value: unknown, keys: string[]): Set<string> | null => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-    const record = value as Record<string, unknown>;
-    for (const key of keys) {
-      const rows = record[key];
-      if (Array.isArray(rows) && rows.every((row) => typeof row === 'string')) return new Set(rows.map(transcriptEntryName));
-    }
-    return null;
+  return {
+    mode: selection.mode,
+    referenced: documentIdList(selection.referenced, 'referenced'),
+    extra: documentIdList(selection.extra, 'extra'),
+    excluded: documentIdList(selection.excluded, 'excluded'),
+    snapshot: { timeline: snapshot.timeline, referenced: snapshot.referenced, transcripts: { ...snapshotTranscripts } as Record<string, string> },
   };
-  const root = source && typeof source === 'object' && !Array.isArray(source) ? source as Record<string, unknown> : {};
-  const manifest = root.manifest && typeof root.manifest === 'object' && !Array.isArray(root.manifest) ? root.manifest as Record<string, unknown> : {};
-  for (const candidate of [root.selection, root.preview, manifest.selection, manifest.preview]) {
-    const included = read(candidate, ['included_transcripts', 'transcripts', 'included']);
-    const excluded = read(candidate, ['excluded_transcripts', 'excluded']);
-    if (included || excluded) return { included, excluded };
-  }
-  return { included: null, excluded: null };
 }
 
-export function deriveShareSelection(
-  parts: { manifest: Record<string, unknown>; timeline: Record<string, unknown>; transcripts: Record<string, unknown>; media: readonly Record<string, unknown>[] },
-  timelineName: string,
-  selectionSource?: unknown,
-): ShareSelectionSummary {
-  const referencedIds = referencedTranscriptDocumentIds(parts.timeline);
-  const agent = agentTranscriptSelection(selectionSource ?? { manifest: parts.manifest });
-  const parent = nestedRecord(parts.timeline, 'parent');
-  const revisionId = typeof parent?.revision_id === 'string' ? parent.revision_id
-    : typeof parts.timeline.revision_id === 'string' ? parts.timeline.revision_id : null;
-  const transcripts = Object.entries(parts.transcripts)
-    .map(([rawName, rawRow]) => {
-      const entry = transcriptEntryName(rawName);
-      const row = rawRow && typeof rawRow === 'object' && !Array.isArray(rawRow) ? rawRow as Record<string, unknown> : {};
-      const rawContent = row.content ?? row.transcript ?? row;
-      const content = rawContent && typeof rawContent === 'object' && !Array.isArray(rawContent) ? rawContent as Record<string, unknown> : {};
-      const documentId = typeof row.document_id === 'string' ? row.document_id
-        : typeof content.document_id === 'string' ? content.document_id : '';
-      const mediaId = typeof content.media_id === 'string' ? content.media_id : '';
-      const referenced = documentId !== '' && referencedIds.has(documentId);
-      const selectedByDefault = agent.included ? agent.included.has(entry)
-        : agent.excluded ? !agent.excluded.has(entry) : referenced;
-      return {
-        entry,
-        documentId,
-        sourceId: typeof content.source_id === 'string' && content.source_id ? content.source_id : 'source',
-        mediaSha256: mediaId.replace(/^sha256:/, ''),
-        referenced,
-        selectedByDefault,
-      };
-    })
-    .sort((left, right) => left.entry.localeCompare(right.entry));
+/** Each transcript entry in the plan's own list with its `document_id`; ids are never turned into entry names. */
+function planTranscriptDocuments(transcriptMap: Record<string, unknown>): Array<{ entry: string; documentId: string; content: Record<string, unknown> }> {
+  const seen = new Set<string>();
+  return Object.entries(transcriptMap).map(([rawName, rawRow]) => {
+    const row = rawRow && typeof rawRow === 'object' && !Array.isArray(rawRow) ? rawRow as Record<string, unknown> : {};
+    const documentId = row.document_id;
+    if (typeof documentId !== 'string' || documentId === '' || seen.has(documentId)) throw new Error(`Export plan transcript ${transcriptEntryName(rawName)} has no unique document id.`);
+    seen.add(documentId);
+    const content = row.content && typeof row.content === 'object' && !Array.isArray(row.content) ? row.content as Record<string, unknown> : {};
+    return { entry: transcriptEntryName(rawName), documentId, content };
+  }).sort((left, right) => left.entry.localeCompare(right.entry));
+}
+
+export type ShareTranscriptRow = { entry: string; documentId: string; sourceId: string; mediaSha256: string; referenced: boolean; selectedByDefault: boolean };
+export type ShareMediaRow ={ entry: string; sha256: string; size: number; name: string };
+export type ShareSelectionSummary = {
+  timelineName: string;
+  revisionId: string | null;
+  /** The plan's own `selection.mode`; an unselected plan is a complete backup. */
+  planMode: 'referenced' | 'backup';
+  referencedDocumentIds: string[];
+  /** Matching documents the plan itself left out (`selection.excluded`); they cannot be written from this plan. */
+  planExcludedDocumentIds: string[];
+  mediaCount: number;
+  mediaBytes: number;
+  media: ShareMediaRow[];
+  elementCount: number;
+  transcripts: ShareTranscriptRow[];
+  includedTranscriptCount: number;
+  excludedMatchingCount: number;
+};
+/** Mirrors the Agent's selection choice; this round the App applies it itself and sends nothing. */
+export type ShareSelectionChoice = { mode: 'referenced'; extra: readonly string[] } | { mode: 'backup' };
+
+/** Referenced documents checked, every other matching document listed unchecked. */
+export function deriveShareSelection(plan: Record<string, unknown>, timelineName: string): ShareSelectionSummary {
+  const { manifest, timeline, transcriptMap, media } = parseExportPlan(plan);
+  const selection = readPlanSelection(plan);
+  const documents = planTranscriptDocuments(transcriptMap);
+  const entries = documents.map((row) => row.entry);
+  const snapshotEntries = Object.keys(selection.snapshot.transcripts).map(transcriptEntryName).sort();
+  if (JSON.stringify(snapshotEntries) !== JSON.stringify([...entries].sort())) throw new Error('Export plan selection snapshot does not match its transcripts.');
+  const carried = new Set(documents.map((row) => row.documentId));
+  const missing = selection.referenced.filter((id) => !carried.has(id));
+  if (missing.length) throw new Error(`Export plan does not carry referenced transcript document(s): ${missing.join(', ')}.`);
+  const referenced = new Set(selection.referenced);
+  const parent = timeline.parent && typeof timeline.parent === 'object' && !Array.isArray(timeline.parent) ? timeline.parent as Record<string, unknown> : null;
+  const transcripts = documents.map((row) => ({
+    entry: row.entry,
+    documentId: row.documentId,
+    sourceId: typeof row.content.source_id === 'string' && row.content.source_id ? row.content.source_id : 'source',
+    mediaSha256: typeof row.content.media_id === 'string' ? row.content.media_id.replace(/^sha256:/, '') : '',
+    referenced: referenced.has(row.documentId),
+    selectedByDefault: referenced.has(row.documentId),
+  }));
   const includedTranscriptCount = transcripts.filter((row) => row.selectedByDefault).length;
+  const mediaRows = media.map((row) => {
+    const sha256 = String(row.sha256 ?? '');
+    return { entry: `media/${sha256}`, sha256, size: Number(row.size), name: typeof row.original_name === 'string' && row.original_name ? row.original_name : sha256 };
+  });
   return {
     timelineName,
-    revisionId,
-    mediaCount: parts.media.length,
-    mediaBytes: parts.media.reduce((sum, row) => sum + (typeof row.size === 'number' && Number.isSafeInteger(row.size) && row.size >= 0 ? row.size : 0), 0),
-    elementCount: Array.isArray(parts.manifest.elements) ? parts.manifest.elements.length : 0,
+    revisionId: typeof parent?.revision_id === 'string' ? parent.revision_id : null,
+    planMode: selection.mode,
+    referencedDocumentIds: [...selection.referenced],
+    planExcludedDocumentIds: [...selection.excluded],
+    mediaCount: mediaRows.length,
+    mediaBytes: mediaRows.reduce((sum, row) => sum + row.size, 0),
+    media: mediaRows,
+    elementCount: Array.isArray(manifest.elements) ? manifest.elements.length : 0,
     transcripts,
     includedTranscriptCount,
     excludedMatchingCount: transcripts.length - includedTranscriptCount,
   };
+}
+
+/** The dialog's opening choice: only the referenced documents. */
+export function initialShareChoice(): ShareSelectionChoice {
+  return { mode: 'referenced', extra: [] };
+}
+
+/** The complete-backup route: every matching document the plan carries. */
+export function backupShareChoice(): ShareSelectionChoice {
+  return { mode: 'backup' };
+}
+
+/** Document ids a choice writes, mapped through the plan's own transcript rows. */
+export function shareChoiceDocumentIds(summary: Pick<ShareSelectionSummary, 'transcripts'>, choice: ShareSelectionChoice): string[] {
+  if (choice.mode === 'backup') return summary.transcripts.map((row) => row.documentId);
+  const wanted = new Set(choice.extra);
+  return summary.transcripts.filter((row) => row.referenced || wanted.has(row.documentId)).map((row) => row.documentId);
+}
+
+/** Exactly the archive entries a choice writes, in archive order. */
+export function shareChoiceEntries(summary: Pick<ShareSelectionSummary, 'transcripts' | 'media'>, choice: ShareSelectionChoice): string[] {
+  const ids = new Set(shareChoiceDocumentIds(summary, choice));
+  return ['manifest.json', 'timeline.json', ...summary.transcripts.filter((row) => ids.has(row.documentId)).map((row) => row.entry), ...summary.media.map((row) => row.entry)];
 }
 
 function stableStringify(value: unknown): string {
@@ -152,6 +196,21 @@ export function shareSelectionFingerprint(plan: Record<string, unknown>): string
     ? { ...(plan.manifest as Record<string, unknown>) } : plan.manifest;
   if (manifest && typeof manifest === 'object' && !Array.isArray(manifest)) delete (manifest as Record<string, unknown>).exported_at;
   return stableStringify({ manifest, timeline: plan.timeline, transcripts: plan.transcripts, media: plan.media });
+}
+
+/** What moved between the reviewed plan and the plan read again before writing: the Agent's
+ * `selection.snapshot` and `referenced`, then the App's own fingerprint. Empty means unchanged. */
+export function shareSelectionChanges(reviewed: Record<string, unknown>, current: Record<string, unknown>): string[] {
+  const before = readPlanSelection(reviewed), after = readPlanSelection(current);
+  const changed: string[] = [];
+  if (before.snapshot.timeline !== after.snapshot.timeline) changed.push('timeline');
+  if (before.snapshot.referenced !== after.snapshot.referenced || JSON.stringify(before.referenced) !== JSON.stringify(after.referenced)) changed.push('transcript references');
+  for (const name of [...new Set([...Object.keys(before.snapshot.transcripts), ...Object.keys(after.snapshot.transcripts)])].sort()) {
+    if (before.snapshot.transcripts[name] !== after.snapshot.transcripts[name]) changed.push(`transcript ${name}`);
+  }
+  if (before.mode !== after.mode || JSON.stringify(before.excluded) !== JSON.stringify(after.excluded)) changed.push('matching transcripts');
+  if (!changed.length && shareSelectionFingerprint(reviewed) !== shareSelectionFingerprint(current)) changed.push('export plan');
+  return changed;
 }
 
 function parseExportPlan(plan: Record<string, unknown>) {
@@ -314,25 +373,30 @@ export async function exportTimelineArchive(input: { projectId: string; timeline
     const { value: plan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', planParams, 'plan', fetchImpl, options.client !== undefined);
     let parsed = parseExportPlan(plan);
     if (options.confirmShareSelection) {
-      const summary = deriveShareSelection({ manifest: parsed.manifest, timeline: parsed.timeline, transcripts: parsed.transcriptMap, media: parsed.media }, input.timelineName, plan);
+      const summary = deriveShareSelection(plan, input.timelineName);
       options.toast?.update(toastId, 'Review the share selection…');
       const choice = await options.confirmShareSelection(summary);
       if (!choice) { options.toast?.dismiss?.(toastId); return; }
-      const { value: refreshedPlan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', planParams, 'plan', fetchImpl, options.client !== undefined);
-      if (shareSelectionFingerprint(refreshedPlan) !== shareSelectionFingerprint(plan)) throw new Error('Timeline changed since you reviewed it. No file was written — review the share selection again.');
-      const refreshed = parseExportPlan(refreshedPlan);
-      const refreshedSummary = deriveShareSelection({ manifest: refreshed.manifest, timeline: refreshed.timeline, transcripts: refreshed.transcriptMap, media: refreshed.media }, input.timelineName, refreshedPlan);
-      const included = new Set<string>([
-        ...choice.includedTranscriptEntries.map(transcriptEntryName),
-        ...refreshedSummary.transcripts.filter((row) => row.referenced).map((row) => row.entry),
-      ]);
+      // Read the plan again, unselected as before, and refuse before any destination is touched if it moved.
+      const { value: currentPlan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', planParams, 'plan', fetchImpl, options.client !== undefined);
+      const changes = shareSelectionChanges(plan, currentPlan);
+      if (changes.length) throw new Error(`Timeline changed since you reviewed it. No file was written — review the share selection again. Changed: ${changes.join(', ')}.`);
+      const current = parseExportPlan(currentPlan);
+      const currentSummary = deriveShareSelection(currentPlan, input.timelineName);
+      if (choice.mode === 'referenced') {
+        const known = new Set(currentSummary.transcripts.map((row) => row.documentId));
+        const unknown = choice.extra.filter((id) => !known.has(id));
+        if (unknown.length) throw new Error(`Selected transcript document(s) are not in this export plan: ${unknown.join(', ')}. No file was written.`);
+      }
+      const chosenIds = new Set(shareChoiceDocumentIds(currentSummary, choice));
+      const keep = new Set(currentSummary.transcripts.filter((row) => chosenIds.has(row.documentId)).map((row) => row.entry));
       parsed = {
-        ...refreshed,
+        ...current,
         manifest: {
-          ...refreshed.manifest,
-          transcripts: (refreshed.manifest.transcripts as string[]).filter((name) => included.has(transcriptEntryName(name))),
+          ...current.manifest,
+          transcripts: (current.manifest.transcripts as string[]).filter((name) => keep.has(transcriptEntryName(name))),
         },
-        transcriptMap: Object.fromEntries(Object.entries(refreshed.transcriptMap).filter(([name]) => included.has(transcriptEntryName(name)))),
+        transcriptMap: Object.fromEntries(Object.entries(current.transcriptMap).filter(([name]) => keep.has(transcriptEntryName(name)))),
       };
     }
     const { manifest, timeline, transcriptMap, media } = parsed;

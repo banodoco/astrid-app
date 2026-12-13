@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import React from 'react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { classifyPairedRoute } from '../../../../config/vite/pairedRoutePolicy.ts';
 import { readStoredZip, writeStoredZip } from './timeline-transfer-zip.ts';
-import { deriveShareSelection, exportTimelineArchive, importTimelineArchive, referencedTranscriptDocumentIds, shareSelectionFingerprint, uniqueTimelineName } from './timeline-transfer.ts';
+import { backupShareChoice, deriveShareSelection, exportTimelineArchive, importTimelineArchive, initialShareChoice, shareChoiceDocumentIds, shareChoiceEntries, shareSelectionFingerprint, uniqueTimelineName, type ShareSelectionChoice, type ShareSelectionSummary } from './timeline-transfer.ts';
 
 const download = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/runtime/browserDownloadRuntime.ts', () => ({ downloadBlobAsFile: download }));
@@ -387,7 +390,33 @@ describe('timeline transfer workflows', () => {
   const productionEntry = `transcripts/${mediaSha}.production.json`;
   const draftEntry = `transcripts/${mediaSha}.draft.json`;
 
-  function sharePlan(marker = 'production-body', exportedAt = '2026-01-01T00:00:00Z') {
+  /** Python's json.dumps(sort_keys=True, separators=(",", ":")), as the Agent's _canonical writes it. */
+  function canonical(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+    if (value && typeof value === 'object') {
+      return `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value);
+  }
+  const sha256Hex = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
+
+  type SharePlanOptions = { marker?: string; exportedAt?: string; referenced?: string[]; mediaName?: string; snapshotReferenced?: string[] };
+
+  /** An unselected ARC-3 export_plan: a complete backup carrying every matching transcript, with its plan-only `selection` block. */
+  function sharePlan({ marker = 'production-body', exportedAt = '2026-01-01T00:00:00Z', referenced = ['doc-production'], mediaName = 'clip.mp4', snapshotReferenced }: SharePlanOptions = {}) {
+    const timeline = {
+      parent: {
+        revision_id: 'parent-1',
+        config: { bundle: { transcriptReferences: { schema: 'media.transcript.references/v1', associations: [{ assetId: 'asset-a', documentId: 'doc-production' }] } } },
+        clips: [],
+      },
+      extensions: { 'urn:arc2:examples:opaque': { transcriptReferences: { associations: [{ documentId: 'doc-draft' }] } } },
+      shots: {},
+    };
+    const transcripts = {
+      [productionEntry]: { document_id: 'doc-production', kind: 'media.transcript', content: { schema: 'media.transcript/v1', media_id: `sha256:${mediaSha}`, source_id: 'production', marker } },
+      [draftEntry]: { document_id: 'doc-draft', kind: 'media.transcript', content: { schema: 'media.transcript/v1', media_id: `sha256:${mediaSha}`, source_id: 'draft', marker: 'draft-body' } },
+    };
     return {
       manifest: {
         format: 'astrid.timeline/1', name: 'Film', exported_at: exportedAt,
@@ -395,24 +424,21 @@ describe('timeline transfer workflows', () => {
         media: [{ sha256: mediaSha, size: 12 }],
         transcripts: [draftEntry, productionEntry],
       },
-      timeline: {
-        parent: {
-          revision_id: 'parent-1',
-          config: { bundle: { transcriptReferences: { schema: 'media.transcript.references/v1', associations: [{ assetId: 'asset-a', documentId: 'doc-production' }] } } },
-          clips: [],
+      timeline,
+      transcripts,
+      media: [{ sha256: mediaSha, size: 12, original_name: mediaName }],
+      selection: {
+        mode: 'backup', referenced, extra: [], excluded: [],
+        snapshot: {
+          timeline: sha256Hex(timeline),
+          referenced: sha256Hex(snapshotReferenced ?? referenced),
+          transcripts: Object.fromEntries(Object.entries(transcripts).sort(([a], [b]) => a.localeCompare(b)).map(([name, row]) => [name, sha256Hex(row.content)])),
         },
-        extensions: { 'urn:arc2:examples:opaque': { transcriptReferences: { associations: [{ documentId: 'doc-draft' }] } } },
-        shots: {},
-      },
-      transcripts: {
-        [productionEntry]: { document_id: 'doc-production', kind: 'media.transcript', content: { schema: 'media.transcript/v1', media_id: `sha256:${mediaSha}`, source_id: 'production', marker } },
-        [draftEntry]: { document_id: 'doc-draft', kind: 'media.transcript', content: { schema: 'media.transcript/v1', media_id: `sha256:${mediaSha}`, source_id: 'draft', marker: 'draft-body' } },
-      },
-      media: [{ sha256: mediaSha, size: 12, original_name: 'clip.mp4' }],
+      } as Record<string, unknown>,
     };
   }
 
-  function shareFetch(plans: Array<ReturnType<typeof sharePlan>>) {
+  function shareFetch(plans: Array<Record<string, unknown>>) {
     let index = 0;
     return vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith(mediaSha)) return new Response(new TextEncoder().encode('media-stream'));
@@ -445,55 +471,69 @@ describe('timeline transfer workflows', () => {
     };
   }
 
+  async function shareExport(plans: Array<Record<string, unknown>>, confirm: (summary: ShareSelectionSummary) => Promise<ShareSelectionChoice | null>) {
+    const writes: Uint8Array[] = [];
+    sharePicker(writes);
+    const errors: string[] = [];
+    const client = shareClient();
+    await exportTimelineArchive(
+      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
+      { saveAs: true, client: client as never, fetchImpl: shareFetch(plans), toast: shareToast(errors, []), confirmShareSelection: confirm },
+    );
+    return { writes, errors, client };
+  }
+
   it('derives the referenced-only share selection with counted matching exclusions', () => {
     const plan = sharePlan();
-    expect(referencedTranscriptDocumentIds(plan.timeline)).toEqual(new Set(['doc-production']));
-    const summary = deriveShareSelection(
-      { manifest: plan.manifest, timeline: plan.timeline, transcripts: plan.transcripts, media: plan.media },
-      'Film',
-    );
-    expect(summary).toMatchObject({ timelineName: 'Film', revisionId: 'parent-1', mediaCount: 1, mediaBytes: 12, elementCount: 1, includedTranscriptCount: 1, excludedMatchingCount: 1 });
+    const summary = deriveShareSelection(plan, 'Film');
+    expect(summary).toMatchObject({ timelineName: 'Film', revisionId: 'parent-1', planMode: 'backup', referencedDocumentIds: ['doc-production'], planExcludedDocumentIds: [], mediaCount: 1, mediaBytes: 12, elementCount: 1, includedTranscriptCount: 1, excludedMatchingCount: 1 });
+    expect(summary.media).toEqual([{ entry: `media/${mediaSha}`, sha256: mediaSha, size: 12, name: 'clip.mp4' }]);
     expect(summary.transcripts).toEqual([
       { entry: draftEntry, documentId: 'doc-draft', sourceId: 'draft', mediaSha256: mediaSha, referenced: false, selectedByDefault: false },
       { entry: productionEntry, documentId: 'doc-production', sourceId: 'production', mediaSha256: mediaSha, referenced: true, selectedByDefault: true },
     ]);
-    expect(shareSelectionFingerprint(sharePlan('production-body', '2026-01-02T00:00:00Z'))).toBe(shareSelectionFingerprint(plan));
-    expect(shareSelectionFingerprint(sharePlan('changed-body'))).not.toBe(shareSelectionFingerprint(plan));
+    expect(shareChoiceEntries(summary, initialShareChoice())).toEqual(['manifest.json', 'timeline.json', productionEntry, `media/${mediaSha}`]);
+    expect(shareChoiceEntries(summary, backupShareChoice())).toEqual(['manifest.json', 'timeline.json', draftEntry, productionEntry, `media/${mediaSha}`]);
+    expect(shareSelectionFingerprint(sharePlan({ exportedAt: '2026-01-02T00:00:00Z' }))).toBe(shareSelectionFingerprint(plan));
+    expect(shareSelectionFingerprint(sharePlan({ marker: 'changed-body' }))).not.toBe(shareSelectionFingerprint(plan));
+  });
+
+  it('opens a backup-mode plan with an empty excluded list with only the referenced documents checked', () => {
+    const plan = sharePlan();
+    expect(plan.selection).toMatchObject({ mode: 'backup', excluded: [], extra: [] });
+    const summary = deriveShareSelection(plan, 'Film');
+    expect(summary.transcripts.filter((row) => row.selectedByDefault).map((row) => row.documentId)).toEqual(['doc-production']);
+    expect(shareChoiceDocumentIds(summary, initialShareChoice())).toEqual(['doc-production']);
+    // The referenced list comes from the plan alone, not from the timeline's own fields.
+    const none = deriveShareSelection(sharePlan({ referenced: [] }), 'Film');
+    expect(none.transcripts.map((row) => row.selectedByDefault)).toEqual([false, false]);
+    expect(none.excludedMatchingCount).toBe(2);
   });
 
   it('exports only the reviewed selection after reselection checks, and an explicit add joins it', async () => {
-    const writes: Uint8Array[] = [];
-    sharePicker(writes);
-    const errors: string[] = [];
     const seen: Array<{ includedTranscriptCount: number; excludedMatchingCount: number }> = [];
-    await exportTimelineArchive(
-      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
-      {
-        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan()]),
-        toast: shareToast(errors, []),
-        confirmShareSelection: async (summary) => {
-          seen.push({ includedTranscriptCount: summary.includedTranscriptCount, excludedMatchingCount: summary.excludedMatchingCount });
-          return { includedTranscriptEntries: [productionEntry] };
-        },
-      },
-    );
+    const { writes, errors, client } = await shareExport([sharePlan(), sharePlan()], async (summary) => {
+      seen.push({ includedTranscriptCount: summary.includedTranscriptCount, excludedMatchingCount: summary.excludedMatchingCount });
+      return { mode: 'referenced', extra: [] };
+    });
     expect(seen).toEqual([{ includedTranscriptCount: 1, excludedMatchingCount: 1 }]);
     expect(errors).toEqual([]);
     const exported = await readStoredZip(new Blob(writes));
     expect(exported.map((entry) => entry.name)).toEqual(['manifest.json', 'timeline.json', productionEntry, `media/${mediaSha}`]);
     expect(JSON.parse(await exported[0]!.blob.text()).transcripts).toEqual([productionEntry]);
+    // `referenced` and the selection block are plan-only: never in the manifest or any entry.
+    const manifest = JSON.parse(await exported[0]!.blob.text());
+    expect(manifest).not.toHaveProperty('selection');
+    expect(manifest).not.toHaveProperty('referenced');
+    for (const entry of exported) expect(await entry.blob.text()).not.toContain('"referenced"');
+    // No selection is sent to the action this round: both plan reads are unselected.
+    for (const [request] of client.admitTask.mock.calls as unknown as Array<[{ spec: { inputs: Record<string, unknown> } }]>) {
+      expect(request.spec.inputs).not.toHaveProperty('selection');
+    }
 
-    const writesWithExtra: Uint8Array[] = [];
-    sharePicker(writesWithExtra);
-    await exportTimelineArchive(
-      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
-      {
-        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan()]),
-        toast: shareToast(errors, []),
-        confirmShareSelection: async () => ({ includedTranscriptEntries: [productionEntry, draftEntry] }),
-      },
-    );
-    const exportedWithExtra = await readStoredZip(new Blob(writesWithExtra));
+    const withExtra = await shareExport([sharePlan(), sharePlan()], async () => ({ mode: 'referenced', extra: ['doc-draft'] }));
+    expect(withExtra.errors).toEqual([]);
+    const exportedWithExtra = await readStoredZip(new Blob(withExtra.writes));
     expect(exportedWithExtra.map((entry) => entry.name)).toEqual(['manifest.json', 'timeline.json', productionEntry, draftEntry, `media/${mediaSha}`]);
     expect(JSON.parse(await exportedWithExtra[0]!.blob.text()).transcripts).toEqual([draftEntry, productionEntry]);
   });
@@ -518,33 +558,100 @@ describe('timeline transfer workflows', () => {
   });
 
   it('refuses a stale plan after review without replacing the destination, and ignores a refreshed timestamp', async () => {
-    const writes: Uint8Array[] = [];
-    sharePicker(writes);
-    const errors: string[] = [];
-    await exportTimelineArchive(
-      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
-      {
-        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan('changed-body')]),
-        toast: shareToast(errors, []),
-        confirmShareSelection: async () => ({ includedTranscriptEntries: [productionEntry] }),
-      },
-    );
-    expect(writes).toEqual([]);
+    const stale = await shareExport([sharePlan(), sharePlan({ marker: 'changed-body' })], async () => ({ mode: 'referenced', extra: [] }));
+    expect(stale.writes).toEqual([]);
     expect(download).not.toHaveBeenCalled();
-    expect(errors.join(' ')).toContain('Timeline changed since you reviewed it. No file was written');
+    expect(stale.errors.join(' ')).toContain('Timeline changed since you reviewed it. No file was written');
+    expect(stale.errors.join(' ')).toContain(`transcript ${productionEntry}`);
 
-    const freshWrites: Uint8Array[] = [];
-    sharePicker(freshWrites);
-    const freshErrors: string[] = [];
-    await exportTimelineArchive(
-      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
-      {
-        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan('production-body', '2026-01-02T00:00:00Z')]),
-        toast: shareToast(freshErrors, []),
-        confirmShareSelection: async () => ({ includedTranscriptEntries: [productionEntry] }),
-      },
-    );
-    expect(freshErrors).toEqual([]);
-    expect(freshWrites.length).toBeGreaterThan(0);
+    const fresh = await shareExport([sharePlan(), sharePlan({ exportedAt: '2026-01-02T00:00:00Z' })], async () => ({ mode: 'referenced', extra: [] }));
+    expect(fresh.errors).toEqual([]);
+    expect(fresh.writes.length).toBeGreaterThan(0);
+  });
+
+  it('asks for reselection when only the Agent snapshot, the referenced list or the App fingerprint moved', async () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      // Same bodies, but the snapshot's reference digest moved.
+      [sharePlan({ snapshotReferenced: ['doc-draft', 'doc-production'] }), 'transcript references'],
+      // The timeline now references another document.
+      [sharePlan({ referenced: ['doc-draft', 'doc-production'] }), 'transcript references'],
+      // Nothing in the Agent snapshot moved, but what the App would write did.
+      [sharePlan({ mediaName: 'renamed.mp4' }), 'export plan'],
+    ];
+    for (const [current, changed] of cases) {
+      const result = await shareExport([sharePlan(), current], async () => ({ mode: 'referenced', extra: [] }));
+      expect(result.writes).toEqual([]);
+      expect(result.errors.join(' ')).toContain('Timeline changed since you reviewed it. No file was written');
+      expect(result.errors.join(' ')).toContain(changed);
+    }
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('refuses a plan without the Agent selection block, and an extra the plan does not carry, without writing', async () => {
+    const { selection: _omitted, ...withoutSelection } = sharePlan();
+    const confirm = vi.fn(async () => ({ mode: 'referenced' as const, extra: [] }));
+    const missing = await shareExport([withoutSelection], confirm);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(missing.writes).toEqual([]);
+    expect(missing.errors.join(' ')).toContain('without its share selection');
+
+    const unknown = await shareExport([sharePlan(), sharePlan()], async () => ({ mode: 'referenced', extra: ['doc-elsewhere'] }));
+    expect(unknown.writes).toEqual([]);
+    expect(unknown.errors.join(' ')).toContain('doc-elsewhere');
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  describe('share selection dialog', () => {
+    async function dialogModule() {
+      return import('@/tools/video-editor/pages/VideoEditorPage.tsx');
+    }
+
+    it('opens with referenced documents checked and lists exactly the entries it writes', async () => {
+      const { ShareSelectionDialog } = await dialogModule();
+      const summary = deriveShareSelection(sharePlan(), 'Film');
+      render(React.createElement(ShareSelectionDialog, { key: 1, request: { id: 1, summary, resolve: () => undefined }, onResolve: () => undefined }));
+      expect(screen.getByRole('checkbox', { name: /doc-production/ })).toHaveAttribute('aria-checked', 'true');
+      expect(screen.getByRole('checkbox', { name: /doc-draft/ })).toHaveAttribute('aria-checked', 'false');
+      expect(screen.getByText(/Only checked transcripts travel in the archive/)).toBeInTheDocument();
+      const entries = within(screen.getByRole('list', { name: 'Archive entries' })).getAllByRole('listitem').map((item) => item.textContent);
+      expect(entries).toEqual(['manifest.json', 'timeline.json', `${productionEntry} (transcript doc-production, source production)`, `media/${mediaSha} (clip.mp4, 12 B)`]);
+      fireEvent.click(screen.getByRole('checkbox', { name: /doc-draft/ }));
+      expect(within(screen.getByRole('list', { name: 'Archive entries' })).getAllByRole('listitem')).toHaveLength(5);
+    });
+
+    it('resets its checkboxes for a second export request', async () => {
+      const { ShareSelectionDialog } = await dialogModule();
+      const summary = deriveShareSelection(sharePlan(), 'Film');
+      const { rerender } = render(React.createElement(ShareSelectionDialog, { key: 1, request: { id: 1, summary, resolve: () => undefined }, onResolve: () => undefined }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /doc-draft/ }));
+      expect(screen.getByRole('checkbox', { name: /doc-draft/ })).toHaveAttribute('aria-checked', 'true');
+      rerender(React.createElement(ShareSelectionDialog, { key: 2, request: { id: 2, summary, resolve: () => undefined }, onResolve: () => undefined }));
+      expect(screen.getByRole('checkbox', { name: /doc-draft/ })).toHaveAttribute('aria-checked', 'false');
+    });
+
+    it('exports every matching transcript through the complete-backup route', async () => {
+      const { ShareSelectionDialog } = await dialogModule();
+      let requestId = 0;
+      const { writes, errors } = await shareExport([sharePlan(), sharePlan()], (summary) => new Promise((resolve) => {
+        requestId += 1;
+        render(React.createElement(ShareSelectionDialog, { key: requestId, request: { id: requestId, summary, resolve }, onResolve: () => undefined }));
+        fireEvent.click(screen.getByRole('button', { name: 'Complete backup (all 2 matching transcripts)' }));
+      }));
+      expect(errors).toEqual([]);
+      const exported = await readStoredZip(new Blob(writes));
+      expect(exported.map((entry) => entry.name)).toEqual(['manifest.json', 'timeline.json', productionEntry, draftEntry, `media/${mediaSha}`]);
+      expect(JSON.parse(await exported[0]!.blob.text()).transcripts).toEqual([draftEntry, productionEntry]);
+    });
+
+    it('writes nothing when the dialog is cancelled', async () => {
+      const { ShareSelectionDialog } = await dialogModule();
+      const { writes, errors } = await shareExport([sharePlan()], (summary) => new Promise((resolve) => {
+        render(React.createElement(ShareSelectionDialog, { key: 1, request: { id: 1, summary, resolve }, onResolve: () => undefined }));
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      }));
+      expect(writes).toEqual([]);
+      expect(errors).toEqual([]);
+      expect(download).not.toHaveBeenCalled();
+    });
   });
 });

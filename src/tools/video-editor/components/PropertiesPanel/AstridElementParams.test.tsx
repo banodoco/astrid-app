@@ -460,6 +460,7 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-cancel'));
     expect(onAChange).not.toHaveBeenCalled();
     expect(onBChange).not.toHaveBeenCalled();
+    expect(sizeValues()).toEqual(['20', '30']);
 
     // The cancelled draft is gone: a fresh staged edit accepts from the
     // original basis, and A is still untouched.
@@ -470,7 +471,10 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     expect(onAChange).not.toHaveBeenCalled();
   });
 
-  it('Accept B once emits one patch through the test provider; the inverse restores B only', () => {
+  // The emitted patch and its inverse for A and B through the real PG-1
+  // commit path and the fake provider transport are proved in
+  // timelineLocalSaveHandoff.test.ts ("edits one of two py_fixture instances").
+  it('Accept B once emits one params patch from B and none from A', () => {
     const onAChange = vi.fn();
     const onBChange = vi.fn();
     runtimeState.descriptors = [pythonFixtureDescriptor];
@@ -485,13 +489,8 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     expect(onBChange).toHaveBeenCalledTimes(1);
     const patch = onBChange.mock.calls[0][0] as { params: Record<string, unknown> };
     expect(patch).toEqual({ params: { size: 42, color: [1, 2, 3, 4] } });
-
-    // B's inverse is its prior params: applying it over the patch restores B.
-    const inverseB = { params: { ...paramsB } };
-    expect({ ...patch.params, ...inverseB.params }).toEqual(paramsB);
-    // A emitted no patch, so A's inverse is its untouched params and A is intact.
     expect(sizeValues()).toEqual(['20', '42']);
-    expect({ ...paramsA }).toEqual({ size: 20, color: [0, 0, 255, 128] });
+    expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
   });
 
   it('refuses Accept when the params basis moved underneath the staged edit', () => {
@@ -507,10 +506,16 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
 
     expect(onBChange).not.toHaveBeenCalled();
     expect(onAChange).not.toHaveBeenCalled();
+    // The refusal is not silent: B says the edit was not applied, A says nothing.
+    expect(sizeValues()).toEqual(['20', '77']);
+    expect(screen.getAllByTestId('astrid-element-refused')).toHaveLength(1);
+    expect(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-refused').textContent)
+      .toBe('The graphic changed; your edit was not applied.');
 
     // The refused draft rebased to the current saved params: a fresh staged
-    // edit now accepts against size 77's basis.
+    // edit now accepts against size 77's basis, and clears the notice.
     fireEvent.change(screen.getAllByLabelText('Size')[1], { target: { value: '88' } });
+    expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
     fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
     expect(onBChange).toHaveBeenCalledTimes(1);
     expect(onBChange).toHaveBeenLastCalledWith({ params: { size: 88, color: [1, 2, 3, 4] } });
@@ -537,6 +542,7 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     fireEvent.click(screen.getByTestId('astrid-element-accept'));
 
     expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('astrid-element-refused').textContent).toBe('The graphic changed; your edit was not applied.');
 
     // The refused draft rebased to the new pinned revision: a fresh staged
     // edit now accepts against it.

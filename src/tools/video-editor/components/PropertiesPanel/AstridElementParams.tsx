@@ -88,6 +88,12 @@ export function AstridElementParams({
   // parameter commit path until Accept, and Cancel discards the draft, so
   // inspecting or abandoning an edit never invokes a producer or a commit.
   const [draft, setDraft] = useState<Record<string, unknown>>(() => ({ ...(clip?.params ?? {}) }));
+  // Set when Accept was refused against an outdated basis, so the rebased
+  // draft is not replaced silently; cleared by the next edit, Accept or Cancel.
+  const [refused, setRefused] = useState(false);
+  // Bumped whenever the draft is reset from the clip, so the editor's own
+  // field state (number and JSON inputs) remounts showing the reset values.
+  const [draftEpoch, setDraftEpoch] = useState(0);
   const basisRef = useRef<EditBasis>({
     clipId: clip?.id ?? null,
     paramsKey: stableParamsKey(clip?.params ?? {}),
@@ -104,6 +110,8 @@ export function AstridElementParams({
       identityKey: pinnedIdentityKey(current?.elementRef),
     };
     setDraft({ ...(current?.params ?? {}) });
+    setRefused(false);
+    setDraftEpoch((epoch) => epoch + 1);
   }, [clipId]);
 
   if (!clip) return null;
@@ -174,6 +182,7 @@ export function AstridElementParams({
       identityKey: pinnedIdentityKey(clip.elementRef),
     };
     setDraft(currentParams);
+    setDraftEpoch((epoch) => epoch + 1);
   };
 
   const acceptDraft = () => {
@@ -192,8 +201,10 @@ export function AstridElementParams({
       || pinnedIdentityKey(currentDescriptor) !== basis.identityKey
       || stableParamsKey(clip.params ?? {}) !== basis.paramsKey) {
       resetDraftToCurrent();
+      setRefused(true);
       return;
     }
+    setRefused(false);
     const nextParams = { ...(clip.params ?? {}), ...draft };
     basisRef.current = {
       clipId: clip.id,
@@ -206,6 +217,7 @@ export function AstridElementParams({
 
   const cancelDraft = () => {
     resetDraftToCurrent();
+    setRefused(false);
   };
 
   const schemaTitle = (descriptor.schema as { title?: unknown }).title;
@@ -229,11 +241,20 @@ export function AstridElementParams({
       {filtered.supportedCount > 0 ? (
         <>
           <CodePathParamEditor
+            key={draftEpoch}
             schemaJson={filtered.schema}
             values={draft}
             allowedAssetKeys={Object.keys(registry)}
-            onChange={(nextParams) => setDraft(nextParams)}
+            onChange={(nextParams) => {
+              setRefused(false);
+              setDraft(nextParams);
+            }}
           />
+          {refused ? (
+            <p role="status" data-testid="astrid-element-refused" className="text-xs text-muted-foreground">
+              The graphic changed; your edit was not applied.
+            </p>
+          ) : null}
           <div className="flex items-center gap-2">
             <button
               type="button"

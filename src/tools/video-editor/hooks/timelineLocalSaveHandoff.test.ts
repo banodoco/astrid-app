@@ -1098,6 +1098,155 @@ it.each(['valid', 'missing owner', 'wrong owner', 'stale selection', 'child sele
   await env.session.dispose();
 });
 
+// PG-2a: two instances of the same `py_fixture` producer (a test fixture,
+// never an installed example). B's panel Accept drives the real PG-1 commit
+// path (handleSelectedClipChange -> saveElementParameterEdit -> handoff ->
+// outbox intent); the fake transport sits only at the network boundary.
+it.each(['accept', 'cancel', 'outdated'] as const)(
+  'edits one of two py_fixture instances through the real commit path: %s', async control => {
+  contractFixture.digest = CURRENT_V2_DIGEST;
+  const env = await environment(true, 'property', ['A', 'B']);
+  const textCard = buildAstridAgentElementContext({ astridEffects: ASTRID_EFFECT_CATALOG }).catalog
+    .find(item => item.id === 'text-card' && item.packId === 'rendering')!;
+  const pySchema = { title: 'Python square', properties: { size: { type: 'integer', title: 'Size' },
+    color: { type: 'array', items: { type: 'number' }, title: 'Color' } } };
+  const pyEntry = { ...textCard, id: 'py-square', label: 'Python square', kind: 'effect' as const, packId: 'py_fixture',
+    revision: `sha256:${'0'.repeat(64)}`, schema: pySchema };
+  delete (pyEntry as { defaults?: unknown }).defaults;
+  const context = buildAstridAgentElementContext({ admittedElements: [pyEntry] });
+  const element = { id: pyEntry.id, kind: pyEntry.kind, revision: pyEntry.revision, packId: pyEntry.packId };
+  const paramsA = { size: 20, color: [0, 0, 255, 128] };
+  const paramsB = { size: 30, color: [1, 2, 3, 4] };
+  let original = { ...env.source, config_version: 1 };
+  for (const [clipId, params] of [['A', paramsA], ['B', paramsB]] as const) {
+    const apply = { name: 'timeline.apply_element' as const, project: 'project-commit', timeline: 'timeline-commit', expected_version: 1,
+      clip_id: clipId, placement: 'clip' as const, element, params };
+    const next = { ...original, config: applyTimelineOperation(context, original.config, apply) };
+    await env.handoff.capture(next, { kind: 'element', config: original.config, registry: original.registry, clipId, operation: apply, context });
+    original = next;
+  }
+  const routes: ElementTimelineRoutes = { get: async () => original, save: vi.fn(async (_id, input) => {
+    await env.handoff.capture({ ...original, config: input.config as TimelineConfig, registry: input.registry as AssetRegistry }, {
+      kind: 'element', config: original.config, registry: original.registry, clipId: input.operation!.clip_id!, operation: input.operation!, context: input.context!,
+    });
+    original = { ...original, config: input.config as TimelineConfig };
+    return original;
+  }) };
+  const adapter = new AstridElementOperationAdapter(context, routes, 'project-commit', {
+    timelineId: 'timeline-commit', assertAuthority: () => {}, getHead: () => original.head,
+  });
+  const clipB = original.config.clips.find(clip => clip.id === 'B')!;
+  propertyOwner.context = { tool: 'video-editor', projectId: 'project-commit', projectSlug: 'project-commit', timelineId: 'timeline-commit', timelineName: null,
+    timelineSummary: { configVersion: 1, trackCount: 1, clipCount: 2, assetCount: 0, duration: 4 },
+    elementContext: { ...context, selectedClips: [{ id: 'B', trackId: 'V1', at: clipB.at, duration: 2, elementRef: element,
+      params: clipB.params, scope: 'parent-timeline' }] }, elementOperationAdapter: adapter };
+  propertyOwner.descriptors = [{ ...element, componentPath: 'rendering/python/square.py', schema: pySchema }];
+  const data = await buildTimelineData(original.config, original.registry);
+  data.head = original.head;
+  data.configVersion = 1;
+  const clipOf = (document: typeof env.initial.canonicalDocument, id: string) => JSON.stringify([
+    document.parent_revision.payload.config.clips.find((clip: { id: string }) => clip.id === id),
+    document.parent_revision.payload.clips.find((clip: { id: string }) => clip.id === id)]);
+  const beforeGesture = structuredClone(env.session.getDocument()) as unknown as typeof env.initial.canonicalDocument;
+  const serializedA = clipOf(beforeGesture, 'A');
+  expect(JSON.parse(serializedA)[0]).toMatchObject({ id: 'A', elementRef: element, params: paramsA });
+  expect(beforeGesture.parent_revision.payload.config.clips.find((clip: { id: string }) => clip.id === 'B')).toMatchObject({ elementRef: element, params: paramsB });
+  const intentsBefore = (await env.outboxes.list(env.scope))[0].intents.length;
+  expect(intentsBefore).toBe(2);
+  const eventBus = new TimelineEventBus();
+  let captured: Promise<void> | undefined;
+  eventBus.on('scheduleSave', () => { throw new Error('An element parameter edit must not take the generic save path'); });
+  const hook = renderHook(() => {
+    const commit = useTimelineCommit({ initialData: data, eventBus, lastSavedSignatureRef: { current: data.signature } });
+    return useClipEditing({ dataRef: commit.dataRef, resolvedConfig: commit.data?.resolvedConfig ?? null, selectedClipId: 'B',
+      selectedTrack: null, currentTime: 0, selectClip: vi.fn(), setSelectedTrackId: commit.setSelectedTrackId, applyEdit: (mutation, options) => {
+        if (options?.gestureBasis?.kind === 'element') {
+          adapter.updateContext(options.gestureBasis.context);
+          captured = saveElementParameterEdit(commit.dataRef.current!, mutation, options.gestureBasis, routes, 'timeline-commit', adapter.captureForTurn()).then(() => {});
+          void captured.catch(() => {});
+        } else commit.applyEdit(mutation, options);
+      } });
+  });
+  const panelFor = (clip: (typeof data.resolvedConfig.clips)[number]) => createElement(AstridElementParams, { clip, registry: data.resolvedConfig.registry,
+    onChange: patch => hook.result.current.handleSelectedClipChange(patch, propertyOwner.context) });
+  const resolvedB = data.resolvedConfig.clips.find(clip => clip.id === 'B')!;
+  const form = render(panelFor(resolvedB));
+  // Inspecting and staging invoke nothing and commit nothing.
+  act(() => { fireEvent.change(screen.getByLabelText('Size'), { target: { value: '42' } }); });
+  expect(captured).toBeUndefined();
+  if (control === 'outdated') form.rerender(panelFor({ ...resolvedB, params: { ...resolvedB.params, size: 77 } }));
+  act(() => { fireEvent.click(screen.getByTestId(control === 'cancel' ? 'astrid-element-cancel' : 'astrid-element-accept')); });
+  if (control !== 'accept') {
+    expect(captured).toBeUndefined();
+    expect(routes.save).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(env.session.getDocument()).toEqual(beforeGesture);
+    expect((await env.outboxes.list(env.scope))[0].intents).toHaveLength(intentsBefore);
+    expect(clipOf(env.session.getDocument() as unknown as typeof beforeGesture, 'A')).toBe(serializedA);
+    // Cancel discards the draft; a refused Accept rebases it to the current values and says so.
+    expect((screen.getByLabelText('Size') as HTMLInputElement).value).toBe(control === 'cancel' ? '30' : '77');
+    if (control === 'outdated') expect(screen.getByTestId('astrid-element-refused').textContent).toBe('The graphic changed; your edit was not applied.');
+    else expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+    expect(env.send).not.toHaveBeenCalled();
+    form.unmount(); hook.unmount();
+    await env.session.dispose();
+    return;
+  }
+  expect(captured).toBeDefined();
+  await captured;
+  expect(routes.save).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+  const [stored] = await env.outboxes.list(env.scope);
+  // Exactly one new intent, addressing B only.
+  expect(stored.intents).toHaveLength(intentsBefore + 1);
+  const intent = stored.intents[intentsBefore].payload.documentIntent as { changes: Array<{ op: string; ref: string; path: string[]; before: { state: string; value?: unknown }; value: unknown }> };
+  expect(intent.changes).toEqual([{ op: 'set', ref: 'parent', path: ['clips', 'id:B', 'params', 'size'],
+    before: { state: 'present', value: 30 }, value: 42 }]);
+  expect(JSON.stringify(intent.changes)).not.toContain('id:A');
+  const after = env.session.getDocument() as unknown as typeof beforeGesture;
+  expect(after.parent_revision.payload.config.clips.find((clip: { id: string }) => clip.id === 'B').params).toEqual({ ...paramsB, size: 42 });
+  // A's params, pinned revision and row are byte-identical.
+  expect(clipOf(after, 'A')).toBe(serializedA);
+  // The inverse (each change's `before`) restores B, and only B, exactly.
+  const inverted = structuredClone(after);
+  for (const change of intent.changes) {
+    expect(change.op).toBe('set');
+    const [collection, selector, ...rest] = change.path;
+    const target = (inverted.parent_revision.payload.config[collection] as Array<Record<string, unknown>>).find(clip => `id:${String(clip.id)}` === selector)!;
+    const leaf = rest.pop()!;
+    const owner = rest.reduce<Record<string, unknown>>((node, key) => node[key] as Record<string, unknown>, target);
+    if (change.before.state === 'present') owner[leaf] = change.before.value; else delete owner[leaf];
+  }
+  expect(JSON.stringify(inverted.parent_revision.payload.config.clips)).toBe(JSON.stringify(beforeGesture.parent_revision.payload.config.clips));
+  // The body the provider would receive for B's edit carries exactly that
+  // one patch: the two earlier apply intents are acknowledged first, then the
+  // fake transport at the network boundary records B's request.
+  env.prepareDisplay.mockImplementation(async basis => ({ document: toOutboxJson(basis.canonicalDocument), adopt() {} }));
+  const sent: Parameters<Transport>[] = [];
+  const client = new WorkspaceClient('http://runtime.test', 'token', async (...args) => {
+    sent.push(args);
+    throw new Error('Lost acknowledgement');
+  });
+  for (let index = 0; index < intentsBefore; index += 1) {
+    env.send.mockImplementationOnce(async () => {
+      const response = acceptedCommit({ revision_id: `r${index + 1}`, publication_id: `p${index + 1}` }, { revision_id: `r${index}`, publication_id: `p${index}` });
+      response.data.canonical_document = structuredClone(stored.intents[index].payload.after) as unknown as typeof env.initial.canonicalDocument;
+      response.data.canonical_document.parent_revision.revision_id = `r${index + 1}`;
+      return { response, accepted: { revisionId: `r${index + 1}`, publicationId: `p${index + 1}` }, canonicalDocument: response.data.canonical_document,
+        receipt: response.receipt, graph: {} };
+    });
+  }
+  env.send.mockImplementation((request, key) => client.commitTimeline(env.scope.projectId, env.scope.timelineId, request, key));
+  await expect(env.session.flush()).rejects.toThrow('unacknowledged');
+  expect(sent).toHaveLength(1);
+  const body = JSON.parse(new TextDecoder().decode(sent[0][3])) as { base_revision_id: string; commands: unknown[]; steps: Array<{ patch: unknown }> };
+  expect(body.base_revision_id).toBe(`r${intentsBefore}`);
+  expect(body.commands).toEqual([{ schema_version: 1, op: 'doc.patch', version: '1', select: null, created: [], args: { changes: intent.changes } }]);
+  expect(body.steps.map(step => step.patch)).toEqual([intent.changes]);
+  form.unmount(); hook.unmount(); propertyOwner.context = null;
+  await env.session.dispose();
+});
+
 describe('prepared image media on a newly created track', () => {
   it.each([['at the bottom', false], ['at the top', true]])('captures one atomic intent for an image drop %s', async (_label, insertAtTop) => {
     contractFixture.digest = CURRENT_V2_DIGEST;

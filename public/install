@@ -365,6 +365,27 @@ fi
 # The bytes this run may add on each volume: the plan's peaks plus the margin.
 budgets=$(printf '%s\n' "$volume_report" | awk -F'\t' -v margin="$PREFLIGHT_SAFETY_MARGIN_BYTES" '
     { print $1 "\t" ($3 + margin) }')
+# The same budgets, with the free space each volume had when the preflight
+# measured it, as one compact JSON array for the installer's own preflight.
+# POSIX awk only: no jq, no Python; a mount name is escaped as a JSON string,
+# backslashes and quotes included.
+volume_budgets=$(printf '%s\n' "$volume_report" | awk -F'\t' -v margin="$PREFLIGHT_SAFETY_MARGIN_BYTES" '
+    function json_string(value,    out, position, char) {
+        out = ""
+        for (position = 1; position <= length(value); position++) {
+            char = substr(value, position, 1)
+            if (char == "\\") out = out "\\\\"
+            else if (char == "\"") out = out "\\\""
+            else out = out char
+        }
+        return out
+    }
+    BEGIN { printf "["; separator = "" }
+    NF >= 3 {
+        printf "%s{\"mount\":\"%s\",\"bytes\":%d,\"free_at_start\":%d}", separator, json_string($1), $3 + margin, $2
+        separator = ","
+    }
+    END { printf "]\n" }')
 echo 'Getting Astrid ready. The first time takes a few minutes.'
 mkdir -p "$bootstrap" "$(dirname "$log")"
 chmod 700 "$(dirname "$log")"
@@ -403,6 +424,13 @@ if [ "$uv_matches" -ne 1 ]; then
 fi
 export UV_PYTHON_INSTALL_DIR="$bootstrap/python"
 export ASTRID_INSTALL_UV="$uv"
+# Only an install or an update has budgets. An uninstall never carries one,
+# not even a stale array an earlier install left in the environment.
+if [ "$uninstall" -eq 1 ]; then
+    unset ASTRID_INSTALL_VOLUME_BUDGETS
+else
+    export ASTRID_INSTALL_VOLUME_BUDGETS="$volume_budgets"
+fi
 "$uv" python install "$PYTHON_VERSION" --no-bin >>"$log" 2>&1 || fail "$prepare_failed"
 check_budget
 # With curl | sh, uv would inherit the script pipe and forward a second

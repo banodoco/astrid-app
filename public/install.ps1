@@ -26,7 +26,7 @@
     # process environment variable this bootstrap redirects is saved here and
     # restored in the finally block, whatever way the run ends.
     $SavedProcessEnvironment = @{}
-    foreach ($Name in @('TEMP','TMP','UV_CACHE_DIR','PIP_CACHE_DIR','PYTHONPYCACHEPREFIX','npm_config_cache')) {
+    foreach ($Name in @('TEMP','TMP','UV_CACHE_DIR','PIP_CACHE_DIR','PYTHONPYCACHEPREFIX','npm_config_cache','ASTRID_INSTALL_VOLUME_BUDGETS')) {
         $SavedProcessEnvironment[$Name] = [Environment]::GetEnvironmentVariable($Name, [EnvironmentVariableTarget]::Process)
     }
     $CreatedDirectories = @()
@@ -434,6 +434,23 @@ public sealed class AstridInstallerProcessV4 {
         }
         $env:UV_PYTHON_INSTALL_DIR = Join-Path $Bootstrap 'python'
         $env:ASTRID_INSTALL_UV = $Uv
+        # Plan 09-B3r: the same budgets the preflight computed, with the free
+        # bytes each volume had when it was measured, for the core's own
+        # preflight. -InputObject keeps a one-volume array an array.
+        if ($null -ne $script:Budgets) {
+            $VolumeBudgets = @(foreach ($Root in @($script:Budgets.Keys)) {
+                [ordered]@{
+                    mount = $Root
+                    bytes = [int64]$script:Budgets[$Root].Need + [int64]$PreflightSafetyMarginBytes
+                    free_at_start = [int64]$script:Budgets[$Root].Free
+                }
+            })
+            $env:ASTRID_INSTALL_VOLUME_BUDGETS = ConvertTo-Json -InputObject $VolumeBudgets -Compress
+        } else {
+            # An uninstall never carries a budget, not even a stale array an
+            # earlier install left in this session.
+            $env:ASTRID_INSTALL_VOLUME_BUDGETS = $null
+        }
         $Result = Invoke-InstallerCommand $Uv @('python','install',$PythonVersion,'--no-bin','--no-registry') -LogOutput
         if ($Result.ExitCode -ne 0) { throw 'uv could not prepare Python.' }
         Assert-VolumeBudget

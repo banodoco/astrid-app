@@ -452,6 +452,129 @@ nodeTest('PowerShell source skips the preflight for --uninstall and refuses with
   assert.match(script, /if \(\$Response -and \$Response\.Content\)/);
 });
 
+// The manifest's peak for a destination is its measured peak plus its own margin.
+function destinationPeak(context, name) {
+  return context.peaks[name] + (context.peaks[name] > 0 ? 1024 : 0);
+}
+
+// Static checks run without pwsh; the matching runtime tests below declare the
+// pwsh-unavailable skip and run in CI's installer-powershell job.
+nodeTest('PowerShell source exports the preflight budgets as one JSON array and never for an uninstall', async () => {
+  const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  const uvExport = script.indexOf('$env:ASTRID_INSTALL_UV = $Uv');
+  const budgetsExport = script.indexOf('$env:ASTRID_INSTALL_VOLUME_BUDGETS = ConvertTo-Json -InputObject $VolumeBudgets -Compress');
+  assert.ok(uvExport >= 0 && budgetsExport > uvExport, 'the budgets export sits next to ASTRID_INSTALL_UV');
+  const guard = script.lastIndexOf('if ($null -ne $script:Budgets) {', budgetsExport);
+  assert.ok(guard > 0 && guard < budgetsExport, 'the export is guarded by the preflight budgets');
+  const block = script.slice(guard, budgetsExport);
+  assert.match(block, /mount = \$Root/);
+  assert.match(block, /bytes = \[int64\]\$script:Budgets\[\$Root\]\.Need \+ \[int64\]\$PreflightSafetyMarginBytes/);
+  assert.match(block, /free_at_start = \[int64\]\$script:Budgets\[\$Root\]\.Free/);
+  // -InputObject, never the pipeline: a one-volume plan must stay an array.
+  assert.match(script, /ConvertTo-Json -InputObject \$VolumeBudgets -Compress/);
+  assert.doesNotMatch(script, /\$VolumeBudgets\s*\|\s*ConvertTo-Json/);
+  // A skipped preflight leaves $Budgets null, which is exactly an uninstall.
+  const elseBranch = script.slice(budgetsExport, script.indexOf('$Result = Invoke-InstallerCommand $Uv', budgetsExport));
+  assert.match(elseBranch, /\} else \{[\s\S]*\$env:ASTRID_INSTALL_VOLUME_BUDGETS = \$null[\s\S]*\}/);
+  // The caller's own value survives the run, like every redirected variable.
+  assert.match(script, /'npm_config_cache','ASTRID_INSTALL_VOLUME_BUDGETS'/);
+  const fixtureSource = await readFile(path.join(repo, 'scripts/installer/fixture.mjs'), 'utf8');
+  assert.match(fixtureSource, /'XDG_CACHE_HOME', 'ASTRID_INSTALL_VOLUME_BUDGETS'/);
+});
+
+test('PowerShell exports the single volume budget with the bytes the plan allows and the free space at preflight', () => scenario(async (context, run) => {
+  let script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  if (process.platform !== 'win32') script = script.replace('$PowerShell = Join-Path $PSHOME $PowerShellName', '$PowerShell = (Get-Process -Id $PID).Path');
+  const free = 2 * 1024 * 1024 * 1024;
+  script = script.replace('try { $Volume = Get-VolumeFree $Root }', () => `try { $Volume = @{ Root = '/single-volume'; Free = [int64]${free}; Path = $Root } }`);
+  const target = path.join(context.root, 'single-volume-install.ps1');
+  await writeFile(target, script);
+  context.env.MOCK_INSTALL_SCRIPT = target;
+  const record = path.join(context.root, 'recorded-env.jsonl');
+  const result = await run([], { MOCK_RECORD_ENV: record });
+  alive(result);
+  const records = (await readFile(record, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(records.length >= 2, `only ${records.length} mock children recorded`);
+  const expected = [{
+    mount: '/single-volume',
+    bytes: ['program', 'python', 'packs', 'uv_cache', 'npm_cache', 'browser_cache', 'temp']
+      .reduce((total, name) => total + destinationPeak(context, name), 16777216),
+    free_at_start: free,
+  }];
+  for (const recorded of records) {
+    assert.equal(recorded.ASTRID_INSTALL_VOLUME_BUDGETS, JSON.stringify(expected));
+  }
+  const parsed = JSON.parse(records.at(-1).ASTRID_INSTALL_VOLUME_BUDGETS);
+  assert.ok(Array.isArray(parsed), 'one volume is still an array');
+  assert.deepEqual(parsed, expected);
+}));
+
+test('PowerShell exports one entry per target volume and the stage volume', () => scenario(async (context, run) => {
+  let script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  if (process.platform !== 'win32') script = script.replace('$PowerShell = Join-Path $PSHOME $PowerShellName', '$PowerShell = (Get-Process -Id $PID).Path');
+  const dataFree = 3 * 1024 * 1024 * 1024;
+  const tempFree = 1024 * 1024 * 1024;
+  script = script.replace('try { $Volume = Get-VolumeFree $Root }', () => `try { $Volume = if ($Root -eq ([IO.Path]::GetTempPath())) { @{ Root = '/second-volume'; Free = [int64]${tempFree}; Path = $Root } } else { @{ Root = '/data-volume'; Free = [int64]${dataFree}; Path = $Root } } }`);
+  const target = path.join(context.root, 'two-volume-install.ps1');
+  await writeFile(target, script);
+  context.env.MOCK_INSTALL_SCRIPT = target;
+  const record = path.join(context.root, 'recorded-env.jsonl');
+  const result = await run([], { MOCK_RECORD_ENV: record });
+  alive(result);
+  const records = (await readFile(record, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(records.length >= 2, `only ${records.length} mock children recorded`);
+  const expected = [
+    {
+      mount: '/data-volume',
+      bytes: ['program', 'python', 'packs'].reduce((total, name) => total + destinationPeak(context, name), 16777216),
+      free_at_start: dataFree,
+    },
+    {
+      mount: '/second-volume',
+      bytes: ['uv_cache', 'npm_cache', 'browser_cache', 'temp'].reduce((total, name) => total + destinationPeak(context, name), 16777216),
+      free_at_start: tempFree,
+    },
+  ];
+  const byMount = (entries) => [...entries].sort((left, right) => left.mount.localeCompare(right.mount));
+  // A hashtable's key order is not defined, so the entries are compared by mount.
+  for (const recorded of records) {
+    assert.deepEqual(byMount(JSON.parse(recorded.ASTRID_INSTALL_VOLUME_BUDGETS)), byMount(expected));
+  }
+  assert.deepEqual(byMount(JSON.parse(records.at(-1).ASTRID_INSTALL_VOLUME_BUDGETS)), byMount(expected));
+}));
+
+test('PowerShell refuses an unmeasurable volume before exporting a budget', () => scenario(async (context, run) => {
+  let script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  if (process.platform !== 'win32') script = script.replace('$PowerShell = Join-Path $PSHOME $PowerShellName', '$PowerShell = (Get-Process -Id $PID).Path');
+  // Every measurement reports whether the budget variable is already exported.
+  const probe = path.join(context.root, 'volume-env.txt');
+  script = script.replace('try { $Volume = Get-VolumeFree $Root }', () => 'try { [IO.File]::AppendAllText($env:MOCK_VOLUME_PROBE, "budget=$env:ASTRID_INSTALL_VOLUME_BUDGETS`n"); throw \'It could not measure the free space on a volume.\' }');
+  const target = path.join(context.root, 'unmeasurable-install.ps1');
+  await writeFile(target, script);
+  context.env.MOCK_INSTALL_SCRIPT = target;
+  const result = await run([], { MOCK_VOLUME_PROBE: probe });
+  alive(result);
+  assert.match(result.stdout, /CAUGHT: Astrid couldn't finish\. Your work is kept\./);
+  assert.match(result.stdout, /It could not measure the free space on a volume/);
+  const measurements = (await readFile(probe, 'utf8')).trim().split('\n');
+  assert.ok(measurements.length >= 1, 'no measurement ran');
+  assert.deepEqual([...new Set(measurements)], ['budget='], 'a partial array was exported');
+}));
+
+test('PowerShell uninstall never carries a budget, even a stale one from an earlier install', () => scenario(async (context, run) => {
+  const record = path.join(context.root, 'recorded-env.jsonl');
+  const result = await run(['--uninstall'], {
+    MOCK_RECORD_ENV: record,
+    ASTRID_INSTALL_VOLUME_BUDGETS: '[{"mount":"/stale","bytes":1,"free_at_start":1}]',
+    ...(process.platform === 'win32' ? {} : { MOCK_REMOVE_BOOTSTRAP: '1' }),
+  });
+  alive(result);
+  assert.match(result.stdout, /Astrid was uninstalled\./);
+  const records = (await readFile(record, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(records.length >= 2, `only ${records.length} mock children recorded`);
+  for (const recorded of records) assert.equal(recorded.ASTRID_INSTALL_VOLUME_BUDGETS, null, 'an uninstall never carries a budget');
+}));
+
 test('PowerShell uninstall skips the free-space preflight', () => scenario(async (context, run) => {
   // The preflight's volume measurement throws; an uninstall must never reach it.
   let script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');

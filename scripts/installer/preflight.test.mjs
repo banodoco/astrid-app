@@ -90,6 +90,90 @@ exec ${realDf} "$@"
   }
 }
 
+// The recorded environment of every mock child, one JSON object per line.
+async function recordedEnvironment(record) {
+  return (await readFile(record, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+}
+
+// The manifest's peak for a destination is its measured peak plus its own margin.
+function destinationPeak(context, name) {
+  return context.peaks[name] + (context.peaks[name] > 0 ? 1024 : 0);
+}
+
+test('POSIX exports the single volume budget with the bytes the plan allows and the free space at preflight', () => scenario(async (context) => {
+  const free = 2 * oneMiB * 1024;
+  // The mount name carries a quote and a backslash, which the JSON must escape.
+  const mount = '/single "v"\\olume';
+  await writeFile(path.join(context.root, 'bin', 'df'), `#!/bin/sh
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'
+printf 'fixture 1000 0 %s 0%% %s\\n' '${free / 1024}' '${mount}'
+`, { mode: 0o755 });
+  const record = path.join(context.root, 'recorded-env.jsonl');
+  const result = await run(context, [], { MOCK_RECORD_ENV: record });
+  assert.equal(result.code, 0, result.stderr);
+  const records = await recordedEnvironment(record);
+  assert.ok(records.length >= 2, `only ${records.length} mock children recorded`);
+  const expected = [{
+    mount,
+    bytes: ['program', 'python', 'packs', 'uv_cache', 'npm_cache', 'browser_cache', 'temp']
+      .reduce((total, name) => total + destinationPeak(context, name), margin),
+    free_at_start: free,
+  }];
+  // Every child after the export sees the same compact JSON array.
+  for (const recorded of records) {
+    assert.equal(recorded.ASTRID_INSTALL_VOLUME_BUDGETS, JSON.stringify(expected));
+  }
+  const parsed = JSON.parse(records.at(-1).ASTRID_INSTALL_VOLUME_BUDGETS);
+  assert.ok(Array.isArray(parsed), 'one volume is still an array');
+  assert.deepEqual(parsed, expected);
+}));
+
+test('POSIX exports one entry per target volume and the stage volume', () => scenario(async (context) => {
+  const second = path.join(context.root, 'second volume root');
+  await mkdir(second, { recursive: true });
+  const dataFree = 3 * oneMiB * 1024;
+  const tempFree = 1 * oneMiB * 1024;
+  const realDf = (await execute('sh', ['-c', 'command -v df'])).stdout.trim();
+  await writeFile(path.join(context.root, 'bin', 'df'), `#!/bin/sh
+if [ "$1" = "-Pk" ]; then
+    case "$2" in
+        "$MOCK_SECOND_VOLUME"|"$MOCK_SECOND_VOLUME"/*)
+            printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'
+            printf 'fixture 1000 0 ${tempFree / 1024} 0%% /second-volume\\n'
+            exit 0
+            ;;
+    esac
+    printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'
+    printf 'fixture 1000 0 ${dataFree / 1024} 0%% /data-volume\\n'
+    exit 0
+fi
+exec ${realDf} "$@"
+`, { mode: 0o755 });
+  const record = path.join(context.root, 'recorded-env.jsonl');
+  const result = await run(context, [], { TMPDIR: second, MOCK_SECOND_VOLUME: second, MOCK_RECORD_ENV: record });
+  assert.equal(result.code, 0, result.stderr);
+  const records = await recordedEnvironment(record);
+  assert.ok(records.length >= 2, `only ${records.length} mock children recorded`);
+  const expected = [
+    {
+      mount: '/data-volume',
+      bytes: ['program', 'python', 'packs'].reduce((total, name) => total + destinationPeak(context, name), margin),
+      free_at_start: dataFree,
+    },
+    {
+      mount: '/second-volume',
+      bytes: ['uv_cache', 'npm_cache', 'browser_cache', 'temp'].reduce((total, name) => total + destinationPeak(context, name), margin),
+      free_at_start: tempFree,
+    },
+  ];
+  for (const recorded of records) {
+    assert.equal(recorded.ASTRID_INSTALL_VOLUME_BUDGETS, JSON.stringify(expected));
+    // The stage/temp volume is the second entry: every child keeps its temporaries there.
+    assert.ok(recorded.TMPDIR.startsWith(second), `TMPDIR is ${recorded.TMPDIR}`);
+  }
+  assert.deepEqual(JSON.parse(records.at(-1).ASTRID_INSTALL_VOLUME_BUDGETS), expected);
+}));
+
 test('POSIX preflight refuses a volume that is one unit short and names every volume need and available space', () => scenario(async (context) => {
   const second = await secondVolume(context);
   const directory = second?.directory ?? path.join(context.root, 'second volume root');
@@ -128,21 +212,29 @@ test('POSIX preflight refuses a volume that is one unit short and names every vo
   assert.equal((await context.calls()).filter((args) => args.includes('-m')).length, 0, 'the core never runs');
 }));
 
-test('POSIX preflight refuses when a target volume cannot be measured', () => scenario(async (context) => {
+test('POSIX preflight refuses when a target volume cannot be measured and never exports a partial budget array', () => scenario(async (context) => {
   const realDf = (await execute('sh', ['-c', 'command -v df'])).stdout.trim();
   const unmeasurable = context.env.XDG_DATA_HOME;
+  // Every measurement reports whether the budget variable is already exported.
+  const probe = path.join(context.root, 'df-env.jsonl');
   await writeFile(path.join(context.root, 'bin', 'df'), `#!/bin/sh
+printf '%s\n' "\${ASTRID_INSTALL_VOLUME_BUDGETS-unset}" >> "$MOCK_DF_PROBE"
 if [ "$1" = "-Pk" ] && [ "$2" = "$MOCK_UNMEASURABLE" ]; then exit 1; fi
 exec ${realDf} "$@"
 `, { mode: 0o755 });
   const temporary = path.join(context.root, 'unmeasurable-tmp');
   await mkdir(temporary);
-  const result = await run(context, [], { MOCK_UNMEASURABLE: unmeasurable, TMPDIR: temporary });
+  const result = await run(context, [], { MOCK_UNMEASURABLE: unmeasurable, TMPDIR: temporary, MOCK_DF_PROBE: probe });
   assert.equal(result.code, 1, result.stderr);
   assert.match(result.stderr, /It couldn't measure the free space on a volume it needs to write to/);
   assert.match(result.stderr, new RegExp(unmeasurable.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.equal((await context.calls()).length, 0, 'nothing runs when a volume cannot be measured');
   assert.deepEqual(await readdir(temporary), [], 'no staging directory is created');
+  // The refusal comes before the export: no measurement, and so no child, ever
+  // sees a partial array.
+  const measurements = (await readFile(probe, 'utf8')).trim().split('\n');
+  assert.ok(measurements.length >= 3, `only ${measurements.length} measurements recorded`);
+  assert.deepEqual([...new Set(measurements)], ['unset'], 'a partial array was exported');
 }));
 
 test('POSIX preflight refuses an unmeasured capacity record', () => scenario(async (context) => {
@@ -286,12 +378,20 @@ test('POSIX uninstall succeeds on a full disk because it skips the free-space pr
   await mkdir(temporary);
   // The fixture's df reports a volume with no free bytes at all.
   await refuseWithVolume(context, { directory: temporary, mount: '/full-disk', free: 0 });
-  const result = await run(context, ['--uninstall'], { TMPDIR: temporary, MOCK_REMOVE_BOOTSTRAP: '1' });
+  const record = path.join(context.root, 'recorded-env.jsonl');
+  // A budget left behind by an earlier install must not reach an uninstall.
+  const result = await run(context, ['--uninstall'], {
+    TMPDIR: temporary, MOCK_REMOVE_BOOTSTRAP: '1', MOCK_RECORD_ENV: record,
+    ASTRID_INSTALL_VOLUME_BUDGETS: '[{"mount":"/stale","bytes":1,"free_at_start":1}]',
+  });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout.trim(), `${preparation}\nAstrid was uninstalled.`);
   assert.doesNotMatch(result.stderr, /doesn't have enough free disk space/);
   assert.doesNotMatch(result.stderr, /unbound variable|parameter not set/, 'an uninstall prints no shell error');
   assert.deepEqual(await stagingDirectories(temporary), [], 'staging is removed on success');
+  const records = await recordedEnvironment(record);
+  assert.ok(records.length >= 2, `only ${records.length} mock children recorded`);
+  for (const recorded of records) assert.equal(recorded.ASTRID_INSTALL_VOLUME_BUDGETS, null, 'an uninstall never carries a budget');
 }));
 
 test('POSIX --update is still refused by a short volume, truthfully', () => scenario(async (context) => {

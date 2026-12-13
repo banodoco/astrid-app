@@ -24,7 +24,7 @@ if args == ['--version']:
     print(os.environ.get('MOCK_UV_VERSION', 'uv 0.11.32 (x86_64-unknown-linux-gnu)'))
     sys.exit(0)
 if os.environ.get('MOCK_RECORD_ENV'):
-    names = ['TMPDIR', 'TMP', 'TEMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache', 'XDG_CACHE_HOME']
+    names = ['TMPDIR', 'TMP', 'TEMP', 'UV_CACHE_DIR', 'PIP_CACHE_DIR', 'PYTHONPYCACHEPREFIX', 'npm_config_cache', 'XDG_CACHE_HOME', 'ASTRID_INSTALL_VOLUME_BUDGETS']
     with open(os.environ['MOCK_RECORD_ENV'], 'a') as stream: stream.write(json.dumps({name: os.environ.get(name) for name in names}) + '\\n')
 if args[:2] == ['python', 'install']:
     while os.environ.get('MOCK_PYTHON_RELEASE') and not pathlib.Path(os.environ['MOCK_PYTHON_RELEASE']).exists(): time.sleep(0.01)

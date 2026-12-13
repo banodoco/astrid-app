@@ -4076,7 +4076,7 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   const observedRevisions = { app: revisions.appHead, astrid: revisions.astridHead, runtime: revisions.runtimeHead };
   expect(observedRevisions).toEqual(descriptor!.revisions);
   const result = { realmId: sameRealm.realmId, runtimeInstanceId: sameRealm.runtimeInstanceId, baseRevisionId, astridRevisionId, savedRevisionId,
-    astridParentRevisionId: astridPublished.old_head, appParentRevisionId: saveEnvelope.data.base_revision_id, astridLabel: 'Quick Astrid edit', appLabel, revisions: observedRevisions };
+    astridParentRevisionId: astridPublished.old_head, appParentRevisionId: saveEnvelope.data.previous_revision_id, astridLabel: 'Quick Astrid edit', appLabel, revisions: observedRevisions };
   mkdirSync(path.dirname(descriptor!.resultFile), { recursive: true });
   writeFileSync(descriptor!.resultFile, JSON.stringify(result, null, 2));
   journey.facts = { ...journey.facts, ...result };

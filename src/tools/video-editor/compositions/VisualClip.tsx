@@ -223,8 +223,11 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
   const type = clip.assetEntry?.type;
   const supportedType = type?.startsWith('image') ? 'image' : type?.startsWith('video') ? 'video' : null;
   const needsProbe = Boolean(source && supportedType && typeof document !== 'undefined' && !(Number.isFinite(declaredSize.width) && Number.isFinite(declaredSize.height)));
-  // Called before the early returns below to keep the hook order stable.
-  const explicitBt709Paint = useBt709LimitedRangeTag(clip.assetEntry ? getSanitizedMediaSrc(clip.assetEntry.src) : null, !isRendering);
+  // Called before the early returns below to keep the hook order stable. Only video clips open their source for the tag.
+  const explicitBt709Paint = useBt709LimitedRangeTag(
+    clip.assetEntry ? getSanitizedMediaSrc(clip.assetEntry.src) : null,
+    !isRendering && supportedType === 'video',
+  );
 
   useEffect(() => {
     if (!needsProbe || !source || typeof document === 'undefined') return;

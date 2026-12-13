@@ -78,6 +78,32 @@ export type I420Planes = {
 };
 
 /**
+ * The planes and the rectangle that `VideoSample.copyTo` writes with its default
+ * options: only the visible area, packed from the origin of each plane, so its
+ * luma plane is the visible size and nothing of the sample's `visibleRect`
+ * `left`/`top` applies a second time.
+ */
+type PlanePosition = { offset: number; stride: number };
+
+export const copiedI420Planes = (
+  data: ArrayBuffer,
+  [y, u, v]: readonly [PlanePosition, PlanePosition, PlanePosition],
+  visible: { width: number; height: number },
+): { planes: I420Planes; rect: PixelRect } => ({
+  planes: {
+    data: new Uint8Array(data),
+    yOffset: y.offset,
+    uOffset: u.offset,
+    vOffset: v.offset,
+    yStride: y.stride,
+    cStride: u.stride,
+    codedWidth: visible.width,
+    codedHeight: visible.height,
+  },
+  rect: { left: 0, top: 0, width: visible.width, height: visible.height },
+});
+
+/**
  * Converts `rect` (in coded pixels, top-left origin) of an I420 frame into opaque
  * RGBA, one row at a time with no resampling.
  */
@@ -110,6 +136,8 @@ export const rgbaSize = (rect: PixelRect): number => rect.width * rect.height * 
 export const BT709_LIMITED_RANGE_FRAGMENT_SHADER = `#version 300 es
 precision highp int;
 precision highp float;
+// Unsigned samplers have no default precision in GLSL ES 3.00; without this the shader does not compile.
+precision highp usampler2D;
 uniform usampler2D u_y;
 uniform usampler2D u_u;
 uniform usampler2D u_v;
@@ -120,12 +148,14 @@ void main() {
   ivec2 pixel = ivec2(gl_FragCoord.xy) + u_rectOrigin;
   ivec2 chromaPixel = pixel >> 1;
   int luma = ((int(texelFetch(u_y, ivec2(pixel.x, u_codedSize.y - 1 - pixel.y), 0).r) - 16) * ${BT709_LIMITED_RANGE_FIXED_POINT.luma}) >> ${BT709_LIMITED_RANGE_FIXED_POINT.shift};
-  int cb = int(texelFetch(u_u, ivec2(chromaPixel.x, (u_codedSize.y >> 1) - 1 - chromaPixel.y), 0).r) - 128;
-  int cr = int(texelFetch(u_v, ivec2(chromaPixel.x, (u_codedSize.y >> 1) - 1 - chromaPixel.y), 0).r) - 128;
+  // The chroma row of a luma row is found in the frame's own (top-down) coordinates, so the flip is applied before halving.
+  int chromaRow = (u_codedSize.y - 1 - pixel.y) >> 1;
+  int cb = int(texelFetch(u_u, ivec2(chromaPixel.x, chromaRow), 0).r) - 128;
+  int cr = int(texelFetch(u_v, ivec2(chromaPixel.x, chromaRow), 0).r) - 128;
   int r = luma + ((cr * ${BT709_LIMITED_RANGE_FIXED_POINT.vToR}) >> ${BT709_LIMITED_RANGE_FIXED_POINT.shift});
   int g = luma + ((cb * ${BT709_LIMITED_RANGE_FIXED_POINT.uToG}) >> ${BT709_LIMITED_RANGE_FIXED_POINT.shift}) + ((cr * ${BT709_LIMITED_RANGE_FIXED_POINT.vToG}) >> ${BT709_LIMITED_RANGE_FIXED_POINT.shift});
   int b = luma + ((cb * ${BT709_LIMITED_RANGE_FIXED_POINT.uToB}) >> ${BT709_LIMITED_RANGE_FIXED_POINT.shift});
-  outColor = vec4(clamp(ivec3(r, g, b), 0, 255)) / 255.0;
+  outColor = vec4(vec3(clamp(ivec3(r, g, b), 0, 255)) / 255.0, 1.0);
 }`;
 
 const VERTEX_SHADER = `#version 300 es
@@ -138,7 +168,8 @@ type GlState = {
   gl: WebGL2RenderingContext;
   canvas: HTMLCanvasElement;
   planes: [WebGLTexture, WebGLTexture, WebGLTexture];
-  planeSizes: [[number, number], [number, number]];
+  // One record per texture: the U and V planes have the same size but separate storage.
+  planeSizes: [[number, number], [number, number], [number, number]];
   outputSize: [number, number];
   rectOrigin: WebGLUniformLocation;
   codedSize: WebGLUniformLocation;
@@ -177,12 +208,13 @@ const upload = (
 /** Draws `rect` of `planes` into the context's default framebuffer. */
 const drawRect = (state: GlState, planes: I420Planes, rect: PixelRect): void => {
   const { gl, canvas } = state;
-  const chromaHeight = planes.codedHeight >> 1;
+  // The chroma planes of a 4:2:0 frame hold one row per two luma rows, rounded up.
+  const chromaHeight = (planes.codedHeight + 1) >> 1;
   upload(gl, state.planes[0], 0, state.planeSizes[0], planes.yStride, planes.codedHeight,
     planes.data.subarray(planes.yOffset, planes.yOffset + planes.yStride * planes.codedHeight));
   for (const [index, offset] of [planes.uOffset, planes.vOffset].entries()) {
     const unit = index + 1;
-    upload(gl, state.planes[unit], unit, state.planeSizes[1], planes.cStride, chromaHeight,
+    upload(gl, state.planes[unit], unit, state.planeSizes[unit], planes.cStride, chromaHeight,
       planes.data.subarray(offset, offset + planes.cStride * chromaHeight));
   }
   if (state.outputSize[0] !== rect.width || state.outputSize[1] !== rect.height) {
@@ -227,7 +259,7 @@ const createGlState = (): GlState | null => {
     gl,
     canvas,
     planes,
-    planeSizes: [[0, 0], [0, 0]],
+    planeSizes: [[0, 0], [0, 0], [0, 0]],
     outputSize: [0, 0],
     rectOrigin,
     codedSize,
@@ -237,14 +269,19 @@ const createGlState = (): GlState | null => {
 
 /** Renders a small frame through the GPU and requires it to equal the CPU reference. */
 const glSelfCheck = (state: GlState): boolean => {
-  // One 2x2 luma block per chroma sample exercises the chroma siting; the values cover clamping.
+  // An 8x5 frame: an odd height, so the chroma planes' three rows are rounded up and each one serves
+  // two luma rows, which exercises the chroma siting in both directions. The values cover clamping.
   const data = new Uint8Array([
     0, 16, 235, 255, 128, 128, 81, 240,
     255, 81, 128, 16, 240, 0, 16, 128,
     16, 128, 81, 240, 240, 16, 128, 81,
+    81, 240, 240, 16, 128, 81, 200, 100,
+    50, 150, 20, 250, 16, 128, 81, 240,
+    16, 128, 81, 240, 240, 16, 128, 81, 0, 255, 60, 170,
+    240, 16, 128, 81, 200, 100, 50, 150, 90, 20, 250, 60,
   ]);
-  const planes: I420Planes = { data, yOffset: 0, uOffset: 16, vOffset: 20, yStride: 8, cStride: 4, codedWidth: 8, codedHeight: 2 };
-  const rect = { left: 0, top: 0, width: 8, height: 2 };
+  const planes: I420Planes = { data, yOffset: 0, uOffset: 40, vOffset: 52, yStride: 8, cStride: 4, codedWidth: 8, codedHeight: 5 };
+  const rect = { left: 0, top: 0, width: 8, height: 5 };
   const expected = new Uint8ClampedArray(rgbaSize(rect));
   bt709LimitedRangeI420ToRgba(planes, rect, expected);
   try {
@@ -277,21 +314,27 @@ const getGlState = (): GlState | null => {
 };
 
 /**
- * Converts `rect` of an I420 frame on the GPU into a new canvas of `rect`'s size.
- * Returns null when WebGL2 is unavailable or fails, in which case the CPU path is used.
+ * Converts `rect` of an I420 frame on the GPU into `target`, a caller-owned
+ * canvas that is resized to `rect`'s size. Returns null when WebGL2 is
+ * unavailable or fails, in which case the CPU path is used.
  */
-export const bt709LimitedRangeI420ToCanvasGl = (planes: I420Planes, rect: PixelRect): HTMLCanvasElement | null => {
+export const bt709LimitedRangeI420ToCanvasGl = (
+  planes: I420Planes,
+  rect: PixelRect,
+  target: HTMLCanvasElement,
+): HTMLCanvasElement | null => {
   const state = getGlState();
   if (!state) return null;
   try {
     drawRect(state, planes, rect);
-    const result = document.createElement('canvas');
-    result.width = rect.width;
-    result.height = rect.height;
-    const context = result.getContext('2d');
+    if (target.width !== rect.width || target.height !== rect.height) {
+      target.width = rect.width;
+      target.height = rect.height;
+    }
+    const context = target.getContext('2d');
     if (!context) return null;
     context.drawImage(state.canvas, 0, 0);
-    return result;
+    return target;
   } catch {
     glState = null;
     return null;

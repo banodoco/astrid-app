@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BT709_FLOAT_REFERENCE,
   bt709LimitedRangeFloatReference,
+  copiedI420Planes,
   bt709LimitedRangeI420ToRgba,
   bt709LimitedRangeRgb,
   rgbaSize,
@@ -112,17 +113,44 @@ describe('bt709 limited-range YUV to RGB', () => {
     }
   });
 
-  it('converts a sub-rectangle by coded-pixel coordinates', () => {
-    const planes = frame();
-    const rect = { left: 2, top: 2, width: 4, height: 2 };
+  it('reads the packed visible area that copyTo writes from the origin of each plane', () => {
+    // `VideoSample.copyTo` with its default options writes only the visible area, packed from each
+    // plane's origin. The sample's `visibleRect` (offset inside the coded frame) must not be applied again.
+    const data = new Uint8Array([20, 40, 60, 80, 100, 120, 140, 160, 90, 110, 200, 150]);
+    const copied = copiedI420Planes(data.buffer as ArrayBuffer, [{ offset: 0, stride: 4 }, { offset: 8, stride: 2 }, { offset: 10, stride: 2 }], { width: 4, height: 2 });
+    expect(copied.rect).toEqual({ left: 0, top: 0, width: 4, height: 2 });
+    expect(copied.planes.codedWidth).toBe(4);
+    expect(copied.planes.codedHeight).toBe(2);
+    const out = new Uint8ClampedArray(rgbaSize(copied.rect));
+    bt709LimitedRangeI420ToRgba(copied.planes, copied.rect, out);
+    for (let y = 0; y < 2; y += 1) {
+      for (let x = 0; x < 4; x += 1) {
+        expect([...out.slice((y * 4 + x) * 4, (y * 4 + x) * 4 + 4)]).toEqual([
+          ...bt709LimitedRangeRgb(data[y * 4 + x], data[8 + (x >> 1)], data[10 + (x >> 1)]),
+          255,
+        ]);
+      }
+    }
+  });
+
+  it('converts a frame with odd dimensions, whose chroma planes are rounded up', () => {
+    // 5x3 luma; the chroma planes hold 3 columns and 2 rows.
+    const data = new Uint8Array([
+      20, 40, 60, 80, 100,
+      120, 140, 160, 180, 200,
+      220, 240, 16, 32, 48,
+      90, 100, 110, 200, 210, 220,
+      150, 160, 170, 120, 130, 140,
+    ]);
+    const planes: I420Planes = { data, yOffset: 0, uOffset: 15, vOffset: 21, yStride: 5, cStride: 3, codedWidth: 5, codedHeight: 3 };
+    const rect = { left: 0, top: 0, width: 5, height: 3 };
     const out = new Uint8ClampedArray(rgbaSize(rect));
     bt709LimitedRangeI420ToRgba(planes, rect, out);
-    for (let row = 0; row < 2; row++) {
-      for (let column = 0; column < 4; column++) {
-        const x = rect.left + column;
-        const y = rect.top + row;
-        expect([...out.slice((row * 4 + column) * 4, (row * 4 + column) * 4 + 4)]).toEqual([
-          ...bt709LimitedRangeRgb(planes.data[y * 6 + x], planes.data[24 + (y >> 1) * 3 + (x >> 1)], planes.data[30 + (y >> 1) * 3 + (x >> 1)]),
+    for (let y = 0; y < 3; y += 1) {
+      for (let x = 0; x < 5; x += 1) {
+        const chroma = (y >> 1) * 3 + (x >> 1);
+        expect([...out.slice((y * 5 + x) * 4, (y * 5 + x) * 4 + 4)]).toEqual([
+          ...bt709LimitedRangeRgb(data[y * 5 + x], data[15 + chroma], data[21 + chroma]),
           255,
         ]);
       }

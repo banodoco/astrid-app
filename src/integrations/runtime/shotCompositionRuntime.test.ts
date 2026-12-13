@@ -8,7 +8,10 @@ import {
   RUNTIME_TARGETED_EXECUTION_CAPABILITY,
 } from './contract-metadata.ts';
 import { RUNTIME_CLIENT_SCOPES } from './client.ts';
-import { StaleWriteError } from '@/tools/video-editor/data/shotComposition.ts';
+import { parseShotComposition, stableOccurrenceDeepLink, stableOutputIdentity, StaleWriteError } from '@/tools/video-editor/data/shotComposition.ts';
+import { updateCanonicalShotSettings } from '@/tools/video-editor/data/shotCompositionEditor.ts';
+import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
+import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
 import { createShotCompositionAdapter } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 import { projectCanonicalComposition } from '@/tools/video-editor/data/shotCompositionProjection.ts';
 import { createShotTimelineDataProvider } from '@/tools/travel-between-images/components/shotTimelineDataProvider.ts';
@@ -594,6 +597,78 @@ describe('Runtime shot-composition port', () => {
     // timeline endpoint now reports a newer concurrent head.
     expect(fixtureRuntime.requests.filter((request) => request.method === 'GET' && request.path.includes('/composition-revisions/')).at(-1)?.path)
       .toContain('/composition-revisions/timeline-rev-2');
+  });
+
+  it('keeps an authored shot window across App publish and Runtime reload', async () => {
+    const source = JSON.parse(JSON.stringify(fixture)) as Record<string, any>;
+    const alpha = source.shot_revisions.find((revision: Record<string, any>) => (
+      revision.shot_id === 'shot-alpha' && revision.revision_id === 'rev-a'
+    ));
+    alpha.timing = { duration_ms: 3000 };
+    alpha.internal_timeline_revision.timeline.clips = alpha.internal_timeline_revision.timeline.clips
+      .map((clip: Record<string, unknown>) => ({ ...clip, duration_ms: 3000 }));
+    const row = (occurrenceId: string, atMs: number, durationMs: number, ordinal: number) => ({
+      occurrence_id: occurrenceId,
+      parent_document_id: TIMELINE_ID,
+      shot_id: 'shot-alpha',
+      revision_id: 'rev-a',
+      ordinal,
+      at_ms: atMs,
+      duration_ms: durationMs,
+      stable_deep_link: stableOccurrenceDeepLink(PROJECT_ID, TIMELINE_ID, 'shot-alpha', 'rev-a', occurrenceId),
+      output_identity: stableOutputIdentity(PROJECT_ID, TIMELINE_ID, occurrenceId),
+    });
+    source.occurrences = [row('u1', 0, 3000, 0), row('u2', 3000, 2500, 1), {
+      occurrence_id: 'occ-4',
+      parent_document_id: TIMELINE_ID,
+      shot_id: 'shot-beta',
+      revision_id: 'rev-a',
+      ordinal: 2,
+      at_ms: 11000,
+      duration_ms: 1200,
+      stable_deep_link: stableOccurrenceDeepLink(PROJECT_ID, TIMELINE_ID, 'shot-beta', 'rev-a', 'occ-4'),
+      output_identity: stableOutputIdentity(PROJECT_ID, TIMELINE_ID, 'occ-4'),
+    }];
+    const edited = await updateCanonicalShotSettings(
+      parseShotComposition(source),
+      'u2',
+      { prompt: 'Keep the authored window' },
+    );
+    expect(edited.occurrences.find((candidate) => candidate.occurrence_id === 'u2')?.duration_ms).toBe(2500);
+
+    const fixtureRuntime = fixtureTransport({ commitThenLoseFirstResponse: true });
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, transport: fixtureRuntime.transport });
+    const request = {
+      projectId: PROJECT_ID,
+      parentDocumentId: TIMELINE_ID,
+      expectedHeadRevisionId: 'timeline-rev-2',
+      idempotencyKey: 'authored-window-roundtrip',
+      graph: edited as any,
+    };
+    await expect(provider.shotComposition.publish?.(request)).rejects.toThrow('connection dropped after durable commit');
+    await provider.shotComposition.publish?.(request);
+
+    const reloaded = await provider.shotComposition.load({ projectId: PROJECT_ID, parentDocumentId: TIMELINE_ID }) as any;
+    const u1 = reloaded.occurrences.find((candidate: Record<string, any>) => candidate.occurrence_id === 'u1');
+    const u2 = reloaded.occurrences.find((candidate: Record<string, any>) => candidate.occurrence_id === 'u2');
+    expect(u2).toMatchObject({ duration_ms: 2500 });
+    expect(u2.shot_id).not.toBe('shot-alpha');
+    expect(u1).toMatchObject({ shot_id: 'shot-alpha', revision_id: 'rev-a', duration_ms: 3000 });
+
+    const composition = createShotCompositionAdapter({ load: async () => reloaded }).prepare(reloaded);
+    const base = {
+      output: { resolution: '1920x1080', fps: 24, file: 'u.mp4' },
+      tracks: [{ id: 'video', kind: 'visual', label: 'Video' }],
+      clips: [],
+      registry: {},
+    } as unknown as ResolvedTimelineConfig;
+    const projection = projectCanonicalComposition(composition, base);
+    const clip = projection.config.clips.find((candidate) => (
+      candidate.id.endsWith(':alpha-video') && candidate.at === 3
+    ));
+    expect(clip).toBeDefined();
+    expect([Math.round(clip!.at * 24), Math.round((clip!.at + getClipTimelineDuration(clip!)) * 24)])
+      .toEqual([72, 132]);
   });
 
   it('preserves registered occurrence text bindings across a child edit, publication, and Runtime reload', async () => {

@@ -9,6 +9,7 @@ import {
   moveCanonicalOccurrence,
   replaceCanonicalMedia,
   trimCanonicalOccurrence,
+  updateCanonicalShotName,
   updateCanonicalShotTimeline,
   updateCanonicalShotSettings,
 } from './shotCompositionEditor.ts';
@@ -17,6 +18,35 @@ import {
   timelineContentExtentMs,
   timelineOccurrenceEffectiveDurationMs,
 } from './shotCompositionTiming.ts';
+
+/** Two uses of shot-alpha/rev-a with 3000 ms content; u2 authors a 2500 ms window. */
+function authoredWindowGraph() {
+  const source = structuredClone(fixture) as Record<string, any>;
+  const alpha = source.shot_revisions.find((revision: Record<string, any>) => (
+    revision.shot_id === 'shot-alpha' && revision.revision_id === 'rev-a'
+  ));
+  if (!alpha) throw new Error('fixture shot-alpha revision is missing');
+  alpha.timing = { duration_ms: 3000 };
+  alpha.internal_timeline_revision.timeline.clips = alpha.internal_timeline_revision.timeline.clips
+    .map((clip: Record<string, unknown>) => ({ ...clip, duration_ms: 3000 }));
+  const projectId = String(source.project.project_id);
+  const documentId = String(source.project.document_id);
+  const row = (occurrenceId: string, atMs: number, durationMs: number, ordinal: number) => ({
+    occurrence_id: occurrenceId,
+    parent_document_id: documentId,
+    shot_id: 'shot-alpha',
+    revision_id: 'rev-a',
+    ordinal,
+    at_ms: atMs,
+    duration_ms: durationMs,
+    stable_deep_link: stableOccurrenceDeepLink(projectId, documentId, 'shot-alpha', 'rev-a', occurrenceId),
+    output_identity: stableOutputIdentity(projectId, documentId, occurrenceId),
+  });
+  return parseShotComposition({
+    ...source,
+    occurrences: [row('u1', 0, 3000, 0), row('u2', 3000, 2500, 1)],
+  });
+}
 
 function visualPauseGaps(graph: Record<string, unknown>): readonly unknown[] {
   const parent = graph.parent_composition as Record<string, unknown> | undefined;
@@ -291,6 +321,47 @@ describe('canonical shot-composition editor operations', () => {
       tracks: [{ id: 'video', kind: 'visual' }],
       clips: [{ id: 'blocked-shared-content', clip_type: 'media', track: 'video', at: 0, hold: 5 }],
     })).rejects.toThrow('next shot');
+  });
+
+  it('keeps the authored window on a settings edit and forks only the edited use', async () => {
+    const graph = authoredWindowGraph();
+    const updated = await updateCanonicalShotSettings(graph, 'u2', { prompt: 'Keep the window' });
+    const u1 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u1');
+    const u2 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u2');
+    const fork = updated.shot_revisions.find((revision) => revision.revision_id === u2?.revision_id);
+
+    expect(u2).toMatchObject({ duration_ms: 2500 });
+    expect(u2?.shot_id).not.toBe('shot-alpha');
+    expect(u2?.revision_id).not.toBe('rev-a');
+    expect(fork?.timing).toEqual({ duration_ms: 2500 });
+    expect(u1).toMatchObject({ shot_id: 'shot-alpha', revision_id: 'rev-a', duration_ms: 3000 });
+  });
+
+  it('keeps the authored window on a name edit and forks only the edited use', async () => {
+    const graph = authoredWindowGraph();
+    const updated = await updateCanonicalShotName(graph, 'u2', 'Windowed shot');
+    const u1 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u1');
+    const u2 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u2');
+    const fork = updated.shot_revisions.find((revision) => revision.revision_id === u2?.revision_id);
+
+    expect(u2).toMatchObject({ duration_ms: 2500 });
+    expect(u2?.shot_id).not.toBe('shot-alpha');
+    expect(fork?.provenance).toMatchObject({ name: 'Windowed shot' });
+    expect(u1).toMatchObject({ shot_id: 'shot-alpha', revision_id: 'rev-a', duration_ms: 3000 });
+  });
+
+  it('keeps the authored window on a timeline edit with unchanged content', async () => {
+    const graph = authoredWindowGraph();
+    const sourceRevision = graph.shot_revisions.find((revision) => (
+      revision.shot_id === 'shot-alpha' && revision.revision_id === 'rev-a'
+    ));
+    const sourceTimeline = (sourceRevision?.internal_timeline_revision as Record<string, any>)?.timeline;
+    const updated = await updateCanonicalShotTimeline(graph, 'u2', structuredClone(sourceTimeline));
+    const u1 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u1');
+    const u2 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u2');
+
+    expect(u2).toMatchObject({ duration_ms: 2500 });
+    expect(u1).toMatchObject({ shot_id: 'shot-alpha', revision_id: 'rev-a', duration_ms: 3000 });
   });
 
   it('derives extent from active audio/video/effect content and allows a contentless zero duration', () => {

@@ -274,9 +274,22 @@ export async function updateCanonicalShotRevision(
 
   const sourceRevision = next.shot_revisions[sourceRevisionIndex];
   const sourceInternal = record(sourceRevision.internal_timeline_revision);
-  const occurrenceDurationMs = patch.timeline
-    ? timelineContentExtentMs(patch.timeline)
-    : patch.occurrenceDurationMs ?? timelineContentExtentMs(sourceInternal?.timeline);
+  const authoredDurationMs = Number(sourceOccurrence.duration_ms);
+  const hasAuthoredWindow = Number.isInteger(authoredDurationMs) && authoredDurationMs > 0;
+  const oldContentExtentMs = timelineContentExtentMs(sourceInternal?.timeline);
+  let occurrenceDurationMs: number | undefined;
+  if (patch.timeline) {
+    const newContentExtentMs = timelineContentExtentMs(patch.timeline);
+    occurrenceDurationMs = hasAuthoredWindow && authoredDurationMs < oldContentExtentMs
+      ? Math.min(authoredDurationMs, newContentExtentMs)
+      : newContentExtentMs;
+  } else if (patch.occurrenceDurationMs !== undefined) {
+    occurrenceDurationMs = patch.occurrenceDurationMs;
+  } else if (hasAuthoredWindow) {
+    occurrenceDurationMs = authoredDurationMs;
+  } else {
+    occurrenceDurationMs = oldContentExtentMs;
+  }
   if (occurrenceDurationMs !== undefined) {
     requireNonNegativeInteger(occurrenceDurationMs, 'occurrenceDurationMs');
     const hardLimitMs = hardDurationMs(next, String(sourceOccurrence.occurrence_id));
@@ -489,9 +502,6 @@ export function updateCanonicalShotTimeline(
     const updated = await updateCanonicalShotRevision(graph, occurrenceId, {
       timeline,
       identitySeed,
-      // The child timeline is authoritative for duration. The next same-lane
-      // occurrence is checked as a hard wall inside updateCanonicalShotRevision.
-      occurrenceDurationMs: timelineContentExtentMs(timeline),
     });
     const currentContract = record(record(record(graph.parent_composition)?.config)?.app)?.visualSeamContract;
     const currentGaps = record(currentContract)?.gaps;

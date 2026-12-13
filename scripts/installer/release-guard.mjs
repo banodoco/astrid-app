@@ -7,24 +7,13 @@
 // is validated on its own.
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { checkManifest, normalizeSchemaDigest } from './pin.mjs';
+import { canonical, checkManifest, validateRequired } from './pin.mjs';
 
 export const MANIFEST_PATH = 'public/install-manifest.json';
 export const BOOTSTRAP_PATHS = ['public/install', 'public/install.ps1', 'public/install.sh'];
 export const APP_RUNTIME_LOCK_PATH = 'runtime.lock.json';
 
 const SHA = /^[0-9a-f]{40}$/;
-
-// Sorted keys make the tuple independent of key order and whitespace, so a pure
-// reformat of the manifest is not a tuple change. A different schema digest
-// hex spelling is also equivalent; real value changes still change the tuple.
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
-  }
-  return value;
-}
 
 function parseManifest(bytes, label) {
   let manifest;
@@ -52,30 +41,14 @@ function releaseOf(manifest, label, { required }) {
   return manifest.release;
 }
 
-function validateRequired(manifest, release, label) {
-  if (!Object.hasOwn(manifest, 'required')) return;
-  const { required } = manifest;
-  if (!required || typeof required !== 'object' || Array.isArray(required)) {
-    throw new Error(`${label} required must be an object`);
-  }
-  if (!Number.isSafeInteger(required.release) || required.release < 0) {
-    throw new Error(`${label} required.release must be a non-negative integer`);
-  }
-  if (required.release > release) {
-    throw new Error(`${label} required.release ${required.release} exceeds release ${release}`);
-  }
-  if (typeof required.reason !== 'string' || !required.reason.trim()) {
-    throw new Error(`${label} required.reason must be a non-empty string`);
-  }
-}
-
 function tupleParts(snapshot) {
   const manifest = parseManifest(snapshot.manifest, 'install-manifest.json');
   const rest = { ...manifest };
   delete rest.release;
   delete rest.required;
-  if (typeof rest.runtime?.schema_digest === 'string') {
-    rest.runtime = { ...rest.runtime, schema_digest: normalizeSchemaDigest(rest.runtime.schema_digest) };
+  // Only the hexadecimal spelling of a valid schema digest is insignificant.
+  if (typeof rest.runtime?.schema_digest === 'string' && /^sha256:[0-9a-fA-F]{64}$/.test(rest.runtime.schema_digest)) {
+    rest.runtime = { ...rest.runtime, schema_digest: rest.runtime.schema_digest.toLowerCase() };
   }
   const parts = { 'manifest (without release and required)': JSON.stringify(canonical(rest)) };
   for (const file of BOOTSTRAP_PATHS) {

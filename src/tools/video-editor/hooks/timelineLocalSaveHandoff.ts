@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import { normalizeClipPlacementWithFindings } from '@banodoco/timeline-composition';
-import type { CanonicalDocument, CommitRequest, EditCommand, HistoryPage } from '@/integrations/runtime/timeline-commit-types.ts';
+import type { CanonicalDocument, CommitRequest, EditCommand, HistoryEntry, HistoryPage, InverseArgs } from '@/integrations/runtime/timeline-commit-types.ts';
 import { LocalSaveDeclined, type LocalSaveSession, type LocalSaveState, type RejectedSaveReceipt } from '../commands/localSaveSession.ts';
 import { toOutboxJson, type OutboxJson } from '../commands/commitOutbox.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '../data/typed/timelineBundle.ts';
@@ -30,6 +30,7 @@ export type TimelineGestureReadBasis = {
   registry: AssetRegistry;
 } & ({ kind: 'track-label'; trackId: string; label: string } | ({ clipId: string } & ({ kind: 'split'; timeSeconds: number } | { kind: 'move'; trackId: string } | {
   kind: 'trim'; patch: Partial<Pick<TimelineConfig['clips'][number], 'from' | 'to' | 'hold' | 'speed'>>;
+  preserveSourceTiming?: true;
 } | { kind: 'transition-clear'; clipIds: string[] } | { kind: 'prepared-media'; command: PlacePreparedMediaCommand } | { kind: 'element'; operation: TimelineElementOperation; context: AstridAgentElementContext })));
 
 /** Assembly supplies the ORIGINAL verified read, not loadTimelineCommandBasis at save time. */
@@ -105,6 +106,43 @@ const configById = (config: TimelineConfig): unknown => ({ ...config,
   ...(Array.isArray(config.clips) ? { clips: byRowId(config.clips) } : {}),
   ...(Array.isArray(config.tracks) ? { tracks: byRowId(config.tracks) } : {}) });
 const sameConfig = (a: TimelineConfig, b: TimelineConfig) => same(authoredJson(configById(a)), authoredJson(configById(b)));
+
+// Rows serialization can materialize legacy placement defaults during a trim.
+// Compare and write the timing edit against the verified view before those
+// defaults. A different fit, geometry change or other track field still fails.
+function trimWithoutPlacementDefaults(before: TimelineConfig, next: TimelineConfig): TimelineConfig {
+  if (!before.tracks || !next.tracks || before.tracks.every(track => track.app?.scaleAppliesToPositionedClips === true
+    && track.app.clipPlacementVersion === 1)) return next;
+  const { findings } = normalizeClipPlacementWithFindings(before as unknown as Parameters<typeof normalizeClipPlacementWithFindings>[0]);
+  const defaultFit = new Map(findings.flatMap(finding =>
+    finding.kind === 'explicit-fit' ? [[finding.clipId, finding] as const] : []));
+  const markerTracks = new Set(findings.flatMap(finding => finding.kind === 'markers' ? [finding.trackId] : []));
+  const previousTracks = new Map(before.tracks.map(track => [track.id, track]));
+  return {
+    ...next,
+    clips: next.clips.map(clip => {
+      const finding = defaultFit.get(clip.id);
+      if (!finding || finding.trackId !== clip.track || clip.fit !== finding.after) return clip;
+      const { fit: _placementDefault, ...rest } = clip;
+      return rest;
+    }),
+    tracks: next.tracks.map(track => {
+      if (!markerTracks.has(track.id) || !object(track.app)) return track;
+      const previous = previousTracks.get(track.id)?.app;
+      const app = { ...track.app };
+      for (const [key, value] of [['scaleAppliesToPositionedClips', true], ['clipPlacementVersion', 1]] as const) {
+        if (app[key] !== value) continue;
+        if (previous?.[key] === undefined) delete app[key];
+        else app[key] = previous[key];
+      }
+      if (previous === undefined && Object.keys(app).length === 0) {
+        const { app: _placementDefaults, ...rest } = track;
+        return rest;
+      }
+      return { ...track, app };
+    }),
+  };
+}
 
 /**
  * Why an edit that names no gesture cannot be saved on a document with shots, or undefined when it can.
@@ -369,17 +407,16 @@ export function createTimelineLocalSaveHandoff(options: {
 
   async function appendInverse(kind: 'undo' | 'redo'): Promise<void> {
     if (!remoteHistoryAvailable()) refuse('durable timeline history is not settled');
-    const target = targets[kind].at(-1);
-    if (!target) refuse(`no persisted ${kind} target is available`);
+    const publications = targets[kind];
+    if (!publications) refuse(`no persisted ${kind} target is available`);
     inversePending = true;
     try {
       const before = options.session.getDocument();
       const command: EditCommand = {
         schema_version: 1, op: 'timeline.inverse', version: '1', select: null,
-        args: { publications: [target] },
+        args: { publications },
       };
-      // Native inverse guards come from authenticated publications, with no
-      // additional caller reads beyond the target operand.
+      // The provider derives inverse guards from the authenticated publications.
       await options.session.append({ before, after: before,
         label: `${kind === 'undo' ? 'Undo' : 'Redo'} timeline`, commands: [command], reads: [] });
       await handoff.flush();
@@ -563,7 +600,9 @@ export function createTimelineLocalSaveHandoff(options: {
         if (topLevelClips && !source.config.clips.length
           && Array.isArray(parent.clips) && parent.clips.length) refuse('parent clips are not present in the mounted source');
         const baseline = appearanceChanged ? placementBaseline(configBefore, configSource as TimelineConfig) : configBefore;
-        payload.config = changes(baseline, configSource, next.config, ['config'], gestureBasis?.kind === 'element') as Record<string, OutboxJson>;
+        const nextConfig = gestureBasis?.kind === 'trim'
+          ? trimWithoutPlacementDefaults(authoringSource.config, next.config) : next.config;
+        payload.config = changes(baseline, configSource, nextConfig, ['config'], gestureBasis?.kind === 'element') as Record<string, OutboxJson>;
         // A gesture never reorders rows: write them in the stored order. A dropped clip goes last (the
         // Runtime appends it); a new track keeps the position the editor gave it.
         const editorTracks = (payload.config as Record<string, OutboxJson>).tracks;
@@ -662,8 +701,8 @@ export function createTimelineLocalSaveHandoff(options: {
           const id = gestureBasis.clipId;
           const known = new Set(authoringSource.config.clips.map(clip => clip.id));
           const origin = authoringSource.config.clips.filter(clip => clip.id === id);
-          const edited = next.config.clips.filter(clip => clip.id === id);
-          const created = next.config.clips.filter(clip => !known.has(clip.id));
+          const edited = nextConfig.clips.filter(clip => clip.id === id);
+          const created = nextConfig.clips.filter(clip => !known.has(clip.id));
           if (origin.length !== 1 || edited.length !== 1) refuse('gesture selected clip has no unique authored binding', 'gesture-clip-ambiguous');
           // A clip that belongs to a pinned shot group is owned by the shots it pins; which of them a trim or
           // split reaches is not mapped, so that case is refused. Every other clip row is the parent's alone.
@@ -690,7 +729,7 @@ export function createTimelineLocalSaveHandoff(options: {
           // A single-clip trim changes only its own clip: `resolveOverlaps` (lib/resolve-overlaps.ts), which the
           // drag-trim path runs, treats siblings as fixed and shortens the trimmed clip itself.
           expected.config.clips = [...expected.config.clips.map(clip => clip.id === id ? edited[0] : clip), ...created];
-          if (!sameConfig(expected.config, next.config)
+          if (!sameConfig(expected.config, nextConfig)
             || !same(authoredJson(expected.registry), authoredJson(next.registry))
             || !same(expected.bundle, next.bundle)) refuseEdit(`This ${gestureBasis.kind} would change more than the clip you selected. Try it again.`);
         }
@@ -1111,8 +1150,8 @@ export function createTimelineLocalSaveHandoff(options: {
     remoteHistoryAvailable,
     canRequestHistory,
     refreshHistory,
-    canUndo: () => remoteHistoryAvailable() && targets.undo.length > 0,
-    canRedo: () => remoteHistoryAvailable() && targets.redo.length > 0,
+    canUndo: () => remoteHistoryAvailable() && targets.undo !== null,
+    canRedo: () => remoteHistoryAvailable() && targets.redo !== null,
     undo: () => appendInverse('undo'),
     redo: () => appendInverse('redo'),
   };
@@ -1124,26 +1163,67 @@ function completeHistory(history: HistoryPage | undefined, head: TimelineCommand
     && history.head?.revision_id === head.revisionId && history.head?.publication_id === head.publicationId);
 }
 
-function historyTargets(history: HistoryPage | undefined, head: TimelineCommandBasis['head'], actorId: string): { undo: string[]; redo: string[] } {
+type HistoryTargets = Record<'undo' | 'redo', InverseArgs['publications'] | null>;
+
+function wholeInverseTargets(entry: HistoryEntry): string[] | undefined {
+  const records = entry.records;
+  const command = records?.commands?.[0]?.command;
+  if (records?.commands?.length !== 1 || records.undo_steps != null
+    || command?.op !== 'timeline.inverse' || command.args.steps != null
+    || !records.undo_of?.length || !same(command.args.publications, records.undo_of)) return undefined;
+  return records.undo_of;
+}
+
+/**
+ * Equal revisions alone cannot prove that a later write was reversed. Require
+ * contiguous intervals closed by an accepted inverse of precisely their other
+ * publications. Each interval must restore its own input revision.
+ */
+function isNeutralHistory(entries: HistoryEntry[], before: HistoryEntry, actorId: string): boolean {
+  if (!entries.every((entry, index) => {
+    const previous = entries[index - 1] ?? before;
+    return entry.intent === 'recorded' && entry.publisher === actorId && entry.records?.schema_version === 1
+      && Boolean(entry.records.commands?.length) && entry.records.undo_steps == null
+      && entry.previous?.publication_id === previous.publication_id
+      && entry.previous.revision_id === previous.revision_id;
+  })) return false;
+
+  let end = entries.length;
+  while (end > 0) {
+    const closing = entries[end - 1];
+    const reversed = wholeInverseTargets(closing);
+    if (!reversed) return false;
+    const start = end - reversed.length - 1;
+    if (start < 0 || !reversed.every((id, index) => entries[start + index].publication_id === id)
+      || closing.revision_id !== (entries[start - 1] ?? before).revision_id) return false;
+    end = start;
+  }
+  return true;
+}
+
+function historyTargets(history: HistoryPage | undefined, head: TimelineCommandBasis['head'], actorId: string): HistoryTargets {
+  const unavailable: HistoryTargets = { undo: null, redo: null };
   if (!history?.items?.length || history.next_cursor !== null
-    || history.head.revision_id !== head.revisionId || history.head.publication_id !== head.publicationId) return { undo: [], redo: [] };
+    || history.head.revision_id !== head.revisionId || history.head.publication_id !== head.publicationId) return unavailable;
   // Follow the authoritative ancestry so pagination/display ordering cannot
   // change the target. Unknown and partial-step entries are history barriers.
   const entries = new Map(history.items.map((entry) => [entry.publication_id, entry]));
-  const ordered = [];
+  const ordered: HistoryEntry[] = [];
   const seen = new Set<string>();
   let publication: string | undefined = history.head.publication_id;
   while (publication) {
-    if (seen.has(publication)) return { undo: [], redo: [] };
+    if (seen.has(publication)) return unavailable;
     seen.add(publication);
     const entry = entries.get(publication);
-    if (!entry) return { undo: [], redo: [] };
+    if (!entry) return unavailable;
     ordered.push(entry);
     publication = entry.previous?.publication_id;
   }
+  ordered.reverse();
+  const positions = new Map(ordered.map((entry, index) => [entry.publication_id, index]));
   const undo: string[] = [];
   const redo: string[] = [];
-  for (const entry of ordered.reverse()) {
+  for (const [index, entry] of ordered.entries()) {
     if (entry.intent !== 'recorded' || !entry.records || entry.records.undo_steps != null) {
       undo.length = 0;
       redo.length = 0;
@@ -1153,7 +1233,14 @@ function historyTargets(history: HistoryPage | undefined, head: TimelineCommandB
     // recorded publication is neither a target nor a barrier (guards still
     // refuse the inverse if it conflicts with that later edit).
     if (entry.publisher !== actorId) continue;
-    const targets = entry.records.undo_of;
+    let targets = entry.records.undo_of;
+    const first = targets.length > 1 ? positions.get(targets[0]) : undefined;
+    if (first !== undefined && first < index && entry.previous?.revision_id === ordered[index - 1].revision_id
+      && wholeInverseTargets(entry)) {
+      const suffix = ordered.slice(first + 1, index);
+      if (same(targets.slice(1), suffix.map((later) => later.publication_id))
+        && isNeutralHistory(suffix, ordered[first], actorId)) targets = [targets[0]];
+    }
     if (!targets.length) {
       undo.push(entry.publication_id);
       redo.length = 0;
@@ -1168,5 +1255,15 @@ function historyTargets(history: HistoryPage | undefined, head: TimelineCommandB
       redo.length = 0;
     }
   }
-  return { undo, redo };
+  function withNeutralSuffix(target: string | undefined): InverseArgs['publications'] | null {
+    if (target === undefined) return null;
+    const index = positions.get(target);
+    if (index === undefined) return null;
+    const suffix = ordered.slice(index + 1);
+    // The provider still verifies all selected inverse operands and their
+    // effects. An unproved suffix stays outside the request and remains guarded.
+    return isNeutralHistory(suffix, ordered[index], actorId)
+      ? [target, ...suffix.map((entry) => entry.publication_id)] : [target];
+  }
+  return { undo: withNeutralSuffix(undo.at(-1)), redo: withNeutralSuffix(redo.at(-1)) };
 }

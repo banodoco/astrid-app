@@ -129,3 +129,6 @@ export const macosLockfMissing = () => process.platform !== 'darwin' || !existsS
 
 /** Why the save-loop Runtime import tests cannot run (no SAVE_LOOP_TEST_PYTHON: a Python with the pinned Runtime installed), or false. */
 export const saveLoopPythonUnset = () => !process.env.SAVE_LOOP_TEST_PYTHON;
+
+/** The capture-only Roadmap cases use the older published feed until it includes a roadmap. */
+export const publicVisionRoadmapFeedMissing = () => process.env.ASTRID_PUBLIC_VISION_ROADMAP_FEED === 'missing';

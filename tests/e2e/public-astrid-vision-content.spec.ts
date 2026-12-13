@@ -21,6 +21,7 @@ async function feed(request: import('@playwright/test').APIRequestContext) {
     principles: { title: string }[];
     gaps: { id: string; title: string; assessment: string; githubUrl: string }[];
     projects: { title: string; status: string; githubUrl: string }[];
+    roadmap?: unknown[];
   };
 }
 
@@ -166,11 +167,12 @@ test('phone status controls stay right-aligned under descriptions and within hal
   }
 });
 
-test('every chapter, Help us included, opens with one shared rule, pixel eyebrow and title', async ({ page }) => {
+test('every chapter, Help us included, opens with one shared rule, pixel eyebrow and title', async ({ page, request }) => {
+  const content = await pinnedFeed(page, request);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-  const heads = page.locator('.astrid-vision-north-star > .astrid-vision-section-head, .astrid-vision-standards > .astrid-vision-section-head, .astrid-vision-parts > .astrid-vision-section-head, .astrid-vision-projects > .astrid-vision-section-head, .astrid-vision-contribute');
-  await expect(heads).toHaveCount(3);
+  const heads = page.locator('.astrid-vision-north-star > .astrid-vision-section-head, .astrid-vision-standards > .astrid-vision-section-head, .astrid-vision-roadmap > .astrid-vision-section-head, .astrid-vision-parts > .astrid-vision-section-head, .astrid-vision-projects > .astrid-vision-section-head, .astrid-vision-contribute');
+  await expect(heads).toHaveCount(content.roadmap ? 4 : 3);
   const styles = await heads.evaluateAll(elements => elements.map(element => {
     const css = getComputedStyle(element);
     const eyebrow = element.querySelector('.astrid-vision-eyebrow')!;
@@ -193,7 +195,9 @@ test('every chapter, Help us included, opens with one shared rule, pixel eyebrow
   expect(new Set(styles.map(s => s.paddingTop)).size).toBe(1);
   expect(new Set(styles.map(s => s.headingSize)).size).toBe(1);
   expect(styles.every(s => s.eyebrowFont.includes('Departure Mono'))).toBeTruthy();
-  expect(styles.map(s => s.eyebrowIndex)).toEqual(['"02"', '"03"', '"04"']);
+  expect(styles.map(s => s.eyebrowIndex)).toEqual(content.roadmap
+    ? ['"02"', '"03"', '"04"', '"05"']
+    : ['"02"', '"03"', '"04"']);
   expect(Math.max(...styles.map(s => s.x)) - Math.min(...styles.map(s => s.x))).toBeLessThan(2);
   expect(Math.max(...styles.map(s => s.width)) - Math.min(...styles.map(s => s.width))).toBeLessThan(2);
 });

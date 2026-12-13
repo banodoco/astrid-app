@@ -1,19 +1,25 @@
 {
   "schema_version": 1,
-  "release": 15,
+  "release": 16,
   "agent": {
-    "sha": "dc45d97c6bc2734cbfb9b2a25b43cb40ed5757e5"
+    "sha": "a2551e02d559eecd88e80ab78c466f5617828111"
   },
   "runtime": {
-    "sha": "686ca695469bda48cd40a70824c4ccef2a137284",
-    "schema_digest": "sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2"
+    "sha": "d4274c6be12eda6662d64c164490edc742fdda34",
+    "schema_digest": "sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61"
   },
   "packs": {
     "astrid_motion": {
       "repo": "https://github.com/banodoco/poms_packs",
-      "commit": "2379ab54aca522019ff4f869cfdf9375bdb56dfc",
+      "commit": "81dcf0b499217532140b3392b723b28575e6f7af",
       "digest_rule": "pack-tree-v1",
-      "digest": "75234c10217e67ec0f111a4cb6be4a6252e172a9cd382506498d07ce1d241029"
+      "digest": "be6abd1feb9759eca56364c6a2ccded470977aaf965a8e208cdd4f1bedcf77cf"
+    },
+    "h3_nkd_steering": {
+      "repo": "https://github.com/banodoco/poms_packs",
+      "commit": "81dcf0b499217532140b3392b723b28575e6f7af",
+      "digest_rule": "pack-tree-v1",
+      "digest": "faeb64cae20990eb1c8859f299dac7e5c623df22ddaec33d218cbee90df22c52"
     }
   },
   "tools": {
@@ -122,7 +128,7 @@
     }
   },
   "vibecomfy": {
-    "sha": "55c3948212d23cf037fae8a4c6faad77d33e7279"
+    "sha": "9d176376d809e08d4208d1521c205dc69696c92f"
   },
   "lifecycle": {
     "repo": "https://github.com/banodoco/runpod-lifecycle.git",
@@ -132,5 +138,31 @@
   "required": {
     "release": 15,
     "reason": "This update fixes renders that could fail on a fresh install, keeps large projects saving reliably, and makes updates and rollbacks safer."
+  },
+  "version": "0.1.0",
+  "versions": {
+    "1": "0.0.1",
+    "2": "0.0.2",
+    "3": "0.0.3",
+    "4": "0.0.4",
+    "5": "0.0.5",
+    "6": "0.0.6",
+    "7": "0.0.7",
+    "8": "0.0.8",
+    "9": "0.0.9",
+    "10": "0.0.10",
+    "11": "0.0.11",
+    "12": "0.0.12",
+    "13": "0.0.13",
+    "14": "0.0.14",
+    "15": "0.0.15",
+    "16": "0.1.0"
+  },
+  "app": {
+    "sha": "a35281c41a54a252273404752f326bc66d59ec46"
+  },
+  "source": {
+    "repo": "https://github.com/banodoco/astrid-dev",
+    "sha": "0b92279147d42f8d3b9300cbf0fef6534d54db63"
   }
 }

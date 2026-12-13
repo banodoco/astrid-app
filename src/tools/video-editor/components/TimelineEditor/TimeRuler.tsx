@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CENTISECOND_TIME_OPTIONS, formatTime } from '@/shared/lib/timeFormatting';
 import { useTimelineScale } from '@/tools/video-editor/hooks/useTimelineScale.ts';
 import type { TimelineGestureOwner, TimelineInputModality } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
@@ -20,6 +20,7 @@ export interface TimeRulerProps {
   setInputModalityFromPointerType: (pointerType: string | null | undefined) => TimelineInputModality;
   /** Label major ticks as `m:ss` (touch) instead of `m:ss.cc`. */
   compactLabels?: boolean;
+  gutterActions?: ReactNode;
 }
 
 interface PointerSession {
@@ -44,6 +45,7 @@ export function TimeRuler({
   setGestureOwner,
   setInputModalityFromPointerType,
   compactLabels = false,
+  gutterActions,
 }: TimeRulerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const pointerSessionRef = useRef<PointerSession | null>(null);
@@ -276,6 +278,14 @@ export function TimeRuler({
         onPointerUp={(event) => finishPointerSession(event, false)}
         onPointerCancel={(event) => finishPointerSession(event, true)}
       />
+      {gutterActions && (
+        <div
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center"
+          style={{ width: startLeft }}
+        >
+          {gutterActions}
+        </div>
+      )}
     </div>
   );
 }

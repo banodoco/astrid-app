@@ -3,6 +3,8 @@
  * Every consumer (the browser client, the source resolver and the local launcher) imports it from here.
  */
 export const LEGACY_RUNTIME_SCHEMA_DIGESTS = Object.freeze([
+  // The current public installer pins this pre-Release-16 Runtime contract.
+  'sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2',
   // Public App baseline (release identity absent, interpreted as release 0) remains compatible during migration.
   'sha256:9061d4982c786e04d99e45470b8ea4f3d9c9ff9855c4a2f83d751a93408c205b',
   // Runtime e6e5273d predates unresolved-effect warning support and remains compatible.

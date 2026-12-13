@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode, type ReactNode } from 'react';
 import {
@@ -956,6 +956,70 @@ describe('useRenderState render routing', () => {
     unmount();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('resumes an admitted render after Fast Refresh and ignores a retired poll response', async () => {
+    const { registerExportsForReactRefresh, validateRefreshBoundaryAndEnqueueUpdate } = await import('@test-react-refresh');
+    vi.useFakeTimers();
+    const running = { ...renderTaskDetail('running'), progress: { phase: 'render', percent: 10 } };
+    const response = (detail: ReturnType<typeof renderTaskDetail>) =>
+      new Response(JSON.stringify(detail), { status: 200 });
+    let finishRetiredPoll!: (value: Response) => void;
+    const retiredPoll = new Promise<Response>(resolve => { finishRetiredPoll = resolve; });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(running))
+      .mockReturnValueOnce(retiredPoll)
+      .mockResolvedValueOnce(response(renderTaskDetail('succeeded')));
+    vi.stubGlobal('fetch', fetchMock);
+    const runtimeValue = {
+      project: { projectId: 'demo-project' },
+      timelineId: 'timeline-1',
+      provider: { apiBaseUrl: '/api/astrid' },
+      telemetry: { warn: vi.fn() },
+    } as unknown as VideoEditorRuntimeContextValue;
+    const config = buildConfig({ id: 'clip-native', clipType: 'media', track: 'V1', at: 0, hold: 1 });
+    let renderState!: ReturnType<typeof useRenderState>;
+    function Capture() {
+      renderState = useRenderState(config, null, undefined, undefined, async () => 7);
+      return null;
+    }
+    function RefreshedCapture() { return Capture(); }
+    const family = 'active-astrid-render-poll-refresh';
+    const initialExports = { Capture };
+    const refreshedExports = { Capture: RefreshedCapture };
+    registerExportsForReactRefresh(family, initialExports);
+    const view = render(<VideoEditorRuntimeContext.Provider value={runtimeValue}>
+      <Capture />
+    </VideoEditorRuntimeContext.Provider>);
+    try {
+      await act(async () => { await renderState.startRender(); });
+      expect(renderState.activeRenderTaskId).toBe('render-task-1');
+      expect(renderState.renderProgress?.percent).toBe(10);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      registerExportsForReactRefresh(family, refreshedExports);
+      await act(async () => {
+        expect(validateRefreshBoundaryAndEnqueueUpdate(family, initialExports, refreshedExports)).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(renderState.renderStatus).toBe('done');
+      expect(renderState.renderProgress?.percent).toBe(100);
+      expect(renderState.activeRenderTaskId).toBeNull();
+      expect(renderRouterMocks.enqueueAstridRuntimeRenderTimeline).toHaveBeenCalledTimes(1);
+      expect(mocks.downloadRenderedFile).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        finishRetiredPoll(response(renderTaskDetail('failed')));
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      expect(renderState.renderStatus).toBe('done');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it('uses a new operation identity after terminal failure and retains it for admission retry', async () => {

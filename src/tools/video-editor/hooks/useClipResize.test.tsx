@@ -2,7 +2,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useClipResize, type ClipEdgeResizeSession } from './useClipResize';
-import { resolveClipEdgeResizeContext } from './useClipResizeGesture.helpers';
+import { computeResizePreview, resolveClipEdgeResizeContext } from './useClipResizeGesture.helpers';
+import type { ClipRetimeMode } from '../lib/source-clip-resize';
 import { applyClipEdgeMove, type ClipEdgeResizeContext, type ResizeDir } from '../lib/resize-math';
 import { configToRows, type TimelineData } from '../lib/timeline-data';
 import { getConfigSignature, getStableConfigSignature } from '../lib/config-utils';
@@ -65,6 +66,7 @@ function makeData(opts: {
                 from: clip.from ?? 0,
                 to: clip.to ?? 1,
                 speed: clip.speed ?? 1,
+                ...(clip.hold === undefined ? {} : { hold: clip.hold }),
               }
             : {}),
           ...(clipType === 'text'
@@ -131,6 +133,7 @@ function buildResolvedFreeSession(
   rowId: string,
   clipId: string,
   edge: ResizeDir,
+  retimeMode?: ClipRetimeMode,
 ): ClipEdgeResizeSession {
   const resolved = resolveClipEdgeResizeContext(
     data.rows,
@@ -140,6 +143,8 @@ function buildResolvedFreeSession(
     clipId,
     edge,
     { current: data },
+    undefined,
+    retimeMode,
   );
   if (!resolved) {
     throw new Error(`expected resize context for ${clipId}`);
@@ -154,6 +159,7 @@ function buildResolvedFreeSession(
     initialBoundaryTime: resolved.initialBoundaryTime,
     context: resolved.context,
     siblingTimes: resolved.siblingTimes,
+    retimeMode,
   };
 }
 
@@ -617,13 +623,13 @@ describe('useClipResize — unified clip-edge commit path', () => {
 });
 
 describe('useClipResize — naming a single-clip trim for the local save', () => {
-  function resizeFree(data: TimelineData, clipId: string, edge: ResizeDir, boundary: number) {
+  function resizeFree(data: TimelineData, clipId: string, edge: ResizeDir, boundary: number, retimeMode?: ClipRetimeMode) {
     const dataRef = { current: data };
     const applyEdit = vi.fn<Parameters<TimelineApplyEdit>>();
     const { result } = renderHook(() => useClipResize({ dataRef, applyEdit }));
     const row = getRow(data.rows, 'V2');
     const action = getAction(data.rows, 'V2', clipId);
-    const session = buildResolvedFreeSession(data, 'V2', clipId, edge);
+    const session = buildResolvedFreeSession(data, 'V2', clipId, edge, retimeMode);
     act(() => { result.current.onActionResizeStart({ action, row, dir: edge }); });
     act(() => {
       result.current.onClipEdgeResizeEnd({
@@ -646,7 +652,7 @@ describe('useClipResize — naming a single-clip trim for the local save', () =>
     });
   });
 
-  it('names a media clip edge resize as a trim whose patch holds only from, to and speed', () => {
+  it('trims the source start without changing the speed or source end', () => {
     const data = makeData({
       groupClipIds: [],
       freeClips: [{ id: 'video-1', at: 5, clipType: 'media', asset: 'asset-video', from: 0, to: 4, speed: 1 }],
@@ -656,7 +662,92 @@ describe('useClipResize — naming a single-clip trim for the local save', () =>
     const basis = applyEdit.mock.calls[0][1]?.gestureBasis;
     expect(basis).toMatchObject({ kind: 'trim', clipId: 'video-1' });
     const patch = (basis as { patch: Record<string, unknown> }).patch;
-    expect(Object.keys(patch).sort()).toEqual(['from', 'speed', 'to']);
+    expect(patch).toEqual({ from: 1, to: 4 });
+  });
+
+  it('keeps a legacy video hold in source seconds while trimming at half speed', () => {
+    const data = makeData({
+      groupClipIds: [],
+      freeClips: [{ id: 'video-1', at: 5, clipType: 'media', from: 0, to: 2, hold: 2, speed: 0.5 }],
+      registryAssets: { 'asset-video': { type: 'video/mp4', duration: 2 } },
+    });
+    const applyEdit = resizeFree(data, 'video-1', 'left', 6);
+    expect(applyEdit.mock.calls[0][1]?.gestureBasis).toMatchObject({
+      patch: { from: 0.5, to: 2, hold: 1.5 },
+    });
+    const session = buildResolvedFreeSession(data, 'V2', 'video-1', 'left');
+    const preview = computeResizePreview(session, 400, x => x / 100, 100, 0.05);
+    expect(preview.updates[0]).toMatchObject({ start: 5, end: 9 });
+    expect(preview.sourceLimitExceeded).toBe(true);
+    expect(resizeFree(data, 'video-1', 'left', 4)).not.toHaveBeenCalled();
+  });
+
+  it('extends the right source edge at the same rate and stops at the next clip', () => {
+    const data = makeData({
+      groupClipIds: [],
+      freeClips: [
+        { id: 'video-1', at: 5, clipType: 'media', from: 0, to: 2, hold: 2, speed: 0.5 },
+        { id: 'neighbor', at: 10, hold: 1 },
+      ],
+      registryAssets: { 'asset-video': { type: 'video/mp4', duration: 4 } },
+    });
+    const applyEdit = resizeFree(data, 'video-1', 'right', 12);
+    const [mutation, options] = applyEdit.mock.calls[0];
+    if (mutation.type !== 'rows') throw new Error('expected rows mutation');
+    expectRowBounds(mutation.rows, 'V2', 'video-1', { start: 5, end: 10 });
+    expectRowBounds(mutation.rows, 'V2', 'neighbor', { start: 10, end: 11 });
+    expect(options?.gestureBasis).toMatchObject({ patch: { from: 0, to: 2.5, hold: 2.5 } });
+  });
+
+  it('moves the in-point by only the dragged amount when a legacy hold plays part of the authored source range', () => {
+    const data = makeData({
+      groupClipIds: [],
+      freeClips: [{ id: 'video-1', at: 5, clipType: 'media', from: 0, to: 4, hold: 2 }],
+      registryAssets: { 'asset-video': { type: 'video/mp4', duration: 4 } },
+    });
+    const trim = resizeFree(data, 'video-1', 'left', 6);
+    expect(trim.mock.calls[0][1]?.gestureBasis).toMatchObject({ patch: { from: 1, to: 4, hold: 1 } });
+    const retime = resizeFree(data, 'video-1', 'left', 4, { clipId: 'video-1', minimumDuration: 2, maximumSpeed: 1 });
+    expect(retime.mock.calls[0][1]?.gestureBasis).toMatchObject({ patch: { from: 0, to: 4, hold: 2, speed: 2 / 3 } });
+  });
+
+  it.each([undefined, 7])('keeps resize within the readable source of a legacy clip with hold %s', (hold) => {
+    const clip = { id: 'video-1', at: 5, clipType: 'media' as const, from: 1, to: 8, hold };
+    const data = makeData({
+      groupClipIds: [],
+      freeClips: [clip],
+      registryAssets: { 'asset-video': { type: 'video/mp4', duration: 5 } },
+    });
+
+    const trim = resizeFree(data, clip.id, 'left', 8);
+    expect(trim.mock.calls[0][1]?.gestureBasis).toMatchObject({
+      patch: { from: 1, to: 5, ...(hold === undefined ? {} : { hold: 4 }) },
+    });
+
+    const retime = resizeFree(data, clip.id, 'right', 14, { clipId: clip.id, minimumDuration: 7, maximumSpeed: 1 });
+    expect(retime.mock.calls[0][1]?.gestureBasis).toMatchObject({
+      patch: { from: 1, to: 5, speed: 4 / 9, ...(hold === undefined ? {} : { hold: 4 }) },
+    });
+  });
+
+  it('retimes a fixed source range and restores the entry rate across separate drags', () => {
+    const assets = { 'asset-video': { type: 'video/mp4', duration: 2 } };
+    const original = { id: 'video-1', at: 5, clipType: 'media' as const, from: 0, to: 2, hold: 2, speed: 0.5 };
+    const retimeMode = { clipId: original.id, minimumDuration: 4, maximumSpeed: 0.5 };
+    const data = makeData({ groupClipIds: [], freeClips: [original], registryAssets: assets });
+    const extend = resizeFree(data, original.id, 'left', 4, retimeMode);
+    expect(extend.mock.calls[0][1]?.gestureBasis).toMatchObject({ patch: { from: 0, to: 2, hold: 2, speed: 0.4 } });
+
+    const extended = makeData({
+      groupClipIds: [],
+      freeClips: [{ ...original, at: 4, speed: 0.4 }],
+      registryAssets: assets,
+    });
+    const restore = resizeFree(extended, original.id, 'left', 7, retimeMode);
+    const [mutation, options] = restore.mock.calls[0];
+    if (mutation.type !== 'rows') throw new Error('expected rows mutation');
+    expectRowBounds(mutation.rows, 'V2', original.id, { start: 5, end: 9 });
+    expect(options?.gestureBasis).toMatchObject({ patch: { from: 0, to: 2, hold: 2, speed: 0.5 } });
   });
 
   it('does not name a trim for a group (shot) resize', () => {

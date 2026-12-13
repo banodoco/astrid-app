@@ -15,7 +15,7 @@
 // name and the helper evaluates it, so no catch-all can turn an unrelated error into a declared skip.
 // Share this definition with the Runtime (tests/lanes.py) and Astrid agent repos.
 
-import { agentCorpusCheckoutUnavailableReason, ffmpegUnavailableReason, harnessUnavailableReason, isWindows, macosLockfMissing, pwshUnavailableReason, saveLoopPythonUnset, symlinkCreationRefused } from './skipConditions.mjs';
+import { agentCorpusCheckoutUnavailableReason, ffmpegUnavailableReason, harnessUnavailableReason, isWindows, macosLockfMissing, publicVisionRoadmapFeedMissing, pwshUnavailableReason, saveLoopPythonUnset, symlinkCreationRefused } from './skipConditions.mjs';
 
 /**
  * Skips reported at run time. `applies` = the predicate (true or a reason string when the skip applies, false when the test runs). `ci` = CI jobs (job ids in .github/workflows) where the skip condition is
@@ -79,6 +79,12 @@ export const SKIP_REGISTRY = {
     applies: saveLoopPythonUnset,
     ci: [],
     manual: 'opt-in: no CI job sets SAVE_LOOP_TEST_PYTHON; run with SAVE_LOOP_TEST_PYTHON=<python with the pinned Runtime> node --test scripts/save-loop/film-import.runtime.test.mjs scripts/save-loop/film-overrun.runtime.test.mjs',
+  },
+  'public-vision-roadmap-feed-missing': {
+    skipWhen: "ASTRID_PUBLIC_VISION_ROADMAP_FEED === 'missing': the published Vision feed does not carry the Roadmap yet",
+    reason: 'the real Roadmap capture needs a published Vision feed that includes the Roadmap chapter',
+    applies: publicVisionRoadmapFeedMissing,
+    ci: ['vision-content'],
   },
   'windows-console-interruption-harness': {
     skipWhen: "process.platform === 'win32'",

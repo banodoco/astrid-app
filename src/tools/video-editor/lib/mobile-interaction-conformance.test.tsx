@@ -241,6 +241,7 @@ vi.mock('@/shared/state/selectionStore.ts', () => ({
     selectedClipId: null,
     selectedTrackId: null,
     selectedClipIds: new Set<string>(),
+    selectedDataItems: [],
     primaryClipId: null,
     additiveSelection: false,
   }),

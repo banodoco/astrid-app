@@ -35,6 +35,7 @@ export interface TimelineExtensionOverlayHostProps {
   rulerPortalRoot: HTMLElement | null;
   /** The single canvas-owned strip translated opposite horizontal scrolling. */
   rulerStripRoot: HTMLElement | null;
+  rulerGutterInset?: number;
   /** Canvas-owned scroller; marker gestures use it for coordinates/auto-scroll. */
   scrollContainer: HTMLElement | null;
   geometry: TimelineOverlayGeometry;
@@ -177,6 +178,7 @@ export function TimelineExtensionOverlayHost({
   contentPortalRoot,
   rulerPortalRoot,
   rulerStripRoot,
+  rulerGutterInset = 0,
   scrollContainer,
   geometry,
   stores,
@@ -376,7 +378,8 @@ export function TimelineExtensionOverlayHost({
   // The pager sits in the corner above the track names. The full one needs
   // about 112px; the touch track column is 56px, so there the whole corner is
   // one button that steps to the next page (and wraps).
-  const compactLegend = geometry.startLeft < 112;
+  const legendWidth = Math.max(0, geometry.startLeft - rulerGutterInset);
+  const compactLegend = legendWidth < 112;
   const legend = overlays.length <= markerLayerCapacity ? null : compactLegend
     ? createPortal(
         <button
@@ -385,7 +388,7 @@ export function TimelineExtensionOverlayHost({
           data-marker-layer-page={clampedMarkerLayerPage}
           data-marker-layer-page-count={markerLayerPageCount}
           className="pointer-events-auto absolute left-0 top-0 z-40 flex h-full items-center justify-center gap-0.5 border-r border-border bg-card text-[10px] tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-35"
-          style={{ width: geometry.startLeft }}
+          style={{ left: rulerGutterInset, width: legendWidth }}
           title={legendTitle}
           aria-label={`Marker layers ${markerLayerStart + 1}–${markerLayerEnd} of ${overlays.length}: show the next layers`}
           disabled={claimedKey !== null}
@@ -404,7 +407,8 @@ export function TimelineExtensionOverlayHost({
           data-testid="timeline-marker-layer-legend"
           data-marker-layer-page={clampedMarkerLayerPage}
           data-marker-layer-page-count={markerLayerPageCount}
-          className="pointer-events-auto absolute left-1 top-1 z-40 flex h-5 items-center gap-1 rounded border border-border bg-card/95 px-1 text-[9px] text-foreground shadow-sm"
+          className="pointer-events-auto absolute top-1 z-40 flex h-5 items-center gap-1 rounded border border-border bg-card/95 px-1 text-[9px] text-foreground shadow-sm"
+          style={{ left: rulerGutterInset + 4 }}
           title={legendTitle}
         >
           <button

@@ -12,8 +12,9 @@ import {
   runtimeTaskIsRetryable,
   runtimeTaskIsSelectedTimelineRender,
   type RuntimeTaskAction,
+  type RuntimeTaskActionFailure,
 } from './hooks/useRuntimeTasks';
-import { runtimeTaskLabel, runtimeTaskModality, runtimeTaskProgress, runtimeTaskStateLabel } from './activityPresentation';
+import { runtimeActionErrorMessage, runtimeTaskLabel, runtimeTaskModality, runtimeTaskProgress, runtimeTaskStateLabel } from './activityPresentation';
 
 const MAX_VISIBLE_ROWS = 3;
 /** How long an unpinned inspector survives the pointer crossing a gap. */
@@ -33,6 +34,8 @@ interface RuntimeActivityDockProps {
   isLoading: boolean;
   error: Error | null;
   actionError: Error | null;
+  actionFailures: Record<string, RuntimeTaskActionFailure>;
+  exportedTo: Record<string, { label: string; title: string }>;
   isPinned: boolean;
   isHistoryOpen: boolean;
   onTogglePinned: () => void;
@@ -155,6 +158,8 @@ function ActivityTaskInspector({
   timelineId,
   onExportManagedOutput,
   isExportTaskPending,
+  exportFailure,
+  savedExport,
 }: {
   task: RuntimeTask;
   onHoverEnter: () => void;
@@ -171,6 +176,8 @@ function ActivityTaskInspector({
   timelineId: string | null;
   onExportManagedOutput: RuntimeActivityDockProps['onExportManagedOutput'];
   isExportTaskPending: RuntimeActivityDockProps['isExportTaskPending'];
+  exportFailure?: RuntimeTaskActionFailure;
+  savedExport?: { label: string; title: string };
 }) {
   const client = useMemo(() => new AstridRuntimeClient(), []);
   const [events, setEvents] = useState<RuntimeEvent[]>([]);
@@ -266,8 +273,14 @@ function ActivityTaskInspector({
         <div className="flex flex-wrap gap-1.5" aria-label="Task controls">
           {runtimeTaskIsCancellable(task) && <Button variant="outline" size="sm" className="h-7 gap-1" aria-label={`Cancel ${runtimeTaskLabel(task)}`} disabled={cancelPending || retryPending} onClick={() => onCancelTask(task.task_id)}><Square className="h-3 w-3" />{cancelPending ? 'Stopping…' : 'Cancel'}</Button>}
           {runtimeTaskIsRetryable(task) && <Button variant="outline" size="sm" className="h-7 gap-1" aria-label={`Retry ${runtimeTaskLabel(task)}`} disabled={cancelPending || retryPending} onClick={() => onRetryTask(task.task_id)}><RotateCcw className="h-3 w-3" />{retryPending ? 'Retrying…' : 'Retry'}</Button>}
-          {canExport && timelineId && <Button variant="outline" size="sm" className="h-7 gap-1" disabled={cancelPending || retryPending || exportPending} onClick={() => onExportManagedOutput(task.task_id, timelineId)}><FileOutput className="h-3 w-3" />{exportPending ? 'Exporting…' : 'Export render'}</Button>}
+          {canExport && timelineId && <Button variant="outline" size="sm" className="h-7 gap-1" disabled={cancelPending || retryPending || exportPending} onClick={() => onExportManagedOutput(task.task_id, timelineId)}><FileOutput className="h-3 w-3" />{exportPending ? 'Exporting…' : savedExport ? 'Export again' : 'Export render'}</Button>}
         </div>
+        {canExport && !exportPending && exportFailure?.action === 'export' && (
+          <p role="alert" className="break-words text-destructive">{runtimeActionErrorMessage('export', exportFailure.message)}</p>
+        )}
+        {canExport && !exportPending && savedExport && (
+          <p role="status" className="break-all text-muted-foreground" title={savedExport.title}>Saved to {savedExport.label}</p>
+        )}
 
         {children.length > 0 && <section>
           <h4 className="mb-1.5 flex items-center gap-1 font-medium"><Activity className="h-3 w-3" />Subtasks ({children.length})</h4>
@@ -296,7 +309,7 @@ function ActivityTaskInspector({
 
 export function RuntimeActivityDock(props: RuntimeActivityDockProps) {
   const {
-    projectId, timelineId, tasks, links, isLoading, error, actionError, isPinned, isHistoryOpen, onTogglePinned, onToggleHistory, onOpenHistory,
+    projectId, timelineId, tasks, links, isLoading, error, actionError, actionFailures, exportedTo, isPinned, isHistoryOpen, onTogglePinned, onToggleHistory, onOpenHistory,
     onCancelTask, onRetryTask, isTaskActionPending, onExportManagedOutput, isExportTaskPending,
     requestedTaskInspection, onTaskInspectionRequestHandled,
   } = props;
@@ -505,6 +518,8 @@ export function RuntimeActivityDock(props: RuntimeActivityDockProps) {
       timelineId={timelineId}
       onExportManagedOutput={onExportManagedOutput}
       isExportTaskPending={isExportTaskPending}
+      exportFailure={actionFailures[selectedTask.task_id]}
+      savedExport={exportedTo[selectedTask.task_id]}
     />}
   </section></div>;
 }

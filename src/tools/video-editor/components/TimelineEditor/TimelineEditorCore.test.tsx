@@ -73,7 +73,10 @@ const setGestureOwner = vi.fn();
 // Helpers
 // ---------------------------------------------------------------------------
 
+const defaultOutput = { fps: 30, resolution: '1920x1080', file: 'output.mp4' };
+
 const defaultData = {
+  output: defaultOutput,
   config: { pinnedShotGroups: [] },
   rows: [
     { id: 'V1', actions: [{ id: 'clip-1', start: 0, end: 2, effectId: 'effect-clip-1' }] },
@@ -86,6 +89,7 @@ const defaultData = {
 };
 
 const defaultResolvedConfig = {
+  output: defaultOutput,
   clips: [
     {
       id: 'clip-1',

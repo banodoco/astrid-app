@@ -363,6 +363,8 @@ const TasksPaneComponent: React.FC = () => {
                 isLoading={isPaginatedLoading}
                 error={runtimeTaskError}
                 actionError={runtimeTaskActionError}
+                actionFailures={runtimeTaskActions.actionFailures}
+                exportedTo={runtimeTaskActions.exportedTo}
                 isPinned={isTasksPinned}
                 isHistoryOpen={runtimeHistoryOpen}
                 onTogglePinned={toggleRuntimeHistoryPinned}

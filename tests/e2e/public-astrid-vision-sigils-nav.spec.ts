@@ -13,6 +13,7 @@ async function pinnedFeed(page: import('@playwright/test').Page,
     headers: { 'access-control-allow-origin': '*' },
     body: JSON.stringify(content),
   }));
+  return content;
 }
 
 test('the four principles show distinct in-page pixel sigils, with no raster images or placeholder frames', async ({ page, request }) => {
@@ -264,7 +265,7 @@ test('principles sit in the reading column: copy and cue on the left, a larger s
 });
 
 test('sticky header navigation tracks sections and folds the wordmark to its icon', async ({ page, request }) => {
-  await pinnedFeed(page, request);
+  const content = await pinnedFeed(page, request);
   await page.setViewportSize({ width: 1720, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -276,11 +277,11 @@ test('sticky header navigation tracks sections and folds the wordmark to its ico
   await expect(header.locator('nav')).toHaveCount(1);
   await expect(nav).toHaveCSS('position', 'relative');
   await expect(wordmark).toHaveCSS('max-width', '100px');
-  await expect(nav.getByRole('link')).toHaveCount(4);
+  await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 5 : 4);
   expect(await nav.locator('a').evaluateAll(elements => elements.map(el => el.getAttribute('href'))))
     .toEqual([
       '#astrid-vision-manifesto', '#astrid-vision-pillars', '#astrid-vision-standards',
-      '#astrid-vision-contribute',
+      ...(content.roadmap ? ['#astrid-vision-roadmap'] : []), '#astrid-vision-contribute',
     ]);
   const brand = header.locator('.astrid-vision-brand');
   const brandRect = await brand.boundingBox();
@@ -293,6 +294,7 @@ test('sticky header navigation tracks sections and folds the wordmark to its ico
   for (const [label, id] of [
     ['Pillars', 'astrid-vision-pillars'],
     ['Principles', 'astrid-vision-standards'],
+    ...(content.roadmap ? [['Roadmap', 'astrid-vision-roadmap']] : []),
     ['Help', 'astrid-vision-contribute'],
   ]) {
     const link = nav.getByRole('link', { name: new RegExp(label + '$') });
@@ -379,7 +381,7 @@ test('principle sigils use softer faded page colors while their readable cue sta
 
 
 test('the enlarged header spans the viewport while navigation stays aligned in one bar', async ({ page, request }) => {
-  await pinnedFeed(page, request);
+  const content = await pinnedFeed(page, request);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const width of [390, 760, 1200, 1720]) {
     await page.setViewportSize({ width, height: 900 });
@@ -394,7 +396,7 @@ test('the enlarged header spans the viewport while navigation stays aligned in o
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
     expect(bounds!.height).toBeGreaterThanOrEqual(width <= 760 ? 68 : 86);
     await expect(header).toHaveCSS('position', 'sticky');
-    await expect(nav.getByRole('link')).toHaveCount(4);
+    await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 5 : 4);
     const pillars = nav.getByRole('link', { name: /Pillars$/ });
     await expect(pillars).toHaveAttribute('href', '#astrid-vision-pillars');
     await pillars.click();

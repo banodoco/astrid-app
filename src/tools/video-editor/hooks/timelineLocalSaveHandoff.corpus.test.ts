@@ -12,7 +12,7 @@ import { withDefaultTimelineOutput } from '../lib/defaults.ts';
 import { splitClipAtPlayhead } from '../lib/editor-utils.ts';
 import { recalcActionEnd } from '../lib/clip-editing-utils.ts';
 import { withHeldClipSourceFields } from '../lib/serialize.ts';
-import { buildTimelineData, rowsToConfig, type ClipMeta } from '../lib/timeline-data.ts';
+import { buildTimelineData, configToRows, materializeAuthoredOutput, rowsToConfig, type ClipMeta } from '../lib/timeline-data.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
 import { createTimelineLocalSaveHandoff, isTimelineAuthoringRefusal, type TimelineGestureReadBasis, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
 
@@ -20,7 +20,7 @@ interface StoredDocument { config: Record<string, unknown>; clips?: Array<Record
 const corpus = Object.entries(import.meta.glob('./__fixtures__/corpus/*.json', { eager: true, import: 'default' }) as Record<string, StoredDocument>)
   .map(([path, document]) => ({ name: path.split('/').pop()!, document }));
 
-async function mount(stored: StoredDocument) {
+async function mount(stored: StoredDocument, retainRawPlacement = false) {
   const head = { projectId: 'project-commit', timelineId: 'timeline-commit', headRevisionId: 'r0', headPublicationId: 'p0' };
   const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' }, { children: false }).data.canonical_document;
   document.parent_revision.payload = structuredClone(stored) as never;
@@ -40,7 +40,10 @@ async function mount(stored: StoredDocument) {
   }
   // The same load the editor performs (useTimelineSave prepareDisplay).
   const config = { ...structuredClone(stored.config), ...(stored.config.clips ? {} : { clips: structuredClone(stored.clips) }) };
-  const built = await buildTimelineData({ ...config, ...withDefaultTimelineOutput(config as never) } as TimelineConfig, structuredClone(stored.registry));
+  const defaulted = { ...config, ...withDefaultTimelineOutput(config as never) } as TimelineConfig;
+  const loaded = await buildTimelineData(defaulted, structuredClone(stored.registry));
+  const rawConfig = { ...defaulted, output: materializeAuthoredOutput(config as TimelineConfig).output };
+  const built = retainRawPlacement ? { ...loaded, ...configToRows(rawConfig), config: rawConfig } : loaded;
   const source: TimelineSaveSource = { config: built.config, registry: built.registry, head };
   const initial = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document };
   const scope = { realmId: 'realm', actorId: 'actor', projectId: head.projectId, timelineId: head.timelineId };
@@ -253,6 +256,37 @@ describe('what stays protected', () => {
     next.clips.find(clip => clip.id === sibling.id)!.at += 3;
     await expect(env.handoff.capture({ ...env.source, config: next }, basis)).rejects.toThrow('This trim would change more than the clip you selected');
     await env.session.dispose();
+  });
+
+  it('saves a left trim without writing the legacy placement defaults projected by the rows serializer', async () => {
+    const opening = { id: 'opening', at: 0, track: 'V1', clipType: 'media', asset: 'picture', from: 0,
+      to: 4.125, hold: 4.125, speed: 1, x: -0.49, y: 0, width: 1920, height: 1080 };
+    const sibling = { id: 'sibling', at: opening.hold, track: 'V1', clipType: 'media', asset: 'picture', from: 4.125,
+      to: 5.125, hold: 1, speed: 1 };
+    const tracks = [{ id: 'V1', kind: 'visual', label: 'Picture', fit: 'contain', scale: 1, opacity: 1, blendMode: 'normal' }];
+    const env = await mount({
+      config: { output: { resolution: '1920x1080', fps: 24, file: 'out.mp4', background: null, background_scale: null },
+        clips: [opening, sibling], tracks },
+      registry: { assets: { picture: { file: '/video.mp4', type: 'video/mp4' } } },
+      occurrences: [],
+    }, true);
+    try {
+      const { next, basis } = gestures(env, opening.id).trimStart();
+      expect(next.clips[0].fit).toBe('cover');
+      expect(next.tracks[0].app).toMatchObject({ clipPlacementVersion: 1 });
+      const alsoChangesFit = structuredClone(next);
+      alsoChangesFit.clips[0].fit = 'contain';
+      await expect(env.handoff.capture({ ...env.source, config: alsoChangesFit }, basis))
+        .rejects.toThrow('This trim would change more than the clip you selected');
+      const alsoChangesTrack = structuredClone(next);
+      alsoChangesTrack.tracks[0].opacity = 0.5;
+      await expect(env.handoff.capture({ ...env.source, config: alsoChangesTrack }, basis))
+        .rejects.toThrow('This trim would change more than the clip you selected');
+
+      await env.handoff.capture({ ...env.source, config: next }, basis);
+      expect(writtenClips(env)).toEqual([{ ...opening, at: 0.25, hold: 3.875 }, sibling]);
+      expect(env.session.getDocument().parent_revision.payload.config.tracks).toEqual(tracks);
+    } finally { await env.session.dispose(); }
   });
 
   it('a trim whose same-track sibling is pinned in a shot group and also moves is refused', async () => {

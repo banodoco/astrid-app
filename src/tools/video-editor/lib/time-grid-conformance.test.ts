@@ -395,8 +395,7 @@ describe('keyboard nudge result', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. Media Sequence duration: derived from the trim window, so the last frame
-//    always has source material (`@remotion/media` cuts at the same window).
+// 5. The last Sequence frame must fit the matching source window.
 // ---------------------------------------------------------------------------
 
 describe('media Sequence duration', () => {
@@ -409,16 +408,20 @@ describe('media Sequence duration', () => {
         const speed = [0.5, 1, 1.5, 2, 3][Math.floor(rng() * 5)];
         const clip = { id: 'c', track: 'V1', at: 0, clipType: 'media', from, to, speed } as TimelineClip;
 
-        const durationInFrames = mediaDurationInFrames({ from, to, speed, fps });
         const trims = getSanitizedMediaTrimProps(clip, fps);
-        // @remotion/media renders null once unloopedTime·rate ≥ (trimAfter−trimBefore)/fps.
-        const cutoffSourceSeconds = ((trims.trimAfter ?? 0) - trims.trimBefore) / fps;
-        const lastFrameElapsed = ((durationInFrames - 1) / fps) * speed;
-        if (lastFrameElapsed >= cutoffSourceSeconds) {
-          throw new Error(
-            `blank last frame @${fps}fps: from=${from} to=${to} speed=${speed} `
-            + `dur=${durationInFrames}f lastElapsed=${lastFrameElapsed} cutoff=${cutoffSourceSeconds}`,
-          );
+        const windows = [
+          [getClipDurationInFrames(clip, fps), (trims.trimAfter ?? 0) - trims.trimBefore],
+          [mediaDurationInFrames({ from, to, speed, fps }), secondsToFrames(to, fps) - secondsToFrames(from, fps)],
+        ];
+        for (const [durationInFrames, cutoffFrames] of windows) {
+          // @remotion/media renders null once elapsed source time reaches the cutoff.
+          const lastSample = (durationInFrames - 1) * speed;
+          if (lastSample >= cutoffFrames) {
+            throw new Error(
+              `blank last frame @${fps}fps: from=${from} to=${to} speed=${speed} `
+              + `dur=${durationInFrames}f lastSample=${lastSample}f cutoff=${cutoffFrames}f`,
+            );
+          }
         }
       }
     }

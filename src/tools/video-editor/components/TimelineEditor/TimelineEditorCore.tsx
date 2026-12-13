@@ -18,7 +18,7 @@ import '@/tools/video-editor/components/TimelineEditor/timeline-overrides.css';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
 import { ClipAction } from '@/tools/video-editor/components/TimelineEditor/ClipAction.tsx';
 import { DropIndicator } from '@/tools/video-editor/components/TimelineEditor/DropIndicator.tsx';
-import { TimelineCanvas } from '@/tools/video-editor/components/TimelineEditor/TimelineCanvas.tsx';
+import { type ClipRetimeControls, TimelineCanvas } from '@/tools/video-editor/components/TimelineEditor/TimelineCanvas.tsx';
 import { ROW_HEIGHT, getTimelineLabelWidth } from '@/tools/video-editor/lib/coordinate-utils.ts';
 import { EDIT_AREA_SELECTOR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import { computeTimelineExtent, maxClipEndSeconds } from '@/tools/video-editor/lib/timeline-scale.ts';
@@ -777,7 +777,7 @@ function TimelineEditorCoreComponent({
     return undefined;
   }, [selectedClipIds, resolvedClipMap, data?.meta]);
 
-  const getActionRender = useCallback((action: TimelineAction, _row: TimelineRow, clipWidth: number) => {
+  const getActionRender = useCallback((action: TimelineAction, _row: TimelineRow, clipWidth: number, retime?: ClipRetimeControls) => {
     const clipMeta = data?.meta[action.id];
     if (!clipMeta) {
       return null;
@@ -821,6 +821,8 @@ function TimelineEditorCoreComponent({
         onDoubleClickAsset={onDoubleClickAsset}
         onDoubleClickVideoClip={handleDoubleClickVideoClip}
         onExpandTinyClip={handleExpandTinyClip}
+        onEnterRetime={retime?.onEnterRetime}
+        isRetiming={retime?.isRetiming}
         onSplitHere={handleSplitClipHere}
         onSplitClipsAtPlayhead={handleSplitClipsAtPlayhead}
         onTrimToMediaEnd={clipOverhang ? handleTrimClipToMediaEnd : undefined}

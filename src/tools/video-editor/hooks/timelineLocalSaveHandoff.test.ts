@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeIndexedDB } from 'fake-indexeddb';
 import { acceptedCommit, fixtureDigest } from '@/integrations/runtime/__tests__/timelineCommitFixture.ts';
 import { WorkspaceClient, type Transport } from '@/integrations/runtime/generated.ts';
+import type { CommandRecord, EditCommand, HistoryEntry } from '@/integrations/runtime/timeline-commit-types.ts';
 import { createCommitOutbox, toOutboxJson } from '../commands/commitOutbox.ts';
 import { createLocalSaveSession } from '../commands/localSaveSession.ts';
 import { applyPreparedMediaCommand } from '../commands/media.ts';
@@ -1188,15 +1189,19 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
     publisher, intent: 'recorded',
     records: { schema_version: 1, commands: [], steps: [], undo_of: undoOf, undo_steps: null, restored_from: null },
   });
-  async function withHistory(items: ReturnType<typeof entry>[]) {
+  async function withHistory(items: Array<ReturnType<typeof entry> | HistoryEntry>) {
     const env = await environment();
     const top = items.at(-1)!;
-    const head = env.initial.head;
-    expect(top.publication_id).toBe(head.publicationId);
-    const initial = { ...env.initial, head, history: { items, next_cursor: null,
+    const head = { revisionId: top.revision_id, publicationId: top.publication_id };
+    const canonicalDocument = structuredClone(env.initial.canonicalDocument);
+    canonicalDocument.parent_revision.revision_id = head.revisionId;
+    const source = { ...env.source, head: {
+      ...env.source.head!, headRevisionId: head.revisionId, headPublicationId: head.publicationId,
+    } };
+    const initial = { ...env.initial, canonicalDocument, head, history: { items, next_cursor: null,
       head: { revision_id: head.revisionId, publication_id: head.publicationId } } } as unknown as typeof env.initial;
     const append = vi.spyOn(env.session, 'append').mockResolvedValue(undefined as never);
-    const handoff = createTimelineLocalSaveHandoff({ initial, source: env.source, session: env.session, adopted: env.receipt });
+    const handoff = createTimelineLocalSaveHandoff({ initial, source, session: env.session, adopted: env.receipt });
     vi.spyOn(handoff, 'flush').mockResolvedValue(undefined as never);
     return { env, handoff, append };
   }
@@ -1234,6 +1239,89 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
     expect(handoff.canRedo()).toBe(false);
     await env.session.dispose();
   });
+
+  const move: EditCommand = { schema_version: 1, op: 'clip.move', version: '1',
+    select: 'parent/clip:authored', args: { on: 2 } };
+  const acceptedEntry = (id: string, revision: string, previous: HistoryEntry | null,
+    undoOf?: [string, ...string[]], publisher = 'actor'): HistoryEntry => {
+    const pin = { publication_id: id, revision_id: revision };
+    const previousPin = previous && { publication_id: previous.publication_id, revision_id: previous.revision_id };
+    const command: EditCommand = undoOf
+      ? { schema_version: 1, op: 'timeline.inverse', version: '1', select: null, args: { publications: undoOf } }
+      : move;
+    const record: CommandRecord = { ordinal: 0, command, writes: [], reads: [], selections: [], bindings: [],
+      created: [], dependencies: [], derived_writes: [] };
+    return { ...pin, previous: previousPin, publisher, intent: previous ? 'recorded' : 'bootstrap',
+      receipt: acceptedCommit(pin, previousPin ?? pin).receipt, provider_version: null, compiler_version: null,
+      records: previous ? { schema_version: 1, commands: [record], undo_of: undoOf ?? [], undo_steps: null,
+        restored_from: null } : null };
+  };
+
+  it('sends two consecutive undos and redos across exactly reversed publications', async () => {
+    const bootstrap = acceptedEntry('bootstrap', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', bootstrap);
+    const b = acceptedEntry('edit-b', 'r2', a);
+    const undoB = acceptedEntry('undo-b', 'r1', b, ['edit-b']);
+    const undoA = acceptedEntry('undo-a', 'r0', undoB, ['edit-a', 'edit-b', 'undo-b']);
+    const redoA = acceptedEntry('redo-a', 'r1', undoA, ['undo-a']);
+    const redoB = acceptedEntry('redo-b', 'r2', redoA, ['undo-b', 'undo-a', 'redo-a']);
+    const history = [bootstrap, a, b, undoB, undoA, redoA, redoB];
+    const operations = [
+      { kind: 'undo', targets: ['edit-b'] },
+      { kind: 'undo', targets: ['edit-a', 'edit-b', 'undo-b'] },
+      { kind: 'redo', targets: ['undo-a'] },
+      { kind: 'redo', targets: ['undo-b', 'undo-a', 'redo-a'] },
+      { kind: 'undo', targets: ['redo-b'] },
+    ] as const;
+    for (const [index, operation] of operations.entries()) {
+      const { env, handoff, append } = await withHistory(history.slice(0, index + 3));
+      try {
+        await handoff[operation.kind]();
+        expect(inverse(append)).toEqual(operation.targets);
+      } finally {
+        await env.session.dispose();
+      }
+    }
+  });
+
+  it('includes a complete nested inverse interval in a third undo', async () => {
+    const bootstrap = acceptedEntry('bootstrap', 'r0', null);
+    const a = acceptedEntry('edit-a', 'r1', bootstrap);
+    const b = acceptedEntry('edit-b', 'r2', a);
+    const c = acceptedEntry('edit-c', 'r3', b);
+    const undoC = acceptedEntry('undo-c', 'r2', c, ['edit-c']);
+    const undoB = acceptedEntry('undo-b', 'r1', undoC, ['edit-b', 'edit-c', 'undo-c']);
+    const { env, handoff, append } = await withHistory([bootstrap, a, b, c, undoC, undoB]);
+    try {
+      await handoff.undo();
+      expect(inverse(append)).toEqual(['edit-a', 'edit-b', 'edit-c', 'undo-c', 'undo-b']);
+    } finally {
+      await env.session.dispose();
+    }
+  });
+
+  it.each(['foreign write', 'same-revision write', 'mixed inverse', 'different restored revision'] as const)(
+    'leaves a %s outside the requested inverse', async obstacle => {
+      const bootstrap = acceptedEntry('bootstrap', 'r0', null);
+      const a = acceptedEntry('edit-a', 'r1', bootstrap);
+      const b = acceptedEntry('edit-b', 'r2', a);
+      const undoB = acceptedEntry('undo-b', obstacle === 'different restored revision' ? 'r3' : 'r1', b, ['edit-b']);
+      if (obstacle === 'mixed inverse') {
+        undoB.records!.commands.push({ ...undoB.records!.commands[0], ordinal: 1, command: move });
+      }
+      const history = [bootstrap, a, b, undoB];
+      if (obstacle === 'foreign write' || obstacle === 'same-revision write') {
+        history.push(acceptedEntry('later', obstacle === 'same-revision write' ? 'r1' : 'r3', undoB, undefined, 'agent'));
+      }
+      const { env, handoff, append } = await withHistory(history);
+      try {
+        await handoff.undo();
+        expect(inverse(append)).toEqual(['edit-a']);
+      } finally {
+        await env.session.dispose();
+      }
+    },
+  );
 });
 
 

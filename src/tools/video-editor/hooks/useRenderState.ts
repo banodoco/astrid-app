@@ -68,6 +68,7 @@ export type ExportStatus = 'idle' | 'exporting' | 'done' | 'error';
 
 type RenderProgress = { current: number; total: number; percent: number; phase: string } | null;
 type RenderResult = { url: string | null; filename: string | null };
+type ActiveRenderTask = { taskId: string; client: AstridLocalClient };
 type RenderCancellation = {
   taskId: string;
   operationId: string | null;
@@ -566,7 +567,8 @@ export function useRenderState(
   const [renderResultUrl, setRenderResultUrl] = useState<string | null>(null);
   const [renderResultFilename, setRenderResultFilename] = useState<string | null>(null);
   const [renderResultInfo, setRenderResultInfo] = useState<RenderResultInfo | null>(null);
-  const [activeRenderTaskId, setActiveRenderTaskId] = useState<string | null>(null);
+  const [activeRenderTask, setActiveRenderTask] = useState<ActiveRenderTask | null>(null);
+  const activeRenderTaskId = activeRenderTask?.taskId ?? null;
   const [renderDestination, setRenderDestination] = useState<RenderExportDestination>('download');
   const renderPollGenerationRef = useRef(0);
   const renderPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -579,7 +581,6 @@ export function useRenderState(
   // terminal task clears it so the next explicit export is a new operation.
   const renderOperationIdRef = useRef<string | null>(null);
   const renderCancellationRef = useRef<RenderCancellation | null>(null);
-  const renderClientRef = useRef<AstridLocalClient | null>(null);
   // M6: Export state
   const [exportStatus, setExportStatus] = useState<ExportStatus>('idle');
   const [exportLog, setExportLogState] = useState('');
@@ -611,13 +612,7 @@ export function useRenderState(
   const processResultAttachRecords = runtimeContext?.processResultAttachRecords;
 
   useEffect(() => {
-    return () => {
-      renderPollGenerationRef.current += 1;
-      if (renderPollTimerRef.current) clearTimeout(renderPollTimerRef.current);
-      if (renderResultUrl) {
-        if (renderResultUrl.startsWith('blob:')) URL.revokeObjectURL(renderResultUrl);
-      }
-    };
+    if (renderResultUrl?.startsWith('blob:')) return () => URL.revokeObjectURL(renderResultUrl);
   }, [renderResultUrl]);
   // M6: Cleanup export result URL on unmount
   useEffect(() => {
@@ -773,15 +768,24 @@ export function useRenderState(
     resolvedConfig,
   ]);
 
-  const pollAstridRender = useCallback(async (
+  const stopAstridRenderPolling = useCallback(() => {
+    const generation = ++renderPollGenerationRef.current;
+    if (renderPollTimerRef.current !== null) {
+      clearTimeout(renderPollTimerRef.current);
+      renderPollTimerRef.current = null;
+    }
+    return generation;
+  }, []);
+
+  const readAstridRender = useCallback(async (
     client: AstridLocalClient,
     taskId: string,
     generation: number,
-  ): Promise<void> => {
-    if (generation !== renderPollGenerationRef.current) return;
+  ): Promise<number | null> => {
+    if (generation !== renderPollGenerationRef.current) return null;
     try {
       const task = await client.tasks.get(taskId);
-      if (generation !== renderPollGenerationRef.current) return;
+      if (generation !== renderPollGenerationRef.current) return null;
 
       if (task.status === 'succeeded') {
         const output = (task.outputs ?? []).find((candidate) => candidate.role === 'render')
@@ -792,8 +796,8 @@ export function useRenderState(
           setRenderStatus('error');
           setRenderProgress(null);
           setRenderLog('Astrid completed the render task without a committed media output.');
-          setActiveRenderTaskId(null);
-          return;
+          setActiveRenderTask(null);
+          return null;
         }
         commitRenderResult({
           url: client.media.contentUrl(output.media_id),
@@ -804,8 +808,8 @@ export function useRenderState(
         setRenderStatus('done');
         setRenderDirty(false);
         setRenderLog('Render complete. Playback is streaming verified managed bytes from Astrid.');
-        setActiveRenderTaskId(null);
-        return;
+        setActiveRenderTask(null);
+        return null;
       }
 
       if (task.status === 'failed' || task.status === 'cancelled') {
@@ -813,8 +817,8 @@ export function useRenderState(
         setRenderStatus(task.status === 'cancelled' ? 'idle' : 'error');
         setRenderProgress(null);
         setRenderLog(task.status === 'cancelled' ? 'Render cancelled.' : formatAstridExecutorDiagnostic(task));
-        setActiveRenderTaskId(null);
-        return;
+        setActiveRenderTask(null);
+        return null;
       }
 
       // Runtime task reads carry the latest bounded heartbeat progress at the
@@ -845,22 +849,40 @@ export function useRenderState(
       setRenderLog(task.status === 'queued'
         ? (requeued ? `Render ${describeWaitingReason(task.waiting_reason!)}` : 'Render queued in Astrid.')
         : 'Astrid is rendering the timeline.');
-      renderPollTimerRef.current = setTimeout(() => {
-        void pollAstridRender(client, taskId, generation);
-      }, 2_000);
+      return 2_000;
     } catch (error) {
-      if (generation !== renderPollGenerationRef.current) return;
+      if (generation !== renderPollGenerationRef.current) return null;
       // A slow/aborted status read is transport noise, not a render failure.
       // Keep the task active and retry so a large task detail cannot strand
       // the operation with its idempotency key and make the next click return
       // the same stale failure.
       setRenderStatus('rendering');
       setRenderLog(`Waiting for Astrid render status: ${error instanceof Error ? error.message : String(error)}`);
-      renderPollTimerRef.current = setTimeout(() => {
-        void pollAstridRender(client, taskId, generation);
-      }, 3_000);
+      return 3_000;
     }
   }, [commitRenderResult, renderConfig?.output?.file, renderMetadata?.durationInFrames, runtimeContext?.timelineId]);
+
+  const readAstridRenderRef = useRef(readAstridRender);
+  readAstridRenderRef.current = readAstridRender;
+  useEffect(() => {
+    if (!activeRenderTask || renderCancellationRef.current?.taskId === activeRenderTask.taskId) return;
+    // The admitted task owns polling. Effect replay retires the old read and
+    // starts one new loop for the same task without submitting another job.
+    const { client, taskId } = activeRenderTask;
+    const generation = ++renderPollGenerationRef.current;
+    const poll = async () => {
+      const delay = await readAstridRenderRef.current(client, taskId, generation);
+      if (delay === null || generation !== renderPollGenerationRef.current) return;
+      renderPollTimerRef.current = setTimeout(() => {
+        renderPollTimerRef.current = null;
+        void poll();
+      }, delay);
+    };
+    void poll();
+    return () => {
+      if (generation === renderPollGenerationRef.current) stopAstridRenderPolling();
+    };
+  }, [activeRenderTask, stopAstridRenderPolling]);
 
   const startAstridRender = useCallback(async (): Promise<boolean> => {
     const projectId = runtimeContext?.project?.projectId;
@@ -913,7 +935,6 @@ export function useRenderState(
 
     const { AstridLocalClient: AstridLocalClientModule } = await import('@/integrations/astrid/client.ts');
     const client = new AstridLocalClientModule({ projectSlug: projectId });
-    renderClientRef.current = client;
     const renderRouter = await import('@/tools/video-editor/lib/renderRouter.ts');
     const request = {
       timelineId,
@@ -960,11 +981,9 @@ export function useRenderState(
     }
     visualSeamReportConfigRef.current = admission.seamReport ? renderConfigFingerprint(renderConfig) : null;
     setVisualSeamReport(admission.seamReport ?? null);
-    setActiveRenderTaskId(admission.task_id);
-    const generation = ++renderPollGenerationRef.current;
-    await pollAstridRender(client, admission.task_id, generation);
+    setActiveRenderTask({ taskId: admission.task_id, client });
     return true;
-  }, [flushPendingSave, pollAstridRender, renderConfig, renderDestination, renderMetadata?.durationInFrames, renderProjectionError, runtimeContext]);
+  }, [flushPendingSave, renderConfig, renderDestination, renderMetadata?.durationInFrames, renderProjectionError, runtimeContext]);
 
   const eligibleSeamFrames = useMemo(() => {
     if (!visualSeamReport?.blocked || visualSeamReport.structuralIssues.length > 0 || !renderConfig || !persistVisualSeamConfig || !canPersistVisualSeamConfig
@@ -1029,19 +1048,17 @@ export function useRenderState(
   const acknowledgeVisualCuesAsSynchronized = useCallback(() => persistSeamAcknowledgement('synchronized'), [persistSeamAcknowledgement]);
 
   const cancelRender = useCallback(async () => {
-    if (!activeRenderTaskId || !renderClientRef.current) return;
-    const taskId = activeRenderTaskId;
+    if (!activeRenderTask) return;
+    const { client, taskId } = activeRenderTask;
     const cancellation: RenderCancellation = {
       taskId,
       operationId: renderOperationIdRef.current,
-      pollGeneration: renderPollGenerationRef.current + 1,
+      pollGeneration: stopAstridRenderPolling(),
     };
     renderCancellationRef.current = cancellation;
-    renderPollGenerationRef.current = cancellation.pollGeneration;
-    if (renderPollTimerRef.current) clearTimeout(renderPollTimerRef.current);
     try {
       const renderRouter = await import('@/tools/video-editor/lib/renderRouter.ts');
-      await renderRouter.cancelAstridRenderTask(renderClientRef.current, taskId);
+      await renderRouter.cancelAstridRenderTask(client, taskId);
       const currentCancellation = renderCancellationRef.current;
       if (
         !currentCancellation
@@ -1057,12 +1074,12 @@ export function useRenderState(
       setRenderStatus('idle');
       setRenderProgress(null);
       setRenderLog('Render cancelled.');
-      setActiveRenderTaskId(null);
+      setActiveRenderTask(null);
     } catch (error) {
       setRenderStatus('error');
       setRenderLog(`Could not cancel render: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [activeRenderTaskId]);
+  }, [activeRenderTask, stopAstridRenderPolling]);
 
   const startRender = useCallback(async () => {
     if (runtimeContext?.renderExportEnabled === false) {

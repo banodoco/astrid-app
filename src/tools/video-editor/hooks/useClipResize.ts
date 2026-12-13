@@ -15,6 +15,7 @@ import type { TimelineApplyEdit } from '@/tools/video-editor/hooks/timeline-stat
 import type { TrackKind } from '@/tools/video-editor/types/index.ts';
 import type { TimelineAction, TimelineRow } from '@/tools/video-editor/types/timeline-canvas.ts';
 import { allowTimelineEdits, type TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
+import { getSourceClipTiming, sourceResizePatch, type ClipRetimeMode, type SourceClipTiming } from '@/tools/video-editor/lib/source-clip-resize.ts';
 
 interface ResizeStartTarget {
   action: TimelineAction;
@@ -31,6 +32,7 @@ export interface ClipEdgeResizeSession {
   initialBoundaryTime: number;
   context: ClipEdgeResizeContext;
   siblingTimes: number[];
+  retimeMode?: ClipRetimeMode;
 }
 
 export interface ClipEdgeResizeEndTarget {
@@ -46,6 +48,7 @@ interface ResizeStartState {
   speed: number;
   trackKind: TrackKind;
   assetDuration?: number;
+  source?: SourceClipTiming;
 }
 
 export interface UseClipResizeArgs {
@@ -103,6 +106,7 @@ const getResizeStartState = (
     speed,
     trackKind: getTrackKind(current, rowId, clipMeta.track),
     assetDuration: getAssetDuration(current, clipMeta),
+    source: getSourceClipTiming(current, action),
   };
 };
 
@@ -220,20 +224,7 @@ export function useClipResize({
     const current = dataRef.current;
     if (current && !editability.check({ clipId: action.id, sourceTrackId: row.id, targetTrackId: row.id }).allowed) return;
     const clipMeta = current?.meta[action.id];
-    if (!current || !clipMeta || typeof clipMeta.hold === 'number') {
-      resizeTransactionIdRef.current[action.id] = crypto.randomUUID();
-      if (current && clipMeta) {
-        resizeStartRef.current[action.id] = {
-          start: action.start,
-          from: 0,
-          to: action.end - action.start,
-          speed: 1,
-          trackKind: getTrackKind(current, row.id, clipMeta.track),
-        };
-      }
-      return;
-    }
-
+    if (!current || !clipMeta) return;
     resizeStartRef.current[action.id] = getResizeStartState(current, action, row.id, clipMeta);
     resizeTransactionIdRef.current[action.id] = crypto.randomUUID();
     void dir;
@@ -339,6 +330,28 @@ export function useClipResize({
         ),
       }, { transactionId });
 
+      clearResizeTracking(session.clipId);
+      return;
+    }
+
+    if (primary.origin.source) {
+      const { source } = primary.origin;
+      const { start, end } = primaryUpdate;
+      const movedEdge = session.edge === 'left' ? start : end;
+      if (movedEdge !== snapToFrameGrid(session.initialBoundaryTime, fps)) {
+        const patch = sourceResizePatch(source, primaryUpdate, session.context.initialStart, session.edge, fps, session.retimeMode);
+        applyEdit({
+          type: 'rows',
+          rows: applyActionUpdates(current.rows, session.rowId, [primaryUpdate]),
+          metaUpdates: { [session.clipId]: patch },
+        }, {
+          transactionId,
+          gestureBasis: structuredClone({
+            kind: 'trim', clipId: session.clipId, patch, preserveSourceTiming: true,
+            config: current.config, registry: current.registry,
+          }),
+        });
+      }
       clearResizeTracking(session.clipId);
       return;
     }

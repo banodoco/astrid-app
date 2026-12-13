@@ -228,6 +228,7 @@ download_remaining() {
     fi
     line=$(measure "$stage") || return 1
     mount=${line%%	*}
+    # The mount goes in through the environment: awk -v rewrites backslash escapes.
     budget=$(printf '%s\n' "$budgets" | ASTRID_MOUNT="$mount" awk -F'\t' '$1 == ENVIRON["ASTRID_MOUNT"] { print $2; exit }')
     [ -n "$budget" ] || return 1
     used=$(volume_used "$mount") || return 1

@@ -135,6 +135,7 @@ export function timelineOccurrenceHardDurationMs(
  * Content-derived duration capped at the authored window and at the next
  * same-lane hard blocker. The authored duration only shortens the window:
  * a window at or above the content extent leaves the projection unchanged.
+ * A missing, non-integer or non-positive authored value is ignored.
  */
 export function timelineOccurrenceEffectiveDurationMs(
   occurrence: unknown,
@@ -144,8 +145,10 @@ export function timelineOccurrenceEffectiveDurationMs(
 ): number {
   const contentDuration = Math.max(0, contentDurationMs);
   const hardDuration = timelineOccurrenceHardDurationMs(occurrence, occurrences);
-  const authored = authoredDurationMs !== undefined && Number.isFinite(authoredDurationMs)
-    ? Math.max(0, authoredDurationMs)
+  const authored = typeof authoredDurationMs === 'number'
+    && Number.isInteger(authoredDurationMs)
+    && authoredDurationMs > 0
+    ? authoredDurationMs
     : undefined;
   let effective = contentDuration;
   if (hardDuration !== undefined) effective = Math.min(effective, hardDuration);

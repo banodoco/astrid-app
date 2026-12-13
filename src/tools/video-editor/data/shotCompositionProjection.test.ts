@@ -11,7 +11,7 @@ import {
   managedOutputMatchesOccurrence,
   projectCanonicalComposition,
 } from './shotCompositionProjection.ts';
-import { timelineContentExtentMs } from './shotCompositionTiming.ts';
+import { timelineContentExtentMs, timelineOccurrenceEffectiveDurationMs } from './shotCompositionTiming.ts';
 import { boundCanonicalClipToOccurrence } from '@/tools/video-editor/lib/canonicalRenderBounds.ts';
 import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
@@ -59,23 +59,23 @@ function withOccurrenceRevision(
   return { ...source, occurrences };
 }
 
+/** Set an occurrence row's authored window (`duration_ms`), leaving its revision alone. */
 function withAuthoredWindow(
   source: PreparedShotComposition,
   occurrenceIndex: number,
   durationMs: number,
 ): PreparedShotComposition {
-  const occurrences = source.occurrences.map((occurrence, index) => {
-    if (index !== occurrenceIndex) return occurrence;
-    const timing = occurrence.revision.timing as Record<string, unknown> | undefined;
-    return {
-      ...occurrence,
-      revision: {
-        ...occurrence.revision,
-        timing: { ...timing, duration_ms: durationMs },
-      },
-    };
-  });
-  return { ...source, occurrences };
+  const occurrenceId = source.occurrences[occurrenceIndex].occurrenceId;
+  const occurrences = source.occurrences.map((occurrence, index) => (
+    index === occurrenceIndex ? { ...occurrence, durationMs } : occurrence
+  ));
+  const contract = {
+    ...source.contract,
+    occurrences: source.contract.occurrences.map((row) => (
+      row.occurrence_id === occurrenceId ? { ...row, duration_ms: durationMs } : row
+    )),
+  };
+  return { ...source, contract, occurrences };
 }
 
 describe('canonical shot-composition downstream projection', () => {
@@ -236,7 +236,8 @@ describe('canonical shot-composition downstream projection', () => {
       audio: { from: 0.125, to: 2.125, hold: undefined, speed: undefined },
     },
     {
-      name: 'inherited hold', raw: { from: 0.125, hold: 4 }, durationMs: 4000, extentMs: 4000,
+      // The 4 s hold runs past the fixture row's 2000 ms window, so this case authors a 4000 ms row.
+      name: 'inherited hold', raw: { from: 0.125, hold: 4 }, durationMs: 4000, extentMs: 4000, windowMs: 4000,
       visual: { from: 0.475, to: undefined, hold: 4, speed: 1.5 },
       audio: { from: 0.125, to: undefined, hold: 4, speed: undefined },
     },
@@ -252,13 +253,13 @@ describe('canonical shot-composition downstream projection', () => {
     },
   ];
 
-  it.each(collisionTimingCases)('uses a child visual declaration over parent audio for $name', ({ raw, visual, durationMs, extentMs }) => {
+  it.each(collisionTimingCases)('uses a child visual declaration over parent audio for $name', ({ raw, visual, durationMs, extentMs, windowMs }) => {
     const child = withOccurrenceRevision(prepared, 0, (timeline) => ({
       ...timeline,
       tracks: [{ id: 'video', kind: 'visual', label: 'Child' }],
       clips: [{ id: 'collision', asset: 'alpha-image', clipType: 'media', track: 'video', at: 0, ...raw }],
     }));
-    const authored = withAuthoredWindow(child, 0, 4000);
+    const authored = windowMs === undefined ? child : withAuthoredWindow(child, 0, windowMs);
     const composition = { ...authored, occurrences: [{
       ...authored.occurrences[0], sourceOffsetMs: 350, speed: 1.5,
     }] };
@@ -271,20 +272,20 @@ describe('canonical shot-composition downstream projection', () => {
       id: 'occ-1:collision', track: 'occ-1~video', at: 0,
       app: { canonicalTiming: {
         sourceOffsetMs: 350, occurrenceSpeed: 1.5, speed: visual.speed, durationMs,
-        occurrenceStartMs: 0, occurrenceDurationMs: extentMs, storedOccurrenceDurationMs: 2000,
+        occurrenceStartMs: 0, occurrenceDurationMs: extentMs, storedOccurrenceDurationMs: windowMs ?? 2000,
       } },
     });
     expect({ from: clip.from, to: clip.to, hold: clip.hold, speed: clip.speed }).toStrictEqual(visual);
     expect(getClipTimelineDuration(clip)).toBeCloseTo(durationMs / 1000 / visual.speed, 6);
   });
 
-  it.each(collisionTimingCases)('uses a child audio declaration over parent visual for $name', ({ raw, audio, durationMs, extentMs }) => {
+  it.each(collisionTimingCases)('uses a child audio declaration over parent visual for $name', ({ raw, audio, durationMs, extentMs, windowMs }) => {
     const child = withOccurrenceRevision(prepared, 0, (timeline) => ({
       ...timeline,
       tracks: [{ id: 'video', kind: 'audio', label: 'Child audio' }],
       clips: [{ id: 'collision', asset: 'alpha-image', clipType: 'media', track: 'video', at: 0, ...raw }],
     }));
-    const authored = withAuthoredWindow(child, 0, 4000);
+    const authored = windowMs === undefined ? child : withAuthoredWindow(child, 0, windowMs);
     const composition = { ...authored, occurrences: [{
       ...authored.occurrences[0], sourceOffsetMs: 350, speed: 1.5,
     }] };
@@ -301,7 +302,7 @@ describe('canonical shot-composition downstream projection', () => {
       id: 'occ-1:collision', track: 'occ-1~video', at: 0,
       app: { canonicalTiming: {
         sourceOffsetMs: 350, occurrenceSpeed: 1.5, speed: audio.speed ?? 1, durationMs,
-        occurrenceStartMs: 0, occurrenceDurationMs: extentMs, storedOccurrenceDurationMs: 2000,
+        occurrenceStartMs: 0, occurrenceDurationMs: extentMs, storedOccurrenceDurationMs: windowMs ?? 2000,
       } },
     });
     expect({ from: clip.from, to: clip.to, hold: clip.hold, speed: clip.speed }).toStrictEqual(audio);
@@ -824,48 +825,60 @@ describe('canonical shot-composition downstream projection', () => {
     expect(clip?.app?.canonicalTiming).toMatchObject({ occurrenceDurationMs: 4000 });
   });
 
-  it('reads the picture window from the authored duration_ms, shortening both picture and audio', () => {
+  function authoredWindowGraph(rows: Array<{ id: string; revisionId: string; atMs: number; durationMs: number }>) {
     const graph = structuredClone(fixture);
     const baseRevision = graph.shot_revisions.find((item) => item.shot_id === 'shot-alpha' && item.revision_id === 'rev-a')!;
-    const makeRevision = (shotId: string, revisionId: string, authoredMs: number) => {
+    const makeRevision = (revisionId: string) => {
       const revision = structuredClone(baseRevision);
-      revision.shot_id = shotId;
+      revision.shot_id = `shot-${revisionId}`;
       revision.revision_id = revisionId;
       revision.dependencies = [];
-      revision.timing = { duration_ms: authoredMs };
+      // The revision's own timing is the full content extent: only the occurrence row shortens.
+      revision.timing = { duration_ms: 3000 };
       const timeline = revision.internal_timeline_revision.timeline as { clips: Array<Record<string, unknown>> };
       timeline.clips = timeline.clips.map((clip) => ({ ...clip, duration_ms: 3000 }));
       return revision;
     };
-    graph.shot_revisions = [
-      makeRevision('shot-u1', 'rev-u1', 3000),
-      makeRevision('shot-u2', 'rev-u2', 2500),
-    ];
-    const makeOccurrence = (id: string, shotId: string, revisionId: string, atMs: number, durationMs: number, ordinal: number) => ({
-      occurrence_id: id,
+    graph.shot_revisions = [...new Set(rows.map((row) => row.revisionId))].map(makeRevision);
+    graph.occurrences = rows.map((row, ordinal) => ({
+      occurrence_id: row.id,
       parent_document_id: 'document-primary',
-      shot_id: shotId,
-      revision_id: revisionId,
+      shot_id: `shot-${row.revisionId}`,
+      revision_id: row.revisionId,
       ordinal,
-      at_ms: atMs,
-      duration_ms: durationMs,
-      stable_deep_link: `project/project-001/document/document-primary/shot/${shotId}/revision/${revisionId}/occurrence/${id}`,
-      output_identity: `project/project-001/document/document-primary/occurrence/${id}/output/final-video`,
-    });
-    graph.occurrences = [
-      makeOccurrence('u1', 'shot-u1', 'rev-u1', 0, 3000, 0),
-      makeOccurrence('u2', 'shot-u2', 'rev-u2', 3000, 2500, 1),
-    ];
+      at_ms: row.atMs,
+      duration_ms: row.durationMs,
+      stable_deep_link: `project/project-001/document/document-primary/shot/shot-${row.revisionId}/revision/${row.revisionId}/occurrence/${row.id}`,
+      output_identity: `project/project-001/document/document-primary/occurrence/${row.id}/output/final-video`,
+    }));
+    return graph;
+  }
+
+  const authoredWindowBase = {
+    output: { resolution: '1920x1080', fps: 24, file: 'u.mp4' },
+    tracks: [{ id: 'video', kind: 'visual', label: 'Video' }],
+    clips: [], registry: {},
+  } as unknown as ResolvedTimelineConfig;
+
+  function projectedFrames(graph: ReturnType<typeof authoredWindowGraph>) {
     const composition = createShotCompositionAdapter({ load: async () => graph }).prepare(graph);
-    const projection = projectCanonicalComposition(composition, {
-      output: { resolution: '1920x1080', fps: 24, file: 'u.mp4' },
-      tracks: [{ id: 'video', kind: 'visual', label: 'Video' }],
-      clips: [], registry: {},
-    });
-    const framesOf = (id: string) => {
-      const clip = projection.config.clips.find((candidate) => candidate.id === id)!;
-      return [Math.round(clip.at * 24), Math.round((clip.at + getClipTimelineDuration(clip)) * 24)];
+    const projection = projectCanonicalComposition(composition, authoredWindowBase);
+    return {
+      projection,
+      framesOf(id: string) {
+        const clip = projection.config.clips.find((candidate) => candidate.id === id)!;
+        return [Math.round(clip.at * 24), Math.round((clip.at + getClipTimelineDuration(clip)) * 24)];
+      },
     };
+  }
+
+  it('reads the picture window from the occurrence row duration_ms, shortening both picture and audio', () => {
+    const graph = authoredWindowGraph([
+      { id: 'u1', revisionId: 'rev-u1', atMs: 0, durationMs: 3000 },
+      { id: 'u2', revisionId: 'rev-u2', atMs: 3000, durationMs: 2500 },
+    ]);
+    const { projection, framesOf } = projectedFrames(graph);
+    expect(graph.shot_revisions.find((revision) => revision.revision_id === 'rev-u2')?.timing).toEqual({ duration_ms: 3000 });
     expect(framesOf('u1:alpha-video')).toEqual([0, 72]);
     expect(framesOf('u1:alpha-audio')).toEqual([0, 72]);
     expect(framesOf('u2:alpha-video')).toEqual([72, 132]);
@@ -874,6 +887,56 @@ describe('canonical shot-composition downstream projection', () => {
       .toMatchObject({ occurrenceDurationMs: 3000 });
     expect(projection.config.clips.find((clip) => clip.id === 'u2:alpha-video')?.app?.canonicalTiming)
       .toMatchObject({ occurrenceDurationMs: 2500 });
+  });
+
+  it('gives two uses of one revision their own row windows', () => {
+    const graph = authoredWindowGraph([
+      { id: 'u1', revisionId: 'rev-shared', atMs: 0, durationMs: 3000 },
+      { id: 'u2', revisionId: 'rev-shared', atMs: 3000, durationMs: 2500 },
+    ]);
+    expect(graph.shot_revisions).toHaveLength(1);
+    const { framesOf } = projectedFrames(graph);
+    expect(framesOf('u1:alpha-video')).toEqual([0, 72]);
+    expect(framesOf('u1:alpha-audio')).toEqual([0, 72]);
+    expect(framesOf('u2:alpha-video')).toEqual([72, 132]);
+    expect(framesOf('u2:alpha-audio')).toEqual([72, 132]);
+  });
+
+  it.each([
+    ['zero', 0],
+    ['negative', -500],
+    ['non-integer', 2500.5],
+    ['non-finite', Number.POSITIVE_INFINITY],
+  ])('ignores a %s authored window and keeps the content-derived window', (_name, durationMs) => {
+    const graph = authoredWindowGraph([
+      { id: 'u1', revisionId: 'rev-u1', atMs: 0, durationMs: 3000 },
+      { id: 'u2', revisionId: 'rev-u2', atMs: 3000, durationMs: 3000 },
+    ]);
+    const composition = createShotCompositionAdapter({ load: async () => graph }).prepare(graph);
+    const invalid = withAuthoredWindow(composition, 1, durationMs);
+    const projection = projectCanonicalComposition(invalid, authoredWindowBase);
+    const framesOf = (id: string) => {
+      const clip = projection.config.clips.find((candidate) => candidate.id === id)!;
+      return [Math.round(clip.at * 24), Math.round((clip.at + getClipTimelineDuration(clip)) * 24)];
+    };
+    expect(framesOf('u2:alpha-video')).toEqual([72, 144]);
+    expect(framesOf('u2:alpha-audio')).toEqual([72, 144]);
+    expect(projection.config.clips.find((clip) => clip.id === 'u2:alpha-video')?.app?.canonicalTiming)
+      .toMatchObject({ occurrenceDurationMs: 3000 });
+  });
+
+  it('takes the smallest of a valid authored window, the content extent and the next same-lane occurrence', () => {
+    const u1 = { occurrenceId: 'u1', atMs: 0 };
+    const u2 = { occurrenceId: 'u2', atMs: 3000 };
+    const lane = [u1, u2];
+    expect(timelineOccurrenceEffectiveDurationMs(u2, lane, 3000, 2500)).toBe(2500);
+    expect(timelineOccurrenceEffectiveDurationMs(u2, lane, 3000, 4000)).toBe(3000);
+    expect(timelineOccurrenceEffectiveDurationMs(u1, lane, 5000, 4500)).toBe(3000);
+    expect(timelineOccurrenceEffectiveDurationMs(u1, lane, 5000)).toBe(3000);
+    for (const ignored of [0, -500, 2500.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(timelineOccurrenceEffectiveDurationMs(u2, lane, 3000, ignored)).toBe(3000);
+      expect(timelineOccurrenceEffectiveDurationMs(u1, lane, 5000, ignored)).toBe(3000);
+    }
   });
 
   it.each([0.5, 2])('applies playback speed once for video/audio and keeps clipping idempotent at speed %s', (speed) => {

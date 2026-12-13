@@ -707,14 +707,13 @@ export function projectCanonicalComposition(
     occurrenceIdentities.set(occurrence.occurrenceId, identity);
     const timeline = childTimeline(occurrence);
     const contentDurationMs = timelineContentExtentMs(timeline);
-    const authoredDurationMs = optionalFiniteNumber(
-      record(record(occurrence.revision)?.timing)?.duration_ms,
-    );
+    // The authored window is the occurrence row's duration_ms, so two uses of
+    // one revision can carry different windows.
     const effectiveDurationMs = timelineOccurrenceEffectiveDurationMs(
       occurrence,
       outputOccurrences,
       contentDurationMs,
-      authoredDurationMs,
+      occurrence.durationMs,
     );
     const effectiveOccurrence = { ...occurrence, durationMs: effectiveDurationMs };
     const rawClips = Array.isArray(timeline.clips) ? timeline.clips : [];

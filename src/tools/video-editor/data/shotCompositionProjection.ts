@@ -310,27 +310,12 @@ function assetRegistryFor(
   return { registry, assetAliases };
 }
 
-// Built-in Plan 126 statuses that do not render (126 RS1.3: an occurrence
-// draft or guide status, or a guide child audio track, removes the audio from
-// the output projection). Unknown or project statuses keep rendering: no
-// implicit reinterpretation.
-const NON_RENDERING_STATUSES = new Set(['reference', 'previs', 'guide', 'draft']);
-
-function statusRenders(value: unknown): boolean {
-  return !(typeof value === 'string' && NON_RENDERING_STATUSES.has(value));
-}
-
-function occurrenceRenders(composition: PreparedShotComposition, occurrence: CanonicalShotOccurrence): boolean {
-  const row = composition.contract.occurrences.find((entry) => entry.occurrence_id === occurrence.occurrenceId);
-  return statusRenders((occurrence as { status?: unknown }).status ?? record(row)?.status);
-}
-
 /**
  * Child audio track ids declared by more than one occurrence. Each of those
  * occurrences gets its own projected instance keyed by occurrence plus child
  * track id (`<occurrence>~<id>`), carrying that occurrence's own track
  * definition, so no first-seen mute, level or status is applied to another
- * use and occurrence order carries no sound meaning (audio.md V1-V3, V8).
+ * use and occurrence order carries no sound meaning (audio.md V1-V3, V8c).
  */
 function occurrenceScopedAudioTrackIds(occurrences: readonly CanonicalShotOccurrence[]): ReadonlySet<string> {
   const declaredBy = new Map<string, Set<string>>();
@@ -361,7 +346,6 @@ function groupedTracksFor(
   for (const occurrence of occurrences) {
     const timeline = childTimeline(occurrence);
     const rawTracks = Array.isArray(timeline.tracks) ? timeline.tracks : [];
-    const renders = occurrenceRenders(composition, occurrence);
     for (const rawTrack of rawTracks) {
       const track = record(rawTrack);
       const sourceId = text(track?.id);
@@ -377,7 +361,6 @@ function groupedTracksFor(
         id,
         role: track?.role as TrackDefinition['role'],
       }) === 'source') continue;
-      if (!renders || !statusRenders(track?.status)) continue;
       const definition = { ...track, id, kind: 'audio', label: text(track?.label) ?? id } as TrackDefinition;
       // Incompatible parent rows keep their kind and clips. The child audio
       // gets its own lane, outside the occurrence's visual group.
@@ -785,12 +768,6 @@ export function projectCanonicalComposition(
     const scopedAudioTrackIds = new Set(childAudioTracks
       .map((track) => text(track.id)!)
       .filter((id) => scopedAudioIds.has(id)));
-    // 126 RS1.3: a non-rendering occurrence or child audio track status keeps
-    // its audio out of the output projection.
-    const rendersOccurrence = occurrenceRenders(composition, occurrence);
-    const silentAudioTrackIds = new Set(childAudioTracks
-      .filter((track) => !statusRenders(track.status))
-      .map((track) => text(track.id)!));
     if (rawClips.length === 0) {
       throw new CanonicalCompositionProjectionError(
         'blank_child_output',
@@ -800,10 +777,7 @@ export function projectCanonicalComposition(
     }
     rawClips.forEach((rawClip, index) => {
       const clip = record(rawClip);
-      const silent = clip !== null
-        && (!rendersOccurrence || silentAudioTrackIds.has(text(clip.track) ?? occurrence.trackId ?? 'video'))
-        && isAudioClip(clip, effectiveOccurrence, outputBaseConfig?.tracks ?? [], registry);
-      if (clip && !silent) {
+      if (clip) {
         const projected = projectClip(
           clip,
           effectiveOccurrence,

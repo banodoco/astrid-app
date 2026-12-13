@@ -1462,11 +1462,12 @@ describe('audio.md vectors in the editor projection (SWN-6)', () => {
   const expectPeak = (actual: number, expected: number) => {
     expect(Math.abs(actual - expected)).toBeLessThanOrEqual(0.001);
   };
-  /** Every linked-audio clip as instance -> tone, window and peak. */
+  /** Every linked-audio clip as instance -> tone, source in (s; frame 24 = 1.0), window and peak. */
   const linkedReading = (projection: Projection) => Object.fromEntries(projection.config.clips
     .filter((clip) => /^u[12]:tone-/.test(clip.id))
     .map((clip) => [clip.track, {
       tone: clip.id.split(':')[1],
+      from: clip.from,
       window: framesOf(projection, clip.id),
       peak: Math.round(peakOf(projection, clip.id) * 1000) / 1000,
     }]));
@@ -1483,8 +1484,8 @@ describe('audio.md vectors in the editor projection (SWN-6)', () => {
   });
 
   const v1Reading = {
-    'u1~audio': { tone: 'tone-a', window: [0, 72], peak: 0.1 },
-    'u2~audio': { tone: 'tone-b', window: [72, 144], peak: 0.5 },
+    'u1~audio': { tone: 'tone-a', from: 1, window: [0, 72], peak: 0.1 },
+    'u2~audio': { tone: 'tone-b', from: 1, window: [72, 144], peak: 0.5 },
   };
 
   it.each([
@@ -1507,8 +1508,8 @@ describe('audio.md vectors in the editor projection (SWN-6)', () => {
     const uses = reversed(identityUses());
     const muted = project({ uses, barTrack: { muted: true, volume: 1.0 } }).projection;
     expect(linkedReading(muted)).toEqual({
-      'u1~audio': { tone: 'tone-a', window: [0, 72], peak: 0.1 },
-      'u2~audio': { tone: 'tone-b', window: [72, 144], peak: 0 },
+      'u1~audio': { tone: 'tone-a', from: 1, window: [0, 72], peak: 0.1 },
+      'u2~audio': { tone: 'tone-b', from: 1, window: [72, 144], peak: 0 },
     });
     expectPeak(peakOf(muted, 'u1:tone-a'), 0.10);
     expectPeak(peakOf(muted, 'u2:tone-b'), 0);
@@ -1529,8 +1530,8 @@ describe('audio.md vectors in the editor projection (SWN-6)', () => {
     const trimmedUses = baseUses().map((use) => (use.id === 'u2' ? { ...use, durationFrames: 60 } : use));
     const { composition, projection } = project({ uses: trimmedUses });
     expect(linkedReading(projection)).toEqual({
-      'u1~audio': { tone: 'tone-a', window: [0, 72], peak: 0.1 },
-      'u2~audio': { tone: 'tone-a', window: [72, 132], peak: 0.1 },
+      'u1~audio': { tone: 'tone-a', from: 1, window: [0, 72], peak: 0.1 },
+      'u2~audio': { tone: 'tone-a', from: 1, window: [72, 132], peak: 0.1 },
     });
     // Silence on [132,144): no linked audio reaches past frame 132.
     expect(projection.config.clips.filter((clip) => clip.id.startsWith('u2:'))
@@ -1613,7 +1614,7 @@ describe('audio.md vectors in the editor projection (SWN-6)', () => {
     const second = project({ uses: step2 }).projection;
     expect(scoreOf(first)).toEqual(scoreOf(base));
     expect(scoreOf(second)).toEqual(scoreOf(base));
-    expect(linkedReading(second)['u2~audio']).toEqual({ tone: 'tone-a', window: [84, 144], peak: 0.1 });
+    expect(linkedReading(second)['u2~audio']).toEqual({ tone: 'tone-a', from: 1, window: [84, 144], peak: 0.1 });
     expect(pictureAt(second, 84)).toBe(24);
     // [72,84) is a gap: nothing linked or pictured there.
     expect(second.config.clips.filter((clip) => /^u[12]:/.test(clip.id)).some((clip) => (
@@ -1621,24 +1622,26 @@ describe('audio.md vectors in the editor projection (SWN-6)', () => {
     ))).toBe(false);
   });
 
-  it.each([
-    ['V8a u2 occurrence status draft', { uses: identityUses().map((use) => (use.id === 'u2' ? { ...use, status: 'draft' } : use)) }],
-    ['V8b Bar child audio track status guide, occurrence output', {
-      uses: identityUses().map((use) => (use.id === 'u2' ? { ...use, status: 'output' } : use)),
-      barTrack: { status: 'guide' },
-    }],
-  ])('%s: Tone B leaves the output projection; Tone A and the score are unaffected', (_label, variant: Variant) => {
-    const { composition, projection } = project(variant);
+  it('V8 status is not interpreted here: the authored projection keeps Tone B for a draft u2 and for a guide Bar track', () => {
+    // Output exclusion of draft/guide audio (V8a, V8b) belongs to Plan 126
+    // RS1.3 at the render boundary; this projection is the authored config.
     const base = project({ uses: identityUses() }).projection;
-    expect(linkedReading(projection)).toEqual({ 'u1~audio': v1Reading['u1~audio'] });
-    expect(clipOf(projection, 'u2:tone-b')).toBeUndefined();
-    expect(projection.config.tracks.some((track) => track.id === 'u2~audio')).toBe(false);
-    expect(clipOf(projection, 'u1:tone-a')).toEqual(clipOf(base, 'u1:tone-a'));
-    expect(scoreOf(projection)).toEqual(scoreOf(base));
-    // The authored graph keeps Tone B: status filters output only.
-    const bar = composition.occurrences.find((occurrence) => occurrence.occurrenceId === 'u2')!;
-    expect((bar.revision.internal_timeline_revision as { timeline: { clips: Array<{ id: string }> } }).timeline.clips
-      .map((clip) => clip.id)).toContain('tone-b');
+    const variants: Variant[] = [
+      { uses: identityUses().map((use) => (use.id === 'u2' ? { ...use, status: 'draft' } : use)) },
+      { uses: identityUses().map((use) => (use.id === 'u2' ? { ...use, status: 'output' } : use)), barTrack: { status: 'guide' } },
+    ];
+    for (const variant of variants) {
+      const { projection } = project(variant);
+      expect(linkedReading(projection)).toEqual(v1Reading);
+      expect(clipOf(projection, 'u2:tone-b')).toEqual(clipOf(base, 'u2:tone-b'));
+      expect(projection.config.tracks.some((track) => track.id === 'u2~audio')).toBe(true);
+      expect(clipOf(projection, 'u1:tone-a')).toEqual(clipOf(base, 'u1:tone-a'));
+      expect(scoreOf(projection)).toEqual(scoreOf(base));
+    }
+    // The guide status travels on u2's own instance, never on u1's.
+    const guided = project(variants[1]).projection;
+    expect(guided.config.tracks.find((track) => track.id === 'u2~audio')).toMatchObject({ status: 'guide' });
+    expect(guided.config.tracks.find((track) => track.id === 'u1~audio')).not.toHaveProperty('status');
   });
 
   it('V8c a parent `audio` lane with a 220 Hz clip at gain 0.5 merges nothing: parent stem 0.25, child instances as V1', () => {

@@ -75,6 +75,73 @@ function renderForm({
   };
 }
 
+// PG-1 pinned examples (plans/138 evidence/examples.json at the PG-1 bases).
+// The Python descriptor mirrors the `py_fixture` adapter test fixture; it is
+// a fixture, never an installed example (Lead ruling recorded in tasks.md).
+const PG1_PYTHON_REVISION = `sha256:${'0'.repeat(64)}`;
+const PG1_REMOTION_REVISION = `sha256:${'1'.repeat(64)}`;
+const PG1_REMOTION_AVAILABLE_REVISION = `sha256:${'2'.repeat(64)}`;
+
+const pythonFixtureDescriptor: AstridElementDescriptor = {
+  id: 'py-square',
+  kind: 'effect',
+  packId: 'py_fixture',
+  revision: PG1_PYTHON_REVISION,
+  componentPath: 'rendering/python/square.py',
+  schema: {
+    title: 'Python square',
+    properties: {
+      size: { type: 'integer', title: 'Size' },
+      color: { type: 'array', items: { type: 'number' }, title: 'Color' },
+      mediaBindings: { type: 'object', title: 'Media Bindings' },
+    },
+  },
+};
+
+const remotionDescriptor: AstridElementDescriptor = {
+  id: 'audio-reactive-colour',
+  kind: 'effect',
+  packId: 'rendering',
+  revision: PG1_REMOTION_REVISION,
+  componentPath: 'packs/rendering/rendering/elements/effects/audio-reactive-colour/component.tsx',
+  schema: {
+    title: 'Audio-reactive colour',
+    properties: {
+      initialColor: { type: 'string', pattern: '^#[0-9A-Fa-f]{6}$', title: 'Initial Color' },
+      schemaVersion: { type: 'integer', enum: [1], title: 'Schema Version' },
+      events: { type: 'array', items: { type: 'object' }, title: 'Events' },
+    },
+  },
+};
+
+function pg1Clip(overrides: Record<string, unknown>): ResolvedTimelineClip {
+  return {
+    at: 1,
+    hold: 1,
+    track: 'titles',
+    params: {},
+    ...overrides,
+  } as unknown as ResolvedTimelineClip;
+}
+
+function renderInspector(
+  descriptors: AstridElementDescriptor[],
+  clip: ResolvedTimelineClip,
+  onChange: ClipPanelProps['onChange'] = vi.fn(),
+) {
+  runtimeState.descriptors = descriptors;
+  return {
+    ...render(
+      <AstridElementParams
+        clip={clip}
+        registry={{} as ResolvedTimelineConfig['registry']}
+        onChange={onChange}
+      />,
+    ),
+    onChange,
+  };
+}
+
 describe('AstridElementParams', () => {
   it('matches the exact host owner and pinned revision', () => {
     const clip = clipFor(descriptor);
@@ -133,5 +200,189 @@ describe('AstridElementParams', () => {
     const fields = screen.getAllByLabelText('Selected Segment Index');
     expect(fields).toHaveLength(2);
     expect(fields[0].id).not.toBe(fields[1].id);
+  });
+});
+
+describe('AstridElementParams PG-1 examples', () => {
+  it('managed file with no producer exposes no fictitious controls', () => {
+    const managed = pg1Clip({
+      id: 'pg1-managed-clip',
+      track: 'video',
+      at: 0,
+      hold: undefined,
+      to: 6,
+      clipType: 'media',
+      asset: 'pg1-plate',
+      elementRef: undefined,
+      params: {},
+    });
+    const onChange = vi.fn();
+    const { container } = renderInspector(
+      [pythonFixtureDescriptor, remotionDescriptor],
+      managed,
+      onChange,
+    );
+    expect(screen.queryByTestId('astrid-element-params')).toBeNull();
+    expect(screen.queryByTestId('astrid-element-stale-params')).toBeNull();
+    expect(screen.queryByTestId('astrid-element-unavailable-params')).toBeNull();
+    expect(screen.queryByTestId('astrid-element-source-revision')).toBeNull();
+    expect(container.querySelectorAll('input, button, select, textarea')).toHaveLength(0);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('Python fixture (py_fixture, not an installed example) inspects with supported controls only', () => {
+    const clip = pg1Clip({
+      id: 'pg1-python-clip',
+      clipType: 'py-square',
+      elementRef: {
+        id: 'py-square',
+        kind: 'effect',
+        packId: 'py_fixture',
+        revision: PG1_PYTHON_REVISION,
+      },
+      params: { size: 20, color: [0, 0, 255, 128] },
+    });
+    const onChange = vi.fn();
+    renderInspector([pythonFixtureDescriptor], clip, onChange);
+
+    expect(screen.getByTestId('astrid-element-params')).toBeTruthy();
+    expect(screen.getByTestId('astrid-element-source-revision').textContent)
+      .toBe(`Source revision ${PG1_PYTHON_REVISION}`);
+    // Supported (integer) control is shown; unsupported array/object shapes hide.
+    expect(screen.getByLabelText('Size')).toBeTruthy();
+    expect(screen.queryByLabelText('Color')).toBeNull();
+    expect(screen.queryByLabelText('Media Bindings')).toBeNull();
+    // Selection/inspection alone invokes nothing.
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('registered Remotion composition inspects, hides the events control and shows its source revision', () => {
+    const clip = pg1Clip({
+      id: 'pg1-remotion-clip',
+      clipType: 'audio-reactive-colour',
+      elementRef: {
+        id: 'audio-reactive-colour',
+        kind: 'effect',
+        packId: 'rendering',
+        revision: PG1_REMOTION_REVISION,
+      },
+      params: {
+        schemaVersion: 1,
+        initialColor: '#3A7BD5',
+        events: [
+          { frame: 1, color: '#3A7BD5' },
+          { frame: 6, color: '#D53A7B' },
+        ],
+      },
+    });
+    const onChange = vi.fn();
+    renderInspector([remotionDescriptor], clip, onChange);
+
+    expect(screen.getByTestId('astrid-element-params')).toBeTruthy();
+    expect(screen.getByTestId('astrid-element-source-revision').textContent)
+      .toBe(`Source revision ${PG1_REMOTION_REVISION}`);
+    expect(screen.getByLabelText('Initial Color')).toBeTruthy();
+    expect(screen.getByLabelText('Schema Version')).toBeTruthy();
+    // Array-of-objects events have no native control, so they are hidden.
+    expect(screen.queryByLabelText('Events')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('unavailable producer names its provider, shows the pinned source revision and hides controls', () => {
+    const clip = pg1Clip({
+      id: 'pg1-python-clip',
+      clipType: 'py-square',
+      elementRef: {
+        id: 'py-square',
+        kind: 'effect',
+        packId: 'py_fixture',
+        revision: PG1_PYTHON_REVISION,
+      },
+      params: { size: 20, color: [0, 0, 255, 128] },
+    });
+    const onChange = vi.fn();
+    const { container } = renderInspector([], clip, onChange);
+
+    expect(screen.queryByTestId('astrid-element-params')).toBeNull();
+    expect(screen.getByTestId('astrid-element-unavailable-params')).toBeTruthy();
+    expect(screen.getByTestId('astrid-element-inspection-state').textContent)
+      .toMatch(/Unavailable producer/);
+    expect(screen.getByTestId('astrid-element-inspection-state').textContent)
+      .toContain('py_fixture');
+    expect(screen.getByTestId('astrid-element-source-revision').textContent)
+      .toBe(`Source revision ${PG1_PYTHON_REVISION}`);
+    expect(container.querySelectorAll('input, button, select, textarea')).toHaveLength(0);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('stale pin is labelled stale with both revisions and exposes no controls', () => {
+    const clip = pg1Clip({
+      id: 'pg1-remotion-clip',
+      clipType: 'audio-reactive-colour',
+      elementRef: {
+        id: 'audio-reactive-colour',
+        kind: 'effect',
+        packId: 'rendering',
+        revision: PG1_REMOTION_REVISION,
+      },
+      params: { schemaVersion: 1, initialColor: '#3A7BD5', events: [] },
+    });
+    const available = { ...remotionDescriptor, revision: PG1_REMOTION_AVAILABLE_REVISION };
+    const onChange = vi.fn();
+    const { container } = renderInspector([available], clip, onChange);
+
+    expect(screen.queryByTestId('astrid-element-params')).toBeNull();
+    expect(screen.getByTestId('astrid-element-stale-params')).toBeTruthy();
+    expect(screen.getByTestId('astrid-element-inspection-state').textContent)
+      .toMatch(/Stale source revision/);
+    expect(screen.getByTestId('astrid-element-source-revision').textContent)
+      .toBe(`Source revision ${PG1_REMOTION_REVISION}`);
+    expect(screen.getByText(`Available revision ${PG1_REMOTION_AVAILABLE_REVISION}`)).toBeTruthy();
+    expect(container.querySelectorAll('input, button, select, textarea')).toHaveLength(0);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('selection alone invokes no producer or change on either editable example', () => {
+    runtimeState.descriptors = [pythonFixtureDescriptor, remotionDescriptor];
+    const onPythonChange = vi.fn();
+    const onRemotionChange = vi.fn();
+    render(
+      <>
+        <AstridElementParams
+          clip={pg1Clip({
+            id: 'pg1-python-clip',
+            clipType: 'py-square',
+            elementRef: {
+              id: 'py-square',
+              kind: 'effect',
+              packId: 'py_fixture',
+              revision: PG1_PYTHON_REVISION,
+            },
+            params: { size: 20, color: [0, 0, 255, 128] },
+          })}
+          registry={{} as ResolvedTimelineConfig['registry']}
+          onChange={onPythonChange}
+        />
+        <AstridElementParams
+          clip={pg1Clip({
+            id: 'pg1-remotion-clip',
+            clipType: 'audio-reactive-colour',
+            elementRef: {
+              id: 'audio-reactive-colour',
+              kind: 'effect',
+              packId: 'rendering',
+              revision: PG1_REMOTION_REVISION,
+            },
+            params: { schemaVersion: 1, initialColor: '#3A7BD5', events: [] },
+          })}
+          registry={{} as ResolvedTimelineConfig['registry']}
+          onChange={onRemotionChange}
+        />
+      </>,
+    );
+    expect(screen.getAllByTestId('astrid-element-params')).toHaveLength(2);
+    expect(screen.getAllByTestId('astrid-element-source-revision')).toHaveLength(2);
+    expect(onPythonChange).not.toHaveBeenCalled();
+    expect(onRemotionChange).not.toHaveBeenCalled();
   });
 });

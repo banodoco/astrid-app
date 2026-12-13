@@ -543,8 +543,10 @@ describe('Runtime shot-composition port', () => {
     const projectedVoiceover = projection.config.clips.find((clip) => clip.id.endsWith(':sdk-voiceover'));
     expect(projectedVoiceover).toMatchObject({ from: 0.5, to: 1.5, volume: 0.7 });
     expect(projectedVoiceover?.assetEntry).toMatchObject({ file: 'object-alpha-audio', type: 'audio' });
+    // sdk-voiceover-2 runs 1.5 s to 2.5 s, past occ-1's authored 2000 ms row,
+    // which bounds the occurrence window (SWN-6a): its source ends at 1.5 s.
     expect(projection.config.clips.find((clip) => clip.id.endsWith(':sdk-voiceover-2')))
-      .toMatchObject({ from: 1, to: 2, volume: 0.35 });
+      .toMatchObject({ from: 1, to: 1.5, volume: 0.35 });
   });
 
   it('loads a silent child revision without inventing an audio descriptor', async () => {

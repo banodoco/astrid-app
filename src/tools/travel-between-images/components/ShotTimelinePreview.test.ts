@@ -58,9 +58,12 @@ function setAlphaStartWithAuthoredPause(graph: typeof fixture, atMs: number): vo
   const gaps = graph.parent_composition.config.app.visualSeamContract.gaps;
   const pauses = gaps.filter((gap) => gap.kind === 'pause' && gap.track === 'video');
   const deltaFrames = Math.round(atMs * 30 / 1000);
-  pauses[0]!.startFrame = 60 + deltaFrames;
+  // occ-1 and occ-2 keep their authored 2000 ms rows, so the moved clip is
+  // cut at the row end (2.0 s and 6.0 s) and each pause runs from that cut to
+  // the next visible picture, not from the content extent.
+  pauses[0]!.startFrame = 60;
   pauses[0]!.endFrame = 120 + deltaFrames;
-  pauses[1]!.startFrame = 180 + deltaFrames;
+  pauses[1]!.startFrame = 180;
   pauses[1]!.endFrame = 240;
 }
 
@@ -663,7 +666,15 @@ describe('shot timeline popup persistence', () => {
       occurrences: [publishedOccurrence],
     }).config;
     expect(publishedProjection.clips[0]?.at).toBeCloseTo(0.9, 5);
-    expect(publishedProjection.clips[0]?.hold).toBeCloseTo(2.25, 5);
+    // The authored occ-1 row stays 2000 ms, so the picture window cuts the
+    // 0.9 s clip at 2.0 s; the edited content itself carries the +0.25 s hold.
+    expect(publishedOccurrence.durationMs).toBe(2000);
+    expect(publishedProjection.clips[0]?.hold).toBeCloseTo(1.1, 5);
+    const publishedContent = projectCanonicalComposition({
+      ...published,
+      occurrences: [publishedOccurrence],
+    }, undefined, { clampToOccurrenceDuration: false }).config;
+    expect(publishedContent.clips[0]?.hold).toBeCloseTo(2.25, 5);
     view.unmount();
     await clearTimelineDraft(shotTimelineRecoveryId('document-primary', 'occ-1'));
   });

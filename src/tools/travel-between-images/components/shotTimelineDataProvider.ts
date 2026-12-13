@@ -44,7 +44,10 @@ import type {
   TimelineConfig,
   TrackDefinition,
 } from '@/tools/video-editor/types/index.ts';
-import { timelineContentExtentMs } from '@/tools/video-editor/data/shotCompositionTiming.ts';
+import {
+  timelineContentExtentMs,
+  timelineOccurrenceEffectiveDurationMs,
+} from '@/tools/video-editor/data/shotCompositionTiming.ts';
 import { bridgeMediaUrl } from '@/shared/lib/media/bridgeMediaUrl.ts';
 import { assembleTimelineData, type TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import { buildAssetReferenceMap } from '@/tools/video-editor/lib/asset-registry.ts';
@@ -1184,7 +1187,16 @@ export function projectShotTimelineDraftComposition(
     occurrences: composition.occurrences.map((candidate) => candidate.occurrenceId === occurrenceId
       ? {
         ...candidate,
-        durationMs: hardLimitMs === undefined ? extentMs : Math.min(extentMs, hardLimitMs),
+        // The same window the canonical projection and publish admission
+        // read: content extent, capped at the next same-lane use and at the
+        // authored occurrence row. A cut use (row below its content) stays cut
+        // while the popup edits; the row itself is never rewritten here.
+        durationMs: timelineOccurrenceEffectiveDurationMs(
+          occurrence,
+          [],
+          hardLimitMs === undefined ? extentMs : Math.min(extentMs, hardLimitMs),
+          occurrence.durationMs,
+        ),
         revision: {
           ...revision,
           internal_timeline_revision: { ...internal, timeline },

@@ -206,4 +206,5 @@ jobs:
           path: |
             ${{ runner.temp }}/quick-journey.json
             ${{ runner.temp }}/quick-journey.txt
+            ${{ github.workspace }}/astrid-app/test-results/
           if-no-files-found: warn

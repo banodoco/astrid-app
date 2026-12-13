@@ -12,7 +12,9 @@ export type SaveBarAction =
   | 'draft'
   | 'pending'
   /** Nothing can be retried (a draft whose base no longer exists): only Discard is offered. */
-  | 'none';
+  | 'none'
+  /** A refused undo: no retry exists, so the only offered action is the existing discard-to-latest path. */
+  | 'discard';
 
 /**
  * The one description of "this timeline has unsaved work and nothing is sending it": what the save bar and the
@@ -57,9 +59,10 @@ export function saveBarInput(source: SaveBarSources): SaveBarInput | null {
     return { kind: 'recovered', headline: 'You have unsaved changes.', since: source.recoveryDraft.updatedAt, action: 'draft' };
   }
   // A refused undo cannot be re-applied against a newer timeline, and the
-  // change it would undo is already published: notice only, on the latest version.
+  // change it would undo is already published: notice on the latest version,
+  // cleared through the one discard action (no Keep/Try again choice).
   if (local?.refusedUndo) {
-    return { kind: 'refused', headline: 'Undo could not be applied because the timeline changed.', action: 'none' };
+    return { kind: 'refused', headline: 'Undo could not be applied because the timeline changed.', action: 'discard' };
   }
   const error = local?.error;
   if (local?.status === 'conflict' && error && typeof error === 'object' && !Array.isArray(error)

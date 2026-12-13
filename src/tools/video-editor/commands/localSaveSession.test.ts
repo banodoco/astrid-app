@@ -356,9 +356,16 @@ describe('local editor saves through the durable outbox', () => {
     expect(undoSession.getState().status).toBe('conflict');
     const undoBar = saveBarInput({ ...sources, local: undoSession.getState() });
     expect(undoBar?.guardedConflict).not.toBe(true);
-    expect(undoBar).toMatchObject({ kind: 'refused', action: 'none' });
+    // The only offered action is the existing discard-to-latest path: no Keep
+    // (Try again) choice, and no dead 'none' that leaves the failed undo queued.
+    expect(undoBar).toMatchObject({ kind: 'refused', action: 'discard' });
     expect(undoBar?.headline).toContain('Undo');
     expect(undoBar?.headline).toContain('timeline changed');
+    await undoSession.discharge('latest');
+    expect(undoSession.getState().status).toBe('saved');
+    expect(undoSession.getState().refusedUndo).toBeUndefined();
+    expect((await undoEnv.outboxes.list(scope)).every((row) => !row.intents.length && !row.pending)).toBe(true);
+    expect(saveBarInput({ ...sources, local: undoSession.getState() })).toBeNull();
     await undoSession.dispose();
 
     const saveEnv = environment();

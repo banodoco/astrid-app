@@ -251,7 +251,16 @@ for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 
     const prefix = 'roadmap-' + info.project.name;
     writeFileSync(folder + '/' + prefix + '-source.json', JSON.stringify(feed.source, null, 2));
     await roadmap.evaluate((element, offset) => window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - offset), phone ? 100 : 180);
+    // The timeline renders individual release marks only for milestones with at most
+    // two releases; larger groups render one group button instead. When the real
+    // feed has no such milestone, capture the individual release through its group.
+    const milestones = feed.roadmap!;
+    const hasIndividualRelease = milestones.some(milestone => milestone.releases.length > 0 && milestone.releases.length <= 2);
+    const groupedMilestone = milestones[1]?.releases.length > 2 ? milestones[1]
+      : milestones.find(milestone => milestone.releases.length > 2);
+    const individualViaGroup = !phone && state === 'individual-release' && !hasIndividualRelease && groupedMilestone !== undefined;
     const target = state.endsWith('release-group') || state.endsWith('release-drilldown') ? roadmap.locator(phone ? '.astrid-roadmap-milestone' : '.astrid-roadmap-group').first()
+      : individualViaGroup ? roadmap.getByRole('button', { name: groupedMilestone!.releases.length + ' releases toward ' + groupedMilestone!.version })
       : state.endsWith('individual-release') ? roadmap.locator(phone ? '.astrid-roadmap-milestone' : '.astrid-roadmap-release').nth(phone ? 1 : 0)
       : state.endsWith('future-milestone') || state.endsWith('future') ? roadmap.locator('.astrid-roadmap-milestone').last()
       : state.endsWith('milestone') ? roadmap.locator('.astrid-roadmap-milestone').first() : null;
@@ -260,8 +269,9 @@ for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 
       if (phone) await target.click();
       else await target.hover();
       await expect(details(page)).toBeVisible();
-      if (state.endsWith('release-drilldown') || (phone && state.endsWith('individual-release'))) {
-        const row = details(page).getByRole('button', { name: phone && state.endsWith('individual-release') ? /^R17 / : /^R16 / });
+      if (state.endsWith('release-drilldown') || (phone && state.endsWith('individual-release')) || individualViaGroup) {
+        const row = details(page).getByRole('button', { name: phone && state.endsWith('individual-release') ? /^R17 /
+          : individualViaGroup ? new RegExp('^R' + groupedMilestone!.releases[0].number + ' ') : /^R16 / });
         if (phone) await row.click();
         else await row.hover();
         await expect(releaseDetails(page)).toBeVisible();

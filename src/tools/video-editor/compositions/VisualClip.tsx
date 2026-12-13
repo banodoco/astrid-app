@@ -244,6 +244,10 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
     };
     media.addEventListener('error', failed);
     media.addEventListener(type?.startsWith('image') ? 'load' : 'loadedmetadata', loaded);
+    // A gateway or managed object URL is authorised by Origin, which a cross-origin element sends only in CORS mode;
+    // a no-cors probe is blocked by ORB when the door is on another origin.
+    const probeCrossOrigin = mediaCrossOrigin(source);
+    if (probeCrossOrigin) media.crossOrigin = probeCrossOrigin;
     media.src = source;
     return () => {
       active = false;

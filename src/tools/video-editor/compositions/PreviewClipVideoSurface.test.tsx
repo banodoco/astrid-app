@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, Profiler, useEffect } from 'react';
-import type { FC, PropsWithChildren } from 'react';
+import type { ComponentProps, FC, PropsWithChildren } from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VisualClip } from '@/tools/video-editor/compositions/VisualClip.tsx';
@@ -128,6 +128,21 @@ vi.mock('mediabunny', () => ({
   },
 }));
 
+// Every render of the player's video, with the frame callback the clip gave ReadinessVideo (the player's own
+// ReadinessVideo wraps it in a function of its own, so the callback above is not the clip's).
+const readinessFrameProps: unknown[] = [];
+
+vi.mock('./ReadinessVideo.tsx', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./ReadinessVideo.tsx')>();
+  return {
+    ...actual,
+    ReadinessVideo: (props: ComponentProps<typeof actual.ReadinessVideo>) => {
+      readinessFrameProps.push(props.onVideoFrame);
+      return <actual.ReadinessVideo {...props} />;
+    },
+  };
+});
+
 // A 4x2 I420 frame. `copyTo` packs only the visible area from the origin of each
 // plane, although the sample's visibleRect is offset inside the coded frame.
 const LUMA = [20, 40, 60, 80, 100, 120, 140, 160];
@@ -206,6 +221,7 @@ beforeEach(() => {
   videoMounts.length = 0;
   videoUnmounts.length = 0;
   videoFrameProps.length = 0;
+  readinessFrameProps.length = 0;
   latestVideoFrame = undefined;
   decoderSteps.length = 0;
   decoderNextCalls = 0;
@@ -260,6 +276,19 @@ const Surface: FC<{ src?: string; explicit?: boolean }> = ({ src = source('paint
     renderVideo={(style) => <div data-testid="rendered-video" style={style} />}
   />
 );
+
+/** A retry policy with one retry pending for every clip. */
+const retryPolicy = (markFrameReady: (clipId: string, src: string, token: number) => void) => ({
+  enabled: true,
+  failure: null,
+  retryPending: false,
+  retryTokenFor: () => 1,
+  reportFailure: vi.fn(),
+  retry: vi.fn(),
+  markFrameReady,
+  markRetryFailed: vi.fn(),
+  syncActiveClips: vi.fn(),
+});
 
 describe('bt709 limited-range source detection', () => {
   it.each([
@@ -345,17 +374,6 @@ describe('bt709 limited-range source detection', () => {
 
 describe('preview video paint path', () => {
   describe('the frame callback the player is given', () => {
-    const retryPolicy = (markFrameReady: (clipId: string, src: string, token: number) => void) => ({
-      enabled: true,
-      failure: null,
-      retryPending: false,
-      retryTokenFor: () => 1,
-      reportFailure: vi.fn(),
-      retry: vi.fn(),
-      markFrameReady,
-      markRetryFailed: vi.fn(),
-      syncActiveClips: vi.fn(),
-    });
     // The clip under a profiler that counts its commits.
     let commits = 0;
     const clipUnderProfiler = (
@@ -390,6 +408,46 @@ describe('preview video paint path', () => {
       view.unmount();
     });
 
+    it('stays the same object while a retry is pending, and reports each frame to the latest policy', async () => {
+      const first = vi.fn();
+      const second = vi.fn();
+      const firstView = (
+        <PreviewMediaFailurePolicyProvider policy={retryPolicy(first) as never}>
+          <VisualClip clip={clip(source('frame callback'))} track={track} fps={30} />
+        </PreviewMediaFailurePolicyProvider>
+      );
+      const view = render(firstView);
+      await settle();
+      const callback = readinessFrameProps.at(-1);
+      expect(typeof callback).toBe('function');
+      // The parent renders again with another policy and another clip and track object.
+      view.rerender(
+        <PreviewMediaFailurePolicyProvider policy={retryPolicy(second) as never}>
+          <VisualClip clip={{ ...clip(source('frame callback')), opacity: 0.5 }} track={{ ...track }} fps={30} />
+        </PreviewMediaFailurePolicyProvider>,
+      );
+      await settle();
+      first.mockClear();
+      expect(readinessFrameProps.length).toBeGreaterThan(1);
+      expect(readinessFrameProps.at(-1)).toBe(callback);
+      act(() => { callback?.({}); });
+      expect(first).not.toHaveBeenCalled();
+      expect(second).toHaveBeenCalledTimes(1);
+      expect(second).toHaveBeenCalledWith('clip-1', source('frame callback'), 1);
+      // Another source gets another callback, which presents that source.
+      const next = source('frame callback next');
+      colourTags[next] = { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false };
+      view.rerender(
+        <PreviewMediaFailurePolicyProvider policy={retryPolicy(second) as never}>
+          <VisualClip clip={clip(next)} track={track} fps={30} />
+        </PreviewMediaFailurePolicyProvider>,
+      );
+      await until(() => screen.queryByTestId('explicit-paint')?.dataset.previewExplicitPaint === 'ready');
+      expect(readinessFrameProps.at(-1)).not.toBe(callback);
+      expect(openedInputs).toContain(next);
+      view.unmount();
+    });
+
     it('is nothing while rendering a clip that has no retry to report to', () => {
       currentEnvironment = { isRendering: true, isClientSideRendering: false };
       const view = render(clipUnderProfiler);
@@ -414,6 +472,38 @@ describe('preview video paint path', () => {
       expect(markFrameReady).toHaveBeenCalledTimes(3);
       expect(videoFrameProps.at(-1)).toBe(first);
       expect(commits).toBe(rendered);
+      view.unmount();
+    });
+  });
+
+  describe('the clip\'s hooks across its early returns', () => {
+    // A clip stays mounted under `key={clip.id}` while the registry gains or loses its asset.
+    const withoutAsset = (src: string): ResolvedTimelineClip =>
+      ({ ...clip(src), assetEntry: undefined }) as unknown as ResolvedTimelineClip;
+    const src = source('late asset');
+
+    it.each([
+      ['the preview', { isRendering: false, isClientSideRendering: false }],
+      ['a render', { isRendering: true, isClientSideRendering: false }],
+    ])('renders from no asset to an asset and back, in %s, without changing its hook count', (_name, environment) => {
+      currentEnvironment = environment;
+      const view = render(<VisualClip clip={withoutAsset(src)} track={track} fps={30} />);
+      expect(screen.getByTestId('missing-asset-placeholder')).toBeTruthy();
+      expect(() => view.rerender(<VisualClip clip={clip(src)} track={track} fps={30} />)).not.toThrow();
+      expect(screen.queryByTestId('missing-asset-placeholder')).toBeNull();
+      expect(screen.getByTestId('video-asset').getAttribute('data-src')).toBe(src);
+      expect(() => view.rerender(<VisualClip clip={withoutAsset(src)} track={track} fps={30} />)).not.toThrow();
+      expect(screen.getByTestId('missing-asset-placeholder')).toBeTruthy();
+      view.unmount();
+    });
+
+    it('renders from an empty source to a real one and back without changing its hook count', () => {
+      const view = render(<VisualClip clip={clip('')} track={track} fps={30} />);
+      expect(screen.getByTestId('missing-asset-placeholder')).toBeTruthy();
+      expect(() => view.rerender(<VisualClip clip={clip(src)} track={track} fps={30} />)).not.toThrow();
+      expect(screen.getByTestId('video-asset').getAttribute('data-src')).toBe(src);
+      expect(() => view.rerender(<VisualClip clip={clip('')} track={track} fps={30} />)).not.toThrow();
+      expect(screen.getByTestId('missing-asset-placeholder')).toBeTruthy();
       view.unmount();
     });
   });

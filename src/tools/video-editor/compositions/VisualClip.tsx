@@ -265,6 +265,22 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
       media.removeAttribute('src');
     };
   }, [source, type, resolution, declaredSize.width, declaredSize.height, needsProbe]);
+  // The player reports a frame for every picture it draws. The renderer lists this function among the
+  // dependencies of its frame extraction, and a new one makes it extract the frame again, so it stays the
+  // same object for a source. A frame of a source already presented updates no state: React schedules a
+  // render pass even for a state update that keeps the same value.
+  // Called before the early returns below, like every hook of this component: a clip stays mounted, under
+  // `key={clip.id}`, while the registry gains or loses its asset, and a hook after a return would change the
+  // hook count between two renders of that clip. The retry policy's callback is read through a ref because
+  // that policy builds a new one on each render while a retry is pending.
+  const reportFrameReady = useRef<(() => void) | undefined>(undefined);
+  const handleVideoFrame = useCallback(() => {
+    if (tagSource !== null && presentedSource.current !== tagSource) {
+      presentedSource.current = tagSource;
+      setPresentedVideo({ src: tagSource });
+    }
+    reportFrameReady.current?.();
+  }, [tagSource]);
   // Never silent-null when a built-in clip is missing its asset.
   // Render a labeled red band so the gap is obvious in preview/export.
   if (!clip.assetEntry) {
@@ -301,18 +317,7 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
         ),
       }
     : null;
-  // The player reports a frame for every picture it draws. The renderer lists this function among the
-  // dependencies of its frame extraction, and a new one makes it extract the frame again, so it stays the
-  // same object for a source. A frame of a source already presented updates no state: React schedules a
-  // render pass even for a state update that keeps the same value.
-  const reportFrameReady = mediaFailure?.onVideoFrame;
-  const handleVideoFrame = useCallback(() => {
-    if (presentedSource.current !== mediaSrc) {
-      presentedSource.current = mediaSrc;
-      setPresentedVideo({ src: mediaSrc });
-    }
-    reportFrameReady?.();
-  }, [mediaSrc, reportFrameReady]);
+  reportFrameReady.current = mediaFailure?.onVideoFrame;
   const isImage = clip.assetEntry.type?.startsWith('image');
   const isVideo = clip.assetEntry.type?.startsWith('video');
   if (!isImage && !isVideo) {

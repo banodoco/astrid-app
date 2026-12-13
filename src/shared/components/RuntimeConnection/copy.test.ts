@@ -160,7 +160,7 @@ describe('refused card', () => {
   it('briefs an agent on the actual state: answering, refusing this origin, check it, do not reinstall', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
-    const text = refusedAgentInstructions('http://localhost:5190', BASE);
+    const text = refusedAgentInstructions('http://localhost:5190', BASE, false, 'behind');
     expect(text).toContain(`Astrid is running on this computer and answering at ${BASE}, but it refuses requests from the page at http://localhost:5190`);
     expect(text).toContain(`curl -s -H "Origin: http://localhost:5190" ${BASE}/v1/health`);
     expect(text).toContain(`curl -s -H "Origin: https://astrid.haus" ${BASE}/v1/health`);
@@ -176,9 +176,59 @@ describe('refused card', () => {
   it('gives the Windows update commands on Windows', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Windows');
-    const text = refusedAgentInstructions('https://astrid.haus', BASE);
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, 'behind');
     expect(text).toContain(ASTRID_COMMANDS.windowsUpdate);
     expect(text).toContain(ASTRID_COMMANDS.windowsAgentUpdate);
+  });
+
+  it('only tells an agent to update when the installed release is behind', () => {
+    const behind = refusedAgentInstructions('https://astrid.haus', BASE, false, 'behind');
+    expect(behind).toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(behind).toContain('out of date');
+  });
+
+  it.each(['ahead', 'equal'] as const)('does not offer an update for a %s installed release in the refused brief', (direction) => {
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, direction);
+    expect(text).not.toContain('probably out of date');
+    expect(text).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).toContain('--doctor');
+  });
+
+  it('asks for diagnosis with only the conditional update path when the refused direction is unknown', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
+    const text = refusedAgentInstructions('https://astrid.haus', BASE);
+    expect(text).not.toContain('probably out of date');
+    expect(text).toContain('https://astrid.haus/install-manifest.json');
+    expect(text).toContain('only if');
+    expect(text).toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).toContain('--doctor');
+  });
+
+  it.each(['ahead', 'equal', 'unknown'] as const)('keeps the conditional Pinokio update path for a %s direction', (direction) => {
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, true, direction === 'unknown' ? 'unknown' : direction);
+    expect(text).toContain("If it is behind, update it in Pinokio (Update button); don't run the Astrid installer or its update command over a Pinokio install.");
+    expect(text).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+  });
+
+  it('gives the unknown non-Pinokio brief the conditional manifest comparison and update command', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, 'unknown');
+    expect(text).not.toContain('probably out of date');
+    expect(text).toContain('https://astrid.haus/install-manifest.json');
+    expect(text).toContain('only if');
+    expect(text).toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).toContain('--doctor');
+  });
+
+  it('tells a behind Pinokio Astrid to update in Pinokio, and an unknown-direction one to diagnose instead', () => {
+    expect(refusedAgentInstructions('https://astrid.haus', BASE, true, 'behind')).toContain('open Pinokio and use the Update button for Astrid');
+    const unknown = refusedAgentInstructions('https://astrid.haus', BASE, true);
+    expect(unknown).not.toContain('open Pinokio and use the Update button for Astrid');
+    expect(unknown).toContain('diagnostics');
+    expect(unknown).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
   });
 });
 

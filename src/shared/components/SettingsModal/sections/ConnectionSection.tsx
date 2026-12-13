@@ -26,8 +26,9 @@ function needsUpdate(schemaDigest: string | null | undefined): boolean {
 }
 
 /**
- * Which part of Astrid on this computer is older than this page: its Runtime (a schema this page can't use) or only its
- * chat service. The status section names it; the Updates section turns it into the update card.
+ * Which part of Astrid this page cannot use: its Runtime (a schema this page can't use) or only its chat service.
+ * A digest mismatch alone does not prove the Runtime is older — it can also be newer — so this only names the part;
+ * the Updates section decides from release numbers whether an update is offered, and `resolveUpdate` owns the card.
  */
 export function astridOutOfDate(connection: Pick<RuntimeConnectionValue, 'state' | 'schemaDigest' | 'localServiceOutOfDate'>): AstridOutOfDate | null {
   // Test and embedded values can omit the gate state; that is never evidence of an old Astrid.

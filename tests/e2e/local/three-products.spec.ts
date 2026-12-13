@@ -4019,7 +4019,25 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   const preview = page.getByTestId('video-editor-preview-surface');
   const decodedFrame = preview.locator('[data-preview-media-src]');
   const renderedClip = preview.locator('[data-astrid-retry-token]');
-  await expect(decodedFrame, 'the preview contains the fixture media source').toHaveCount(1);
+  // PROBE (not for merge): record what the page and the door did, then wait with the long ceiling.
+  const probeLog: Record<string, unknown> = { doorBase: harness.doorBase, doorOrigin: new URL(harness.doorBase).origin, mediaUrl, mediaId, clipAsset: clip.asset, registryAsset: base.payload.registry.assets[clip.asset], console: [] as string[], responses: [] as unknown[], failures: [] as unknown[] };
+  page.on('console', (message) => (probeLog.console as string[]).push(`${message.type()}: ${message.text().slice(0, 300)}`));
+  page.on('response', (response) => { if (response.url().includes('/v1/objects')) (probeLog.responses as unknown[]).push({ url: response.url(), status: response.status(), headers: response.headers() }); });
+  page.on('requestfailed', (request) => (probeLog.failures as unknown[]).push({ url: request.url(), failure: request.failure()?.errorText }));
+  try {
+    await expect(decodedFrame, 'the preview contains the fixture media source').toHaveCount(1, CEILING);
+  } catch (error) {
+    const fs = await import('node:fs');
+    fs.mkdirSync('test-results/probe', { recursive: true });
+    probeLog.surfaceHtml = (await preview.evaluate((node) => node.outerHTML).catch((e) => `unavailable: ${e}`)).toString().slice(0, 20000);
+    probeLog.bodyTestIds = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid]')).map((node) => node.getAttribute('data-testid'))).catch(() => []);
+    fs.writeFileSync('test-results/probe/probe.json', JSON.stringify(probeLog, null, 2));
+    await page.screenshot({ path: 'test-results/probe/page.png', fullPage: true }).catch(() => undefined);
+    throw error;
+  }
+  const fsOk = await import('node:fs');
+  fsOk.mkdirSync('test-results/probe', { recursive: true });
+  fsOk.writeFileSync('test-results/probe/probe.json', JSON.stringify(probeLog, null, 2));
   await expect(decodedFrame).toHaveAttribute('data-preview-media-src', mediaUrl);
   await expect(decodedFrame, 'Chromium decoded the fixture media').toHaveAttribute('data-preview-decoded-frame', 'true');
   await expect(renderedClip, 'one fixture media surface is rendered').toHaveCount(1);

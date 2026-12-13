@@ -301,7 +301,8 @@ async function launchFixture(overrides = {}) {
   mkdirSync(realmRoot);
   const credential = join(fixture, 'astrid.json');
   writeFileSync(credential, JSON.stringify({ version: 1, scope: 'astrid', actor_id: actorId, token }), { mode: 0o600 });
-  const catalog = join(fixture, 'catalog.json');
+  const catalog = join(fixture, 'runtime', 'catalog.json');
+  mkdirSync(join(fixture, 'runtime'), { recursive: true });
   writeFileSync(catalog, JSON.stringify({
     selected_realm_id: realmId,
     realms: [{ realm_id: realmId, source_profile: 'astrid', data_root: realmRoot }],
@@ -345,7 +346,7 @@ async function launchFixture(overrides = {}) {
   // The Runtime's browser door: a stand-in listener on its own port, recorded in discovery as the hosted page's door.
   const door = createServer((_req, res) => { res.writeHead(404); res.end(); });
   await listenOnTestPort(door);
-  const discovery = join(fixture, 'discovery.json');
+  const discovery = join(fixture, 'runtime', 'discovery.json');
   const discoveryDocument = JSON.stringify({
     endpoint: `http://127.0.0.1:${runtime.address().port}`,
     credential_file: credential,
@@ -381,7 +382,7 @@ async function launchFixture(overrides = {}) {
     USERPROFILE: fixture,
     LOCALAPPDATA: join(fixture, 'AppData', 'Local'),
     XDG_DATA_HOME: join(fixture, '.local', 'share'),
-    ASTRID_WORKSPACE_DISCOVERY: discovery,
+    ASTRID_RUNTIME_DATA_ROOT: fixture,
     ASTRID_APP_LOOPBACK_ORIGIN: '',
     ASTRID_APP_HOSTED_ORIGIN_CONFIG: overrides.hostedOriginConfigPath ?? hostedConfig,
     PATH: noSpawnBin,
@@ -473,7 +474,7 @@ test('local launcher binds the selected Astrid product credential and profile be
   const fixture = await launchFixture();
   try {
     const valid = await run(['--check', '--hosted-origin', 'https://hosted.test'], fixture.env);
-    assert.equal(valid.code, 0); assert.equal(valid.stdout, 'Astrid is ready.\n'); assert(!valid.stdout.includes(fixture.token));
+    assert.equal(valid.code, 0); assert.equal(valid.stdout, `Data root: ${fixture.fixture}\nAstrid is ready.\n`); assert(!valid.stdout.includes(fixture.token));
     assert.deepEqual(fixture.requests.map(({ method, path }) => `${method} ${path}`), [
       'GET /v1/health', 'POST /v1/handshake', 'GET /v1/realm',
     ]);
@@ -493,6 +494,35 @@ test('local launcher binds the selected Astrid product credential and profile be
     assert.equal(offline.stderr.split('\n')[0], "Astrid's engine isn't running. Start it first: astrid-runtime up --profile astrid");
     assert.match(offline.stderr.split('\n')[1], /^Details: .*HTTP 503/);
     assert(!offline.stderr.includes('dev:local:'), offline.stderr);
+  } finally { await fixture.close(); }
+});
+
+test('--check names the selected data root on the first output line', async () => {
+  const fixture = await launchFixture();
+  try {
+    const result = await run(['--check'], fixture.env);
+    assert.equal(result.code, 0, result.stderr);
+    const firstLine = result.stdout.split('\n')[0];
+    assert(firstLine.includes(fixture.fixture), result.stdout);
+    assert(!result.stdout.includes(fixture.token));
+  } finally { await fixture.close(); }
+});
+
+test('stray legacy workspace selectors are refused with the canonical data-root guidance', async () => {
+  const fixture = await launchFixture();
+  try {
+    for (const env of [
+      { ASTRID_SUPPORT_ROOT: join(fixture.fixture, 'stray-support-root') },
+      { ASTRID_WORKSPACE_DISCOVERY: join(fixture.fixture, 'stray-support-root', 'runtime', 'discovery.json') },
+    ]) {
+      const result = await run(['--check'], { ...fixture.env, ...env });
+      assert.equal(result.code, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /ASTRID_(SUPPORT_ROOT|WORKSPACE_DISCOVERY)/);
+      assert.match(result.stderr, /--data-root/);
+      assert.match(result.stderr, /ASTRID_RUNTIME_DATA_ROOT/);
+      assert.equal(existsSync(fixture.spawnMarker), false);
+      assert(!result.stderr.includes(fixture.token));
+    }
   } finally { await fixture.close(); }
 });
 
@@ -529,12 +559,51 @@ test('local launcher rejects credential, profile, and Runtime identity substitut
 });
 
 
+test('install record prefers r1_data_root over data_root, like the Runtime', () => {
+  const home = mkdtempSync(join(tmpdir(), 'astrid-install-record-'));
+  temporaryDirectories.push(home);
+  const programParent = join(home, '.local', 'share');
+  mkdirSync(programParent, { recursive: true });
+  writeFileSync(join(programParent, 'astrid-install.json'), JSON.stringify({
+    owner: 'haus.astrid.runtime', r1_data_root: '/selected/r1-root', data_root: '/selected/old-root',
+  }));
+  assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/r1-root');
+  assert.equal(resolveWorkspaceDiscoveryPath({ platform: 'linux', env: {}, home }), '/selected/r1-root/runtime/discovery.json');
+  writeFileSync(join(programParent, 'astrid-install.json'), JSON.stringify({
+    owner: 'haus.astrid.runtime', r1_data_root: '', data_root: '/selected/old-root',
+  }));
+  assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/old-root');
+});
+
+test('legacy support-root and discovery values cannot select a workspace on their own', () => {
+  const home = '/home/fixture';
+  const guidance = (name) => (error) => error instanceof Error
+    && error.message.includes(name)
+    && error.message.includes('--data-root')
+    && error.message.includes('ASTRID_RUNTIME_DATA_ROOT');
+  assert.throws(
+    () => resolveWorkspaceDiscoveryPath({ home, env: {}, platform: 'linux', supportRoot: '/isolated/root' }),
+    guidance('ASTRID_SUPPORT_ROOT'),
+  );
+  assert.throws(
+    () => resolveWorkspaceDiscoveryPath({ home, env: {}, platform: 'linux', discovery: '/isolated/runtime/discovery.json' }),
+    guidance('ASTRID_WORKSPACE_DISCOVERY'),
+  );
+  // A legacy value that merely agrees with the canonical selection is harmless.
+  assert.equal(
+    resolveWorkspaceDiscoveryPath({ home, dataRoot: '/selected/root', supportRoot: '/selected/root' }),
+    '/selected/root/runtime/discovery.json',
+  );
+});
+
 test('Runtime discovery selection ignores source checkout and rejects ambiguous roots', () => {
   const home = '/home/fixture';
   assert.equal(resolveWorkspaceDiscoveryPath({ home, env: {}, platform: 'linux' }), '/home/fixture/.local/share/astrid-runtime/runtime/discovery.json');
   assert.equal(resolveWorkspaceDiscoveryPath({ home, supportRoot: '/selected/root', dataRoot: '/selected/root' }), '/selected/root/runtime/discovery.json');
-  assert.equal(resolveWorkspaceDiscoveryPath({ home, discovery: '/selected/discovery.json', supportRoot: '/unused/root' }), '/selected/discovery.json');
-  assert.throws(() => resolveWorkspaceDiscoveryPath({ home, supportRoot: '/one', dataRoot: '/two' }), /different roots/);
+  assert.equal(resolveWorkspaceDiscoveryPath({ home, discovery: '/selected/root/runtime/discovery.json', dataRoot: '/selected/root' }), '/selected/root/runtime/discovery.json');
+  assert.throws(() => resolveWorkspaceDiscoveryPath({ home, discovery: '/selected/discovery.json', supportRoot: '/unused/root' }), /ASTRID_SUPPORT_ROOT/);
+  assert.throws(() => resolveWorkspaceDiscoveryPath({ home, discovery: '/selected/discovery.json' }), /ASTRID_WORKSPACE_DISCOVERY/);
+  assert.throws(() => resolveWorkspaceDiscoveryPath({ home, supportRoot: '/one', dataRoot: '/two' }), /ASTRID_SUPPORT_ROOT/);
   assert.throws(() => resolveWorkspaceDiscoveryPath({ home, discovery: 'relative/discovery.json' }), /absolute path/);
 });
 
@@ -719,12 +788,12 @@ function runtimeCliCalls(fixture) {
 }
 
 // What a person sees on a healthy start: three lines and the address, nothing else.
-const HEALTHY_OUTPUT = (origin) => ['Starting Astrid…', '', `  Open ${origin}`, '', OPEN_BLOCK_END, ''].join('\n');
+const HEALTHY_OUTPUT = (origin, dataRoot) => [`Data root: ${dataRoot}`, 'Starting Astrid…', '', `  Open ${origin}`, '', OPEN_BLOCK_END, ''].join('\n');
 
 test('a healthy start prints exactly the Open block, once Astrid is reachable, and nothing else', async () => {
   const started = await startLauncher({ configuredOrigin: 'https://hosted.test' });
   try {
-    assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`));
+    assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture));
     assert.equal(started.stderr, '');
     // npm is asked to be silent, and Vite to log warnings only.
     const spawned = readFileSync(started.spawnLog, 'utf8').split('\n').filter(Boolean);
@@ -752,8 +821,8 @@ test('--verbose prints the technical lines after the Open block, and ASTRID_VERB
         until: (stdout) => stdout.includes(OPEN_BLOCK_END) && stdout.includes('browser door') && stdout.includes('fake-npm run dev --') && stdout.includes('Runtime discovery proxy listening'),
       });
       const { stdout } = started;
-      assert(stdout.startsWith(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`)), stdout);
-      const rest = stdout.slice(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`).length);
+      assert(stdout.startsWith(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture)), stdout);
+      const rest = stdout.slice(HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture).length);
       assert.match(rest, /workspace\.v1 runtime healthy at http:\/\/127\.0\.0\.1:\d+; Astrid App will use port \d+/);
       assert(rest.includes('Runtime discovery proxy listening on 127.0.0.1:'), rest);
       assert(rest.includes(`browser door ${doorEndpoint} for https://hosted.test`), rest);
@@ -852,7 +921,7 @@ test('a second launcher for the same Astrid says so, prints the same Open block,
     writeFileSync(first.spawnLog, '');
     const second = await launcherEnds({ fixture: first.fixture, env: { PORT: first.env.PORT } });
     assert.equal(second.code, 0, second.stderr);
-    assert.equal(second.stdout, ['Astrid is already running in another window.', '', `  Open http://127.0.0.1:${first.env.PORT}/tools/video-editor`, '', OPEN_BLOCK_END, ''].join('\n'));
+    assert.equal(second.stdout, [`Data root: ${first.fixture.fixture}`, 'Astrid is already running in another window.', '', `  Open http://127.0.0.1:${first.env.PORT}/tools/video-editor`, '', OPEN_BLOCK_END, ''].join('\n'));
     assert.equal(second.stderr, '');
     assert.equal(second.spawned, '', 'no discovery proxy, ACP bridge or Vite for the second launcher');
   } finally { await first.stop(); }
@@ -923,7 +992,7 @@ test('a failed app start recommends a portable verbose npm command', async () =>
 test('a machine without Astrid set up points to the install guide, and every error line names Astrid once', async () => {
   const fixture = await launchFixture();
   try {
-    const result = await run(['--check'], { ...fixture.env, ASTRID_WORKSPACE_DISCOVERY: join(fixture.fixture, 'no-such-dir', 'discovery.json') });
+    const result = await run(['--check'], { ...fixture.env, ASTRID_RUNTIME_DATA_ROOT: join(fixture.fixture, 'no-such-dir') });
     assert.equal(result.code, 1);
     const lines = result.stderr.split('\n');
     assert.equal(lines[0], "Astrid isn't set up on this computer yet. Install guide: https://github.com/banodoco/astrid-agent/blob/main/docs/setup/local-source-install.md");
@@ -1025,7 +1094,7 @@ test('health and handshake schema mismatches include A1 source action and stop b
 });
 
 function assertOpenAfterStart(started) {
-  assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`));
+  assert.equal(started.stdout, HEALTHY_OUTPUT(`http://127.0.0.1:${started.env.PORT}/tools/video-editor`, started.fixture.fixture));
 }
 
 test('the launcher leaves agent chat registration and lifecycle to the Runtime', async () => {
@@ -1203,7 +1272,6 @@ process.exit(result.status ?? 1);
         ASTRID_RUNTIME_PYTHON: runtimePython,
         ASTRID_RUNTIME_SOURCE_MANIFEST: sourceManifest,
         ASTRID_CHECKOUT: astridCheckout,
-        ASTRID_WORKSPACE_DISCOVERY: join(dataRoot, 'runtime', 'discovery.json'),
       },
     });
     assert.deepEqual(runtimeCliCalls(fixture).map(({ action }) => action), ['up']);
@@ -1224,7 +1292,7 @@ test('a Runtime data root conflicting with legacy discovery is rejected before a
     const result = await launcherEnds({
       fixture,
       args: ['--check'],
-      env: { ASTRID_RUNTIME_DATA_ROOT: join(fixture.fixture, 'other-data-root') },
+      env: { ASTRID_RUNTIME_DATA_ROOT: join(fixture.fixture, 'other-data-root'), ASTRID_WORKSPACE_DISCOVERY: fixture.discovery },
     });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /ASTRID_WORKSPACE_DISCOVERY and ASTRID_RUNTIME_DATA_ROOT select different roots/);
@@ -1309,7 +1377,6 @@ test('live protocol, schema and scope incompatibilities stop before app start wi
         writeFileSync(join(discoveryDirectory, 'catalog.json'), readFileSync(fixture.catalog, 'utf8'));
         const shellQuote = (value) => `'${value.replaceAll("'", "'\"'\"'")}'`;
         runtimeEnv.ASTRID_RUNTIME_DATA_ROOT = dataRoot;
-        runtimeEnv.ASTRID_WORKSPACE_DISCOVERY = join(discoveryDirectory, 'discovery.json');
         runtimeEnv.ASTRID_RUNTIME_CHECKOUT = runtimeCheckout;
         runtimeEnv.ASTRID_RUNTIME_PYTHON = runtimePython;
         runtimeEnv.ASTRID_RUNTIME_SOURCE_MANIFEST = sourceManifest;

@@ -43,6 +43,17 @@ describe('the supported local editor command', () => {
     expect(resolveWorkspaceDiscoveryPath({ home, dataRoot: '/explicit/workspace', platform: 'darwin', env: {} })).toBe('/explicit/workspace/runtime/discovery.json');
   });
 
+  it('prefers the Release 1 moved root when the install record has both roots', () => {
+    const { dataRoot } = installation();
+    const home = join(dataRoot, 'home');
+    const programParent = join(home, '.local', 'share');
+    mkdirSync(programParent, { recursive: true });
+    writeFileSync(join(programParent, 'astrid-install.json'), JSON.stringify({
+      owner: 'haus.astrid.runtime', r1_data_root: '/selected/r1-root', data_root: '/selected/old-root',
+    }));
+    expect(resolveWorkspaceDiscoveryPath({ home, platform: 'linux', env: {} })).toBe(join('/selected/r1-root', 'runtime', 'discovery.json'));
+  });
+
   it('reports a broken installer workspace record rather than selecting a different workspace', () => {
     const { dataRoot } = installation();
     const home = join(dataRoot, 'home');

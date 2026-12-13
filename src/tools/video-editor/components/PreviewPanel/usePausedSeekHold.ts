@@ -12,9 +12,54 @@ interface ActiveHold {
   raf: number | null;
 }
 
-const isVisible = (element: Element) => {
+// Remotion premounts upcoming clips hidden (display: none, or opacity 0) and frozen at their first frame; their
+// pictures and decoded-frame markers say nothing about the frame on screen.
+const isShown = (element: Element, stage: Element) => {
   const check = (element as Element & { checkVisibility?: (options?: object) => boolean }).checkVisibility;
-  return typeof check === 'function' ? check.call(element, { opacityProperty: true, visibilityProperty: true }) : true;
+  if (typeof check === 'function') return check.call(element, { opacityProperty: true, visibilityProperty: true });
+  for (let node: Element | null = element; node && node !== stage; node = node.parentElement) {
+    if (node instanceof HTMLElement && node.hidden) return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+  }
+  return true;
+};
+
+// A marker span is itself `hidden`; its clip's visibility is its parent's.
+const isMarkerShown = (marker: Element, stage: Element) => {
+  const parent = marker.parentElement;
+  return !parent || parent === stage || isShown(parent, stage);
+};
+
+type Picture = HTMLCanvasElement | HTMLImageElement | HTMLVideoElement;
+
+const intrinsicSize = (picture: Picture) => (
+  picture instanceof HTMLImageElement ? { width: picture.naturalWidth, height: picture.naturalHeight }
+    : picture instanceof HTMLVideoElement ? { width: picture.videoWidth, height: picture.videoHeight }
+      : { width: picture.width, height: picture.height }
+);
+
+// Draws a picture where it shows inside its element box, honouring object-fit (clips use contain).
+const drawFitted = (context: CanvasRenderingContext2D, picture: Picture, box: { x: number; y: number; width: number; height: number }) => {
+  const fit = window.getComputedStyle(picture).objectFit;
+  const source = intrinsicSize(picture);
+  if ((fit !== 'contain' && fit !== 'cover' && fit !== 'scale-down') || source.width <= 0 || source.height <= 0) {
+    context.drawImage(picture, box.x, box.y, box.width, box.height);
+    return;
+  }
+  const containScale = Math.min(box.width / source.width, box.height / source.height);
+  const scale = fit === 'cover' ? Math.max(box.width / source.width, box.height / source.height)
+    : fit === 'scale-down' ? Math.min(1, containScale) : containScale;
+  const width = source.width * scale;
+  const height = source.height * scale;
+  if (fit !== 'cover') {
+    context.drawImage(picture, box.x + (box.width - width) / 2, box.y + (box.height - height) / 2, width, height);
+    return;
+  }
+  const cropWidth = box.width / scale;
+  const cropHeight = box.height / scale;
+  context.drawImage(picture, (source.width - cropWidth) / 2, (source.height - cropHeight) / 2, cropWidth, cropHeight,
+    box.x, box.y, box.width, box.height);
 };
 
 /**
@@ -45,10 +90,10 @@ export function usePausedSeekHold(stageRef: RefObject<HTMLElement | null>, holdH
     const hold = holdRef.current;
     const stage = stageRef.current;
     if (!hold || !stage) return;
-    const markers = [...stage.querySelectorAll('[data-preview-decoded-frame]')];
+    const markers = [...stage.querySelectorAll('[data-preview-decoded-frame]')].filter(marker => isMarkerShown(marker, stage));
     const presented = markers.some(marker => marker.getAttribute('data-preview-decoded-frame') === 'true'
       && marker.getAttribute('data-preview-presented-frame') === String(hold.targetFrame));
-    const failed = stage.querySelector('[data-media-state="error"]') !== null;
+    const failed = [...stage.querySelectorAll('[data-media-state="error"]')].some(element => isShown(element, stage));
     if (presented || failed || markers.length === 0) releaseHold();
   }, [releaseHold, stageRef]);
 
@@ -73,14 +118,14 @@ export function usePausedSeekHold(stageRef: RefObject<HTMLElement | null>, holdH
     context.setTransform(scale, 0, 0, scale, 0, 0);
     let drew = false;
     // Document order approximates paint order for the stage's stacked clip layers.
-    for (const picture of stage.querySelectorAll<HTMLCanvasElement | HTMLImageElement | HTMLVideoElement>('canvas, img, video')) {
+    for (const picture of stage.querySelectorAll<Picture>('canvas, img, video')) {
       if (picture instanceof HTMLImageElement && !picture.complete) continue;
       if (picture instanceof HTMLVideoElement && picture.readyState < 2) continue;
       if (picture instanceof HTMLCanvasElement && (picture.width === 0 || picture.height === 0)) continue;
       const rect = picture.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0 || !isVisible(picture)) continue;
+      if (rect.width <= 0 || rect.height <= 0 || !isShown(picture, stage)) continue;
       try {
-        context.drawImage(picture, rect.left - hostRect.left, rect.top - hostRect.top, rect.width, rect.height);
+        drawFitted(context, picture, { x: rect.left - hostRect.left, y: rect.top - hostRect.top, width: rect.width, height: rect.height });
         drew = true;
       } catch {
         // An undecodable picture is skipped; the rest still hold.

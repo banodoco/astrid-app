@@ -132,6 +132,25 @@ export function timelineOccurrenceHardDurationMs(
 }
 
 /**
+ * The occurrence row a shot-timeline edit writes (SWN-4b). A use whose
+ * authored row is below its pre-edit content extent is a cut: it keeps its
+ * row, shortened only if the new content is shorter. Any other use (no valid
+ * row, or a row at or above the old extent) follows the new content extent.
+ * The same-lane blocker is applied by the caller.
+ */
+export function timelineEditOccurrenceDurationMs(
+  authoredDurationMs: unknown,
+  oldContentExtentMs: number,
+  newContentExtentMs: number,
+): number {
+  const authored = Number(authoredDurationMs);
+  const hasAuthoredWindow = Number.isInteger(authored) && authored > 0;
+  return hasAuthoredWindow && authored < oldContentExtentMs
+    ? Math.min(authored, newContentExtentMs)
+    : newContentExtentMs;
+}
+
+/**
  * Content-derived duration capped at the authored window and at the next
  * same-lane hard blocker. The authored duration only shortens the window:
  * a window at or above the content extent leaves the projection unchanged.

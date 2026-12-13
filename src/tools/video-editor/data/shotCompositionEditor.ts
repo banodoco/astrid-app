@@ -5,7 +5,7 @@ import {
 } from './shotComposition.ts';
 import { createShotCompositionAdapter } from './shotCompositionAdapter.ts';
 import { projectCanonicalComposition } from './shotCompositionProjection.ts';
-import { timelineContentExtentMs } from './shotCompositionTiming.ts';
+import { timelineContentExtentMs, timelineEditOccurrenceDurationMs } from './shotCompositionTiming.ts';
 import { remapDeclaredVisualPauseEdges } from './visualSeamContract.ts';
 
 type JsonObject = Record<string, unknown>;
@@ -279,10 +279,11 @@ export async function updateCanonicalShotRevision(
   const oldContentExtentMs = timelineContentExtentMs(sourceInternal?.timeline);
   let occurrenceDurationMs: number | undefined;
   if (patch.timeline) {
-    const newContentExtentMs = timelineContentExtentMs(patch.timeline);
-    occurrenceDurationMs = hasAuthoredWindow && authoredDurationMs < oldContentExtentMs
-      ? Math.min(authoredDurationMs, newContentExtentMs)
-      : newContentExtentMs;
+    occurrenceDurationMs = timelineEditOccurrenceDurationMs(
+      sourceOccurrence.duration_ms,
+      oldContentExtentMs,
+      timelineContentExtentMs(patch.timeline),
+    );
   } else if (patch.occurrenceDurationMs !== undefined) {
     occurrenceDurationMs = patch.occurrenceDurationMs;
   } else if (hasAuthoredWindow) {

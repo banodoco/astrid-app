@@ -46,7 +46,7 @@ import type {
 } from '@/tools/video-editor/types/index.ts';
 import {
   timelineContentExtentMs,
-  timelineOccurrenceEffectiveDurationMs,
+  timelineEditOccurrenceDurationMs,
 } from '@/tools/video-editor/data/shotCompositionTiming.ts';
 import { bridgeMediaUrl } from '@/shared/lib/media/bridgeMediaUrl.ts';
 import { assembleTimelineData, type TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
@@ -1182,21 +1182,20 @@ export function projectShotTimelineDraftComposition(
     && !Array.isArray(revision.internal_timeline_revision)
     ? revision.internal_timeline_revision as JsonObject
     : {};
+  const draftRowMs = timelineEditOccurrenceDurationMs(
+    occurrence.durationMs,
+    timelineContentExtentMs(internal.timeline),
+    extentMs,
+  );
   return {
     ...composition,
     occurrences: composition.occurrences.map((candidate) => candidate.occurrenceId === occurrenceId
       ? {
         ...candidate,
-        // The same window the canonical projection and publish admission
-        // read: content extent, capped at the next same-lane use and at the
-        // authored occurrence row. A cut use (row below its content) stays cut
-        // while the popup edits; the row itself is never rewritten here.
-        durationMs: timelineOccurrenceEffectiveDurationMs(
-          occurrence,
-          [],
-          hardLimitMs === undefined ? extentMs : Math.min(extentMs, hardLimitMs),
-          occurrence.durationMs,
-        ),
+        // The row publish will write (the SWN-4b writer's rule): a cut use
+        // (row below its pre-edit content) keeps its row, any other use
+        // follows the new content extent; capped at the next same-lane use.
+        durationMs: hardLimitMs === undefined ? draftRowMs : Math.min(draftRowMs, hardLimitMs),
         revision: {
           ...revision,
           internal_timeline_revision: { ...internal, timeline },

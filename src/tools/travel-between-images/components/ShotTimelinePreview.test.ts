@@ -188,7 +188,25 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorProvider.tsx', async () => {
           ...loaded.config,
           clips: loaded.config.clips.map((clip) => ({ ...clip, hold: (clip.hold ?? 0) + 0.1 })),
         }, loaded.configVersion).catch(presentEditorSaveFailure),
-      }, 'Edit and publish visible timeline'));
+      }, 'Edit and publish visible timeline'),
+      // A local editor draft (the store's active config changes, as the real
+      // editor's would) followed by its save through the provider.
+      ReactModule.createElement('button', {
+        type: 'button',
+        disabled: !loaded,
+        onClick: () => {
+          if (!loaded) return;
+          const grown = {
+            ...loaded,
+            config: {
+              ...loaded.config,
+              clips: loaded.config.clips.map((clip) => ({ ...clip, hold: (clip.hold ?? 0) + 1 })),
+            },
+          };
+          setLoaded(grown);
+          void dataProvider.saveTimeline(timelineId, grown.config, grown.configVersion).catch(presentEditorSaveFailure);
+        },
+      }, 'Grow visible timeline by one second and publish'));
   }
   return { VideoEditorProvider };
 });
@@ -583,6 +601,57 @@ describe('shot timeline popup persistence', () => {
     view.unmount();
     popupChrome.timelineLoadGate = null;
     await clearTimelineDraft(shotTimelineRecoveryId('document-primary', 'occ-1'));
+  });
+
+  async function growUseThroughPopup(graph: typeof fixture) {
+    const publish = vi.fn(async (request: { graph: unknown }) => request.graph);
+    const adapter = createShotCompositionAdapter({ load: vi.fn().mockResolvedValue(graph), publish });
+    const onDraft = vi.fn();
+    const view = render(React.createElement(ShotTimelinePreview, {
+      composition: adapter.prepare(graph),
+      occurrenceId: 'occ-1',
+      shotCompositionAdapter: adapter,
+      onCanonicalDraftProjectionChange: onDraft,
+    }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Grow visible timeline by one second and publish' })).toBeEnabled());
+    popupChrome.saveStatus = 'dirty';
+    fireEvent.click(screen.getByRole('button', { name: 'Grow visible timeline by one second and publish' }));
+    await waitFor(() => expect(onDraft).toHaveBeenCalled());
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    // The live draft emitted on the pre-publish head, before any acknowledgement.
+    const draft = onDraft.mock.calls.map(([call]) => call)
+      .find((call) => call.composition.headRevisionId === graph.primary_timeline.head.revision_id)!;
+    const draftWindowMs = (draft.composition.occurrences as Array<{ occurrenceId: string; durationMs: number }>)
+      .find((item) => item.occurrenceId === 'occ-1')!.durationMs;
+    const publishedRowMs = (publish.mock.calls[0]![0].graph as typeof fixture).occurrences
+      .find((row) => row.occurrence_id === 'occ-1')!.duration_ms;
+    view.unmount();
+    await clearTimelineDraft(shotTimelineRecoveryId('document-primary', 'occ-1'));
+    return { draftWindowMs, publishedRowMs };
+  }
+
+  it('previews a growing use that is not cut at its new extent, as publish writes it', async () => {
+    // Fixture occ-1: row 2000 equals its 2000 ms content, next use at 4000.
+    const graph = JSON.parse(JSON.stringify(fixture)) as typeof fixture;
+    graph.primary_timeline.head.revision_id = 'head-grow-uncut';
+    const { draftWindowMs, publishedRowMs } = await growUseThroughPopup(graph);
+    expect(publishedRowMs).toBe(3000);
+    expect(draftWindowMs).toBe(publishedRowMs);
+  });
+
+  it('previews a growing cut use at its kept row, as publish writes it', async () => {
+    // occ-1 is cut: row 2500 below a 3000 ms extent; growing to 4000 keeps 2500.
+    const graph = JSON.parse(JSON.stringify(fixture)) as typeof fixture;
+    graph.primary_timeline.head.revision_id = 'head-grow-cut';
+    const revision = graph.shot_revisions.find((candidate) => candidate.shot_id === 'shot-alpha' && candidate.revision_id === 'rev-a')!;
+    for (const clip of revision.internal_timeline_revision.timeline.clips) clip.duration_ms = 3000;
+    graph.occurrences.find((row) => row.occurrence_id === 'occ-1')!.duration_ms = 2500;
+    const pauses = graph.parent_composition.config.app.visualSeamContract.gaps
+      .filter((gap) => gap.kind === 'pause' && gap.track === 'video');
+    pauses[0]!.startFrame = 75;
+    const { draftWindowMs, publishedRowMs } = await growUseThroughPopup(graph);
+    expect(publishedRowMs).toBe(2500);
+    expect(draftWindowMs).toBe(publishedRowMs);
   });
 
   it('adopts H1 through the real query/provider path, then publishes the immediate edit against H1 without remounting', async () => {

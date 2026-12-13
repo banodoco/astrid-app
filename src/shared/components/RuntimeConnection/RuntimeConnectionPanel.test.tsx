@@ -21,13 +21,13 @@ vi.mock('@/shared/lib/updates/useInstallerUpdate.ts', async (importOriginal) => 
 });
 
 /** A behind/equal/ahead release status for the update-needed card, as `checkHostedUpdate` builds it. */
-function setInstallerStatus(installedRelease: number, servedRelease: number, installType: string) {
+function setInstallerStatus(installedRelease: number, servedRelease: number, installType: string, managedBy: string | null = null) {
   installerMock.value = {
     health: null, status: null, pending: false, error: null, fresh: false,
     restartRequired: false, refusalCode: null, updated: null,
     releaseStatus: {
       release: installedRelease, app: 'current', servedRelease, servedApp: 'served',
-      behind: installedRelease < servedRelease, managedBy: null, installedReleaseKnown: true,
+      behind: installedRelease < servedRelease, managedBy, installedReleaseKnown: true,
       resolution: { installedRelease, servedRelease, releaseBehind: installedRelease < servedRelease },
     },
     installType, available: false, updateReason: undefined, refresh: async () => {}, start: async () => {},
@@ -439,6 +439,33 @@ describe('RuntimeConnectionPanel', () => {
     expect(screen.getByText('update your checkouts')).toBeInTheDocument();
     expect(screen.queryByRole('code')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: COPY.agent.commandCopy })).not.toBeInTheDocument();
+  });
+
+  it('keeps a real source checkout (release 0, managed_by source) on its checkouts path whatever the release numbers', () => {
+    // Served 0 makes the numbers equal, so only the explicit source handling reaches the checkouts card.
+    setInstallerStatus(0, 0, 'source', 'source');
+    panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: false }));
+
+    expect(screen.getByText('update your checkouts')).toBeInTheDocument();
+    expect(screen.queryByRole('code')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: COPY.agent.commandCopy })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download diagnostics' })).not.toBeInTheDocument();
+    expect(shownText()).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+  });
+
+  it('shows the newer card and no update or downgrade when installed is ahead (5 vs 4)', () => {
+    setInstallerStatus(5, 4, 'installer');
+    panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: false }));
+
+    expect(screen.getByRole('heading', { name: 'Astrid on this computer is newer' })).toBeInTheDocument();
+    expect(screen.getByText(/newer than astrid\.haus/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: COPY_FOR_AGENT_ACTION })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download diagnostics' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('code')).not.toBeInTheDocument();
+    expect(shownText()).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+    expect(shownText()).not.toContain('update your checkouts');
+    expect(shownText()).not.toContain('Update in Pinokio');
   });
 
   it('offers no update and offers diagnostics when the update direction is unknown', () => {

@@ -13,7 +13,7 @@ import { SetupBlock } from './SetupBlock.tsx';
 import { BackButton, CardDisclosure, EditorCard, EditorCardFoot } from './EditorCard.tsx';
 import { EditorCardLayer } from './EditorCardLayer.tsx';
 import { CopyRefusedInstructions } from './CopyRefusedInstructions.tsx';
-import { PINOKIO_INSTALL_COPY, pinokioReconnectInstructions, RUNTIME_CONNECTION_COPY as COPY, updateDirectionOf, updateNeededSentence, withBrowser, withOrigin } from './copy.ts';
+import { PINOKIO_INSTALL_COPY, pinokioReconnectInstructions, RUNTIME_CONNECTION_COPY as COPY, updateDirectionForStatus, updateNeededSentence, withBrowser, withOrigin } from './copy.ts';
 import { DownloadDiagnosticsButton } from './DownloadDiagnosticsButton.tsx';
 import { detectInstallScenario } from '@/pages/Home/installScenario.ts';
 import { linkForSupportedBrowser } from '@/integrations/runtime/autoConnectRequest.ts';
@@ -354,11 +354,10 @@ function UpdateNeededCard({ connection, onBack }: { readonly connection: Runtime
   const { updateNeeded } = COPY;
   const releaseStatus = operation.releaseStatus;
   // Direction comes from the raw resolution numbers, never the display fallback release: a missing or
-  // malformed installed number is unknown, not behind (no status yet is unknown too).
-  const direction = !releaseStatus || releaseStatus.installedReleaseKnown === false ? 'unknown' as const
-    : updateDirectionOf(
-      releaseStatus.resolution ? releaseStatus.resolution.installedRelease : releaseStatus.release,
-      releaseStatus.resolution ? releaseStatus.resolution.servedRelease : releaseStatus.servedRelease);
+  // malformed installed number is unknown, not behind (no status yet is unknown too). A source checkout
+  // always reports release 0, so its numbers can never prove it behind; source keeps its "update your
+  // checkouts" path on the mismatch alone, whatever the release numbers say.
+  const direction = operation.installType === 'source' ? 'behind' as const : updateDirectionForStatus(releaseStatus);
   // Only a known-behind release turns the mismatch into the schema update card. Equal and unknown get the
   // capability kind, which lets `resolveUpdate` show its no-action error card; ahead resolves to the newer
   // card before compatibility is read. The mismatch alone never offers an update or a downgrade.

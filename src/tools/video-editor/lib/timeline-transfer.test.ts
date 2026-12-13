@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { classifyPairedRoute } from '../../../../config/vite/pairedRoutePolicy.ts';
 import { readStoredZip, writeStoredZip } from './timeline-transfer-zip.ts';
 import { backupShareChoice, deriveShareSelection, exportTimelineArchive, importTimelineArchive, initialShareChoice, shareChoiceDocumentIds, shareChoiceEntries, shareSelectionFingerprint, uniqueTimelineName, type ShareSelectionChoice, type ShareSelectionSummary } from './timeline-transfer.ts';
@@ -619,14 +619,61 @@ describe('timeline transfer workflows', () => {
       expect(within(screen.getByRole('list', { name: 'Archive entries' })).getAllByRole('listitem')).toHaveLength(5);
     });
 
-    it('resets its checkboxes for a second export request', async () => {
-      const { ShareSelectionDialog } = await dialogModule();
+    /** Mount the page's own request wiring (useShareSelectionRequests) and expose its confirm callback. */
+    async function mountShareRequests() {
+      const { useShareSelectionRequests } = await dialogModule();
+      const handle: { confirm?: (summary: ShareSelectionSummary) => Promise<ShareSelectionChoice | null> } = {};
+      function Harness() {
+        const { confirmShareSelection, shareSelectionDialog } = useShareSelectionRequests();
+        handle.confirm = confirmShareSelection;
+        return shareSelectionDialog;
+      }
+      render(React.createElement(Harness));
+      return (summary: ShareSelectionSummary) => {
+        let pending!: Promise<ShareSelectionChoice | null>;
+        act(() => { pending = handle.confirm!(summary); });
+        return pending;
+      };
+    }
+
+    it('resets its checkboxes for a second export request through the page request wiring', async () => {
+      const confirm = await mountShareRequests();
       const summary = deriveShareSelection(sharePlan(), 'Film');
-      const { rerender } = render(React.createElement(ShareSelectionDialog, { key: 1, request: { id: 1, summary, resolve: () => undefined }, onResolve: () => undefined }));
+      const first = confirm(summary);
       fireEvent.click(screen.getByRole('checkbox', { name: /doc-draft/ }));
       expect(screen.getByRole('checkbox', { name: /doc-draft/ })).toHaveAttribute('aria-checked', 'true');
-      rerender(React.createElement(ShareSelectionDialog, { key: 2, request: { id: 2, summary, resolve: () => undefined }, onResolve: () => undefined }));
+      const second = confirm(summary);
+      // The newer request cancels the older one and opens from its own defaults.
+      await expect(first).resolves.toBeNull();
+      expect(screen.getAllByRole('checkbox', { name: /doc-draft/ })).toHaveLength(1);
       expect(screen.getByRole('checkbox', { name: /doc-draft/ })).toHaveAttribute('aria-checked', 'false');
+      expect(screen.getByRole('checkbox', { name: /doc-production/ })).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Export checked transcripts' }));
+      await expect(second).resolves.toEqual({ mode: 'referenced', extra: [] });
+      expect(screen.queryByRole('checkbox', { name: /doc-draft/ })).not.toBeInTheDocument();
+    });
+
+    it('resolves the request as cancelled when the dialog is closed with Escape', async () => {
+      const confirm = await mountShareRequests();
+      const pending = confirm(deriveShareSelection(sharePlan(), 'Film'));
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      await expect(pending).resolves.toBeNull();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('cancels a replaced request and clears only the current one', async () => {
+      const { replaceShareSelectionRequest, clearShareSelectionRequest } = await dialogModule();
+      const summary = deriveShareSelection(sharePlan(), 'Film');
+      const older = { id: 1, summary, resolve: vi.fn() };
+      const newer = { id: 2, summary, resolve: vi.fn() };
+      expect(replaceShareSelectionRequest(null, older)).toBe(older);
+      expect(replaceShareSelectionRequest(older, newer)).toBe(newer);
+      expect(older.resolve).toHaveBeenCalledWith(null);
+      expect(newer.resolve).not.toHaveBeenCalled();
+      // The older dialog finishing late must not clear the newer request.
+      expect(clearShareSelectionRequest(newer, older.id)).toBe(newer);
+      expect(clearShareSelectionRequest(newer, newer.id)).toBeNull();
+      expect(clearShareSelectionRequest(null, newer.id)).toBeNull();
     });
 
     it('exports every matching transcript through the complete-backup route', async () => {

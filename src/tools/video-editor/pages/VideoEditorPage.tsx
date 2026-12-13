@@ -231,6 +231,35 @@ export function ShareSelectionDialog({ request, onResolve }: { request: ShareSel
   );
 }
 
+/** A newer request replaces the current one, which resolves as cancelled. */
+export function replaceShareSelectionRequest(current: ShareSelectionRequest | null, next: ShareSelectionRequest): ShareSelectionRequest {
+  current?.resolve(null);
+  return next;
+}
+
+/** A finished dialog clears the request only while it is still the current one. */
+export function clearShareSelectionRequest(current: ShareSelectionRequest | null, finishedId: number): ShareSelectionRequest | null {
+  return current?.id === finishedId ? null : current;
+}
+
+/** The page's share-selection wiring: each request gets a new id, and the dialog is keyed to it. */
+export function useShareSelectionRequests() {
+  const [request, setRequest] = useState<ShareSelectionRequest | null>(null);
+  const nextId = useRef(0);
+  const confirmShareSelection = useCallback((summary: ShareSelectionSummary) => new Promise<ShareSelectionChoice | null>((resolve) => {
+    const id = ++nextId.current;
+    setRequest((current) => replaceShareSelectionRequest(current, { id, summary, resolve }));
+  }), []);
+  const shareSelectionDialog = request ? (
+    <ShareSelectionDialog
+      key={request.id}
+      request={request}
+      onResolve={() => setRequest((current) => clearShareSelectionRequest(current, request.id))}
+    />
+  ) : null;
+  return { confirmShareSelection, shareSelectionDialog };
+}
+
 type EditorProject = {
   slug: string;
   name: string;
@@ -377,12 +406,7 @@ export default function VideoEditorPage() {
   const timelineId = searchParams.get("timeline")?.trim() || null;
   const isHomeTool = isHomeToolPathActive(pathname, targetPath);
   const [selectorsOpen, setSelectorsOpen] = useState(false);
-  const [shareSelectionRequest, setShareSelectionRequest] = useState<ShareSelectionRequest | null>(null);
-  const shareSelectionRequestId = useRef(0);
-  const confirmShareSelection = useCallback((summary: ShareSelectionSummary) => new Promise<ShareSelectionChoice | null>((resolve) => {
-    const id = ++shareSelectionRequestId.current;
-    setShareSelectionRequest((current) => { current?.resolve(null); return { id, summary, resolve }; });
-  }), []);
+  const { confirmShareSelection, shareSelectionDialog } = useShareSelectionRequests();
   const runtimeDiscovery = useRuntimeEditorDiscovery({
     enabled: true, projectId, open: selectorsOpen,
   });
@@ -1128,13 +1152,7 @@ export default function VideoEditorPage() {
         </>
       )}
       <EditorTourSlot />
-      {shareSelectionRequest && (
-        <ShareSelectionDialog
-          key={shareSelectionRequest.id}
-          request={shareSelectionRequest}
-          onResolve={() => setShareSelectionRequest((current) => (current?.id === shareSelectionRequest.id ? null : current))}
-        />
-      )}
+      {shareSelectionDialog}
     </div>
   );
 }

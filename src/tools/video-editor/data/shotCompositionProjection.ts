@@ -500,11 +500,25 @@ function projectClip(
         : hasTrim
           ? Math.max(1, (rawTo - rawFrom) * 1000)
           : Math.max(1, occurrence.durationMs * speed);
-  const childGain = finiteNumber(rawClip.gain ?? rawClip.volume, 1);
+  const childGain = optionalFiniteNumber(rawClip.gain) ?? optionalFiniteNumber(rawClip.volume) ?? 1;
   const occurrenceGain = finiteNumber(occurrence.gain, 1);
-  const gain = childGain * occurrenceGain;
-  const muted = rawClip.muted === true || rawClip.mute === true || occurrence.muted === true;
-  const hasAuthoredGain = [rawClip.gain, rawClip.volume, occurrence.gain]
+  // RS1.6 spellings: child clips carry gain (canonical) or volume (editor
+  // form); occurrence rows carry gain and muted/mute. A child audio track
+  // level folds into its clips only when they merge into a parent audio
+  // lane, whose definition would otherwise discard it; lanes the child
+  // defines (new or collision-renamed) keep their track level untouched.
+  const clipTrackId = text(rawClip.track) ?? occurrence.trackId ?? 'video';
+  const parentLane = parentTracks.find((track) => track.id === clipTrackId);
+  const childLane = parentLane?.kind === 'audio' && isAudio
+    ? ((Array.isArray(childTimeline(occurrence).tracks) ? childTimeline(occurrence).tracks : []) as unknown[])
+      .map(record)
+      .find((track) => track?.id === clipTrackId)
+    : undefined;
+  const childTrackGain = optionalFiniteNumber(childLane?.volume);
+  const gain = childGain * occurrenceGain * (childTrackGain ?? 1);
+  const occurrenceMuted = occurrence.muted === true || (occurrence as { mute?: unknown }).mute === true;
+  const muted = rawClip.muted === true || rawClip.mute === true || occurrenceMuted || childLane?.muted === true;
+  const hasAuthoredGain = [rawClip.gain, rawClip.volume, occurrence.gain, childTrackGain]
     .some((value) => typeof value === 'number' && Number.isFinite(value));
   const sourceTrack = text(rawClip.track) ?? occurrence.trackId ?? 'video';
   const parentTrack = parentTracks.find((track) => track.id === sourceTrack);

@@ -1338,3 +1338,148 @@ it('projects four positionless opening images without inventing a child canvas',
   expect(projection.placementFindings.filter(finding => finding.scope === 'child' && finding.kind === 'canvas')).toEqual([]);
   expect(projection.placementFindings).toEqual(expect.arrayContaining([expect.objectContaining({scope: 'child', occurrenceId: 'occ-1', kind: 'canvas-not-required', source: 'no-canvas-dependent-scale-bake'})]));
 });
+
+// SWN-6 audio readings (SWN-5 vectors V1-V6 and V8, RS1.6 spellings; V7/bus out).
+describe('SWN-5 audio vectors in editor projection (SWN-6)', () => {
+  const audioBase = (tracks: Array<Record<string, unknown>>) => ({
+    output: { resolution: '1920x1080', fps: 24, file: 'audio.mp4' },
+    tracks,
+    clips: [],
+    registry: {},
+  }) as unknown as ResolvedTimelineConfig;
+
+  function singleAudioOccurrence(
+    clip: Record<string, unknown>,
+    track: Record<string, unknown> = { id: 'audio', kind: 'audio', label: 'Audio' },
+  ): PreparedShotComposition {
+    const source = withOccurrenceRevision(prepared, 0, (timeline) => ({
+      ...timeline,
+      tracks: [{ id: 'video', kind: 'visual', label: 'Video' }, track],
+      clips: [
+        { id: 'v1', clip_type: 'media', track: 'video', at_ms: 0, duration_ms: 2000, asset_id: 'alpha-image' },
+        { id: 'a1', clip_type: 'media', track: 'audio', at_ms: 0, duration_ms: 2000, asset_id: 'alpha-audio', ...clip },
+      ],
+    }));
+    return { ...source, occurrences: source.occurrences.slice(0, 1) };
+  }
+
+  function withOccurrenceAudio(source: PreparedShotComposition, audio: Record<string, unknown>): PreparedShotComposition {
+    return {
+      ...source,
+      occurrences: source.occurrences.map((occurrence) => ({ ...occurrence, ...audio })),
+    } as PreparedShotComposition;
+  }
+
+  const parentLanes = [
+    { id: 'video', kind: 'visual', label: 'Parent video' },
+    { id: 'audio', kind: 'audio', label: 'Parent audio' },
+  ];
+
+  it('V1 multiplies child clip gain by occurrence gain', () => {
+    const source = withOccurrenceAudio(singleAudioOccurrence({ gain: 0.5 }), { gain: 0.8 });
+    const clip = projectCanonicalComposition(source, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1');
+    expect(clip).toMatchObject({ volume: 0.4, app: { canonicalTiming: { gain: 0.4, muted: false } } });
+  });
+
+  it('V2 reads the editor-form child volume spelling (RS1.6)', () => {
+    const source = withOccurrenceAudio(singleAudioOccurrence({ volume: 0.5 }), { gain: 0.8 });
+    const clip = projectCanonicalComposition(source, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1');
+    expect(clip).toMatchObject({ volume: 0.4, app: { canonicalTiming: { gain: 0.4, muted: false } } });
+  });
+
+  it.each([['muted'], ['mute']])('V3 zeroes volume for child %s spelling', (spelling) => {
+    const source = withOccurrenceAudio(singleAudioOccurrence({ [spelling]: true }), { gain: 0.8 });
+    const clip = projectCanonicalComposition(source, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1');
+    expect(clip).toMatchObject({ volume: 0, app: { canonicalTiming: { gain: 0.8, muted: true } } });
+  });
+
+  it('V4 keeps two distinct revisions on their own row windows and occurrence gains', () => {
+    const graph = structuredClone(fixture);
+    const baseRevision = graph.shot_revisions.find((item) => item.shot_id === 'shot-alpha' && item.revision_id === 'rev-a')!;
+    const makeRevision = (revisionId: string) => {
+      const revision = structuredClone(baseRevision);
+      revision.shot_id = `shot-${revisionId}`;
+      revision.revision_id = revisionId;
+      revision.dependencies = [];
+      revision.timing = { duration_ms: 3000 };
+      const timeline = revision.internal_timeline_revision.timeline as { clips: Array<Record<string, unknown>> };
+      timeline.clips = timeline.clips.map((clip) => ({ ...clip, duration_ms: 3000 }));
+      return revision;
+    };
+    graph.shot_revisions = [makeRevision('rev-u1'), makeRevision('rev-u2')];
+    graph.occurrences = [
+      { occurrence_id: 'u1', parent_document_id: 'document-primary', shot_id: 'shot-rev-u1', revision_id: 'rev-u1', ordinal: 0, at_ms: 0, duration_ms: 3000, stable_deep_link: 'project/project-001/document/document-primary/shot/shot-rev-u1/revision/rev-u1/occurrence/u1', output_identity: 'project/project-001/document/document-primary/occurrence/u1/output/final-video' },
+      { occurrence_id: 'u2', parent_document_id: 'document-primary', shot_id: 'shot-rev-u2', revision_id: 'rev-u2', ordinal: 1, at_ms: 3000, duration_ms: 2500, gain: 0.5, stable_deep_link: 'project/project-001/document/document-primary/shot/shot-rev-u2/revision/rev-u2/occurrence/u2', output_identity: 'project/project-001/document/document-primary/occurrence/u2/output/final-video' },
+    ] as typeof graph.occurrences;
+    const composition = createShotCompositionAdapter({ load: async () => graph }).prepare(graph);
+    const projection = projectCanonicalComposition(composition, audioBase([{ id: 'video', kind: 'visual', label: 'Video' }]));
+    const framesOf = (id: string) => {
+      const clip = projection.config.clips.find((candidate) => candidate.id === id)!;
+      return [Math.round(clip.at * 24), Math.round((clip.at + getClipTimelineDuration(clip)) * 24)];
+    };
+    expect(framesOf('u1:alpha-audio')).toEqual([0, 72]);
+    expect(framesOf('u2:alpha-audio')).toEqual([72, 132]);
+    expect(projection.config.clips.find((clip) => clip.id === 'u1:alpha-audio')?.volume).toBeUndefined();
+    expect(projection.config.clips.find((clip) => clip.id === 'u2:alpha-audio')).toMatchObject({ volume: 0.5 });
+  });
+
+  it('V5 isolates a child audio lane colliding with a parent visual lane name', () => {
+    const source = withOccurrenceRevision(prepared, 0, (timeline) => ({
+      ...timeline,
+      tracks: [{ id: 'video', kind: 'audio', label: 'Child audio' }],
+      clips: [{ id: 'a1', clip_type: 'media', track: 'video', at_ms: 0, duration_ms: 2000, asset_id: 'alpha-audio', gain: 0.5 }],
+    }));
+    const audio = withOccurrenceAudio({ ...source, occurrences: source.occurrences.slice(0, 1) }, { gain: 0.8 });
+    const projection = projectCanonicalComposition(audio, audioBase([{ id: 'video', kind: 'visual', label: 'Parent video' }]));
+    expect(projection.config.tracks).toEqual([
+      { id: 'video', kind: 'visual', label: 'Parent video', app: { scaleAppliesToPositionedClips: true, clipPlacementVersion: 1 } },
+      { id: 'occ-1~video', kind: 'audio', label: 'Child audio', app: { scaleAppliesToPositionedClips: true, clipPlacementVersion: 1 } },
+    ]);
+    expect(projection.config.clips.find((clip) => clip.id === 'occ-1:a1'))
+      .toMatchObject({ track: 'occ-1~video', volume: 0.4 });
+  });
+
+  it('V6 leaves volume unset on a merged parent lane when nothing authors a level', () => {
+    const projection = projectCanonicalComposition(singleAudioOccurrence({}), audioBase(parentLanes));
+    const clip = projection.config.clips.find((entry) => entry.id === 'occ-1:a1');
+    expect(clip?.track).toBe('audio');
+    expect(clip?.volume).toBeUndefined();
+    expect(projection.config.tracks.find((track) => track.id === 'audio')).toMatchObject({ label: 'Parent audio' });
+  });
+
+  it('V8 folds child track volume and mute into clips merged into a parent audio lane', () => {
+    const leveled = withOccurrenceAudio(
+      singleAudioOccurrence({ gain: 0.5 }, { id: 'audio', kind: 'audio', label: 'Child audio', volume: 0.6 }),
+      { gain: 0.8 },
+    );
+    const leveledClip = projectCanonicalComposition(leveled, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1');
+    expect(leveledClip).toMatchObject({ volume: 0.24, app: { canonicalTiming: { gain: 0.24, muted: false } } });
+
+    const mutedTrack = singleAudioOccurrence({}, { id: 'audio', kind: 'audio', label: 'Child audio', muted: true });
+    const mutedClip = projectCanonicalComposition(mutedTrack, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1');
+    expect(mutedClip).toMatchObject({ volume: 0, app: { canonicalTiming: { muted: true } } });
+  });
+
+  it('V8 keeps child track level on the lane itself when the child defines the lane', () => {
+    const source = withOccurrenceAudio(
+      singleAudioOccurrence({ gain: 0.5 }, { id: 'audio', kind: 'audio', label: 'Child audio', volume: 0.6 }),
+      { gain: 0.8 },
+    );
+    const projection = projectCanonicalComposition(source, audioBase([{ id: 'video', kind: 'visual', label: 'Parent video' }]));
+    expect(projection.config.tracks.find((track) => track.id === 'audio')).toMatchObject({ volume: 0.6 });
+    expect(projection.config.clips.find((entry) => entry.id === 'occ-1:a1'))
+      .toMatchObject({ volume: 0.4, app: { canonicalTiming: { gain: 0.4 } } });
+  });
+
+  it('RS1.6 honours the occurrence mute alias and canonical gain precedence', () => {
+    const mutedByAlias = withOccurrenceAudio(singleAudioOccurrence({}), { mute: true });
+    const mutedClip = projectCanonicalComposition(mutedByAlias, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1');
+    expect(mutedClip).toMatchObject({ volume: 0, app: { canonicalTiming: { muted: true } } });
+
+    const precedence = withOccurrenceAudio(singleAudioOccurrence({ gain: 0.5, volume: 0.9 }), { gain: 0.8 });
+    expect(projectCanonicalComposition(precedence, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1')?.volume).toBe(0.4);
+
+    const fallback = withOccurrenceAudio(singleAudioOccurrence({ gain: 'loud', volume: 0.5 }), { gain: 0.8 });
+    expect(projectCanonicalComposition(fallback, audioBase(parentLanes)).config.clips.find((entry) => entry.id === 'occ-1:a1')?.volume).toBe(0.4);
+  });
+});

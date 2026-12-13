@@ -100,6 +100,15 @@ export function VisionSectionNav({ reducedMotion, includeHelp, includeRoadmap = 
       const desired = nav.scrollLeft + linkBox.left - navBox.left +
         linkBox.width / 2 - nav.clientWidth / 2;
       const bounded = Math.max(0, Math.min(nav.scrollWidth - nav.clientWidth, desired));
+      // banodoco/astrid-dev#2629: a late scroll-spy recenter must not
+      // pull the strip off its right edge after a full right scroll
+      // while the active link is already in view. Clicks (pendingJump)
+      // still center their section.
+      const fromClick = pendingJumpRef.current !== null &&
+        active.getAttribute('href') === '#' + pendingJumpRef.current;
+      const atRightEdge = nav.scrollLeft >= nav.scrollWidth - nav.clientWidth - 1;
+      const activeInView = linkBox.left >= navBox.left - 1 && linkBox.right <= navBox.right + 1;
+      if (!fromClick && atRightEdge && activeInView) return;
       nav.scrollTo({ left: bounded, behavior });
     };
     alignActive(reducedMotion ? 'auto' : 'smooth');

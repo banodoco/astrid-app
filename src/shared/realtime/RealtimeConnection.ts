@@ -70,6 +70,8 @@ export class RealtimeConnection {
   private pollTimers = new Map<DatabaseTable, NodeJS.Timeout>();
   /** In-flight guard per table so a slow read never overlaps itself. */
   private pollsInFlight = new Set<DatabaseTable>();
+  /** Tables whose current failure streak already surfaced to the console. */
+  private pollFailureLoggedTables = new Set<DatabaseTable>();
   /** Last successfully applied rows per table — the diff baseline. */
   private snapshots = new Map<DatabaseTable, TableSnapshot>();
   /** Variant projections keyed by generation, reused until updated_at changes. */
@@ -133,6 +135,7 @@ export class RealtimeConnection {
     this.snapshots.clear();
     this.snapshotGenerations.clear();
     this.generationVariantCache.clear();
+    this.pollFailureLoggedTables.clear();
     this.setState({
       status: 'disconnected',
       projectId: null,
@@ -179,6 +182,7 @@ export class RealtimeConnection {
     this.snapshots.clear();
     this.snapshotGenerations.clear();
     this.generationVariantCache.clear();
+    this.pollFailureLoggedTables.clear();
     this.state = { ...INITIAL_CONNECTION_STATE };
   }
 
@@ -378,6 +382,9 @@ export class RealtimeConnection {
       if (!this.isCurrentConnectAttempt(connectSequence)) {
         return;
       }
+      // A successful read ends the failure streak: the next failure is a new
+      // condition and must surface again.
+      this.pollFailureLoggedTables.delete(table);
       const baselineGeneration = this.snapshotGenerations.get(table) ?? 0;
       if (startedGeneration <= baselineGeneration) {
         // An older poll landed after a newer one was applied — discard it.
@@ -397,12 +404,17 @@ export class RealtimeConnection {
       // census. Do not report or schedule another poll for that table.
       if (!this.isTableCapabilityAvailable(table)) return;
       const message = error instanceof Error ? error.message : String(error);
-      console.warn(`[RealtimeConnection] Poll failed (${table}): ${message}`);
-      normalizeAndPresentError(new Error(`Poll failed (${table})`), {
-        context: 'RealtimeConnection.pollTable',
-        showToast: false,
-        logData: { table, detail: message },
-      });
+      // One continuous streak logs once per table; repeats stay quiet until a
+      // poll succeeds. Freshness still degrades on every failure below.
+      if (!this.pollFailureLoggedTables.has(table)) {
+        this.pollFailureLoggedTables.add(table);
+        console.warn(`[RealtimeConnection] Poll failed (${table}): ${message}`);
+        normalizeAndPresentError(new Error(`Poll failed (${table})`), {
+          context: 'RealtimeConnection.pollTable',
+          showToast: false,
+          logData: { table, detail: message },
+        });
+      }
       dataFreshnessManager.onRealtimeStatusChange('error', `Poll failed: ${table}`);
     } finally {
       this.pollsInFlight.delete(table);

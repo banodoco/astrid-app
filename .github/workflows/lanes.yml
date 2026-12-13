@@ -192,6 +192,9 @@ jobs:
           npm ci --legacy-peer-deps
           npx playwright install --with-deps chrome
       - name: Run the quick journey
+        # CI guard, not a test verdict: the journey itself has no deadline (playwright.three-products.config.ts), but a hang
+        # must end this step while the job still has time to upload the trace below instead of being cancelled at the job limit.
+        timeout-minutes: 40
         working-directory: astrid-agent
         env:
           ASTRID_RUNTIME_CHECKOUT: ${{ github.workspace }}/astrid-runtime
@@ -200,7 +203,7 @@ jobs:
           PLAYWRIGHT_USE_INSTALLED_CHROME: "1"
         run: .venv/bin/python -m astrid.core.dev.journey --tier quick --reference generated --app-checkout ../astrid-app --summary "$RUNNER_TEMP/quick-journey.json"
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         with:
           name: quick-journey
           path: |

@@ -6,6 +6,7 @@ import type { CommitRequest } from '@/integrations/runtime/timeline-commit-types
 import type { TimelineCommandBasis, TimelineCommitResult } from '../data/DataProvider.ts';
 import { createCommitOutbox, toOutboxJson, type OutboxJson } from './commitOutbox.ts';
 import { createLocalSaveSession, type LocalSave, type LocalSaveSession, type LocalSaveState } from './localSaveSession.ts';
+import { saveBarInput } from '../hooks/saveBar.ts';
 
 // These document-intent cases exercise the pre-v2 fallback explicitly. The
 // joined generated client is full-v2, so the unavailable-contract condition
@@ -337,6 +338,38 @@ describe('local editor saves through the durable outbox', () => {
     expect(env.send).toHaveBeenCalledTimes(1);
     expect((await env.outboxes.list(scope))[0].intents).toEqual(stored.intents);
     await recovered.dispose();
+  });
+
+  it('a refused undo (timeline.inverse + intervening_write) does not produce a guarded conflict, but an ordinary save conflict still does', async () => {
+    const sources = { bootstrapFailed: false, recoveryDraft: null, conflictExhausted: false,
+      schemaIncompatible: false, watchdogTripped: false, saveError: null };
+    const undoEnv = environment();
+    const undoSession = await undoEnv.mount();
+    const inverseCommands: CommitRequest['commands'] = [{ schema_version: 1, op: 'timeline.inverse', version: '1', select: null,
+      args: { publications: ['p0'] } }];
+    await undoEnv.append(undoSession, { before: original, after: original, label: 'Undo timeline', commands: inverseCommands });
+    undoEnv.send.mockRejectedValueOnce(new ApiError(409, 'conflict', 'an intervening publication wrote a guarded address', '', {
+      status: 'conflict', code: 'intervening_write',
+      conflicts: [{ kind: 'intervening_write', ref: 'parent/track:f2-mixed-independent' }],
+    }));
+    await expect(undoSession.flush()).rejects.toThrow('draft retained');
+    expect(undoSession.getState().status).toBe('conflict');
+    const undoBar = saveBarInput({ ...sources, local: undoSession.getState() });
+    expect(undoBar?.guardedConflict).not.toBe(true);
+    expect(undoBar).toMatchObject({ kind: 'refused', action: 'none' });
+    expect(undoBar?.headline).toContain('Undo');
+    expect(undoBar?.headline).toContain('timeline changed');
+    await undoSession.dispose();
+
+    const saveEnv = environment();
+    const saveSession = await saveEnv.mount();
+    await saveEnv.append(saveSession, splitSave());
+    saveEnv.send.mockRejectedValueOnce(new ApiError(409, 'conflict', 'transition changed', '', { status: 'conflict', reason: 'value_conflict' }));
+    await expect(saveSession.flush()).rejects.toThrow('draft retained');
+    expect(saveSession.getState().status).toBe('conflict');
+    const saveBar = saveBarInput({ ...sources, local: saveSession.getState() });
+    expect(saveBar?.guardedConflict).toBe(true);
+    await saveSession.dispose();
   });
 
   it('does not let an asynchronous canonical build overwrite a later local edit', async () => {

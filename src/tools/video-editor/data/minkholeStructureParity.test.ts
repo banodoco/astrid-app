@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { resolveClipPlacement } from '@banodoco/timeline-composition';
 import { getClipDurationInFrames, getTimelineDurationInFrames, secondsToFrames } from '@/tools/video-editor/lib/config-utils.ts';
 import type { ResolvedTimelineConfig, TimelineStatus } from '@/tools/video-editor/types/index.ts';
 import { projectOutputTimelineConfig } from './timelineOutputProjection.ts';
@@ -180,5 +181,34 @@ describe('TS-19 frame timing: preview and Agent export at every absolute index',
     }
     expect(owners.filter((owner) => owner !== null)).toHaveLength(1095);
     expect(owners.filter((owner) => owner === null)).toHaveLength(174);
+  });
+});
+
+// TS-19 phase 7 (n9): one scaled/offset clip. The Agent ffmpeg renderer
+// refuses x/y/width/height and routes the whole timeline to Remotion, so
+// the preview and the Remotion export must place the clip identically
+// through the shared timeline-composition placement semantics.
+describe('TS-19 scaled clip placement', () => {
+  const SCALED = { x: 32, y: 18, width: 512, height: 288, fit: 'contain' } as const;
+
+  it('keeps the transform through the Output-only projection', () => {
+    const config = minkholeConfig();
+    const target = config.clips.find((clip) => clip.id === 'cut-s02.take0');
+    expect(target).toBeDefined();
+    Object.assign(target!, { ...SCALED });
+    const output = projectOutputTimelineConfig(config).config;
+    const projected = output.clips.find((clip) => clip.id === 'cut-s02.take0');
+    expect(projected).toMatchObject({ ...SCALED });
+  });
+
+  it('resolves the authored box on the 640x360 canvas', () => {
+    const placement = resolveClipPlacement({
+      clip: { id: 'cut-s02.take0', ...SCALED },
+      track: { id: 'V1' },
+      canvas: { width: 640, height: 360 },
+      intrinsic: { width: 640, height: 360 },
+    });
+    expect(placement.local.full).toEqual({ x: 32, y: 18, width: 512, height: 288 });
+    expect(placement.output.finalClip).toEqual({ x: 32, y: 18, width: 512, height: 288 });
   });
 });

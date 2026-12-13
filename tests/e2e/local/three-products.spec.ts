@@ -4001,6 +4001,11 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   await sniff.attach(page);
   const reads = watchPageReads(page, harness);
 
+  // PROBE 2 (not for merge): listeners attached BEFORE openApp.
+  const early: Record<string, unknown[]> = { responses: [], failures: [], console: [] };
+  page.on('console', (message) => early.console.push(`${message.type()}: ${message.text().slice(0, 300)}`));
+  page.on('response', (response) => { if (response.url().includes('/v1/objects')) early.responses.push({ url: response.url(), status: response.status(), headers: response.headers() }); });
+  page.on('requestfailed', (request) => early.failures.push({ url: request.url(), failure: request.failure()?.errorText }));
   await openApp(page, harness);
   await expectConnected(page);
   await openSeededTimeline(page, harness);
@@ -4019,6 +4024,35 @@ test('quick: Astrid edit then App edit are visible and readable on the adopted t
   const preview = page.getByTestId('video-editor-preview-surface');
   const decodedFrame = preview.locator('[data-preview-media-src]');
   const renderedClip = preview.locator('[data-astrid-retry-token]');
+  const probe2: Record<string, unknown> = { seedVideo: JSON.parse(JSON.stringify(harness.seed?.video ?? null, (k, v) => (typeof v === 'string' && v.length > 200 ? v.slice(0, 200) : v))), early };
+  try {
+    const hex = (b: Buffer) => b.subarray(0, 32).toString('hex');
+    const full = await page.request.get(mediaUrl);
+    const fullBody = await full.body();
+    probe2.runnerFull = { status: full.status(), type: full.headers()['content-type'], length: full.headers()['content-length'], bytes: fullBody.length, head: hex(fullBody), ftyp: fullBody.subarray(4, 12).toString('latin1') };
+    const ranged = await page.request.get(mediaUrl, { headers: { Range: 'bytes=0-1023' } });
+    probe2.runnerRange = { status: ranged.status(), contentRange: ranged.headers()['content-range'], bytes: (await ranged.body()).length };
+    const fs0 = await import('node:fs');
+    fs0.mkdirSync('test-results/probe', { recursive: true });
+    fs0.writeFileSync('test-results/probe/fixture-media.bin', fullBody);
+  } catch (e) { probe2.runnerError = String(e); }
+  try {
+    probe2.pageFetch = await page.evaluate(async (url) => {
+      const r = await fetch(url);
+      const b = new Uint8Array(await r.arrayBuffer());
+      const r2 = await fetch(url, { headers: { Range: 'bytes=0-1023' } });
+      const video = document.createElement('video');
+      const loaded = await new Promise<Record<string, unknown>>((resolve) => {
+        video.onloadedmetadata = () => resolve({ ok: true, w: video.videoWidth, h: video.videoHeight, d: video.duration });
+        video.onerror = () => resolve({ ok: false, code: video.error?.code, message: video.error?.message });
+        setTimeout(() => resolve({ ok: false, timeout: true }), 15000);
+        video.src = url;
+      });
+      return { status: r.status, type: r.headers.get('content-type'), length: r.headers.get('content-length'), bytes: b.length, head: Array.from(b.slice(0, 32)).map((x) => x.toString(16).padStart(2, '0')).join(''), range: { status: r2.status, contentRange: r2.headers.get('content-range') }, video: loaded, canPlay: { h264: video.canPlayType('video/mp4; codecs=avc1.42E01E'), webm: video.canPlayType('video/webm; codecs=vp9'), webm8: video.canPlayType('video/webm; codecs=vp8'), mp4: video.canPlayType('video/mp4') } };
+    }, mediaUrl);
+  } catch (e) { probe2.pageFetchError = String(e); }
+  (await import('node:fs')).mkdirSync('test-results/probe', { recursive: true });
+  (await import('node:fs')).writeFileSync('test-results/probe/probe2.json', JSON.stringify(probe2, null, 2));
   // PROBE (not for merge): record what the page and the door did, then wait with the long ceiling.
   const probeLog: Record<string, unknown> = { doorBase: harness.doorBase, doorOrigin: new URL(harness.doorBase).origin, mediaUrl, mediaId, clipAsset: clip.asset, registryAsset: base.payload.registry.assets[clip.asset], console: [] as string[], responses: [] as unknown[], failures: [] as unknown[] };
   page.on('console', (message) => (probeLog.console as string[]).push(`${message.type()}: ${message.text().slice(0, 300)}`));

@@ -202,6 +202,7 @@ jobs:
           # (tests/e2e/local/support/app.ts) only uses an installed Chrome when this is '1'.
           PLAYWRIGHT_USE_INSTALLED_CHROME: "1"
           DEBUG: "pw:api"
+          DEBUG_FILE: ${{ runner.temp }}/pw-api.log
         run: .venv/bin/python -m astrid.core.dev.journey --tier quick --reference generated --app-checkout ../astrid-app --summary "$RUNNER_TEMP/quick-journey.json"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
@@ -210,5 +211,6 @@ jobs:
           path: |
             ${{ runner.temp }}/quick-journey.json
             ${{ runner.temp }}/quick-journey.txt
+            ${{ runner.temp }}/pw-api.log
             ${{ github.workspace }}/astrid-app/test-results/
           if-no-files-found: warn

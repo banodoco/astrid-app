@@ -220,6 +220,43 @@ describe('current attachment set', () => {
     });
   });
 
+  it('summarizes a resolved video attachment as attached, not attaching', () => {
+    editorReplaceTimelineSelection(['clip-video']);
+    setTimelineClipData([timelineClip('clip-video', {
+      url: 'https://example.test/clip-video.mp4',
+      mediaType: 'video',
+      duration: 2.5,
+    })]);
+
+    const { result } = renderHook(() => useCurrentAttachmentSet());
+
+    expect(result.current.clips).toHaveLength(1);
+    expect(result.current.summary).toBe('1 video attached');
+  });
+
+  it('excludes unresolved timeline placeholders from the attached summary', () => {
+    editorReplaceTimelineSelection(['clip-video', 'clip-pending']);
+    setTimelineClipData([timelineClip('clip-video', {
+      url: 'https://example.test/clip-video.mp4',
+      mediaType: 'video',
+      duration: 2.5,
+    })]);
+
+    const { result } = renderHook(() => useCurrentAttachmentSet());
+
+    expect(result.current.clips).toHaveLength(2);
+    expect(result.current.summary).toBe('1 video attached');
+  });
+
+  it('renders an empty summary while only unresolved placeholders are selected', () => {
+    editorReplaceTimelineSelection(['clip-pending']);
+
+    const { result } = renderHook(() => useCurrentAttachmentSet());
+
+    expect(result.current.clips).toEqual([makePlaceholderClip('clip-pending')]);
+    expect(result.current.summary).toBe('');
+  });
+
   it('mergeSelectedClips falls back to URL for constructed clips without clipId', () => {
     const url = 'https://example.test/shared.png';
     const timeline = timelineClip('clip-a', { url, generationId: undefined });

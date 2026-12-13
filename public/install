@@ -228,7 +228,7 @@ download_remaining() {
     fi
     line=$(measure "$stage") || return 1
     mount=${line%%	*}
-    budget=$(printf '%s\n' "$budgets" | awk -F'\t' -v mount="$mount" '$1 == mount { print $2; exit }')
+    budget=$(printf '%s\n' "$budgets" | ASTRID_MOUNT="$mount" awk -F'\t' '$1 == ENVIRON["ASTRID_MOUNT"] { print $2; exit }')
     [ -n "$budget" ] || return 1
     used=$(volume_used "$mount") || return 1
     remaining=$((budget - used))

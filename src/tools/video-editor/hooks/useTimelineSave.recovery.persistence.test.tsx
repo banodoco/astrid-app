@@ -251,6 +251,46 @@ describe('useTimelineSave recovered Retry/Discard with real persistence', () => 
     hook.unmount();
   });
 
+  it('treats a slot whose payload matches the accepted successor head as already saved, not a recovery offer', async () => {
+    // Reload inside the post-ACK cleanup window: the save was accepted (the
+    // current head is its successor), but the slot still holds the draft
+    // authored on the previous head, including that head's stamp in config.
+    const accepted = timelineConfig('accepted');
+    const withHeadStamp = (config: TimelineConfig, headRevisionId: string): TimelineConfig => ({
+      ...config,
+      app: { ...config.app, canonicalComposition: { headRevisionId } },
+    });
+    const currentHead = { projectId: 'project', timelineId, headRevisionId: 'accepted-head' };
+    await saveTimelineDraft(timelineId, {
+      config: withHeadStamp(accepted, 'base-head'), registry, bundle: null,
+    }, 5, {
+      recoveryKey, draftIdentity: 'accepted-draft', ownerId: 'accepted-owner',
+      baseHeadProjectId: 'project', baseHeadTimelineId: timelineId, baseHeadRevisionId: 'base-head',
+    });
+    const saveTimelineAtHead = vi.fn(async () => ({
+      configVersion: 13, head: { ...currentHead, headRevisionId: 'next-head' },
+    }));
+    const { hook, provider } = await mountRecoveryEditor({
+      seedRecovery: false,
+      initialConfig: withHeadStamp(accepted, 'accepted-head'),
+      head: currentHead,
+      saveTimelineAtHead,
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    // Already saved: no recovery offer (and so no base-gone banner), slot cleared.
+    expect(hook.result.current.recoveryDraft).toBeNull();
+    expect(await loadTimelineDraft(recoveryKey)).toBeNull();
+    // The next edit commits immediately instead of being held behind recovery.
+    const editedData = await buildTimelineData(
+      timelineConfig('post-recovery-edit'), registry, provider.resolveAssetUrl, 12, undefined, currentHead,
+    );
+    vi.useFakeTimers();
+    act(() => { hook.result.current.commitData(editedData, { save: true }); });
+    await advance(600);
+    expect(saveTimelineAtHead).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
+
   it('keeps a recovered draft through a transient save failure, then Retry saves at its base version and clears recovery and the slot', async () => {
     const saveTimeline = vi.fn()
       .mockRejectedValueOnce(new Error('bridge unreachable'))

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { AbsoluteFill, Sequence, useCurrentFrame, useDelayRender, useRemotionEnvironment, useVideoConfig } from 'remotion';
 import { ReadinessImage } from '@astrid/packs/rendering/shared/readiness-image';
 import { ReadinessVideo } from './ReadinessVideo.tsx';
+import { PreviewClipVideoSurface, useBt709LimitedRangeTag } from './PreviewClipVideoSurface.tsx';
 import {
   getClipDurationInFrames,
   getSanitizedMediaSrc,
@@ -222,6 +223,8 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
   const type = clip.assetEntry?.type;
   const supportedType = type?.startsWith('image') ? 'image' : type?.startsWith('video') ? 'video' : null;
   const needsProbe = Boolean(source && supportedType && typeof document !== 'undefined' && !(Number.isFinite(declaredSize.width) && Number.isFinite(declaredSize.height)));
+  // Called before the early returns below to keep the hook order stable.
+  const explicitBt709Paint = useBt709LimitedRangeTag(clip.assetEntry ? getSanitizedMediaSrc(clip.assetEntry.src) : null, !isRendering);
 
   useEffect(() => {
     if (!needsProbe || !source || typeof document === 'undefined') return;
@@ -350,21 +353,31 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
     <>
     {delayProbe}
     <div style={viewportStyle}>
-      <ReadinessVideo
-        clipId={clip.id}
-        resetKey={`${clip.id}:${mediaSrc}:${trimProps.trimBefore}:${trimProps.trimAfter ?? 'none'}:${playbackRate}:${effectiveVolume}:viewport:${retryToken}`}
-        fallback={mediaFailure?.fallback({position: 'absolute', inset: 0}) ?? null}
-        onError={mediaFailure?.onError}
+      <PreviewClipVideoSurface
         src={mediaSrc}
+        explicitBt709={explicitBt709Paint}
+        playbackRate={playbackRate}
         trimBefore={trimProps.trimBefore}
         trimAfter={trimProps.trimAfter}
-        playbackRate={playbackRate}
-        volume={effectiveVolume}
-        muted={effectiveVolume <= 0}
-        style={mediaStyle}
-        data-astrid-retry-token={String(retryToken)}
-        onVideoFrame={mediaFailure?.onVideoFrame}
-        onLoadedData={mediaFailure?.onLoadedData}
+        mediaStyle={mediaStyle}
+        renderVideo={(style) => (
+          <ReadinessVideo
+            clipId={clip.id}
+            resetKey={`${clip.id}:${mediaSrc}:${trimProps.trimBefore}:${trimProps.trimAfter ?? 'none'}:${playbackRate}:${effectiveVolume}:viewport:${retryToken}`}
+            fallback={mediaFailure?.fallback({position: 'absolute', inset: 0}) ?? null}
+            onError={mediaFailure?.onError}
+            src={mediaSrc}
+            trimBefore={trimProps.trimBefore}
+            trimAfter={trimProps.trimAfter}
+            playbackRate={playbackRate}
+            volume={effectiveVolume}
+            muted={effectiveVolume <= 0}
+            style={style}
+            data-astrid-retry-token={String(retryToken)}
+            onVideoFrame={mediaFailure?.onVideoFrame}
+            onLoadedData={mediaFailure?.onLoadedData}
+          />
+        )}
       />
     </div>
     </>

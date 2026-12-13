@@ -12,6 +12,11 @@ const requestedPort = process.env.ASTRID_RUNTIME_PROXY_PORT?.trim() || '0';
 // producing bytes (same idea as the paired relay's idle timeout).
 export const CONNECT_TIMEOUT_MS = 10_000;
 export const IDLE_TIMEOUT_MS = 60_000;
+// While the downstream reader is backpressuring (a paused media element stops reading), the
+// proxy pauses the upstream response, so the upstream socket goes silent through no fault of
+// the Runtime. That stall gets this longer budget instead of the idle window, and still
+// bounds a reader that never resumes so connections are never held unbounded.
+export const STALL_TIMEOUT_MS = 5 * 60_000;
 const ACP_IDLE_TIMEOUT_MS = 5 * 60_000;
 // Upstream requests currently open across the proxy, for the upstream error log line.
 let upstreamInFlight = 0;
@@ -345,6 +350,7 @@ export function createRuntimeProxyServer({
   expectedHost,
   connectTimeoutMs = CONNECT_TIMEOUT_MS,
   idleTimeoutMs = IDLE_TIMEOUT_MS,
+  stallTimeoutMs = STALL_TIMEOUT_MS,
   request = requestHttp,
 } = {}) {
   const operations = createRuntimeOperationRegistry({ discoveryPath, idleTimeoutMs });
@@ -435,7 +441,23 @@ export function createRuntimeProxyServer({
   if (chat) headers['x-astrid-bridge-version'] = 'v1';
 
   const startedAt = Date.now();
-  const upstream = request({
+  let upstream;
+  let upstreamResponseDone = false;
+  let downstreamStalled = false;
+  let idleTimer;
+  const clearIdleTimer = () => { clearTimeout(idleTimer); idleTimer = undefined; };
+  // The idle window applies only while the downstream is reading. Once backpressure stalls
+  // the downstream (and pauses the upstream response), the stall budget applies instead.
+  const armIdleTimer = () => {
+    clearIdleTimer();
+    if (chat) return;
+    idleTimer = setTimeout(() => upstream.destroy(new Error('runtime request idle timeout')), idleTimeoutMs);
+  };
+  const armStallTimer = () => {
+    clearIdleTimer();
+    idleTimer = setTimeout(() => upstream.destroy(new Error('runtime downstream stall timeout')), stallTimeoutMs);
+  };
+  upstream = request({
     hostname: runtime.endpoint.hostname,
     port: Number(runtime.endpoint.port),
     method: incoming.method,
@@ -449,7 +471,27 @@ export function createRuntimeProxyServer({
     const cacheControl = objectCacheControl(incoming.method, incoming.url, status);
     if (cacheControl) responseHeaders['cache-control'] = cacheControl;
     response.writeHead(status, responseHeaders);
-    upstreamResponse.pipe(response);
+    if (chat) { upstreamResponse.pipe(response); return; }
+    armIdleTimer();
+    upstreamResponse.on('data', (chunk) => {
+      if (response.destroyed) { upstreamResponse.pause(); return; }
+      if (!response.write(chunk)) {
+        downstreamStalled = true;
+        upstreamResponse.pause();
+        armStallTimer();
+        return;
+      }
+      armIdleTimer();
+    });
+    response.on('drain', () => {
+      if (!downstreamStalled) return;
+      downstreamStalled = false;
+      armIdleTimer();
+      upstreamResponse.resume();
+    });
+    upstreamResponse.once('end', () => { upstreamResponseDone = true; clearIdleTimer(); response.end(); });
+    upstreamResponse.once('error', (error) => upstream.destroy(error));
+    upstreamResponse.once('aborted', () => upstream.destroy());
   });
   upstreamInFlight += 1;
 
@@ -457,13 +499,18 @@ export function createRuntimeProxyServer({
   upstream.on('socket', (socket) => {
     const connected = () => {
       clearTimeout(connectTimer);
-      // Socket idle timeout: re-armed by every byte in either direction.
-      upstream.setTimeout(chat ? ACP_IDLE_TIMEOUT_MS : idleTimeoutMs, () => upstream.destroy(new Error('runtime request idle timeout')));
+      if (chat) {
+        // Socket idle timeout: re-armed by every byte in either direction.
+        upstream.setTimeout(ACP_IDLE_TIMEOUT_MS, () => upstream.destroy(new Error('runtime request idle timeout')));
+      } else {
+        armIdleTimer();
+      }
     };
     if (socket.connecting) socket.once('connect', connected); else connected();
   });
   upstream.on('close', () => {
     clearTimeout(connectTimer);
+    clearIdleTimer();
     upstreamInFlight -= 1;
   });
   upstream.on('error', (error) => {
@@ -471,6 +518,10 @@ export function createRuntimeProxyServer({
     writeFailure(response, fail(`runtime request failed: ${error.message}`, /timed out|timeout/.test(error.message) ? 504 : 503));
   });
   incoming.on('aborted', () => upstream.destroy());
+  if (!chat) {
+    incoming.on('data', () => { if (!downstreamStalled) armIdleTimer(); });
+    response.once('close', () => { clearIdleTimer(); if (!upstreamResponseDone) upstream.destroy(); });
+  }
   incoming.pipe(upstream);
   });
   const close = server.close;

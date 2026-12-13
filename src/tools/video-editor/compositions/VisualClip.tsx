@@ -1,5 +1,5 @@
 import { getEffectiveClipVolume } from '@/tools/video-editor/lib/clip-volume.ts';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
 import { AbsoluteFill, Sequence, useCurrentFrame, useDelayRender, useRemotionEnvironment, useVideoConfig } from 'remotion';
 import { ReadinessImage } from '@astrid/packs/rendering/shared/readiness-image';
 import { ReadinessVideo } from './ReadinessVideo.tsx';
@@ -225,6 +225,7 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
   const needsProbe = Boolean(source && supportedType && typeof document !== 'undefined' && !(Number.isFinite(declaredSize.width) && Number.isFinite(declaredSize.height)));
   // The player's video of this source has drawn a frame at least once.
   const [presentedVideo, setPresentedVideo] = useState<{ src: string } | null>(null);
+  const presentedSource = useRef<string | null>(null);
   const tagSource = clip.assetEntry ? getSanitizedMediaSrc(clip.assetEntry.src) : null;
   // Called before the early returns below to keep the hook order stable. Only video clips open their source for the tag,
   // and only once the player's video has drawn a frame: that video loads the same file when the clip mounts (a premounted
@@ -300,6 +301,18 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
         ),
       }
     : null;
+  // The player reports a frame for every picture it draws. The renderer lists this function among the
+  // dependencies of its frame extraction, and a new one makes it extract the frame again, so it stays the
+  // same object for a source. A frame of a source already presented updates no state: React schedules a
+  // render pass even for a state update that keeps the same value.
+  const reportFrameReady = mediaFailure?.onVideoFrame;
+  const handleVideoFrame = useCallback(() => {
+    if (presentedSource.current !== mediaSrc) {
+      presentedSource.current = mediaSrc;
+      setPresentedVideo({ src: mediaSrc });
+    }
+    reportFrameReady?.();
+  }, [mediaSrc, reportFrameReady]);
   const isImage = clip.assetEntry.type?.startsWith('image');
   const isVideo = clip.assetEntry.type?.startsWith('video');
   if (!isImage && !isVideo) {
@@ -383,10 +396,7 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
             muted={effectiveVolume <= 0}
             style={style}
             data-astrid-retry-token={String(retryToken)}
-            onVideoFrame={(frame) => {
-              setPresentedVideo({ src: mediaSrc });
-              mediaFailure?.onVideoFrame?.();
-            }}
+            onVideoFrame={isRendering ? mediaFailure?.onVideoFrame : handleVideoFrame}
             onLoadedData={mediaFailure?.onLoadedData}
           />
         )}

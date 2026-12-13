@@ -77,13 +77,9 @@ export const useBt709LimitedRangeTag = (src: string | null, enabled: boolean): b
   useEffect(() => {
     if (!src || !enabled) return;
     let active = true;
-    let probe: SourceProbe | undefined;
-    const start = () => {
-      sourceIsTaggedBt709LimitedRange(src).then((tagged) => { if (active) setResolved({ src, tagged }); });
-      probe = sourceProbes.get(src);
-      if (probe) probe.holders += 1;
-    };
-    start();
+    sourceIsTaggedBt709LimitedRange(src).then((tagged) => { if (active) setResolved({ src, tagged }); });
+    const probe = sourceProbes.get(src);
+    if (probe) probe.holders += 1;
     return () => {
       active = false;
       if (!probe) return;

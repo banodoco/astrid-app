@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, useEffect } from 'react';
+import { act, Profiler, useEffect } from 'react';
 import type { FC, PropsWithChildren } from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VisualClip } from '@/tools/video-editor/compositions/VisualClip.tsx';
+import { PreviewMediaFailurePolicyProvider } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import {
   EXPLICIT_PAINT_SETTLE_MS,
   PreviewClipVideoSurface,
@@ -68,10 +69,15 @@ vi.mock('remotion', async () => ({
 // Every mount of the player's video, by source, and every unmount.
 const videoMounts: string[] = [];
 const videoUnmounts: string[] = [];
+// Every render of the player's video, with the frame callback it was given.
+const videoFrameProps: unknown[] = [];
+let latestVideoFrame: ((frame: unknown) => void) | undefined;
 
 vi.mock('@remotion/media', () => ({
   Video: ({ src, style, ...props }: Record<string, unknown>) => {
     const source = String(src);
+    latestVideoFrame = props.onVideoFrame as ((frame: unknown) => void) | undefined;
+    videoFrameProps.push(latestVideoFrame);
     useEffect(() => {
       videoMounts.push(source);
       // The player's video reports its first frame once it has drawn one.
@@ -199,6 +205,8 @@ beforeEach(() => {
   copyEvents.length = 0;
   videoMounts.length = 0;
   videoUnmounts.length = 0;
+  videoFrameProps.length = 0;
+  latestVideoFrame = undefined;
   decoderSteps.length = 0;
   decoderNextCalls = 0;
   everySample.length = 0;
@@ -336,6 +344,80 @@ describe('bt709 limited-range source detection', () => {
 });
 
 describe('preview video paint path', () => {
+  describe('the frame callback the player is given', () => {
+    const retryPolicy = (markFrameReady: (clipId: string, src: string, token: number) => void) => ({
+      enabled: true,
+      failure: null,
+      retryPending: false,
+      retryTokenFor: () => 1,
+      reportFailure: vi.fn(),
+      retry: vi.fn(),
+      markFrameReady,
+      markRetryFailed: vi.fn(),
+      syncActiveClips: vi.fn(),
+    });
+    // The clip under a profiler that counts its commits.
+    let commits = 0;
+    const clipUnderProfiler = (
+      <Profiler id="clip" onRender={() => { commits += 1; }}>
+        <VisualClip clip={clip(source('frame callback'))} track={track} fps={30} />
+      </Profiler>
+    );
+    const drawFrames = (count: number) => {
+      act(() => { for (let index = 0; index < count; index += 1) latestVideoFrame?.({}); });
+    };
+
+    it('is the retry policy\'s own callback while rendering, and repeated frames change nothing', () => {
+      commits = 0;
+      currentEnvironment = { isRendering: true, isClientSideRendering: false };
+      const markFrameReady = vi.fn();
+      const view = render(
+        <PreviewMediaFailurePolicyProvider policy={retryPolicy(markFrameReady) as never}>
+          {clipUnderProfiler}
+        </PreviewMediaFailurePolicyProvider>,
+      );
+      const rendered = videoFrameProps.at(-1);
+      expect(typeof rendered).toBe('function');
+      // The mock reports one frame when it mounts.
+      markFrameReady.mockClear();
+      drawFrames(2);
+      expect(markFrameReady).toHaveBeenCalledTimes(2);
+      expect(markFrameReady).toHaveBeenCalledWith('clip-1', source('frame callback'), 1);
+      // No state of the clip changed, so the renderer has no reason to extract the frame again.
+      expect(videoFrameProps.length).toBe(1);
+      expect(videoFrameProps.at(-1)).toBe(rendered);
+      expect(commits).toBe(1);
+      view.unmount();
+    });
+
+    it('is nothing while rendering a clip that has no retry to report to', () => {
+      currentEnvironment = { isRendering: true, isClientSideRendering: false };
+      const view = render(clipUnderProfiler);
+      expect(videoFrameProps.at(-1)).toBeUndefined();
+      view.unmount();
+    });
+
+    it('stays the same object, and the clip does not commit again, for repeated frames of one source', async () => {
+      const markFrameReady = vi.fn();
+      const view = render(
+        <PreviewMediaFailurePolicyProvider policy={retryPolicy(markFrameReady) as never}>
+          {clipUnderProfiler}
+        </PreviewMediaFailurePolicyProvider>,
+      );
+      await settle();
+      const first = videoFrameProps.at(-1);
+      const rendered = commits;
+      markFrameReady.mockClear();
+      drawFrames(3);
+      await settle();
+      // Every frame is still reported to the retry policy.
+      expect(markFrameReady).toHaveBeenCalledTimes(3);
+      expect(videoFrameProps.at(-1)).toBe(first);
+      expect(commits).toBe(rendered);
+      view.unmount();
+    });
+  });
+
   it('covers the media player video with the explicit paint for a bt709 limited-range source', async () => {
     const src = source('paint tv');
     colourTags[src] = { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false };
@@ -743,4 +825,3 @@ describe('paint requests', () => {
     expect(unclosed()).toEqual([]);
   });
 });
-

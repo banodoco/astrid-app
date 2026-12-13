@@ -274,6 +274,35 @@ for (const width of [320, 390]) {
   });
 }
 
+// banodoco/astrid-dev#2629: reach the strip end before the scroll spy
+// settles (the ordering the compact case can hit under load). The late
+// recenter must not pull the last link off the right edge while the
+// active link is already in view.
+test('320px vision nav stays flush at the right edge after the scroll spy settles', async ({ page, request }) => {
+  const response = await request.get(FEED);
+  expect(response.ok()).toBeTruthy();
+  const feed = await response.json() as PublicVisionContent;
+  await page.route(FEED, route => route.fulfill({ json: feed }));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => document.fonts.ready);
+  const nav = page.getByRole('navigation', { name: 'Vision page sections' });
+  await expect(nav.getByRole('link', { name: 'Help', exact: true })).toBeVisible();
+  await page.locator('.astrid-vision-standards-list > li').first().scrollIntoViewIfNeeded();
+  await nav.evaluate(node => node.scrollTo({ left: node.scrollWidth, behavior: 'instant' }));
+  await expect.poll(() => nav.evaluate(node =>
+    node.querySelector('a[aria-current="location"]')?.textContent.trim() ?? '')).toContain('Principles');
+  await page.waitForTimeout(300);
+  expect(await nav.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect.poll(async () => nav.evaluate(node => {
+    const bar = node.closest('.astrid-vision-bar')!;
+    const last = node.querySelector('a:last-child')!;
+    return Math.abs(last.getBoundingClientRect().right -
+      (bar.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(bar).paddingRight)));
+  })).toBeLessThan(2);
+});
+
 test('desktop dialog headings remain above their scrolling content', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });

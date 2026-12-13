@@ -15,6 +15,26 @@ export function updateDirectionOf(installedRelease: unknown, servedRelease: unkn
   return installedRelease < servedRelease ? 'behind' : installedRelease > servedRelease ? 'ahead' : 'equal';
 }
 
+/** The release fields a status reading carries for direction: raw resolution numbers, with display fields as fallback. */
+export interface UpdateDirectionStatus {
+  readonly installedReleaseKnown?: boolean;
+  readonly release?: unknown;
+  readonly servedRelease?: unknown;
+  readonly resolution?: { readonly installedRelease?: unknown; readonly servedRelease?: unknown } | null;
+}
+
+/**
+ * Direction for a release-status reading, the one computation the panel and Settings share: no status yet or
+ * `installedReleaseKnown === false` is unknown, otherwise the raw resolution numbers decide (the display
+ * fallback fields only when there is no resolution). The display release never proves behind on its own.
+ */
+export function updateDirectionForStatus(status: UpdateDirectionStatus | null | undefined): UpdateDirection {
+  if (!status || status.installedReleaseKnown === false) return 'unknown';
+  return updateDirectionOf(
+    status.resolution ? status.resolution.installedRelease : status.release,
+    status.resolution ? status.resolution.servedRelease : status.servedRelease);
+}
+
 /**
  * Every word the hosted build's connection gate shows. The panel, the restart cards,
  * the status container and the disabled compose controls render from this object and nothing else, so the wording is

@@ -240,7 +240,8 @@ for (const state of ['rest', 'release-group', 'release-drilldown', 'milestone', 
   'phone-rest', 'phone-release-group', 'phone-release-drilldown', 'phone-milestone', 'phone-individual-release', 'phone-future'] as const) {
   test('capture real Vision roadmap: ' + state, async ({ page }, info) => {
     const file = process.env.PUBLIC_VISION_FEED_FILE;
-    const feed = file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
+    // The live feed has no version with 2 or fewer releases (0.2 grew to 3), so it renders no individual release; use the fixture, whose 0.2 has exactly two (QG-3, qualifier ruling).
+    const feed = state === 'individual-release' ? roadmapVisionFixture() : file ? JSON.parse(readFileSync(file, 'utf8')) as PublicVisionContent
       : await (await page.request.get(FEED)).json() as PublicVisionContent;
     process.env.ASTRID_PUBLIC_VISION_ROADMAP_FEED = feed.roadmap ? 'available' : 'missing';
     skipWhen('public-vision-roadmap-feed-missing');

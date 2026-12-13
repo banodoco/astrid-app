@@ -19,7 +19,9 @@ jobs:
   # `npm run test:astrid-composition`: the Runtime's visual-seam admission and Astrid's own scene code, as siblings.
   # Siblings come from main, like the journeys: drift between the App and either one is exactly what these catch.
   checkout-lanes:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: it now resolves to Ubuntu 26.04, where Playwright 1.60.0 cannot install a browser
+    # ("Playwright does not support chromium on ubuntu26.04-x64"). Same runner as the vitest job in test.yml.
+    runs-on: ubuntu-24.04
     env:
       M4_TEST_AGENT_ROOT: ${{ github.workspace }}/astrid-agent
       M4_TEST_RUNTIME_ROOT: ${{ github.workspace }}/astrid-runtime

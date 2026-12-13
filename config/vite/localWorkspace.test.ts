@@ -54,6 +54,20 @@ describe('the supported local editor command', () => {
     expect(resolveWorkspaceDiscoveryPath({ home, platform: 'linux', env: {} })).toBe(join('/selected/r1-root', 'runtime', 'discovery.json'));
   });
 
+  it('uses data_root only when r1_data_root is absent, and rejects an unusable r1_data_root', () => {
+    const { dataRoot } = installation();
+    const home = join(dataRoot, 'home');
+    const programParent = join(home, '.local', 'share');
+    mkdirSync(programParent, { recursive: true });
+    const record = (body: object) => writeFileSync(join(programParent, 'astrid-install.json'), JSON.stringify({ owner: 'haus.astrid.runtime', ...body }));
+    record({ data_root: '/selected/old-root' });
+    expect(resolveWorkspaceDiscoveryPath({ home, platform: 'linux', env: {} })).toBe(join('/selected/old-root', 'runtime', 'discovery.json'));
+    for (const bad of ['', 'relative/root', null, 5]) {
+      record({ r1_data_root: bad, data_root: '/selected/old-root' });
+      expect(() => resolveWorkspaceDiscoveryPath({ home, platform: 'linux', env: {} })).toThrow(/Invalid Astrid installation record/);
+    }
+  });
+
   it('reports a broken installer workspace record rather than selecting a different workspace', () => {
     const { dataRoot } = installation();
     const home = join(dataRoot, 'home');

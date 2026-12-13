@@ -246,10 +246,17 @@ export function resolveRuntimeDataRoot({ platform = process.platform, env = proc
   const selection = pathJoin(programParent, 'astrid-install.json');
   if (existsSync(selection)) {
     const installed = JSON.parse(readFileSync(selection, 'utf8'));
-    // The Runtime prefers the Release 1 moved root when both are recorded.
-    const preferred = installed?.r1_data_root || installed?.data_root;
-    if (installed?.owner !== 'haus.astrid.runtime' || typeof preferred !== 'string'
-      || !(path?.isAbsolute ?? isAbsolute)(preferred)) {
+    // Like the Runtime: a present r1_data_root is the only selection (no fallback when it is unusable);
+    // data_root is used only when the key is absent.
+    const pathIsAbsolute = path?.isAbsolute ?? isAbsolute;
+    const r1Selected = installed !== null && typeof installed === 'object' && Object.hasOwn(installed, 'r1_data_root');
+    const raw = r1Selected ? installed.r1_data_root : installed?.data_root;
+    let preferred = typeof raw === 'string' ? raw.trim() : raw;
+    if (typeof preferred === 'string' && (preferred === '~' || /^~[\\/]/.test(preferred))) {
+      preferred = pathJoin(home, preferred.slice(1));
+    }
+    if (installed?.owner !== 'haus.astrid.runtime' || typeof preferred !== 'string' || !preferred
+      || !pathIsAbsolute(preferred)) {
       throw new Error(`Invalid Astrid installation record: ${selection}; rerun the official installer to repair it`);
     }
     return preferred;

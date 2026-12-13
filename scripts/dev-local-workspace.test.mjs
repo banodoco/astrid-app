@@ -569,10 +569,19 @@ test('install record prefers r1_data_root over data_root, like the Runtime', () 
   }));
   assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/r1-root');
   assert.equal(resolveWorkspaceDiscoveryPath({ platform: 'linux', env: {}, home }), '/selected/r1-root/runtime/discovery.json');
-  writeFileSync(join(programParent, 'astrid-install.json'), JSON.stringify({
-    owner: 'haus.astrid.runtime', r1_data_root: '', data_root: '/selected/old-root',
-  }));
+  const record = (body) => writeFileSync(join(programParent, 'astrid-install.json'), JSON.stringify({ owner: 'haus.astrid.runtime', ...body }));
+  const invalid = /Invalid Astrid installation record.*rerun the official installer/;
+  // Key absent: data_root is used.
+  record({ data_root: '/selected/old-root' });
   assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/old-root');
+  // Key present but unusable: the Runtime raises, so the launcher must too, never falling back.
+  for (const bad of ['', '   ', 'relative/root', null, 5, false, []]) {
+    record({ r1_data_root: bad, data_root: '/selected/old-root' });
+    assert.throws(() => resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), invalid, JSON.stringify(bad));
+  }
+  // Key present and valid: used (surrounding whitespace trimmed, like the Runtime).
+  record({ r1_data_root: '  /selected/r1-root  ', data_root: 'relative' });
+  assert.equal(resolveRuntimeDataRoot({ platform: 'linux', env: {}, home }), '/selected/r1-root');
 });
 
 test('legacy support-root and discovery values cannot select a workspace on their own', () => {

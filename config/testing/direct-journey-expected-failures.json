@@ -7,7 +7,8 @@
       "title": "M2 native occurrence duplicate: lost ACK, Agent label, local label, restart, exact retry and guarded undo",
       "issue": "https://github.com/banodoco/astrid-app/issues/249",
       "owner": "Plan 39 orchestrator",
-      "expiry": "2026-12-08"
+      "expiry": "2026-12-19",
+      "disposition": "Lead R17 renewal 12 Dec 2026; fixes tracked in astrid-app #249, #250, #251"
     },
     {
       "id": "P39-R12-EXT-BATCH",
@@ -15,7 +16,8 @@
       "title": "M2 ordinary extension batch: move and hold, Agent label, lost ACK, restart, exact retry and guarded undo",
       "issue": "https://github.com/banodoco/astrid-app/issues/250",
       "owner": "Plan 39 orchestrator",
-      "expiry": "2026-12-08"
+      "expiry": "2026-12-19",
+      "disposition": "Lead R17 renewal 12 Dec 2026; fixes tracked in astrid-app #249, #250, #251"
     },
     {
       "id": "P39-R12-TASK-SWAP",
@@ -23,7 +25,8 @@
       "title": "render R, publish R+1 before it runs: the render is R's, it plays, and it is the film the App showed",
       "issue": "https://github.com/banodoco/astrid-app/issues/251",
       "owner": "Plan 39 orchestrator",
-      "expiry": "2026-12-08"
+      "expiry": "2026-12-19",
+      "disposition": "Lead R17 renewal 12 Dec 2026; fixes tracked in astrid-app #249, #250, #251"
     }
   ]
 }

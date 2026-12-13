@@ -529,7 +529,9 @@ function projectClip(
   const hasTrim = rawFrom !== undefined && rawTo !== undefined && rawTo > rawFrom;
   const occurrenceSourceOffsetMs = Math.max(0, occurrence.sourceOffsetMs ?? 0);
   const isAudio = isAudioClip(rawClip, occurrence, parentTracks, registry);
-  const sourceOffsetMs = isAudio ? 0 : occurrenceSourceOffsetMs;
+  // audio.md control 1: linked audio follows its occurrence's source in-point
+  // on the source clock, exactly as the picture does (Plan 136 ruling on V5).
+  const sourceOffsetMs = occurrenceSourceOffsetMs;
   const sourceOffsetSeconds = sourceOffsetMs / 1000;
   const occurrenceSpeed = positiveNumber(occurrence.speed, 1);
   const speed = positiveNumber(rawClip.speed, isAudio ? 1 : occurrenceSpeed);

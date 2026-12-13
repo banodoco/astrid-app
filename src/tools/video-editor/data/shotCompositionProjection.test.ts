@@ -235,23 +235,23 @@ describe('canonical shot-composition downstream projection', () => {
     {
       name: 'inherited trim', raw: { from: 0.125, to: 2.125 }, durationMs: 2000, extentMs: 2000,
       visual: { from: 0.475, to: 2.475, hold: undefined, speed: 1.5 },
-      audio: { from: 0.125, to: 2.125, hold: undefined, speed: undefined },
+      audio: { from: 0.475, to: 2.475, hold: undefined, speed: undefined },
     },
     {
       // The 4 s hold runs past the fixture row's 2000 ms window, so this case authors a 4000 ms row.
       name: 'inherited hold', raw: { from: 0.125, hold: 4 }, durationMs: 4000, extentMs: 4000, windowMs: 4000,
       visual: { from: 0.475, to: undefined, hold: 4, speed: 1.5 },
-      audio: { from: 0.125, to: undefined, hold: 4, speed: undefined },
+      audio: { from: 0.475, to: undefined, hold: 4, speed: undefined },
     },
     {
       name: 'explicit trim speed', raw: { from: 0.125, to: 4.125, speed: 2 }, durationMs: 4000, extentMs: 2000,
       visual: { from: 0.475, to: 4.475, hold: undefined, speed: 2 },
-      audio: { from: 0.125, to: 4.125, hold: undefined, speed: 2 },
+      audio: { from: 0.475, to: 4.475, hold: undefined, speed: 2 },
     },
     {
       name: 'explicit hold speed', raw: { from: 0.125, hold: 4, speed: 2 }, durationMs: 4000, extentMs: 2000,
       visual: { from: 0.475, to: undefined, hold: 4, speed: 2 },
-      audio: { from: 0.125, to: undefined, hold: 4, speed: 2 },
+      audio: { from: 0.475, to: undefined, hold: 4, speed: 2 },
     },
   ];
 
@@ -334,7 +334,7 @@ describe('canonical shot-composition downstream projection', () => {
       track: 'occ-1~shared', from: 0.35, to: 2.35, speed: 1.5,
     });
     const audio = projection.config.clips.find((clip) => clip.id === 'occ-2:audio');
-    expect(audio).toMatchObject({ track: 'shared', from: 0, to: 2 });
+    expect(audio).toMatchObject({ track: 'shared', from: 0.35, to: 2.35 });
     expect(audio?.speed).toBeUndefined();
   });
 
@@ -371,7 +371,7 @@ describe('canonical shot-composition downstream projection', () => {
     expect(() => projectCanonicalComposition(composition)).not.toThrow();
   });
 
-  it('applies placement timing to visual media and keeps occurrence timing metadata-only for audio', () => {
+  it('applies placement timing to visual media and the occurrence source offset to linked audio', () => {
     const graph = JSON.parse(JSON.stringify(fixture)) as typeof fixture;
     const vector = mediaProjectionFixture;
     const occurrences = graph.occurrences as Array<Record<string, unknown>>;
@@ -1541,6 +1541,68 @@ describe('audio.md vectors in the editor projection (SWN-6)', () => {
       .toEqual(audioGraph({ uses: baseUses() }).occurrences.map((occurrence) => occurrence.revision));
     expect(scoreOf(projection)).toEqual(scoreOf(base));
     expect([71, 72, 131, 132].map((frame) => pictureAt(projection, frame))).toEqual([95, 24, 83, 'black']);
+  });
+
+  it('V5 raising u2\'s source in-point by 30 frames moves its clap from sample 336,336 to 288,288; u1 and the score stay', () => {
+    // Clap fixture: 30000/1001 fps (one frame = 1001/30 ms = 1,601.6 samples
+    // at 48 kHz), source frames [0,300), one full-scale sample at source
+    // sample 240,240 (source frame 150). u1 [0,120) and u2 [120,240), both
+    // source in at frame 60; one shared revision.
+    const frameMs = (frames: number) => frames * 1001 / 30;
+    const clapGraph = (u2InFrame: number) => {
+      const graph = structuredClone(fixture);
+      const revision = structuredClone(graph.shot_revisions.find((item) => item.shot_id === 'shot-alpha' && item.revision_id === 'rev-a')!);
+      revision.shot_id = 'shot-clap';
+      revision.revision_id = 'rev-1';
+      revision.dependencies = [];
+      revision.timing = { duration_ms: frameMs(300) };
+      revision.internal_timeline_revision.revision_id = 'timeline-clap';
+      const timeline = revision.internal_timeline_revision.timeline as Record<string, unknown>;
+      timeline.output = { resolution: '1920x1080', fps: 30000 / 1001, file: 'output.mp4' };
+      timeline.tracks = [{ id: 'video', kind: 'visual' }, { id: 'audio', kind: 'audio' }];
+      timeline.clips = [
+        { id: 'clap-picture', clip_type: 'media', track: 'video', at_ms: 0, duration_ms: frameMs(300), asset_id: 'alpha-image',
+          app: { visualBoundary: { intentionalPause: true } } },
+        { id: 'clap', clip_type: 'media', track: 'audio', at_ms: 0, duration_ms: frameMs(300), asset_id: 'alpha-audio', volume: 1.0 },
+      ];
+      graph.shot_revisions = [revision];
+      graph.occurrences = ([['u1', 0, 60], ['u2', 120, u2InFrame]] as const).map(([id, atFrame, inFrame], ordinal) => ({
+        occurrence_id: id, parent_document_id: 'document-primary', shot_id: 'shot-clap', revision_id: 'rev-1', ordinal,
+        at_ms: frameMs(atFrame), duration_ms: frameMs(120), source_offset: frameMs(inFrame),
+        stable_deep_link: `project/project-001/document/document-primary/shot/shot-clap/revision/rev-1/occurrence/${id}`,
+        output_identity: `project/project-001/document/document-primary/occurrence/${id}/output/final-video`,
+      })) as unknown as typeof graph.occurrences;
+      const composition = createShotCompositionAdapter({ load: async () => graph }).prepare(graph);
+      const config = baseConfig();
+      return projectCanonicalComposition(composition, {
+        ...config,
+        output: { ...config.output, fps: 30000 / 1001 },
+        clips: [{ ...scoreClip, to: frameMs(240) / 1000 }],
+      } as ResolvedTimelineConfig);
+    };
+    const CLAP_SOURCE_SAMPLE = 240240;
+    /** Timeline sample of the clap on one instance, or null when its window drops it. */
+    const clapSample = (projection: Projection, id: string): number | null => {
+      const clip = clipOf(projection, id)!;
+      const seconds = clip.at + (CLAP_SOURCE_SAMPLE / 48000 - (clip.from ?? 0)) / (clip.speed ?? 1);
+      const inWindow = seconds >= clip.at && seconds < clip.at + getClipTimelineDuration(clip);
+      return inWindow ? Math.round(seconds * 48000) : null;
+    };
+    const instanceFrames = (projection: Projection, id: string) => {
+      const clip = clipOf(projection, id)!;
+      return [clip.at, clip.at + getClipTimelineDuration(clip)].map((seconds) => Math.round(seconds * 30000 / 1001));
+    };
+
+    const base = clapGraph(60);
+    const shifted = clapGraph(90);
+    expect(clapSample(base, 'u2:clap')).toBe(336336);
+    expect(clapSample(shifted, 'u2:clap')).toBe(288288);
+    expect(clapSample(base, 'u2:clap')! - clapSample(shifted, 'u2:clap')!).toBe(48048);
+    expect(instanceFrames(shifted, 'u2:clap')).toEqual([120, 240]);
+    expect(clapSample(base, 'u1:clap')).toBe(144144);
+    expect(clapSample(shifted, 'u1:clap')).toBe(144144);
+    expect(clipOf(shifted, 'u1:clap')).toEqual(clipOf(base, 'u1:clap'));
+    expect(scoreOf(shifted)).toEqual(scoreOf(base));
   });
 
   it('V6 keeps the free score identical after the V4 trim and after moving u2 to [84,144)', () => {

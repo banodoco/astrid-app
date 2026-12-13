@@ -481,6 +481,51 @@ describe('RealtimeConnection — first-poll-then-connected (evidence b/c)', () =
     expect(connection.getState().error).toContain('Connection failed after 3 attempts');
     connection.destroy();
   });
+
+  it('logs a repeated poll failure once per table until a poll succeeds again', async () => {
+    const router = createFakeRuntimeRouter();
+    let failing = false;
+    installRouter({
+      handle: async (request) => {
+        if (failing) return new Response('{}', { status: 500 });
+        return await router.handle(request);
+      },
+    } as unknown as FakeRuntimeRouter);
+
+    const connection = freshConnection();
+    await connection.connect('demo-project');
+    expect(connection.getState().status).toBe('connected');
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const callText = (call: readonly unknown[]) => call.map((arg) => String(arg)).join(' ');
+    const pollErrors = () => errorSpy.mock.calls.filter((call) =>
+      callText(call).includes('[RealtimeConnection.pollTable]')
+      && callText(call).includes('Poll failed (generations)'),
+    ).length;
+    const pollWarns = () => warnSpy.mock.calls.filter((call) =>
+      callText(call).includes('[RealtimeConnection] Poll failed (generations)'),
+    ).length;
+
+    // Generations polls every 2 s: one continuous failure streak must surface
+    // once, not once per poll, in both console channels.
+    failing = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(pollWarns()).toBe(1);
+    expect(pollErrors()).toBe(1);
+
+    // A successful poll ends the streak, so a later failure is visible again.
+    failing = false;
+    await vi.advanceTimersByTimeAsync(15_000);
+    errorSpy.mockClear();
+    warnSpy.mockClear();
+
+    failing = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(pollWarns()).toBe(1);
+    expect(pollErrors()).toBe(1);
+    connection.destroy();
+  });
 });
 
 // =============================================================================

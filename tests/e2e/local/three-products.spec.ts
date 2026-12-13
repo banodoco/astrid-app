@@ -97,6 +97,10 @@ test.beforeAll(() => {
     if (sources.astridHead !== expectedAgentHead) throw new Error(`the current Agent source moved: expected ${expectedAgentHead}, got ${sources.astridHead}`);
     if (sources.runtimeHead !== expectedRuntimeHead) throw new Error(`the current Runtime source moved: expected ${expectedRuntimeHead}, got ${sources.runtimeHead}`);
     journey.sources = sources;
+  } else {
+    // Quick: the journey owns the checkouts, so there is no pin to compare against, but record the tuple
+    // at start so the final afterAll can still prove it did not move during the run.
+    journey.sources = revisionSet();
   }
 });
 

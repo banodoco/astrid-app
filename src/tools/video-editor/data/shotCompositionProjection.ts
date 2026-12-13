@@ -707,10 +707,14 @@ export function projectCanonicalComposition(
     occurrenceIdentities.set(occurrence.occurrenceId, identity);
     const timeline = childTimeline(occurrence);
     const contentDurationMs = timelineContentExtentMs(timeline);
+    const authoredDurationMs = optionalFiniteNumber(
+      record(record(occurrence.revision)?.timing)?.duration_ms,
+    );
     const effectiveDurationMs = timelineOccurrenceEffectiveDurationMs(
       occurrence,
       outputOccurrences,
       contentDurationMs,
+      authoredDurationMs,
     );
     const effectiveOccurrence = { ...occurrence, durationMs: effectiveDurationMs };
     const rawClips = Array.isArray(timeline.clips) ? timeline.clips : [];

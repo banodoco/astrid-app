@@ -11,6 +11,10 @@ import {
   validateTimelineConfigSnapshot,
 } from '@/tools/video-editor/lib/timeline-domain';
 import type { AssetRegistryEntry, ResolvedTimelineConfig, TimelineConfig, TimelineClip } from '@/tools/video-editor/types';
+import fixture from '../data/shotComposition.fixture.json';
+import { createShotCompositionAdapter } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
+import { projectCanonicalComposition } from '@/tools/video-editor/data/shotCompositionProjection.ts';
+import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
 
 describe('video-editor serialization', () => {
   it.each([
@@ -1002,5 +1006,62 @@ describe('video-editor serialization', () => {
     ]);
     expect(pair.registry.assets['asset-dur']).toEqual({ file: 'video.mp4', duration: 6 });
     expect(pair.issues.every((i) => i.severity !== 'error')).toBe(true);
+  });
+
+  it('round-trips a projected authored-window cut without persisting storedOccurrenceDurationMs', () => {
+    const graph = structuredClone(fixture);
+    const baseRevision = graph.shot_revisions.find((item) => item.shot_id === 'shot-alpha' && item.revision_id === 'rev-a')!;
+    const makeRevision = (shotId: string, revisionId: string, authoredMs: number) => {
+      const revision = structuredClone(baseRevision);
+      revision.shot_id = shotId;
+      revision.revision_id = revisionId;
+      revision.dependencies = [];
+      revision.timing = { duration_ms: authoredMs };
+      const timeline = revision.internal_timeline_revision.timeline as { clips: Array<Record<string, unknown>> };
+      timeline.clips = timeline.clips.map((clip) => ({ ...clip, duration_ms: 3000 }));
+      return revision;
+    };
+    graph.shot_revisions = [
+      makeRevision('shot-u1', 'rev-u1', 3000),
+      makeRevision('shot-u2', 'rev-u2', 2500),
+    ];
+    const makeOccurrence = (id: string, shotId: string, revisionId: string, atMs: number, durationMs: number, ordinal: number) => ({
+      occurrence_id: id,
+      parent_document_id: 'document-primary',
+      shot_id: shotId,
+      revision_id: revisionId,
+      ordinal,
+      at_ms: atMs,
+      duration_ms: durationMs,
+      stable_deep_link: `project/project-001/document/document-primary/shot/${shotId}/revision/${revisionId}/occurrence/${id}`,
+      output_identity: `project/project-001/document/document-primary/occurrence/${id}/output/final-video`,
+    });
+    graph.occurrences = [
+      makeOccurrence('u1', 'shot-u1', 'rev-u1', 0, 3000, 0),
+      makeOccurrence('u2', 'shot-u2', 'rev-u2', 3000, 2500, 1),
+    ];
+    const composition = createShotCompositionAdapter({ load: async () => graph }).prepare(graph);
+    const base = {
+      output: { resolution: '1920x1080', fps: 24, file: 'u.mp4' },
+      tracks: [{ id: 'video', kind: 'visual' as const, label: 'Video' }],
+      clips: [], registry: {},
+    } as ResolvedTimelineConfig;
+    const framesOf = (config: ResolvedTimelineConfig, id: string) => {
+      const clip = config.clips.find((candidate) => candidate.id === id)!;
+      return [Math.round(clip.at * 24), Math.round((clip.at + getClipTimelineDuration(clip)) * 24)];
+    };
+
+    const projected = projectCanonicalComposition(composition, base);
+    expect(framesOf(projected.config, 'u2:alpha-video')).toEqual([72, 132]);
+    const serialized = serializeForDisk(projected.config, undefined, undefined, composition);
+    expect(JSON.stringify(serialized)).not.toContain('storedOccurrenceDurationMs');
+    expect(composition.contract.occurrences.find((row) => row.occurrence_id === 'u2')?.duration_ms).toBe(2500);
+    const restored = JSON.parse(JSON.stringify(serialized)) as TimelineConfig;
+    expect(restored.clips.find((clip) => clip.id === 'u2:alpha-video')).toBeDefined();
+
+    const reprojected = projectCanonicalComposition(composition, base);
+    expect(framesOf(reprojected.config, 'u1:alpha-video')).toEqual([0, 72]);
+    expect(framesOf(reprojected.config, 'u2:alpha-video')).toEqual([72, 132]);
+    expect(framesOf(reprojected.config, 'u2:alpha-audio')).toEqual([72, 132]);
   });
 });

@@ -131,13 +131,24 @@ export function timelineOccurrenceHardDurationMs(
   return nextStartMs === undefined ? undefined : Math.max(0, nextStartMs - startMs);
 }
 
-/** Content-derived duration capped at the next same-lane hard blocker. */
+/**
+ * Content-derived duration capped at the authored window and at the next
+ * same-lane hard blocker. The authored duration only shortens the window:
+ * a window at or above the content extent leaves the projection unchanged.
+ */
 export function timelineOccurrenceEffectiveDurationMs(
   occurrence: unknown,
   occurrences: readonly unknown[],
   contentDurationMs: number,
+  authoredDurationMs?: number,
 ): number {
   const contentDuration = Math.max(0, contentDurationMs);
   const hardDuration = timelineOccurrenceHardDurationMs(occurrence, occurrences);
-  return hardDuration === undefined ? contentDuration : Math.min(contentDuration, hardDuration);
+  const authored = authoredDurationMs !== undefined && Number.isFinite(authoredDurationMs)
+    ? Math.max(0, authoredDurationMs)
+    : undefined;
+  let effective = contentDuration;
+  if (hardDuration !== undefined) effective = Math.min(effective, hardDuration);
+  if (authored !== undefined) effective = Math.min(effective, authored);
+  return effective;
 }

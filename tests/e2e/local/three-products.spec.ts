@@ -26,7 +26,7 @@
  * output) and never judged (R-10). Waits are hang ceilings, not budgets. The ordering of events is made by awaited CLI calls and
  * route holds, never by sleeping.
  */
-import { expect, type Locator, type Page, type Request, type Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg } from 'node:os';
@@ -154,13 +154,24 @@ function captureBoundedBrowserEvidence(page: Page): void {
   });
 }
 
-test.beforeEach(async ({ astrid }) => {
+// Quick mode attaches to the journey's own Runtime (ASTRID_QUICK_DESCRIPTOR): its CLI fixture is `quickAstrid`. The
+// ordinary `astrid` fixture depends on `seed3`, which starts a Runtime of its own and cannot succeed when attached
+// ("App attachment cannot start an adopted Runtime"), so the per-case hooks must not pull it in quick mode.
+const QUICK_MODE = Boolean(process.env.ASTRID_QUICK_DESCRIPTOR);
+
+function beginCase(astrid: AstridCli): void {
   journey.facts = {};
   browserEvidence.clear();
   journey.caseStart = { at: Date.now(), load: loadavg()[0], calls: astrid.calls.length };
-});
+}
 
-test.afterEach(async ({ astrid, page }, testInfo) => {
+if (QUICK_MODE) {
+  test.beforeEach(async ({ quickAstrid }) => beginCase(quickAstrid));
+} else {
+  test.beforeEach(async ({ astrid }) => beginCase(astrid));
+}
+
+function endCaseHook(astrid: AstridCli, testInfo: TestInfo): void {
   const evidence = [...browserEvidence.values()];
   if (evidence.length) {
     journey.facts = {
@@ -180,7 +191,13 @@ test.afterEach(async ({ astrid, page }, testInfo) => {
     astridCalls: astrid.calls.slice(journey.caseStart.calls),
     facts: journey.facts,
   });
-});
+}
+
+if (QUICK_MODE) {
+  test.afterEach(async ({ quickAstrid, page }, testInfo) => endCaseHook(quickAstrid, testInfo));
+} else {
+  test.afterEach(async ({ astrid, page }, testInfo) => endCaseHook(astrid, testInfo));
+}
 
 // Playwright reads fixture dependencies from the destructuring pattern, so the empty pattern is required.
 // eslint-disable-next-line no-empty-pattern

@@ -4,6 +4,16 @@ import type { ServiceStatus } from '@/integrations/runtime/generated.ts';
 import { installBrowserName } from '@/pages/Home/installScenario.ts';
 import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection.ts';
 import type { Platform } from '@/shared/hooks/platformInstall/types.ts';
+import { isReleaseNumber } from '@/shared/lib/updates/installedRelease.ts';
+
+/** Which way the installed Astrid sits against the current release, when release numbers are known. */
+export type UpdateDirection = 'behind' | 'equal' | 'ahead' | 'unknown';
+
+/** Direction from release numbers only; missing or malformed numbers are unknown, never behind. */
+export function updateDirectionOf(installedRelease: unknown, servedRelease: unknown): UpdateDirection {
+  if (!isReleaseNumber(installedRelease) || !isReleaseNumber(servedRelease)) return 'unknown';
+  return installedRelease < servedRelease ? 'behind' : installedRelease > servedRelease ? 'ahead' : 'equal';
+}
 
 /**
  * Every word the hosted build's connection gate shows. The panel, the restart cards,
@@ -349,19 +359,35 @@ export function agentInstructions(
 
 /**
  * The handoff for a running Astrid that refuses this page's origin: no install, no reset, a check the agent can run,
- * and the one fix there is (update) when the page is astrid.haus.
+ * and an update only when the installed release is known to be behind. A refusal alone does not show which side is
+ * newer, so an unknown direction asks for diagnosis instead of an update or a downgrade.
  */
-export function refusedAgentInstructions(pageOrigin: string, apiBase: string, pinokio = false): string {
+export function refusedAgentInstructions(pageOrigin: string, apiBase: string, pinokio = false, direction: UpdateDirection = 'unknown'): string {
   const platform = detectPlatform();
   const windows = platform === 'windows';
+  const doctor = windows ? '& ([scriptblock]::Create((irm https://astrid.haus/install.ps1))) --doctor' : DIAGNOSTICS_FALLBACK_COPY.command;
+  const behindLine = pinokio
+    ? `If the page is https://astrid.haus, this Astrid is probably out of date. It was installed with Pinokio, so update it there: open Pinokio and use the Update button for Astrid. Don't run the Astrid installer or its update command over a Pinokio install.`
+    : `If the page is https://astrid.haus, this Astrid is probably out of date. Update it with the official installer's update command; read the script before running it. ${windows ? `In PowerShell: ${ASTRID_COMMANDS.windowsUpdate}\nFrom Git Bash or another shell: ${ASTRID_COMMANDS.windowsAgentUpdate}\nUpdate from Windows, not inside WSL.` : `The command: ${ASTRID_COMMANDS.macLinuxUpdate}`} If you run Astrid from source checkouts instead, update those checkouts to their main branches and restart Astrid; don't run the installer over them.`;
+  // A Pinokio Astrid is not diagnosed with the installer, so its diagnosis asks for Pinokio's own output instead.
+  const diagnosis = pinokio
+    ? 'Collect diagnostics instead: share Pinokio\'s output for Astrid and the service logs named above.'
+    : `Download diagnostics instead: run \`${doctor}\`, and share the report it names.`;
+  const blindDiagnosis = pinokio
+    ? 'Collect diagnostics instead of updating blind: share Pinokio\'s output for Astrid and the service logs named above.'
+    : `Download diagnostics instead of updating blind: run \`${doctor}\`, and share the report it names.`;
+  const directionLine = direction === 'behind' ? behindLine
+    : direction === 'ahead'
+      ? `If the page is https://astrid.haus, this Astrid is newer than the current release, so do not downgrade it${pinokio ? ' in Pinokio' : ' with the installer'}. ${diagnosis}`
+      : direction === 'equal'
+        ? `If the page is https://astrid.haus, this Astrid reports the same release number, so the versions differ in some other way; do not update or downgrade it. ${diagnosis}`
+        : `If the page is https://astrid.haus, this refusal alone does not show which side is newer. Compare the installed release in the health check above with the current release, and only update Astrid if the installed release is behind. ${blindDiagnosis}`;
   return [
     `Astrid is running on this computer and answering at ${apiBase}, but it refuses requests from the page at ${pageOrigin}, so that page can't connect. Do the work yourself and verify the result.`,
     `Check it: \`${healthCheckCommand(apiBase, pageOrigin, platform)}\`. A refusal answers 403 with no Access-Control-Allow-Origin header. Compare with \`${healthCheckCommand(apiBase, 'https://astrid.haus', platform)}\`, which should answer with health JSON.`,
     `Service logs are named service-<name>.log under ${runtimeLogDirectory(platform)}.`,
     'Astrid is installed and running: do not reinstall it, and do not reset, delete or replace my workspace, projects, media, credentials or agent instructions.',
-    pinokio
-      ? `If the page is https://astrid.haus, this Astrid is probably out of date. It was installed with Pinokio, so update it there: open Pinokio and use the Update button for Astrid. Don't run the Astrid installer or its update command over a Pinokio install.`
-      : `If the page is https://astrid.haus, this Astrid is probably out of date. Update it with the official installer's update command; read the script before running it. ${windows ? `In PowerShell: ${ASTRID_COMMANDS.windowsUpdate}\nFrom Git Bash or another shell: ${ASTRID_COMMANDS.windowsAgentUpdate}\nUpdate from Windows, not inside WSL.` : `The command: ${ASTRID_COMMANDS.macLinuxUpdate}`} If you run Astrid from source checkouts instead, update those checkouts to their main branches and restart Astrid; don't run the installer over them.`,
+    directionLine,
     `If the page is not https://astrid.haus, ${pageOrigin} isn't an address this Astrid serves. Tell me to open https://astrid.haus instead; don't change Astrid's allowed origins unless I ask.`,
     'My tab connects by itself once Astrid accepts the page; if it shows a Connect button, click it.',
   ].join('\n\n');

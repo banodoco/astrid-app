@@ -442,14 +442,15 @@ describe('RuntimeConnectionPanel', () => {
       expect(connect).toHaveBeenCalledOnce();
     });
 
-    it('tells the agent to update a Pinokio Astrid with Pinokio\u2019s Update, never the installer', async () => {
+    it('tells the agent to diagnose a refused Pinokio Astrid rather than assuming an update, never the installer', async () => {
       const writeText = vi.fn(async (_text: string) => undefined);
       stubClipboard(writeText);
       panel(connectionFor({ status: 'refused' }, { managedByPinokio: true }));
       fireEvent.click(screen.getByRole('button', { name: 'Copy for your agent' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
       const text = writeText.mock.calls[0]![0];
-      expect(text).toContain('open Pinokio and use the Update button for Astrid');
+      expect(text).toContain('diagnostics');
+      expect(text).not.toContain('open Pinokio and use the Update button for Astrid');
       expect(text).not.toContain(installCommand('update'));
       expect(text).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
     });

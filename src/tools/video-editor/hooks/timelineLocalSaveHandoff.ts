@@ -404,25 +404,34 @@ export function createTimelineLocalSaveHandoff(options: {
   let historyEpoch = 0;
   const legacyHistory = options.initial.history !== undefined;
   let inversePending = false;
+  // Serializes inverse saves so a press during an in-flight save queues
+  // behind it and reads the targets recomputed by that save's flush,
+  // instead of being refused as unsettled.
+  let inverseChain: Promise<void> = Promise.resolve();
 
-  async function appendInverse(kind: 'undo' | 'redo'): Promise<void> {
-    if (!remoteHistoryAvailable()) refuse('durable timeline history is not settled');
-    const publications = targets[kind];
-    if (!publications) refuse(`no persisted ${kind} target is available`);
-    inversePending = true;
-    try {
-      const before = options.session.getDocument();
-      const command: EditCommand = {
-        schema_version: 1, op: 'timeline.inverse', version: '1', select: null,
-        args: { publications },
-      };
-      // The provider derives inverse guards from the authenticated publications.
-      await options.session.append({ before, after: before,
-        label: `${kind === 'undo' ? 'Undo' : 'Redo'} timeline`, commands: [command], reads: [] });
-      await handoff.flush();
-    } finally {
-      inversePending = false;
-    }
+  function appendInverse(kind: 'undo' | 'redo'): Promise<void> {
+    const run = async (): Promise<void> => {
+      if (!remoteHistoryAvailable()) refuse('durable timeline history is not settled');
+      const publications = targets[kind];
+      if (!publications) refuse(`no persisted ${kind} target is available`);
+      inversePending = true;
+      try {
+        const before = options.session.getDocument();
+        const command: EditCommand = {
+          schema_version: 1, op: 'timeline.inverse', version: '1', select: null,
+          args: { publications },
+        };
+        // The provider derives inverse guards from the authenticated publications.
+        await options.session.append({ before, after: before,
+          label: `${kind === 'undo' ? 'Undo' : 'Redo'} timeline`, commands: [command], reads: [] });
+        await handoff.flush();
+      } finally {
+        inversePending = false;
+      }
+    };
+    const result = inverseChain.then(run, run);
+    inverseChain = result.catch(() => undefined);
+    return result;
   }
 
   function remoteHistoryAvailable(): boolean {
@@ -1150,8 +1159,8 @@ export function createTimelineLocalSaveHandoff(options: {
     remoteHistoryAvailable,
     canRequestHistory,
     refreshHistory,
-    canUndo: () => remoteHistoryAvailable() && targets.undo !== null,
-    canRedo: () => remoteHistoryAvailable() && targets.redo !== null,
+    canUndo: () => targets.undo !== null && (remoteHistoryAvailable() || inversePending),
+    canRedo: () => targets.redo !== null && (remoteHistoryAvailable() || inversePending),
     undo: () => appendInverse('undo'),
     redo: () => appendInverse('redo'),
   };

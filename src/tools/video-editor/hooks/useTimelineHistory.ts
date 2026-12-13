@@ -336,7 +336,7 @@ export function useTimelineHistory({
     if (remoteHistory) {
       if (pendingOpsRef.current > 0 || isInteractionActive(interactionStateRef)
         || (editability?.checkTimeline && !editability.checkTimeline().allowed) || historyActionPendingRef.current) return;
-      if (!remoteHistory.remoteHistoryAvailable()) {
+      if (!remoteHistory.remoteHistoryAvailable() && !remoteHistory.canUndo()) {
         const basis = dataRef.current;
         if (!basis?.head?.headRevisionId || !basis.head.headPublicationId) return;
         if (!remoteHistory.canRequestHistory?.(basis.head) || !remoteHistory.refreshHistory) return;
@@ -395,7 +395,7 @@ export function useTimelineHistory({
     if (remoteHistory) {
       if (pendingOpsRef.current > 0 || isInteractionActive(interactionStateRef)
         || (editability?.checkTimeline && !editability.checkTimeline().allowed) || historyActionPendingRef.current) return;
-      if (!remoteHistory.remoteHistoryAvailable()) {
+      if (!remoteHistory.remoteHistoryAvailable() && !remoteHistory.canRedo()) {
         const basis = dataRef.current;
         if (!basis?.head?.headRevisionId || !basis.head.headPublicationId) return;
         if (!remoteHistory.canRequestHistory?.(basis.head) || !remoteHistory.refreshHistory) return;

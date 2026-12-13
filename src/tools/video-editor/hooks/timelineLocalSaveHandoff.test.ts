@@ -1216,6 +1216,22 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
     await env.session.dispose();
   });
 
+  it('queues a second undo pressed while the first inverse save is in flight', async () => {
+    const { env, handoff, append } = await withHistory([entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')]);
+    let releaseAppend!: () => void;
+    append.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseAppend = resolve; }));
+    const first = handoff.undo();
+    const second = handoff.undo();
+    await Promise.resolve();
+    expect(handoff.canUndo()).toBe(true);
+    expect(append).toHaveBeenCalledTimes(1);
+    releaseAppend();
+    await first;
+    await second;
+    expect(append).toHaveBeenCalledTimes(2);
+    await env.session.dispose();
+  });
+
   it('has nothing to undo when only Agent publications exist', async () => {
     const { env, handoff, append } = await withHistory([entry('a1', null, 'agent'), entry('p0', 'a1', 'agent')]);
     expect(handoff.canUndo()).toBe(false);

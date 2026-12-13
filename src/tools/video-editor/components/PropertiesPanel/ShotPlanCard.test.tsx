@@ -88,6 +88,25 @@ describe('ShotPlanCard', () => {
     expect(await screen.findByRole('img')).toHaveAttribute('src', '/unplaced.png');
   });
 
+  it('marks a later step ready only after every earlier step is done', () => {
+    const twoStepPlan = (takes: unknown[]) => ({
+      steps: [{ name: 'first', note: 'First step' }, { name: 'second', note: 'Second step' }],
+      inputs: [
+        { media: 'sha256:first', note: 'First input', step: 'first' },
+        { media: 'sha256:second', note: 'Second input', step: 'second' },
+      ],
+      takes,
+    });
+    const statusOf = (step: string) =>
+      screen.getByText(step, { selector: 'span' }).closest('li')?.textContent;
+    const { rerender } = render(<ShotPlanCard plan={twoStepPlan([])} shotName="Opening" />);
+    expect(statusOf('first')).toContain('ready');
+    expect(statusOf('second')).toContain('waiting');
+    rerender(<ShotPlanCard plan={twoStepPlan([{ step: 'first', media: 'sha256:first-take' }])} shotName="Opening" />);
+    expect(statusOf('first')).toContain('done');
+    expect(statusOf('second')).toContain('ready');
+  });
+
   it('colours plan states and flattens the overall note to one-line hover', () => {
     const { rerender } = render(<ShotPlanStatusChip plan={{ status: 'planned', intent: 'First\nsecond' }} />);
     const chip = screen.getByTestId('shot-plan-status-chip');

@@ -166,6 +166,16 @@ export function ShotPlanCard(props: CardProps) {
   const inputs = rows(plan.inputs).map((input) => ({ input, ...inputView(input, props, occurrence) }));
   const takes = rows(plan.takes);
   const steps = rows(plan.steps);
+  let priorDone = true;
+  const stepStatuses = steps.map((step) => {
+    const name = text(step.name);
+    const done = takes.some((take) => take.step === name);
+    const ready = priorDone
+      && inputs.filter(({ input }) => !input.step || input.step === name).every((input) => input.have);
+    const status = done ? 'done' : ready ? 'ready' : 'waiting';
+    priorDone = priorDone && done;
+    return status;
+  });
   return (
     <section data-testid="shot-plan-inspector" aria-label="Shot plan" className="mt-3 space-y-3 border-t pt-3">
       <div className="flex items-center justify-between gap-2">
@@ -181,8 +191,7 @@ export function ShotPlanCard(props: CardProps) {
         <ol className="space-y-1">
           {steps.map((step, index) => {
             const name = text(step.name);
-            const status = takes.some((take) => take.step === name) ? 'done'
-              : inputs.filter(({ input }) => !input.step || input.step === name).every((input) => input.have) ? 'ready' : 'waiting';
+            const status = stepStatuses[index];
             return <li key={index} className="rounded border p-2" title={text(step.note)}>
               <div className="flex justify-between gap-2"><span>{name}</span><span className="text-muted-foreground">{status}</span></div>
               <p className="text-muted-foreground">{text(step.note)}</p>

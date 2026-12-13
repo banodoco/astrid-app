@@ -391,6 +391,8 @@ export function createTimelineLocalSaveHandoff(options: {
   session: LocalSaveSession;
   /** Read the upstream assembly after the session has adopted the complete canonical result. */
   loadHistory?(): Promise<TimelineCommandBasis>;
+  /** False once the owning editor is torn down; a queued inverse press is then dropped. */
+  stillCurrent?(): boolean;
   adopted(basis: TimelineCommandBasis): { receipt: TimelineSaveReceipt; source: TimelineSaveSource };
 }): TimelineLocalSaveHandoff {
   checkHead(options.initial, options.source);
@@ -404,34 +406,89 @@ export function createTimelineLocalSaveHandoff(options: {
   let historyEpoch = 0;
   const legacyHistory = options.initial.history !== undefined;
   let inversePending = false;
-  // Serializes inverse saves so a press during an in-flight save queues
-  // behind it and reads the targets recomputed by that save's flush,
-  // instead of being refused as unsettled.
-  let inverseChain: Promise<void> = Promise.resolve();
+  // A press during an in-flight inverse save queues behind it (one slot) and
+  // reads the targets recomputed by that save's flush, instead of being
+  // refused as unsettled. Further presses are dropped, a failed save clears
+  // the queued press silently, and a capture, discharge or teardown drops it
+  // so it can neither append nor surface an error afterwards.
+  let activeInverseKind: 'undo' | 'redo' | null = null;
+  let inverseGeneration = 0;
+  interface QueuedInverse {
+    kind: 'undo' | 'redo';
+    generation: number;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }
+  let queuedInverse: QueuedInverse | null = null;
+
+  function dropQueuedInverse(): void {
+    const queued = queuedInverse;
+    if (!queued) return;
+    queuedInverse = null;
+    queued.resolve();
+  }
+
+  async function runInverseOnce(kind: 'undo' | 'redo'): Promise<void> {
+    if (!remoteHistoryAvailable()) refuse('durable timeline history is not settled');
+    const publications = targets[kind];
+    if (!publications) refuse(`no persisted ${kind} target is available`);
+    inversePending = true;
+    activeInverseKind = kind;
+    try {
+      const before = options.session.getDocument();
+      const command: EditCommand = {
+        schema_version: 1, op: 'timeline.inverse', version: '1', select: null,
+        args: { publications },
+      };
+      // The provider derives inverse guards from the authenticated publications.
+      await options.session.append({ before, after: before,
+        label: `${kind === 'undo' ? 'Undo' : 'Redo'} timeline`, commands: [command], reads: [] });
+      await handoff.flush();
+    } finally {
+      inversePending = false;
+      activeInverseKind = null;
+    }
+  }
+
+  function drainQueuedInverse(): void {
+    const queued = queuedInverse;
+    if (!queued) return;
+    queuedInverse = null;
+    if (queued.generation !== inverseGeneration || (options.stillCurrent && !options.stillCurrent())) {
+      queued.resolve();
+      return;
+    }
+    void (async () => {
+      try {
+        await runInverseOnce(queued.kind);
+      } catch (error) {
+        dropQueuedInverse();
+        queued.reject(error);
+        return;
+      }
+      queued.resolve();
+      drainQueuedInverse();
+    })();
+  }
 
   function appendInverse(kind: 'undo' | 'redo'): Promise<void> {
-    const run = async (): Promise<void> => {
-      if (!remoteHistoryAvailable()) refuse('durable timeline history is not settled');
-      const publications = targets[kind];
-      if (!publications) refuse(`no persisted ${kind} target is available`);
-      inversePending = true;
+    if (activeInverseKind !== null || queuedInverse !== null) {
+      if (queuedInverse) return Promise.resolve();
+      let resolve!: () => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<void>((settled, failed) => { resolve = settled; reject = failed; });
+      queuedInverse = { kind, generation: inverseGeneration, resolve, reject };
+      return promise;
+    }
+    return (async () => {
       try {
-        const before = options.session.getDocument();
-        const command: EditCommand = {
-          schema_version: 1, op: 'timeline.inverse', version: '1', select: null,
-          args: { publications },
-        };
-        // The provider derives inverse guards from the authenticated publications.
-        await options.session.append({ before, after: before,
-          label: `${kind === 'undo' ? 'Undo' : 'Redo'} timeline`, commands: [command], reads: [] });
-        await handoff.flush();
-      } finally {
-        inversePending = false;
+        await runInverseOnce(kind);
+      } catch (error) {
+        dropQueuedInverse();
+        throw error;
       }
-    };
-    const result = inverseChain.then(run, run);
-    inverseChain = result.catch(() => undefined);
-    return result;
+      drainQueuedInverse();
+    })();
   }
 
   function remoteHistoryAvailable(): boolean {
@@ -567,6 +624,8 @@ export function createTimelineLocalSaveHandoff(options: {
   const handoff: TimelineLocalSaveHandoff = {
     capture(input, gestureBasis) {
       historyEpoch++;
+      inverseGeneration++;
+      dropQueuedInverse();
       historyLoaded = false;
       try {
         const next = structuredClone(input);
@@ -1127,6 +1186,8 @@ export function createTimelineLocalSaveHandoff(options: {
     },
     async discharge(mode, exported, stillCurrent) {
       historyEpoch++;
+      inverseGeneration++;
+      dropQueuedInverse();
       let failure: unknown;
       try { await options.session.discharge(mode, exported, stillCurrent); }
       catch (error) { if (exported) throw error; failure = error; }
@@ -1159,8 +1220,13 @@ export function createTimelineLocalSaveHandoff(options: {
     remoteHistoryAvailable,
     canRequestHistory,
     refreshHistory,
-    canUndo: () => targets.undo !== null && (remoteHistoryAvailable() || inversePending),
-    canRedo: () => targets.redo !== null && (remoteHistoryAvailable() || inversePending),
+    // While an inverse save is in flight the opposite press is queueable even
+    // when no target for it exists yet; its target is read only when the
+    // queued press runs, after that save's flush recomputes targets.
+    canUndo: () => (targets.undo !== null && (remoteHistoryAvailable() || inversePending))
+      || (inversePending && activeInverseKind === 'redo'),
+    canRedo: () => (targets.redo !== null && (remoteHistoryAvailable() || inversePending))
+      || (inversePending && activeInverseKind === 'undo'),
     undo: () => appendInverse('undo'),
     redo: () => appendInverse('redo'),
   };

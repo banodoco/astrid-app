@@ -1217,7 +1217,27 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
   });
 
   it('queues a second undo pressed while the first inverse save is in flight', async () => {
-    const { env, handoff, append } = await withHistory([entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')]);
+    const items = [entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')];
+    const { env, handoff, append } = await withHistory(items);
+    // Let the first save's flush recompute targets from the history that now
+    // includes the inverse of edit-b, so the queued press must re-read them.
+    vi.mocked(handoff.flush).mockRestore();
+    const undoB = { publication_id: 'undo-b', revision_id: 'r-edit-a',
+      previous: { publication_id: 'edit-b', revision_id: 'r-edit-b' }, publisher: 'actor', intent: 'recorded',
+      records: { schema_version: 1, steps: [], undo_of: ['edit-b'], undo_steps: null, restored_from: null,
+        commands: [{ ordinal: 0, writes: [], reads: [], selections: [], bindings: [], created: [], dependencies: [], derived_writes: [],
+          command: { schema_version: 1, op: 'timeline.inverse', version: '1', select: null, args: { publications: ['edit-b'] } } }] } } as unknown as ReturnType<typeof entry>;
+    const flushedHead = { revisionId: 'r-edit-a', publicationId: 'undo-b' };
+    const flushedHistory = { items: [...items, undoB], next_cursor: null,
+      head: { revision_id: flushedHead.revisionId, publication_id: flushedHead.publicationId } };
+    const flushedDocument = structuredClone(env.initial.canonicalDocument);
+    flushedDocument.parent_revision.revision_id = flushedHead.revisionId;
+    const flushedBasis = { ...env.initial, canonicalDocument: flushedDocument, head: flushedHead, history: flushedHistory };
+    vi.spyOn(env.session, 'flush').mockResolvedValue(flushedBasis as never);
+    const flushedSourceHead = { projectId: 'project-commit', timelineId: 'timeline-commit',
+      headRevisionId: flushedHead.revisionId, headPublicationId: flushedHead.publicationId };
+    env.receipt.mockReturnValue({ receipt: { configVersion: 1, head: flushedSourceHead },
+      source: { config: env.source.config, registry: env.source.registry, head: flushedSourceHead } });
     let releaseAppend!: () => void;
     append.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseAppend = resolve; }));
     const first = handoff.undo();
@@ -1229,6 +1249,125 @@ describe('Undo/Redo target only this actor\'s own publications', () => {
     await first;
     await second;
     expect(append).toHaveBeenCalledTimes(2);
+    const publications = (call: number) => (append.mock.calls[call][0] as { commands: { args: { publications: string[] } }[] }).commands[0].args.publications;
+    expect(publications(0)).toEqual(['edit-b']);
+    // Recomputed after the first flush: edit-a's target, not edit-b again.
+    expect(publications(1)).toEqual(['edit-a']);
+    await env.session.dispose();
+  });
+
+  it('queues at most one press behind the in-flight inverse save', async () => {
+    const { env, handoff, append } = await withHistory([entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')]);
+    let releaseAppend!: () => void;
+    append.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseAppend = resolve; }));
+    const first = handoff.undo();
+    const second = handoff.undo();
+    const third = handoff.undo();
+    await Promise.resolve();
+    expect(append).toHaveBeenCalledTimes(1);
+    releaseAppend();
+    await first;
+    await second;
+    await third;
+    expect(append).toHaveBeenCalledTimes(2);
+    await env.session.dispose();
+  });
+
+  it.each(['append', 'flush'] as const)('clears the queued press when the in-flight inverse %s fails', async stage => {
+    const { env, handoff, append } = await withHistory([entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')]);
+    if (stage === 'append') append.mockRejectedValueOnce(new Error('Later write to target'));
+    else vi.mocked(handoff.flush).mockRejectedValueOnce(new Error('Later write to target'));
+    const errors: unknown[] = [];
+    const first = handoff.undo().catch((error: unknown) => { errors.push(error); });
+    const second = handoff.undo().catch((error: unknown) => { errors.push(error); });
+    await first;
+    await second;
+    expect(errors).toHaveLength(1);
+    expect(append).toHaveBeenCalledTimes(1);
+    await env.session.dispose();
+  });
+
+  it('queues a redo pressed while an undo is in flight and reads its target after the flush', async () => {
+    const items = [entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')];
+    const { env, handoff, append } = await withHistory(items);
+    vi.mocked(handoff.flush).mockRestore();
+    const undoB = { publication_id: 'undo-b', revision_id: 'r-edit-a',
+      previous: { publication_id: 'edit-b', revision_id: 'r-edit-b' }, publisher: 'actor', intent: 'recorded',
+      records: { schema_version: 1, steps: [], undo_of: ['edit-b'], undo_steps: null, restored_from: null,
+        commands: [{ ordinal: 0, writes: [], reads: [], selections: [], bindings: [], created: [], dependencies: [], derived_writes: [],
+          command: { schema_version: 1, op: 'timeline.inverse', version: '1', select: null, args: { publications: ['edit-b'] } } }] } } as unknown as ReturnType<typeof entry>;
+    const flushedHead = { revisionId: 'r-edit-a', publicationId: 'undo-b' };
+    const flushedDocument = structuredClone(env.initial.canonicalDocument);
+    flushedDocument.parent_revision.revision_id = flushedHead.revisionId;
+    const flushedBasis = { ...env.initial, canonicalDocument: flushedDocument, head: flushedHead,
+      history: { items: [...items, undoB], next_cursor: null, head: { revision_id: flushedHead.revisionId, publication_id: flushedHead.publicationId } } };
+    vi.spyOn(env.session, 'flush').mockResolvedValue(flushedBasis as never);
+    const flushedSourceHead = { projectId: 'project-commit', timelineId: 'timeline-commit',
+      headRevisionId: flushedHead.revisionId, headPublicationId: flushedHead.publicationId };
+    env.receipt.mockReturnValue({ receipt: { configVersion: 1, head: flushedSourceHead },
+      source: { config: env.source.config, registry: env.source.registry, head: flushedSourceHead } });
+    expect(handoff.canRedo()).toBe(false);
+    let releaseAppend!: () => void;
+    append.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseAppend = resolve; }));
+    const first = handoff.undo();
+    await Promise.resolve();
+    // No redo target existed before the undo, but a redo pressed now queues
+    // behind it and reads the target the undo's flush creates.
+    expect(handoff.canRedo()).toBe(true);
+    const second = handoff.redo();
+    releaseAppend();
+    await first;
+    await second;
+    expect(append).toHaveBeenCalledTimes(2);
+    const publications = (call: number) => (append.mock.calls[call][0] as { commands: { args: { publications: string[] } }[] }).commands[0].args.publications;
+    expect(publications(1)).toEqual(['undo-b']);
+    await env.session.dispose();
+  });
+
+  it('drops a queued press when history changes while the first inverse save is in flight', async () => {
+    const { env, handoff, append } = await withHistory([entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')]);
+    let releaseAppend!: () => void;
+    append.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseAppend = resolve; }));
+    const first = handoff.undo();
+    const second = handoff.undo();
+    await Promise.resolve();
+    expect(append).toHaveBeenCalledTimes(1);
+    // A capture advances the history epoch; the queued press must not append
+    // or reject (toast) after that change.
+    await handoff.capture(env.source).catch(() => undefined);
+    releaseAppend();
+    await first;
+    await expect(second).resolves.toBeUndefined();
+    expect(append).toHaveBeenCalledTimes(1);
+    await env.session.dispose();
+  });
+
+  it('drops a queued press after teardown while the first inverse save is in flight', async () => {
+    const env = await environment();
+    const items = [entry('edit-a', null, 'actor'), entry('edit-b', 'edit-a', 'actor')];
+    const top = items.at(-1)!;
+    const head = { revisionId: top.revision_id, publicationId: top.publication_id };
+    const canonicalDocument = structuredClone(env.initial.canonicalDocument);
+    canonicalDocument.parent_revision.revision_id = head.revisionId;
+    const source = { ...env.source, head: { ...env.source.head!, headRevisionId: head.revisionId, headPublicationId: head.publicationId } };
+    const initial = { ...env.initial, canonicalDocument, head,
+      history: { items, next_cursor: null, head: { revision_id: head.revisionId, publication_id: head.publicationId } } } as unknown as typeof env.initial;
+    const append = vi.spyOn(env.session, 'append').mockResolvedValue(undefined as never);
+    let current = true;
+    const handoff = createTimelineLocalSaveHandoff({ initial, source, session: env.session, adopted: env.receipt,
+      stillCurrent: () => current });
+    vi.spyOn(handoff, 'flush').mockResolvedValue(undefined as never);
+    let releaseAppend!: () => void;
+    append.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseAppend = resolve; }));
+    const first = handoff.undo();
+    const second = handoff.undo();
+    await Promise.resolve();
+    expect(append).toHaveBeenCalledTimes(1);
+    current = false;
+    releaseAppend();
+    await first;
+    await expect(second).resolves.toBeUndefined();
+    expect(append).toHaveBeenCalledTimes(1);
     await env.session.dispose();
   });
 

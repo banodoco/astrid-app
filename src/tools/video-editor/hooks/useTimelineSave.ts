@@ -505,6 +505,7 @@ export function useTimelineSave(
         }
         if (!isCurrent()) throw markTimelineSaveRejection(new Error('Local save session replaced during history read'), 'owner-history-invalidated', 'Error');
         const handoff = createTimelineLocalSaveHandoff({ initial, source: adoptedSource, session,
+          stillCurrent: () => !localOwner.closed,
           loadHistory: () => (provider.loadTimelineCommandHistory ?? provider.loadTimelineCommandBasis)!.call(provider, timelineId),
           adopted: () => {
             emitTimelineSaveDiagnostic('adopted-read', () => ({ owner: localOwner, timelineId,

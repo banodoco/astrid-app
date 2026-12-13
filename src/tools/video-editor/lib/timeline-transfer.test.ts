@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyPairedRoute } from '../../../../config/vite/pairedRoutePolicy.ts';
 import { readStoredZip, writeStoredZip } from './timeline-transfer-zip.ts';
-import { exportTimelineArchive, importTimelineArchive, uniqueTimelineName } from './timeline-transfer.ts';
+import { deriveShareSelection, exportTimelineArchive, importTimelineArchive, referencedTranscriptDocumentIds, shareSelectionFingerprint, uniqueTimelineName } from './timeline-transfer.ts';
 
 const download = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/runtime/browserDownloadRuntime.ts', () => ({ downloadBlobAsFile: download }));
@@ -382,5 +382,169 @@ describe('timeline transfer workflows', () => {
     actionIndex = 0;
     await importTimelineArchive(new File([await archiveBlob()], 'timeline.astrid'), 'target-project', { client: shared.client as never, fetchImpl, xhrFactory: xhrFactory(shared.uploads) });
     expect(shared.uploads).toHaveLength(1);
+  });
+
+  const productionEntry = `transcripts/${mediaSha}.production.json`;
+  const draftEntry = `transcripts/${mediaSha}.draft.json`;
+
+  function sharePlan(marker = 'production-body', exportedAt = '2026-01-01T00:00:00Z') {
+    return {
+      manifest: {
+        format: 'astrid.timeline/1', name: 'Film', exported_at: exportedAt,
+        elements: [{ id: 'am-callout' }],
+        media: [{ sha256: mediaSha, size: 12 }],
+        transcripts: [draftEntry, productionEntry],
+      },
+      timeline: {
+        parent: {
+          revision_id: 'parent-1',
+          config: { bundle: { transcriptReferences: { schema: 'media.transcript.references/v1', associations: [{ assetId: 'asset-a', documentId: 'doc-production' }] } } },
+          clips: [],
+        },
+        extensions: { 'urn:arc2:examples:opaque': { transcriptReferences: { associations: [{ documentId: 'doc-draft' }] } } },
+        shots: {},
+      },
+      transcripts: {
+        [productionEntry]: { document_id: 'doc-production', kind: 'media.transcript', content: { schema: 'media.transcript/v1', media_id: `sha256:${mediaSha}`, source_id: 'production', marker } },
+        [draftEntry]: { document_id: 'doc-draft', kind: 'media.transcript', content: { schema: 'media.transcript/v1', media_id: `sha256:${mediaSha}`, source_id: 'draft', marker: 'draft-body' } },
+      },
+      media: [{ sha256: mediaSha, size: 12, original_name: 'clip.mp4' }],
+    };
+  }
+
+  function shareFetch(plans: Array<ReturnType<typeof sharePlan>>) {
+    let index = 0;
+    return vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith(mediaSha)) return new Response(new TextEncoder().encode('media-stream'));
+      const body = JSON.stringify(plans[Math.min(index++, plans.length - 1)]);
+      return new Response(body, { status: 200, headers: { 'Content-Length': String(new TextEncoder().encode(body).length) } });
+    }) as typeof fetch;
+  }
+
+  function shareClient() {
+    return {
+      listCapabilities: vi.fn(async () => ({ items: [{ capability_id: 'rendering.timeline_export_plan', definition_digest: 'sha256:cap', status: 'ready', estimated_scratch_bytes: 0, estimated_output_bytes: 1 }], next_cursor: null })),
+      admitTask: vi.fn(async () => ({ task_id: 'export-task', state: 'succeeded' })),
+      getTask: vi.fn(),
+      listManagedOutputs: vi.fn(async () => ({ items: [{ output_port: 'plan', digest: artifactDigest }], next_cursor: null })),
+      ingestProjectObject: vi.fn(), listProjectObjects: vi.fn(), importTimeline: vi.fn(),
+    };
+  }
+
+  function sharePicker(writes: Uint8Array[]) {
+    (globalThis as typeof globalThis & { showSaveFilePicker?: unknown }).showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => new WritableStream({ write(chunk: Uint8Array) { writes.push(chunk.slice()); } }),
+    }));
+  }
+
+  function shareToast(errors: string[], dismissed: unknown[]) {
+    return {
+      loading: () => 'toast', update: () => undefined, success: () => undefined, warning: () => undefined,
+      error: (message: string, _id: unknown, description?: string) => errors.push(`${message}: ${description}`),
+      dismiss: (id: unknown) => dismissed.push(id),
+    };
+  }
+
+  it('derives the referenced-only share selection with counted matching exclusions', () => {
+    const plan = sharePlan();
+    expect(referencedTranscriptDocumentIds(plan.timeline)).toEqual(new Set(['doc-production']));
+    const summary = deriveShareSelection(
+      { manifest: plan.manifest, timeline: plan.timeline, transcripts: plan.transcripts, media: plan.media },
+      'Film',
+    );
+    expect(summary).toMatchObject({ timelineName: 'Film', revisionId: 'parent-1', mediaCount: 1, mediaBytes: 12, elementCount: 1, includedTranscriptCount: 1, excludedMatchingCount: 1 });
+    expect(summary.transcripts).toEqual([
+      { entry: draftEntry, documentId: 'doc-draft', sourceId: 'draft', mediaSha256: mediaSha, referenced: false, selectedByDefault: false },
+      { entry: productionEntry, documentId: 'doc-production', sourceId: 'production', mediaSha256: mediaSha, referenced: true, selectedByDefault: true },
+    ]);
+    expect(shareSelectionFingerprint(sharePlan('production-body', '2026-01-02T00:00:00Z'))).toBe(shareSelectionFingerprint(plan));
+    expect(shareSelectionFingerprint(sharePlan('changed-body'))).not.toBe(shareSelectionFingerprint(plan));
+  });
+
+  it('exports only the reviewed selection after reselection checks, and an explicit add joins it', async () => {
+    const writes: Uint8Array[] = [];
+    sharePicker(writes);
+    const errors: string[] = [];
+    const seen: Array<{ includedTranscriptCount: number; excludedMatchingCount: number }> = [];
+    await exportTimelineArchive(
+      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
+      {
+        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan()]),
+        toast: shareToast(errors, []),
+        confirmShareSelection: async (summary) => {
+          seen.push({ includedTranscriptCount: summary.includedTranscriptCount, excludedMatchingCount: summary.excludedMatchingCount });
+          return { includedTranscriptEntries: [productionEntry] };
+        },
+      },
+    );
+    expect(seen).toEqual([{ includedTranscriptCount: 1, excludedMatchingCount: 1 }]);
+    expect(errors).toEqual([]);
+    const exported = await readStoredZip(new Blob(writes));
+    expect(exported.map((entry) => entry.name)).toEqual(['manifest.json', 'timeline.json', productionEntry, `media/${mediaSha}`]);
+    expect(JSON.parse(await exported[0]!.blob.text()).transcripts).toEqual([productionEntry]);
+
+    const writesWithExtra: Uint8Array[] = [];
+    sharePicker(writesWithExtra);
+    await exportTimelineArchive(
+      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
+      {
+        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan()]),
+        toast: shareToast(errors, []),
+        confirmShareSelection: async () => ({ includedTranscriptEntries: [productionEntry, draftEntry] }),
+      },
+    );
+    const exportedWithExtra = await readStoredZip(new Blob(writesWithExtra));
+    expect(exportedWithExtra.map((entry) => entry.name)).toEqual(['manifest.json', 'timeline.json', productionEntry, draftEntry, `media/${mediaSha}`]);
+    expect(JSON.parse(await exportedWithExtra[0]!.blob.text()).transcripts).toEqual([draftEntry, productionEntry]);
+  });
+
+  it('cancels at the share selection without writing, downloading or erroring', async () => {
+    const writes: Uint8Array[] = [];
+    sharePicker(writes);
+    const errors: string[] = [];
+    const dismissed: unknown[] = [];
+    await exportTimelineArchive(
+      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
+      {
+        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan()]),
+        toast: shareToast(errors, dismissed),
+        confirmShareSelection: async () => null,
+      },
+    );
+    expect(writes).toEqual([]);
+    expect(download).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
+    expect(dismissed).toEqual(['toast']);
+  });
+
+  it('refuses a stale plan after review without replacing the destination, and ignores a refreshed timestamp', async () => {
+    const writes: Uint8Array[] = [];
+    sharePicker(writes);
+    const errors: string[] = [];
+    await exportTimelineArchive(
+      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
+      {
+        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan('changed-body')]),
+        toast: shareToast(errors, []),
+        confirmShareSelection: async () => ({ includedTranscriptEntries: [productionEntry] }),
+      },
+    );
+    expect(writes).toEqual([]);
+    expect(download).not.toHaveBeenCalled();
+    expect(errors.join(' ')).toContain('Timeline changed since you reviewed it. No file was written');
+
+    const freshWrites: Uint8Array[] = [];
+    sharePicker(freshWrites);
+    const freshErrors: string[] = [];
+    await exportTimelineArchive(
+      { projectId: 'p', timelineId: 't', timelineName: 'Film', flushPendingSave: async () => undefined },
+      {
+        saveAs: true, client: shareClient() as never, fetchImpl: shareFetch([sharePlan(), sharePlan('production-body', '2026-01-02T00:00:00Z')]),
+        toast: shareToast(freshErrors, []),
+        confirmShareSelection: async () => ({ includedTranscriptEntries: [productionEntry] }),
+      },
+    );
+    expect(freshErrors).toEqual([]);
+    expect(freshWrites.length).toBeGreaterThan(0);
   });
 });

@@ -39,7 +39,11 @@ import { useOptionalAgentChatRegistry } from "@/shared/contexts/AgentChatContext
 import { useOptionalGlobalHeaderSlot } from "@/shared/contexts/ToolPageHeaderContext.tsx";
 import { toast } from "@/shared/components/ui/toast.tsx";
 import { useTimelineChromeContextSafe } from "@/tools/video-editor/hooks/timelineStore.ts";
-import { exportTimelineArchive, importTimelineArchive } from "@/tools/video-editor/lib/timeline-transfer.ts";
+import { exportTimelineArchive, importTimelineArchive, type ShareSelectionChoice, type ShareSelectionSummary } from "@/tools/video-editor/lib/timeline-transfer.ts";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/components/ui/dialog.tsx";
+import { Checkbox } from "@/shared/components/ui/checkbox.tsx";
+import { Label } from "@/shared/components/ui/primitives/label.tsx";
+import { getToastManager } from "@/shared/runtime/toastRuntime";
 import type { DataProvider } from "@/tools/video-editor/data/DataProvider.ts";
 import { VideoEditorProvider } from "@/tools/video-editor/contexts/VideoEditorProvider.tsx";
 import { devLocalExtensions } from "@/tools/video-editor/dev/localExtensions.ts";
@@ -120,7 +124,81 @@ function transferToast() {
     success: (message: string, id?: unknown, description?: string) => toast.success(message, { ...(typeof id === 'string' ? { id } : {}), ...(description ? { description } : {}), duration: 5_000 }),
     warning: (message: string, id?: unknown, description?: string) => toast.warning(message, { ...(typeof id === 'string' ? { id } : {}), ...(description ? { description } : {}), duration: 0 }),
     error: fail,
+    dismiss: (id: unknown) => { try { if (typeof id === 'string') getToastManager().close(id); } catch { /* Toasts are optional chrome. */ } },
   };
+}
+
+type ShareSelectionRequest = {
+  summary: ShareSelectionSummary;
+  resolve: (choice: ShareSelectionChoice | null) => void;
+};
+
+function formatShareBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function ShareSelectionDialog({ request, onResolve }: { request: ShareSelectionRequest; onResolve: (choice: ShareSelectionChoice | null) => void }) {
+  const { summary } = request;
+  const [included, setIncluded] = useState<ReadonlySet<string>>(
+    () => new Set(summary.transcripts.filter((row) => row.selectedByDefault).map((row) => row.entry)),
+  );
+  const includedCount = summary.transcripts.filter((row) => included.has(row.entry)).length;
+  const excludedCount = summary.transcripts.length - includedCount;
+  const toggle = (entry: string, checked: boolean) => setIncluded((current) => {
+    const next = new Set(current);
+    if (checked) next.add(entry); else next.delete(entry);
+    return next;
+  });
+  const finish = (choice: ShareSelectionChoice | null) => { onResolve(choice); request.resolve(choice); };
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) finish(null); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Share “{summary.timelineName}”?</DialogTitle>
+          <DialogDescription>
+            {summary.revisionId ? `Saved revision ${summary.revisionId}. ` : ""}
+            {`Includes ${summary.mediaCount} media file${summary.mediaCount === 1 ? "" : "s"} (${formatShareBytes(summary.mediaBytes)})`}
+            {summary.elementCount ? ` and ${summary.elementCount} effect${summary.elementCount === 1 ? "" : "s"}` : ""}.
+            {" "}Only the transcripts below travel in the archive.
+          </DialogDescription>
+        </DialogHeader>
+        {summary.transcripts.length ? (
+          <div className="flex flex-col gap-2">
+            {summary.transcripts.map((row) => (
+              <div key={row.entry} className="flex items-center gap-2">
+                <Checkbox
+                  id={`share-transcript-${row.entry.replace(/[^A-Za-z0-9_-]/g, "-")}`}
+                  checked={included.has(row.entry)}
+                  disabled={row.referenced}
+                  onCheckedChange={(checked) => toggle(row.entry, checked === true)}
+                />
+                <Label htmlFor={`share-transcript-${row.entry.replace(/[^A-Za-z0-9_-]/g, "-")}`} className="font-normal">
+                  {row.sourceId}
+                  <span className="text-muted-foreground">{row.referenced ? " · referenced by this timeline" : " · additional matching transcript"}</span>
+                </Label>
+              </div>
+            ))}
+          </div>
+        ) : <p className="text-sm text-muted-foreground">This timeline has no transcripts to share.</p>}
+        <p className="text-sm text-muted-foreground" role="status">
+          Includes {includedCount} of {summary.transcripts.length} matching transcript{summary.transcripts.length === 1 ? "" : "s"}
+          {excludedCount ? ` · excludes ${excludedCount}` : ""}.
+        </p>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => finish(null)}>Cancel</Button>
+          {excludedCount > 0 && (
+            <Button variant="outline" onClick={() => finish({ includedTranscriptEntries: summary.transcripts.map((row) => row.entry) })}>
+              Complete backup (all transcripts)
+            </Button>
+          )}
+          <Button onClick={() => finish({ includedTranscriptEntries: [...included] })}>Export selection</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 type EditorProject = {
@@ -269,6 +347,10 @@ export default function VideoEditorPage() {
   const timelineId = searchParams.get("timeline")?.trim() || null;
   const isHomeTool = isHomeToolPathActive(pathname, targetPath);
   const [selectorsOpen, setSelectorsOpen] = useState(false);
+  const [shareSelectionRequest, setShareSelectionRequest] = useState<ShareSelectionRequest | null>(null);
+  const confirmShareSelection = useCallback((summary: ShareSelectionSummary) => new Promise<ShareSelectionChoice | null>((resolve) => {
+    setShareSelectionRequest((current) => { current?.resolve(null); return { summary, resolve }; });
+  }), []);
   const runtimeDiscovery = useRuntimeEditorDiscovery({
     enabled: true, projectId, open: selectorsOpen,
   });
@@ -818,7 +900,7 @@ export default function VideoEditorPage() {
     onExportTimeline: (timelineId: string, timelineName: string, saveAs = false) => {
       const flushPendingSave = flushTimelineSaveRef.current;
       if (!flushPendingSave) { toast.error("The timeline editor is still loading. Try again in a moment."); return; }
-      void exportTimelineArchive({ projectId: projectId ?? "", timelineId, timelineName, flushPendingSave }, { toast: transferToast(), saveAs });
+      void exportTimelineArchive({ projectId: projectId ?? "", timelineId, timelineName, flushPendingSave }, { toast: transferToast(), saveAs, confirmShareSelection });
     },
     onImportTimeline: (file: File) => {
       if (!projectId || tourHeader?.disabled) return;
@@ -1014,6 +1096,12 @@ export default function VideoEditorPage() {
         </>
       )}
       <EditorTourSlot />
+      {shareSelectionRequest && (
+        <ShareSelectionDialog
+          request={shareSelectionRequest}
+          onResolve={() => setShareSelectionRequest(null)}
+        />
+      )}
     </div>
   );
 }

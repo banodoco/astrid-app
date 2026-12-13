@@ -19,8 +19,11 @@ type TaskClient = Pick<AstridRuntimeClient,
   | 'listProjectObjects' | 'importTimeline'> & Partial<Pick<AstridRuntimeClient, 'listCapabilities'>>;
 
 export type TransferProgress = { phase: string; loaded: number; total: number };
-export type TransferToast = { loading(message: string): unknown; update(id: unknown, message: string): void; success(message: string, id?: unknown, description?: string): void; warning(message: string, id?: unknown, description?: string): void; error(message: string, id?: unknown, description?: string): void };
-type TransferOptions = { saveAs?: boolean; client?: TaskClient; fetchImpl?: typeof fetch; xhrFactory?: () => XMLHttpRequest; onProgress?: (progress: TransferProgress) => void; toast?: TransferToast; existingNames?: readonly string[]; onImported?: (timelineId: string) => Promise<boolean> };
+export type TransferToast = { loading(message: string): unknown; update(id: unknown, message: string): void; success(message: string, id?: unknown, description?: string): void; warning(message: string, id?: unknown, description?: string): void; error(message: string, id?: unknown, description?: string): void; dismiss?(id: unknown): void };
+export type ShareTranscriptRow = { entry: string; documentId: string; sourceId: string; mediaSha256: string; referenced: boolean; selectedByDefault: boolean };
+export type ShareSelectionSummary = { timelineName: string; revisionId: string | null; mediaCount: number; mediaBytes: number; elementCount: number; transcripts: ShareTranscriptRow[]; includedTranscriptCount: number; excludedMatchingCount: number };
+export type ShareSelectionChoice = { includedTranscriptEntries: readonly string[] };
+type TransferOptions = { saveAs?: boolean; client?: TaskClient; fetchImpl?: typeof fetch; xhrFactory?: () => XMLHttpRequest; onProgress?: (progress: TransferProgress) => void; toast?: TransferToast; existingNames?: readonly string[]; onImported?: (timelineId: string) => Promise<boolean>; confirmShareSelection?: (summary: ShareSelectionSummary) => Promise<ShareSelectionChoice | null> };
 
 /** "Name" if free, else "Name 2", "Name 3", … (same numbering as "Timeline N"). */
 export function uniqueTimelineName(name: string, existing: readonly string[]): string {
@@ -39,6 +42,136 @@ function randomKey(prefix: string): string {
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
   return value as Record<string, unknown>;
+}
+
+function transcriptEntryName(name: string): string {
+  return name.startsWith('transcripts/') ? name : `transcripts/${name}`;
+}
+
+function nestedRecord(value: unknown, ...keys: string[]): Record<string, unknown> | null {
+  let current: unknown = value;
+  for (const key of keys) {
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return null;
+    current = (current as Record<string, unknown>)[key];
+  }
+  return current && typeof current === 'object' && !Array.isArray(current) ? current as Record<string, unknown> : null;
+}
+
+/** Document ids referenced at the one declared location: parent config bundle transcriptReferences. */
+export function referencedTranscriptDocumentIds(timeline: unknown): Set<string> {
+  const associations = nestedRecord(timeline, 'parent', 'config', 'bundle', 'transcriptReferences')?.associations;
+  const ids = new Set<string>();
+  if (Array.isArray(associations)) {
+    for (const row of associations) {
+      if (row && typeof row === 'object' && !Array.isArray(row)) {
+        const documentId = (row as Record<string, unknown>).documentId;
+        if (typeof documentId === 'string' && documentId) ids.add(documentId);
+      }
+    }
+  }
+  return ids;
+}
+
+function agentTranscriptSelection(source: unknown): { included: Set<string> | null; excluded: Set<string> | null } {
+  const read = (value: unknown, keys: string[]): Set<string> | null => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const record = value as Record<string, unknown>;
+    for (const key of keys) {
+      const rows = record[key];
+      if (Array.isArray(rows) && rows.every((row) => typeof row === 'string')) return new Set(rows.map(transcriptEntryName));
+    }
+    return null;
+  };
+  const root = source && typeof source === 'object' && !Array.isArray(source) ? source as Record<string, unknown> : {};
+  const manifest = root.manifest && typeof root.manifest === 'object' && !Array.isArray(root.manifest) ? root.manifest as Record<string, unknown> : {};
+  for (const candidate of [root.selection, root.preview, manifest.selection, manifest.preview]) {
+    const included = read(candidate, ['included_transcripts', 'transcripts', 'included']);
+    const excluded = read(candidate, ['excluded_transcripts', 'excluded']);
+    if (included || excluded) return { included, excluded };
+  }
+  return { included: null, excluded: null };
+}
+
+export function deriveShareSelection(
+  parts: { manifest: Record<string, unknown>; timeline: Record<string, unknown>; transcripts: Record<string, unknown>; media: readonly Record<string, unknown>[] },
+  timelineName: string,
+  selectionSource?: unknown,
+): ShareSelectionSummary {
+  const referencedIds = referencedTranscriptDocumentIds(parts.timeline);
+  const agent = agentTranscriptSelection(selectionSource ?? { manifest: parts.manifest });
+  const parent = nestedRecord(parts.timeline, 'parent');
+  const revisionId = typeof parent?.revision_id === 'string' ? parent.revision_id
+    : typeof parts.timeline.revision_id === 'string' ? parts.timeline.revision_id : null;
+  const transcripts = Object.entries(parts.transcripts)
+    .map(([rawName, rawRow]) => {
+      const entry = transcriptEntryName(rawName);
+      const row = rawRow && typeof rawRow === 'object' && !Array.isArray(rawRow) ? rawRow as Record<string, unknown> : {};
+      const rawContent = row.content ?? row.transcript ?? row;
+      const content = rawContent && typeof rawContent === 'object' && !Array.isArray(rawContent) ? rawContent as Record<string, unknown> : {};
+      const documentId = typeof row.document_id === 'string' ? row.document_id
+        : typeof content.document_id === 'string' ? content.document_id : '';
+      const mediaId = typeof content.media_id === 'string' ? content.media_id : '';
+      const referenced = documentId !== '' && referencedIds.has(documentId);
+      const selectedByDefault = agent.included ? agent.included.has(entry)
+        : agent.excluded ? !agent.excluded.has(entry) : referenced;
+      return {
+        entry,
+        documentId,
+        sourceId: typeof content.source_id === 'string' && content.source_id ? content.source_id : 'source',
+        mediaSha256: mediaId.replace(/^sha256:/, ''),
+        referenced,
+        selectedByDefault,
+      };
+    })
+    .sort((left, right) => left.entry.localeCompare(right.entry));
+  const includedTranscriptCount = transcripts.filter((row) => row.selectedByDefault).length;
+  return {
+    timelineName,
+    revisionId,
+    mediaCount: parts.media.length,
+    mediaBytes: parts.media.reduce((sum, row) => sum + (typeof row.size === 'number' && Number.isSafeInteger(row.size) && row.size >= 0 ? row.size : 0), 0),
+    elementCount: Array.isArray(parts.manifest.elements) ? parts.manifest.elements.length : 0,
+    transcripts,
+    includedTranscriptCount,
+    excludedMatchingCount: transcripts.length - includedTranscriptCount,
+  };
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value as Record<string, unknown>).sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify((value as Record<string, unknown>)[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** Exact reviewed-plan identity; the per-plan export timestamp never makes a plan stale. */
+export function shareSelectionFingerprint(plan: Record<string, unknown>): string {
+  const manifest = plan.manifest && typeof plan.manifest === 'object' && !Array.isArray(plan.manifest)
+    ? { ...(plan.manifest as Record<string, unknown>) } : plan.manifest;
+  if (manifest && typeof manifest === 'object' && !Array.isArray(manifest)) delete (manifest as Record<string, unknown>).exported_at;
+  return stableStringify({ manifest, timeline: plan.timeline, transcripts: plan.transcripts, media: plan.media });
+}
+
+function parseExportPlan(plan: Record<string, unknown>) {
+  const manifest = asRecord(plan.manifest, 'Export manifest');
+  const timeline = asRecord(plan.timeline, 'Export timeline');
+  if (manifest.format !== 'astrid.timeline/1' || !Array.isArray(manifest.media) || !Array.isArray(manifest.transcripts) || !Array.isArray(plan.media)) throw new Error('Runtime returned an invalid timeline export plan.');
+  if (!plan.transcripts || typeof plan.transcripts !== 'object' || Array.isArray(plan.transcripts)) throw new Error('Runtime returned invalid transcript export data.');
+  const transcriptMap = plan.transcripts as Record<string, unknown>;
+  const media = plan.media.map((row, index) => asRecord(row, `Export media item ${index}`));
+  const mediaKeys = (rows: unknown[]) => rows.map((raw, index) => {
+    const row = asRecord(raw, `Manifest media item ${index}`);
+    const sha = String(row.sha256 ?? '');
+    if (!/^[a-f0-9]{64}$/.test(sha) || typeof row.size !== 'number' || !Number.isSafeInteger(row.size) || row.size < 0) throw new Error('Export plan contains invalid media metadata.');
+    return `${sha}:${row.size}`;
+  }).sort();
+  if (JSON.stringify(mediaKeys(manifest.media)) !== JSON.stringify(mediaKeys(media))) throw new Error('Export plan media does not match its manifest.');
+  const transcriptNames = Object.keys(transcriptMap).map((name) => name.startsWith('transcripts/') ? name : `transcripts/${name}`).sort();
+  const manifestTranscriptNames = (manifest.transcripts as unknown[]).filter((name): name is string => typeof name === 'string').sort();
+  if (manifestTranscriptNames.length !== manifest.transcripts.length || JSON.stringify(manifestTranscriptNames) !== JSON.stringify(transcriptNames)) throw new Error('Export plan transcripts do not match its manifest.');
+  return { manifest, timeline, transcriptMap, media };
 }
 
 function parseJson(text: string, label: string): Record<string, unknown> {
@@ -177,23 +310,32 @@ export async function exportTimelineArchive(input: { projectId: string; timeline
     const client = options.client ?? new AstridRuntimeClient();
     const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     options.toast?.update(toastId, 'Preparing timeline export…');
-    const { value: plan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', { project: input.projectId, timeline: input.timelineId }, 'plan', fetchImpl, options.client !== undefined);
-    const manifest = asRecord(plan.manifest, 'Export manifest');
-    const timeline = asRecord(plan.timeline, 'Export timeline');
-    if (manifest.format !== 'astrid.timeline/1' || !Array.isArray(manifest.media) || !Array.isArray(manifest.transcripts) || !Array.isArray(plan.media)) throw new Error('Runtime returned an invalid timeline export plan.');
-    if (!plan.transcripts || typeof plan.transcripts !== 'object' || Array.isArray(plan.transcripts)) throw new Error('Runtime returned invalid transcript export data.');
-    const transcriptMap = plan.transcripts as Record<string, unknown>;
-    const media = plan.media.map((row, index) => asRecord(row, `Export media item ${index}`));
-    const mediaKeys = (rows: unknown[]) => rows.map((raw, index) => {
-      const row = asRecord(raw, `Manifest media item ${index}`);
-      const sha = String(row.sha256 ?? '');
-      if (!/^[a-f0-9]{64}$/.test(sha) || typeof row.size !== 'number' || !Number.isSafeInteger(row.size) || row.size < 0) throw new Error('Export plan contains invalid media metadata.');
-      return `${sha}:${row.size}`;
-    }).sort();
-    if (JSON.stringify(mediaKeys(manifest.media)) !== JSON.stringify(mediaKeys(media))) throw new Error('Export plan media does not match its manifest.');
-    const transcriptNames = Object.keys(transcriptMap).map((name) => name.startsWith('transcripts/') ? name : `transcripts/${name}`).sort();
-    const manifestTranscriptNames = (manifest.transcripts as unknown[]).filter((name): name is string => typeof name === 'string').sort();
-    if (manifestTranscriptNames.length !== manifest.transcripts.length || JSON.stringify(manifestTranscriptNames) !== JSON.stringify(transcriptNames)) throw new Error('Export plan transcripts do not match its manifest.');
+    const planParams = { project: input.projectId, timeline: input.timelineId };
+    const { value: plan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', planParams, 'plan', fetchImpl, options.client !== undefined);
+    let parsed = parseExportPlan(plan);
+    if (options.confirmShareSelection) {
+      const summary = deriveShareSelection({ manifest: parsed.manifest, timeline: parsed.timeline, transcripts: parsed.transcriptMap, media: parsed.media }, input.timelineName, plan);
+      options.toast?.update(toastId, 'Review the share selection…');
+      const choice = await options.confirmShareSelection(summary);
+      if (!choice) { options.toast?.dismiss?.(toastId); return; }
+      const { value: refreshedPlan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', planParams, 'plan', fetchImpl, options.client !== undefined);
+      if (shareSelectionFingerprint(refreshedPlan) !== shareSelectionFingerprint(plan)) throw new Error('Timeline changed since you reviewed it. No file was written — review the share selection again.');
+      const refreshed = parseExportPlan(refreshedPlan);
+      const refreshedSummary = deriveShareSelection({ manifest: refreshed.manifest, timeline: refreshed.timeline, transcripts: refreshed.transcriptMap, media: refreshed.media }, input.timelineName, refreshedPlan);
+      const included = new Set<string>([
+        ...choice.includedTranscriptEntries.map(transcriptEntryName),
+        ...refreshedSummary.transcripts.filter((row) => row.referenced).map((row) => row.entry),
+      ]);
+      parsed = {
+        ...refreshed,
+        manifest: {
+          ...refreshed.manifest,
+          transcripts: (refreshed.manifest.transcripts as string[]).filter((name) => included.has(transcriptEntryName(name))),
+        },
+        transcriptMap: Object.fromEntries(Object.entries(refreshed.transcriptMap).filter(([name]) => included.has(transcriptEntryName(name)))),
+      };
+    }
+    const { manifest, timeline, transcriptMap, media } = parsed;
     const manifestBlob = jsonBlob(manifest), timelineBlob = jsonBlob(timeline);
     const transcriptBlobs = Object.entries(transcriptMap).map(([entryName, item]) => {
       const row = asRecord(item, 'Transcript');

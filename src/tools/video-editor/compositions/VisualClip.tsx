@@ -223,10 +223,16 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
   const type = clip.assetEntry?.type;
   const supportedType = type?.startsWith('image') ? 'image' : type?.startsWith('video') ? 'video' : null;
   const needsProbe = Boolean(source && supportedType && typeof document !== 'undefined' && !(Number.isFinite(declaredSize.width) && Number.isFinite(declaredSize.height)));
-  // Called before the early returns below to keep the hook order stable. Only video clips open their source for the tag.
+  // The player's video of this source has drawn a frame at least once.
+  const [presentedVideo, setPresentedVideo] = useState<{ src: string } | null>(null);
+  const tagSource = clip.assetEntry ? getSanitizedMediaSrc(clip.assetEntry.src) : null;
+  // Called before the early returns below to keep the hook order stable. Only video clips open their source for the tag,
+  // and only once the player's video has drawn a frame: that video loads the same file when the clip mounts (a premounted
+  // clip, about a second before a cut) and a request for it from the tag probe at the same time holds that load up,
+  // so the clip then shows nothing for a moment after the cut.
   const explicitBt709Paint = useBt709LimitedRangeTag(
-    clip.assetEntry ? getSanitizedMediaSrc(clip.assetEntry.src) : null,
-    !isRendering && supportedType === 'video',
+    tagSource,
+    !isRendering && supportedType === 'video' && presentedVideo?.src === tagSource,
   );
 
   useEffect(() => {
@@ -377,7 +383,10 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
             muted={effectiveVolume <= 0}
             style={style}
             data-astrid-retry-token={String(retryToken)}
-            onVideoFrame={mediaFailure?.onVideoFrame}
+            onVideoFrame={(frame) => {
+              setPresentedVideo({ src: mediaSrc });
+              mediaFailure?.onVideoFrame?.();
+            }}
             onLoadedData={mediaFailure?.onLoadedData}
           />
         )}

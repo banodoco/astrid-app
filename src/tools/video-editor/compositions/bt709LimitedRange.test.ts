@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BT709_FLOAT_REFERENCE,
   bt709LimitedRangeFloatReference,
@@ -6,6 +8,7 @@ import {
   bt709LimitedRangeI420ToRgba,
   bt709LimitedRangeRgb,
   rgbaSize,
+  BT709_LIMITED_RANGE_FIXED_POINT,
   type I420Planes,
 } from './bt709LimitedRange.ts';
 
@@ -155,5 +158,238 @@ describe('bt709 limited-range YUV to RGB', () => {
         ]);
       }
     }
+  });
+});
+
+type FakeTexture = { width: number; height: number; data: Uint8Array };
+type CanvasPixels = { width: number; height: number; data: Uint8ClampedArray };
+type PaintCounts = { gpu: number; cpu: number };
+
+/**
+ * A WebGL2 context for one test. Its `drawArrays` runs the module's fragment shader in the same
+ * integer arithmetic on the textures that were uploaded, so a test covers the wiring: which
+ * plane is in which sampler, the row flip and the rectangle's origin. A lost context does what
+ * Chrome's does: every call succeeds and nothing is drawn.
+ */
+const fakeWebGL = (canvas: HTMLCanvasElement) => {
+  const textures = new Map<object, FakeTexture>();
+  const unitTextures: (object | null)[] = [];
+  const samplers: Record<string, number> = {};
+  const uniforms: Record<string, [number, number]> = {};
+  const state = { lost: false, draws: 0 };
+  let activeUnit = 0;
+  let bound: object | null = null;
+  let output = { width: 0, height: 0, data: new Uint8ClampedArray(0) };
+  const { shift, luma, vToR, uToG, vToG, uToB } = BT709_LIMITED_RANGE_FIXED_POINT;
+  const clamp = (value: number): number => Math.min(255, Math.max(0, value));
+
+  const draw = (): void => {
+    const [originX, originY] = uniforms.u_rectOrigin;
+    const [, codedHeight] = uniforms.u_codedSize;
+    const plane = (name: string): FakeTexture => textures.get(unitTextures[samplers[name]]!)!;
+    const [y, u, v] = [plane('u_y'), plane('u_u'), plane('u_v')];
+    output = { width: output.width, height: output.height, data: new Uint8ClampedArray(output.width * output.height * 4) };
+    const { width, height, data } = output;
+    for (let row = 0; row < height; row++) {
+      for (let column = 0; column < width; column++) {
+        const pixelX = originX + column;
+        // gl_FragCoord's origin is the bottom-left corner of the framebuffer.
+        const flippedRow = codedHeight - 1 - (originY + height - 1 - row);
+        const l = ((y.data[flippedRow * y.width + pixelX] - 16) * luma) >> shift;
+        const cb = u.data[(flippedRow >> 1) * u.width + (pixelX >> 1)] - 128;
+        const cr = v.data[(flippedRow >> 1) * v.width + (pixelX >> 1)] - 128;
+        const rgb = [l + ((cr * vToR) >> shift), l + ((cb * uToG) >> shift) + ((cr * vToG) >> shift), l + ((cb * uToB) >> shift)];
+        // The framebuffer's first row is the bottom one.
+        const target = ((height - 1 - row) * width + column) * 4;
+        rgb.forEach((channel, index) => { data[target + index] = clamp(channel); });
+        data[target + 3] = 255;
+      }
+    }
+  };
+  const lose = (): void => {
+    state.lost = true;
+    output = { width: 0, height: 0, data: new Uint8ClampedArray(0) };
+  };
+  return {
+    state,
+    lose,
+    /** The framebuffer as `readPixels` returns it: the bottom row first. */
+    read: () => output,
+    gl: {
+      ...{
+        VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4, TEXTURE0: 0, TEXTURE_2D: 6,
+        TEXTURE_MIN_FILTER: 7, TEXTURE_MAG_FILTER: 8, TEXTURE_WRAP_S: 9, TEXTURE_WRAP_T: 10, CLAMP_TO_EDGE: 11,
+        NEAREST: 12, UNPACK_ALIGNMENT: 13, R8UI: 14, RED_INTEGER: 15, UNSIGNED_BYTE: 16, RGBA: 17, TRIANGLES: 18,
+      },
+      activeTexture: (unit: number) => { activeUnit = unit; },
+      bindTexture: (_target: number, texture: object) => { bound = texture; unitTextures[activeUnit] = texture; },
+      texParameteri: () => undefined,
+      uniform1i: (location: string, unit: number) => { samplers[location] = unit; },
+      pixelStorei: () => undefined,
+      createShader: () => ({}),
+      shaderSource: () => undefined,
+      compileShader: () => undefined,
+      getShaderParameter: () => true,
+      createProgram: () => ({}),
+      attachShader: () => undefined,
+      linkProgram: () => undefined,
+      getProgramParameter: () => true,
+      useProgram: () => undefined,
+      createTexture: () => ({}),
+      getUniformLocation: (_program: unknown, name: string) => name,
+      uniform2i: (location: string, first: number, second: number) => { uniforms[location] = [first, second]; },
+      texImage2D: (...args: unknown[]) => {
+        if (state.lost) return;
+        textures.set(bound!, { width: args[3] as number, height: args[4] as number, data: new Uint8Array(0) });
+      },
+      texSubImage2D: (...args: unknown[]) => {
+        if (state.lost) return;
+        const texture = textures.get(bound!)!;
+        const width = args[4] as number;
+        const height = args[5] as number;
+        const source = args[8] as Uint8Array;
+        const data = new Uint8Array(texture.width * texture.height);
+        for (let row = 0; row < height; row++) data.set(source.subarray(row * width, (row + 1) * width), row * texture.width);
+        texture.data = data;
+      },
+      viewport: (_x: number, _y: number, width: number, height: number) => {
+        if (state.lost) return;
+        output = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+      },
+      drawArrays: () => { state.draws += 1; if (!state.lost) draw(); },
+      readPixels: (_x: number, _y: number, width: number, height: number, _format: number, _type: number, out: Uint8ClampedArray) => {
+        if (state.lost) return;
+        out.set(output.data.subarray(0, width * height * 4));
+      },
+      isContextLost: () => state.lost,
+      getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: lose } : null),
+      canvas,
+    },
+  };
+};
+
+describe('the GPU twin', () => {
+  const canvasPixels = new WeakMap<HTMLCanvasElement, CanvasPixels>();
+  const paintCounts = new WeakMap<HTMLCanvasElement, PaintCounts>();
+  let contexts: ReturnType<typeof fakeWebGL>[] = [];
+
+  let module: typeof import('./bt709LimitedRange.ts');
+  beforeEach(async () => {
+    contexts = [];
+    // A fresh copy of the module, so that each test starts without a cached WebGL state.
+    vi.resetModules();
+    module = await import('./bt709LimitedRange.ts');
+    vi.stubGlobal('ImageData', class {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+        this.data = new Uint8ClampedArray(width * height * 4);
+      }
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, type: string) {
+      if (type === 'webgl2') {
+        const context = fakeWebGL(this);
+        contexts.push(context);
+        return context.gl;
+      }
+      if (type !== '2d') return null;
+      const pixels = (): CanvasPixels => {
+        const size = this.width * this.height * 4;
+        let stored = canvasPixels.get(this);
+        if (!stored || stored.data.length !== size) {
+          stored = { width: this.width, height: this.height, data: new Uint8ClampedArray(size) };
+          canvasPixels.set(this, stored);
+        }
+        return stored;
+      };
+      const counts = (): PaintCounts => paintCounts.get(this) ?? paintCounts.set(this, { gpu: 0, cpu: 0 }).get(this)!;
+      return {
+        canvas: this,
+        putImageData: (image: ImageData) => {
+          counts().cpu += 1;
+          pixels().data.set(image.data.subarray(0, pixels().data.length));
+        },
+        drawImage: (image: unknown) => {
+          counts().gpu += 1;
+          // A WebGL canvas presents its framebuffer bottom row first.
+          const frame = contexts.find((context) => context.gl.canvas === image)?.read();
+          const stored = pixels();
+          if (!frame || frame.data.length !== stored.data.length) return;
+          for (let row = 0; row < stored.height; row++) {
+            stored.data.set(frame.data.subarray(((frame.height - 1 - row) * frame.width) * 4, ((frame.height - row) * frame.width) * 4), (row * stored.width) * 4);
+          }
+        },
+        getImageData: (x: number, y: number, width: number, height: number) => ({
+          width,
+          height,
+          data: pixels().data.slice((y * pixels().width + x) * 4, ((y + height - 1) * pixels().width + x + width) * 4),
+        }),
+      } as never;
+    } as never);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // 5x3 luma; the chroma planes hold 3 columns and 2 rows.
+  const planes: I420Planes = {
+    data: new Uint8Array([
+      20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 16, 32, 48,
+      90, 100, 110, 200, 210, 220, 150, 160, 170, 120, 130, 140,
+    ]),
+    yOffset: 0, uOffset: 15, vOffset: 21, yStride: 5, cStride: 3, codedWidth: 5, codedHeight: 3,
+  };
+  const rect = { left: 0, top: 0, width: 5, height: 3 };
+  const expected = new Uint8ClampedArray(rgbaSize(rect));
+  bt709LimitedRangeI420ToRgba(planes, rect, expected);
+
+  const paint = (target: HTMLCanvasElement): HTMLCanvasElement | null => module.bt709LimitedRangeI420ToCanvasGl(planes, rect, target);
+  const expectCpuReference = (target: HTMLCanvasElement): void => {
+    expect([...canvasPixels.get(target)!.data]).toEqual([...expected]);
+  };
+
+  it('draws the frame through WebGL and equals the CPU reference', async () => {
+    const target = document.createElement('canvas');
+    expect(paint(target)).toBe(target);
+    expect(paintCounts.get(target)).toEqual({ gpu: 1, cpu: 0 });
+    expectCpuReference(target);
+  });
+
+  // Two draws so far: the self-check and the first paint. The paint returns null from now on, and
+  // the caller (PreviewClipVideoSurface) then paints the same planes on the CPU; nothing else is drawn.
+  const expectGpuGivenUp = (target: HTMLCanvasElement, draws: number): void => {
+    expect(paint(target)).toBeNull();
+    expect(paintCounts.get(target)).toEqual({ gpu: 1, cpu: 0 });
+    expect(contexts[0].state.draws).toBe(draws);
+  };
+
+  it('returns null from then on once the WebGL context is lost', async () => {
+    const target = document.createElement('canvas');
+    paint(target);
+    // As Chrome does with the oldest of more than sixteen contexts.
+    contexts[0].gl.getExtension('WEBGL_lose_context').loseContext();
+    expectGpuGivenUp(target, 2);
+  });
+
+  it('returns null when the context is lost before the loss event has been dispatched', async () => {
+    const target = document.createElement('canvas');
+    paint(target);
+    contexts[0].lose();
+    expectGpuGivenUp(target, 2);
+  });
+
+  it('returns null when nothing reaches a canvas although the context is not lost', async () => {
+    paint(document.createElement('canvas'));
+    // The context is still listed as live, but the copy from its canvas produces a transparent frame.
+    contexts.length = 0;
+    const blank = document.createElement('canvas');
+    expect(paint(blank)).toBeNull();
+    expect(paintCounts.get(blank)).toEqual({ gpu: 1, cpu: 0 });
+    expect([...canvasPixels.get(blank)!.data.slice(0, 4)]).toEqual([0, 0, 0, 0]);
   });
 });

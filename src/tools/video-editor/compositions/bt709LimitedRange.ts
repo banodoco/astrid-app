@@ -231,7 +231,7 @@ const drawRect = (state: GlState, planes: I420Planes, rect: PixelRect): void => 
 const createGlState = (): GlState | null => {
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
-  if (!gl) return null;
+  if (!gl || gl.isContextLost()) return null;
   const program = gl.createProgram();
   if (!program) return null;
   gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
@@ -255,6 +255,11 @@ const createGlState = (): GlState | null => {
   const rectOrigin = gl.getUniformLocation(program, 'u_rectOrigin');
   const codedSize = gl.getUniformLocation(program, 'u_codedSize');
   if (!rectOrigin || !codedSize) return null;
+  // The App creates many WebGL contexts and Chrome drops the oldest of them; a dropped one must not be used.
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    glState = null;
+  });
   const state: GlState = {
     gl,
     canvas,
@@ -302,6 +307,10 @@ const glSelfCheck = (state: GlState): boolean => {
   return true;
 };
 
+/**
+ * The page's WebGL state. WebGL is tried once: when it is unavailable, fails its self-check or
+ * loses its context, the CPU path is used for the rest of the page.
+ */
 const getGlState = (): GlState | null => {
   if (glState === undefined) {
     try {
@@ -310,13 +319,15 @@ const getGlState = (): GlState | null => {
       glState = null;
     }
   }
+  // The loss event may not have been dispatched yet.
+  if (glState && glState.gl.isContextLost()) glState = null;
   return glState;
 };
 
 /**
  * Converts `rect` of an I420 frame on the GPU into `target`, a caller-owned
  * canvas that is resized to `rect`'s size. Returns null when WebGL2 is
- * unavailable or fails, in which case the CPU path is used.
+ * unavailable, fails or loses its context, in which case the CPU path is used.
  */
 export const bt709LimitedRangeI420ToCanvasGl = (
   planes: I420Planes,
@@ -327,6 +338,8 @@ export const bt709LimitedRangeI420ToCanvasGl = (
   if (!state) return null;
   try {
     drawRect(state, planes, rect);
+    // A lost context draws nothing without failing, before or after the loss event is dispatched.
+    if (state.gl.isContextLost()) throw new Error('WebGL context lost');
     if (target.width !== rect.width || target.height !== rect.height) {
       target.width = rect.width;
       target.height = rect.height;
@@ -334,6 +347,8 @@ export const bt709LimitedRangeI420ToCanvasGl = (
     const context = target.getContext('2d');
     if (!context) return null;
     context.drawImage(state.canvas, 0, 0);
+    // The conversion writes an opaque frame, so a transparent corner means nothing reached the canvas.
+    if (context.getImageData(0, 0, 1, 1).data[3] !== 255) throw new Error('WebGL drew nothing');
     return target;
   } catch {
     glState = null;

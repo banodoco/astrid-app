@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type FC, type ReactNode } from 'react';
 import { useCurrentFrame, useVideoConfig } from 'remotion';
 import { ALL_FORMATS, Input, UrlSource, VideoSampleSink, type VideoSample } from 'mediabunny';
 import {
@@ -77,9 +77,13 @@ export const useBt709LimitedRangeTag = (src: string | null, enabled: boolean): b
   useEffect(() => {
     if (!src || !enabled) return;
     let active = true;
-    sourceIsTaggedBt709LimitedRange(src).then((tagged) => { if (active) setResolved({ src, tagged }); });
-    const probe = sourceProbes.get(src);
-    if (probe) probe.holders += 1;
+    let probe: SourceProbe | undefined;
+    const start = () => {
+      sourceIsTaggedBt709LimitedRange(src).then((tagged) => { if (active) setResolved({ src, tagged }); });
+      probe = sourceProbes.get(src);
+      if (probe) probe.holders += 1;
+    };
+    start();
     return () => {
       active = false;
       if (!probe) return;
@@ -100,7 +104,10 @@ type PaintSession = {
    * Calls run one at a time in the order made; nothing is shared between them.
    */
   sample: (time: number) => Promise<VideoSample | null>;
-  /** Copies an I420 sample's visible area into a buffer that is reused between frames. */
+  /**
+   * Copies an I420 sample's visible area into a buffer that is reused between frames. It runs
+   * after the requests queued before it, so that one paint's copy never overlaps another's.
+   */
   copyPlanes: (sample: VideoSample) => Promise<DecodedFrame>;
   dispose: () => void;
 };
@@ -110,14 +117,16 @@ type PaintSession = {
  * exposes frames after the browser has converted them to RGB, so the YUV planes
  * that the explicit conversion needs come from a separate sample sink. Samples are
  * pulled sequentially while time moves forward and the iterator is restarted at the
- * requested time after a seek backwards or a jump of more than a second.
+ * requested time after a seek backwards or a jump of more than a second, and after a
+ * decode error, so that a later request tries again.
  */
 const RESTART_AFTER_SECONDS = 1;
 const TIMESTAMP_EPSILON = -1e-10;
 
 const createPaintSession = (src: string): PaintSession => {
   const input = takeProbedInput(src) ?? new Input({ source: new UrlSource(src), formats: ALL_FORMATS });
-  const sink = input.getPrimaryVideoTrack().then((track) => (track ? new VideoSampleSink(track) : null));
+  // Software decoding gives I420 planes on the CPU; a hardware decoder may keep them on the GPU instead.
+  const sink = input.getPrimaryVideoTrack().then((track) => (track ? new VideoSampleSink(track, { hardwareAcceleration: 'prefer-software' }) : null));
   // Rejections are reported to the caller of `sample`; this keeps an early one from being unhandled.
   void sink.catch(() => {});
   let iterator: AsyncIterator<VideoSample> | null = null;
@@ -129,6 +138,12 @@ const createPaintSession = (src: string): PaintSession => {
   let tail: Promise<unknown> = Promise.resolve();
   let requests = 0;
   let planeBuffer: ArrayBuffer | null = null;
+  /** Runs one task at a time in the order made; a rejected task does not stop the ones after it. */
+  const enqueue = <T,>(task: () => Promise<T>): Promise<T> => {
+    const run = tail.then(task, task);
+    tail = run.then(() => undefined, () => undefined);
+    return run;
+  };
 
   const pull = async (time: number): Promise<VideoSample | null> => {
     const sampleSink = await sink;
@@ -169,6 +184,8 @@ const createPaintSession = (src: string): PaintSession => {
     } catch (error) {
       shown?.close();
       shown = null;
+      // The failed iterator is spent: the next request starts a new one at its own time.
+      iterator = null;
       throw error;
     }
   };
@@ -177,20 +194,15 @@ const createPaintSession = (src: string): PaintSession => {
     sample: (time) => {
       const request = ++requests;
       // Waits for the request before it; one that was superseded while waiting does not touch the decoder.
-      const run = tail.then(
-        () => (request === requests ? pull(time) : null),
-        () => (request === requests ? pull(time) : null),
-      );
-      tail = run.then(() => undefined, () => undefined);
-      return run;
+      return enqueue(async () => (request === requests ? pull(time) : null));
     },
-    copyPlanes: async (sample) => {
+    copyPlanes: (sample) => enqueue(async () => {
       const size = sample.allocationSize();
       if (!planeBuffer || planeBuffer.byteLength < size) planeBuffer = new ArrayBuffer(size);
       const [y, u, v] = await sample.copyTo(planeBuffer);
       // `copyTo` writes only the visible area, packed from each plane's origin.
       return copiedI420Planes(planeBuffer, [y, u, v], sample.visibleRect);
-    },
+    }),
     dispose: () => {
       disposed = true;
       held?.close();
@@ -235,7 +247,10 @@ type PreviewClipVideoSurfaceProps = {
   trimBefore: number;
   trimAfter: number | undefined;
   mediaStyle: CSSProperties;
-  /** Paints the media player's video element; `opacity: 0` hides it under the explicit paint. */
+  /**
+   * Paints the media player's video element; `opacity: 0` hides it under the explicit paint.
+   * It sits in a slot of its own, so it keeps its element when the explicit paint comes and goes.
+   */
   renderVideo: (style: CSSProperties) => ReactNode;
 };
 
@@ -258,8 +273,9 @@ export const PreviewClipVideoSurface: FC<PreviewClipVideoSurfaceProps> = ({
   const { fps } = useVideoConfig();
   const frame = useCurrentFrame();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const canvasContextRef = useRef<CanvasRenderingContext2D | null>(null);
   const scratchRef = useRef<PaintScratch | null>(null);
+  /** The 2D context of the canvas that is mounted now; it is taken again when a new canvas mounts. */
+  const canvasContextRef = useRef<{ canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } | null>(null);
   const sessionRef = useRef<PaintSession | null>(null);
   const [presented, setPresented] = useState<PresentedPaint | null>(null);
   const [settledFrame, setSettledFrame] = useState<number | null>(null);
@@ -309,8 +325,12 @@ export const PreviewClipVideoSurface: FC<PreviewClipVideoSurfaceProps> = ({
         if (stale) return;
         const canvas = canvasRef.current;
         if (!canvas) return;
-        canvasContextRef.current ??= canvas.getContext('2d');
-        const context = canvasContextRef.current;
+        if (canvasContextRef.current?.canvas !== canvas) {
+          const taken = canvas.getContext('2d');
+          if (!taken) return;
+          canvasContextRef.current = { canvas, context: taken };
+        }
+        const context = canvasContextRef.current?.context ?? null;
         if (!context) return;
         if (canvas.width !== displayWidth || canvas.height !== displayHeight) {
           canvas.width = displayWidth;
@@ -329,21 +349,25 @@ export const PreviewClipVideoSurface: FC<PreviewClipVideoSurfaceProps> = ({
     return () => { stale = true; };
   }, [explicitBt709, withinTrim, settledFrame, frame, mediaTime, src]);
 
-  if (!explicitBt709) return <>{renderVideo(mediaStyle)}</>;
-
   // Shown only while the canvas holds the frame that is current; otherwise the player's video shows.
   const explicitVisible = presented?.src === src && presented.frame === frame && presented.time === mediaTime;
+  // Both states list the same two keyed slots, so the player's video keeps its element when the tag resolves;
+  // without the keys it is matched against the canvas's slot and remounted, loading its source again.
   return (
     <>
       {/* Under the player's video in DOM order: a transparent video lets it show, and the player's failure poster covers it. */}
-      <canvas
-        ref={canvasRef}
-        data-testid="explicit-paint"
-        data-preview-explicit-paint={explicitVisible ? 'ready' : 'pending'}
-        data-preview-explicit-paint-frame={explicitVisible ? presented?.frame : undefined}
-        style={{ ...mediaStyle, opacity: explicitVisible ? 1 : 0 }}
-      />
-      {renderVideo(explicitVisible ? { ...mediaStyle, opacity: 0 } : mediaStyle)}
+      <Fragment key="paint">
+        {explicitBt709 ? (
+          <canvas
+            ref={canvasRef}
+            data-testid="explicit-paint"
+            data-preview-explicit-paint={explicitVisible ? 'ready' : 'pending'}
+            data-preview-explicit-paint-frame={explicitVisible ? presented?.frame : undefined}
+            style={{ ...mediaStyle, opacity: explicitVisible ? 1 : 0 }}
+          />
+        ) : null}
+      </Fragment>
+      <Fragment key="player">{renderVideo(explicitVisible ? { ...mediaStyle, opacity: 0 } : mediaStyle)}</Fragment>
     </>
   );
 };

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import type { FC, PropsWithChildren } from 'react';
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ type ColourTag = { matrix?: string; fullRange?: boolean; fail?: true } | null;
 type DecoderStep =
   | { kind: 'sample'; sample: FakeSample }
   | { kind: 'hold'; release?: () => void }
+  | { kind: 'throw' }
   | { kind: 'done' };
 
 type FakeSample = {
@@ -34,6 +35,10 @@ type FakeSample = {
   close: () => void;
   clone: () => FakeSample;
 };
+
+// While set, the mocked player's video does not report a frame; `drawnFirstFrame` makes it report one.
+let noFirstFrame = false;
+let drawnFirstFrame: ((frame: unknown) => void) | undefined;
 
 const openedInputs: string[] = [];
 const disposedInputs: string[] = [];
@@ -60,10 +65,23 @@ vi.mock('remotion', async () => ({
   useVideoConfig: () => ({ fps: 30, width: 1920, height: 1080 }),
 }));
 
+// Every mount of the player's video, by source, and every unmount.
+const videoMounts: string[] = [];
+const videoUnmounts: string[] = [];
+
 vi.mock('@remotion/media', () => ({
-  Video: ({ src, style, ...props }: Record<string, unknown>) => (
-    <div data-testid="video-asset" data-src={String(src)} style={style as never} {...props} />
-  ),
+  Video: ({ src, style, ...props }: Record<string, unknown>) => {
+    const source = String(src);
+    useEffect(() => {
+      videoMounts.push(source);
+      // The player's video reports its first frame once it has drawn one.
+      const onVideoFrame = props.onVideoFrame as ((frame: unknown) => void) | undefined;
+      if (noFirstFrame) drawnFirstFrame = onVideoFrame;
+      else onVideoFrame?.({});
+      return () => { videoUnmounts.push(source); };
+    }, [source]);
+    return <div data-testid="video-asset" data-src={source} style={style as never} {...props} />;
+  },
 }));
 
 vi.mock('mediabunny', () => ({
@@ -96,6 +114,7 @@ vi.mock('mediabunny', () => ({
           await new Promise<void>((done) => { step.release = done; });
           continue;
         }
+        if (step.kind === 'throw') throw new Error('decode failed');
         if (step.kind === 'done') return;
         yield step.sample;
       }
@@ -139,6 +158,10 @@ const unclosed = (): FakeSample[] => everySample.filter((sample) => sample.close
 
 const drawnImages: unknown[] = [];
 const drawnPixels: number[][] = [];
+/** The canvas each `drawImage` drew on, in order. */
+const drawnOnto: unknown[] = [];
+/** `start` and `end` of every plane copy, in order. */
+const copyEvents: string[] = [];
 
 const advance = async (milliseconds: number): Promise<void> => {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
@@ -147,7 +170,7 @@ const advance = async (milliseconds: number): Promise<void> => {
 const settle = (): Promise<void> => advance(EXPLICIT_PAINT_SETTLE_MS + 20);
 /** Advances until `condition` holds (the fake clock does not run `waitFor`). */
 const until = async (condition: () => boolean): Promise<void> => {
-  for (let ticks = 0; ticks < 50 && !condition(); ticks += 1) await advance(20);
+  for (let ticks = 0; ticks < 150 && !condition(); ticks += 1) await advance(20);
     expect(condition()).toBe(true);
 };
 
@@ -170,6 +193,12 @@ beforeEach(() => {
   disposedInputs.length = 0;
   drawnImages.length = 0;
   drawnPixels.length = 0;
+  drawnOnto.length = 0;
+  noFirstFrame = false;
+  drawnFirstFrame = undefined;
+  copyEvents.length = 0;
+  videoMounts.length = 0;
+  videoUnmounts.length = 0;
   decoderSteps.length = 0;
   decoderNextCalls = 0;
   everySample.length = 0;
@@ -181,8 +210,12 @@ beforeEach(() => {
     if (type !== '2d') return null;
     return {
       clearRect: vi.fn(),
+      canvas: this,
       putImageData: vi.fn((image: ImageData) => { drawnPixels.push([...image.data]); }),
-      drawImage: (image: unknown) => { drawnImages.push(image); },
+      drawImage: function (this: { canvas: HTMLCanvasElement }, image: unknown) {
+        drawnImages.push(image);
+        drawnOnto.push(this.canvas);
+      },
     } as never;
   });
 });
@@ -208,10 +241,10 @@ const TagProbe: FC<{ src: string; enabled?: boolean }> = ({ src, enabled = true 
   <span data-testid="probe">{String(useBt709LimitedRangeTag(src, enabled))}</span>
 );
 
-const Surface: FC<{ src?: string }> = ({ src = source('paint direct') }) => (
+const Surface: FC<{ src?: string; explicit?: boolean }> = ({ src = source('paint direct'), explicit = true }) => (
   <PreviewClipVideoSurface
     src={src}
-    explicitBt709
+    explicitBt709={explicit}
     playbackRate={1}
     trimBefore={0}
     trimAfter={undefined}
@@ -240,6 +273,24 @@ describe('bt709 limited-range source detection', () => {
     expect(screen.getByTestId('probe').textContent).toBe('false');
   });
 
+  it('opens the source once the player\'s video has drawn a frame, not before', async () => {
+    const src = source('not drawn yet');
+    colourTags[src] = { matrix: 'bt709', fullRange: false };
+    // The player's video loads the same file when the clip mounts; the probe's request would hold that up.
+    noFirstFrame = true;
+    const view = render(<VisualClip clip={clip(src)} track={track} fps={30} />);
+    await settle();
+    await advance(1000);
+    expect(openedInputs).toEqual([]);
+    expect(screen.queryByTestId('explicit-paint')).toBeNull();
+    act(() => { drawnFirstFrame?.(); });
+    view.rerender(<VisualClip clip={clip(src)} track={track} fps={30} />);
+    await settle();
+    await until(() => screen.queryByTestId('explicit-paint')?.dataset.previewExplicitPaint === 'ready');
+    expect(openedInputs).toEqual([src]);
+    expect(videoMounts).toEqual([src]);
+  });
+
   it('does not probe an image clip', async () => {
     const src = source('image');
     render(<VisualClip clip={clip(src, 'image/png')} track={track} fps={30} />);
@@ -252,7 +303,7 @@ describe('bt709 limited-range source detection', () => {
     const src = source('failing probe');
     colourTags[src] = { matrix: 'bt709', fullRange: false, fail: true };
     const first = render(<TagProbe src={src} />);
-    await until(() => screen.getByTestId('probe').textContent === 'false');
+    await until(() => openedInputs.length === 1);
     first.unmount();
     render(<TagProbe src={src} />);
     await advance(50);
@@ -275,7 +326,7 @@ describe('bt709 limited-range source detection', () => {
     colourTags[src] = { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false };
     const view = render(<VisualClip clip={clip(src)} track={track} fps={30} />);
     await settle();
-    await until(() => screen.getByTestId('explicit-paint').dataset.previewExplicitPaint === 'ready');
+    await until(() => screen.queryByTestId('explicit-paint')?.dataset.previewExplicitPaint === 'ready');
     // Once for the probe and the paint decoder together; the player's own open is not mediabunny's.
     expect(openedInputs).toEqual([src]);
     expect(disposedInputs).toEqual([]);
@@ -290,6 +341,7 @@ describe('preview video paint path', () => {
     colourTags[src] = { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false };
     render(<VisualClip clip={clip(src)} track={track} fps={30} />);
     await settle();
+    await until(() => screen.queryByTestId('explicit-paint') !== null);
     const paint = screen.getByTestId('explicit-paint');
     await until(() => paint.dataset.previewExplicitPaint === 'ready');
     expect(paint.dataset.previewExplicitPaintFrame).toBe('0');
@@ -489,3 +541,206 @@ describe('decoded samples', () => {
     expect(unclosed()).toEqual([]);
   });
 });
+
+describe('the player video element and the canvas', () => {
+  it('keeps the same player video element when the tag resolves', async () => {
+    const src = source('remount');
+    colourTags[src] = { matrix: 'bt709', fullRange: false };
+    render(<VisualClip clip={clip(src)} track={track} fps={30} />);
+    const before = screen.getByTestId('video-asset');
+    await settle();
+    await until(() => screen.queryByTestId('explicit-paint')?.dataset.previewExplicitPaint === 'ready');
+    expect(screen.getByTestId('video-asset')).toBe(before);
+    // Mounted once, as on the path without the explicit paint; a remount would load the source again.
+    expect(videoMounts).toEqual([src]);
+    expect(videoUnmounts).toEqual([]);
+  });
+
+  it('remounts the player video no more than the base path does on a source change', async () => {
+    const first = source('change tagged a');
+    const second = source('change tagged b');
+    colourTags[first] = { matrix: 'bt709', fullRange: false };
+    colourTags[second] = { matrix: 'bt709', fullRange: false };
+    const view = render(<VisualClip clip={clip(first)} track={track} fps={30} />);
+    await settle();
+    await until(() => screen.queryByTestId('explicit-paint')?.dataset.previewExplicitPaint === 'ready');
+    const before = videoMounts.length;
+    const removedBefore = videoUnmounts.length;
+    view.rerender(<VisualClip clip={clip(second)} track={track} fps={30} />);
+    await settle();
+    await until(() => screen.queryByTestId('explicit-paint')?.dataset.previewExplicitPaint === 'ready');
+    const tagged = { mounted: videoMounts.length - before, removed: videoUnmounts.length - removedBefore };
+
+    // The same change between two untagged sources, which never render the canvas.
+    const plain = source('change plain a');
+    const plainNext = source('change plain b');
+    colourTags[plain] = {};
+    colourTags[plainNext] = {};
+    const base = render(<VisualClip clip={clip(plain)} track={track} fps={30} />);
+    await settle();
+    const baseBefore = videoMounts.length;
+    const baseRemovedBefore = videoUnmounts.length;
+    base.rerender(<VisualClip clip={clip(plainNext)} track={track} fps={30} />);
+    await settle();
+    await advance(100);
+    expect(tagged.mounted).toBe(videoMounts.length - baseBefore);
+    expect(tagged.removed).toBe(videoUnmounts.length - baseRemovedBefore);
+    expect(tagged.removed).toBeGreaterThan(0);
+  });
+
+  it('keeps the player video element while the explicit paint is switched off and on', async () => {
+    const view = render(<Surface />);
+    const before = playerVideo();
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    const firstCanvas = painted();
+    view.rerender(<Surface explicit={false} />);
+    expect(playerVideo()).toBe(before);
+    expect(screen.queryByTestId('explicit-paint')).toBeNull();
+    view.rerender(<Surface />);
+    expect(playerVideo()).toBe(before);
+    expect(painted()).not.toBe(firstCanvas);
+  });
+
+  it('paints on the canvas that is mounted after the explicit paint was switched off', async () => {
+    const view = render(<Surface />);
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    view.rerender(<Surface explicit={false} />);
+    view.rerender(<Surface />);
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    // The paint went to the canvas now on screen, not to the context of the one that was removed.
+    expect(drawnOnto.at(-1)).toBe(painted());
+    expect(painted().style.opacity).toBe('1');
+  });
+});
+
+describe('paint requests', () => {
+  it('closes the frames of the abandoned position after a jump and after a seek backwards', async () => {
+    const before = [fakeSample(-0.5), fakeSample(0.5)];
+    decoderSteps.push(...before.map((sample) => ({ kind: 'sample', sample })));
+    const view = render(<Surface />);
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    expect(unclosed()).toEqual(before);
+
+    // A jump of two seconds: the decoder restarts there and the old frames are not kept.
+    const afterTheJump = [fakeSample(1.5), fakeSample(2.5)];
+    decoderSteps.push(...afterTheJump.map((sample) => ({ kind: 'sample', sample })));
+    currentFrame = 60;
+    view.rerender(<Surface />);
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    expect(painted().dataset.previewExplicitPaintFrame).toBe('60');
+    expect(before.map((sample) => sample.closeCount)).toEqual([1, 1]);
+    expect(unclosed()).toEqual(afterTheJump);
+
+    // Backwards: the same.
+    const afterTheSeek = [fakeSample(-0.5), fakeSample(0.5)];
+    decoderSteps.push(...afterTheSeek.map((sample) => ({ kind: 'sample', sample })));
+    currentFrame = 0;
+    view.rerender(<Surface />);
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    expect(painted().dataset.previewExplicitPaintFrame).toBe('0');
+    expect(afterTheJump.map((sample) => sample.closeCount)).toEqual([1, 1]);
+    expect(unclosed()).toEqual(afterTheSeek);
+    view.unmount();
+    expect(unclosed()).toEqual([]);
+  });
+
+  it('does not decode for a request that was superseded while it waited', async () => {
+    const firstHold: DecoderStep = { kind: 'hold' };
+    const secondHold: DecoderStep = { kind: 'hold' };
+    const early = fakeSample(-0.9);
+    const atTheFrame = fakeSample(0.04);
+    const afterIt = fakeSample(5);
+    decoderSteps.push(firstHold, { kind: 'sample', sample: early }, secondHold, { kind: 'sample', sample: atTheFrame }, { kind: 'sample', sample: afterIt });
+    const view = render(<Surface />);
+    await settle();
+    await until(() => firstHold.release !== undefined);
+    firstHold.release!();
+    await until(() => secondHold.release !== undefined);
+    expect(decoderNextCalls).toBe(3);
+
+    // Two more frames settle while the first request is still decoding; the first of them is then superseded.
+    currentFrame = 15;
+    view.rerender(<Surface />);
+    await settle();
+    currentFrame = 2;
+    view.rerender(<Surface />);
+    await settle();
+    secondHold.release!();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    expect(painted().dataset.previewExplicitPaintFrame).toBe('2');
+    // The first request's own decode, which was already running, and one more pull for the frame that is current.
+    expect(decoderNextCalls).toBe(5);
+    expect(unclosed()).toEqual([atTheFrame, afterIt]);
+    view.unmount();
+    expect(unclosed()).toEqual([]);
+  });
+
+  it('tries the decoder again on a later frame after a decode error', async () => {
+    decoderSteps.push({ kind: 'sample', sample: fakeSample(-0.5) }, { kind: 'sample', sample: fakeSample(0.5) });
+    const view = render(<Surface />);
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+
+    decoderSteps.push({ kind: 'throw' });
+    currentFrame = 30;
+    view.rerender(<Surface />);
+    await settle();
+    await advance(100);
+    expect(painted().dataset.previewExplicitPaint).toBe('pending');
+    expect(playerVideo().style.opacity).toBe('');
+
+    // The request at the next frame starts the decoder again at its own time.
+    const shown = fakeSample(1.0);
+    const held = fakeSample(2.0);
+    decoderSteps.push({ kind: 'sample', sample: shown }, { kind: 'sample', sample: held });
+    currentFrame = 31;
+    view.rerender(<Surface />);
+    await settle();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    expect(painted().dataset.previewExplicitPaintFrame).toBe('31');
+    view.unmount();
+    expect(unclosed()).toEqual([]);
+  });
+
+  it('copies the planes of one paint at a time', async () => {
+    let releaseCopy: (() => void) | null = null;
+    const slow = fakeSample(-0.5, { copyTo: async (destination) => {
+      copyEvents.push('start 1');
+      await new Promise<void>((done) => { releaseCopy = done; });
+      new Uint8Array(destination).set([...LUMA, ...CB, ...CR]);
+      copyEvents.push('end 1');
+      return [{ offset: 0, stride: 4 }, { offset: 8, stride: 2 }, { offset: 12, stride: 2 }];
+    } });
+    const second = fakeSample(1.0, { copyTo: async (destination) => {
+      copyEvents.push('start 2');
+      new Uint8Array(destination).set([...LUMA, ...CB, ...CR]);
+      copyEvents.push('end 2');
+      return [{ offset: 0, stride: 4 }, { offset: 8, stride: 2 }, { offset: 12, stride: 2 }];
+    } });
+    const plain = (timestamp: number) => ({ kind: 'sample', sample: fakeSample(timestamp) } as DecoderStep);
+    // The frame after the slow one is kept for the next request, which then lands on `second`.
+    decoderSteps.push({ kind: 'sample', sample: slow }, plain(0.5), { kind: 'sample', sample: second }, plain(1.5));
+    const view = render(<Surface />);
+    await settle();
+    await until(() => releaseCopy !== null);
+    // A second frame settles while the first paint's copy is still being written into the shared buffer.
+    currentFrame = 30;
+    view.rerender(<Surface />);
+    await settle();
+    await advance(100);
+    expect(copyEvents).toEqual(['start 1']);
+    releaseCopy!();
+    await until(() => painted().dataset.previewExplicitPaint === 'ready');
+    expect(painted().dataset.previewExplicitPaintFrame).toBe('30');
+    expect(copyEvents).toEqual(['start 1', 'end 1', 'start 2', 'end 2']);
+    view.unmount();
+    expect(unclosed()).toEqual([]);
+  });
+});
+

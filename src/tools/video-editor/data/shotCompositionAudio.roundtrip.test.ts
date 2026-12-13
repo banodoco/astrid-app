@@ -23,32 +23,34 @@ function json(value: unknown): Uint8Array {
 }
 
 /**
- * SWN-5 V4 graph at the Runtime boundary: two distinct shot revisions with
- * 3000 ms of content each, occurrence rows of 3000 ms (u1) and 2500 ms (u2),
- * u2 carrying occurrence gain 0.5, plus a standalone parent score clip.
+ * Plan 136 audio.md V4 graph at the Runtime boundary: shot Café revision 7
+ * (source frames [0,96) at 24 fps, one picture clip and one linked clip on
+ * child track `audio` at child volume 0.2) used twice with source in at frame
+ * 24: u1 on [0,72) and u2 trimmed to [72,132), plus the free score on the
+ * parent track `score` over [0,144).
  */
 function v4RuntimeState() {
-  const scoreClip = { id: 'score', clipType: 'media', track: 'music', at: 0, from: 0, to: 6, asset: 'score-asset' };
-  const makeShot = (label: 'u1' | 'u2') => ({
-    revision_id: `rev-${label}`,
+  const scoreClip = { id: 'score', clipType: 'media', track: 'score', at: 0, from: 0, to: 6, asset: 'score-asset' };
+  const shot = {
+    revision_id: 'rev-7',
     project_id: PROJECT_ID,
-    shot_id: `shot-${label}`,
-    internal_timeline_revision_id: `timeline-${label}`,
+    shot_id: 'shot-cafe',
+    internal_timeline_revision_id: 'timeline-cafe',
     content_digest: DIGEST,
     payload: {
       assets: [
-        { asset_id: 'alpha-image', object_id: 'object-alpha-image', media_type: 'image/png', digest: `sha256:${'2'.repeat(64)}`, scope: { project_id: PROJECT_ID, shot_id: `shot-${label}` }, role: 'source' },
-        { asset_id: 'alpha-audio', object_id: 'object-alpha-audio', media_type: 'audio/wav', digest: `sha256:${'3'.repeat(64)}`, scope: { project_id: PROJECT_ID, shot_id: `shot-${label}` }, role: 'source' },
+        { asset_id: 'alpha-image', object_id: 'object-alpha-image', media_type: 'image/png', digest: `sha256:${'2'.repeat(64)}`, scope: { project_id: PROJECT_ID, shot_id: 'shot-cafe' }, role: 'source' },
+        { asset_id: 'alpha-audio', object_id: 'object-alpha-audio', media_type: 'audio/wav', digest: `sha256:${'3'.repeat(64)}`, scope: { project_id: PROJECT_ID, shot_id: 'shot-cafe' }, role: 'source' },
       ],
       generation_inputs: [],
-      timing: { duration_ms: 3000 },
+      timing: { duration_ms: 4000 },
       dependencies: [],
       provenance: {},
     },
     created_at: '2026-09-19T00:00:00Z',
-  });
-  const makeInternal = (label: 'u1' | 'u2') => ({
-    revision_id: `timeline-${label}`,
+  };
+  const internal = {
+    revision_id: 'timeline-cafe',
     project_id: PROJECT_ID,
     timeline_id: TIMELINE_ID,
     content_digest: DIGEST,
@@ -56,23 +58,23 @@ function v4RuntimeState() {
       output: { resolution: '1920x1080', fps: FPS, file: 'output.mp4' },
       tracks: [{ id: 'video', kind: 'visual' }, { id: 'audio', kind: 'audio' }],
       clips: [
-        { id: 'alpha-video', clip_type: 'media', track: 'video', at_ms: 0, duration_ms: 3000, asset_id: 'alpha-image' },
-        { id: 'alpha-audio', clip_type: 'media', track: 'audio', at_ms: 0, duration_ms: 3000, asset_id: 'alpha-audio' },
+        { id: 'cafe-picture', clip_type: 'media', track: 'video', at_ms: 0, duration_ms: 4000, asset_id: 'alpha-image' },
+        { id: 'tone-a', clip_type: 'media', track: 'audio', at_ms: 0, duration_ms: 4000, asset_id: 'alpha-audio', volume: 0.2 },
       ],
     },
     created_at: '2026-09-19T00:00:00Z',
-  });
-  const occurrenceRow = (id: string, label: string, atMs: number, durationMs: number, gain: number) => ({
+  };
+  const occurrenceRow = (id: string, atMs: number, durationMs: number) => ({
     occurrence_id: id,
-    shot_id: `shot-${label}`,
-    shot_revision_id: `rev-${label}`,
+    shot_id: 'shot-cafe',
+    shot_revision_id: 'rev-7',
     placement: { start_ms: atMs },
-    source_offset: 0,
+    source_offset: 1000,
     duration_ms: durationMs,
     speed: 1,
     track: 'video',
     transform: {},
-    gain,
+    gain: 1,
     mute: false,
     provenance: {},
   });
@@ -86,23 +88,23 @@ function v4RuntimeState() {
         output: { resolution: '1920x1080', fps: FPS, file: 'output.mp4' },
         tracks: [
           { id: 'video', kind: 'visual', label: 'Video' },
-          { id: 'music', kind: 'audio', label: 'Music' },
+          { id: 'score', kind: 'audio', label: 'Score' },
         ],
         clips: [scoreClip],
       },
       registry: {},
       clips: [scoreClip],
       occurrences: [
-        occurrenceRow('u1', 'u1', 0, 3000, 1),
-        occurrenceRow('u2', 'u2', 3000, 2500, 0.5),
+        occurrenceRow('u1', 0, 3000),
+        occurrenceRow('u2', 3000, 2500),
       ],
     },
     created_at: '2026-09-19T00:00:00Z',
   };
   return {
     parent,
-    shots: new Map([[`shot-u1\u0000rev-u1`, makeShot('u1')], [`shot-u2\u0000rev-u2`, makeShot('u2')]]),
-    internals: new Map([['timeline-u1', makeInternal('u1')], ['timeline-u2', makeInternal('u2')]]),
+    shots: new Map([['shot-cafe\u0000rev-7', shot]]),
+    internals: new Map([['timeline-cafe', internal]]),
   };
 }
 
@@ -167,7 +169,7 @@ function storeTransport(state: ReturnType<typeof v4RuntimeState>) {
         receipt: {
           receipt_id: 'r1', command_kind: 'parent_composition.publish', idempotency_key: headers['Idempotency-Key'],
           request_hash: 'h', project_id: PROJECT_ID, project_seq: [1, 1], event_ids: ['e1'],
-          result: { dependency_manifest: { shots: [{ shot_id: 'shot-u1', revision_id: 'rev-u1', internal_timeline_revision_id: 'timeline-u1', content_digest: DIGEST }, { shot_id: 'shot-u2', revision_id: 'rev-u2', internal_timeline_revision_id: 'timeline-u2', content_digest: DIGEST }], media: [] }, content_digests: {} },
+          result: { dependency_manifest: { shots: [{ shot_id: 'shot-cafe', revision_id: 'rev-7', internal_timeline_revision_id: 'timeline-cafe', content_digest: DIGEST }], media: [] }, content_digests: {} },
           created_at: '2026-09-19T00:00:00Z',
         },
       }) };
@@ -185,8 +187,15 @@ function framesOf(
   return [Math.round(clip.at * FPS), Math.round((clip.at + getClipTimelineDuration(clip)) * FPS)];
 }
 
-describe('SWN-6 V4 audio round trip through RuntimeDataProvider', () => {
-  it('keeps u2 audio ending at frame 132 after load, publish, reload and project', async () => {
+/** Decode rule at projection level: peak = 0.50 x (track muted ? 0 : track volume x clip volume). */
+function peakOf(projection: ReturnType<typeof projectCanonicalComposition>, id: string): number {
+  const clip = projection.config.clips.find((candidate) => candidate.id === id)!;
+  const track = projection.config.tracks.find((candidate) => candidate.id === clip.track)!;
+  return 0.5 * (track.muted ? 0 : (track.volume ?? 1) * (clip.volume ?? 1));
+}
+
+describe('Plan 136 audio.md V4 round trip through RuntimeDataProvider (SWN-6)', () => {
+  it('keeps the u2 audio instance ending at frame 132 after load, publish, reload and project', async () => {
     resetFakeIndexedDB();
     const { transport } = storeTransport(v4RuntimeState());
     const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, transport });
@@ -194,9 +203,11 @@ describe('SWN-6 V4 audio round trip through RuntimeDataProvider', () => {
 
     const loaded = await adapter.load({ projectId: PROJECT_ID, parentDocumentId: TIMELINE_ID });
     const before = projectCanonicalComposition(loaded);
-    expect(framesOf(before, 'u1:alpha-audio')).toEqual([0, 72]);
-    expect(framesOf(before, 'u2:alpha-audio')).toEqual([72, 132]);
-    expect(before.config.clips.find((clip) => clip.id === 'u2:alpha-audio')?.volume).toBe(0.5);
+    expect(framesOf(before, 'u1:tone-a')).toEqual([0, 72]);
+    expect(framesOf(before, 'u2:tone-a')).toEqual([72, 132]);
+    expect(before.config.clips.find((clip) => clip.id === 'u1:tone-a')).toMatchObject({ track: 'u1~audio' });
+    expect(before.config.clips.find((clip) => clip.id === 'u2:tone-a')).toMatchObject({ track: 'u2~audio' });
+    expect(Math.abs(peakOf(before, 'u2:tone-a') - 0.10)).toBeLessThanOrEqual(0.001);
 
     await adapter.publish({
       projectId: PROJECT_ID,
@@ -210,12 +221,14 @@ describe('SWN-6 V4 audio round trip through RuntimeDataProvider', () => {
     ).load({ projectId: PROJECT_ID, parentDocumentId: TIMELINE_ID });
     const after = projectCanonicalComposition(reloaded);
 
-    expect(framesOf(after, 'u2:alpha-audio')).toEqual([72, 132]);
-    expect(after.config.clips.find((clip) => clip.id === 'u2:alpha-audio')).toMatchObject({ volume: 0.5 });
+    expect(framesOf(after, 'u2:tone-a')).toEqual([72, 132]);
+    expect(after.config.clips.find((clip) => clip.id === 'u2:tone-a')).toMatchObject({ track: 'u2~audio' });
+    expect(Math.abs(peakOf(after, 'u2:tone-a') - 0.10)).toBeLessThanOrEqual(0.001);
+    expect(Math.abs(peakOf(after, 'u1:tone-a') - 0.10)).toBeLessThanOrEqual(0.001);
     expect(after.config.clips.filter((clip) => clip.id.startsWith('u1:')))
       .toEqual(before.config.clips.filter((clip) => clip.id.startsWith('u1:')));
     expect(after.config.clips.find((clip) => clip.id === 'score'))
       .toEqual(before.config.clips.find((clip) => clip.id === 'score'));
-    expect(after.config.tracks.map((track) => track.id)).toEqual(before.config.tracks.map((track) => track.id));
+    expect(after.config.tracks).toEqual(before.config.tracks);
   });
 });

@@ -310,6 +310,44 @@ function assetRegistryFor(
   return { registry, assetAliases };
 }
 
+// Built-in Plan 126 statuses that do not render (126 RS1.3: an occurrence
+// draft or guide status, or a guide child audio track, removes the audio from
+// the output projection). Unknown or project statuses keep rendering: no
+// implicit reinterpretation.
+const NON_RENDERING_STATUSES = new Set(['reference', 'previs', 'guide', 'draft']);
+
+function statusRenders(value: unknown): boolean {
+  return !(typeof value === 'string' && NON_RENDERING_STATUSES.has(value));
+}
+
+function occurrenceRenders(composition: PreparedShotComposition, occurrence: CanonicalShotOccurrence): boolean {
+  const row = composition.contract.occurrences.find((entry) => entry.occurrence_id === occurrence.occurrenceId);
+  return statusRenders((occurrence as { status?: unknown }).status ?? record(row)?.status);
+}
+
+/**
+ * Child audio track ids declared by more than one occurrence. Each of those
+ * occurrences gets its own projected instance keyed by occurrence plus child
+ * track id (`<occurrence>~<id>`), carrying that occurrence's own track
+ * definition, so no first-seen mute, level or status is applied to another
+ * use and occurrence order carries no sound meaning (audio.md V1-V3, V8).
+ */
+function occurrenceScopedAudioTrackIds(occurrences: readonly CanonicalShotOccurrence[]): ReadonlySet<string> {
+  const declaredBy = new Map<string, Set<string>>();
+  for (const occurrence of occurrences) {
+    const timeline = childTimeline(occurrence);
+    for (const rawTrack of Array.isArray(timeline.tracks) ? timeline.tracks : []) {
+      const track = record(rawTrack);
+      const id = text(track?.id);
+      if (!id || track?.kind !== 'audio') continue;
+      const owners = declaredBy.get(id) ?? new Set<string>();
+      owners.add(occurrence.occurrenceId);
+      declaredBy.set(id, owners);
+    }
+  }
+  return new Set([...declaredBy].filter(([, owners]) => owners.size > 1).map(([id]) => id));
+}
+
 function groupedTracksFor(
   composition: PreparedShotComposition,
   baseConfig?: ResolvedTimelineConfig | null,
@@ -319,25 +357,31 @@ function groupedTracksFor(
   // Merge audio with the existing neighbour rule before inserting visual blocks.
   const tracks = [...(baseConfig?.tracks ?? [])];
   const trackIds = new Set(tracks.map((track) => track.id));
+  const scopedAudioIds = occurrenceScopedAudioTrackIds(occurrences);
   for (const occurrence of occurrences) {
     const timeline = childTimeline(occurrence);
     const rawTracks = Array.isArray(timeline.tracks) ? timeline.tracks : [];
+    const renders = occurrenceRenders(composition, occurrence);
     for (const rawTrack of rawTracks) {
       const track = record(rawTrack);
       const sourceId = text(track?.id);
       if (!sourceId || track?.kind !== 'audio') continue;
       const existing = tracks.find((entry) => entry.id === sourceId);
       const collision = existing && existing.kind !== 'audio';
-      const id = collision ? `${occurrence.occurrenceId}~${sourceId}` : sourceId;
+      // A child audio id shared by several occurrences never merges into one
+      // lane, nor into a parent lane of that id (audio.md V8c).
+      const scoped = collision || scopedAudioIds.has(sourceId);
+      const id = scoped ? `${occurrence.occurrenceId}~${sourceId}` : sourceId;
       if (trackIds.has(id)) continue;
       if (trackRole({
         id,
         role: track?.role as TrackDefinition['role'],
       }) === 'source') continue;
+      if (!renders || !statusRenders(track?.status)) continue;
       const definition = { ...track, id, kind: 'audio', label: text(track?.label) ?? id } as TrackDefinition;
       // Incompatible parent rows keep their kind and clips. The child audio
       // gets its own lane, outside the occurrence's visual group.
-      if (collision) {
+      if (scoped) {
         tracks.push(definition);
         trackIds.add(id);
         continue;
@@ -454,6 +498,7 @@ function projectClip(
   clampToOccurrenceDuration: boolean,
   storedOccurrenceDurationMs: number,
   audioTrackIds: ReadonlySet<string>,
+  scopedAudioTrackIds: ReadonlySet<string> = new Set(),
 ): TimelineClip | null {
   assertSupportedChildClip(rawClip, occurrence);
   const rawClipId = text(rawClip.id) ?? null;
@@ -500,29 +545,22 @@ function projectClip(
         : hasTrim
           ? Math.max(1, (rawTo - rawFrom) * 1000)
           : Math.max(1, occurrence.durationMs * speed);
-  const childGain = optionalFiniteNumber(rawClip.gain) ?? optionalFiniteNumber(rawClip.volume) ?? 1;
+  // RS1.6, shared with the Agent: the child clip level is spelled `volume`
+  // only (a child `gain` is ignored), times the occurrence `gain`; the
+  // occurrence mute reads `muted`, then `mute`.
+  const childGain = finiteNumber(rawClip.volume, 1);
   const occurrenceGain = finiteNumber(occurrence.gain, 1);
-  // RS1.6 spellings: child clips carry gain (canonical) or volume (editor
-  // form); occurrence rows carry gain and muted/mute. A child audio track
-  // level folds into its clips only when they merge into a parent audio
-  // lane, whose definition would otherwise discard it; lanes the child
-  // defines (new or collision-renamed) keep their track level untouched.
-  const clipTrackId = text(rawClip.track) ?? occurrence.trackId ?? 'video';
-  const parentLane = parentTracks.find((track) => track.id === clipTrackId);
-  const childLane = parentLane?.kind === 'audio' && isAudio
-    ? ((Array.isArray(childTimeline(occurrence).tracks) ? childTimeline(occurrence).tracks : []) as unknown[])
-      .map(record)
-      .find((track) => track?.id === clipTrackId)
-    : undefined;
-  const childTrackGain = optionalFiniteNumber(childLane?.volume);
-  const gain = childGain * occurrenceGain * (childTrackGain ?? 1);
-  const occurrenceMuted = occurrence.muted === true || (occurrence as { mute?: unknown }).mute === true;
-  const muted = rawClip.muted === true || rawClip.mute === true || occurrenceMuted || childLane?.muted === true;
-  const hasAuthoredGain = [rawClip.gain, rawClip.volume, occurrence.gain, childTrackGain]
+  const gain = childGain * occurrenceGain;
+  const rawOccurrenceMuted = typeof occurrence.muted === 'boolean'
+    ? occurrence.muted
+    : (occurrence as { mute?: unknown }).mute;
+  const muted = rawClip.muted === true || rawClip.mute === true || rawOccurrenceMuted === true;
+  const hasAuthoredGain = [rawClip.volume, occurrence.gain]
     .some((value) => typeof value === 'number' && Number.isFinite(value));
   const sourceTrack = text(rawClip.track) ?? occurrence.trackId ?? 'video';
   const parentTrack = parentTracks.find((track) => track.id === sourceTrack);
-  const track = audioTrackIds.has(sourceTrack) && (!parentTrack || parentTrack.kind === 'audio')
+  const track = audioTrackIds.has(sourceTrack) && !scopedAudioTrackIds.has(sourceTrack)
+    && (!parentTrack || parentTrack.kind === 'audio')
     ? sourceTrack
     : `${occurrence.occurrenceId}~${sourceTrack}`;
   const clipType = text(rawClip.clip_type) ?? text(rawClip.clipType) ?? 'media';
@@ -698,6 +736,7 @@ export function projectCanonicalComposition(
   const occurrenceIdentities = new Map<string, CanonicalClipIdentity>();
   const warnings: CanonicalProjectionWarning[] = [];
   const outputTracks = groupedTracksFor(composition, outputBaseConfig, outputOccurrences, warnings);
+  const scopedAudioIds = occurrenceScopedAudioTrackIds(outputOccurrences);
   const { registry, assetAliases } = assetRegistryFor(composition, outputBaseConfig, outputOccurrences);
 
   for (const occurrence of outputOccurrences) {
@@ -739,6 +778,17 @@ export function projectCanonicalComposition(
       ...(outputBaseConfig?.tracks ?? []).filter((track) => track.kind === 'audio' && !childTrackIds.has(track.id))
         .map((track) => track.id),
     ]);
+    const childAudioTracks = childTracks.map(record)
+      .filter((track): track is JsonObject => track?.kind === 'audio' && Boolean(text(track.id)));
+    const scopedAudioTrackIds = new Set(childAudioTracks
+      .map((track) => text(track.id)!)
+      .filter((id) => scopedAudioIds.has(id)));
+    // 126 RS1.3: a non-rendering occurrence or child audio track status keeps
+    // its audio out of the output projection.
+    const rendersOccurrence = occurrenceRenders(composition, occurrence);
+    const silentAudioTrackIds = new Set(childAudioTracks
+      .filter((track) => !statusRenders(track.status))
+      .map((track) => text(track.id)!));
     if (rawClips.length === 0) {
       throw new CanonicalCompositionProjectionError(
         'blank_child_output',
@@ -748,7 +798,10 @@ export function projectCanonicalComposition(
     }
     rawClips.forEach((rawClip, index) => {
       const clip = record(rawClip);
-      if (clip) {
+      const silent = clip !== null
+        && (!rendersOccurrence || silentAudioTrackIds.has(text(clip.track) ?? occurrence.trackId ?? 'video'))
+        && isAudioClip(clip, effectiveOccurrence, outputBaseConfig?.tracks ?? [], registry);
+      if (clip && !silent) {
         const projected = projectClip(
           clip,
           effectiveOccurrence,
@@ -759,6 +812,7 @@ export function projectCanonicalComposition(
           options.clampToOccurrenceDuration !== false,
           occurrence.durationMs,
           audioTrackIds,
+          scopedAudioTrackIds,
         );
         if (projected) {
           if (Array.isArray(timeline.effects) && timeline.effects.length > 0) {

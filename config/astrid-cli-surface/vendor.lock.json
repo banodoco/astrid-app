@@ -32,5 +32,5 @@
   "manifest": "artifacts.json",
   "producer": "astrid-agent",
   "producer_version": "sha256:a1cd7ccecee3a7659413bfdb6cdedf8335e50462df8a40b68d13366156909ba5",
-  "source_commit": "b03303f690d3ed63a4469757cff7620537f5100a"
+  "source_commit": "6f91f82f2757826d449f63b12b1447b30d4b1e0a"
 }

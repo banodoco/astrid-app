@@ -20,6 +20,7 @@ type Expect = {
 };
 type StatusCase = {
   id: string;
+  parentStatuses?: Array<Record<string, unknown>>;
   parent: {config: ResolvedTimelineConfig; clips: never[]; registry: {assets: object}; occurrences: [{
     occurrence_id: string; track: string; duration_ms: number; status?: string}]};
   child: {tracks: TrackDefinition[]; clips: ResolvedTimelineClip[]; registry: {assets: Record<string, object>}};
@@ -36,7 +37,8 @@ const OCCURRENCE = 'o-0';
  * occurrence's, when it declares none of its own.
  */
 function resolvedConfig(testCase: StatusCase): ResolvedTimelineConfig {
-  const {parent, child} = structuredClone(testCase);
+  const {parent, child, parentStatuses} = structuredClone(testCase);
+  if (parentStatuses) parent.config.meta = {astrid: {statuses: parentStatuses}};
   const occurrence = parent.occurrences[0]!;
   const laneStatus = new Map(child.tracks.map(track => [track.id, track.status]));
   const parentLane = new Map(parent.config.tracks.map(track => [track.id, track.status]));

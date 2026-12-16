@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "release": 16,
+  "release": 17,
   "agent": {
-    "sha": "363f7e5d349ab6bc029d43e217f5edf60083d216"
+    "sha": "4bb39aa88ff51e25ed661cd4f963d134e6874b79"
   },
   "runtime": {
-    "sha": "35a1cda7701f0b58f0bc012efaac2e80ffb4577b",
+    "sha": "759fa41ed83e8004abd610966379a6e942902c29",
     "schema_digest": "sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22"
   },
   "packs": {
@@ -139,7 +139,7 @@
     "release": 15,
     "reason": "This update fixes renders that could fail on a fresh install, keeps large projects saving reliably, and makes updates and rollbacks safer."
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "versions": {
     "1": "0.0.1",
     "2": "0.0.2",
@@ -156,13 +156,14 @@
     "13": "0.0.13",
     "14": "0.0.14",
     "15": "0.0.15",
-    "16": "0.1.0"
+    "16": "0.1.0",
+    "17": "0.1.1"
   },
   "app": {
-    "sha": "a35281c41a54a252273404752f326bc66d59ec46"
+    "sha": "b46360c7332311cb0f8b8690f78ba9b9e435147b"
   },
   "source": {
     "repo": "https://github.com/banodoco/astrid-dev",
-    "sha": "0b92279147d42f8d3b9300cbf0fef6534d54db63"
+    "sha": "5e7b57b616bcd2f1efe2762726e7c36fcc6962f8"
   }
 }

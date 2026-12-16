@@ -22,6 +22,7 @@ import { deflateSync } from 'node:zlib';
 import { DIST_DIR, RUNTIME_CHECKOUT, agentAuthoringUnavailableReason, authoringPythonPath, authoringPythonUnavailableReason, ffmpegUnavailableReason } from '../../../../config/testing/skipConditions.mjs';
 import { EDITOR_TOUR_VERSION } from '../../../../src/shared/lib/editorTourVersion.ts';
 import { loadQuickDescriptor, type QuickDescriptor } from './quick-descriptor.ts';
+import { validateInstalledBuild, validateAndReserveFixture } from './installed-editor-preflight.mjs';
 import { attachPlaywrightRuntimeLifecycle, HungRequestStackCapture, linuxProcessInspector, type StackTarget } from './hung-request-stack.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -696,6 +697,13 @@ export class DirectHarness {
       this.phaseCaptureLaunchOrdinal = this.runtimeLogLaunchOrdinal - 1;
       const descriptorText = process.env.ASTRID_QUICK_DESCRIPTOR;
       if (descriptorText !== undefined) this.attachment = loadQuickDescriptor(descriptorText);
+      const installedReceipt = process.env.ASTRID_INSTALLED_EDITOR_RECEIPT;
+      if (installedReceipt && (!this.attachment || !process.env.ASTRID_APP_DIRECT_DIST)) {
+        throw new Error('installed editor preflight requires an attachment and an explicit prebuilt dist');
+      }
+      const installed = installedReceipt && this.attachment
+        ? validateInstalledBuild({ dist: process.env.ASTRID_APP_DIRECT_DIST!, receiptFile: installedReceipt,
+          descriptor: this.attachment, discovery: this.discovery(), ledgerAnchorFile: process.env.ASTRID_INSTALLED_EDITOR_LEDGER_ANCHOR, ledgerAnchorSha256: process.env.ASTRID_INSTALLED_EDITOR_LEDGER_ANCHOR_SHA256 }) : undefined;
       // Chromium needs TMPDIR to retain a /tmp lexical prefix in this sandbox,
       // but Runtime correctly rejects a realm root that traverses that helper
       // symlink.  Store the canonical task-local directory for all Runtime
@@ -723,6 +731,11 @@ export class DirectHarness {
         if (project.status !== 200) throw new Error(`adopted project lookup failed: ${project.status} ${JSON.stringify(project.body)}`);
         const resource = project.body;
         if (resource.project_id !== this.attachment.projectId || resource.realm_id !== this.realmId || resource.slug !== this.attachment.projectSlug) throw new Error(`adopted project identity mismatch: ${JSON.stringify(resource)}`);
+        if (installed) {
+          const timeline = await this.runtimeJson('GET', `/v1/projects/${this.attachment.projectId}/timelines/${this.attachment.timelineId}`);
+          if (timeline.status !== 200) throw new Error(`installed editor timeline lookup failed: ${timeline.status}`);
+          validateAndReserveFixture({ receipt: installed.receipt, ledger: installed.ledger, descriptor: this.attachment, project: resource, timeline: timeline.body });
+        }
         const projectName = resource.name;
         this.quickSeed = { projectId: this.attachment.projectId, projectSlug: this.attachment.projectSlug, projectName, timelineId: this.attachment.timelineId, headRevisionId: this.attachment.headRevisionId };
         this.seed = { ...this.quickSeed, image: undefined, video: undefined, big: undefined } as unknown as Seed;

@@ -55,7 +55,13 @@ it('resolves the complete generated direct source with distinct motion and unrel
   expect(resolved).not.toBeNull();
   expect(resolved?.astrid_motion).toBe(provenance.motion_projection.upstream_commit);
   expect(resolved?.astrid_motion_tree).toBe(provenance.motion_projection.tree_digest);
-  expect(resolved?.video_editing).toBe(provenance.astrid_commit);
+  // M-64 moved the editor to rendering in banodoco/astrid-agent@175f6f5ed (banodoco/astrid-agent#328).
+  const catalog = JSON.parse(readFileSync(path.join(vendor, 'astrid/tools/catalog.json'), 'utf8'));
+  expect(catalog.tools.filter((tool: { id: string }) => tool.id === 'video-editor')).toEqual([
+    expect.objectContaining({ canonical_id: 'rendering.video-editor', pack_id: 'rendering' }),
+  ]);
+  expect(resolved?.rendering).toBe(provenance.astrid_commit);
+  expect(resolved).not.toHaveProperty('video_editing');
   for (const [id, revision] of Object.entries(resolved ?? {})) {
     if (id !== 'astrid_motion' && id !== 'astrid_motion_tree') expect(revision).toBe(provenance.astrid_commit);
   }

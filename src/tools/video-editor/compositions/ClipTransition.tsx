@@ -11,7 +11,7 @@ import type { ResolvedTimelineClip } from '@/tools/video-editor/types/index.ts';
 // catalog (built-ins + provider registry). The clip content still renders, but
 // without transition styling — the placeholder is rendered as a diagnostic
 // overlay. No silent fallback to crossfade.
-const MissingTransitionBody: FC<{ clipId: string; transitionType: string }> = ({ clipId, transitionType }) => (
+export const MissingTransitionBody: FC<{ clipId: string; transitionType: string }> = ({ clipId, transitionType }) => (
   <AbsoluteFill
     data-testid="missing-transition-placeholder"
     data-clip-id={clipId}

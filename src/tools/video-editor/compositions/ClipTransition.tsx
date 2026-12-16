@@ -1,9 +1,10 @@
-import { useMemo, type CSSProperties, type FC, type ReactNode } from 'react';
+import { useContext, useMemo, type CSSProperties, type FC, type ReactNode } from 'react';
 import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
 import { getClipDurationInFrames, secondsToFrames } from '@/tools/video-editor/lib/config-utils.ts';
 import { transitionReferenceFrames, transitionReferenceId } from '@/tools/video-editor/lib/transition-reference.ts';
 import { useOptionalTransitionRegistryContext } from '@/tools/video-editor/transitions/registry/index.ts';
 import { createTransitionSnapshot, resolveTransition } from '@/tools/video-editor/transitions/catalog.ts';
+import { AstridElementHostContext, resolveHostComponent, type AstridElementDescriptor } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 import type { ResolvedTimelineClip } from '@/tools/video-editor/types/index.ts';
 
 // inline missing-transition placeholder body. Renders when
@@ -46,16 +47,48 @@ export const MissingTransitionBody: FC<{ clipId: string; transitionType: string 
   </AbsoluteFill>
 );
 
-export const ClipTransition: FC<{ clip: ResolvedTimelineClip; fps: number; children: ReactNode }> = ({ clip, fps, children }) => {
+export const isRenderingClipTransition = (id?: string) => (
+  id === 'slide-push' || id === 'wipe' || id === 'zoom-through'
+);
+
+type ClipTransitionProps = {
+  clip: ResolvedTimelineClip;
+  fps: number;
+  children: ReactNode;
+  /** Supplied by an installed preview invoked outside the timeline host. */
+  descriptor?: AstridElementDescriptor;
+};
+
+export const ClipTransition: FC<ClipTransitionProps> = ({ clip, fps, children, descriptor }) => {
+  const host = useContext(AstridElementHostContext);
   const frame = useCurrentFrame();
   const transitionRegistryContext = useOptionalTransitionRegistryContext();
   const mergedTransitionSnapshot = useMemo(
     () => createTransitionSnapshot(transitionRegistryContext?.snapshot),
     [transitionRegistryContext?.snapshot],
   );
+  const { transition, elementRef: ref } = clip;
+  const transitionType = transitionReferenceId(transition) ?? 'unknown';
+  // Check all saved names before ID-only lookup. Other transitions, including
+  // revision-only cross-fade and provider records, retain their existing path.
+  const pinned = ref?.kind === 'transition' || transition?.revision !== undefined;
+  const needsPin = pinned && (isRenderingClipTransition(ref?.id)
+    || isRenderingClipTransition(transition?.type) || isRenderingClipTransition(transitionType));
+  if (descriptor || needsPin) {
+    const matchesPin = ref?.kind === 'transition' && ref.packId === 'rendering' && ref.revision
+      && transition?.type === ref.id && transitionType === ref.id && transition.revision === ref.revision
+      && (!('id' in transition) || transition.id === undefined || transition.id === ref.id);
+    const available = matchesPin && (descriptor
+      ? descriptor.kind === ref.kind && descriptor.id === ref.id
+        && descriptor.packId === ref.packId && descriptor.revision === ref.revision
+      : host && resolveHostComponent(host, ref));
+    if (!available) {
+      return <MissingTransitionBody clipId={clip.id} transitionType={descriptor?.id ?? transitionType} />;
+    }
+  }
+
   let transitionStyle: CSSProperties | undefined;
   if (clip.transition) {
-    const transitionType = transitionReferenceId(clip.transition) ?? 'unknown';
     const transitionFrames = transitionReferenceFrames(clip.transition, fps);
     const record = resolveTransition(transitionType, mergedTransitionSnapshot);
     if (record) {

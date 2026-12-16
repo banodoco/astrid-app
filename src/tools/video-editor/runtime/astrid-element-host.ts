@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from 'react';
+import { createContext, type ComponentType, type ReactNode } from 'react';
 import type { RuntimeTheme } from '@banodoco/timeline-composition/theme-api';
 import type { ResolvedTimelineClip } from '@/tools/video-editor/types/index.ts';
 import type { DynamicSequenceComponentEntry } from '@/tools/video-editor/sequences/registry.ts';
@@ -69,6 +69,13 @@ export interface AstridElementHost {
     dynamicEntries: readonly AstridDynamicSequenceEntry[],
   ): AstridClipCapabilityDescriptor | undefined;
 }
+
+export const AstridElementHostContext = createContext<AstridElementHost | null>(null);
+
+export const resolveHostComponent = (host: AstridElementHost, ref: NonNullable<ResolvedTimelineClip['elementRef']>) => (
+  host.descriptors.some(entry => entry.id === ref.id && entry.kind === ref.kind && entry.packId === ref.packId && entry.revision === ref.revision)
+    ? host.resolveComponent(ref.id, ref.kind, ref.packId, ref.revision) : undefined
+);
 
 export function requireAstridElementHost(
   host: AstridElementHost | null | undefined,

@@ -7,8 +7,7 @@ import {
   describeClipCapabilityWith,
   resolveSequenceClipEntry,
 } from '@/tools/video-editor/sequences/registry.ts';
-import { transitionReferenceId } from '@/tools/video-editor/lib/transition-reference.ts';
-import { ClipTransition, MissingTransitionBody } from '@/tools/video-editor/compositions/ClipTransition.tsx';
+import { ClipTransition, isRenderingClipTransition } from '@/tools/video-editor/compositions/ClipTransition.tsx';
 import { resolvePublicCompositionElementComponent } from './publicCompositionElementRegistry.ts';
 import type {
   AstridDynamicSequenceEntry,
@@ -46,18 +45,13 @@ const ASTRID_PREVIEW_COMPONENT_OVERRIDES: Record<
 // These file-less rendering transitions use the same preview as TimelineRenderer.
 // Bind the full catalog identity once. An installed preview is not an export grant.
 const CLIP_TRANSITION_PREVIEWS = new Map<string, ComponentType<AstridElementComponentProps>>();
-for (const { id, kind, packId, revision, renderability } of ASTRID_RENDERING_ELEMENTS) {
+for (const descriptor of ASTRID_RENDERING_ELEMENTS) {
+  const { id, kind, packId, renderability } = descriptor;
   if (kind !== 'transition' || packId !== 'rendering' || renderability.preview !== 'supported'
-    || !['slide-push', 'wipe', 'zoom-through'].includes(id)) continue;
+    || !isRenderingClipTransition(id)) continue;
 
   CLIP_TRANSITION_PREVIEWS.set(id, function InstalledClipTransition({ clip, fps, children }) {
-    const ref = clip.elementRef;
-    if (clip.transition?.type !== id || transitionReferenceId(clip.transition) !== id
-      || clip.transition.revision !== revision
-      || ref?.kind !== kind || ref.id !== id || ref.revision !== revision || ref.packId !== packId) {
-      return <MissingTransitionBody clipId={clip.id} transitionType={id} />;
-    }
-    return <ClipTransition clip={clip} fps={fps}>{children}</ClipTransition>;
+    return <ClipTransition clip={clip} fps={fps} descriptor={descriptor}>{children}</ClipTransition>;
   });
 }
 

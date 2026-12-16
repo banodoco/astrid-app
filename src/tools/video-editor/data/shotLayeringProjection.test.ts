@@ -87,14 +87,16 @@ describe('shared Runtime shot-layering projection cases', () => {
     const testCase = layeringFixture.cases.find((entry) => entry.id === caseId)!;
     const { config } = projectCase(testCase);
     const visual = caseId === 'child-visual-parent-audio';
-    // App derives the occurrence extent from child content (4s); the shared
-    // fixture's stored 2s placement remains provenance, not a playback cap.
+    // The occurrence row's authored 2s duration_ms bounds the picture window
+    // (SWN-6a: min(row, content extent, next use)), so 4s child content is cut
+    // at 2s. Linked audio takes the occurrence's 350 ms source offset exactly
+    // as the picture does (V5), so every clip starts its source at 0.475 s.
     const expected = [
-      { id: 'trim-inherited', from: visual ? 0.475 : 0.125, to: visual ? 2.475 : 2.125, hold: undefined, speed: visual ? 1.5 : undefined, durationMs: 2000, timelineDuration: visual ? 2 / 1.5 : 2 },
-      { id: 'hold-inherited', from: visual ? 0.475 : 0.125, to: undefined, hold: 4, speed: visual ? 1.5 : undefined, durationMs: 4000, timelineDuration: visual ? 4 / 1.5 : 4 },
-      { id: 'trim-child-speed', from: visual ? 0.475 : 0.125, to: visual ? 4.475 : 4.125, hold: undefined, speed: 2, durationMs: 4000, timelineDuration: 2 },
-      { id: 'hold-child-speed', from: visual ? 0.475 : 0.125, to: undefined, hold: 4, speed: 2, durationMs: 4000, timelineDuration: 2 },
-      { id: 'compatible-audio', from: 0.125, to: 2.125, hold: undefined, speed: undefined, durationMs: 2000, timelineDuration: 2 },
+      { id: 'trim-inherited', from: 0.475, to: 2.475, hold: undefined, speed: visual ? 1.5 : undefined, durationMs: 2000, timelineDuration: visual ? 2 / 1.5 : 2 },
+      { id: 'hold-inherited', from: 0.475, to: undefined, hold: visual ? 3 : 2, speed: visual ? 1.5 : undefined, durationMs: 4000, timelineDuration: 2 },
+      { id: 'trim-child-speed', from: 0.475, to: 4.475, hold: undefined, speed: 2, durationMs: 4000, timelineDuration: 2 },
+      { id: 'hold-child-speed', from: 0.475, to: undefined, hold: 4, speed: 2, durationMs: 4000, timelineDuration: 2 },
+      { id: 'compatible-audio', from: 0.475, to: 2.475, hold: undefined, speed: undefined, durationMs: 2000, timelineDuration: 2 },
     ];
     for (const { id, durationMs, timelineDuration, ...timing } of expected) {
       const clip = config.clips.find((entry) => entry.id === `occ-collision:${id}`)!;
@@ -105,7 +107,7 @@ describe('shared Runtime shot-layering projection cases', () => {
       expect(clip.app?.canonicalTiming).toStrictEqual({
         sourceOffsetMs: 350, occurrenceSpeed: 1.5, speed: timing.speed ?? 1,
         gain: 1, muted: false, durationMs, occurrenceTrackId: 'picture',
-        occurrenceStartMs: 1000, occurrenceDurationMs: 4000, storedOccurrenceDurationMs: 2000,
+        occurrenceStartMs: 1000, occurrenceDurationMs: 2000, storedOccurrenceDurationMs: 2000,
       });
     }
     expect(config.clips.find((clip) => clip.id === 'parent-clip')).toMatchObject({ at: 0.5, hold: 1, track: 'shared' });

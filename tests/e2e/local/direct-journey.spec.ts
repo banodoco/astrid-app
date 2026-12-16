@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { BIG_DOWNLOAD_BYTES, BIG_UPLOAD_BYTES, DirectHarness, DOOR_PORT, rawRequest, sha256Hex, compositionPublication } from './support/harness.ts';
 import { APP_ENTRY_ROUTE, UI, commandOutboxes, currentHead, editFirstTrackName, expectConnected, firstTrackName, holdTimelineSaves, openApp, openSeededTimeline, revisionBody, test, waitForAudit } from './support/app.ts';
 import { skipWhen } from '../support/declaredSkip.ts';
+import { assertFreshLabel, requirePreEditHead, isSelectedCommit, acceptedRevision, assertAcceptedHeads } from './support/installed-editor-preflight.mjs';
 import { DIST_DIR } from '../../../config/testing/skipConditions.mjs';
 import { SpeedTable } from './support/measure.ts';
 import { LOCAL_NETWORK_PERMISSION, readLocalNetworkState, setLocalNetworkPermission } from './support/permission.ts';
@@ -51,7 +52,11 @@ const REALM_DISPLAY_NAME = 'Direct Journey';
 
 test.describe.configure({ mode: 'serial' });
 test.beforeEach(() => {
-  skipWhen('direct-journey-harness');
+  if (process.env.ASTRID_INSTALLED_EDITOR_RECEIPT) {
+    if (process.env.ASTRID_INSTALLED_EDITOR_CONFIG !== '1') throw new Error('installed editor witness requires its dedicated fail-closed reporter');
+    if (!(process.env.ASTRID_REQUIRE_LANES ?? '').split(',').map((lane) => lane.trim()).includes('direct-journey')) throw new Error('installed editor witness requires the direct-journey lane');
+    if (test.info().title !== 'App: open the seeded project, edit, save, reload byte-identical') throw new Error('installed mode supports only the selected editor witness');
+  } else skipWhen('direct-journey-harness');
 });
 
 const speed = new SpeedTable();
@@ -407,19 +412,46 @@ test.describe('probe through the door (door)', () => {
 
 test.describe('core journey', () => {
   test('App: open the seeded project, edit, save, reload byte-identical', async ({ page, harness }) => {
+    const installed = Boolean(process.env.ASTRID_INSTALLED_EDITOR_RECEIPT);
     await openApp(page, harness);
     await expectConnected(page);
     await openSeededTimeline(page, harness);
     const headBefore = await currentHead(harness);
+    let basePin: { revision_id: string; publication_id: string } | undefined;
+    if (installed) {
+      expect(headBefore).toBe(harness.attachment!.headRevisionId);
+      const initialLabel = await firstTrackName(page).inputValue();
+      assertFreshLabel(initialLabel);
+      const descriptor = harness.attachment!;
+      const timeline = await harness.runtimeJson('GET', `/v1/projects/${descriptor.projectId}/timelines/${descriptor.timelineId}`);
+      expect(timeline.status).toBe(200);
+      basePin = requirePreEditHead(timeline.body, descriptor, headBefore);
+    }
+    const commit = installed ? page.waitForResponse((response) => {
+      let body;
+      try { body = response.request().postDataJSON(); } catch { return false; }
+      return isSelectedCommit({ url: response.url(), method: response.request().method(), body }, harness.attachment!, basePin);
+    }, { timeout: 20_000 }) : undefined;
     await editFirstTrackName(page, 'Edited in the App');
+    let accepted: string | undefined;
+    if (commit) {
+      const response = await commit;
+      const envelope = await response.json();
+      const requestKey = await response.request().headerValue('idempotency-key');
+      accepted = acceptedRevision({ status: response.status(), data: envelope?.data, receipt: envelope?.receipt, requestKey }, basePin, harness.attachment!);
+      await expect.poll(() => currentHead(harness), { timeout: 20_000 }).toBe(accepted);
+    }
     // The editor saves by itself: the Runtime's head moves to the revision the App published.
     await expect.poll(() => currentHead(harness), { timeout: 20_000 }).not.toBe(headBefore);
-    const before = await revisionBody(harness, await currentHead(harness));
+    const savedHead = await currentHead(harness);
+    const before = await revisionBody(harness, savedHead);
     await page.reload();
     await expectConnected(page);
     await openSeededTimeline(page, harness);
     await expect(firstTrackName(page)).toHaveValue('Edited in the App');
-    const after = await revisionBody(harness, await currentHead(harness));
+    const reopenedHead = await currentHead(harness);
+    const after = await revisionBody(harness, reopenedHead);
+    if (installed) assertAcceptedHeads(accepted, savedHead, reopenedHead);
     expect(JSON.stringify(after)).toBe(JSON.stringify(before));
   });
 

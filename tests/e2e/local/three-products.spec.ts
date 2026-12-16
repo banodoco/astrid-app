@@ -310,6 +310,7 @@ async function expectOpaqueDataKept(harness: DirectHarness, seed: ThreeProductsS
 /** `show --json` uses RemoteTimelines._native_projection, not the human cut-table rows. */
 type AgentTimelineInspection = {
   kind: 'timeline-inspection';
+  native_inspection: { revision_id: string; snapshot_digest: string; evidence_kind: string; render_requested: boolean };
   summary: { revision_id: string; head_revision_id: string | null; is_current_head: boolean };
   clips: Array<{ clip_id: string; occurrence_id?: string; asset_id: string | null; authored_fields: Record<string, unknown> }>;
   pagination: { next_cursor: string | null };
@@ -1528,11 +1529,20 @@ async function expectAgentRevision(astrid: AstridCli, harness: DirectHarness, se
     '--project', seed.projectSlug, '--revision-id', revision, '--json']);
   expect(shown.ok, JSON.stringify(shown)).toBe(true);
   expect(shown.data?.summary.revision_id).toBe(revision);
-  const visualized = await astrid.json<{ outputs: { inspection: { revision_id: string }; evidence_kind: string;
-    render_requested: boolean; artifacts: { md: { object_id: string } } } }>(['timelines', 'visualize', seed.timelineId,
-    '--project', seed.projectSlug, '--revision-id', revision, '--mode', 'inputs', '--format', 'md', '--json']);
-  expect(visualized.ok, JSON.stringify(visualized)).toBe(true);
-  const outputs = visualized.data!.outputs;
+  const inspection = shown.data!.native_inspection;
+  expect(inspection).toMatchObject({ revision_id: revision, evidence_kind: 'declared_inputs', render_requested: false });
+  expect(inspection.snapshot_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+  // Agent visualize now composes frames. Ask Runtime for the render-free Markdown view of the same snapshot.
+  const view = await harness.runtimeJson<{
+    inspection: { revision_id: string; snapshot_digest: string };
+    evidence_kind: string;
+    render_requested: boolean;
+    artifacts: { md: { object_id: string } };
+  }>('POST', `${timelineBase(harness, seed)}/views`, { revision_id: revision, formats: ['md'] });
+  expect(view.status, JSON.stringify(view.body)).toBe(200);
+  const outputs = view.body;
+  expect(outputs.inspection.snapshot_digest).toBe(inspection.snapshot_digest);
   expect(outputs.inspection.revision_id).toBe(revision);
   expect(outputs.evidence_kind).toBe('declared_inputs');
   expect(outputs.render_requested).toBe(false);
@@ -1541,7 +1551,8 @@ async function expectAgentRevision(astrid: AstridCli, harness: DirectHarness, se
   const markdown = await artifact.text();
   expect(markdown).toContain(`Parent revision: ${revision}`);
   expect(markdown).toContain('Source pixels, waveforms, and rendered output were not inspected.');
-  journey.facts.visualize = { revision, mode: 'inputs', renderer: 'not started', composedPixels: 'not run' };
+  journey.facts.visualize = { revision, inspection: 'Agent timelines show', artifact: 'Runtime declared-input Markdown',
+    renderer: 'not started', composedPixels: 'not run' };
 }
 
 async function expectPreviewRevision(page: Page, revision: string) {

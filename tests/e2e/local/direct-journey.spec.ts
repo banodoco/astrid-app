@@ -31,13 +31,17 @@
  *   a visible install/update command and a button named "Copy" inside that panel
  *   a button named "Reload" in the "Astrid restarted" card; the "Astrid stopped" card clears by itself
  */
-import { expect, type Frame, type Page, type Route } from '@playwright/test';
+import { expect, test as installedTest, type Frame, type Page, type Route, type Request, type TestInfo } from '@playwright/test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BIG_DOWNLOAD_BYTES, BIG_UPLOAD_BYTES, DirectHarness, DOOR_PORT, rawRequest, sha256Hex, compositionPublication } from './support/harness.ts';
+import { installedCheckpoint, type InstalledSession } from './support/harness.ts';
+import { title as installedTitle } from '../../../config/testing/installed-editor-reporter.mjs';
+import { checkPublication, checkReconciliation, checkRetry, regular } from './support/installed-editor-preflight.mjs';
+import { audio, checkBytes, compareAudio, compareFrame, frame, sha } from './support/installed-editor-output.mjs';
 import { APP_ENTRY_ROUTE, UI, commandOutboxes, currentHead, editFirstTrackName, expectConnected, firstTrackName, holdTimelineSaves, openApp, openSeededTimeline, revisionBody, test, waitForAudit } from './support/app.ts';
 import { skipWhen } from '../support/declaredSkip.ts';
 import { DIST_DIR } from '../../../config/testing/skipConditions.mjs';
@@ -50,7 +54,22 @@ const RUNTIME_RSS_GROWTH_LIMIT = 100 * 1024 * 1024;
 const REALM_DISPLAY_NAME = 'Direct Journey';
 
 test.describe.configure({ mode: 'serial' });
-test.beforeEach(() => {
+if (process.env.ASTRID_INSTALLED_EDITOR_CONFIG === '1') {
+  installedTest(installedTitle, async ({ browserName }, info) => {
+    expect(browserName).toBe('chromium');
+    expect(path.basename(info.config.configFile!)).toBe('playwright.installed-editor.config.ts');
+    const receipt = await installedCheckpoint(session => witnessEditor(session, info));
+    // QJ-3 consumes this only after the dedicated reporter exits successfully.
+    const file = info.outputPath('installed-editor.json');
+    writeFileSync(file, JSON.stringify(receipt), { flag: 'wx', mode: 0o600 });
+    await info.attach('installed-editor', { path: file, contentType: 'application/json' });
+  });
+}
+// The direct prerequisite guard still applies to every existing test, even
+// if the caller supplied the installed adapter's selection variable.
+test.beforeEach(({ browserName }, info) => {
+  if (info.title === installedTitle && browserName === 'chromium'
+      && path.basename(info.config.configFile!) === 'playwright.installed-editor.config.ts') return;
   skipWhen('direct-journey-harness');
 });
 
@@ -1386,3 +1405,290 @@ test.describe('autostart-off card capture', () => {
     await testInfo.attach('autostart-off-card', { body: png, contentType: 'image/png' });
   });
 });
+
+// QJ-4. This case has no DirectHarness fixtures. An explicit supervisor GO,
+// independently pinned plan, and live checkpoint handoff are all required.
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const publication = (request: Request) => ({
+  key: request.headers()['idempotency-key'], body: request.postData()!, at: Date.now(),
+});
+
+async function reopen(session: InstalledSession, expected: any) {
+  const { page, build } = session;
+  const url = new URL(APP_ENTRY_ROUTE, build.origin);
+  url.searchParams.set('project', expected.project_id);
+  url.searchParams.set('timeline', expected.timeline_id);
+  const start = session.resources.length;
+  const health = page.waitForResponse(r => r.url() === build.door + '/api/runtime/v1/health' && r.status() === 200);
+  await page.goto(url.href);
+  await expectConnected(page);
+  expect((await (await health).json()).runtime_instance_id).toBe(session.live.runtime_instance_id);
+  await expect(firstTrackName(page)).toHaveValue(expected.canonical_document.parent_revision.payload.config.tracks[0].label);
+  await expect(page.locator('[data-preview-revision]')).toHaveAttribute('data-preview-revision', expected.head.revision_id);
+  await expect(page.locator(UI.panel)).toHaveCount(0);
+  const actual = new URL(page.url());
+  expect(actual.origin).toBe(build.origin);
+  expect(actual.searchParams.get('project')).toBe(expected.project_id);
+  expect(actual.searchParams.get('timeline')).toBe(expected.timeline_id);
+  const entries = await page.locator('script[type=module][src]').evaluateAll(nodes => nodes.map(node => (node as HTMLScriptElement).src));
+  expect(entries).toEqual([build.origin + build.entry]);
+  await session.drain();
+  expect(session.resources.slice(start).some(row => row.type === 'document')).toBe(true);
+  return session.verify(expected);
+}
+
+async function publishChain(session: InstalledSession, original: any) {
+  const { page, build, plan } = session;
+  const url = build.door + '/api/runtime' + session.timeline + '/commit';
+  const isCommit = (r: Request) => r.url() === url && r.method() === 'POST';
+  const posts: any[] = [];
+  const initialLabel = plan.initial.canonical_document.parent_revision.payload.config.tracks[0].label;
+  const edit = 'Saved ' + randomUUID().slice(0, 8);
+  let saved = plan.initial;
+  for (const [action, label] of [['Save', edit], ['Undo', initialLabel], ['Redo', edit], ['Uncertain', 'Final ' + randomUUID().slice(0, 8)]]) {
+    const reply = page.waitForResponse(r => isCommit(r.request()));
+    if (action === 'Uncertain') {
+      // Let the real server publish, then lose just the acknowledgement.
+      // Never manufacture a response or submit the retry on the editor's behalf.
+      const failure = page.waitForEvent('requestfailed', isCommit);
+      let discarded: any;
+      await page.route(url, async route => {
+        const request = route.request();
+        expect(isCommit(request)).toBe(true);
+        const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+        expect(response.status()).toBe(200);
+        discarded = { ...publication(request), response: await response.json() };
+        await route.abort('connectionreset');
+      }, { times: 1 });
+      await editFirstTrackName(page, label);
+      const failed = await failure;
+      expect(failed.failure()).toBeTruthy();
+      expect(failed.postData()).toBe(discarded.body);
+      const pending = async () => (await commandOutboxes(page, saved.timeline_id))
+        .find(owner => owner.pending?.request.key === discarded.key)?.pending;
+      await expect.poll(async () => (await pending())?.outcome?.kind, { intervals: [10, 25, 50] }).toBe('retry');
+      const uncertain = await pending();
+      expect(uncertain?.request.body).toEqual(discarded.body);
+      posts.push({ ...discarded, failed: true, outcome: uncertain!.outcome!.kind });
+    } else if (action === 'Save') await editFirstTrackName(page, label);
+    else await button(page, action).click();
+    const response = await reply;
+    const post = { ...publication(response.request()), response: await response.json(), status: response.status(), action, label };
+    expect(post.status).toBe(200);
+    posts.push(post);
+    const history = await session.history();
+    const entry = history.items.find(item => item.publication_id === post.response.receipt.receipt_id);
+    saved = checkPublication(saved, post, entry, action, label);
+    expect(post.response.data.publisher).not.toEqual(plan.agent.publisher);
+    if (action === 'Uncertain') checkReconciliation(posts.slice(-2), history.items);
+    await expect(firstTrackName(page)).toHaveValue(label);
+    await expect(page.locator('[data-preview-revision]')).toHaveAttribute('data-preview-revision', saved.head.revision_id);
+    await expect.poll(async () => (await commandOutboxes(page, saved.timeline_id)).some(owner => !!owner.pending)).toBe(false);
+    await session.verify(saved);
+  }
+  const route = session.timeline + '/composition-revisions/' + encodeURIComponent(saved.head.revision_id);
+  const before = await session.get(route);
+  const history = await reopen(session, saved);
+  const after = await session.get(route);
+  expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+  expect(after.payload).toEqual(saved.canonical_document.parent_revision.payload);
+  expect(history.items).toHaveLength(original.items.length + 4);
+  return { saved, publications: posts, revisionBody: JSON.stringify(after) };
+}
+
+async function previewRetry(session: InstalledSession, saved: any, reference: Map<string, string>) {
+  const { plan, page, build } = session;
+  const target = plan.preview;
+  const { object_id, clip, time, sourceTime, otherTime } = target;
+  const fps = saved.canonical_document.parent_revision.payload.config.output.fps;
+  const requested = Math.round(time * fps);
+  expect(target.license).toBe('CC0');
+  expect(requested).toBeGreaterThan(0);
+  const urls = ['runtime', 'astrid'].map(prefix => build.door + '/api/' + prefix + '/v1/objects/' + encodeURIComponent(object_id));
+  const object = (request: Request) => request.method() === 'GET' && urls.includes(request.url());
+  expect(session.mediaReads.filter(object)).toHaveLength(0);
+  const surface = page.getByTestId('video-editor-preview-surface');
+  const ruler = page.getByTestId('timeline-ruler');
+  const labels = await ruler.locator('span').evaluateAll(nodes => nodes.flatMap(node => {
+    const m = node.textContent?.trim().match(/^(\d+):(\d{2})\.(\d{2})$/);
+    return m ? [{ t: Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / 100,
+      x: node.parentElement!.getBoundingClientRect().left - 6 }] : [];
+  }));
+  const a = labels[0], b = labels.find(tick => tick.t > a.t)!;
+  const box = (await ruler.boundingBox())!;
+  const x = a.x + (time - a.t) * (b.x - a.x) / (b.t - a.t);
+  expect(x).toBeGreaterThan(box.x);
+  expect(x).toBeLessThan(box.x + box.width);
+  const starts = new Map<Request, number>();
+  const failures: any[] = [];
+  let navigations = 0;
+  page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations++; });
+  page.on('request', request => { if (object(request)) starts.set(request, Date.now()); });
+  const interrupt = async (route: Route) => {
+    if (!object(route.request())) return route.continue();
+    await route.abort('connectionreset');
+  };
+  const matches = (url: URL) => urls.includes(url.href);
+  await page.route(matches, interrupt);
+  page.on('requestfailed', request => {
+    if (object(request)) failures.push({ src: request.url(), start: starts.get(request), end: Date.now(), failure: request.failure() });
+  });
+  const seek = Date.now();
+  await page.mouse.click(x, box.y + box.height / 2);
+  const alert = surface.getByTestId('preview-media-error');
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText('Video failed to load');
+  const src = await alert.getAttribute('data-media-src');
+  expect(urls).toContain(src);
+  const error = { src, clip: await alert.getAttribute('data-clip-id'), visible: await alert.isVisible(), at: Date.now() };
+  expect(error.clip).toBe(clip);
+  expect(failures.length).toBeGreaterThan(0);
+  const retry = alert.getByRole('button', { name: 'Retry video', exact: true });
+  await expect(retry).toBeVisible();
+  await page.unroute(matches, interrupt);
+  const replacement = page.waitForEvent('requestfinished', request => request.url() === src && object(request));
+  const click = Date.now();
+  await retry.click();
+  const request = await replacement;
+  const read = { src: request.url(), start: starts.get(request), end: Date.now(),
+    status: (await request.response())!.status(), bytes: (await request.sizes()).responseBodySize };
+  await expect(alert).toHaveCount(0);
+  const presented = surface.locator('[data-preview-presented-frame="' + requested + '"][data-preview-decoded-frame=true]');
+  await expect(presented).toHaveAttribute('data-preview-media-src', src!);
+  await expect.poll(async () => Math.round(Number(await surface.getAttribute('data-current-time')) * fps)).toBe(requested);
+  const png = await surface.locator('.__remotion-player').screenshot({ animations: 'disabled',
+    style: '.astrid-preview-transport { visibility: hidden !important; }' });
+  const other = plan.frames.find((sample: any) => sample.object_id !== object_id);
+  const comparison = compareFrame(frame(png, 0), frame(reference.get(object_id), sourceTime),
+    frame(reference.get(other.object_id), other.sourceTime), frame(reference.get(object_id), otherTime));
+  const revision = saved.head.revision_id;
+  const observed = { comparison, at: Date.now(), src: await presented.getAttribute('data-preview-media-src'),
+    presented: Number(await presented.getAttribute('data-preview-presented-frame')), cleared: await alert.count() === 0,
+    revision: await page.locator('[data-preview-revision]').getAttribute('data-preview-revision') };
+  const record = { src, clip, revision, seek, requested, failures, error, click, read, frame: observed, navigations };
+  checkRetry(record);
+  await button(page, 'Play').click();
+  await expect.poll(async () => Number(await surface.getAttribute('data-current-time'))).toBeGreaterThan(time + 0.1);
+  await button(page, 'Pause').click();
+  await expect(button(page, 'Play')).toBeVisible();
+  return { ...record, paused: await surface.getAttribute('data-current-time') };
+}
+
+async function renderExport(session: InstalledSession, saved: any, reference: Map<string, string>, info: TestInfo) {
+  const { page, plan, build, live } = session;
+  const admitted = page.waitForResponse(response => response.request().method() === 'POST' &&
+    ['runtime', 'astrid'].some(prefix => response.url() === build.door + '/api/' + prefix + '/v1/tasks'));
+  const start = Date.now();
+  await button(page, 'Render').click();
+  const response = await admitted;
+  expect(response.ok()).toBe(true);
+  const request = response.request().postDataJSON();
+  expect(request.capability_id).toBe('rendering.render');
+  expect(request.spec.params.timeline_ref).toBe(saved.timeline_id);
+  expect(request.spec.output_policy.destination).toBe('download');
+  const body = await response.json();
+  const admission = body.data ?? body;
+  const task_id = admission.task_id ?? admission.task.id;
+  expect(task_id).toBeTruthy();
+  const film = page.getByRole('dialog', { name: 'Rendered film' });
+  await expect(film).toBeVisible({ timeout: 300_000 });
+  const expected = { ...plan.render, task_id, project_id: saved.project_id, capability_id: 'rendering.render',
+    runtime_epoch: live.runtime_epoch, timeline_id: saved.timeline_id, revision_id: saved.head.revision_id };
+  const { task, association, bytes } = await session.output(expected);
+  expect(task.idempotency_key).toBe(response.request().headers()['idempotency-key']);
+  expect(admission.run_id).toBe(task.run_id);
+  expect(admission.project_id).toBe(saved.project_id);
+  expect(admission.spec.spec.inputs.timeline_authority.parent_revision_id).toBe(saved.head.revision_id);
+  expect(task.input_object_ids).toContain(plan.generation.association.object_id);
+  const src = await film.getByTestId('timeline-render-player').getAttribute('src');
+  expect(['runtime', 'astrid'].map(prefix => build.door + '/api/' + prefix + '/v1/objects/' + encodeURIComponent(association.object_id))).toContain(src);
+  const download = page.waitForEvent('download');
+  await film.getByRole('button', { name: 'Download', exact: true }).click();
+  const file = info.outputPath('export.mp4');
+  await (await download).saveAs(file);
+  const exported = readFileSync(file);
+  checkBytes(association, exported);
+  expect(sha(exported)).toBe(sha(bytes));
+  const frames = plan.frames.map((sample: any) => {
+    const other = plan.frames.find((candidate: any) => candidate.object_id !== sample.object_id);
+    const input = reference.get(sample.object_id);
+    return { ...sample, comparison: compareFrame(frame(file, sample.time), frame(input, sample.sourceTime),
+      frame(reference.get(other.object_id), other.sourceTime), frame(input, sample.otherTime)) };
+  });
+  const sound = plan.audio;
+  const chime = compareAudio(audio(file, sound.time), audio(reference.get(sound.object_id), sound.sourceTime),
+    audio(file, sound.otherTime));
+  return { start, end: Date.now(), head: saved.head, expected, request, admission, task, association, src, frames, chime, digest: sha(exported) };
+}
+
+async function witnessEditor(session: InstalledSession, info: TestInfo) {
+  const { plan, prior, page } = session;
+  const writes: Request[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/(commit|composition-revisions|tasks)$/.test(new URL(request.url()).pathname)) writes.push(request);
+  });
+  await session.generation();
+  const history = await reopen(session, prior?.saved ?? plan.initial);
+  const agent = history.items.filter(entry => entry.publication_id === plan.initial.head.publication_id);
+  expect(agent).toHaveLength(1);
+  expect(agent[0].receipt).toEqual(plan.agent.receipt);
+  expect(agent[0].receipt.command_kind).toBe('timeline.commit');
+  expect(agent[0].receipt.result.status).toBe('accepted');
+  expect(agent[0].revision_id).toBe(plan.initial.head.revision_id);
+  expect(agent[0].receipt.idempotency_key).toBeTruthy();
+  expect(agent[0].publisher).toBeTruthy();
+  expect(agent[0].publisher).toBe(plan.agent.publisher);
+  expect(agent[0].receipt.result.canonical_document).toEqual(plan.initial.canonical_document);
+  expect(agent[0].intent).toBe('recorded');
+  expect(agent[0].receipt.result.commands.length).toBeGreaterThan(0);
+  expect(agent[0].previous).toEqual(plan.agent.base);
+  expect(agent[0].previous.revision_id).not.toBe(agent[0].revision_id);
+  if (prior) {
+    expect(writes).toHaveLength(0);
+    expect(prior.agent).toEqual(plan.agent);
+    expect(prior.publications.map((post: any) => post.action ?? 'lost')).toEqual(['Save', 'Undo', 'Redo', 'lost', 'Uncertain']);
+    checkReconciliation(prior.publications.slice(-2), history.items);
+    checkRetry(prior.preview);
+    expect(prior.preview.revision).toBe(prior.saved.head.revision_id);
+    let next = plan.initial;
+    for (const post of prior.publications) {
+      if (post.action) {
+        const entry = history.items.find(item => item.publication_id === post.response.receipt.receipt_id);
+        next = checkPublication(next, post, entry, post.action, post.label);
+      }
+      expect(history.items.filter(entry => entry.receipt.idempotency_key === post.key).map(entry => entry.receipt))
+        .toEqual([post.response.receipt]);
+    }
+    expect(next).toEqual(prior.saved);
+    const revision = await session.get(session.timeline + '/composition-revisions/' + encodeURIComponent(next.head.revision_id));
+    expect(JSON.stringify(revision)).toBe(prior.revisionBody);
+    expect(prior.render.expected.revision_id).toBe(next.head.revision_id);
+    expect(prior.render.expected.timeline_id).toBe(next.timeline_id);
+    expect(prior.render.expected.project_id).toBe(next.project_id);
+    const { task, association } = await session.output(prior.render.expected);
+    expect(task).toEqual(prior.render.task);
+    expect(association).toEqual(prior.render.association);
+    return prior;
+  }
+  const { saved, publications, revisionBody } = await publishChain(session, history);
+  const reference = new Map<string, string>();
+  expect(new Set(plan.frames.map((sample: any) => sample.object_id)).size).toBeGreaterThanOrEqual(2);
+  for (const sample of [plan.preview, ...plan.frames, plan.audio]) {
+    if (reference.has(sample.object_id)) continue;
+    expect(saved.pins.some((pin: any) => pin.object_id === sample.object_id)).toBe(true);
+    const source = await session.bytes('/v1/objects/' + encodeURIComponent(sample.object_id));
+    expect('sha256:' + sha(source)).toBe(sample.object_id);
+    const file = info.outputPath('source-' + sha(source));
+    writeFileSync(file, source, { flag: 'wx' });
+    reference.set(sample.object_id, regular(file));
+  }
+  const preview = await previewRetry(session, saved, reference);
+  await session.verify(saved);
+  const render = await renderExport(session, saved, reference, info);
+  await session.verify(saved);
+  expect(writes.filter(r => r.url().endsWith('/commit'))).toHaveLength(5);
+  expect(writes.filter(r => r.url().endsWith('/tasks'))).toHaveLength(1);
+  expect(writes).toHaveLength(6);
+  return { run_id: plan.run_id, realm_id: plan.realm_id, generation: plan.generation, agent: plan.agent,
+    saved, revisionBody, publications, preview, render };
+}

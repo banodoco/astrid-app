@@ -9,6 +9,14 @@
  * Everything lives in one throwaway temp directory that `stop()` removes. Child processes
  * run in their own process groups and are killed by group.
  */
+import { chromium, type Browser, type Page, type Request } from '@playwright/test';
+import { strict as assert } from 'node:assert';
+import {
+  checkAssets, checkAttachment, checkCheckpoint, checkCleanup, checkContinuity,
+  doorOwner, frozenInput, processIdentity, regular,
+} from './installed-editor-preflight.mjs';
+import { checkBytes, checkOutput, sha } from './installed-editor-output.mjs';
+
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { accessSync, chmodSync, constants as fsConstants, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -1675,4 +1683,247 @@ function readCredentialToken(file: string): string {
   const parsed = JSON.parse(readFileSync(file, 'utf8'));
   if (typeof parsed.token !== 'string' || !parsed.token) throw new Error(`credential file ${file} has no token`);
   return parsed.token;
+}
+
+// Plan 124 QJ-4. Deliberately separate from DirectHarness: attach to the
+// supervisor's already-running service and own only the Chromium child group.
+function absent(pid: number) {
+  try { process.kill(pid, 0); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return 'ESRCH';
+    throw error;
+  }
+  throw new Error('owned Chromium process or group remained');
+}
+
+export async function installedCheckpoint(work: (session: InstalledSession) => Promise<any>) {
+  const env = process.env;
+  assert.equal(env.ASTRID_INSTALLED_EDITOR_GO, 'QJ-4');
+  const plan = frozenInput(env.ASTRID_EDITOR_PLAN, env.ASTRID_EDITOR_PLAN_SHA256);
+  const live = frozenInput(env.ASTRID_EDITOR_HANDOFF, env.ASTRID_EDITOR_HANDOFF_SHA256);
+  const prior = live.previous ? frozenInput(live.previous.file, live.previous.sha256) : null;
+  const build = checkCheckpoint(plan, live, prior);
+  assert.deepEqual(live.owner, doorOwner(build.door, live.owner.pid));
+  const server = await chromium.launchServer({ channel: 'chrome', args: ['--no-proxy-server'] });
+  const child = server.process();
+  let browser: Browser | undefined;
+  let owner, beforeClose, result;
+  try {
+    owner = processIdentity(child.pid);
+    assert.equal(owner.pid, owner.group);
+    browser = await chromium.connect(server.wsEndpoint());
+    const context = await browser.newContext({
+      serviceWorkers: 'block', viewport: { width: 1800, height: 1080 }, acceptDownloads: true,
+      storageState: { cookies: [], origins: [{ origin: build.origin, localStorage: [
+        { name: 'astrid-editor-tour-v' + EDITOR_TOUR_VERSION, value: '1' },
+        { name: 'astrid.runtime.connectedBefore', value: '1' },
+      ] }] },
+    });
+    await context.grantPermissions(['local-network-access'], { origin: build.origin });
+    const session = new InstalledSession(await context.newPage(), plan, live, prior, build);
+    try {
+      await session.attach();
+      result = await work(session);
+      await session.attach();
+      await session.drain();
+      assert.equal(context.pages().length, 1);
+    } finally {
+      await context.close();
+    }
+    beforeClose = processIdentity(child.pid);
+    result.checkpoints = [...(prior?.checkpoints ?? []), {
+      stage: live.stage, operation: live.operation, tuple: build.tuple, origin: build.origin, door: build.door,
+      owner: live.owner, epoch: live.runtime_epoch, instance: live.runtime_instance_id,
+      observations: session.observations, resources: session.resources, reads: session.reads,
+      reopened: result.saved.head,
+    }];
+  } finally {
+    try { await browser?.close(); } finally { await server.close(); }
+  }
+  const cleanup = { owner, beforeClose, disconnected: !browser.isConnected(), exitCode: child.exitCode,
+    signal: child.signalCode, process: absent(child.pid!), group: absent(-child.pid!) };
+  checkCleanup(cleanup);
+  assert.deepEqual(doorOwner(build.door, live.owner.pid), live.owner);
+  result.checkpoints.at(-1).cleanup = cleanup;
+  return result;
+}
+
+export class InstalledSession {
+  readonly reads: any[] = [];
+  readonly resources: any[] = [];
+  readonly observations: any[] = [];
+  private readonly pending: Promise<void>[] = [];
+  private readonly started = new Map<Request, number>();
+  private readonly errors: unknown[] = [];
+  readonly project: string;
+  readonly timeline: string;
+  readonly mediaReads: Request[] = [];
+
+  constructor(readonly page: Page, readonly plan: any, readonly live: any, readonly prior: any, readonly build: any) {
+    this.project = '/v1/projects/' + encodeURIComponent(plan.initial.project_id);
+    this.timeline = this.project + '/timelines/' + encodeURIComponent(plan.initial.timeline_id);
+    const started = this.started;
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (/^\/api\/(runtime|astrid)\//.test(url.pathname) && url.origin !== build.door)
+        this.errors.push(new Error('unexpected Runtime origin'));
+      if (url.pathname.includes('/v1/objects/')) this.mediaReads.push(request);
+      if (['script', 'stylesheet', 'document'].includes(request.resourceType())
+          || url.pathname.startsWith('/assets/') || url.pathname === '/install-manifest.json') started.set(request, Date.now());
+    });
+    page.on('requestfailed', request => {
+      if (started.has(request)) this.errors.push(new Error('unreadable installed build asset'));
+    });
+    page.on('response', response => {
+      const request = response.request();
+      if (!started.has(request)) return;
+      this.pending.push((async () => {
+        const bytes = await response.body();
+        const origins = request.resourceType() === 'script'
+          ? Array.from(bytes.toString('utf8').matchAll(/\bVITE_RUNTIME_ORIGIN["']?\s*:\s*["']([^"']*)["']/g), match => match[1])
+          : [];
+        this.resources.push({ origins, url: response.url(), type: request.resourceType(), hash: sha(bytes),
+          status: response.status(), redirect: !!request.redirectedFrom() || response.fromServiceWorker(),
+          start: started.get(request), end: Date.now() });
+        started.delete(request);
+      })().catch(error => { this.errors.push(error); }));
+    });
+  }
+
+  async drain() {
+    await Promise.all(this.pending);
+    assert.equal(this.started.size, 0, 'unobserved browser resource');
+    if (this.errors.length) throw this.errors[0];
+    checkAssets(this.build, this.resources);
+  }
+
+  async bytes(route: string) {
+    const url = route.startsWith('/v1/') ? this.build.door + '/api/runtime' + route : this.build.origin + route;
+    const start = Date.now();
+    const response = await this.page.request.get(url, { headers: { Origin: this.build.origin }, maxRedirects: 0, maxRetries: 0 });
+    try {
+      assert.equal(response.status(), 200, route);
+      assert.equal(response.url(), url);
+      const bytes = await response.body();
+      this.reads.push({ url, start, end: Date.now(), bytes: bytes.length, hash: sha(bytes) });
+      return bytes;
+    } finally { await response.dispose(); }
+  }
+
+  async get(route: string) {
+    const body = JSON.parse((await this.bytes(route)).toString('utf8'));
+    return body.data ?? body;
+  }
+
+  async attach() {
+    const owner = doorOwner(this.build.door, this.live.owner.pid);
+    const health = await this.get('/v1/health');
+    const realm = await this.get('/v1/realm');
+    const manifest = await this.bytes('/install-manifest.json');
+    const record = await this.bytes('/build.json');
+    const discovery = JSON.parse(readFileSync(regular(this.live.discovery), 'utf8'));
+    const project = await this.get(this.project);
+    assert.equal(project.realm_id, this.plan.realm_id);
+    assert.equal(project.project_id, this.plan.initial.project_id);
+    assert.equal(project.slug, this.plan.project_slug);
+    const installed = JSON.parse(readFileSync(regular(this.live.installed_manifest), 'utf8'));
+    checkAttachment(this.build, this.live, { owner, health, realm, manifest, installed, discovery, record });
+    this.observations.push({ at: Date.now(), owner, health, realm: realm.realm_id, manifest: sha(manifest), record: sha(record), birth: discovery.process_birth_id });
+  }
+
+  async history() {
+    const items: any[] = [];
+    const seen = new Set<string>();
+    let cursor = '', head;
+    do {
+      assert.ok(!seen.has(cursor));
+      seen.add(cursor);
+      const page = await this.get(this.timeline + '/commits?limit=50' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+      head ??= page.head;
+      assert.deepEqual(page.head, head);
+      items.push(...page.items);
+      cursor = page.next_cursor;
+    } while (cursor);
+    assert.equal(cursor, null);
+    return { head, items };
+  }
+
+  async verify(expected: any) {
+    const value = await this.get(this.timeline + '/verified-head');
+    const pins = [];
+    for (const pin of expected.pins) {
+      const { asset, generation_id, variant_id } = pin;
+      const selected = await this.get(this.project + '/media-selection?' + new URLSearchParams({ asset, generation_id, variant_id }));
+      assert.deepEqual(selected, pin);
+      const verified = await this.get(this.project + '/media-selection/verified?' + new URLSearchParams(selected));
+      assert.deepEqual(verified.selection, pin);
+      if (pin.object_id === this.plan.preview.object_id) {
+        assert.ok(verified.width > 0 && verified.height > 0);
+        assert.equal(verified.width, this.plan.preview.width);
+        assert.equal(verified.height, this.plan.preview.height);
+        assert.ok(verified.media_type.startsWith('video/'));
+      }
+      pins.push(verified.selection);
+    }
+    const { project_id, timeline_id, head, canonical_document } = value;
+    checkContinuity(expected, { project_id, timeline_id, head, canonical_document, pins });
+    const history = await this.history();
+    assert.deepEqual(history.head, head);
+    const matches = history.items.filter(entry => entry.publication_id === head.publication_id);
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].revision_id, head.revision_id);
+    assert.deepEqual(matches[0].receipt.result.canonical_document, canonical_document);
+    return history;
+  }
+
+  async output(expected: any) {
+    const base = '/v1/tasks/' + encodeURIComponent(expected.task_id);
+    const task = await this.get(base);
+    const outputs = await this.get(base + '/managed-outputs?limit=50');
+    assert.equal(outputs.next_cursor, null);
+    const candidates = outputs.items.filter((item: any) => item.ordinal === 0 &&
+      (expected.association ? item.output_port === expected.association.output_port : item.media_type === 'video/mp4'));
+    assert.equal(candidates.length, 1);
+    const association = await this.get('/v1/managed-outputs/' + encodeURIComponent(candidates[0].association_id));
+    assert.deepEqual(association, candidates[0]);
+    const bytes = await this.bytes('/v1/objects/' + encodeURIComponent(association.object_id));
+    checkOutput(task, association, expected, bytes);
+    return { task, association, bytes };
+  }
+
+  async generation() {
+    const generation = this.plan.generation;
+    const { association, bytes } = await this.output(generation);
+    checkBytes(association, readFileSync(regular(generation.owned_file)));
+    assert.equal(generation.project_id, this.plan.initial.project_id);
+    const matches = this.plan.initial.pins.filter((pin: any) => pin.object_id === association.object_id);
+    assert.equal(matches.length, 1);
+    const [pin] = matches;
+    const generationRoute = '/v1/generations/' + encodeURIComponent(pin.generation_id);
+    const current = await this.get(generationRoute);
+    const variants = await this.get(generationRoute + '/variants?limit=50');
+    assert.equal(variants.next_cursor, null);
+    const variant = variants.items.filter((v: any) => v.object_id === pin.object_id);
+    assert.equal(variant.length, 1);
+    assert.equal(variant[0].variant_id, pin.variant_id);
+    assert.equal(variant[0].generation_id, pin.generation_id);
+    assert.equal(current.project_id, generation.project_id);
+    if (generation.route === 'published') {
+      assert.equal(current.source_task_id, generation.task_id);
+    } else {
+      assert.equal(generation.route, 'import');
+      assert.equal(generation.direct_selection, 'unsupported');
+      const generations = await this.get(this.project + '/generations?limit=50');
+      assert.equal(generations.next_cursor, null);
+      assert.ok(!generations.items.some((item: any) => item.source_task_id === generation.task_id),
+        'published generation already exists, do not substitute an import');
+      assert.ok(!current.source_task_id);
+      const imported = await this.get(this.project + '/media-imports/' + encodeURIComponent(generation.import_operation_id));
+      assert.equal(imported.status, 'completed');
+      assert.equal(imported.generation_id, pin.generation_id);
+      assert.equal(imported.variant_id, pin.variant_id);
+      assert.equal(imported.entry.object_id, association.object_id);
+      assert.equal(imported.entry.size, bytes.length);
+      assert.equal(imported.entry.media_type, association.media_type);
+    }
+  }
 }

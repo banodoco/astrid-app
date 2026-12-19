@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { MOTION_ROOT, MOTION_CONTRACT, MOTION_RELEASE_SOURCE, motionTreeDigest, readMotionAgentSource,
-  readMotionFiles, verifyMotionAgentSource, verifyMotionProjection } from './motion-projection.mjs';
+  composeExternalMotion, readMotionFiles, verifyMotionAgentSource, verifyMotionProjection } from './motion-projection.mjs';
 
 test('motion witness binds complete regular tree, not a claim or upstream commit', () => {
   const vendor = fs.mkdtempSync(path.join(os.tmpdir(), 'motion-projection-test-'));
@@ -171,3 +171,20 @@ test('selected Agent source is verified against actual immutable Git objects and
     assert.throws(() => readMotionAgentSource(repo, commit), /exact commit/);
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 }));
+
+test('explicit external Motion composition preserves core bytes and refuses partial or duplicate input', () => {
+  const core = '{"packId":"rendering","kind":"effect","id":"a","value":1.0}';
+  const wrap = value => Buffer.from('Object.freeze(\n[\n  ' + value + '\n]\n);\n');
+  const motion = { packId: 'astrid_motion', kind: 'effect', id: 'm', revision: 'r' };
+  const rows = [motion, { ...motion, id: 'n' }];
+  assert.throws(() => composeExternalMotion(wrap(core), [{ ...motion, id: 'a' }]), /shadow/);
+  const output = composeExternalMotion(wrap(core), rows);
+  assert.equal(output, wrap(rows.map(row => JSON.stringify(row)).join(',\n  ') + ',\n  ' + core).toString());
+  assert.throws(() => composeExternalMotion(wrap(JSON.stringify(motion) + ',' + core), rows), /Motion-free/);
+  assert.throws(() => composeExternalMotion(Buffer.from(output), rows), /Motion-free/);
+  assert.throws(() => composeExternalMotion(wrap(''), rows), /nonempty/);
+  assert.throws(() => composeExternalMotion(Buffer.from('no catalog'), rows), /Invalid core/);
+  for (const invalid of [[], [motion, motion], [{ ...motion, packId: 'other' }], [{ ...motion, revision: '' }]]) {
+    assert.throws(() => composeExternalMotion(wrap(core), invalid), /unique generated/);
+  }
+});

@@ -86,7 +86,10 @@ describe('shared Runtime shot-layering projection cases', () => {
   it.each(['child-audio-parent-visual', 'child-visual-parent-audio'])('preserves App playback timing for %s', (caseId) => {
     const testCase = layeringFixture.cases.find((entry) => entry.id === caseId)!;
     const { config } = projectCase(testCase);
-    const visual = caseId === 'child-visual-parent-audio';
+    // The Runtime flattens the child's lane definitions over the parent's, so
+    // the parent's `shared` declaration classifies the colliding lane: this case
+    // is visual for `child-audio-parent-visual` and audio for the reverse.
+    const visual = caseId === 'child-audio-parent-visual';
     // The occurrence row's authored 2s duration_ms bounds the picture window
     // (SWN-6a: min(row, content extent, next use)), so 4s child content is cut
     // at 2s. Linked audio takes the occurrence's 350 ms source offset exactly

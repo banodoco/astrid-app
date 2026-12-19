@@ -416,6 +416,70 @@ describe('VisualClip transition rendering', () => {
     expect(screen.queryByTestId('pending-material-placeholder')).not.toBeInTheDocument();
   });
 
+  it('probes an undeclared-size managed video in CORS mode before setting its source', async () => {
+    const managed = 'http://127.0.0.1:59681/api/runtime/v1/objects/sha256%3Aa4765b871ab78d821c83370d144968f05930f37746a430d3a8311903c99f5f41';
+    const probes: Array<{ crossOrigin: string | null; crossOriginWhenSrcSet: string | null | undefined }> = [];
+    const createElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const element = createElement(tag, options);
+      if (tag === 'video') {
+        const probe: { crossOrigin: string | null; crossOriginWhenSrcSet: string | null | undefined } = { crossOrigin: null, crossOriginWhenSrcSet: undefined };
+        probes.push(probe);
+        const video = element as HTMLVideoElement;
+        const source = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!;
+        Object.defineProperty(video, 'src', {
+          configurable: true,
+          get: () => source.get!.call(video),
+          set: (value: string) => {
+            probe.crossOriginWhenSrcSet = video.getAttribute('crossorigin');
+            source.set!.call(video, value);
+          },
+        });
+      }
+      return element;
+    }) as typeof document.createElement);
+
+    render(
+      <VisualClip
+        clip={mediaClip({ assetEntry: { id: 'asset-1', type: 'video/mp4', src: managed } })}
+        track={track}
+        fps={30}
+      />,
+    );
+
+    await waitFor(() => expect(probes.length).toBeGreaterThan(0));
+    expect(probes[0].crossOriginWhenSrcSet).toBe('anonymous');
+  });
+
+  it('leaves an unmanaged cross-origin probe source in its existing media mode', async () => {
+    const seen: Array<string | null> = [];
+    const createElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const element = createElement(tag, options);
+      if (tag === 'video') {
+        const video = element as HTMLVideoElement;
+        const source = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!;
+        Object.defineProperty(video, 'src', {
+          configurable: true,
+          get: () => source.get!.call(video),
+          set: (value: string) => { seen.push(video.getAttribute('crossorigin')); source.set!.call(video, value); },
+        });
+      }
+      return element;
+    }) as typeof document.createElement);
+
+    render(
+      <VisualClip
+        clip={mediaClip({ assetEntry: { id: 'asset-1', type: 'video/mp4', src: 'https://example.test/clip.mp4' } })}
+        track={track}
+        fps={30}
+      />,
+    );
+
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    expect(seen[0]).toBeNull();
+  });
+
   it('falls back nondeterministic material to pending+queued placeholder when no status provided', () => {
     render(
       <VisualClip

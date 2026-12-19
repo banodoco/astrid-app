@@ -244,6 +244,11 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
     };
     media.addEventListener('error', failed);
     media.addEventListener(type?.startsWith('image') ? 'load' : 'loadedmetadata', loaded);
+    // A gateway or managed-object source is authorised by its Origin header, so the probe must
+    // request it in CORS mode like every other media element; a no-cors request to another origin
+    // is blocked (ERR_BLOCKED_BY_ORB) and the clip never reports its size.
+    const crossOrigin = mediaCrossOrigin(source);
+    if (crossOrigin) media.crossOrigin = crossOrigin;
     media.src = source;
     return () => {
       active = false;

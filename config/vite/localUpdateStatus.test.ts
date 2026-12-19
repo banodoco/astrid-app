@@ -112,13 +112,19 @@ describe('local update status endpoint boundary', () => {
         expect(status.body.requiredRelease).toBe(required?.release);
         expect(status.body.requiredReason).toBe(required?.reason);
         expect(status.body.versions).toEqual(renderedManifest.versions);
+        expect(status.body).toMatchObject({ release: 15, servedRelease: 16, behind: true, version: '0.1.0' });
+        if (required === undefined) {
+          expect(status.body).not.toHaveProperty('requiredRelease');
+          expect(status.body).not.toHaveProperty('requiredReason');
+        }
       }
       for (const required of [null, [], 0, {}, { release: -1, reason: 'fix' },
         { release: 17, reason: 'fix' }, { release: '15', reason: 'fix' },
+        { release: true, reason: 'fix' }, { release: 15 },
         { release: 15, reason: '' }, { release: 15, reason: '  ' }]) {
         const status = await readManifest({ ...noFloor, required });
         expect(status.response.statusCode).toBe(503);
-        expect(status.body.stage).toBe('served_manifest_validation');
+        expect(status.body).toEqual({ error: 'local_update_status_unavailable', stage: 'served_manifest_validation' });
       }
     } finally {
       if (originalFlag === undefined) delete process.env.ASTRID_LOCAL_UPDATE_STATUS;

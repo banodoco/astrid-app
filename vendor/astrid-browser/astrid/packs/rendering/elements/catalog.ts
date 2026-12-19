@@ -45,298 +45,6 @@ export type AstridRenderingElementDescriptor = {
 export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[] = Object.freeze(
 [
   {
-    "componentPath": "packs/rendering/rendering/elements/animations/fade/component.tsx",
-    "defaults": {
-      "durationFrames": 12
-    },
-    "description": "Fade animation wrapper for entrance/exit phases over a configurable duration.",
-    "id": "fade",
-    "keywords": [
-      "fade",
-      "animation",
-      "wrapper",
-      "entrance",
-      "exit"
-    ],
-    "kind": "animation",
-    "label": "Fade",
-    "packId": "rendering",
-    "parameters": [
-      {
-        "default": 12,
-        "description": "",
-        "label": "Duration Frames",
-        "min": 1,
-        "name": "durationFrames",
-        "type": "number"
-      }
-    ],
-    "renderability": {
-      "browserExport": "supported",
-      "preview": "supported",
-      "workerExport": "supported"
-    },
-    "revision": "sha256:98ac929d20ef0e6e2cef8c9e6f485525ce76b66eafc0c0e2ba834dbdf0ab7c15",
-    "runtime": {
-      "adapter": "remotion"
-    },
-    "schema": {
-      "properties": {
-        "durationFrames": {
-          "minimum": 1,
-          "type": "number"
-        }
-      },
-      "type": "object"
-    },
-    "shortDescription": "Fade in/out wrapper animation.",
-    "source": "pack:rendering"
-  },
-  {
-    "componentPath": "packs/rendering/rendering/elements/animations/fade-up/component.tsx",
-    "defaults": {
-      "durationFrames": 18
-    },
-    "description": "Fade-up entrance animation (combined fade and upward motion).",
-    "id": "fade-up",
-    "keywords": [
-      "fade",
-      "up",
-      "animation",
-      "entrance",
-      "motion"
-    ],
-    "kind": "animation",
-    "label": "Fade Up",
-    "packId": "rendering",
-    "parameters": [
-      {
-        "default": 18,
-        "description": "",
-        "label": "Duration Frames",
-        "min": 1,
-        "name": "durationFrames",
-        "type": "number"
-      }
-    ],
-    "renderability": {
-      "browserExport": "supported",
-      "preview": "supported",
-      "workerExport": "supported"
-    },
-    "revision": "sha256:ff2441e102e98e8bc7aa61faf524b7170f14a6cff57236e0e81858156bc3b5be",
-    "runtime": {
-      "adapter": "remotion"
-    },
-    "schema": {
-      "properties": {
-        "durationFrames": {
-          "minimum": 1,
-          "type": "number"
-        }
-      },
-      "type": "object"
-    },
-    "shortDescription": "Fade up entrance animation.",
-    "source": "pack:rendering"
-  },
-  {
-    "componentPath": "packs/rendering/rendering/elements/animations/scale-in/component.tsx",
-    "defaults": {
-      "durationFrames": 18
-    },
-    "description": "Scale-in entrance animation that grows the element to full size.",
-    "id": "scale-in",
-    "keywords": [
-      "scale",
-      "animation",
-      "entrance",
-      "grow",
-      "motion"
-    ],
-    "kind": "animation",
-    "label": "Scale In",
-    "packId": "rendering",
-    "parameters": [
-      {
-        "default": 18,
-        "description": "",
-        "label": "Duration Frames",
-        "min": 1,
-        "name": "durationFrames",
-        "type": "number"
-      }
-    ],
-    "renderability": {
-      "browserExport": "supported",
-      "preview": "supported",
-      "workerExport": "supported"
-    },
-    "revision": "sha256:b53171551804e4579fd8cad219e400b6f24ed69b6585d6a27af17b1eb4c65456",
-    "runtime": {
-      "adapter": "remotion"
-    },
-    "schema": {
-      "properties": {
-        "durationFrames": {
-          "minimum": 1,
-          "type": "number"
-        }
-      },
-      "type": "object"
-    },
-    "shortDescription": "Scale in entrance animation.",
-    "source": "pack:rendering"
-  },
-  {
-    "componentPath": "packs/rendering/rendering/elements/animations/slide-left/component.tsx",
-    "defaults": {
-      "durationFrames": 18
-    },
-    "description": "Slide-left entrance animation that translates the element in from the right.",
-    "id": "slide-left",
-    "keywords": [
-      "slide",
-      "left",
-      "animation",
-      "entrance",
-      "motion"
-    ],
-    "kind": "animation",
-    "label": "Slide Left",
-    "packId": "rendering",
-    "parameters": [
-      {
-        "default": 18,
-        "description": "",
-        "label": "Duration Frames",
-        "min": 1,
-        "name": "durationFrames",
-        "type": "number"
-      }
-    ],
-    "renderability": {
-      "browserExport": "supported",
-      "preview": "supported",
-      "workerExport": "supported"
-    },
-    "revision": "sha256:86a8b45a6007b8f454aa628675f71f0d0c057affc224583b9e4a23d2aeea7783",
-    "runtime": {
-      "adapter": "remotion"
-    },
-    "schema": {
-      "properties": {
-        "durationFrames": {
-          "minimum": 1,
-          "type": "number"
-        }
-      },
-      "type": "object"
-    },
-    "shortDescription": "Slide left entrance animation.",
-    "source": "pack:rendering"
-  },
-  {
-    "componentPath": "packs/rendering/rendering/elements/animations/slide-up/component.tsx",
-    "defaults": {
-      "durationFrames": 12
-    },
-    "description": "Slide-up exit animation that translates the element upward off-screen.",
-    "id": "slide-up",
-    "keywords": [
-      "slide",
-      "up",
-      "animation",
-      "exit",
-      "motion"
-    ],
-    "kind": "animation",
-    "label": "Slide Up",
-    "packId": "rendering",
-    "parameters": [
-      {
-        "default": 12,
-        "description": "",
-        "label": "Duration Frames",
-        "min": 1,
-        "name": "durationFrames",
-        "type": "number"
-      }
-    ],
-    "renderability": {
-      "browserExport": "supported",
-      "preview": "supported",
-      "workerExport": "supported"
-    },
-    "revision": "sha256:09acf51ae8c9836b240d510c60847405b77cb77ee7ac117521e485755600b84c",
-    "runtime": {
-      "adapter": "remotion"
-    },
-    "schema": {
-      "properties": {
-        "durationFrames": {
-          "minimum": 1,
-          "type": "number"
-        }
-      },
-      "type": "object"
-    },
-    "shortDescription": "Slide up exit animation.",
-    "source": "pack:rendering"
-  },
-  {
-    "componentPath": "packs/rendering/rendering/elements/animations/type-on/component.tsx",
-    "defaults": {
-      "durationFraction": 0.55,
-      "durationFrames": 120,
-      "showCaret": true,
-      "startFrame": 18
-    },
-    "description": "Type-on text animation that reveals characters sequentially.",
-    "id": "type-on",
-    "keywords": [
-      "type",
-      "typewriter",
-      "text",
-      "animation",
-      "entrance",
-      "reveal"
-    ],
-    "kind": "animation",
-    "label": "Type On",
-    "packId": "rendering",
-    "parameters": [
-      {
-        "default": 120,
-        "description": "",
-        "label": "Duration Frames",
-        "min": 1,
-        "name": "durationFrames",
-        "type": "number"
-      }
-    ],
-    "renderability": {
-      "browserExport": "supported",
-      "preview": "supported",
-      "workerExport": "supported"
-    },
-    "revision": "sha256:e628b73e9165344e188a0ca9f5bf850223ce6c33c0cb0ac9a1dfd9a0d8e9920b",
-    "runtime": {
-      "adapter": "remotion"
-    },
-    "schema": {
-      "properties": {
-        "durationFrames": {
-          "minimum": 1,
-          "type": "number"
-        }
-      },
-      "type": "object"
-    },
-    "shortDescription": "Typewriter-style text reveal animation.",
-    "source": "pack:rendering"
-  },
-  {
     "componentPath": "packs/astrid_motion/rendering/elements/effects/am-burst/component.tsx",
     "defaults": {
       "bob": 6,
@@ -1920,7 +1628,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:eb4702c226ad57c71bb99818e816576efe891f2cf6d5bdae85c095c0da69d590",
+    "revision": "sha256:c1f509390451dad4e3616c192a5fa530e1cb2928532fbcf281ce3dacf8747658",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -2795,7 +2503,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:01045dd31ca0502749a1f8005c08a41dd51e8494bb2a64bfb17eea9a658bee66",
+    "revision": "sha256:e16970c205ca90f733560a68993caf60c34a69eb1c6bd94a0b0d90be1976e235",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -3326,7 +3034,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:86f2233a7fb59b62dcdb4db2d7f9a88c0253dd03e8bb5257fb1785670b2fb5a6",
+    "revision": "sha256:5dbbb93bde39b2d53a23ae45cd1e3de0a6292e2e9b57412aa3601313df045f6c",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -3533,6 +3241,14 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
         "type": "boolean"
       },
       {
+        "description": "Internal source frame offset used by a cut sprite piece.",
+        "label": "Frame Offset",
+        "max": 10000000,
+        "min": 0,
+        "name": "frameOffset",
+        "type": "number"
+      },
+      {
         "default": 6,
         "description": "Screen px per art (logical) px.",
         "label": "Scale",
@@ -3601,7 +3317,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:e0a917b595a57b564bbc15c8dd8c0a73cd5164151c389d27c0a70393ab335008",
+    "revision": "sha256:562d40b8dcf6c66c076d92c5acc0b8d630426737c1c3a1e00aeefc9ef48b3344",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -3637,6 +3353,12 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
         },
         "flipX": {
           "type": "boolean"
+        },
+        "frameOffset": {
+          "description": "Internal source frame offset used by a cut sprite piece.",
+          "maximum": 10000000,
+          "minimum": 0,
+          "type": "integer"
         },
         "frames": {
           "description": "Horizontal sprite strip. Frames advance at fps, quantised to clip frames.",
@@ -3685,9 +3407,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
               }
             },
             "required": [
-              "frame",
-              "x",
-              "y"
+              "frame"
             ],
             "type": "object"
           },
@@ -3719,6 +3439,24 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
             "bottom"
           ],
           "type": "string"
+        },
+        "sourceClock": {
+          "description": "Internal source frame clock for a sprite cut at a chapter boundary.",
+          "properties": {
+            "offsetFrames": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "speed": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "offsetFrames",
+            "speed"
+          ],
+          "type": "object"
         },
         "src": {
           "description": "Static URL or public path. Leave empty and use clip.asset for managed media.",
@@ -3995,7 +3733,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
     "componentPath": "packs/astrid_motion/rendering/elements/effects/am-type/component.tsx",
     "defaults": {
       "align": "left",
-      "color": "#25241F",
+      "color": "#FAFAFA",
       "font": "display",
       "lineHeight": 0.95,
       "reveal": "slideUp",
@@ -4135,7 +3873,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:b84cab70114f2a3bdf5400ee692fb5cc1fdf03dda84894712f962148d0e3a8a4",
+    "revision": "sha256:98ea9ab4149757e32a609165f74e898718a24900787e50a8327cfd9f47652be7",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -4533,6 +4271,298 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
     "source": "pack:astrid_motion"
   },
   {
+    "componentPath": "packs/rendering/rendering/elements/animations/fade/component.tsx",
+    "defaults": {
+      "durationFrames": 12
+    },
+    "description": "Fade animation wrapper for entrance/exit phases over a configurable duration.",
+    "id": "fade",
+    "keywords": [
+      "fade",
+      "animation",
+      "wrapper",
+      "entrance",
+      "exit"
+    ],
+    "kind": "animation",
+    "label": "Fade",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 12,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "supported",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:edc6788924dbaaeebf01756688eefc7c81893105ba299f6b1949858a6268a5ea",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Fade in/out wrapper animation.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/animations/fade-up/component.tsx",
+    "defaults": {
+      "durationFrames": 18
+    },
+    "description": "Fade-up entrance animation (combined fade and upward motion).",
+    "id": "fade-up",
+    "keywords": [
+      "fade",
+      "up",
+      "animation",
+      "entrance",
+      "motion"
+    ],
+    "kind": "animation",
+    "label": "Fade Up",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 18,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "supported",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:b586717e4d7e7a06cd4043990d56935ca3783d97321a5d6352b8fa09cad5a0a9",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Fade up entrance animation.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/animations/scale-in/component.tsx",
+    "defaults": {
+      "durationFrames": 18
+    },
+    "description": "Scale-in entrance animation that grows the element to full size.",
+    "id": "scale-in",
+    "keywords": [
+      "scale",
+      "animation",
+      "entrance",
+      "grow",
+      "motion"
+    ],
+    "kind": "animation",
+    "label": "Scale In",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 18,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "supported",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:0e1dc23950c4186342c2ba4cf127d245ca64c2ae9adaea50a6a7c7e5063d2a4a",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Scale in entrance animation.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/animations/slide-left/component.tsx",
+    "defaults": {
+      "durationFrames": 18
+    },
+    "description": "Slide-left entrance animation that translates the element in from the right.",
+    "id": "slide-left",
+    "keywords": [
+      "slide",
+      "left",
+      "animation",
+      "entrance",
+      "motion"
+    ],
+    "kind": "animation",
+    "label": "Slide Left",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 18,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "supported",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:dff2aef9be7c440461d86d89fc9e2624dd4475a4ff1e0461040a957b5f9c7e82",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Slide left entrance animation.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/animations/slide-up/component.tsx",
+    "defaults": {
+      "durationFrames": 12
+    },
+    "description": "Slide-up exit animation that translates the element upward off-screen.",
+    "id": "slide-up",
+    "keywords": [
+      "slide",
+      "up",
+      "animation",
+      "exit",
+      "motion"
+    ],
+    "kind": "animation",
+    "label": "Slide Up",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 12,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "supported",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:e4b2f013973874ac93a47652c6c981409e9a3d8ccbf2e77f491e88e2070f4afe",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Slide up exit animation.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/animations/type-on/component.tsx",
+    "defaults": {
+      "durationFraction": 0.55,
+      "durationFrames": 120,
+      "showCaret": true,
+      "startFrame": 18
+    },
+    "description": "Type-on text animation that reveals characters sequentially.",
+    "id": "type-on",
+    "keywords": [
+      "type",
+      "typewriter",
+      "text",
+      "animation",
+      "entrance",
+      "reveal"
+    ],
+    "kind": "animation",
+    "label": "Type On",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 120,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "supported",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:0fb8c353140271d0fff667a2fc3f2bb19a360c5d098aef17bf5e03a77cb4e4c0",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Typewriter-style text reveal animation.",
+    "source": "pack:rendering"
+  },
+  {
     "componentPath": "packs/local/rendering/elements/effects/animated-media-transform/component.tsx",
     "defaults": {
       "fit": "contain",
@@ -4589,7 +4619,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:a72f70853ac09087f52f1844343e6ee8adda7e12667d45fa423ed937e6221b5f",
+    "revision": "sha256:b5a51ef36dc45b52a59d487ddc0a90b07fcc48f4a721603547df11b79dad7297",
     "runtime": {},
     "schema": {
       "additionalProperties": false,
@@ -4796,7 +4826,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:5053d3157757bf66e9ec7f060ef5f600d399d2bdf0eea1a6a634fb996b02fab6",
+    "revision": "sha256:22219b52d90575016452c0b0f6921e4309ddc41ab4aa188080644f3bfffc139f",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -4828,7 +4858,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:3370201d9a37a557c11ca17fa63228e999acaddbcbc4074f563bce602cffe068",
+    "revision": "sha256:c29278fe0ff9f0f997908359b9443dd7f3e50e73b1dcb3307cb5fb3d9caba855",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -4860,7 +4890,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:e6416e08a4f99a50ac3d65a05d233c7af102fa5833200d84be4de621b800ccec",
+    "revision": "sha256:ea86794424b58965c8597e7c4e03903d272cddd54201d3d817d5c0076f93fff3",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -4955,7 +4985,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "supported",
       "workerExport": "supported"
     },
-    "revision": "sha256:d4abf1f3d88b599f0766840707eae45b0eeeda3c5b0b7ac548f292975da6c9a1",
+    "revision": "sha256:11d26a044cb385ac5497ac802f85cffb518801b2c9d01dcc9c9f55d6fbd4ef1d",
     "runtime": {
       "adapter": "remotion"
     },
@@ -5150,7 +5180,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:55fde3ed74fee7dca3ece34812788b287c419d6d97cbce49279cfdd8a572a8fe",
+    "revision": "sha256:b6f9e497572b52129e78e0f81fad988d6ebdfa72e413a17091ac6048eca77a69",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -5227,7 +5257,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:038a8d18b3bfe16128a85dd5e7d2e261e0c7f489ffddabe38868bde7b0f62e39",
+    "revision": "sha256:5c38f6f16ab88e227207ad58129dada5ce51a738bdfdc494485bac45e1fc1d70",
     "runtime": {},
     "schema": {
       "properties": {
@@ -5289,7 +5319,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:a4488eb6b7fd883d5dc33111f1661eae87c8ddef3923b521bcd4d3577692ff06",
+    "revision": "sha256:163eccf2935559a2faf2d516d4932e9af1203199bdeefa3a100254273c8607f1",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -5405,7 +5435,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:4cb6ddb72a3c7e1589b75444c41e0b3de47138e195796ecb4e0d2403367d0209",
+    "revision": "sha256:ed7082bac33ee7f769fff8bc271b5b0eccd006d984fcaff839c26505a6f04c93",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -5536,7 +5566,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:6bdb2d12cf2675e30c7cecd2cbe1e32b850d37d4b50f44196a52fa0c17c4dbcb",
+    "revision": "sha256:6f9b435333cb3dfbfd21d79836162a8a4cd5bbc9dcfafb5ce0adbf9ccbd30ee9",
     "runtime": {},
     "schema": {
       "properties": {
@@ -5638,7 +5668,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:3b78fbf90fdd13dba266a06b03d210b39704587334ac75182b3a6bac4168ae42",
+    "revision": "sha256:0c85132ea36625976cd2f7784188ce58c3efad50538bd1d7af0a65966f9593a6",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -5734,7 +5764,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:fb5a64ebdecf00e0fbe45a519d8ebff130d89431d3a544417db51c9680cd9a50",
+    "revision": "sha256:5e8a7ac47f39bc667d1002b69a088cb2771a2752b46c027b2b19e1beac794aee",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -5951,7 +5981,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:eea7fdd338804aabfd46dd081c806fe5e0b190d1e0d629d7d93029d154eefba8",
+    "revision": "sha256:93f94a5b7af04540b53679eb0413fed8babfe2b6ac63537dd0e15507dbba8f50",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -6046,7 +6076,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:a891d427c1acb9fadc6169d8264115abe3dadcb1bd31885bbc86518e0874f7c3",
+    "revision": "sha256:0c720be076f903bdba6316750aab1b3f40440db6a25c50701407dd1daad9fe89",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -6087,7 +6117,7 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "preview": "unknown",
       "workerExport": "unknown"
     },
-    "revision": "sha256:284904a96c699898b2ffa272b08068bb8d9d0edb75163d3f0d781b04614067b6",
+    "revision": "sha256:f61ae8bd37bceb95d8819dd521552be0d52bf065d8babd5802367b8a19ef7ce7",
     "runtime": {},
     "schema": {
       "additionalProperties": true,
@@ -6201,6 +6231,148 @@ export const ASTRID_ELEMENT_CATALOG: readonly AstridRenderingElementDescriptor[]
       "type": "object"
     },
     "shortDescription": "Fade-through-black transition.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/transitions/slide-push/component.tsx",
+    "defaults": {
+      "durationFrames": 8
+    },
+    "description": "Slide-push transition that slides the incoming clip over the outgoing clip from the right.",
+    "id": "slide-push",
+    "keywords": [
+      "slide-push",
+      "transition",
+      "slide",
+      "push",
+      "right"
+    ],
+    "kind": "transition",
+    "label": "Slide Push",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 8,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "blocked",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:206eb19b07baf6c8d8278aadec24192f277d5b7e2d02b49af31071ad2e4bda8c",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Slide-push transition with the incoming clip entering from the right.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/transitions/wipe/component.tsx",
+    "defaults": {
+      "durationFrames": 8
+    },
+    "description": "Wipe transition that reveals the incoming clip from left to right.",
+    "id": "wipe",
+    "keywords": [
+      "wipe",
+      "transition",
+      "reveal",
+      "left-to-right"
+    ],
+    "kind": "transition",
+    "label": "Wipe",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 8,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "blocked",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:6c92bfcc45c8da4a065901c7b754289ee803de2a8a481b6a7a7fa984c2f21d08",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Wipe transition revealing the incoming clip from left to right.",
+    "source": "pack:rendering"
+  },
+  {
+    "componentPath": "packs/rendering/rendering/elements/transitions/zoom-through/component.tsx",
+    "defaults": {
+      "durationFrames": 8
+    },
+    "description": "Zoom-through transition that scales the incoming clip from 1.12 while blending between clips.",
+    "id": "zoom-through",
+    "keywords": [
+      "zoom-through",
+      "transition",
+      "zoom",
+      "blend"
+    ],
+    "kind": "transition",
+    "label": "Zoom Through",
+    "packId": "rendering",
+    "parameters": [
+      {
+        "default": 8,
+        "description": "",
+        "label": "Duration Frames",
+        "min": 1,
+        "name": "durationFrames",
+        "type": "number"
+      }
+    ],
+    "renderability": {
+      "browserExport": "blocked",
+      "preview": "supported",
+      "workerExport": "supported"
+    },
+    "revision": "sha256:f94e5ab87b77b03a96527e9ac000ec582ae5788317e8fe29ace61d913ba210c9",
+    "runtime": {
+      "adapter": "remotion"
+    },
+    "schema": {
+      "properties": {
+        "durationFrames": {
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "shortDescription": "Zoom-through transition scaling the incoming clip from 1.12 while blending.",
     "source": "pack:rendering"
   }
 ]

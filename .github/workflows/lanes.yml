@@ -19,7 +19,9 @@ jobs:
   # `npm run test:astrid-composition`: the Runtime's visual-seam admission and Astrid's own scene code, as siblings.
   # Siblings come from main, like the journeys: drift between the App and either one is exactly what these catch.
   checkout-lanes:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: it now resolves to Ubuntu 26.04, where Playwright 1.60.0 cannot install a browser
+    # ("Playwright does not support chromium on ubuntu26.04-x64"). Same runner as the vitest job in test.yml.
+    runs-on: ubuntu-24.04
     env:
       M4_TEST_AGENT_ROOT: ${{ github.workspace }}/astrid-agent
       M4_TEST_RUNTIME_ROOT: ${{ github.workspace }}/astrid-runtime
@@ -63,6 +65,9 @@ jobs:
       - name: Install App dependencies
         working-directory: astrid-app
         run: npm ci --legacy-peer-deps
+      - name: Install the Playwright browser for the checkout lane
+        working-directory: astrid-app
+        run: npx playwright install chromium
       - name: Build the Agent venv for the checkout lane (with the sibling Runtime)
         working-directory: astrid-agent
         run: |
@@ -189,15 +194,22 @@ jobs:
           npm ci --legacy-peer-deps
           npx playwright install --with-deps chrome
       - name: Run the quick journey
+        # CI guard, not a test verdict: the journey itself has no deadline (playwright.three-products.config.ts), but a hang
+        # must end this step while the job still has time to upload the trace below instead of being cancelled at the job limit.
+        timeout-minutes: 40
         working-directory: astrid-agent
         env:
           ASTRID_RUNTIME_CHECKOUT: ${{ github.workspace }}/astrid-runtime
+          # The step above installs the `chrome` channel, not Playwright's bundled chromium; the quick browser fixture
+          # (tests/e2e/local/support/app.ts) only uses an installed Chrome when this is '1'.
+          PLAYWRIGHT_USE_INSTALLED_CHROME: "1"
         run: .venv/bin/python -m astrid.core.dev.journey --tier quick --reference generated --app-checkout ../astrid-app --summary "$RUNNER_TEMP/quick-journey.json"
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         with:
           name: quick-journey
           path: |
             ${{ runner.temp }}/quick-journey.json
             ${{ runner.temp }}/quick-journey.txt
+            ${{ github.workspace }}/astrid-app/test-results/
           if-no-files-found: warn

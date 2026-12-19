@@ -1523,6 +1523,9 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
           <ShotGroupBorders
             positionedShotGroups={positionedShotGroups}
             hidden={hideShotGroups}
+            openShotGroupMenu={openShotGroupMenu}
+            onSelectShotGroup={handleSelectShotGroup}
+            onShotGroupOpen={onShotGroupOpen}
           />
           <ShotGroupContextMenu
             menu={shotGroupMenu}

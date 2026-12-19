@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { timelineShotsStore, clearTimelineShots } from '@/shared/state/timelineShotsStore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -73,6 +74,7 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
 }));
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
   useTimelineConfigVersion: () => 13,
+  useTimelinePlaybackContextSafe: () => null,
   useTimelineDataSelector: (selector: (value: unknown) => unknown) => selector({
     data,
     resolvedConfig: data.resolvedConfig,
@@ -241,6 +243,15 @@ describe('AstridTimelineEditor document-derived shot consumer', () => {
     expect(mocks.toast.success).not.toHaveBeenCalledWith(success);
     expect(mocks.reloadFromServer).not.toHaveBeenCalled();
     expect(mocks.promotePrimaryVariant).not.toHaveBeenCalled();
+  });
+
+  it('publishes the canonical occurrences for the Shots panel and clears them on unmount', () => {
+    mocks.canonicalMode = true;
+    const { unmount } = render(<AstridTimelineEditor />);
+    expect(timelineShotsStore.getState().occurrences).toEqual([mocks.canonicalOccurrence]);
+    unmount();
+    expect(timelineShotsStore.getState().occurrences).toBeNull();
+    clearTimelineShots();
   });
 
   it('opens a canonical shot editor overlay without reloading the document', () => {

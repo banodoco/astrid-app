@@ -9,7 +9,9 @@
  *          --files <json>        default config/astrid-vendor-files.json (the declared file set)
  *          --motion-projection <dir>  verified output of the Agent projection tool
  *          --motion-tool-repo <dir>   Agent checkout containing RN-5b-min tools
+ *          --motion-profile direct-source --motion-agent-commit <exact SHA>
  *
+ * For a core-only catalog, add --motion-catalog compose-external to the direct-source command.
  * It reads the declared file set straight from git objects at the commit (the
  * Astrid checkout is never modified), keeps Astrid-relative paths, derives
  * public-catalog.ts by filtering the commit's catalog.ts, vendors
@@ -26,7 +28,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyMotionProjection, MOTION_ROOT } from './motion-projection.mjs';
+import { applyMotionProjection, readMotionAgentSource, verifyMotionAgentSource, verifyMotionProjection, MOTION_ROOT } from './motion-projection.mjs';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = Object.fromEntries(
@@ -63,7 +65,13 @@ const out = new Map(); // destination-relative path -> Buffer
 const add = (p, bytes) => out.set(p, bytes);
 
 add('LICENSE', blob(declared.license));
+if (pathSet.has('NOTICE')) add('NOTICE', blob('NOTICE'));
 const includesMotion = declared.directories.some(dir => dir.path.startsWith(MOTION_ROOT + '/'));
+const composeExternal = Object.hasOwn(args, 'motion-catalog');
+if (composeExternal && (args['motion-catalog'] !== 'compose-external' || !includesMotion
+    || args['motion-profile'] !== 'direct-source' || args['motion-agent-commit'] !== commit)) {
+  throw new Error('Expected --motion-catalog compose-external with the same direct-source Agent commit');
+}
 if (includesMotion && (!args['motion-projection'] || !args['motion-tool-repo'])) {
   throw new Error('Motion vendoring requires --motion-projection and --motion-tool-repo; never vendor the raw upstream pack');
 }
@@ -92,7 +100,10 @@ for (const tool of JSON.parse(toolCatalogBytes.toString('utf8')).tools) {
 
 const motionProjection = includesMotion ? applyMotionProjection(
   out, commit, path.resolve(args['motion-projection']), path.resolve(args['motion-tool-repo']),
+  { profile: args['motion-profile'] ?? 'legacy-projection', agentCommit: args['motion-agent-commit'], composeExternal },
 ) : undefined;
+const motionAgentSource = includesMotion && args['motion-profile'] === 'direct-source'
+  ? readMotionAgentSource(path.resolve(args['motion-tool-repo']), args['motion-agent-commit']).record : undefined;
 
 // public-catalog.ts = the generated catalog filtered to the declared selections, in selection order.
 const { output, source, selections } = declared.public_catalog;
@@ -139,14 +150,19 @@ for (const p of [...out.keys()].sort()) {
 const provenance = {
   astrid_commit: commit,
   astrid_tree: tree,
-  refresh_command: `node scripts/astrid-landing/refresh-vendor.mjs --astrid-repo <Astrid checkout> --commit ${commit}${motionProjection ? ' --motion-projection <verified pack> --motion-tool-repo <Agent checkout>' : ''}`,
+  refresh_command: `node scripts/astrid-landing/refresh-vendor.mjs --astrid-repo <Astrid checkout> --commit ${commit}${motionProjection ? ' --motion-projection <verified pack> --motion-tool-repo <Agent checkout>' : ''}${motionAgentSource ? ` --motion-profile direct-source --motion-agent-commit ${args['motion-agent-commit']}` : ''}${composeExternal ? ' --motion-catalog compose-external' : ''}`,
   ...(motionProjection ? { motion_projection: motionProjection } : {}),
+  ...(motionAgentSource ? { motion_agent_source: motionAgentSource } : {}),
   declared_files: path.relative(appRoot, declaredPath),
   excluded_files: [...excluded].sort(),
   verify_command: 'node scripts/build/verify-astrid-vendor-sources.mjs',
   files,
 };
 fs.writeFileSync(path.join(staging, 'provenance.json'), `${JSON.stringify(provenance, null, 2)}\n`);
+verifyMotionProjection(staging, provenance);
+if (motionAgentSource) verifyMotionAgentSource(staging, provenance, {
+  agentRepo: path.resolve(args['motion-tool-repo']), agentCommit: args['motion-agent-commit'],
+});
 const readme = path.join(destination, 'README.md');
 if (fs.existsSync(readme)) fs.copyFileSync(readme, path.join(staging, 'README.md'));
 fs.rmSync(destination, { recursive: true, force: true });

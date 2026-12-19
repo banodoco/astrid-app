@@ -255,7 +255,10 @@ describe('canonical shot-composition downstream projection', () => {
     },
   ];
 
-  it.each(collisionTimingCases)('uses a child visual declaration over parent audio for $name', ({ raw, visual, durationMs, extentMs, windowMs }) => {
+  // The Runtime flattens the child's lane definitions over the parent's
+  // (visual_seam.py: `{**child, **parent}`), so a colliding lane id is
+  // classified by the parent's `kind`.
+  it.each(collisionTimingCases)('uses the parent audio declaration on a lane collision for $name', ({ raw, audio, durationMs, extentMs, windowMs }) => {
     const child = withOccurrenceRevision(prepared, 0, (timeline) => ({
       ...timeline,
       tracks: [{ id: 'video', kind: 'visual', label: 'Child' }],
@@ -273,15 +276,15 @@ describe('canonical shot-composition downstream projection', () => {
     expect(clip).toMatchObject({
       id: 'occ-1:collision', track: 'occ-1~video', at: 0,
       app: { canonicalTiming: {
-        sourceOffsetMs: 350, occurrenceSpeed: 1.5, speed: visual.speed, durationMs,
+        sourceOffsetMs: 350, occurrenceSpeed: 1.5, speed: audio.speed ?? 1, durationMs,
         occurrenceStartMs: 0, occurrenceDurationMs: extentMs, storedOccurrenceDurationMs: windowMs ?? 2000,
       } },
     });
-    expect({ from: clip.from, to: clip.to, hold: clip.hold, speed: clip.speed }).toStrictEqual(visual);
-    expect(getClipTimelineDuration(clip)).toBeCloseTo(durationMs / 1000 / visual.speed, 6);
+    expect({ from: clip.from, to: clip.to, hold: clip.hold, speed: clip.speed }).toStrictEqual(audio);
+    expect(getClipTimelineDuration(clip)).toBeCloseTo(durationMs / 1000 / (audio.speed ?? 1), 6);
   });
 
-  it.each(collisionTimingCases)('uses a child audio declaration over parent visual for $name', ({ raw, audio, durationMs, extentMs, windowMs }) => {
+  it.each(collisionTimingCases)('uses the parent visual declaration on a lane collision for $name', ({ raw, visual, durationMs, extentMs, windowMs }) => {
     const child = withOccurrenceRevision(prepared, 0, (timeline) => ({
       ...timeline,
       tracks: [{ id: 'video', kind: 'audio', label: 'Child audio' }],
@@ -295,6 +298,8 @@ describe('canonical shot-composition downstream projection', () => {
       output: { resolution: '1920x1080', fps: 30, file: 'collision.mp4' },
       tracks: [{ id: 'video', kind: 'visual', label: 'Parent' }], clips: [], registry: {},
     });
+    // The scoped row keeps the child's declaration; the parent's classifies the
+    // clip and therefore its timing.
     expect(projection.config.tracks).toEqual([
       { id: 'video', kind: 'visual', label: 'Parent', app: {scaleAppliesToPositionedClips: true, clipPlacementVersion: 1} },
       { id: 'occ-1~video', kind: 'audio', label: 'Child audio', app: {scaleAppliesToPositionedClips: true, clipPlacementVersion: 1} },
@@ -303,12 +308,12 @@ describe('canonical shot-composition downstream projection', () => {
     expect(clip).toMatchObject({
       id: 'occ-1:collision', track: 'occ-1~video', at: 0,
       app: { canonicalTiming: {
-        sourceOffsetMs: 350, occurrenceSpeed: 1.5, speed: audio.speed ?? 1, durationMs,
+        sourceOffsetMs: 350, occurrenceSpeed: 1.5, speed: visual.speed, durationMs,
         occurrenceStartMs: 0, occurrenceDurationMs: extentMs, storedOccurrenceDurationMs: windowMs ?? 2000,
       } },
     });
-    expect({ from: clip.from, to: clip.to, hold: clip.hold, speed: clip.speed }).toStrictEqual(audio);
-    expect(getClipTimelineDuration(clip)).toBeCloseTo(durationMs / 1000 / (audio.speed ?? 1), 6);
+    expect({ from: clip.from, to: clip.to, hold: clip.hold, speed: clip.speed }).toStrictEqual(visual);
+    expect(getClipTimelineDuration(clip)).toBeCloseTo(durationMs / 1000 / visual.speed, 6);
   });
 
   it.each([false, true])('keeps undeclared visual tracks local when another occurrence declares audio (reverse %s)', (reverse) => {

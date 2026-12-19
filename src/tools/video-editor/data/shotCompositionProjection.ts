@@ -450,8 +450,8 @@ function isAudioClip(
   const childTrack = (Array.isArray(timeline.tracks) ? timeline.tracks : [])
     .map(record)
     .find((track) => track?.id === trackId);
-  // Child declarations control playback even when the parent reuses the ID.
-  const track = childTrack ?? parentTrack;
+  // Runtime keeps the parent definition when lane IDs collide (visual_seam.py).
+  const track = parentTrack ?? childTrack;
   if (track?.kind === 'audio' || track?.kind === 'visual') return track.kind === 'audio';
 
   const clipType = text(rawClip.clip_type) ?? text(rawClip.clipType) ?? text(rawClip.type);

@@ -3,6 +3,7 @@ import { systemPruneTimelineDataItems } from '@/shared/state/selectionStore.ts';
 import type { DataLaneView } from '@/tools/video-editor/data/typed/envelope.ts';
 import { buildTimelineRowLayout, resolveTimelineLaneHeight } from '@/tools/video-editor/lib/timeline-row-layout.ts';
 import { publishTimelineRowLayout } from '@/tools/video-editor/lib/drop-position.ts';
+import { PANEL_TIMELINE } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
 import React, {
   useContext,
@@ -321,6 +322,7 @@ function TimelineAreaExtensionContextMenu({
 }
 
 export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasProps>(function TimelineCanvas({
+  panelId = PANEL_TIMELINE,
   rows,
   tracks,
   nestedAudioTrackIds,
@@ -478,9 +480,9 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   useEffect(() => () => {
     overlayStores.viewport.dispose();
     overlayStores.playhead.dispose();
-    // The timeline surface is gone: extensions reading the provider-owned
-    // store must observe surfaceMounted=false instead of stale layout.
-    timelineViewStore?.publish({
+    // THIS timeline surface is gone: only its own entry clears, so another
+    // live surface never reads a false global unmount (Plan 24 LW-2).
+    timelineViewStore?.publishSurface(panelId, {
       surfaceMounted: false,
       viewport: null,
       geometry: null,
@@ -829,14 +831,14 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       scrollLeft: container.scrollLeft,
       scrollTop: container.scrollTop,
     });
-    // Provider-owned TimelineViewStore: publish layout regardless of the
-    // overlay flag so `ctx.creative.timelineView` stays live for commands.
-    runtime?.timelineViewStore?.publish({
+    // This surface's own layout entry stays live regardless of the overlay flag
+    // so `ctx.creative.timelineView` keeps a truthful per-surface picture.
+    runtime?.timelineViewStore?.publishSurface(panelId, {
       viewport: viewportSnapshot,
       geometry: overlayGeometry,
       surfaceMounted: true,
     });
-  }, [overlayScrollContainer, overlayStores, runtime, scrollContentHeight, totalWidth, overlayGeometry]);
+  }, [overlayScrollContainer, overlayStores, runtime, scrollContentHeight, totalWidth, overlayGeometry, panelId]);
   const rowResizePreview = useMemo(
     () => rows.map<Readonly<Record<string, ResizeOverride>>>((row) => {
       let previewForRow: Record<string, ResizeOverride> | null = null;
@@ -1338,9 +1340,9 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       timestamp: typeof performance === 'undefined' ? Date.now() : performance.now(),
       ...nextMetrics,
     });
-    // Keep the provider-owned TimelineViewStore viewport live on scroll
-    // (the layout effect only publishes initial/zoom layout).
-    runtime?.timelineViewStore?.publish({
+    // Keep this surface's own viewport entry live on scroll (the layout effect
+    // only publishes initial/zoom layout).
+    runtime?.timelineViewStore?.publishSurface(panelId, {
       viewport: {
         ...nextMetrics,
         viewportWidth: event.currentTarget.clientWidth,

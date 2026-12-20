@@ -425,6 +425,8 @@ export function activateCoverageExtension(
     viewport: null,
     geometry: null,
     surfaceMounted: false,
+    surfaces: {},
+    focusedPanelId: null,
   };
   const _timelineViewStore: TimelineViewStore = {
     getSnapshot: () => _timelineViewSnapshot,

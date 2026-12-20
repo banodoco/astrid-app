@@ -26,6 +26,25 @@ import type {
 } from '@/sdk/video/families/timelineOverlays';
 
 /**
+ * One timeline surface's own layout state (Plan 24 `LW-2`).
+ *
+ * A provider can hold several live surfaces at once (two side-by-side players
+ * beside the timeline, for example). Each surface publishes under its own
+ * stable `panelId`, so one surface moving, being hidden or being removed never
+ * reports another surface as unmounted.
+ */
+export interface TimelineSurfaceView {
+  /** Stable identity of the surface inside its panel registry. */
+  readonly panelId: string;
+  /** This surface's viewport, or `null` before its first layout. */
+  readonly viewport: TimelineViewportSnapshot | null;
+  /** This surface's time↔pixel geometry, or `null` before its first layout. */
+  readonly geometry: TimelineOverlayGeometry | null;
+  /** True while this surface is mounted and publishing layout state. */
+  readonly surfaceMounted: boolean;
+}
+
+/**
  * A consistent, immutable view of the timeline's live UX state at one
  * instant. Published by the host as a stable reference between updates;
  * consumers must not mutate any member.
@@ -41,21 +60,33 @@ export interface TimelineViewSnapshot {
   /** Current timeline selection (selected clip ids, has-selection flag). */
   readonly selection: TimelineOverlaySelection;
   /**
-   * Current viewport (scroll offsets, viewport size, content size), or
-   * `null` before the timeline surface has published its first layout.
+   * Derived projection of the focused surface's viewport (Plan 24 `LW-2`:
+   * `surfaces[focusedPanelId].viewport`), or `null` before any surface has
+   * published its first layout.
    */
   readonly viewport: TimelineViewportSnapshot | null;
   /**
-   * Current time↔pixel geometry, or `null` before the timeline surface has
-   * published its first layout.
+   * Derived projection of the focused surface's geometry, or `null` before any
+   * surface has published its first layout.
    */
   readonly geometry: TimelineOverlayGeometry | null;
   /**
-   * True once the timeline surface is mounted and publishing layout state.
-   * Extensions can use this to distinguish "timeline not ready" from a
-   * legitimate playhead at 0s.
+   * Derived projection of the focused surface's mount state: true once the
+   * focused surface is mounted and publishing layout state. Extensions can use
+   * this to distinguish "timeline not ready" from a legitimate playhead at 0s.
    */
   readonly surfaceMounted: boolean;
+  /**
+   * Per-surface layout state, keyed by panel id (Plan 24 `LW-2`). Every live
+   * surface publishes its own entry; a removed surface keeps its own entry
+   * with `surfaceMounted: false` rather than clearing anyone else's.
+   */
+  readonly surfaces: Readonly<Record<string, TimelineSurfaceView>>;
+  /**
+   * The panel whose surface the flat `viewport`/`geometry`/`surfaceMounted`
+   * projection above describes, or `null` when no surface is mounted.
+   */
+  readonly focusedPanelId: string | null;
 }
 
 /**

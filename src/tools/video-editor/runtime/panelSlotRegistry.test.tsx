@@ -124,6 +124,96 @@ describe('createPanelSlotRegistry', () => {
     expect(host.isConnected).toBe(false);
     expect(registry.panelIds()).toEqual([]);
   });
+
+  it('RS1.11 — invalidates the snapshot on slot attach and reports truthful mounted/slotNode', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const listener = vi.fn();
+    registry.subscribe(listener);
+
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    // Before any slot the host exists but is not mounted anywhere.
+    const entryBefore = registry.getSnapshot().panels.find((p) => p.panelId === PANEL_PREVIEW_MAIN)!;
+    expect(entryBefore.slotNode).toBeNull();
+    expect(entryBefore.mounted).toBe(false);
+
+    const slot = appendSlot();
+    registry.slotRef(PANEL_PREVIEW_MAIN)(slot);
+    expect(listener).toHaveBeenCalled();
+
+    const entryAttached = registry.getSnapshot().panels.find((p) => p.panelId === PANEL_PREVIEW_MAIN)!;
+    expect(entryAttached.slotNode).toBe(slot);
+    expect(entryAttached.hostNode).toBe(host);
+    expect(entryAttached.mounted).toBe(true);
+
+    // Moving to a connected slot keeps it mounted and updates slotNode.
+    const other = appendSlot();
+    registry.slotRef(PANEL_PREVIEW_MAIN)(other);
+    const moved = registry.getSnapshot().panels.find((p) => p.panelId === PANEL_PREVIEW_MAIN)!;
+    expect(moved.slotNode).toBe(other);
+    expect(moved.mounted).toBe(true);
+
+    // Detaching reports unmounted with a null slot, never a stale former slot.
+    registry.slotRef(PANEL_PREVIEW_MAIN)(null);
+    const detached = registry.getSnapshot().panels.find((p) => p.panelId === PANEL_PREVIEW_MAIN)!;
+    expect(detached.slotNode).toBeNull();
+    expect(detached.mounted).toBe(false);
+  });
+
+  it('RS1.11 — a host created after its slot still attaches (slot-first ordering)', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const slot = appendSlot();
+    // The layout renders the slot before the panel side asks for its host.
+    registry.slotRef(PANEL_PREVIEW_MAIN)(slot);
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    expect(host.parentNode).toBe(slot);
+    const entry = registry.getSnapshot().panels.find((p) => p.panelId === PANEL_PREVIEW_MAIN)!;
+    expect(entry.slotNode).toBe(slot);
+    expect(entry.mounted).toBe(true);
+  });
+
+  it('RS1.11 — keeps snapshot identity stable between real changes', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    registry.hostNode(PANEL_PREVIEW_MAIN);
+    registry.slotRef(PANEL_PREVIEW_MAIN)(appendSlot());
+    const first = registry.getSnapshot();
+    expect(registry.getSnapshot()).toBe(first);
+    // A no-op host read must not invalidate the cached snapshot.
+    registry.hostNode(PANEL_PREVIEW_MAIN);
+    expect(registry.getSnapshot()).toBe(first);
+  });
+
+  it('RS1.3 — reading a removed panel does not recreate a live entry', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    registry.slotRef(PANEL_PREVIEW_MAIN)(appendSlot());
+
+    registry.setLifecycle(PANEL_PREVIEW_MAIN, 'removed');
+    expect(registry.has(PANEL_PREVIEW_MAIN)).toBe(false);
+
+    // Every read path the provider and the surface hooks use must stay inert.
+    const previewRef = registry.previewRef(PANEL_PREVIEW_MAIN);
+    const playerContainerRef = registry.playerContainerRef(PANEL_PREVIEW_MAIN);
+    const slotRef = registry.slotRef(PANEL_PREVIEW_MAIN);
+    expect(registry.hostNode(PANEL_PREVIEW_MAIN)).toBeNull();
+    expect(previewRef.current).toBeNull();
+    expect(playerContainerRef.current).toBeNull();
+
+    // A stale ref callback must not re-attach the detached host.
+    const staleSlot = appendSlot();
+    slotRef(staleSlot);
+    expect(staleSlot.contains(host)).toBe(false);
+    expect(registry.has(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(registry.lifecycleOf(PANEL_PREVIEW_MAIN)).toBe('removed');
+    expect(registry.panelIds()).not.toContain(PANEL_PREVIEW_MAIN);
+
+    // Only an explicit register brings the panel back.
+    registry.register(PANEL_PREVIEW_MAIN);
+    expect(registry.has(PANEL_PREVIEW_MAIN)).toBe(true);
+  });
 });
 
 describe('placePanelNode', () => {

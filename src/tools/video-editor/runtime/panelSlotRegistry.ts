@@ -129,8 +129,33 @@ function createHostNode(): HTMLDivElement | null {
 export function createPanelSlotRegistry(): PanelSlotRegistryApi {
   const entries = new Map<string, PanelEntry>();
   const listeners = new Set<() => void>();
+  // RS1.3 — a removed (or unregistered) panel is a tombstone. Reads must not
+  // recreate a live entry for it, or a render that merely asks for the removed
+  // panel's handles would resurrect it. Only an explicit `register` clears it.
+  // A never-registered id still lazily creates an entry (the layout can render
+  // before a panel side asks), so tombstones and their inert handles are
+  // tracked separately.
+  const removedIds = new Set<string>();
+  const detached = new Map<string, {
+    previewRef: RefObject<PreviewHandle>;
+    playerContainerRef: RefObject<HTMLDivElement>;
+    slotRef: RefCallback<HTMLDivElement>;
+  }>();
   let panels: { readonly panels: readonly PanelSlotSnapshot[] } | null = null;
   let priorLayout: PanelLayoutSnapshot | null = null;
+
+  function detachedHandles(panelId: string) {
+    let handles = detached.get(panelId);
+    if (!handles) {
+      handles = {
+        previewRef: { current: null },
+        playerContainerRef: { current: null },
+        slotRef: () => {},
+      };
+      detached.set(panelId, handles);
+    }
+    return handles;
+  }
 
   function notify(): void {
     panels = null;
@@ -139,7 +164,10 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     }
   }
 
-  function ensure(panelId: string, role?: string): PanelEntry {
+  function ensure(panelId: string, role?: string): PanelEntry | null {
+    if (removedIds.has(panelId)) {
+      return null;
+    }
     let entry = entries.get(panelId);
     if (!entry) {
       entry = {
@@ -154,12 +182,17 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         slotRef: (node) => {
           const current = entries.get(panelId);
           if (!current) return;
+          // RS1.11 — a slot attach/move/detach is a real state change, so the
+          // cached snapshot is invalidated and subscribers re-read `slotNode`
+          // and `mounted` instead of keeping a stale pre-attachment view.
+          const changed = current.slotNode !== node;
           current.slotNode = node;
-          if (!node) return;
-          if (current.lifecycle === 'removed') return;
-          const host = current.hostNode;
-          // Re-parent by DOM move: the node, its portal and its decoders survive.
-          if (host) placePanelNode(host, node);
+          if (node && current.lifecycle !== 'removed') {
+            const host = current.hostNode;
+            // Re-parent by DOM move: the node, its portal and its decoders survive.
+            if (host) placePanelNode(host, node);
+          }
+          if (changed) notify();
         },
       };
       entries.set(panelId, entry);
@@ -182,7 +215,9 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         hidden: entry.hidden,
         hostNode: entry.hostNode,
         slotNode: entry.slotNode,
-        mounted: entry.hostNode !== null && entry.hostNode.parentNode !== null,
+        mounted: entry.hostNode !== null
+          && entry.slotNode !== null
+          && entry.hostNode.parentNode === entry.slotNode,
       }))),
     });
     return panels;
@@ -190,14 +225,15 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
 
   return {
     register(panelId, options) {
+      removedIds.delete(panelId);
       ensure(panelId, options?.role);
     },
 
     unregister(panelId) {
       const entry = entries.get(panelId);
-      if (!entry) return;
-      entry.hostNode?.remove();
+      entry?.hostNode?.remove();
       entries.delete(panelId);
+      removedIds.add(panelId);
       notify();
     },
 
@@ -206,23 +242,33 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     has: (panelId) => entries.has(panelId),
 
     previewRef(panelId) {
-      return ensure(panelId).previewRef;
+      return ensure(panelId)?.previewRef ?? detachedHandles(panelId).previewRef;
     },
 
     playerContainerRef(panelId) {
-      return ensure(panelId).playerContainerRef;
+      return ensure(panelId)?.playerContainerRef ?? detachedHandles(panelId).playerContainerRef;
     },
 
     hostNode(panelId) {
       const entry = ensure(panelId);
+      if (!entry) return null;
+      let changed = false;
       if (!entry.hostNode) {
         entry.hostNode = createHostNode();
-        notify();
+        changed = true;
       }
+      // RS1.11 — the slot may have arrived before the host existed, so attach
+      // the new host to the recorded slot instead of leaving it detached.
+      if (entry.hostNode && entry.slotNode && entry.lifecycle !== 'removed'
+          && entry.hostNode.parentNode !== entry.slotNode) {
+        placePanelNode(entry.hostNode, entry.slotNode);
+        changed = true;
+      }
+      if (changed) notify();
       return entry.hostNode;
     },
 
-    slotRef: (panelId) => ensure(panelId).slotRef,
+    slotRef: (panelId) => ensure(panelId)?.slotRef ?? detachedHandles(panelId).slotRef,
 
     // An unregistered panel is not live: its only remaining lifecycle value is
     // `removed`.
@@ -237,6 +283,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         entry.lifecycle = 'removed';
         entry.hostNode?.remove();
         entries.delete(panelId);
+        removedIds.add(panelId);
       } else {
         // `hidden` keeps the host node attached, so the player's frame, DOM and
         // in-flight state all survive; only its display is suppressed.
@@ -287,6 +334,8 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         entry.hostNode?.remove();
       }
       entries.clear();
+      removedIds.clear();
+      detached.clear();
       priorLayout = null;
       listeners.clear();
       panels = null;

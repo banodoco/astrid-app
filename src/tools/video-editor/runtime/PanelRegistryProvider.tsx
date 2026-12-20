@@ -131,7 +131,10 @@ export function usePanelSlotFrom(
     return null;
   }
   const entry = snapshot.panels.find((panel) => panel.panelId === panelId);
-  const lifecycle = entry?.lifecycle ?? 'hidden';
+  // RS1.3 — an id with no snapshot entry is not "hidden"; the registry knows
+  // whether it was removed, and an unknown id reads as `removed` so a read can
+  // never resurrect a panel the artist already closed.
+  const lifecycle = entry?.lifecycle ?? registry.lifecycleOf(panelId);
   return {
     slotRef: registry.slotRef(panelId),
     lifecycle,

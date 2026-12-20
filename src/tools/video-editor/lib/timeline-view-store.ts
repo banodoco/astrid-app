@@ -171,12 +171,16 @@ export function createTimelineViewStore(): TimelineViewStoreApi {
         selection: next.selection ?? snapshot.selection,
         surfaces,
         focusedPanelId,
-        // An explicit flat field in the patch is honoured verbatim; otherwise
-        // the flat projection follows the focused surface.
+        // Legacy partial merge (RS1.14): an omitted flat field keeps the value
+        // already published instead of collapsing to the focused-surface
+        // projection, so `publish({ surfaceMounted: true, viewport })`
+        // followed by `publish({ playhead })` leaves the layout intact.
         flat: {
-          viewport: next.viewport,
-          geometry: next.geometry,
-          surfaceMounted: next.surfaceMounted,
+          viewport: next.viewport !== undefined ? next.viewport : snapshot.viewport,
+          geometry: next.geometry !== undefined ? next.geometry : snapshot.geometry,
+          surfaceMounted: next.surfaceMounted !== undefined
+            ? next.surfaceMounted
+            : snapshot.surfaceMounted,
         },
       });
     },

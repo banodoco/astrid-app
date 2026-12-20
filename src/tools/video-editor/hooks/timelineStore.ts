@@ -623,7 +623,7 @@ function useBoundTimelineStore<T>(
   return useStoreWithEqualityFn(useTimelineStoreApi(), selector, equalityFn);
 }
 
-function useSafeTimelineStoreValue<T>(
+export function useSafeTimelineStoreValue<T>(
   selector: (state: TimelineStoreState) => T,
   equalityFn?: (left: T, right: T) => boolean,
 ): T | null {

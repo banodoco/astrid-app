@@ -13,7 +13,7 @@
 
 import type { RefObject } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
-import { useTimelinePlaybackSelector } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 
 /**
@@ -27,7 +27,9 @@ export function useFocusedPreviewHandle(): {
   previewRef: RefObject<PreviewHandle>;
   playerContainerRef: RefObject<HTMLDivElement>;
 } | null {
-  const focusedPanelId = useTimelinePlaybackSelector((playback) => playback.focusedPanelId);
+  // The safe reader keeps this hook's documented null contract: no editor
+  // mounted means no focused panel, and callers fall back to the inert ref.
+  const focusedPanelId = useSafeTimelineStoreValue((state) => state.playback.focusedPanelId);
   const registry = useOptionalPanelRegistry();
   if (!focusedPanelId || !registry) {
     return null;

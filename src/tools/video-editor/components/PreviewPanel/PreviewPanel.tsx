@@ -1,4 +1,5 @@
 import { memo, useRef, type ReactNode } from 'react';
+import { shallow } from 'zustand/shallow';
 import { EDITOR_TOUR_ANCHORS, EDITOR_TOUR_ANCHOR_ATTRIBUTE } from '@/tools/video-editor/tour/anchors.ts';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import OverlayEditor from '@/tools/video-editor/components/PreviewPanel/OverlayEditor.tsx';

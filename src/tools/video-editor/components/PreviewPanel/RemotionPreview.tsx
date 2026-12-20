@@ -164,6 +164,10 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 ) {
   const runtime = useOptionalVideoEditorRuntime();
   const playerRef = useRef<PlayerRef>(null);
+  // Published to the optional demo capture bridge so the demo controller drives
+  // play/pause/seek through this surface's handle (Plan 24 LW-2 §7). Separate
+  // from the forwarded `ref`, which the panel registry owns.
+  const demoPreviewRef = useRef<PreviewHandle | null>(null);
   const captureSlot=useContext(DemoPreviewCaptureContext);
   const lastFrameEvent=useRef<number|null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -341,6 +345,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   useLayoutEffect(()=>{
     if(!captureSlot)return;
     const capture={
+      previewRef:demoPreviewRef,
       observe(){
         const player=playerRef.current;if(!player)return null;
         return {frame:player.getCurrentFrame(),lastFrameEvent:lastFrameEvent.current,generation:configGenerationRef.current,deliveredGeneration:delivery.generation,
@@ -653,16 +658,20 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     };
   }, [playerContainerRef]);
 
-  useImperativeHandle(ref, () => ({
-    seek,
-    play,
-    pause,
-    togglePlayPause,
-    toggleFullscreen,
-    get isPlaying() {
-      return playerRef.current?.isPlaying() ?? isPlaying;
-    },
-  }), [isPlaying, pause, play, seek, toggleFullscreen, togglePlayPause]);
+  useImperativeHandle(ref, () => {
+    const handle: PreviewHandle = {
+      seek,
+      play,
+      pause,
+      togglePlayPause,
+      toggleFullscreen,
+      get isPlaying() {
+        return playerRef.current?.isPlaying() ?? isPlaying;
+      },
+    };
+    demoPreviewRef.current = handle;
+    return handle;
+  }, [isPlaying, pause, play, seek, toggleFullscreen, togglePlayPause]);
 
   const transportControls = (
     <PreviewTransport

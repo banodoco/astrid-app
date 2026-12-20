@@ -1,4 +1,4 @@
-import type { ReactPortal, RefObject } from 'react';
+import type { ReactPortal, RefCallback, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemo } from 'react';
 import { shallow } from 'zustand/shallow';

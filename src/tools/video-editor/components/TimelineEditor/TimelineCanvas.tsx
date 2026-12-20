@@ -126,6 +126,8 @@ export interface ClipRetimeControls {
 }
 
 export interface TimelineCanvasProps {
+  /** Surface identity for per-surface view state (Plan 24 LW-2 §4). */
+  panelId?: string;
   rows: TimelineRow[];
   tracks: TrackDefinition[];
   /** Empty parent audio lanes whose actual clips are owned by nested shots. */

@@ -4,6 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 import { dialogEarlyReturnRestrictedSyntax } from "./eslint-rules/dialogEarlyReturnRule.js";
+import { browserStorageRestrictedSyntax } from "./eslint-rules/browserStorageRule.js";
 import { strictLintDebtFiles } from "./eslint.strict-debt.js";
 import { sharedLayerAllowlist, sharedLayerEnforcedFiles } from "./eslint.shared-layer-allowlist.js";
 
@@ -79,6 +80,14 @@ export default tseslint.config(
         ignoreRestSiblings: true,
       }],
       "no-restricted-syntax": ["error", dialogEarlyReturnRestrictedSyntax],
+    },
+  },
+  // S35-2dL browser-storage rule: wired for its own fixtures and rule module.
+  // Enforcing it across src/ needs the existing-debt allowlist removed; tracked on the card.
+  {
+    files: ["eslint-rules/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": ["error", dialogEarlyReturnRestrictedSyntax, browserStorageRestrictedSyntax],
     },
   },
   {

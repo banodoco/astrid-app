@@ -555,23 +555,18 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
   it('follows the same clip through an external params change and undo, accepting the next edit', () => {
     const onChange = vi.fn();
     runtimeState.descriptors = [pythonFixtureDescriptor];
-    const view = render(
+    const panel = (size: number) => (
       <AstridElementParams
-        clip={pythonClip('pg2a-clip-b', paramsB)}
+        clip={pythonClip('pg2a-clip-b', { size, color: [1, 2, 3, 4] })}
         registry={{} as ResolvedTimelineConfig['registry']}
         onChange={onChange}
-      />,
+      />
     );
+    const view = render(panel(30));
 
     // The same clip's saved params move with no staged edit: the panel shows
     // the new values instead of the stale draft it was opened with.
-    view.rerender(
-      <AstridElementParams
-        clip={pythonClip('pg2a-clip-b', { size: 77, color: [1, 2, 3, 4] })}
-        registry={{} as ResolvedTimelineConfig['registry']}
-        onChange={onChange}
-      />,
-    );
+    view.rerender(panel(77));
     expect(sizeValues()).toEqual(['77']);
     expect(onChange).not.toHaveBeenCalled();
 
@@ -582,21 +577,51 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     expect(onChange).toHaveBeenLastCalledWith({ params: { size: 42, color: [1, 2, 3, 4] } });
     expect(sizeValues()).toEqual(['42']);
 
-    // Undo returns the saved params to 30: the panel follows, so the next edit
-    // is not refused against a stale basis and its commit is emitted.
+    // The commit lands (42), then undo returns the saved params to 30: the
+    // panel follows, so the next Accept is not refused against a stale basis.
+    view.rerender(panel(42));
+    expect(sizeValues()).toEqual(['42']);
+    view.rerender(panel(30));
+    expect(sizeValues()).toEqual(['30']);
+    expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+
+    // Accept once, undo, accept: the second Accept is emitted, not refused,
+    // and the edit is not discarded.
+    fireEvent.click(screen.getByTestId('astrid-element-accept'));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith({ params: { size: 30, color: [1, 2, 3, 4] } });
+    expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+
+    // A fresh edit still commits from the 30 basis.
+    fireEvent.change(screen.getByLabelText('Size'), { target: { value: '55' } });
+    fireEvent.click(screen.getByTestId('astrid-element-accept'));
+    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange).toHaveBeenLastCalledWith({ params: { size: 55, color: [1, 2, 3, 4] } });
+  });
+
+  it('follows the same clip through a pinned revision change with no staged edit', () => {
+    const nextRevision = `sha256:${'4'.repeat(64)}`;
+    const onChange = vi.fn();
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    const view = renderInspector([pythonFixtureDescriptor], pythonClip('pg2a-clip-b', paramsB), onChange);
+
+    // The pin moves to a revision the host still offers, with no staged edit:
+    // the panel rebases its identity basis instead of keeping the old one.
+    runtimeState.descriptors = [{ ...pythonFixtureDescriptor, revision: nextRevision }];
     view.rerender(
       <AstridElementParams
-        clip={pythonClip('pg2a-clip-b', paramsB)}
+        clip={pythonClip('pg2a-clip-b', paramsB, nextRevision)}
         registry={{} as ResolvedTimelineConfig['registry']}
         onChange={onChange}
       />,
     );
-    expect(sizeValues()).toEqual(['30']);
-    expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+    expect(screen.getByTestId('astrid-element-source-revision').textContent)
+      .toBe(`Source revision ${nextRevision}`);
 
-    fireEvent.change(screen.getByLabelText('Size'), { target: { value: '55' } });
+    // The rebased basis accepts: the pin move alone does not refuse the edit.
     fireEvent.click(screen.getByTestId('astrid-element-accept'));
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(onChange).toHaveBeenLastCalledWith({ params: { size: 55, color: [1, 2, 3, 4] } });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ params: { ...paramsB } });
+    expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
   });
 });

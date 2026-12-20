@@ -122,6 +122,10 @@ export function useVideoEditorPreviewSurface({
   const { slotRef, lifecycle, hidden, previewRef, playerContainerRef } = slot;
   const hostNode = activeRegistry?.hostNode(panelId) ?? null;
   const hasConfig = Boolean(previewConfig);
+  // RS1.2 — the panel's own floor: the constraints of the definition it is
+  // bound to, so RemotionPreview's minimum height is the component's declared
+  // rule instead of one global constant.
+  const minHeightPx = activeRegistry?.definitionFor(panelId)?.constraints.minHeight;
 
   const portal = useMemo(() => {
     // `removed` is the only state that ends a panel's life, so it is the only
@@ -141,7 +145,7 @@ export function useVideoEditorPreviewSurface({
         config={previewConfig}
         previewRevision={previewRevision}
         compact={compact}
-        touchChrome={touchChrome}
+        minHeightPx={minHeightPx}
         initialTime={currentTime}
         onTimeUpdate={onPreviewTimeUpdate}
         playerContainerRef={playerContainerRef}
@@ -150,7 +154,7 @@ export function useVideoEditorPreviewSurface({
     );
   }, [
     compact,
-    currentTime,
+    minHeightPx,
     touchChrome,
     hostNode,
     hasConfig,

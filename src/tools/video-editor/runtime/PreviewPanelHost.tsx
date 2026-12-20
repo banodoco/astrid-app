@@ -1,21 +1,38 @@
 /**
  * PreviewPanelHost — the shell-scope host for one preview panel (Plan 24
- * `LW-2` §1.3).
+ * `LW-2` §1.3, §1.2).
  *
  * Renders the panel surface's portal. Its call site is outside every layout
  * branch, so the shell — not a layout branch — owns the portal, and moving a
  * panel between layouts never unmounts the mounted player.
+ *
+ * RS1.2 — this host is also where the panel's adaptive size class is resolved.
+ * Each host measures ITS OWN container against the constraints of the
+ * definition its panel is bound to, so two panels in differently sized
+ * containers classify independently. The shell-wide `compact` boolean stays an
+ * input (the hint used while no box is measurable), never the only source.
  */
 
 import { useEffect, type ReactNode } from 'react';
 import { useVideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
 
 export function PreviewPanelHost({ panelId, compact = false, touchChrome = false }: {
   panelId: string;
+  /** Shell-wide hint: the layout cannot honour the panel's ideal size. */
   compact?: boolean;
   touchChrome?: boolean;
 }): ReactNode {
-  const surface = useVideoEditorPreviewSurface({ panelId, compact, touchChrome });
+  const registry = useOptionalPanelRegistry();
+  // The panel's own box: the player container is the element the panel's
+  // definition measures, and it is per-instance, never shared between panels.
+  const containerRef = registry?.playerContainerRef(panelId) ?? null;
+  const sizeClass = usePanelAdaptiveSize({ panelId, registry, containerRef, condensed: compact });
+  // A panel is never refused for being small: `below-minimum` and `compact`
+  // keep the instance, its player and its controls, and only narrow the chrome.
+  const compactChrome = compact || sizeClass !== 'expanded';
+  const surface = useVideoEditorPreviewSurface({ panelId, compact: compactChrome, touchChrome });
   const hidden = surface.hidden === true;
   const previewRef = surface.previewRef;
 

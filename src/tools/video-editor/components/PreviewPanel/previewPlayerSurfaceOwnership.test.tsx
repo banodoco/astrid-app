@@ -9,8 +9,9 @@
 
 import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PanelRegistryProvider } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import {
   PANEL_PREVIEW_MAIN,
   createPanelSlotRegistry,
@@ -158,5 +159,107 @@ describe('PreviewPanelHost', () => {
     surface.portal = null;
     const { container } = render(<PreviewPanelHost panelId={PANEL_PREVIEW_MAIN} />);
     expect(container.querySelector('[data-testid="portal"]')).toBeNull();
+  });
+});
+
+describe('PreviewPanelHost — adaptive size (RS1.2)', () => {
+  const originalResizeObserver = globalThis.ResizeObserver;
+  let observers: { callback: ResizeObserverCallback; targets: Set<Element> }[];
+
+  beforeEach(() => {
+    observers = [];
+    globalThis.ResizeObserver = class {
+      readonly targets = new Set<Element>();
+      constructor(readonly callback: ResizeObserverCallback) {
+        observers.push(this);
+      }
+      observe(target: Element) {
+        this.targets.add(target);
+      }
+      unobserve() {}
+      disconnect() {
+        this.targets.clear();
+      }
+    } as unknown as typeof ResizeObserver;
+  });
+
+  afterEach(() => {
+    globalThis.ResizeObserver = originalResizeObserver;
+  });
+
+  /** A container with a real box: the panel's own measurable surface. */
+  function measurableBox(width: number, height: number): HTMLDivElement {
+    const element = document.createElement('div');
+    document.body.append(element);
+    element.getBoundingClientRect = () => new DOMRect(0, 0, width, height);
+    return element;
+  }
+
+  function resize(element: HTMLElement): void {
+    act(() => {
+      for (const observer of observers) {
+        if (observer.targets.has(element)) {
+          observer.callback([], observer as unknown as ResizeObserver);
+        }
+      }
+    });
+  }
+
+  it('classifies two panels independently from their own containers, without changing identity', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    registry.register(PANEL_SIDE);
+    const mainBox = measurableBox(640, 360);
+    const sideBox = measurableBox(240, 135);
+    registry.playerContainerRef(PANEL_PREVIEW_MAIN).current = mainBox;
+    registry.playerContainerRef(PANEL_SIDE).current = sideBox;
+    const mainInstance = registry.instanceOf(PANEL_PREVIEW_MAIN);
+    const sideInstance = registry.instanceOf(PANEL_SIDE);
+    const sidePlayer = registry.previewRef(PANEL_SIDE);
+
+    render(
+      <PanelRegistryProvider registry={registry}>
+        {/* One shell-wide hint, two differently sized containers. */}
+        <PreviewPanelHost panelId={PANEL_PREVIEW_MAIN} compact={false} />
+        <PreviewPanelHost panelId={PANEL_SIDE} compact={false} />
+      </PanelRegistryProvider>,
+    );
+
+    expect(registry.sizeClassOf(PANEL_PREVIEW_MAIN)).toBe('expanded');
+    expect(registry.sizeClassOf(PANEL_SIDE)).toBe('compact');
+
+    // Resizing one panel below its declared minimum re-classifies only that
+    // panel, in place: the instance and the player handles are the same objects.
+    sideBox.getBoundingClientRect = () => new DOMRect(0, 0, 100, 50);
+    resize(sideBox);
+    expect(registry.sizeClassOf(PANEL_SIDE)).toBe('below-minimum');
+    expect(registry.sizeClassOf(PANEL_PREVIEW_MAIN)).toBe('expanded');
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBe(mainInstance);
+    expect(registry.instanceOf(PANEL_SIDE)).toBe(sideInstance);
+    expect(registry.previewRef(PANEL_SIDE)).toBe(sidePlayer);
+
+    // Growing it past the declared ideal promotes it, still the same instance.
+    sideBox.getBoundingClientRect = () => new DOMRect(0, 0, 960, 540);
+    resize(sideBox);
+    expect(registry.sizeClassOf(PANEL_SIDE)).toBe('expanded');
+    expect(registry.instanceOf(PANEL_SIDE)).toBe(sideInstance);
+    expect(registry.previewRef(PANEL_SIDE)).toBe(sidePlayer);
+  });
+
+  it('uses the shell-wide hint only while no container is measurable', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    registry.register(PANEL_SIDE);
+
+    render(
+      <PanelRegistryProvider registry={registry}>
+        <PreviewPanelHost panelId={PANEL_PREVIEW_MAIN} compact />
+        <PreviewPanelHost panelId={PANEL_SIDE} compact={false} />
+      </PanelRegistryProvider>,
+    );
+
+    // jsdom has no layout, so both containers measure 0x0: the hint decides.
+    expect(registry.sizeClassOf(PANEL_PREVIEW_MAIN)).toBe('compact');
+    expect(registry.sizeClassOf(PANEL_SIDE)).toBe('expanded');
   });
 });

@@ -340,3 +340,72 @@ describe('panel component contract (RS1.1)', () => {
     expect(registry.definitionFor(PANEL_PREVIEW_MAIN)).toBe(main.definition);
   });
 });
+
+describe('panel adaptive size protocol (RS1.2)', () => {
+  it('classifies two instances independently, from their own measured containers', () => {
+    const registry = createPanelSlotRegistry();
+    const main = registry.register(PANEL_PREVIEW_MAIN);
+    const side = registry.register('preview:side');
+    const previewRef = registry.previewRef(PANEL_PREVIEW_MAIN);
+
+    // One definition (preview: min 160x90, ideal 480x270), two containers.
+    expect(registry.measurePanelSize(PANEL_PREVIEW_MAIN, { width: 640, height: 360 })).toBe('expanded');
+    expect(registry.measurePanelSize('preview:side', { width: 240, height: 135 })).toBe('compact');
+    expect(registry.sizeClassOf(PANEL_PREVIEW_MAIN)).toBe('expanded');
+    expect(registry.sizeClassOf('preview:side')).toBe('compact');
+
+    // A third panel in a container below the declared minimum is refused the
+    // layout niceties, never the instance: same id, same definition, same
+    // player handles, and its class stays readable.
+    const cramped = 'preview:cramped';
+    const instance = registry.register(cramped);
+    expect(registry.measurePanelSize(cramped, { width: 120, height: 60 })).toBe('below-minimum');
+    expect(registry.instanceOf(cramped)).toBe(instance);
+    expect(registry.instanceOf(cramped)?.definition).toBe(main.definition);
+    expect(registry.definitionFor(cramped)).toBe(main.definition);
+    expect(registry.sizeClassOf(cramped)).toBe('below-minimum');
+
+    // Re-measuring after a resize re-classifies in place: identity and handles
+    // are untouched.
+    expect(registry.measurePanelSize('preview:side', { width: 1200, height: 700 })).toBe('expanded');
+    expect(registry.instanceOf('preview:side')).toBe(side);
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBe(main);
+    expect(registry.previewRef(PANEL_PREVIEW_MAIN)).toBe(previewRef);
+  });
+
+  it('exposes the class in the registry snapshot and keeps it per instance', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    registry.register(PANEL_TIMELINE);
+    const listener = vi.fn();
+    registry.subscribe(listener);
+
+    // A panel is classed conservatively until its own container is measured.
+    expect(registry.sizeClassOf(PANEL_PREVIEW_MAIN)).toBe('compact');
+    expect(registry.getSnapshot().panels.find((panel) => panel.panelId === PANEL_PREVIEW_MAIN)?.sizeClass)
+      .toBe('compact');
+
+    registry.measurePanelSize(PANEL_PREVIEW_MAIN, { width: 640, height: 360 });
+    registry.measurePanelSize(PANEL_TIMELINE, { width: 200, height: 100 });
+    expect(listener).toHaveBeenCalled();
+    const snapshot = registry.getSnapshot().panels;
+    expect(snapshot.find((panel) => panel.panelId === PANEL_PREVIEW_MAIN)?.sizeClass).toBe('expanded');
+    // The timeline declares 320x120 minimum, so the same box is below its minimum.
+    expect(snapshot.find((panel) => panel.panelId === PANEL_TIMELINE)?.sizeClass).toBe('below-minimum');
+
+    // An unmeasurable box never rewrites a class, and a fresh snapshot identity
+    // is only published on a real change.
+    const settled = registry.getSnapshot();
+    expect(registry.measurePanelSize(PANEL_PREVIEW_MAIN, null)).toBe('expanded');
+    expect(registry.getSnapshot()).toBe(settled);
+  });
+
+  it('records a caller-classified class (the shell hint) without a measurement', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    expect(registry.setPanelSizeClass(PANEL_PREVIEW_MAIN, 'compact')).toBe('compact');
+    expect(registry.sizeClassOf(PANEL_PREVIEW_MAIN)).toBe('compact');
+    // A real measurement still wins over the recorded hint.
+    expect(registry.measurePanelSize(PANEL_PREVIEW_MAIN, { width: 640, height: 360 })).toBe('expanded');
+  });
+});

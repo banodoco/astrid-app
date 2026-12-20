@@ -53,6 +53,13 @@ const FULLSCREEN_VOLUME_STEP = 0.05;
 // own its media element instead; this keeps source identity and timing local
 // to the clip and avoids a lifetime-fixed shared-pool prop during config swaps.
 const PREVIEW_SHARED_AUDIO_TAGS = 0;
+/**
+ * The floor for a preview that is not mounted through a panel definition (the
+ * standalone shot preview). A panel-mounted preview passes its definition's
+ * declared `constraints.minHeight` instead, so the floor is the component's own
+ * rule rather than one global constant.
+ */
+const STANDALONE_PREVIEW_MIN_HEIGHT_PX = 220;
 const UNKNOWN_PREVIEW_REVISION: PreviewRevision = Object.freeze({ kind: 'unknown' });
 
 /**
@@ -150,6 +157,12 @@ interface RemotionPreviewProps {
   /** Volume, speed and fullscreen beside the transport (default). A staged shell that
    *  sizes the transport itself leaves them out. */
   playerControls?: boolean;
+  /**
+   * Minimum height of the player surface, in CSS pixels. The panel's own
+   * declared adaptation constraints drive it (`RS1.2`); a standalone preview
+   * that belongs to no panel definition keeps the default floor.
+   */
+  minHeightPx?: number;
 }
 
 interface PreviewDelivery {
@@ -159,7 +172,7 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
@@ -700,16 +713,16 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       // Focusable so fullscreen can take the keyboard; never a tab stop.
       tabIndex={-1}
       // The phone sizes its preview to the film, which can be shorter than the
-      // desktop floor; there the floor would push the transport out of view.
+      // declared floor; a window-fullscreen preview covers the viewport itself.
+      // Every other case honours the panel definition's own minimum height.
       className={cn(
         'group/preview relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-transparent outline-none',
-        compact && touchChrome ? 'min-h-0' : 'min-h-[220px]',
         fullscreen && 'rounded-none bg-[var(--video-editor-stage-bg)]',
         // Where the browser cannot fullscreen an element (iPhone), the picture covers the window.
-        fullscreenMode === 'window' && 'fixed inset-0 z-[100017] h-[100dvh] min-h-0 w-screen',
+        fullscreenMode === 'window' && 'fixed inset-0 z-[100017] h-[100dvh] w-screen',
         chromeIdle && 'cursor-none',
       )}
-      style={VIDEO_EDITOR_THEME_VARS}
+      style={{ ...VIDEO_EDITOR_THEME_VARS, minHeight: fullscreenMode === 'window' || (compact && touchChrome) ? 0 : minHeightPx }}
       onPointerMove={fullscreen ? (event) => { if (event.pointerType === 'mouse') wakeChrome(); } : undefined}
       {...(fullscreen ? { [PREVIEW_FULLSCREEN_ATTRIBUTE]: fullscreenMode } : {})}
       // The delivered revision: the committed id, or the unavailable target's id. Inspection only; no visual change.

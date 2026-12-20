@@ -30,6 +30,12 @@ import {
   type PanelComponentDefinition,
   type PanelInstance,
 } from './panelComponentContract.ts';
+import {
+  DEFAULT_PANEL_SIZE_CLASS,
+  classifyPanelSize,
+  type PanelSizeBox,
+  type PanelSizeClass,
+} from './panelAdaptiveSize.ts';
 
 /**
  * The only two panel lifecycle values (owner amendment 1).
@@ -56,6 +62,12 @@ export interface PanelSlotSnapshot {
   readonly mounted: boolean;
   /** True while the panel is alive but not displayed (`hidden` keeps the node). */
   readonly hidden: boolean;
+  /**
+   * RS1.2 — the panel's own adaptive size class, classified from its own
+   * measured container against its definition's declared constraints. Read it
+   * here instead of re-deriving it from a shell-wide flag.
+   */
+  readonly sizeClass: PanelSizeClass;
 }
 
 /** One stackless prior-layout snapshot (owner amendment 8; consumed by LW-3). */
@@ -119,6 +131,18 @@ export interface PanelSlotRegistryApi {
   instanceOf(panelId: string): PanelInstance | null;
   /** The definition `panelId` is bound to, or null while it is unbound. */
   definitionFor(panelId: string): PanelComponentDefinition | null;
+  /** RS1.2 — the panel's current adaptive size class, readable at any time. */
+  sizeClassOf(panelId: string): PanelSizeClass;
+  /**
+   * RS1.2 — classify `panelId`'s own container box against the constraints of
+   * the definition it is bound to, record the class and return it. Independent
+   * per instance: two panels with different boxes classify differently, and a
+   * re-measure never changes the instance identity or the player handles. An
+   * unmeasurable box (`null`) keeps the panel's current class.
+   */
+  measurePanelSize(panelId: string, box: PanelSizeBox | null): PanelSizeClass;
+  /** RS1.2 — record a class the caller already classified (a shell hint). */
+  setPanelSizeClass(panelId: string, sizeClass: PanelSizeClass): PanelSizeClass;
 }
 
 /** The main preview player's panel id. */
@@ -197,6 +221,7 @@ interface PanelEntry {
   instance: PanelInstance | null;
   lifecycle: PanelLifecycle;
   hidden: boolean;
+  sizeClass: PanelSizeClass;
   hostNode: HTMLDivElement | null;
   slotNode: HTMLDivElement | null;
   readonly previewRef: RefObject<PreviewHandle>;
@@ -319,6 +344,9 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         instance: null,
         lifecycle: 'hidden',
         hidden: false,
+        // RS1.2 — until this panel's own container is measured it reports the
+        // conservative middle class; the first measurement always replaces it.
+        sizeClass: DEFAULT_PANEL_SIZE_CLASS,
         hostNode: null,
         slotNode: null,
         previewRef: { current: null },
@@ -355,6 +383,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         panelId: entry.panelId,
         lifecycle: entry.lifecycle,
         hidden: entry.hidden,
+        sizeClass: entry.sizeClass,
         hostNode: entry.hostNode,
         slotNode: entry.slotNode,
         mounted: entry.hostNode !== null
@@ -484,6 +513,31 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     instanceOf: (panelId) => entries.get(panelId)?.instance ?? null,
 
     definitionFor: (panelId) => entries.get(panelId)?.instance?.definition ?? null,
+
+    sizeClassOf: (panelId) => entries.get(panelId)?.sizeClass ?? DEFAULT_PANEL_SIZE_CLASS,
+
+    measurePanelSize(panelId, box) {
+      const entry = ensure(panelId);
+      if (!entry) return DEFAULT_PANEL_SIZE_CLASS;
+      const constraints = entry.instance?.definition.constraints;
+      if (!box || !constraints) return entry.sizeClass;
+      const next = classifyPanelSize(constraints, box);
+      if (next !== entry.sizeClass) {
+        entry.sizeClass = next;
+        notify();
+      }
+      return next;
+    },
+
+    setPanelSizeClass(panelId, sizeClass) {
+      const entry = ensure(panelId);
+      if (!entry) return sizeClass;
+      if (sizeClass !== entry.sizeClass) {
+        entry.sizeClass = sizeClass;
+        notify();
+      }
+      return sizeClass;
+    },
 
     dispose() {
       for (const entry of entries.values()) {

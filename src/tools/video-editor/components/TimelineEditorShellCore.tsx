@@ -1220,6 +1220,9 @@ function TimelineEditorShellCoreComponent({
       </div>
       {/* Shell-owned portals, one per registered panel (Plan 24 LW-2 §1.3/§1.4). */}
       {panelIds.map((id) => (
+        // RS1.2 — `condensed` is only this shell's hint. Each host classifies
+        // its own panel's container against that panel's declared constraints,
+        // so two panels in differently sized containers adapt independently.
         <PreviewPanelHost key={id} panelId={id} compact={condensed} touchChrome={touchChrome} />
       ))}
       {/* Extension-contributed dialog slot */}

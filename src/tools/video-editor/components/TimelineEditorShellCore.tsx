@@ -42,7 +42,12 @@ import {
   useProposalImportDiagnosticsFromStoreSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
-import { PANEL_PREVIEW_MAIN, createPanelSlotRegistry } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import {
+  ASTRID_PREVIEW_PLAYER,
+  PANEL_BINDING_PREVIEW,
+  PANEL_PREVIEW_MAIN,
+  createPanelSlotRegistry,
+} from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, usePanelIdsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
@@ -561,7 +566,14 @@ function TimelineEditorShellCoreComponent({
   const panelRegistry = useMemo(() => {
     const registry = createPanelSlotRegistry();
     // LW-2 hosts one preview panel; LW-3 adds side-by-side panels to this list.
-    registry.register(PANEL_PREVIEW_MAIN);
+    // RS1.1 — bound through the App's declared component contract, not a bare
+    // id: the panel id is the instance identity, so a move, a resize and Full
+    // Screen keep the same instance, definition and local state.
+    registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_PREVIEW_PLAYER.componentId,
+      version: ASTRID_PREVIEW_PLAYER.version,
+      binding: PANEL_BINDING_PREVIEW,
+    });
     return registry;
   }, []);
   // Reactive: a panel registered or unregistered later mounts/unmounts its

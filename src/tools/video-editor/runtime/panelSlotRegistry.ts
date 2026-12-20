@@ -11,10 +11,25 @@
  * arranges them, which is what makes a layout-branch change safe. It is
  * App-local (owner Move C): layouts are synchronous operations over these
  * nodes, not a revisioned document envelope, and carry no engine dependency.
+ *
+ * RS1.1 — the registry composes `panelComponentContract`: a panel is a
+ * versioned definition plus an instance bound through one of that definition's
+ * declared bindings, and the definition's identity, version, owner,
+ * capabilities, bindings, adaptation constraints and extension points are
+ * readable from the registry. Instance identity is the panel id, so a move, a
+ * resize and Full Screen never change which instance a panel is.
  */
 
 import type { RefCallback, RefObject } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import {
+  PANEL_COMPONENT_CONTRACT_VERSION,
+  PanelContractError,
+  createPanelComponentCatalog,
+  type PanelComponentCatalog,
+  type PanelComponentDefinition,
+  type PanelInstance,
+} from './panelComponentContract.ts';
 
 /**
  * The only two panel lifecycle values (owner amendment 1).
@@ -53,8 +68,29 @@ export interface PanelLayoutSnapshot {
   }[];
 }
 
+/**
+ * How a panel is bound to its definition (RS1.1). `binding` defaults to the
+ * panel id's namespace and, when no `componentId` is named, the definition is
+ * the App component that declares that binding.
+ */
+export interface PanelRegistrationOptions {
+  /** The declared binding this instance mounts through. */
+  binding?: string;
+  /** The definition to bind; naming one requires its `version` too. */
+  componentId?: string;
+  version?: number;
+}
+
 export interface PanelSlotRegistryApi {
-  register(panelId: string, options?: { role?: string }): void;
+  /**
+   * Bind `panelId` to a versioned definition through one of its declared
+   * bindings. A bare id binds through the App definition that declares the
+   * id's namespace as a binding (`preview:main` → `preview`). An undeclared
+   * binding or an unknown definition version is refused with a
+   * `PanelContractError` rather than bound to an arbitrary component, and the
+   * id stays the instance identity across every later placement change.
+   */
+  register(panelId: string, options?: PanelRegistrationOptions): PanelInstance;
   unregister(panelId: string): void; // teardown only; never a layout move
   panelIds(): readonly string[];
   has(panelId: string): boolean;
@@ -75,12 +111,64 @@ export interface PanelSlotRegistryApi {
   capturePriorLayout(): PanelLayoutSnapshot;
   restorePriorLayout(): void; // amendment 8: one step, stackless
   dispose(): void;
+  /** Declare an App or pack component definition into the registry's catalog. */
+  defineComponent(definition: PanelComponentDefinition): PanelComponentDefinition;
+  /** Every definition the registry knows: the App's own plus any declared. */
+  definitions(): readonly PanelComponentDefinition[];
+  /** The versioned instance bound to `panelId`, or null while it is unbound. */
+  instanceOf(panelId: string): PanelInstance | null;
+  /** The definition `panelId` is bound to, or null while it is unbound. */
+  definitionFor(panelId: string): PanelComponentDefinition | null;
 }
 
 /** The main preview player's panel id. */
 export const PANEL_PREVIEW_MAIN = 'preview:main';
 /** The main timeline surface's panel id. */
 export const PANEL_TIMELINE = 'timeline:main';
+
+/**
+ * The bindings the App declares for its panels. Panel ids are
+ * `<binding>:<name>`, so the namespace of an id is the binding a bare
+ * `register(panelId)` mounts it through.
+ */
+export const PANEL_BINDING_PREVIEW = 'preview';
+export const PANEL_BINDING_TIMELINE = 'timeline';
+
+/**
+ * The App's own panel components (owner "Move C"; Plan 24 `LW-2` §1.2). RS1.1
+ * fixes the numbers: identity, version, owner, capabilities, supported
+ * bindings, adaptation constraints and extension points. RS1.2 consumes the
+ * constraints; both instances of one definition share it and keep their own
+ * local state.
+ */
+export const ASTRID_PREVIEW_PLAYER: PanelComponentDefinition = {
+  componentId: 'astrid.preview-player',
+  version: 1,
+  contractVersion: PANEL_COMPONENT_CONTRACT_VERSION,
+  owner: 'Move C',
+  capabilities: ['playback', 'scrub', 'fullscreen', 'focus'],
+  bindings: [PANEL_BINDING_PREVIEW],
+  constraints: { minWidth: 160, minHeight: 90, idealWidth: 480, idealHeight: 270 },
+  extensionPoints: ['panel.overlay'],
+};
+
+/** The App's timeline component: scrubbing, selection and zoom over lanes. */
+export const ASTRID_TIMELINE: PanelComponentDefinition = {
+  componentId: 'astrid.timeline',
+  version: 1,
+  contractVersion: PANEL_COMPONENT_CONTRACT_VERSION,
+  owner: 'Move C',
+  capabilities: ['scrub', 'select', 'zoom'],
+  bindings: [PANEL_BINDING_TIMELINE],
+  constraints: { minWidth: 320, minHeight: 120, idealWidth: 960, idealHeight: 240 },
+  extensionPoints: ['timeline.lane'],
+};
+
+/** Every definition the App declares before any pack adds one. */
+export const APP_PANEL_COMPONENTS: readonly PanelComponentDefinition[] = Object.freeze([
+  ASTRID_PREVIEW_PLAYER,
+  ASTRID_TIMELINE,
+]);
 
 type MoveBeforeParent = Node & { moveBefore?: (node: Node, child: Node | null) => void };
 
@@ -106,7 +194,7 @@ export function placePanelNode(node: Node, parent: Node): void {
 
 interface PanelEntry {
   readonly panelId: string;
-  role?: string;
+  instance: PanelInstance | null;
   lifecycle: PanelLifecycle;
   hidden: boolean;
   hostNode: HTMLDivElement | null;
@@ -126,8 +214,64 @@ function createHostNode(): HTMLDivElement | null {
   return host;
 }
 
+/**
+ * The binding a panel id declares by its namespace: panel ids are
+ * `<binding>:<name>` (`preview:main`, `timeline:main`), so a bare
+ * `register(panelId)` binds through the App definition that declares that
+ * namespace as a binding. The id itself stays the instance identity.
+ */
+function bindingForPanelId(panelId: string): string {
+  const separator = panelId.indexOf(':');
+  return separator > 0 ? panelId.slice(0, separator) : panelId;
+}
+
+/**
+ * Bind one panel id to a definition version through a declared binding. The
+ * catalog refuses an unknown definition version and an undeclared binding, so a
+ * refused registration never becomes a live panel.
+ */
+function bindPanelInstance(
+  catalog: PanelComponentCatalog,
+  panelId: string,
+  options: PanelRegistrationOptions | undefined,
+): PanelInstance {
+  const binding = options?.binding ?? bindingForPanelId(panelId);
+  if (options?.componentId !== undefined) {
+    if (options.version === undefined) {
+      throw new PanelContractError(
+        'invalid-definition',
+        `panel '${panelId}' names component '${options.componentId}' without a version`,
+      );
+    }
+    return catalog.registerInstance({
+      panelId,
+      componentId: options.componentId,
+      version: options.version,
+      binding,
+    });
+  }
+  const definition = catalog.definitions().find((candidate) => candidate.bindings.includes(binding));
+  if (!definition) {
+    throw new PanelContractError(
+      'unsupported-binding',
+      `panel '${panelId}' binds through '${binding}', which no declared component supports`,
+    );
+  }
+  return catalog.registerInstance({
+    panelId,
+    componentId: definition.componentId,
+    version: definition.version,
+    binding,
+  });
+}
+
 export function createPanelSlotRegistry(): PanelSlotRegistryApi {
   const entries = new Map<string, PanelEntry>();
+  // RS1.1 — the versioned definition/instance catalog this registry composes.
+  // Declared per registry, so definitions and instances stay App-local (owner
+  // Move C) and carry no engine or revisioned-document dependency.
+  const catalog = createPanelComponentCatalog();
+  for (const definition of APP_PANEL_COMPONENTS) catalog.defineComponent(definition);
   const listeners = new Set<() => void>();
   // RS1.3 — a removed (or unregistered) panel is a tombstone. Reads must not
   // recreate a live entry for it, or a render that merely asks for the removed
@@ -164,7 +308,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     }
   }
 
-  function ensure(panelId: string, role?: string): PanelEntry | null {
+  function ensure(panelId: string): PanelEntry | null {
     if (removedIds.has(panelId)) {
       return null;
     }
@@ -172,7 +316,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     if (!entry) {
       entry = {
         panelId,
-        role,
+        instance: null,
         lifecycle: 'hidden',
         hidden: false,
         hostNode: null,
@@ -197,8 +341,6 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       };
       entries.set(panelId, entry);
       notify();
-    } else if (role !== undefined) {
-      entry.role = role;
     }
     return entry;
   }
@@ -225,8 +367,14 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
 
   return {
     register(panelId, options) {
+      // Contract first: an undeclared binding or unknown version is refused
+      // before the panel is made live, so a refused registration leaves the
+      // registry (and any tombstone) exactly as it was.
+      const instance = bindPanelInstance(catalog, panelId, options);
       removedIds.delete(panelId);
-      ensure(panelId, options?.role);
+      const entry = ensure(panelId);
+      if (entry) entry.instance = instance;
+      return instance;
     },
 
     unregister(panelId) {
@@ -328,6 +476,14 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       }
       notify();
     },
+
+    defineComponent: (definition) => catalog.defineComponent(definition),
+
+    definitions: () => catalog.definitions(),
+
+    instanceOf: (panelId) => entries.get(panelId)?.instance ?? null,
+
+    definitionFor: (panelId) => entries.get(panelId)?.instance?.definition ?? null,
 
     dispose() {
       for (const entry of entries.values()) {

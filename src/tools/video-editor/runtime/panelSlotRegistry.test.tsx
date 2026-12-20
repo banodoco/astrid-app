@@ -13,6 +13,10 @@ import { cleanup, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ASTRID_PREVIEW_PLAYER,
+  ASTRID_TIMELINE,
+  PANEL_BINDING_PREVIEW,
+  PANEL_BINDING_TIMELINE,
   PANEL_PREVIEW_MAIN,
   PANEL_TIMELINE,
   createPanelSlotRegistry,
@@ -226,5 +230,113 @@ describe('placePanelNode', () => {
     Object.assign(slot, { moveBefore });
     placePanelNode(host, slot);
     expect(moveBefore).not.toHaveBeenCalled();
+  });
+});
+
+describe('panel component contract (RS1.1)', () => {
+  it('binds two instances of one versioned definition with distinct ids and local state', () => {
+    const registry = createPanelSlotRegistry();
+    const main = registry.register(PANEL_PREVIEW_MAIN);
+    const side = registry.register('preview:side');
+
+    // One definition, two instances: the definition object is shared, the
+    // instance identity is the panel id and is never derived from placement.
+    expect(main.definition).toBe(side.definition);
+    // The catalog stores a frozen copy, so compare by value, not identity.
+    expect(main.definition).toEqual(ASTRID_PREVIEW_PLAYER);
+    expect(main.panelId).not.toBe(side.panelId);
+    expect(main.binding).toBe(PANEL_BINDING_PREVIEW);
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBe(main);
+    expect(registry.instanceOf('preview:side')).toBe(side);
+
+    // Local state is per instance: separate handles and separate lifecycle.
+    expect(registry.previewRef(main.panelId)).not.toBe(registry.previewRef(side.panelId));
+    expect(registry.hostNode(main.panelId)).not.toBe(registry.hostNode(side.panelId));
+    registry.setLifecycle(side.panelId, 'hidden');
+    expect(registry.isHidden(side.panelId)).toBe(true);
+    expect(registry.isHidden(main.panelId)).toBe(false);
+  });
+
+  it('makes supported bindings, capabilities and constraints discoverable', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    registry.register(PANEL_TIMELINE);
+
+    const preview = registry.definitionFor(PANEL_PREVIEW_MAIN);
+    expect(preview?.componentId).toBe(ASTRID_PREVIEW_PLAYER.componentId);
+    expect(preview?.version).toBe(1);
+    expect(preview?.owner).toBe('Move C');
+    expect(preview?.capabilities).toContain('fullscreen');
+    expect(preview?.bindings).toEqual([PANEL_BINDING_PREVIEW]);
+    expect(preview?.constraints).toEqual({
+      minWidth: 160,
+      minHeight: 90,
+      idealWidth: 480,
+      idealHeight: 270,
+    });
+    expect(preview?.extensionPoints).toEqual(['panel.overlay']);
+
+    // Every declared definition is readable, and a panel id's namespace is the
+    // binding a bare register mounts it through.
+    expect(registry.definitions().map((definition) => definition.componentId)).toEqual([
+      ASTRID_PREVIEW_PLAYER.componentId,
+      ASTRID_TIMELINE.componentId,
+    ]);
+    expect(registry.definitionFor(PANEL_TIMELINE)?.capabilities).toContain('zoom');
+    expect(registry.definitionFor('nothing:here')).toBeNull();
+  });
+
+  it('refuses an incompatible definition version and an undeclared binding', () => {
+    const registry = createPanelSlotRegistry();
+
+    expect(() => registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_PREVIEW_PLAYER.componentId,
+      version: 2,
+      binding: PANEL_BINDING_PREVIEW,
+    })).toThrow(/no definition astrid\.preview-player@2/);
+    // A named definition refuses a binding it does not declare.
+    expect(() => registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_PREVIEW_PLAYER.componentId,
+      version: ASTRID_PREVIEW_PLAYER.version,
+      binding: PANEL_BINDING_TIMELINE,
+    })).toThrow(/does not support binding/);
+    // A binding the App declares no component for is refused as well, and a
+    // refused registration never becomes a live panel.
+    expect(() => registry.register('dock:left')).toThrow(/no declared component supports/);
+    expect(registry.has('dock:left')).toBe(false);
+    expect(registry.panelIds()).toEqual([]);
+
+    // One id always means one instance: a different definition under it is a
+    // conflict, never a silent swap.
+    const main = registry.register(PANEL_PREVIEW_MAIN);
+    expect(() => registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_TIMELINE.componentId,
+      version: ASTRID_TIMELINE.version,
+      binding: PANEL_BINDING_TIMELINE,
+    })).toThrow(/already bound to astrid\.preview-player@1/);
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBe(main);
+  });
+
+  it('keeps both instance identities across a move, a hide and Full Screen', () => {
+    const registry = createPanelSlotRegistry();
+    const main = registry.register(PANEL_PREVIEW_MAIN);
+    const side = registry.register('preview:side');
+    const mainHost = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    const sideHost = registry.hostNode('preview:side')!;
+
+    // Full Screen hides the sibling; the prior layout brings it back.
+    registry.capturePriorLayout();
+    registry.setLifecycle(side.panelId, 'hidden');
+    registry.restorePriorLayout();
+    // A move re-parents the same host node through a new slot.
+    const dock = appendSlot();
+    registry.slotRef(PANEL_PREVIEW_MAIN)(dock);
+
+    expect(dock.contains(mainHost)).toBe(true);
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBe(main);
+    expect(registry.instanceOf('preview:side')).toBe(side);
+    expect(registry.hostNode(PANEL_PREVIEW_MAIN)).toBe(mainHost);
+    expect(registry.hostNode('preview:side')).toBe(sideHost);
+    expect(registry.definitionFor(PANEL_PREVIEW_MAIN)).toBe(main.definition);
   });
 });

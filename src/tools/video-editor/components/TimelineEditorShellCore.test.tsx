@@ -149,8 +149,24 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
     useTimelineStoreApiSafe: () => null,
     useProposalRuntimeFromStoreSafe: () => null,
     useProposalImportDiagnosticsFromStoreSafe: () => null,
+    // No provider store is mounted in this harness, so the safe reader keeps
+    // its documented null contract (matches `useTimelineStoreApiSafe: () => null`).
+    useSafeTimelineStoreValue: () => null,
   });
 });
+
+// LW-2 §2: the shell resolves whole-player commands through the focused panel,
+// not the store singleton. This harness mounts one preview, so the focused
+// handle is that preview's ref (`__previewRef`) — the assertion's meaning is
+// unchanged, only its source.
+vi.mock('@/tools/video-editor/hooks/useFocusedPreviewHandle.ts', () => ({
+  NO_PREVIEW_REF: { current: null },
+  useFocusedPreviewHandle: () => ({
+    panelId: 'preview:main',
+    previewRef: __previewRef,
+    playerContainerRef: { current: null },
+  }),
+}));
 
 // AppHeader sits inside the real shell in these tests, but its Runtime
 // connection state belongs to the app-level provider and is outside this

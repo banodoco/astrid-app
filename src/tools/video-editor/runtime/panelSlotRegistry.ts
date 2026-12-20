@@ -116,7 +116,6 @@ interface PanelEntry {
   readonly slotRef: RefCallback<HTMLDivElement>;
 }
 
-const EMPTY_PANELS: readonly PanelSlotSnapshot[] = Object.freeze([]);
 
 function createHostNode(): HTMLDivElement | null {
   if (typeof document === 'undefined') {
@@ -130,7 +129,7 @@ function createHostNode(): HTMLDivElement | null {
 export function createPanelSlotRegistry(): PanelSlotRegistryApi {
   const entries = new Map<string, PanelEntry>();
   const listeners = new Set<() => void>();
-  let panels: readonly PanelSlotSnapshot[] | null = null;
+  let panels: { readonly panels: readonly PanelSlotSnapshot[] } | null = null;
   let priorLayout: PanelLayoutSnapshot | null = null;
 
   function notify(): void {
@@ -171,16 +170,21 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     return entry;
   }
 
-  function snapshotPanels(): readonly PanelSlotSnapshot[] {
+  // The snapshot object is cached and only replaced on a real change, so
+  // `useSyncExternalStore` consumers compare by identity instead of re-rendering
+  // on every call.
+  function snapshotPanels(): { readonly panels: readonly PanelSlotSnapshot[] } {
     if (panels) return panels;
-    panels = Object.freeze([...entries.values()].map<PanelSlotSnapshot>((entry) => Object.freeze({
-      panelId: entry.panelId,
-      lifecycle: entry.lifecycle,
-      hidden: entry.hidden,
-      hostNode: entry.hostNode,
-      slotNode: entry.slotNode,
-      mounted: entry.hostNode !== null && entry.hostNode.parentNode !== null,
-    })));
+    panels = Object.freeze({
+      panels: Object.freeze([...entries.values()].map<PanelSlotSnapshot>((entry) => Object.freeze({
+        panelId: entry.panelId,
+        lifecycle: entry.lifecycle,
+        hidden: entry.hidden,
+        hostNode: entry.hostNode,
+        slotNode: entry.slotNode,
+        mounted: entry.hostNode !== null && entry.hostNode.parentNode !== null,
+      }))),
+    });
     return panels;
   }
 
@@ -249,14 +253,12 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       };
     },
 
-    getSnapshot() {
-      return { panels: entries.size === 0 ? EMPTY_PANELS : snapshotPanels() };
-    },
+    getSnapshot: snapshotPanels,
 
     capturePriorLayout() {
       // Exactly one snapshot, never a stack: a second arrangement overwrites.
       priorLayout = Object.freeze({
-        entries: Object.freeze(snapshotPanels().map((panel, order) => Object.freeze({
+        entries: Object.freeze(snapshotPanels().panels.map((panel, order) => Object.freeze({
           panelId: panel.panelId,
           lifecycle: panel.lifecycle,
           hidden: panel.hidden,

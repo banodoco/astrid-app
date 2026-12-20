@@ -9,7 +9,7 @@ import { SaveBar } from '@/tools/video-editor/components/SaveBar.tsx';
 import { TimelineSaveNotice } from '@/tools/video-editor/components/TimelineSaveNotice.tsx';
 import { VideoEditorProvider } from '@/tools/video-editor/contexts/VideoEditorProvider.tsx';
 import { TimelineEditorCore } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCore.tsx';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { PreviewRevision } from '@/tools/video-editor/components/PreviewPanel/previewRevision.ts';
 import { projectCanonicalComposition } from '@/tools/video-editor/data/shotCompositionProjection.ts';
 import { useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
@@ -158,7 +158,11 @@ function ShotTimelineEditorSurface({
   onActiveConfigChange?: (config: ResolvedTimelineConfig) => void;
 }) {
   const chrome = useTimelineChromeContext();
-  const { previewRef, playerContainerRef, currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  const { currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  // A standalone preview surface owns its player handles; the editor store no longer
+  // carries one shared preview ref for every mounted player.
+  const previewRef = useRef<PreviewHandle>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
   const editorData = useTimelineEditorData();
   const activeConfig = editorData.resolvedConfig ?? config;
   // Resolved config is the visual/rendering model and may omit timeline-level

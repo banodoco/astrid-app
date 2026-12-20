@@ -1,32 +1,42 @@
-import type { ReactPortal } from 'react';
+import type { ReactPortal, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  type RefCallback,
-} from 'react';
+import { useMemo } from 'react';
 import { shallow } from 'zustand/shallow';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { useTimelineChromeSelector, useTimelineDataSelector, useTimelinePlaybackSelector } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { isDataProviderPersistenceEnabled } from '@/tools/video-editor/data/DataProvider.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { PANEL_PREVIEW_MAIN, type PanelLifecycle, type PanelSlotRegistryApi } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { useOptionalPanelRegistry, usePanelSlotFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { useVideoEditorPreviewComposition } from './useVideoEditorPreviewComposition.ts';
 import type { ShotPlacementFinding } from '@/tools/video-editor/data/shotCompositionProjection.ts';
 import type { PreviewRevision } from './previewRevision.ts';
 
 export interface VideoEditorPreviewSurface {
+  /** Stable identity of this player inside the panel registry (Plan 24 LW-2). */
+  panelId?: string;
   slotRef: RefCallback<HTMLDivElement>;
   portal: ReactPortal | null;
   hasConfig: boolean;
+  /** `hidden` keeps the instance mounted; `removed` is the only unmount. */
+  lifecycle?: PanelLifecycle;
+  hidden?: boolean;
+  /** The panel's persistent player handles (Plan 24 LW-2 §2). */
+  previewRef?: RefObject<PreviewHandle>;
+  playerContainerRef?: RefObject<HTMLDivElement>;
+  setLifecycle?: (lifecycle: PanelLifecycle) => void;
   placementFindings?: readonly ShotPlacementFinding[];
 }
 
 export function useVideoEditorPreviewSurface({
+  panelId = PANEL_PREVIEW_MAIN,
+  registry,
   compact = false,
   touchChrome = false,
 }: {
+  panelId?: string;
+  /** The owning registry when the caller provides it (the shell creates it). */
+  registry?: PanelSlotRegistryApi;
   compact?: boolean;
   touchChrome?: boolean;
 } = {}): VideoEditorPreviewSurface {
@@ -95,54 +105,37 @@ export function useVideoEditorPreviewSurface({
     saveStatus, timelineData?.head?.headRevisionId]);
   const {
     currentTime,
-    previewRef,
-    playerContainerRef,
     onPreviewTimeUpdate,
   } = useTimelinePlaybackSelector((playback) => ({
     currentTime: playback.currentTime,
-    previewRef: playback.previewRef,
-    playerContainerRef: playback.playerContainerRef,
     onPreviewTimeUpdate: playback.onPreviewTimeUpdate,
   }), shallow);
+  // The panel's mount point, lifecycle and player handles all come from the
+  // registry: this hook owns no host node, so a layout move re-parents the
+  // player instead of remounting it.
+  const contextRegistry = useOptionalPanelRegistry();
+  const activeRegistry = registry ?? contextRegistry;
+  const slot = usePanelSlotFrom(activeRegistry, panelId);
+  if (!slot) {
+    throw new Error('useVideoEditorPreviewSurface needs a PanelRegistryProvider or an explicit registry.');
+  }
+  const { slotRef, lifecycle, hidden, previewRef, playerContainerRef } = slot;
+  const hostNode = activeRegistry?.hostNode(panelId) ?? null;
   const hasConfig = Boolean(previewConfig);
-  const [slotNode, setSlotNode] = useState<HTMLDivElement | null>(null);
-  const [hostNode] = useState<HTMLDivElement | null>(() => {
-    if (typeof document === 'undefined') {
-      return null;
-    }
-
-    const host = document.createElement('div');
-    host.style.display = 'contents';
-    return host;
-  });
-
-  const slotRef = useCallback<RefCallback<HTMLDivElement>>((node) => {
-    setSlotNode(node);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!hostNode || !hasConfig || !slotNode) {
-      return;
-    }
-
-    if (hostNode.parentElement !== slotNode) {
-      slotNode.appendChild(hostNode);
-    }
-
-    return () => {
-      hostNode.remove();
-    };
-  }, [hasConfig, hostNode, slotNode]);
 
   const portal = useMemo(() => {
-    if (!hostNode || !hasConfig || !previewConfig) {
+    // `removed` is the only state that ends a panel's life, so it is the only
+    // one that returns no portal: React then unmounts <RemotionPreview> and
+    // its decoders. `hidden` deliberately keeps the portal rendered.
+    if (lifecycle === 'removed' || !hostNode || !hasConfig || !previewConfig) {
       return null;
     }
 
     return createPortal(
       <RemotionPreview
-        // Only a content scope change replaces the player. Moving its host
-        // between layout slots retains playback and the player-owned DOM.
+        // Only a content scope change replaces the player. The registry moves
+        // its host between layout slots, so a move retains playback and the
+        // player-owned DOM.
         key={`${runtime?.project?.projectId ?? ''}:${runtime?.timelineId ?? ''}:${previewSource}`}
         ref={previewRef}
         config={previewConfig}
@@ -161,6 +154,7 @@ export function useVideoEditorPreviewSurface({
     touchChrome,
     hostNode,
     hasConfig,
+    lifecycle,
     onPreviewTimeUpdate,
     playerContainerRef,
     previewRef,
@@ -172,9 +166,16 @@ export function useVideoEditorPreviewSurface({
   ]);
 
   return useMemo(() => ({
+    panelId,
     slotRef,
     portal,
     hasConfig: Boolean(previewConfig),
+    lifecycle,
+    hidden,
+    previewRef,
+    playerContainerRef,
+    setLifecycle: (next: PanelLifecycle) => activeRegistry?.setLifecycle(panelId, next),
     placementFindings: compositionResolution.placementFindings,
-  }), [portal, previewConfig, slotRef, compositionResolution.placementFindings]);
+  }), [activeRegistry, panelId, portal, previewConfig, slotRef, lifecycle, hidden, previewRef, playerContainerRef,
+    compositionResolution.placementFindings]);
 }

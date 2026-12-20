@@ -4,6 +4,7 @@ import { TimelineEditorCoreBody } from '@/tools/video-editor/components/Timeline
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
 import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 
 function usePublicAstridTimelineObservations() {
@@ -60,16 +61,19 @@ class InspectorChunkBoundary extends Component<{children: ReactNode; active: boo
 export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet}: {transportOutlet: HTMLElement | null}) {
   const example = usePublicAstridExample();
   const {resolvedConfig} = useTimelineEditorData();
-  const {currentTime, previewRef, playerContainerRef, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  const {currentTime, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  // Whole-player commands resolve through the panel the artist is working in; the store
+  // no longer owns a single preview ref.
+  const focused = useFocusedPreviewHandle();
   if (!resolvedConfig) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
   return (
     <RemotionPreview
-      ref={previewRef}
+      ref={focused?.previewRef}
       config={resolvedConfig}
       initialTime={currentTime}
       currentTime={currentTime}
       onTimeUpdate={onPreviewTimeUpdate}
-      playerContainerRef={playerContainerRef}
+      playerContainerRef={focused?.playerContainerRef}
       transportOutlet={transportOutlet}
       touchChrome
       // The staged homepage sizes its transport for jump and play.
@@ -106,9 +110,10 @@ export function PublicAstridInitialSelection() {
 
 /** The preview stays live across App/Agent; only an inactive page lifecycle pauses it. */
 export function PublicAstridPlaybackCoordinator({active = true}: {audience: 'app' | 'agent'; active?: boolean}) {
-  const {previewRef} = useTimelinePlaybackContext();
+  const focused = useFocusedPreviewHandle();
+  const previewRef = focused?.previewRef;
   useLayoutEffect(() => {
-    if (!active) previewRef.current?.pause();
+    if (!active) previewRef?.current?.pause();
   }, [active, previewRef]);
   return null;
 }

@@ -14,6 +14,7 @@ import {
   useTimelineOpsSelector,
   useTimelinePlaybackSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import type {
   VideoEditorAssetResolver,
   VideoEditorExporter,
@@ -198,7 +199,7 @@ export function useVideoEditorCommands(): VideoEditorCommands {
     reloadFromServer: state.reloadFromServer,
     startRender: state.startRender,
   }), shallow);
-  const previewRef = useTimelinePlaybackSelector((state) => state.previewRef);
+  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
   const currentTime = useTimelinePlaybackSelector((state) => state.currentTime);
 
   const replaceTimelineConfig: VideoEditorCommands['replaceTimelineConfig'] = (nextConfig, options) => {

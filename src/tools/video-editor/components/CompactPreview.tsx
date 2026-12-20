@@ -12,6 +12,8 @@ import {
   useTimelineEditorData,
   useTimelinePlaybackContext,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { usePanelPlayerHandles } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { resolveCanonicalComposition } from '@/tools/video-editor/data/canonicalCompositionState.ts';
 
@@ -36,7 +38,9 @@ export function CompactPreviewCore({ timelineId, onCreateTimeline, onOpenEditor 
   }), [hasShotClips, resolvedConfig, runtime]);
   const previewConfig = compositionResolution.config;
   const { saveStatus } = useTimelineChromeContext();
-  const { previewRef, playerContainerRef, currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  const { currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  // The compact surface is its own panel: it owns its player handles.
+  const { previewRef, playerContainerRef } = usePanelPlayerHandles(PANEL_PREVIEW_MAIN);
 
   const totalSeconds = useMemo(() => {
     if (!previewConfig) {

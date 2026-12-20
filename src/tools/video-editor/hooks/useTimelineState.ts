@@ -581,20 +581,18 @@ function useTimelineChromeContextValue({
 function useTimelinePlaybackContextValue({
   playback,
 }: {
-  playback: Pick<TimelinePlaybackHook, 'currentTime' | 'previewRef' | 'playerContainerRef' | 'onPreviewTimeUpdate' | 'formatTime'>;
+  playback: Pick<TimelinePlaybackHook, 'currentTime' | 'focusedPanelId' | 'onPreviewTimeUpdate' | 'formatTime'>;
 }): TimelinePlaybackContextValue {
   return useMemo<TimelinePlaybackContextValue>(() => ({
     currentTime: playback.currentTime,
-    previewRef: playback.previewRef,
-    playerContainerRef: playback.playerContainerRef,
+    focusedPanelId: playback.focusedPanelId,
     onPreviewTimeUpdate: playback.onPreviewTimeUpdate,
     formatTime: playback.formatTime,
   }), [
     playback.currentTime,
     playback.formatTime,
+    playback.focusedPanelId,
     playback.onPreviewTimeUpdate,
-    playback.playerContainerRef,
-    playback.previewRef,
   ]);
 }
 

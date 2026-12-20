@@ -1,6 +1,5 @@
-import { memo, type ReactNode } from 'react';
+import { memo, useRef, type ReactNode } from 'react';
 import { EDITOR_TOUR_ANCHORS, EDITOR_TOUR_ANCHOR_ATTRIBUTE } from '@/tools/video-editor/tour/anchors.ts';
-import { shallow } from 'zustand/shallow';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import OverlayEditor from '@/tools/video-editor/components/PreviewPanel/OverlayEditor.tsx';
 import type { VideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
@@ -10,6 +9,8 @@ import {
   useTimelinePlaybackSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { useOptionalPanelSlot } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { isTouchTimelineInput } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
 import { useRenderBudget } from '@/shared/dev/useRenderBudget.ts';
 import { userClearAllSelection, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
@@ -31,6 +32,7 @@ function PreviewPanelComponent({
   panelClassName,
   surfaceClassName,
 }: PreviewPanelProps) {
+  const panelId = surface.panelId ?? PANEL_PREVIEW_MAIN;
   useRenderBudget('PreviewPanel', 5);
   useRenderDiagnostic('PreviewPanel');
   const {
@@ -69,13 +71,13 @@ function PreviewPanelComponent({
     setContextTarget: ops.setContextTarget,
     setInspectorTarget: ops.setInspectorTarget,
   }), shallow);
-  const {
-    playerContainerRef,
-    currentTime,
-  } = useTimelinePlaybackSelector((playback) => ({
-    playerContainerRef: playback.playerContainerRef,
-    currentTime: playback.currentTime,
-  }), shallow);
+  const currentTime = useTimelinePlaybackSelector((playback) => playback.currentTime);
+  // Per-panel player handles (Plan 24 LW-2 §2). A standalone reading surface
+  // with no registry above it keeps its own container ref.
+  const panelSlot = useOptionalPanelSlot(panelId);
+  const localPlayerContainerRef = useRef<HTMLDivElement>(null);
+  const playerContainerRef = panelSlot?.playerContainerRef ?? localPlayerContainerRef;
+  const slotRef = panelSlot?.slotRef ?? surface.slotRef;
 
   if (!data || !resolvedConfig || !surface.hasConfig) {
     // The card's paper is there from the shell's first frame, so nothing pops in when the timeline
@@ -167,10 +169,15 @@ function PreviewPanelComponent({
             </div>
             {overlay}
             <div
-              ref={surface.slotRef}
+              ref={slotRef}
               className="flex h-full w-full min-h-0 items-center justify-center"
               data-testid="video-editor-preview-surface"
               data-current-time={currentTime}
+              data-panel-lifecycle={panelSlot?.lifecycle}
+              // `hidden` keeps the instance mounted and merely stops displaying
+              // it; only `removed` unmounts the player (Plan 24 LW-2 §3).
+              hidden={panelSlot?.hidden === true}
+              style={panelSlot?.hidden === true ? { display: 'none' } : undefined}
             />
             {showOverlayEditor ? (
               <OverlayEditor

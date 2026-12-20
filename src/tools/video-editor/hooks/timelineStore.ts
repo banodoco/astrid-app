@@ -23,6 +23,7 @@ import type {
   TimelineEditorOpsContextValue,
   TimelinePlaybackContextValue,
 } from '@/tools/video-editor/hooks/useTimelineState.types.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { createInteractionState } from '@/tools/video-editor/lib/interaction-state.ts';
 import {
   createMobileInteractionPolicy,
@@ -30,7 +31,6 @@ import {
 } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
 import type { DropPosition } from '@/tools/video-editor/lib/drop-position.ts';
 import type { TimelineCanvasHandle } from '@/tools/video-editor/types/timeline-canvas.ts';
-import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { TimelineOps } from '@/sdk/index';
 import type { TimelineReader } from '@/sdk/video/timeline/reader.ts';
 import type { DataKindItemsHost } from '@/tools/video-editor/data-kinds/dataKindItems.ts';
@@ -73,8 +73,6 @@ export interface TimelineMutableAdapters {
   additiveSelectionRef: TimelineEditorDataContextValue['additiveSelectionRef'];
   timelineRef: TimelineEditorDataContextValue['timelineRef'];
   timelineWrapperRef: TimelineEditorDataContextValue['timelineWrapperRef'];
-  previewRef: TimelinePlaybackContextValue['previewRef'];
-  playerContainerRef: TimelinePlaybackContextValue['playerContainerRef'];
   ops: TimelineEditorOpsContextValue;
 }
 
@@ -425,8 +423,7 @@ function createInitialChromeSlice(): TimelineChromeContextValue {
 function createInitialPlaybackSlice(): TimelinePlaybackContextValue {
   return {
     currentTime: 0,
-    previewRef: createNullableRef<PreviewHandle>(),
-    playerContainerRef: createNullableRef<HTMLDivElement>(),
+    focusedPanelId: PANEL_PREVIEW_MAIN,
     onPreviewTimeUpdate: noop,
     formatTime: (time) => `${time}`,
   };
@@ -794,8 +791,6 @@ export function useTimelineMutableAdapters() {
     additiveSelectionRef: state.data.additiveSelectionRef,
     timelineRef: state.data.timelineRef,
     timelineWrapperRef: state.data.timelineWrapperRef,
-    previewRef: state.playback.previewRef,
-    playerContainerRef: state.playback.playerContainerRef,
     ops: state.ops,
   }), shallow);
 }
@@ -810,8 +805,6 @@ export function useTimelineMutableAdaptersSafe() {
     additiveSelectionRef: state.data.additiveSelectionRef,
     timelineRef: state.data.timelineRef,
     timelineWrapperRef: state.data.timelineWrapperRef,
-    previewRef: state.playback.previewRef,
-    playerContainerRef: state.playback.playerContainerRef,
     ops: state.ops,
   }), shallow);
 }

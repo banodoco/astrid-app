@@ -41,6 +41,9 @@ import {
   useProposalRuntimeFromStoreSafe,
   useProposalImportDiagnosticsFromStoreSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
+import { PANEL_PREVIEW_MAIN, createPanelSlotRegistry } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { PanelRegistryProvider } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
 import { useTimelineRealtime } from '@/tools/video-editor/hooks/useTimelineRealtime.ts';
@@ -99,7 +102,7 @@ function PlaybackTimecode() {
 
 function PlaybackSlider({ max, onUserSeek }: { max: number; onUserSeek?: () => void }) {
   const currentTime = useTimelinePlaybackSelector((playback) => playback.currentTime);
-  const previewRef = useTimelinePlaybackSelector((playback) => playback.previewRef);
+  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
 
   return (
     <Slider
@@ -275,7 +278,7 @@ function TimelineEditorShellCoreComponent({
   const editorData = useTimelineEditorData();
   const editorOps = useTimelineEditorOps();
   const chrome = useTimelineChromeContext();
-  const previewRef = useTimelinePlaybackSelector((playback) => playback.previewRef);
+  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
   const timelineStore = useTimelineStoreApi();
   /** Phones and tablets share one touch editor; only desktop differs. */
   const touchChrome = editorData.deviceClass !== 'desktop';
@@ -552,10 +555,15 @@ function TimelineEditorShellCoreComponent({
     if (rulerGesture) showVideoForUserSeek();
   }, [rulerGesture, showVideoForUserSeek]);
 
-  const previewSurface = useVideoEditorPreviewSurface({ compact: condensed, touchChrome });
-  // The shell owns the portal outside the changing layout branches. Panels
-  // only provide slots, so moving the host preserves the mounted player.
-  const previewPanelSurface = useMemo(() => ({ ...previewSurface, portal: null }), [previewSurface]);
+  // Amendment 3 — the registry owns panel instances, the shell owns the layout.
+  // Created here (App-local, owner Move C) and never joined to the provider store.
+  const panelRegistry = useMemo(() => createPanelSlotRegistry(), []);
+  const previewSurface = useVideoEditorPreviewSurface({
+    panelId: PANEL_PREVIEW_MAIN,
+    registry: panelRegistry,
+    compact: condensed,
+    touchChrome,
+  });
 
   const {
     compileOnlyExportFormats,
@@ -949,7 +957,8 @@ function TimelineEditorShellCoreComponent({
   const previewPortal = previewSurface.portal;
 
   return (
-    <>
+    <PanelRegistryProvider registry={panelRegistry}>
+      <>
       <div ref={setShellRoot} data-video-editor-instance={runtime.instanceScope?.instanceId ?? ''} tabIndex={-1} onFocusCapture={activateInstance} onPointerDownCapture={() => {
         activateInstance();
         if (!outerRef.current?.contains(document.activeElement)) outerRef.current?.focus({ preventScroll: true });
@@ -1007,7 +1016,7 @@ function TimelineEditorShellCoreComponent({
                     activeTab: condensedRightPanel,
                     onTabChange: setCondensedRightPanel,
                     content: <div className="relative min-h-0 flex-1" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')}>
-                      <PreviewPanel surface={previewPanelSurface} panelClassName="rounded-none border-0 bg-transparent" surfaceClassName="bg-[var(--video-editor-stage-bg)]" />
+                      <PreviewPanel surface={previewSurface} panelClassName="rounded-none border-0 bg-transparent" surfaceClassName="bg-[var(--video-editor-stage-bg)]" />
                     </div>,
                   }}
                   onOpenExtensionManager={openExtensionManager}
@@ -1146,7 +1155,7 @@ function TimelineEditorShellCoreComponent({
 
             <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: '1' }}>
               {previewOverlay}
-              <PreviewPanel surface={previewPanelSurface} />
+              <PreviewPanel surface={previewSurface} />
             </div>
 
             {hasCustomRightPanelSlot && (
@@ -1206,7 +1215,8 @@ function TimelineEditorShellCoreComponent({
           onOpenChange={setIsCommandPaletteOpen}
         />
       )}
-    </>
+      </>
+    </PanelRegistryProvider>
   );
 }
 

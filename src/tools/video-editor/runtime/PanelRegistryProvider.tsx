@@ -11,6 +11,7 @@
 import {
   createContext,
   useContext,
+  useMemo,
   useSyncExternalStore,
   type ReactNode,
   type RefCallback,
@@ -53,8 +54,22 @@ export function usePanelRegistry(): PanelSlotRegistryApi {
 /** Every registered panel id, in registration order. Re-renders on change. */
 export function usePanelIds(): readonly string[] {
   const registry = usePanelRegistry();
-  const snapshot = useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot);
-  return snapshot.panels.map((panel) => panel.panelId);
+  return usePanelIdsFrom(registry);
+}
+
+/**
+ * The registered panel ids against a registry the caller owns. The shell
+ * creates the registry itself, so it cannot read it through its own provider
+ * context; this is how its `panelIds.map(<PreviewPanelHost>)` stays reactive
+ * when a panel is registered or unregistered later (Plan 24 LW-2 §1.4).
+ */
+export function usePanelIdsFrom(registry: PanelSlotRegistryApi | null): readonly string[] {
+  const snapshot = useSyncExternalStore(
+    registry ? registry.subscribe : NOOP_SUBSCRIBE,
+    registry ? registry.getSnapshot : emptySnapshot,
+    registry ? registry.getSnapshot : emptySnapshot,
+  );
+  return useMemo(() => snapshot.panels.map((panel) => panel.panelId), [snapshot]);
 }
 
 /** The registry snapshot, for callers that need more than the ids. */

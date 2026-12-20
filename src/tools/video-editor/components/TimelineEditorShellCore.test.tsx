@@ -265,7 +265,13 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurfa
     React.useEffect(() => { __playerMount(); return () => { __playerUnmount(); }; }, []);
     return <div data-testid="preview-portal" data-playing={String(playing)} onClick={() => setPlaying(!playing)}>Preview portal</div>;
   }
-  return { useVideoEditorPreviewSurface: () => ({ slotRef: { current: null }, portal: <Player /> }) };
+  // The shell now reads layout metadata (no portal) while `PreviewPanelHost`
+  // renders the portal; both come from this module. Setup-only restatement of
+  // the LW-2 seam — no assertion's meaning changes (orchestrator ruling).
+  return {
+    useVideoEditorPreviewSurface: () => ({ slotRef: { current: null }, portal: <Player /> }),
+    usePreviewPanelMetadata: () => ({ slotRef: { current: null }, portal: null, hasConfig: false }),
+  };
 });
 
 vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx', () => ({

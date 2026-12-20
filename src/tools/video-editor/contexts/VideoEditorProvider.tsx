@@ -60,7 +60,7 @@ import { buildVideoEditorLightboxMedia } from '@/tools/video-editor/lib/video-ed
 import { getAssetResolvedSource } from '@/tools/video-editor/lib/asset-registry.ts';
 import { loadGenerationForLightbox } from '@/tools/video-editor/lib/generation-utils.ts';
 import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
-import { useTimelineConfigVersion, useTimelineEditorData } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useSafeTimelineStoreValue, useTimelineConfigVersion, useTimelineEditorData } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useEffectResources } from '@/tools/video-editor/hooks/useEffectResources.ts';
 import { useSequenceResources } from '@/tools/video-editor/hooks/useSequenceResources.ts';
 import { getPinnedTimelineElementDescriptors } from '@/tools/video-editor/runtime/pinned-element-source.ts';
@@ -243,6 +243,9 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
   const timelineWritable = timelineEditability?.checkTimeline?.().allowed !== false;
   const allClips = useTimelineClipsForAttachments();
   const { data, resolvedConfig, selectedClipIds } = useTimelineEditorData();
+  // The focused panel the agent resolves *"fullscreen that"* against (Plan 24
+  // LW-2 §2); re-registers only when focus moves, never on the playhead tick.
+  const focusedPanelId = useSafeTimelineStoreValue((state) => state.playback.focusedPanelId) ?? null;
   const timelineHead = useRef(data?.head);
   timelineHead.current = data?.head;
   const effectCatalog = useEffectResources();
@@ -385,12 +388,13 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
       elementContext,
       elementOperationAdapter,
       liveSceneOperationPort: operationsEnabled && timelineWritable ? liveSceneOperationPort : undefined,
+      focusedPanelId,
     });
     chatRegistration.current = {
       register: registerTimeline, unregister: unregisterTimeline,
       release: typeof release === 'function' ? release : unregisterTimeline,
     };
-  }, [elementContext, elementOperationAdapter, liveSceneOperationPort, operationsEnabled, timelineWritable, project.projectId, project.projectSlug, registerTimeline, timelineId, timelineName, timelineSummary, unregisterTimeline]);
+  }, [elementContext, elementOperationAdapter, focusedPanelId, liveSceneOperationPort, operationsEnabled, timelineWritable, project.projectId, project.projectSlug, registerTimeline, timelineId, timelineName, timelineSummary, unregisterTimeline]);
 
   return null;
 }
@@ -1072,6 +1076,7 @@ function VideoEditorProviderInstance({
     elementContext?: AgentChatEditorContext['elementContext'];
     elementOperationAdapter?: AgentChatEditorContext['elementOperationAdapter'];
     liveSceneOperationPort?: AgentChatEditorContext['liveSceneOperationPort'];
+    focusedPanelId?: AgentChatEditorContext['focusedPanelId'];
   }) => {
     return agentChatRegistry.register({
       timelineId: value.timelineId,
@@ -1082,6 +1087,7 @@ function VideoEditorProviderInstance({
             projectSlug: value.projectSlug ?? null,
             timelineId: value.timelineId,
             timelineName: value.timelineName ?? null,
+            focusedPanelId: value.focusedPanelId ?? null,
             ...(value.timelineId ? {
               timelineSummary: value.timelineSummary,
               elementContext: value.elementContext,

@@ -21,7 +21,7 @@ import { activateTimelineClipData, editorReplaceTimelineSelection } from '@/shar
 import { usePanesStore } from '@/shared/state/panesStore.ts';
 import { useAgentChatActions, useOptionalAgentChatBridge } from '@/shared/contexts/AgentChatContext.tsx';
 import { PreviewPanel } from '@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx';
-import { useVideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import { usePreviewPanelMetadata } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
 import { PropertiesPanel } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx';
 import { ExtensionManager } from '@/tools/video-editor/components/ExtensionManager';
 import {
@@ -43,7 +43,7 @@ import {
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import { PANEL_PREVIEW_MAIN, createPanelSlotRegistry } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { PanelRegistryProvider } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PanelRegistryProvider, usePanelIdsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
@@ -564,12 +564,15 @@ function TimelineEditorShellCoreComponent({
     registry.register(PANEL_PREVIEW_MAIN);
     return registry;
   }, []);
-  const panelIds = panelRegistry.panelIds();
-  const previewSurface = useVideoEditorPreviewSurface({
+  // Reactive: a panel registered or unregistered later mounts/unmounts its
+  // shell-scope host (Plan 24 LW-2 §1.4 finding — the list must subscribe).
+  const panelIds = usePanelIdsFrom(panelRegistry);
+  // Metadata only: the portal is owned by the shell-scope `PreviewPanelHost`
+  // below, so the shell must not resolve the composition or subscribe to
+  // `currentTime` a second time just to discard the portal.
+  const previewSurface = usePreviewPanelMetadata({
     panelId: PANEL_PREVIEW_MAIN,
     registry: panelRegistry,
-    compact: condensed,
-    touchChrome,
   });
 
   const {

@@ -29,6 +29,8 @@ export type AstridAgentContextSnapshot = {
   editor: {
     tool: 'video-editor';
     deep_link: string | null;
+    /** The panel an utterance like *"fullscreen that"* resolves to (Plan 24 LW-2 §2). */
+    focused_panel_id: string | null;
   };
   selection?: {
     clip_ids: string[];
@@ -124,6 +126,9 @@ export function buildAstridAgentContextSnapshot(
     editor: {
       tool: 'video-editor',
       deep_link: editorContext.deepLink !== undefined ? editorContext.deepLink : currentDeepLink(),
+      // The focused panel an utterance like *"fullscreen that"* resolves to
+      // (Plan 24 LW-2 §2). `null` means no panel holds focus.
+      focused_panel_id: editorContext.focusedPanelId ?? null,
     },
     ...(assets.length > 0
       ? {

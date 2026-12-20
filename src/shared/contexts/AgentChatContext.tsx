@@ -14,6 +14,11 @@ export type AgentChatEditorContext = {
   timelineId: string | null;
   timelineName: string | null;
   deepLink?: string | null;
+  /**
+   * The panel an agent utterance like *"cut here"* or *"fullscreen that"*
+   * resolves against (Plan 24 LW-2 §2); null when no panel holds focus.
+   */
+  focusedPanelId?: string | null;
   /** Compact, host-owned timeline facts for agent scope display and prompts. */
   timelineSummary?: {
     configVersion: number;

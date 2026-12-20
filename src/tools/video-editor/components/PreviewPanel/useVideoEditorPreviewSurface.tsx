@@ -179,3 +179,44 @@ export function useVideoEditorPreviewSurface({
   }), [activeRegistry, panelId, portal, previewConfig, slotRef, lifecycle, hidden, previewRef, playerContainerRef,
     compositionResolution.placementFindings]);
 }
+
+/**
+ * The panel's layout metadata without its portal (Plan 24 `LW-2` §1.4).
+ *
+ * A layout owner (the shell) needs to place and gate a panel it does not itself
+ * render: the mount point, the config gate and the placement findings. The
+ * portal itself is owned by the shell-scope `PreviewPanelHost`, so calling the
+ * full surface hook here would resolve the composition and subscribe to
+ * `currentTime` a second time only to discard `portal`. This returns the same
+ * shape with `portal: null` and no playback subscription.
+ */
+export function usePreviewPanelMetadata({
+  panelId = PANEL_PREVIEW_MAIN,
+  registry,
+}: {
+  panelId?: string;
+  /** The owning registry when the caller provides it (the shell creates it). */
+  registry?: PanelSlotRegistryApi;
+} = {}): VideoEditorPreviewSurface {
+  const resolvedConfig = useTimelineDataSelector((timeline) => timeline.resolvedConfig);
+  const compositionResolution = useVideoEditorPreviewComposition(resolvedConfig);
+  const contextRegistry = useOptionalPanelRegistry();
+  const activeRegistry = registry ?? contextRegistry;
+  const slot = usePanelSlotFrom(activeRegistry, panelId);
+  if (!slot) {
+    throw new Error('usePreviewPanelMetadata needs a PanelRegistryProvider or an explicit registry.');
+  }
+  return useMemo(() => ({
+    panelId,
+    slotRef: slot.slotRef,
+    portal: null,
+    hasConfig: Boolean(compositionResolution.config),
+    lifecycle: slot.lifecycle,
+    hidden: slot.hidden,
+    previewRef: slot.previewRef,
+    playerContainerRef: slot.playerContainerRef,
+    setLifecycle: (next: PanelLifecycle) => activeRegistry?.setLifecycle(panelId, next),
+    placementFindings: compositionResolution.placementFindings,
+  }), [activeRegistry, panelId, slot.slotRef, slot.lifecycle, slot.hidden, slot.previewRef, slot.playerContainerRef,
+    compositionResolution.config, compositionResolution.placementFindings]);
+}

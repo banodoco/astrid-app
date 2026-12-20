@@ -22,11 +22,13 @@ import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegi
  */
 export const NO_PREVIEW_REF: RefObject<PreviewHandle> = { current: null };
 
-export function useFocusedPreviewHandle(): {
+export interface FocusedPreviewHandle {
   panelId: string;
   previewRef: RefObject<PreviewHandle>;
   playerContainerRef: RefObject<HTMLDivElement>;
-} | null {
+}
+
+export function useFocusedPreviewHandle(): FocusedPreviewHandle | null {
   // The safe reader keeps this hook's documented null contract: no editor
   // mounted means no focused panel, and callers fall back to the inert ref.
   const focusedPanelId = useSafeTimelineStoreValue((state) => state.playback.focusedPanelId);

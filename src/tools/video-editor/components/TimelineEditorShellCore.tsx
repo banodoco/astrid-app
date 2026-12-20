@@ -258,6 +258,75 @@ function getInspectorTargetForSelection(
   return { kind: 'timeline' };
 }
 
+/**
+ * Everything `useKeyboardShortcuts` needs except the three whole-player commands,
+ * which resolve their target from inside the registry provider.
+ */
+interface ShellKeyboardShortcutBindings {
+  hasSelectedClip: boolean;
+  canMoveSelectedClipToTrack: boolean;
+  selectedClipIds: ReadonlySet<string>;
+  moveSelectedClipsToTrack: (direction: 'up' | 'down', selectedClipIds: ReadonlySet<string>) => void;
+  nudgeSelectedClipsInTime: (deltaSeconds: number) => void;
+  undo: () => void;
+  redo: () => void;
+  selectAllClips: () => void;
+  toggleMute: () => void;
+  splitSelectedClip: () => void;
+  deleteSelectedClip: () => void;
+  clearSelection: () => void;
+}
+
+/**
+ * The editor's keyboard bindings, mounted *inside* the panel registry provider.
+ *
+ * React context flows down, never up: `useFocusedPreviewHandle()` called in the
+ * shell body — above the provider the shell itself returns — reads no registry,
+ * so play/pause, Full Screen and the relative seeks would all command
+ * `NO_PREVIEW_REF` and be silent no-ops while the shell looked healthy. This
+ * child sits inside the provider, so those callbacks command the focused
+ * panel's real player handle.
+ */
+function ShellKeyboardShortcuts({
+  hasSelectedClip,
+  canMoveSelectedClipToTrack,
+  selectedClipIds,
+  moveSelectedClipsToTrack,
+  nudgeSelectedClipsInTime,
+  undo,
+  redo,
+  selectAllClips,
+  toggleMute,
+  splitSelectedClip,
+  deleteSelectedClip,
+  clearSelection,
+}: ShellKeyboardShortcutBindings): null {
+  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
+  const timelineStore = useTimelineStoreApi();
+
+  useKeyboardShortcuts({
+    hasSelectedClip,
+    canMoveSelectedClipToTrack,
+    selectedClipIds,
+    moveSelectedClipsToTrack,
+    nudgeSelectedClipsInTime,
+    undo,
+    redo,
+    selectAllClips,
+    toggleMute,
+    splitSelectedClip,
+    deleteSelectedClip,
+    clearSelection,
+    togglePlayPause: () => previewRef.current?.togglePlayPause(),
+    toggleFullscreen: () => previewRef.current?.toggleFullscreen(),
+    seekRelative: (deltaSeconds) => previewRef.current?.seek(Math.max(
+      0,
+      timelineStore.getState().playback.currentTime + deltaSeconds,
+    )),
+  });
+  return null;
+}
+
 function TimelineEditorShellCoreComponent({
   timelineId,
   renderTimeline,
@@ -284,8 +353,6 @@ function TimelineEditorShellCoreComponent({
   const editorData = useTimelineEditorData();
   const editorOps = useTimelineEditorOps();
   const chrome = useTimelineChromeContext();
-  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
-  const timelineStore = useTimelineStoreApi();
   /** Phones and tablets share one touch editor; only desktop differs. */
   const touchChrome = editorData.deviceClass !== 'desktop';
   /** Extension activity region status events (placeholder state). */
@@ -407,27 +474,6 @@ function TimelineEditorShellCoreComponent({
       editorOps.applyEdit(mutation, { semantic: true });
     }
   }, [editorData.dataRef, editorData.selectedClipIds, editorData.selectedDataItems, editorOps]);
-
-  useKeyboardShortcuts({
-    hasSelectedClip: !editorData.selectedDataItems?.length && editorData.selectedClipIds.size > 0,
-    canMoveSelectedClipToTrack: !editorData.selectedDataItems?.length && editorData.selectedClipIds.size >= 1,
-    selectedClipIds: editorData.selectedClipIds,
-    moveSelectedClipsToTrack: editorOps.moveSelectedClipsToTrack,
-    nudgeSelectedClipsInTime: handleKeyboardTimeNudge,
-    undo: chrome.undo,
-    redo: chrome.redo,
-    selectAllClips: () => editorReplaceTimelineSelection(Object.keys(editorData.data?.meta ?? {}), runtime.agentSelectionOwner),
-    togglePlayPause: () => previewRef.current?.togglePlayPause(),
-    toggleFullscreen: () => previewRef.current?.toggleFullscreen(),
-    seekRelative: (deltaSeconds) => previewRef.current?.seek(Math.max(
-      0,
-      timelineStore.getState().playback.currentTime + deltaSeconds,
-    )),
-    toggleMute: () => { if (!editorData.selectedDataItems?.length) editorOps.handleToggleMuteClips([...editorData.selectedClipIds]); },
-    splitSelectedClip: () => { if (!editorData.selectedDataItems?.length) editorOps.handleSplitSelectedClip(); },
-    deleteSelectedClip: handleKeyboardDelete,
-    clearSelection: editorOps.clearSelection,
-  });
 
   const outputResolution = editorData.resolvedConfig?.output?.resolution;
   const aspectRatio = useMemo(() => {
@@ -980,6 +1026,22 @@ function TimelineEditorShellCoreComponent({
   return (
     <PanelRegistryProvider registry={panelRegistry}>
       <>
+      {/* Mounted inside the provider on purpose: the transport shortcuts resolve
+          the focused panel's player from the registry context this provider owns. */}
+      <ShellKeyboardShortcuts
+        hasSelectedClip={!editorData.selectedDataItems?.length && editorData.selectedClipIds.size > 0}
+        canMoveSelectedClipToTrack={!editorData.selectedDataItems?.length && editorData.selectedClipIds.size >= 1}
+        selectedClipIds={editorData.selectedClipIds}
+        moveSelectedClipsToTrack={editorOps.moveSelectedClipsToTrack}
+        nudgeSelectedClipsInTime={handleKeyboardTimeNudge}
+        undo={chrome.undo}
+        redo={chrome.redo}
+        selectAllClips={() => editorReplaceTimelineSelection(Object.keys(editorData.data?.meta ?? {}), runtime.agentSelectionOwner)}
+        toggleMute={() => { if (!editorData.selectedDataItems?.length) editorOps.handleToggleMuteClips([...editorData.selectedClipIds]); }}
+        splitSelectedClip={() => { if (!editorData.selectedDataItems?.length) editorOps.handleSplitSelectedClip(); }}
+        deleteSelectedClip={handleKeyboardDelete}
+        clearSelection={editorOps.clearSelection}
+      />
       <div ref={setShellRoot} data-video-editor-instance={runtime.instanceScope?.instanceId ?? ''} tabIndex={-1} onFocusCapture={activateInstance} onPointerDownCapture={() => {
         activateInstance();
         if (!outerRef.current?.contains(document.activeElement)) outerRef.current?.focus({ preventScroll: true });

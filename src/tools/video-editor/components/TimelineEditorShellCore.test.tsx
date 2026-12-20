@@ -9,6 +9,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import type { ReactNode } from 'react';
 import type { VideoEditorRenderContext } from '@/tools/video-editor/runtime/extensionSurface';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import type * as KeyboardShortcutsModule from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import type * as PanelRegistryModule from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import type * as ReactModule from 'react';
 
 // ---------------------------------------------------------------------------
 // Mutable slot renderer registry for fine-grained test control
@@ -46,9 +51,26 @@ let __conflictDialog: Record<string, unknown> = {};
 /** Interaction mode reported by the mocked timeline store. */
 let __interactionMode: 'browse' | 'select' | 'move' | 'trim' | 'precision' = 'browse';
 const __seek = vi.fn();
+const __togglePlayPause = vi.fn();
+const __toggleFullscreen = vi.fn();
 const __playerMount = vi.fn();
 const __playerUnmount = vi.fn();
-const __previewRef = { current: { togglePlayPause: vi.fn(), seek: __seek } };
+/**
+ * The recording player handle: every transport command the shell sends lands
+ * here. The mounted player attaches it to the ref the real panel registry hands
+ * out for `preview:main`, so a test can dispatch a real key and see whether the
+ * mounted player was reached.
+ */
+const __playerHandle: PreviewHandle = {
+  seek: __seek,
+  play: vi.fn(),
+  pause: vi.fn(),
+  togglePlayPause: __togglePlayPause,
+  toggleFullscreen: __toggleFullscreen,
+  isPlaying: false,
+};
+/** That registry-backed ref: populated on mount, cleared when the player unmounts. */
+const __previewRef: { current: PreviewHandle | null } = { current: null };
 let __playback = {
   currentTime: 0,
   previewRef: __previewRef,
@@ -149,24 +171,21 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
     useTimelineStoreApiSafe: () => null,
     useProposalRuntimeFromStoreSafe: () => null,
     useProposalImportDiagnosticsFromStoreSafe: () => null,
-    // No provider store is mounted in this harness, so the safe reader keeps
-    // its documented null contract (matches `useTimelineStoreApiSafe: () => null`).
-    useSafeTimelineStoreValue: () => null,
+    // No provider store is mounted in this harness, so the safe reader applies
+    // the selector to a stand-in state carrying the one slice the focused-handle
+    // hook reads, and keeps its documented null contract for every other slice
+    // (matches `useTimelineStoreApiSafe: () => null`). Focus *resolution* is not
+    // mocked: the real hook still resolves the panel through the shell's own
+    // registry, which is the path this file exists to exercise.
+    useSafeTimelineStoreValue: (selector: (state: { playback: { focusedPanelId: string | null } }) => unknown) =>
+      selector({ playback: { focusedPanelId: PANEL_PREVIEW_MAIN } }) ?? null,
   });
 });
 
 // LW-2 §2: the shell resolves whole-player commands through the focused panel,
-// not the store singleton. This harness mounts one preview, so the focused
-// handle is that preview's ref (`__previewRef`) — the assertion's meaning is
-// unchanged, only its source.
-vi.mock('@/tools/video-editor/hooks/useFocusedPreviewHandle.ts', () => ({
-  NO_PREVIEW_REF: { current: null },
-  useFocusedPreviewHandle: () => ({
-    panelId: 'preview:main',
-    previewRef: __previewRef,
-    playerContainerRef: { current: null },
-  }),
-}));
+// not the store singleton. The real `useFocusedPreviewHandle` is deliberately
+// NOT mocked here — the mounted player attaches `__playerHandle` to the ref the
+// shell's own registry hands out for `PANEL_PREVIEW_MAIN`.
 
 // AppHeader sits inside the real shell in these tests, but its Runtime
 // connection state belongs to the app-level provider and is outside this
@@ -184,9 +203,13 @@ vi.mock('@/tools/video-editor/components/ProposalPanel/ProposalPanel.tsx', () =>
       : null,
 }));
 
-vi.mock('@/tools/video-editor/hooks/useKeyboardShortcuts.ts', () => ({
-  useKeyboardShortcuts: vi.fn(),
-}));
+// A pass-through spy, not a stub: the real hook still registers its window
+// listener, so a dispatched key travels the whole path to the mounted player,
+// while tests that inspect the bound options keep reading them from `mock.calls`.
+vi.mock('@/tools/video-editor/hooks/useKeyboardShortcuts.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof KeyboardShortcutsModule>();
+  return { ...actual, useKeyboardShortcuts: vi.fn(actual.useKeyboardShortcuts) };
+});
 
 vi.mock('@/tools/video-editor/hooks/useTimelineRealtime.ts', () => ({
   useTimelineRealtime: () => ({
@@ -259,17 +282,33 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx', () => (
 }));
 
 vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx', async () => {
-  const React = await vi.importActual<typeof import('react')>('react');
-  function Player() {
+  const React = await vi.importActual<typeof ReactModule>('react');
+  const { useOptionalPanelRegistry, usePanelSlotFrom } = await vi.importActual<PanelRegistryModule>(
+    '@/tools/video-editor/runtime/PanelRegistryProvider.tsx',
+  );
+  /**
+   * The mounted player, standing in for `<RemotionPreview>`: it attaches the
+   * recording handle to the ref the *real* registry hands out for its own
+   * panel, which is exactly the ref `useFocusedPreviewHandle` resolves.
+   */
+  function Player({ previewRef }: { previewRef?: { current: PreviewHandle | null } | null }) {
     const [playing, setPlaying] = React.useState(false);
-    React.useEffect(() => { __playerMount(); return () => { __playerUnmount(); }; }, []);
+    React.useEffect(() => {
+      if (!previewRef) return undefined;
+      previewRef.current = __playerHandle;
+      __playerMount();
+      return () => { previewRef.current = null; __playerUnmount(); };
+    }, [previewRef]);
     return <div data-testid="preview-portal" data-playing={String(playing)} onClick={() => setPlaying(!playing)}>Preview portal</div>;
   }
   // The shell now reads layout metadata (no portal) while `PreviewPanelHost`
   // renders the portal; both come from this module. Setup-only restatement of
   // the LW-2 seam — no assertion's meaning changes (orchestrator ruling).
   return {
-    useVideoEditorPreviewSurface: () => ({ slotRef: { current: null }, portal: <Player /> }),
+    useVideoEditorPreviewSurface: ({ panelId = PANEL_PREVIEW_MAIN }: { panelId?: string } = {}) => {
+      const slot = usePanelSlotFrom(useOptionalPanelRegistry(), panelId);
+      return { slotRef: { current: null }, portal: <Player previewRef={slot?.previewRef} /> };
+    },
     usePreviewPanelMetadata: () => ({ slotRef: { current: null }, portal: null, hasConfig: false }),
   };
 });
@@ -437,6 +476,33 @@ describe('TimelineEditorShellCore surface slots', () => {
     const options = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)![0];
     options.seekRelative(1);
     expect(__seek).toHaveBeenCalledWith(3.5);
+  });
+
+  // RS1.4: the shortcut callbacks are bound inside the panel registry provider,
+  // so the focused panel's real player is what they command. Nothing here mocks
+  // focus resolution — the registry is the shell's own, the hook is the real one,
+  // and the mounted player attaches the recording handle to that registry.
+  it('reaches the mounted player once for Space, F and both relative seeks', () => {
+    const view = render(<TimelineEditorShellCore timelineId="test-timeline" />);
+    expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
+    // The mounted player attached its handle to the shell's own registry ref, and
+    // the real shortcut path (dispatched below) reaches it — nothing here mocks
+    // focus resolution, so a shell that resolved NO_PREVIEW_REF would stay silent.
+    expect(__playerMount).toHaveBeenCalledTimes(1);
+
+    act(() => __setPlaybackTime(5));
+    const shell = view.container.querySelector('[data-video-editor-instance]') as HTMLElement;
+
+    fireEvent.keyDown(shell, { key: ' ', code: 'Space' });
+    fireEvent.keyDown(shell, { key: 'f' });
+    fireEvent.keyDown(shell, { key: 'ArrowLeft' });
+    fireEvent.keyDown(shell, { key: 'ArrowRight' });
+
+    expect(__togglePlayPause).toHaveBeenCalledTimes(1);
+    expect(__toggleFullscreen).toHaveBeenCalledTimes(1);
+    expect(__seek).toHaveBeenCalledTimes(2);
+    expect(__seek).toHaveBeenNthCalledWith(1, 4);
+    expect(__seek).toHaveBeenNthCalledWith(2, 6);
   });
 
   // ---- Shell grid row alignment ---------------------------------------------

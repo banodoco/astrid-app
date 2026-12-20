@@ -4,7 +4,8 @@ import type { DataLaneView } from '@/tools/video-editor/data/typed/envelope.ts';
 import { buildTimelineRowLayout, resolveTimelineLaneHeight } from '@/tools/video-editor/lib/timeline-row-layout.ts';
 import { publishTimelineRowLayout } from '@/tools/video-editor/lib/drop-position.ts';
 import { PANEL_TIMELINE } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { usePanelPlayerHandles } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { useOptionalPanelSlot } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
 import React, {
   useContext,
@@ -421,8 +422,11 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       .map((lane) => ({ ...lane, height: resolveTimelineLaneHeight(lane, rowHeight) })),
   } : null, [laneData, rowHeight, showDataLanes, showDataLanesByKind]);
   const { dataRef, selectedClipIdsRef, ops } = useTimelineMutableAdapters();
-  // This surface reads the playhead from its OWN panel's player handle.
-  const { previewRef } = usePanelPlayerHandles(panelId);
+  // This surface reads the playhead from its OWN panel's player handle. A
+  // canvas rendered without a registry (a focused unit test) keeps a local one.
+  const panelSlot = useOptionalPanelSlot(panelId);
+  const localPreviewRef = useRef<PreviewHandle>(null);
+  const previewRef = panelSlot?.previewRef ?? localPreviewRef;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const latestScrollMetricsRef = useRef({ scrollLeft: 0, scrollTop: 0, viewportWidth: 0 });
   const [overlayScrollContainer, setOverlayScrollContainer] = useState<HTMLDivElement | null>(null);

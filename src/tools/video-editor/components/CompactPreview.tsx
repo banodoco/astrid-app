@@ -1,10 +1,10 @@
 import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection.ts';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { ExternalLink, Plus } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { Slider } from '@/shared/components/ui/slider.tsx';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { getTimelineDurationInFrames } from '@/tools/video-editor/lib/config-utils.ts';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
 import {
@@ -13,7 +13,7 @@ import {
   useTimelinePlaybackContext,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { usePanelPlayerHandles } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { useOptionalPanelSlot } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { resolveCanonicalComposition } from '@/tools/video-editor/data/canonicalCompositionState.ts';
 
@@ -39,8 +39,13 @@ export function CompactPreviewCore({ timelineId, onCreateTimeline, onOpenEditor 
   const previewConfig = compositionResolution.config;
   const { saveStatus } = useTimelineChromeContext();
   const { currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
-  // The compact surface is its own panel: it owns its player handles.
-  const { previewRef, playerContainerRef } = usePanelPlayerHandles(PANEL_PREVIEW_MAIN);
+  // The compact surface is its own panel: it owns its player handles, and
+  // keeps local ones when it renders outside a registry.
+  const panelSlot = useOptionalPanelSlot(PANEL_PREVIEW_MAIN);
+  const localPreviewRef = useRef<PreviewHandle>(null);
+  const localPlayerContainerRef = useRef<HTMLDivElement>(null);
+  const previewRef = panelSlot?.previewRef ?? localPreviewRef;
+  const playerContainerRef = panelSlot?.playerContainerRef ?? localPlayerContainerRef;
 
   const totalSeconds = useMemo(() => {
     if (!previewConfig) {

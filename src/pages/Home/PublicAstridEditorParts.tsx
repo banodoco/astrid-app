@@ -1,10 +1,9 @@
-import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, type ReactNode, type RefObject } from 'react';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
 import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
-import { useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 
 function usePublicAstridTimelineObservations() {
@@ -58,22 +57,25 @@ class InspectorChunkBoundary extends Component<{children: ReactNode; active: boo
  * Mount these siblings under one PublicAstridEditorProvider. The heavy parts are memoised: they read their
  * data from context, so switching App/Agent (which re-renders the mounted editor) doesn't re-render them.
  */
-export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet}: {transportOutlet: HTMLElement | null}) {
+export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet, previewRef, playerContainerRef}: {
+  transportOutlet: HTMLElement | null;
+  // The standalone public surface owns its player handles; the mount point creates them
+  // once and shares them with the playback coordinator.
+  previewRef: RefObject<PreviewHandle>;
+  playerContainerRef: RefObject<HTMLDivElement>;
+}) {
   const example = usePublicAstridExample();
   const {resolvedConfig} = useTimelineEditorData();
   const {currentTime, onPreviewTimeUpdate} = useTimelinePlaybackContext();
-  // Whole-player commands resolve through the panel the artist is working in; the store
-  // no longer owns a single preview ref.
-  const focused = useFocusedPreviewHandle();
   if (!resolvedConfig) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
   return (
     <RemotionPreview
-      ref={focused?.previewRef}
+      ref={previewRef}
       config={resolvedConfig}
       initialTime={currentTime}
       currentTime={currentTime}
       onTimeUpdate={onPreviewTimeUpdate}
-      playerContainerRef={focused?.playerContainerRef}
+      playerContainerRef={playerContainerRef}
       transportOutlet={transportOutlet}
       touchChrome
       // The staged homepage sizes its transport for jump and play.
@@ -109,11 +111,13 @@ export function PublicAstridInitialSelection() {
 }
 
 /** The preview stays live across App/Agent; only an inactive page lifecycle pauses it. */
-export function PublicAstridPlaybackCoordinator({active = true}: {audience: 'app' | 'agent'; active?: boolean}) {
-  const focused = useFocusedPreviewHandle();
-  const previewRef = focused?.previewRef;
+export function PublicAstridPlaybackCoordinator({active = true, previewRef}: {
+  audience: 'app' | 'agent';
+  active?: boolean;
+  previewRef: RefObject<PreviewHandle>;
+}) {
   useLayoutEffect(() => {
-    if (!active) previewRef?.current?.pause();
+    if (!active) previewRef.current?.pause();
   }, [active, previewRef]);
   return null;
 }

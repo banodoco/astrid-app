@@ -215,7 +215,8 @@ function PreviewPanelComponent({
         </div>
         {footer ? <div className="border-t border-border px-3 py-2">{footer}</div> : null}
       </div>
-      {surface.portal}
+      {/* The player portal is owned by the shell-scope `PreviewPanelHost`
+          (Plan 24 LW-2 §1.3), so a layout move never remounts it. */}
     </>
   );
 }

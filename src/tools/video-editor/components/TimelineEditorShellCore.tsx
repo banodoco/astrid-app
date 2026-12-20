@@ -44,6 +44,7 @@ import {
 import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import { PANEL_PREVIEW_MAIN, createPanelSlotRegistry } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
 import { useTimelineRealtime } from '@/tools/video-editor/hooks/useTimelineRealtime.ts';
@@ -557,7 +558,13 @@ function TimelineEditorShellCoreComponent({
 
   // Amendment 3 — the registry owns panel instances, the shell owns the layout.
   // Created here (App-local, owner Move C) and never joined to the provider store.
-  const panelRegistry = useMemo(() => createPanelSlotRegistry(), []);
+  const panelRegistry = useMemo(() => {
+    const registry = createPanelSlotRegistry();
+    // LW-2 hosts one preview panel; LW-3 adds side-by-side panels to this list.
+    registry.register(PANEL_PREVIEW_MAIN);
+    return registry;
+  }, []);
+  const panelIds = panelRegistry.panelIds();
   const previewSurface = useVideoEditorPreviewSurface({
     panelId: PANEL_PREVIEW_MAIN,
     registry: panelRegistry,
@@ -954,7 +961,6 @@ function TimelineEditorShellCoreComponent({
     </>
   );
 
-  const previewPortal = previewSurface.portal;
 
   return (
     <PanelRegistryProvider registry={panelRegistry}>
@@ -1197,7 +1203,10 @@ function TimelineEditorShellCoreComponent({
 
         {!mobileSinglePane && reservedSlots}
       </div>
-      {previewPortal}
+      {/* Shell-owned portals, one per registered panel (Plan 24 LW-2 §1.3/§1.4). */}
+      {panelIds.map((id) => (
+        <PreviewPanelHost key={id} panelId={id} compact={condensed} touchChrome={touchChrome} />
+      ))}
       {/* Extension-contributed dialog slot */}
       {dialogsSlot}
       <Dialog open={isExtensionManagerOpen} onOpenChange={setIsExtensionManagerOpen}>

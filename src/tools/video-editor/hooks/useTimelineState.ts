@@ -614,7 +614,14 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
   // Non-null alias: closures below (effects, memo bodies) lose the narrowing
   // that the lazy-init guard above establishes on `storeRef.current`.
   const store = storeRef.current;
-  const playback = useTimelinePlayback();
+  // Plan 24 `RS1.5` — the seek target is resolved at call time from the App-local
+  // store, which the mounted surface populates. Capturing a ref here (above the
+  // shell-owned registry) would freeze the empty placeholder.
+  const resolvePreviewHandle = useCallback(
+    () => store.getState().focusedPreviewResolver?.() ?? null,
+    [store],
+  );
+  const playback = useTimelinePlayback({ resolvePreviewHandle });
   const preferences = useEditorPreferences(runtime.timelineId, viewportWidth, { persist: isDataProviderPersistenceEnabled(runtime.provider) });
   const resolveAssetUrl = useCallback(async (file: string) => {
     if (runtime.assetResolver) {

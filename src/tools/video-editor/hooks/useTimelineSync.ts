@@ -4,7 +4,16 @@ import type { TimelineCanvasHandle } from '@/tools/video-editor/types/timeline-c
 
 interface UseTimelineSyncOptions {
   timelineRef: React.RefObject<TimelineCanvasHandle>;
-  previewRef: React.RefObject<PreviewHandle>;
+  /**
+   * Resolves the focused panel's player handle at call time (Plan 24 `RS1.5`).
+   *
+   * The synchroniser runs above the shell-owned panel registry, so it cannot
+   * read the registry through React context; a captured ref would be the empty
+   * placeholder every time. The surface that owns the focused player publishes
+   * a resolver, and each seek reads it here so a click or drag always reaches
+   * the mounted player — and never a sibling that is not the target.
+   */
+  resolvePreviewHandle: () => PreviewHandle | null;
   setCurrentTime: React.Dispatch<React.SetStateAction<number>>;
   isSyncingFromPreview: React.MutableRefObject<boolean>;
   isSyncingFromTimeline: React.MutableRefObject<boolean>;
@@ -12,7 +21,7 @@ interface UseTimelineSyncOptions {
 
 export function useTimelineSync({
   timelineRef,
-  previewRef,
+  resolvePreviewHandle,
   setCurrentTime,
   isSyncingFromPreview,
   isSyncingFromTimeline,
@@ -43,18 +52,18 @@ export function useTimelineSync({
     }
 
     isSyncingFromTimeline.current = true;
-    previewRef.current?.seek(time);
+    resolvePreviewHandle()?.seek(time);
     setCurrentTime(time);
     requestAnimationFrame(() => {
       isSyncingFromTimeline.current = false;
     });
-  }, [isSyncingFromPreview, isSyncingFromTimeline, previewRef, setCurrentTime]);
+  }, [isSyncingFromPreview, isSyncingFromTimeline, resolvePreviewHandle, setCurrentTime]);
 
   const onClickTimeArea = useCallback((time: number) => {
-    previewRef.current?.seek(time);
+    resolvePreviewHandle()?.seek(time);
     setCurrentTime(time);
     return undefined;
-  }, [previewRef, setCurrentTime]);
+  }, [resolvePreviewHandle, setCurrentTime]);
 
   return { onPreviewTimeUpdate, onCursorDrag, onClickTimeArea };
 }

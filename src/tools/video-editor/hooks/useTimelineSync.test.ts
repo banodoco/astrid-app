@@ -8,12 +8,12 @@ describe('useTimelineSync', () => {
     const seek = vi.fn();
     const setCurrentTime = vi.fn();
     const timelineRef = { current: { setTime: vi.fn() } };
-    const previewRef = { current: { seek } };
+    const previewHandle = { seek };
     const isSyncingFromPreview = { current: false };
     const isSyncingFromTimeline = { current: false };
     const { result } = renderHook(() => useTimelineSync({
       timelineRef,
-      previewRef,
+      resolvePreviewHandle: () => previewHandle,
       setCurrentTime,
       isSyncingFromPreview,
       isSyncingFromTimeline,

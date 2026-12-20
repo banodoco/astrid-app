@@ -48,7 +48,7 @@ import {
   PANEL_PREVIEW_MAIN,
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { PanelRegistryProvider, usePanelIdsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
@@ -324,6 +324,30 @@ function ShellKeyboardShortcuts({
       timelineStore.getState().playback.currentTime + deltaSeconds,
     )),
   });
+  return null;
+}
+/**
+ * Plan 24 `RS1.5` — publish the focused panel's player handle to the App-local
+ * store, so the timeline synchroniser (which runs above this provider) can seek
+ * the mounted player on a ruler click or a cursor drag.
+ *
+ * Mounted inside the registry provider on purpose, for the same reason the
+ * transport shortcuts are: the resolver has to read the registry, and React
+ * context only flows down. The resolver reads the focused panel at call time,
+ * so it stays correct when focus moves without re-registering.
+ */
+function TimelineSeekTargetBridge(): null {
+  const store = useTimelineStoreApi();
+  const registry = useOptionalPanelRegistry();
+  useEffect(() => {
+    if (!registry) return;
+    const resolve = () => {
+      const panelId = store.getState().playback.focusedPanelId;
+      return panelId ? registry.previewRef(panelId).current : null;
+    };
+    store.getState().setFocusedPreviewResolver(resolve);
+    return () => store.getState().setFocusedPreviewResolver(null);
+  }, [registry, store]);
   return null;
 }
 
@@ -1042,6 +1066,9 @@ function TimelineEditorShellCoreComponent({
         deleteSelectedClip={handleKeyboardDelete}
         clearSelection={editorOps.clearSelection}
       />
+      {/* Plan 24 RS1.5 — same reason as the shortcuts above: the timeline seek
+          resolver reads the registry from this provider's context. */}
+      <TimelineSeekTargetBridge />
       <div ref={setShellRoot} data-video-editor-instance={runtime.instanceScope?.instanceId ?? ''} tabIndex={-1} onFocusCapture={activateInstance} onPointerDownCapture={() => {
         activateInstance();
         if (!outerRef.current?.contains(document.activeElement)) outerRef.current?.focus({ preventScroll: true });

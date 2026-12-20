@@ -3,7 +3,7 @@ import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/compon
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
-import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 
 function usePublicAstridTimelineObservations() {
@@ -116,6 +116,15 @@ export function PublicAstridPlaybackCoordinator({active = true, previewRef}: {
   active?: boolean;
   previewRef: RefObject<PreviewHandle>;
 }) {
+  // Plan 24 RS1.5 — the public surface owns its player ref, so it publishes the
+  // timeline seek target itself; the synchroniser runs above this ref.
+  const store = useTimelineStoreApiSafe();
+  useEffect(() => {
+    if (!store) return;
+    const resolve = () => previewRef.current;
+    store.getState().setFocusedPreviewResolver(resolve);
+    return () => store.getState().setFocusedPreviewResolver(null);
+  }, [previewRef, store]);
   useLayoutEffect(() => {
     if (!active) previewRef.current?.pause();
   }, [active, previewRef]);

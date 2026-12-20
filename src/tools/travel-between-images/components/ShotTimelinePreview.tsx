@@ -15,6 +15,7 @@ import { projectCanonicalComposition } from '@/tools/video-editor/data/shotCompo
 import { useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useTimelineChromeContext } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useTimelineEditorData } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { createTimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import { recordShotTimelinePhase, SHOT_TIMELINE_TIMING_EVENT, type ShotTimelineTimingDetail } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
@@ -163,6 +164,15 @@ function ShotTimelineEditorSurface({
   // carries one shared preview ref for every mounted player.
   const previewRef = useRef<PreviewHandle>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
+  // Plan 24 RS1.5 — the standalone shot surface owns its player ref, so it
+  // publishes the timeline seek target itself; the synchroniser runs above it.
+  const store = useTimelineStoreApiSafe();
+  useEffect(() => {
+    if (!store) return;
+    const resolve = () => previewRef.current;
+    store.getState().setFocusedPreviewResolver(resolve);
+    return () => store.getState().setFocusedPreviewResolver(null);
+  }, [previewRef, store]);
   const editorData = useTimelineEditorData();
   const activeConfig = editorData.resolvedConfig ?? config;
   // Resolved config is the visual/rendering model and may omit timeline-level

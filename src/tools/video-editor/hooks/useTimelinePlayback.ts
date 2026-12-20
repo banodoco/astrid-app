@@ -23,24 +23,30 @@ export interface UseTimelinePlaybackResult {
   formatTime: (time: number) => string;
 }
 
-export function useTimelinePlayback(): UseTimelinePlaybackResult {
+/**
+ * The App-local playback synchroniser.
+ *
+ * `resolvePreviewHandle` is read at every seek, so timeline scrubbing reaches
+ * whichever player currently holds focus (Plan 24 `RS1.5`). The hook itself
+ * runs above the shell-owned panel registry, so it must never capture a player
+ * ref: a ref captured here would always be the empty placeholder.
+ */
+export function useTimelinePlayback({ resolvePreviewHandle }: {
+  resolvePreviewHandle: () => PreviewHandle | null;
+}): UseTimelinePlaybackResult {
   const timelineRef = useRef<TimelineCanvasHandle>(null);
   const timelineWrapperRef = useRef<HTMLDivElement>(null);
   const isSyncingFromPreview = useRef(false);
   const isSyncingFromTimeline = useRef(false);
 
-  // The focused panel's player handle; the placeholder keeps the synchroniser's
-  // signature stable while no panel holds focus.
   const focused = useFocusedPreviewHandle();
-  const unfocusedPreviewRef = useRef<PreviewHandle>(null);
-  const previewRef = focused?.previewRef ?? unfocusedPreviewRef;
   const focusedPanelId = focused?.panelId ?? PANEL_PREVIEW_MAIN;
 
   const [currentTime, setCurrentTime] = useState(0);
 
   const { onPreviewTimeUpdate, onCursorDrag, onClickTimeArea } = useTimelineSync({
     timelineRef,
-    previewRef,
+    resolvePreviewHandle,
     setCurrentTime,
     isSyncingFromPreview,
     isSyncingFromTimeline,

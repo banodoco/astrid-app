@@ -37,6 +37,7 @@ import type { DataKindItemsHost } from '@/tools/video-editor/data-kinds/dataKind
 import type { PendingWorkRegistry } from '@/tools/video-editor/runtime/pendingWorkRegistry.ts';
 import type { ManagedObjectGuard } from '@/tools/video-editor/lib/managed-object-guard';
 import type { ProposalRuntime, ProposalImportDiagnostic } from '@/sdk/index';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 
 export interface TimelineAvailabilityState {
   mounted: boolean;
@@ -104,6 +105,17 @@ export interface TimelineStoreState extends TimelineStoreBootstrap {
   proposalRuntime: ProposalRuntime | null;
   managedObjectGuard: ManagedObjectGuard | null;
   proposalImportDiagnostics: ProposalImportDiagnosticsState | null;
+  /**
+   * Plan 24 `RS1.5` — resolves the focused panel's live player handle.
+   *
+   * The playback synchroniser runs above the shell-owned panel registry, so it
+   * cannot read the registry through React context. The surface that owns the
+   * focused player publishes its resolver here and every cursor drag or
+   * time-area click resolves the target at call time. `null` means no mounted
+   * player, and the seek is a no-op rather than an error.
+   */
+  focusedPreviewResolver: (() => PreviewHandle | null) | null;
+  setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => void;
   setMounted: (mounted: boolean) => void;
   setConfigVersion: (version: number) => void;
   syncDataSlice: (data: TimelineEditorDataContextValue) => void;
@@ -462,6 +474,12 @@ export function createTimelineStore(bootstrap?: Partial<TimelineStoreBootstrap>)
     timelineReader: null,
     configVersion: 0,
     proposalImportDiagnostics: null,
+    focusedPreviewResolver: null,
+    setFocusedPreviewResolver: (resolve) => {
+      set((state) => (
+        state.focusedPreviewResolver === resolve ? state : { focusedPreviewResolver: resolve }
+      ));
+    },
     setMounted: (mounted) => {
       set((state) => (
         state.availability.mounted === mounted

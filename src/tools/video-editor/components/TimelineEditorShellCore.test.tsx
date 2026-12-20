@@ -74,9 +74,13 @@ const __previewRef: { current: PreviewHandle | null } = { current: null };
 let __playback = {
   currentTime: 0,
   previewRef: __previewRef,
+  // The real slice always names the focused panel; the seek bridge reads it.
+  focusedPanelId: PANEL_PREVIEW_MAIN as string | null,
   formatTime: (time: number) => `${time.toFixed(1)}s`,
 };
 const __playbackListeners = new Set<() => void>();
+/** The bridge publishes its registry-backed seek resolver here (Plan 24 RS1.5). */
+let __focusedPreviewResolver: (() => PreviewHandle | null) | null = null;
 function __setPlaybackTime(currentTime: number) {
   __playback = { ...__playback, currentTime };
   __playbackListeners.forEach((listener) => listener());
@@ -166,7 +170,15 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
         () => selector(__playback),
       );
     },
-    useTimelineStoreApi: () => ({ getState: () => ({ playback: __playback }) }),
+    useTimelineStoreApi: () => ({
+      getState: () => ({
+        playback: __playback,
+        focusedPreviewResolver: __focusedPreviewResolver,
+        setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => {
+          __focusedPreviewResolver = resolve;
+        },
+      }),
+    }),
     // useDataLanes reads the provider-scoped item host through this; no store means no host.
     useTimelineStoreApiSafe: () => null,
     useProposalRuntimeFromStoreSafe: () => null,
@@ -451,6 +463,7 @@ describe('TimelineEditorShellCore surface slots', () => {
     vi.clearAllMocks();
     __playback = { ...__playback, currentTime: 0 };
     __playbackListeners.clear();
+    __focusedPreviewResolver = null;
     __clearSlotRenderers();
     __clearRuntimeContext();
     __deviceClass = 'desktop';
@@ -503,6 +516,26 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(__seek).toHaveBeenCalledTimes(2);
     expect(__seek).toHaveBeenNthCalledWith(1, 4);
     expect(__seek).toHaveBeenNthCalledWith(2, 6);
+  });
+  // RS1.5: the shell publishes a seek resolver for the timeline synchroniser,
+  // which runs above this provider and so cannot read the registry itself. The
+  // resolver must name the mounted player — a captured ref above the provider
+  // would be the empty placeholder, and scrubbing would update time silently.
+  it('publishes a seek resolver that reaches the mounted player and clears on unmount', () => {
+    const view = render(<TimelineEditorShellCore timelineId="test-timeline" />);
+    expect(__playerMount).toHaveBeenCalledTimes(1);
+    // The real registry handed this ref to the mounted player; nothing here
+    // mocks resolution, so a bridge that captured a stale ref would not match.
+    expect(__focusedPreviewResolver).not.toBeNull();
+    expect(__focusedPreviewResolver?.()).toBe(__playerHandle);
+
+    __focusedPreviewResolver?.()?.seek(7.5);
+    expect(__seek).toHaveBeenLastCalledWith(7.5);
+
+    // A removed player must leave no resolver behind, so a later scrub cannot
+    // command a detached subtree.
+    view.unmount();
+    expect(__focusedPreviewResolver).toBeNull();
   });
 
   // ---- Shell grid row alignment ---------------------------------------------

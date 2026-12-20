@@ -152,7 +152,7 @@ function OwnerChain() {
   const captures = useRef(new Set<number>());
   const sync = useTimelineSync({
     timelineRef,
-    previewRef,
+    resolvePreviewHandle: () => previewRef.current,
     setCurrentTime: setTime,
     isSyncingFromPreview: fromPreview,
     isSyncingFromTimeline: fromTimeline,

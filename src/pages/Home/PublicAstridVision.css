@@ -41,81 +41,13 @@
 }
 .astrid-vision-brand img { width: 30px; height: 30px; object-fit: contain; image-rendering: pixelated; transform: scale(1.9); }
 /* Manifesto */
-/*
- * The opening fills the first screen, whatever its size, with the headline and the juggler centred in it.
- * The bar sits above it (74px), so the section is one screen less the bar, and the same 74px of padding
- * below keeps the content centred on the whole screen rather than on the space under the bar. On a tall,
- * narrow screen (a portrait tablet) a whole screen would leave the content adrift, so it stops at 90vw.
- */
 .astrid-vision-manifesto {
   display: grid;
-  align-content: center;
-  min-height: min(calc(100svh - 74px), 90vw);
-  padding-bottom: 74px;
 }
 .astrid-vision-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: clamp(24px, 4vw, 56px);
-}
-/*
- * The juggler is drawn on a 65 x 100 art-pixel grid at an exact multiple (--px) so every art pixel stays
- * square. The three items are separate sprites that drift slowly on their own loops, just off the paws.
- */
-.astrid-vision-juggler {
-  --px: 4px;
-  position: relative;
-  justify-self: center;
-  width: calc(65 * var(--px));
-  height: calc(100 * var(--px));
-}
-.astrid-vision-juggler img { position: absolute; image-rendering: pixelated; }
-.astrid-vision-juggler-mink {
-  position: absolute;
-  left: calc(13 * var(--px));
-  top: calc(22 * var(--px));
-  width: calc(47 * var(--px));
-  height: calc(77 * var(--px));
-  background: url("/astrid-juggler-mink-poses.png") 0 0 / calc(47 * 3 * var(--px)) 100% no-repeat;
-  image-rendering: pixelated;
-  animation: astrid-vision-poses 4s step-end infinite;
-}
-/*
- * Three drawings from the top of the reach: paws up, a little higher, highest. He tips gently up, holds,
- * and settles back, stepping through the middle drawing each way.
- */
-@keyframes astrid-vision-poses {
-  0% { background-position-x: 0; }
-  35% { background-position-x: calc(-47 * var(--px)); }
-  45% { background-position-x: calc(-94 * var(--px)); }
-  85% { background-position-x: calc(-47 * var(--px)); }
-  95% { background-position-x: 0; }
-}
-.astrid-vision-juggled {
-  left: calc(var(--x) * var(--px));
-  top: calc(var(--y) * var(--px));
-  /* Two motions layered: a slow sideways wander of its own, and a lift that answers the paws. */
-  animation:
-    astrid-vision-wander var(--wander, 8.8s) ease-in-out infinite,
-    astrid-vision-buoy 4s ease-in-out var(--lag, .8s) infinite;
-}
-/*
- * Each item rises a beat after the paws do and sinks a beat after they settle, each a little later than
- * the one before, so they seem carried on the same breath rather than tied to the paws.
- */
-.astrid-vision-juggled[data-item="reel"] { width: calc(23 * var(--px)); --wander: 9.6s; --lag: .6s; }
-.astrid-vision-juggled[data-item="chip"] { width: calc(16 * var(--px)); --wander: 8.2s; --lag: .8s; }
-.astrid-vision-juggled[data-item="brush"] { width: calc(15 * var(--px)); --wander: 10.6s; --lag: 1s; }
-@keyframes astrid-vision-wander {
-  0%, 100% { translate: 0 0; }
-  35% { translate: calc(.6 * var(--px)) calc(-.4 * var(--px)); }
-  70% { translate: calc(-.5 * var(--px)) calc(.3 * var(--px)); }
-}
-/* He is at his highest from 1.8s to 3.4s of the 4s loop; the items peak just after he gets there. */
-@keyframes astrid-vision-buoy {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(calc(-2.4 * var(--px))); }
 }
 /* The closing rule. */
 .astrid-vision-end {
@@ -296,7 +228,6 @@
 .astrid-vision-tinkerer[data-animating] .astrid-vision-sparks { animation-play-state: running; }
 @keyframes astrid-vision-sparks { to { background-position-x: calc(-36 * 44 * var(--px)); } }
 @media (prefers-reduced-motion: reduce) {
-  .astrid-vision-juggled, .astrid-vision-juggler-mink { animation: none; }
   .astrid-vision-sparks { display: none; }
 }
 
@@ -399,21 +330,10 @@
 .astrid-vision-footer { padding-top: 0; }
 .astrid-vision { padding-bottom: clamp(40px, 6vw, 72px); }
 
-@media (min-width: 761px) and (max-width: 1000px) {
-  .astrid-vision-juggler { --px: 3px; }
-}
-@media (max-width: 900px) {
-}
 @media (max-width: 760px) {
-  .astrid-vision-hero { grid-template-columns: minmax(0, 1fr); }
-  /* The hero illustration sits below, so fit this opening to its copy instead of a screen. */
-  /* The mobile hero needs space to breathe below the sticky navigation. */
-  .astrid-vision-manifesto { min-height: 0; align-content: start; padding: clamp(34px, 6vw, 48px) 0 36px; }
   .astrid-vision-bar { padding-block: 16px; }
   .astrid-vision-hero-copy > .astrid-vision-eyebrow { margin-bottom: 14px; }
   .astrid-vision-lead { margin-top: 16px; }
-  /* On a phone the headline leads; the minks further down carry the character. */
-  .astrid-vision-juggler { display: none; }
   .astrid-vision-tinkerer { --px: 2px; }
 }
 @media (max-width: 560px) {
@@ -451,13 +371,10 @@
  * vision rows rise the same way as each scrolls into view.
  */
 @keyframes astrid-vision-rise { from { opacity: 0; translate: 0 14px; } }
-.astrid-vision-bar > *,
-.astrid-vision-hero-copy > *,
-.astrid-vision-hero > .astrid-vision-juggler { animation: astrid-vision-rise 560ms cubic-bezier(.22, .61, .36, 1) backwards; }
-.astrid-vision-hero-copy > .astrid-vision-eyebrow { animation-delay: 70ms; }
-.astrid-vision-hero-copy > h1 { animation-delay: 130ms; }
-.astrid-vision-hero-copy > .astrid-vision-lead { animation-delay: 220ms; }
-.astrid-vision-hero > .astrid-vision-juggler { animation-duration: 700ms; animation-delay: 300ms; }
+/* The header rises in; the hero copy never animates. A delayed reveal would make
+   the manifesto's first line wait on a delay, and this page paints its headline
+   on the first frame. */
+.astrid-vision-bar > * { animation: astrid-vision-rise 560ms cubic-bezier(.22, .61, .36, 1) backwards; }
 .astrid-vision [data-reveal] {
   transition:
     opacity 560ms cubic-bezier(.22, .61, .36, 1) var(--reveal-delay, 0ms),
@@ -466,8 +383,6 @@
 .astrid-vision [data-reveal]:not([data-shown]) { opacity: 0; translate: 0 14px; }
 @media (prefers-reduced-motion: reduce) {
   .astrid-vision-bar > *,
-  .astrid-vision-hero-copy > *,
-  .astrid-vision-hero > .astrid-vision-juggler,
   .astrid-vision-part-body { animation: none; }
   .astrid-vision-part h3 svg { transition: none; }
   .astrid-vision [data-reveal] { transition: none; }
@@ -1014,9 +929,8 @@
 /* Contribution invitation is authored in Astrid Dev, not duplicated here. */
 .astrid-vision-contribute {
   max-width: 880px;
-  margin-top: clamp(90px, 12vw, 150px);
-  padding-top: clamp(28px, 4vw, 52px);
-  border-top: 1px solid var(--astrid-line);
+  margin-top: clamp(48px, 6vw, 76px);
+  padding-top: 0;
 }
 .astrid-vision-contribute h2 {
   max-width: 18ch;
@@ -1097,20 +1011,6 @@
 .astrid-vision-skeleton-line-short { width: 62%; }
 .astrid-vision-skeleton-label { width: 25%; height: 12px; }
 .astrid-vision-skeleton-section-title { width: min(45%, 440px); height: 35px; margin-bottom: 24px; }
-/* The hero skeleton is the real headline and intro with invisible text; every wrapped line shows as a
-   bar a little shorter than its line box, so it has the text's own shape at any width. */
-.astrid-vision-skeleton-text {
-  color: transparent;
-  border-radius: 6px;
-  background: linear-gradient(
-    transparent 14%,
-    color-mix(in oklab, var(--astrid-ink) 10%, var(--astrid-paper)) 14% 86%,
-    transparent 86%);
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  user-select: none;
-  animation: astrid-vision-skeleton-pulse 2.2s ease-in-out infinite;
-}
 .astrid-vision-loading-group { margin-top: clamp(70px, 10vw, 124px); }
 .astrid-vision-loading-pillars, .astrid-vision-loading-projects, .astrid-vision-loading-principles {
   display: grid; gap: 16px;
@@ -1250,7 +1150,7 @@
   .astrid-vision .astrid-vision-project-list .astrid-vision-project-more { min-height: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .astrid-vision-skeleton-line, .astrid-vision-skeleton-text { animation: none; }
+  .astrid-vision-skeleton-line { animation: none; }
 }
 
 
@@ -1723,7 +1623,9 @@
 .astrid-vision > .astrid-vision-bar {
   position: sticky;
   top: 0;
-  z-index: 12;
+  /* Strictly above the opening scene (`.astrid-vision-manifesto`, z-index 1) and
+     everything inside it, so the planet never paints over the header. */
+  z-index: 30;
   /* Bleed the header to the viewport edges while leaving the editorial
      content below within its existing reading column. */
   width: calc(100% + var(--astrid-vision-gutter) + var(--astrid-vision-gutter));
@@ -1816,7 +1718,7 @@
   outline: 2px solid var(--astrid-accent);
   outline-offset: -2px;
 }
-.astrid-vision :is(#astrid-vision-manifesto, #astrid-vision-pillars, #astrid-vision-standards,
+.astrid-vision :is(#astrid-vision-manifesto, #astrid-vision-pillars,
   #astrid-vision-parts, #astrid-vision-projects, #astrid-vision-contribute) {
   scroll-margin-top: 102px;
 }
@@ -1837,7 +1739,7 @@
     padding: 9px 11px;
   }
   .astrid-vision-section-nav-index { display: none; }
-  .astrid-vision :is(#astrid-vision-manifesto, #astrid-vision-pillars, #astrid-vision-standards,
+  .astrid-vision :is(#astrid-vision-manifesto, #astrid-vision-pillars,
     #astrid-vision-parts, #astrid-vision-projects, #astrid-vision-contribute) {
     scroll-margin-top: 82px;
   }
@@ -1889,11 +1791,19 @@
 }
 .astrid-vision .astrid-vision-section-head .astrid-vision-eyebrow { margin-bottom: clamp(18px, 2vw, 26px); }
 .astrid-vision .astrid-vision-context-row { margin-top: calc(-1 * clamp(8px, 1vw, 14px)); }
+/* Goals is one chapter with two headings: neither the section nor its second
+   heading opens with a rule, so "What we're building" and "What guides us"
+   read as one block. */
+.astrid-vision .astrid-vision-goals > .astrid-vision-section-head,
+.astrid-vision .astrid-vision-goals .astrid-vision-standards > .astrid-vision-section-head {
+  padding-top: 0;
+  border-top: 0;
+}
 /* Help us is a chapter too: same width, same opening rule, same eyebrow. */
 .astrid-vision .astrid-vision-contribute {
   max-width: none;
-  padding-top: clamp(18px, 2vw, 22px);
-  border-top: 1px solid var(--astrid-vision-rule);
+  padding-top: 0;
+  border-top: 0;
 }
 .astrid-vision .astrid-vision-contribute .astrid-vision-eyebrow { margin-bottom: clamp(18px, 2vw, 26px); }
 .astrid-vision-end { border-top-color: var(--astrid-vision-rule); }
@@ -1916,10 +1826,10 @@
 
 /* A lighter sticky bar so the sky reads through it. */
 .astrid-vision > .astrid-vision-bar {
-  border-bottom-color: color-mix(in oklab, var(--astrid-line) 55%, transparent);
-  background: color-mix(in oklab, var(--astrid-paper) 62%, transparent);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  backdrop-filter: blur(14px) saturate(1.2);
+  border-bottom-color: color-mix(in oklab, var(--astrid-line) 35%, transparent);
+  background: color-mix(in oklab, var(--astrid-paper) 38%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
 }
 
 /* Both card types share one quiet cue: pixel "Details ↗", bottom-left,
@@ -2226,14 +2136,7 @@
   .astrid-vision-details-gap-summary > svg { transition: none; }
 }
 
-/* Loading and live copy share one layout. Navigation already owns its fade;
-   starting another translated text entrance after the feed arrives looks like
-   a second layout. Keep text sizing stable in mobile transition snapshots. */
+/* The hero copy is sized once and never animated or remounted; keep its text
+   sizing stable in mobile transition snapshots. */
 .astrid-vision-hero-copy { min-width: 0; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-.astrid-vision-hero-copy > .astrid-vision-hero-text { animation: none; }
-.astrid-vision-skeleton-hero .astrid-vision-skeleton-text * { color: transparent; }
-.astrid-vision-skeleton-hero .pixel-underline-mark { visibility: hidden; }
-.astrid-vision-skeleton-hero:not([data-skeleton-visible]) .astrid-vision-skeleton-text {
-  background: none; animation: none;
-}
 .astrid-vision-loading-sections:not([data-skeleton-visible]) { visibility: hidden; }

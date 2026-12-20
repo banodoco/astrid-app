@@ -126,7 +126,9 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
         phase: snapshot.phase,
         // Strength is set for day and night; through twilight it moves between the two.
         intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
-        reveal: snapshot.reveal,
+        // Vision's synchronous WebGL startup can skip most of the rising
+        // disc animation. Paint it in place from the first raster instead.
+        reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
         tick: snapshot.tick,
         path: settings.path,
         size: settings.size[settings.path] * bodyScale,
@@ -170,7 +172,7 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       window.removeEventListener('resize', invalidate);
       session.renderer.invalidate();
     };
-  }, [active, session, settings.enabled]);
+  }, [active, geometryOwner, session, settings.enabled]);
 
   if (!settings.enabled) return null;
   const renderLayer = (layer: SkyLayer) => (

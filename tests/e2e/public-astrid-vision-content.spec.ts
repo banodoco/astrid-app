@@ -48,7 +48,9 @@ test('vision displays the GitHub-published pillars and operating principles', as
   for (const [index, pillar] of content.pillars.entries()) {
     await expect(pillars.nth(index)).toHaveText(pillar.title);
   }
-  await expect(page.locator('.astrid-vision-standards .astrid-vision-eyebrow')).toHaveText('Principles');
+  // The Goals chapter owns the pixel eyebrow; the principle list is its
+  // sub-section and shares the chapter's rule instead of repeating one.
+  await expect(page.locator('.astrid-vision-goals > .astrid-vision-section-head .astrid-vision-eyebrow')).toHaveText('Goals');
   await expect(page.getByRole('heading', { name: 'What guides us' })).toBeVisible();
   await expect(page.locator('.astrid-vision-standards-list h3')).toHaveCount(content.principles.length);
   const principleCards = page.locator('.astrid-vision-standards-list > li');
@@ -175,7 +177,9 @@ test('every chapter, Help us included, opens with one shared rule, pixel eyebrow
   await expect(heads).toHaveCount(content.roadmap ? 4 : 3);
   const styles = await heads.evaluateAll(elements => elements.map(element => {
     const css = getComputedStyle(element);
-    const eyebrow = element.querySelector('.astrid-vision-eyebrow')!;
+    // Only the chapters that open a destination carry a pixel eyebrow: the
+    // principle list is a sub-section of Goals and has none of its own.
+    const eyebrow = element.querySelector('.astrid-vision-eyebrow');
     const box = element.getBoundingClientRect();
     return {
       topStyle: css.borderTopStyle,
@@ -184,8 +188,9 @@ test('every chapter, Help us included, opens with one shared rule, pixel eyebrow
       bottomWidth: css.borderBottomWidth,
       paddingTop: css.paddingTop,
       headingSize: getComputedStyle(element.querySelector('h2')!).fontSize,
-      eyebrowFont: getComputedStyle(eyebrow).fontFamily,
-      eyebrowIndex: getComputedStyle(eyebrow, '::before').content,
+      eyebrowFont: eyebrow ? getComputedStyle(eyebrow).fontFamily : null,
+      eyebrowIndex: eyebrow ? getComputedStyle(eyebrow, '::before').content : null,
+      eyebrowText: eyebrow ? eyebrow.textContent : null,
       x: box.left,
       width: box.width,
     };
@@ -194,10 +199,14 @@ test('every chapter, Help us included, opens with one shared rule, pixel eyebrow
   expect(new Set(styles.map(s => s.topColor)).size).toBe(1);
   expect(new Set(styles.map(s => s.paddingTop)).size).toBe(1);
   expect(new Set(styles.map(s => s.headingSize)).size).toBe(1);
-  expect(styles.every(s => s.eyebrowFont.includes('Departure Mono'))).toBeTruthy();
-  expect(styles.map(s => s.eyebrowIndex)).toEqual(content.roadmap
-    ? ['"02"', '"03"', '"04"', '"05"']
-    : ['"02"', '"03"', '"04"']);
+  const eyebrows = styles.filter(s => s.eyebrowFont);
+  expect(eyebrows.map(s => s.eyebrowText)).toEqual(content.roadmap
+    ? ['Goals', 'Roadmap', 'Help']
+    : ['Goals', 'Help']);
+  expect(eyebrows.every(s => s.eyebrowFont!.includes('Departure Mono'))).toBeTruthy();
+  expect(eyebrows.map(s => s.eyebrowIndex)).toEqual(content.roadmap
+    ? ['"02"', '"03"', '"04"']
+    : ['"02"', '"03"']);
   expect(Math.max(...styles.map(s => s.x)) - Math.min(...styles.map(s => s.x))).toBeLessThan(2);
   expect(Math.max(...styles.map(s => s.width)) - Math.min(...styles.map(s => s.width))).toBeLessThan(2);
 });

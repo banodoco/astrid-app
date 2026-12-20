@@ -36,7 +36,7 @@ for (const width of [320, 390, 760, 1440]) {
     await expect(page.locator('.astrid-vision-source-attribution')).toHaveText('Populated by the Astrid Dev repository.');
     await expect(page.locator('#astrid-vision-parts, #astrid-vision-projects')).toHaveCount(0);
     const sectionNav = page.getByRole('navigation', { name: 'Vision page sections' });
-    await expect(sectionNav.getByRole('link')).toHaveCount(feed.roadmap ? 5 : 4);
+    await expect(sectionNav.getByRole('link')).toHaveCount(feed.roadmap ? 4 : 3);
     if (feed.roadmap) await expect(sectionNav.getByRole('link', { name: /Roadmap$/ })).toHaveAttribute('href', '#astrid-vision-roadmap');
     for (const [i, pillar] of feed.pillars.entries()) {
       const hierarchy = aspirationsForSubject(feed, { kind: 'pillar', id: pillar.id });

@@ -277,10 +277,10 @@ test('sticky header navigation tracks sections and folds the wordmark to its ico
   await expect(header.locator('nav')).toHaveCount(1);
   await expect(nav).toHaveCSS('position', 'relative');
   await expect(wordmark).toHaveCSS('max-width', '100px');
-  await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 5 : 4);
+  await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 4 : 3);
   expect(await nav.locator('a').evaluateAll(elements => elements.map(el => el.getAttribute('href'))))
     .toEqual([
-      '#astrid-vision-manifesto', '#astrid-vision-pillars', '#astrid-vision-standards',
+      '#astrid-vision-manifesto', '#astrid-vision-pillars',
       ...(content.roadmap ? ['#astrid-vision-roadmap'] : []), '#astrid-vision-contribute',
     ]);
   const brand = header.locator('.astrid-vision-brand');
@@ -292,8 +292,7 @@ test('sticky header navigation tracks sections and folds the wordmark to its ico
   await expect(nav.getByRole('link', { name: /Vision$/ })).toHaveAttribute('aria-current', 'location');
 
   for (const [label, id] of [
-    ['Pillars', 'astrid-vision-pillars'],
-    ['Principles', 'astrid-vision-standards'],
+    ['Goals', 'astrid-vision-pillars'],
     ...(content.roadmap ? [['Roadmap', 'astrid-vision-roadmap']] : []),
     ['Help', 'astrid-vision-contribute'],
   ]) {
@@ -396,8 +395,8 @@ test('the enlarged header spans the viewport while navigation stays aligned in o
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
     expect(bounds!.height).toBeGreaterThanOrEqual(width <= 760 ? 68 : 86);
     await expect(header).toHaveCSS('position', 'sticky');
-    await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 5 : 4);
-    const pillars = nav.getByRole('link', { name: /Pillars$/ });
+    await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 4 : 3);
+    const pillars = nav.getByRole('link', { name: /Goals$/ });
     await expect(pillars).toHaveAttribute('href', '#astrid-vision-pillars');
     await pillars.click();
     await expect(pillars).toHaveAttribute('aria-current', 'location');
@@ -519,7 +518,7 @@ test('phone header centers the active section when horizontal scroll bounds perm
   const nav = page.getByRole('navigation', { name: 'Vision page sections' });
   await expect(nav).toBeVisible();
 
-  for (const label of ['Pillars', 'Principles', 'Help']) {
+  for (const label of ['Goals', 'Help']) {
     const active = nav.getByRole('link', { name: new RegExp(label + '$') });
     await active.click();
     await expect(active).toHaveAttribute('aria-current', 'location');

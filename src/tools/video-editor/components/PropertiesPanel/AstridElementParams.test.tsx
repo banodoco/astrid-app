@@ -551,4 +551,52 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith({ params: { size: 55, color: [1, 2, 3, 4] } });
   });
+
+  it('follows the same clip through an external params change and undo, accepting the next edit', () => {
+    const onChange = vi.fn();
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    const view = render(
+      <AstridElementParams
+        clip={pythonClip('pg2a-clip-b', paramsB)}
+        registry={{} as ResolvedTimelineConfig['registry']}
+        onChange={onChange}
+      />,
+    );
+
+    // The same clip's saved params move with no staged edit: the panel shows
+    // the new values instead of the stale draft it was opened with.
+    view.rerender(
+      <AstridElementParams
+        clip={pythonClip('pg2a-clip-b', { size: 77, color: [1, 2, 3, 4] })}
+        registry={{} as ResolvedTimelineConfig['registry']}
+        onChange={onChange}
+      />,
+    );
+    expect(sizeValues()).toEqual(['77']);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Accept commits the staged 42 against the rebased basis.
+    fireEvent.change(screen.getByLabelText('Size'), { target: { value: '42' } });
+    fireEvent.click(screen.getByTestId('astrid-element-accept'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ params: { size: 42, color: [1, 2, 3, 4] } });
+    expect(sizeValues()).toEqual(['42']);
+
+    // Undo returns the saved params to 30: the panel follows, so the next edit
+    // is not refused against a stale basis and its commit is emitted.
+    view.rerender(
+      <AstridElementParams
+        clip={pythonClip('pg2a-clip-b', paramsB)}
+        registry={{} as ResolvedTimelineConfig['registry']}
+        onChange={onChange}
+      />,
+    );
+    expect(sizeValues()).toEqual(['30']);
+    expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Size'), { target: { value: '55' } });
+    fireEvent.click(screen.getByTestId('astrid-element-accept'));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith({ params: { size: 55, color: [1, 2, 3, 4] } });
+  });
 });

@@ -101,9 +101,22 @@ export function AstridElementParams({
   });
   const clipRef = useRef(clip);
   clipRef.current = clip;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const clipId = clip?.id;
+  const clipParamsKey = stableParamsKey(clip?.params ?? {});
+  const clipIdentityKey = pinnedIdentityKey(clip?.elementRef);
+  // The panel follows the clip whenever its identity or saved params move, so
+  // an external change (undo, another editor) is shown instead of a stale
+  // draft that would refuse the next Accept. A draft the user is still staging
+  // is never replaced underneath them: it stays, and Accept refuses against
+  // the moved basis.
   useEffect(() => {
     const current = clipRef.current;
+    const basis = basisRef.current;
+    const draftIsUnmodified = basis.clipId === (current?.id ?? null)
+      && stableParamsKey(draftRef.current) === basis.paramsKey;
+    if (!draftIsUnmodified) return;
     basisRef.current = {
       clipId: current?.id ?? null,
       paramsKey: stableParamsKey(current?.params ?? {}),
@@ -112,7 +125,7 @@ export function AstridElementParams({
     setDraft({ ...(current?.params ?? {}) });
     setRefused(false);
     setDraftEpoch((epoch) => epoch + 1);
-  }, [clipId]);
+  }, [clipId, clipParamsKey, clipIdentityKey]);
 
   if (!clip) return null;
 

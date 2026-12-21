@@ -2,14 +2,14 @@ import type { ReactPortal, RefCallback, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useCallback, useMemo } from 'react';
 import { shallow } from 'zustand/shallow';
-import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
-import { useTimelineChromeSelector, useTimelineDataSelector, useTimelinePlaybackSelector, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useSafeTimelineStoreValue, useTimelineChromeSelector, useTimelineDataSelector, useTimelinePlaybackSelector, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { isDataProviderPersistenceEnabled } from '@/tools/video-editor/data/DataProvider.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { PANEL_PREVIEW_MAIN, type PanelLifecycle, type PanelSlotRegistryApi } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { useOptionalPanelRegistry, usePanelSlotFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { useVideoEditorPreviewComposition } from './useVideoEditorPreviewComposition.ts';
 import type { ShotPlacementFinding } from '@/tools/video-editor/data/shotCompositionProjection.ts';
+import { isPreviewPanelAudible } from './previewPlaybackPreferences.ts';
 import type { PreviewRevision } from './previewRevision.ts';
 
 export interface VideoEditorPreviewSurface {
@@ -139,6 +139,12 @@ export function useVideoEditorPreviewSurface({
     viewStore?.focusSurface(panelId);
   }, [store, panelId, viewStore]);
 
+  // Plan 24 `LW-4` — auto-solo. Only the panel holding focus is audible; every other
+  // live player stays silent but keeps decoding its frame and its own state. A panel
+  // nobody has focused yet stays audible, so a single-player editor is never silent.
+  const focusedPanelId = useSafeTimelineStoreValue((state) => state.focusedPanelId);
+  const audible = isPreviewPanelAudible(focusedPanelId, panelId);
+
   const portal = useMemo(() => {
     // `removed` is the only state that ends a panel's life, so it is the only
     // one that returns no portal: React then unmounts <RemotionPreview> and
@@ -169,6 +175,7 @@ export function useVideoEditorPreviewSurface({
           initialTime={currentTime}
           onTimeUpdate={(time) => onPreviewTimeUpdate(panelId, time)}
           playerContainerRef={playerContainerRef}
+          audible={audible}
         />
       </div>,
       hostNode,
@@ -189,6 +196,7 @@ export function useVideoEditorPreviewSurface({
     previewSource,
     runtime?.project?.projectId,
     runtime?.timelineId,
+    audible,
   ]);
 
   return useMemo(() => ({

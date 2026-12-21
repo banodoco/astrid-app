@@ -113,7 +113,12 @@ export interface LayoutOperations {
   run(command: LayoutCommand): void;
 }
 
-export function createLayoutOperations(registry: PanelSlotRegistryApi): LayoutOperations {
+/**
+ * `onFocusPanel` (Plan 24 `LW-4`) is notified when a panel is taken Full Screen:
+ * the panel the artist is now working in becomes the focused panel, so a
+ * full-screened player stays audible and keeps the editor's whole-player keys.
+ */
+export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPanel?: (panelId: string) => void): LayoutOperations {
   // Full Screen is App-local state about the arrangement, not a panel-local
   // flag: `hidden` stays the only per-panel visibility fact (RS1.10).
   let fullScreen: string | null = null;
@@ -173,6 +178,7 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi): LayoutOp
         if (id !== panelId) registry.hide(id);
       }
       fullScreen = panelId;
+      onFocusPanel?.(panelId);
     },
 
     exitFullScreen() {

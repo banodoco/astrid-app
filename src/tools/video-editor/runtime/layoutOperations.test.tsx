@@ -487,3 +487,20 @@ describe('LW-3 conversational commands run the operations a human drag runs', ()
     expect(talkRegistry.sizeClassOf(PANEL_SIDE)).toBe('expanded');
   });
 });
+
+describe('Full Screen focuses the panel it shows (LW-4 auto-solo seam)', () => {
+  it('notifies onFocusPanel when a panel is taken Full Screen, directly and through the vocabulary', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    registry.register(PANEL_SIDE);
+    const focused: string[] = [];
+    const operations = createLayoutOperations(registry, (panelId) => focused.push(panelId));
+
+    operations.enterFullScreen(PANEL_SIDE);
+    expect(focused).toEqual([PANEL_SIDE]);
+
+    operations.exitFullScreen();
+    operations.run({ kind: 'full-screen', panelId: PANEL_PREVIEW_MAIN });
+    expect(focused).toEqual([PANEL_SIDE, PANEL_PREVIEW_MAIN]);
+  });
+});

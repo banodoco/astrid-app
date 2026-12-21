@@ -28,9 +28,13 @@ export function LayoutOperationsProvider({ registry, operations: provided, child
   operations?: LayoutOperations;
   children: ReactNode;
 }): ReactNode {
+  const store = useTimelineStoreApiSafe();
   const operations = useMemo(
-    () => provided ?? createLayoutOperations(registry),
-    [provided, registry],
+    // Taking a panel Full Screen makes it the focused panel: a full-screened
+    // player must stay audible (Plan 24 LW-4 auto-solo) and keep the editor's
+    // whole-player keys, even when focus was left on a now-hidden sibling.
+    () => provided ?? createLayoutOperations(registry, (panelId) => store?.getState().setFocusedPanelId(panelId)),
+    [provided, registry, store],
   );
   // The agent-chat tool (Plan 24 LW-3): one App-local registry per provider, so
   // the conversational driver a chat invokes is the same vintage as the

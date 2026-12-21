@@ -158,6 +158,12 @@ interface RemotionPreviewProps {
    *  sizes the transport itself leaves them out. */
   playerControls?: boolean;
   /**
+   * Plan 24 `LW-4` — auto-solo. `false` keeps this player mounted, decoding and
+   * state-holding but silent, so with two live players side by side only the one
+   * the artist is working in is heard. Standalone previews default to audible.
+   */
+  audible?: boolean;
+  /**
    * Minimum height of the player surface, in CSS pixels. The panel's own
    * declared adaptation constraints drive it (`RS1.2`); a standalone preview
    * that belongs to no panel definition keeps the default floor.
@@ -172,7 +178,7 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
@@ -492,22 +498,28 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   // Listening and watching preferences belong to the viewer, not the timeline: they reach only
   // this Player (which scales every clip's own level), never the timeline's levels or an export.
   const playback = usePreviewPlaybackPreferences();
+  // Plan 24 `LW-4` — auto-solo: the viewer's own volume/mute reach only the panel the
+  // artist is working in. A non-focused live player stays silent (muted) while keeping
+  // its decoder, frame and state, so two side-by-side players never both sound.
+  const desiredVolume = audible ? playback.volume : 0;
+  const desiredMuted = !audible || playback.muted;
   const [initialAudio] = useState(() => {
     const { volume, muted } = getPreviewPlaybackPreferences();
     return { volume, muted };
   });
-  const appliedAudioRef = useRef(initialAudio);
+  const [initialAudible] = useState(audible);
+  const appliedAudioRef = useRef(initialAudible ? initialAudio : { volume: 0, muted: true });
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
     const applied = appliedAudioRef.current;
-    if (applied.volume !== playback.volume) player.setVolume(playback.volume);
-    if (applied.muted !== playback.muted) {
-      if (playback.muted) player.mute();
+    if (applied.volume !== desiredVolume) player.setVolume(desiredVolume);
+    if (applied.muted !== desiredMuted) {
+      if (desiredMuted) player.mute();
       else player.unmute();
     }
-    appliedAudioRef.current = { volume: playback.volume, muted: playback.muted };
-  }, [playback.muted, playback.volume]);
+    appliedAudioRef.current = { volume: desiredVolume, muted: desiredMuted };
+  }, [desiredMuted, desiredVolume]);
 
   const { mode: fullscreenMode, toggle: toggleFullscreen, exit: exitFullscreen } = usePreviewFullscreen(playerContainerRef);
   const fullscreen = fullscreenMode !== 'off';
@@ -777,8 +789,8 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           bufferStateDelayInMilliseconds={1000}
           renderLoading={() => <PreviewLoadingPlaceholder />}
           style={{ width: '100%', height: '100%' }}
-          initialVolume={initialAudio.volume}
-          initiallyMuted={initialAudio.muted}
+          initialVolume={initialAudible ? initialAudio.volume : 0}
+          initiallyMuted={initialAudible ? initialAudio.muted : true}
           playbackRate={playback.rate}
         />
       </div>

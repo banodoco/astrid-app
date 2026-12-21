@@ -88,3 +88,15 @@ export function usePreviewPlaybackPreferences(): PreviewPlaybackPreferences {
 export function resetPreviewPlaybackPreferencesForTests(): void {
   current = null;
 }
+
+/**
+ * Plan 24 `LW-4` — auto-solo. With two or more live players side by side, only the
+ * panel the artist is working in is audible, so one live video is never deafened or
+ * hijacked by another; every other live player keeps decoding its frame and its own
+ * state and simply stays silent until focus returns to it. A panel nobody has focused
+ * yet (or a standalone surface with no panel registry) stays audible, so a single
+ * player is never left silent.
+ */
+export function isPreviewPanelAudible(focusedPanelId: string | null | undefined, panelId: string): boolean {
+  return !focusedPanelId || focusedPanelId === panelId;
+}

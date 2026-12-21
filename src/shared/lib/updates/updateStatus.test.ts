@@ -95,6 +95,13 @@ describe('update status queries', () => {
     expect(required.resolution).toMatchObject({ requiredRelease: 4, requiredReason: 'Security fix' });
   });
 
+  it('refuses a required release above the served release', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
+      .mockResolvedValueOnce(response({ release: 4, required: { release: 5, reason: 'Security fix' } }));
+    await expect(checkHostedUpdate(health(3), fetcher)).rejects.toThrow('Required update information was invalid');
+  });
+
   it('accepts the renderer floor variants and refuses malformed hosted/local floors', async () => {
     // Dev's test_required renders each of these exact parsed manifest shapes.
     const { required: d3, ...noFloor } = renderedManifest;
@@ -113,16 +120,23 @@ describe('update status queries', () => {
         expect(status.resolution.requiredRelease).toBe(required?.release);
         expect(status.resolution.requiredReason).toBe(required?.reason);
         expect(versionLabel(status.resolution.installedRelease, status.resolution.versions)).toBe('0.0.1');
+        expect(status).toMatchObject({ release: 1, servedRelease: 16, behind: true, version: '0.1.0', versions: renderedManifest.versions });
+        if (required === undefined) {
+          expect(status.resolution).not.toHaveProperty('requiredRelease');
+          expect(status.resolution).not.toHaveProperty('requiredReason');
+        }
       }
     }
     for (const invalid of [null, [], 0, {}, { release: -1, reason: 'fix' },
       { release: 17, reason: 'fix' }, { release: '15', reason: 'fix' },
+      { release: true, reason: 'fix' }, { release: 15 },
       { release: 15, reason: '' }, { release: 15, reason: '  ' }]) {
       await expect(hosted({ ...noFloor, required: invalid })).rejects.toThrow();
     }
     for (const invalid of [{ requiredRelease: null, requiredReason: 'fix' },
       { requiredRelease: -1, requiredReason: 'fix' }, { requiredRelease: 17, requiredReason: 'fix' },
       { requiredRelease: '15', requiredReason: 'fix' }, { requiredRelease: 15 },
+      { requiredRelease: true, requiredReason: 'fix' }, { requiredRelease: 15, requiredReason: '' },
       { requiredRelease: 15, requiredReason: '  ' }, { requiredReason: 'fix' }]) {
       await expect(local(invalid)).rejects.toThrow();
     }

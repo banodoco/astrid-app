@@ -13,3 +13,23 @@ The command verifies the existing source vendor and the exact pack, generates mo
 `astrid_commit` and `editor_pack_revisions.astrid_motion` remain upstream provenance; the additive `astrid_motion_tree` field is the verified tree digest. The generated catalog carries separate per-element content identities. Do not use the pack-tree digest as an element revision. No release manifest or installer behavior changes here.
 
 Verify: `node scripts/build/verify-astrid-vendor-sources.mjs`, `node --test scripts/astrid-landing/motion-projection.test.mjs`, and the App build and render-router focused tests. The installed pack-add/clean-host/editor-authored render proof is lane-owned.
+
+## Core-only catalogs and source notices
+
+The browser vendor is generated from the Agent revision in [provenance.json](../../vendor/astrid-browser/provenance.json). The refresh includes that revision’s [LICENSE](../../vendor/astrid-browser/LICENSE) and [NOTICE](../../vendor/astrid-browser/NOTICE).
+
+The Motion files come from the separately identified [pack source](https://github.com/banodoco/poms_packs/tree/8f392101717c18b2e84de425828de3985913a6f9/astrid_motion). They are unchanged from the previous browser tree. The [previous notice](../../vendor/astrid-browser-prior-LICENSE) is retained verbatim. The Agent root license alone does not establish the terms for the separate pack.
+
+To reproduce this source selection, use the exact Agent checkout and the existing verified direct-source Motion pack. Write to a fresh destination and compare it with the browser tree before integration.
+
+```sh
+sha=4bb39aa88ff51e25ed661cd4f963d134e6874b79
+node scripts/astrid-landing/refresh-vendor.mjs --astrid-repo "$AGENT" --commit "$sha" \
+  --destination "$OUT" --motion-projection vendor/astrid-browser/astrid/packs/astrid_motion \
+  --motion-tool-repo "$AGENT" --motion-profile direct-source --motion-agent-commit "$sha" \
+  --motion-catalog compose-external
+diff -qr vendor/astrid-browser "$OUT"
+node scripts/build/verify-astrid-vendor-sources.mjs --motion-agent-repo "$AGENT" --motion-agent-commit "$sha"
+```
+
+The explicit composition option is for core-only catalogs. A partial Motion catalog, conflicting identifiers or a different Agent revision stops the refresh.

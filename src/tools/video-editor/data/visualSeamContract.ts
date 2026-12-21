@@ -420,7 +420,7 @@ function continuityTracksFor(
   return candidateTracks;
 }
 
-type VisualGapEdge = Readonly<{
+export type VisualGapEdge = Readonly<{
   track: string;
   previousOccurrenceId: string;
   nextOccurrenceId: string;
@@ -433,7 +433,8 @@ function projectedOccurrenceId(id: string): string {
   return separator < 0 ? '' : id.slice(0, separator);
 }
 
-function visualGapEdges(config: ResolvedTimelineConfig): VisualGapEdge[] {
+/** Picture gaps between adjacent spans on each continuity track, as admission sees them. */
+export function visualGapEdges(config: ResolvedTimelineConfig): VisualGapEdge[] {
   const spans = withOccurrenceSpans(config, buildSpans(config));
   const tracks = continuityTracksFor(spans, {}, config);
   const spansByTrack = new Map<string, ClipSpan[]>();

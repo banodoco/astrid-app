@@ -37,6 +37,7 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
   useTimelinePlaybackSelector: (select: (value: unknown) => unknown) =>
     select({ currentTime: 0, onPreviewTimeUpdate: () => {} }),
   useTimelineStoreApiSafe: () => null,
+  useSafeTimelineStoreValue: () => null,
 }));
 
 /**

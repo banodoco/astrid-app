@@ -2,6 +2,7 @@ import type { ReactPortal, RefCallback, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useCallback, useMemo } from 'react';
 import { shallow } from 'zustand/shallow';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { useSafeTimelineStoreValue, useTimelineChromeSelector, useTimelineDataSelector, useTimelinePlaybackSelector, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { isDataProviderPersistenceEnabled } from '@/tools/video-editor/data/DataProvider.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';

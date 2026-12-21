@@ -23,6 +23,8 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
   useTimelineDataSelector: (select: (value: typeof state.data) => unknown) => select(state.data),
   useTimelinePlaybackSelector: (select: (value: typeof state.playback) => unknown) => select(state.playback),
   useTimelineOpsSelector: (select: (value: object) => unknown) => select({}),
+  useTimelineStoreApiSafe: () => null,
+  useSafeTimelineStoreValue: () => null,
 }));
 vi.mock('@/tools/video-editor/hooks/usePerfDiagnostics.ts', () => ({useRenderDiagnostic: vi.fn()}));
 vi.mock('@/shared/dev/useRenderBudget.ts', () => ({useRenderBudget: vi.fn()}));

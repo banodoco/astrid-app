@@ -141,6 +141,7 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       // Read: no DOM writes until all scene, viewport and geometry inputs have been captured.
       const snapshot = session.getSnapshot();
       if (!snapshot.visible || !snapshot.settings.enabled) return;
+      const settings = snapshot.settings;
       const { columns, rows, viewRows } = measureScene();
       // The sun and moon are sized from the canvas height; keep them the size the window alone would give.
       const bodyScale = viewRows / rows;

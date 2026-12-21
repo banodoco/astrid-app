@@ -85,6 +85,10 @@ export interface TimelineViewSnapshot {
   /**
    * The panel whose surface the flat `viewport`/`geometry`/`surfaceMounted`
    * projection above describes, or `null` when no surface is mounted.
+   *
+   * Focus moves when a surface MOUNTS (or the focused surface is removed),
+   * never on a mere re-publication, so a nonfocused surface remeasuring — a
+   * resize, a scroll — cannot steal the flat projection (Plan 24 `RS1.13`).
    */
   readonly focusedPanelId: string | null;
 }

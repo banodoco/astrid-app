@@ -52,8 +52,20 @@ export interface TimelineViewStoreApi extends TimelineViewStore {
    * Publish ONE surface's own layout state (Plan 24 `LW-2`). Only this
    * surface's entry changes; every other surface keeps its identity, so a
    * move, a hide or a removal never reports another surface as unmounted.
+   *
+   * A publication never INFERS focus (Plan 24 `RS1.13`): a resize, a scroll or
+   * a surface re-mounting under a new id must not steal the focused surface.
+   * The first mount claims focus only while none is held; `focusSurface` is the
+   * one real writer. Removing the focused surface still releases focus.
    */
   publishSurface(panelId: string, patch: TimelineSurfacePatch): void;
+  /**
+   * Move focus to `panelId` on a REAL focus event (a pointer-down or focus
+   * inside the panel's player; Plan 24 `RS1.13`). Passing `null`, or a surface
+   * that is not mounted, releases focus. This is the only operation that
+   * acquires focus, so a nonfocused surface remeasuring cannot steal it.
+   */
+  focusSurface(panelId: string | null): void;
   /** Release all subscribers and drop the snapshot. */
   dispose(): void;
 }
@@ -191,13 +203,29 @@ export function createTimelineViewStore(): TimelineViewStoreApi {
         ...snapshot.surfaces,
         [panelId]: freezeSurface(panelId, previous, patch),
       });
-      // A mounting surface takes focus; a removed one releases it to whichever
-      // surface is still mounted.
-      const preferred = patch.surfaceMounted === true ? panelId : snapshot.focusedPanelId;
-      commit({
-        surfaces,
-        focusedPanelId: resolveFocusedPanelId(surfaces, preferred),
-      });
+      // A publication never INFERS focus (Plan 24 `RS1.13`). A resize, a
+      // scroll or a surface re-mounting under a new id must not steal the
+      // focused surface, so the first mount claims focus only while none is
+      // held and a real focus event is the one writer. Removing the focused
+      // surface still releases focus to another mounted surface (or null).
+      const held = snapshot.focusedPanelId;
+      const firstMount = patch.surfaceMounted === true
+        && previous?.surfaceMounted !== true
+        && held === null;
+      const focusedPanelId = firstMount
+        ? panelId
+        : (held === null ? null : resolveFocusedPanelId(surfaces, held));
+      commit({ surfaces, focusedPanelId });
+    },
+
+    focusSurface(panelId: string | null): void {
+      const focused = panelId !== null && snapshot.surfaces[panelId]?.surfaceMounted
+        ? panelId
+        : null;
+      if (focused === snapshot.focusedPanelId) {
+        return;
+      }
+      commit({ surfaces: snapshot.surfaces, focusedPanelId: focused });
     },
 
     dispose(): void {

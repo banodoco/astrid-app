@@ -130,9 +130,14 @@ export function useVideoEditorPreviewSurface({
   // interaction: a pointer-down or focus inside this panel's player makes it
   // the focus, and the store is the one source of truth.
   const store = useTimelineStoreApiSafe();
+  // The same real focus event also moves the SDK's per-surface projection, so
+  // `ctx.creative.timelineView` follows the panel the artist is working in
+  // instead of whichever surface published its layout last (Plan 24 `RS1.13`).
+  const viewStore = runtime?.timelineViewStore;
   const focusThisPanel = useCallback(() => {
     store?.getState().setFocusedPanelId(panelId);
-  }, [store, panelId]);
+    viewStore?.focusSurface(panelId);
+  }, [store, panelId, viewStore]);
 
   const portal = useMemo(() => {
     // `removed` is the only state that ends a panel's life, so it is the only

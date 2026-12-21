@@ -499,7 +499,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       viewport: null,
       geometry: null,
     });
-  }, [overlayStores, timelineViewStore]);
+  }, [overlayStores, timelineViewStore, panelId]);
 
   usePortalMousedownGuard(shotGroupMenuRef, Boolean(shotGroupMenu));
 

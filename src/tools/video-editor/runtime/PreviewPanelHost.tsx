@@ -17,6 +17,7 @@ import { useEffect, type ReactNode } from 'react';
 import { useVideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
 import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
+import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 
 export function PreviewPanelHost({ panelId, compact = false, touchChrome = false }: {
   panelId: string;
@@ -35,6 +36,20 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
   const surface = useVideoEditorPreviewSurface({ panelId, compact: compactChrome, touchChrome });
   const hidden = surface.hidden === true;
   const previewRef = surface.previewRef;
+  // Every live player owns its own per-surface entry (Plan 24 `RS1.13`): a
+  // preview host publishes its panel's mount exactly like a timeline canvas,
+  // so the SDK's per-surface map holds each side-by-side player, not the
+  // canvas alone, and a remeasure of one never reports another unmounted.
+  const runtime = useOptionalVideoEditorRuntime();
+  const timelineViewStore = runtime?.timelineViewStore;
+  useEffect(() => {
+    if (!timelineViewStore) return;
+    timelineViewStore.publishSurface(panelId, { surfaceMounted: true });
+    return () => {
+      timelineViewStore.publishSurface(panelId, { surfaceMounted: false, viewport: null, geometry: null });
+    };
+  }, [timelineViewStore, panelId]);
+
 
   useEffect(() => {
     // Amendment 7 — calm layout while work is running: a hidden player keeps its

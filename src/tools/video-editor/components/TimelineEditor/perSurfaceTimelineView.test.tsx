@@ -71,6 +71,7 @@ describe('per-surface timeline view state', () => {
     const store = createTimelineViewStore();
     store.publishSurface(SURFACE_A, { surfaceMounted: true });
     store.publishSurface(SURFACE_B, { surfaceMounted: true });
+    store.focusSurface(SURFACE_B);
     expect(store.getSnapshot().focusedPanelId).toBe(SURFACE_B);
 
     store.publishSurface(SURFACE_B, { surfaceMounted: false, viewport: null, geometry: null });
@@ -89,7 +90,8 @@ describe('per-surface timeline view state', () => {
     store.publishSurface(SURFACE_A, { viewport: viewport(11), surfaceMounted: true });
     expect(store.getSnapshot().viewport?.scrollLeft).toBe(11);
     store.publishSurface(SURFACE_B, { viewport: viewport(22), surfaceMounted: true });
-    // B mounted most recently, so it is focused and the flat projection follows it.
+    // A real focus event moves focus to B; B mounting never stole it.
+    store.focusSurface(SURFACE_B);
     expect(store.getSnapshot().viewport?.scrollLeft).toBe(22);
   });
 
@@ -103,5 +105,80 @@ describe('per-surface timeline view state', () => {
     expect(snap.surfaces[SURFACE_A]?.surfaceMounted).toBe(true);
     expect(snap.surfaces[SURFACE_A]?.viewport?.scrollLeft).toBe(7);
     expect(snap.surfaces[SURFACE_B]?.surfaceMounted).toBe(true);
+  });
+
+  it('RS1.13: a nonfocused surface remeasuring does not steal the flat focus', () => {
+    const store = createTimelineViewStore();
+    store.publishSurface(SURFACE_A, { viewport: viewport(10), surfaceMounted: true });
+    store.publishSurface(SURFACE_B, { viewport: viewport(20), surfaceMounted: true });
+    store.focusSurface(SURFACE_B);
+    const bBefore = store.getSnapshot().surfaces[SURFACE_B];
+
+    // TimelineCanvas re-sends its actual publication shape — `surfaceMounted:
+    // true` included — on every layout, zoom and scroll effect.
+    store.publishSurface(SURFACE_A, { viewport: viewport(30), geometry: null, surfaceMounted: true });
+
+    const snap = store.getSnapshot();
+    expect(snap.focusedPanelId).toBe(SURFACE_B);
+    expect(snap.surfaces[SURFACE_B]).toBe(bBefore);
+    expect(snap.viewport?.scrollLeft).toBe(20);
+    expect(snap.surfaceMounted).toBe(true);
+  });
+
+  it('RS1.13: focusSurface is the one acquisition path and never re-acquires', () => {
+    const store = createTimelineViewStore();
+    store.publishSurface(SURFACE_A, { viewport: viewport(1), surfaceMounted: true });
+    // The first mount claims focus while none is held...
+    expect(store.getSnapshot().focusedPanelId).toBe(SURFACE_A);
+    store.publishSurface(SURFACE_B, { viewport: viewport(2), surfaceMounted: true });
+    // ...but a later mount does not steal it.
+    expect(store.getSnapshot().focusedPanelId).toBe(SURFACE_A);
+
+    store.focusSurface(SURFACE_B);
+    expect(store.getSnapshot().focusedPanelId).toBe(SURFACE_B);
+    store.focusSurface(null);
+    expect(store.getSnapshot().focusedPanelId).toBeNull();
+
+    // A re-publication never re-acquires focus once it is released.
+    store.publishSurface(SURFACE_A, { viewport: viewport(3), surfaceMounted: true });
+    expect(store.getSnapshot().focusedPanelId).toBeNull();
+  });
+
+  it('RS1.13: changing a surface identity retires only its own entry, keeping focus', () => {
+    const store = createTimelineViewStore();
+    store.publishSurface(SURFACE_A, { viewport: viewport(10), surfaceMounted: true });
+    store.publishSurface(SURFACE_B, { viewport: viewport(20), surfaceMounted: true });
+    store.focusSurface(SURFACE_B);
+    const bBefore = store.getSnapshot().surfaces[SURFACE_B];
+
+    // A canvas re-mounts under a new id: the new entry mounts and the old id
+    // retires on the same unmount, neither touching the focused B.
+    store.publishSurface('timeline:main-remounted', { viewport: viewport(11), surfaceMounted: true });
+    store.publishSurface(SURFACE_A, { surfaceMounted: false, viewport: null, geometry: null });
+
+    const snap = store.getSnapshot();
+    expect(Object.keys(snap.surfaces).sort()).toEqual([SURFACE_A, SURFACE_B, 'timeline:main-remounted'].sort());
+    expect(snap.surfaces[SURFACE_A]?.surfaceMounted).toBe(false);
+    expect(snap.surfaces['timeline:main-remounted']?.surfaceMounted).toBe(true);
+    expect(snap.surfaces[SURFACE_B]).toBe(bBefore);
+    expect(snap.focusedPanelId).toBe(SURFACE_B);
+    expect(snap.viewport?.scrollLeft).toBe(20);
+  });
+
+  it('RS1.13: each live player keeps its own entry when a sibling is removed', () => {
+    const store = createTimelineViewStore();
+    store.publishSurface(SURFACE_A, { viewport: viewport(10), surfaceMounted: true });
+    store.publishSurface(SURFACE_B, { viewport: viewport(20), surfaceMounted: true });
+    // A preview host publishes its own panel, not a canvas-only map.
+    store.publishSurface('preview:side', { surfaceMounted: true });
+    store.focusSurface(SURFACE_B);
+
+    store.publishSurface('preview:side', { surfaceMounted: false, viewport: null, geometry: null });
+
+    const snap = store.getSnapshot();
+    expect(snap.surfaces['preview:side']?.surfaceMounted).toBe(false);
+    expect(snap.surfaces[SURFACE_A]?.surfaceMounted).toBe(true);
+    expect(snap.surfaces[SURFACE_B]?.surfaceMounted).toBe(true);
+    expect(snap.focusedPanelId).toBe(SURFACE_B);
   });
 });

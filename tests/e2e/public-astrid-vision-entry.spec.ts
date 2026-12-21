@@ -226,7 +226,7 @@ test('iPad returns from scrolled Vision at the top without a second adjustment',
       await page.evaluate(() => window.scrollTo({ top: 900, behavior: 'instant' }));
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(899);
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
-      await expect(page.locator('.astrid-vision')).toHaveCount(0);
+      await expect(page.locator('.astrid-vision')).toBeHidden();
       await expect(home).toHaveAttribute('data-astrid-lifecycle', 'active');
       const frames = await page.evaluate(() => new Promise<{ y: number; top: number; overflow: number }[]>(resolve => {
         const samples: { y: number; top: number; overflow: number }[] = [];
@@ -338,7 +338,7 @@ for (const width of [375, 390, 414]) {
       expect.soft(samples.every(sample => sample.lines.join(' ') === feed.vision.title)).toBe(true);
       if (width === 390) await page.screenshot({ path: `${folder}/ready-headline-${info.project.name}-${trip}.png` });
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
-      await expect(page.locator('.astrid-vision')).toHaveCount(0);
+      await expect(page.locator('.astrid-vision')).toBeHidden();
     }
     releasePlanet();
   });

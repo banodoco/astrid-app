@@ -493,7 +493,7 @@ export function PublicAstridVision({
   const projectsToShow = projectFilter !== 'current' || showAllProjects
     ? selectedProjects : selectedProjects.slice(0, 8);
   return (
-    <main className="astrid-vision" ref={pageRef} tabIndex={-1} hidden={parked}
+    <main className="astrid-vision" ref={pageRef} tabIndex={-1} hidden={parked} {...(parked ? { inert: '' } : {})}
       data-dialog-open={Boolean(selectedSubject || selectedCatalog) || undefined}
       onPointerDownCapture={() => { lastInteractionWasPointer.current = true; }}
       onKeyDownCapture={() => { lastInteractionWasPointer.current = false; }}

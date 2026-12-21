@@ -218,6 +218,63 @@ describe('createPanelSlotRegistry', () => {
     registry.register(PANEL_PREVIEW_MAIN);
     expect(registry.has(PANEL_PREVIEW_MAIN)).toBe(true);
   });
+
+  it('RS1.8 — keeps the host connected across a layout-slot replacement', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    const ref = registry.slotRef(PANEL_PREVIEW_MAIN);
+    // The live player the host owns; the same DOM object must survive the swap.
+    const player = document.createElement('video');
+    host.appendChild(player);
+
+    const desktop = appendSlot();
+    ref(desktop);
+    expect(host.parentNode).toBe(desktop);
+    expect(host.isConnected).toBe(true);
+
+    // React swaps the desktop branch for the condensed branch: it detaches the
+    // old ref, removes the old slot, then attaches the replacement. The host
+    // must not ride the removed slot into a detached subtree.
+    ref(null);
+    desktop.remove();
+    expect(host.isConnected).toBe(true);
+    expect(host.contains(player)).toBe(true);
+
+    const condensed = appendSlot();
+    ref(condensed);
+    expect(host.parentNode).toBe(condensed);
+    expect(host.isConnected).toBe(true);
+    expect(host.contains(player)).toBe(true);
+    expect(registry.hostNode(PANEL_PREVIEW_MAIN)).toBe(host);
+    expect(
+      registry.getSnapshot().panels.find((panel) => panel.panelId === PANEL_PREVIEW_MAIN)!.slotNode,
+    ).toBe(condensed);
+    // The parking node is gone once the swap is complete.
+    expect(document.querySelector('[data-panel-holding]')).toBeNull();
+  });
+
+  it('RS1.8 — re-parents a parked host with a connected move, not appendChild', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    const ref = registry.slotRef(PANEL_PREVIEW_MAIN);
+    ref(appendSlot());
+    ref(null); // the slot detaches; the host parks in the connected holding node
+    const next = appendSlot();
+    // A connected Chromium slot: moveBefore keeps the live player running.
+    const moveBefore = vi.fn((node: Node) => {
+      next.insertBefore(node, null);
+    });
+    Object.assign(next, { moveBefore });
+    const appendChild = vi.spyOn(next, 'appendChild');
+    ref(next);
+    expect(moveBefore).toHaveBeenCalledWith(host, null);
+    expect(appendChild).not.toHaveBeenCalled();
+    expect(host.parentNode).toBe(next);
+    expect(host.isConnected).toBe(true);
+    expect(document.querySelector('[data-panel-holding]')).toBeNull();
+  });
 });
 
 describe('placePanelNode', () => {

@@ -312,6 +312,28 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
   }>();
   let panels: { readonly panels: readonly PanelSlotSnapshot[] } | null = null;
   let priorLayout: PanelLayoutSnapshot | null = null;
+  // RS1.8 — a connected parking node for a host whose layout slot React is
+  // about to remove. React detaches the old slot's ref and removes that slot
+  // before it attaches the replacement, so a host left inside the old slot
+  // rides it into a detached subtree; the next ref callback then finds a
+  // disconnected host and can only `appendChild` it back, and a swap with no
+  // replacement would strand the live player in a detached subtree.
+  // Parked here the host (and the portal inside it) stays connected, and the
+  // next slot re-parents it with a connected move. One node per registry,
+  // attached to the document only while a host is parked.
+  let holdingNode: HTMLDivElement | null = null;
+
+  function ensureHoldingNode(): HTMLDivElement | null {
+    if (typeof document === 'undefined') return null;
+    if (!holdingNode) {
+      holdingNode = document.createElement('div');
+      holdingNode.style.display = 'contents';
+      holdingNode.setAttribute('aria-hidden', 'true');
+      holdingNode.dataset.panelHolding = 'true';
+      document.body.appendChild(holdingNode);
+    }
+    return holdingNode;
+  }
 
   function detachedHandles(panelId: string) {
     let handles = detached.get(panelId);
@@ -359,10 +381,27 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
           // and `mounted` instead of keeping a stale pre-attachment view.
           const changed = current.slotNode !== node;
           current.slotNode = node;
-          if (node && current.lifecycle !== 'removed') {
+          if (current.lifecycle !== 'removed') {
             const host = current.hostNode;
-            // Re-parent by DOM move: the node, its portal and its decoders survive.
-            if (host) placePanelNode(host, node);
+            if (host) {
+              if (node) {
+                // Re-parent by DOM move: the node, its portal and its decoders
+                // survive a connected move.
+                placePanelNode(host, node);
+                // RS1.8 — once no host is parked the holding node is no longer
+                // needed, so a slot swap leaves no document-level remnant.
+                if (holdingNode && holdingNode.childElementCount === 0) {
+                  holdingNode.remove();
+                  holdingNode = null;
+                }
+              } else {
+                // RS1.8 — the old slot is leaving the DOM. Move the host out to
+                // the connected holding node first so the player is never
+                // carried into a detached subtree.
+                const holding = ensureHoldingNode();
+                if (holding) placePanelNode(host, holding);
+              }
+            }
           }
           if (changed) notify();
         },
@@ -546,6 +585,8 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       entries.clear();
       removedIds.clear();
       detached.clear();
+      holdingNode?.remove();
+      holdingNode = null;
       priorLayout = null;
       listeners.clear();
       panels = null;

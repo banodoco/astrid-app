@@ -9,6 +9,7 @@ import {
   TimelineStoreProvider,
   type TimelineStoreApi,
 } from '@/tools/video-editor/hooks/timelineStore';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview';
 
 const useTimelineEditorDataMock = vi.fn();
 const useTimelineEditorOpsMock = vi.fn();
@@ -32,6 +33,10 @@ let CompactPreviewComponent: any;
 let CustomTwoPaneVideoEditorShellComponent: any;
 let VideoEditorShellComponent: any;
 let timelineStore: TimelineStoreApi;
+/** The imperative handle the mounted player hands to the registry's ref
+ *  (Plan 24 RS1.15/RS1.16) — the store's obsolete `playback.previewRef` no
+ *  longer owns the player, so identity is asserted against this, non-null. */
+let mockPlayerApi: PreviewHandle | null = null;
 
 vi.mock('@banodoco/timeline-schema', () => ({
   resolveTheme: vi.fn(() => null),
@@ -177,6 +182,14 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview', () => ({
     };
 
     useImperativeHandle(ref, () => api, []);
+
+    // The registry's ref owns the mounted player (Plan 24 `RS1.15`) — the store's
+    // `playback.previewRef` is obsolete. Record the real handle here so a test can
+    // require it non-null before comparing identity across a move.
+    useEffect(() => {
+      mockPlayerApi = api;
+      return () => { if (mockPlayerApi === api) mockPlayerApi = null; };
+    }, []);
 
     return (
       <div data-testid="mock-preview">
@@ -484,7 +497,10 @@ describe('VideoEditorShell preview persistence', () => {
   it('moves the playing preview into the first selected Video tab when locked and restores it on unlock', () => {
     const view = renderShell('full');
     const player = screen.getByTestId('mock-player');
-    const previewApi = playbackValue.previewRef.current;
+    const previewApi = mockPlayerApi;
+    // The store's `playback.previewRef` no longer owns the player, so comparing it
+    // would pass null-to-null. Assert the real registry-backed handle, non-null.
+    expect(previewApi).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Mock playback' }));
 
     usePanesStoreMock.mockReturnValue({ isGenerationsPaneLocked: true, isGenerationsPaneOpen: true });
@@ -497,7 +513,7 @@ describe('VideoEditorShell preview persistence', () => {
     expect(within(sidebar).getByTestId('video-editor-preview-surface')).toContainElement(player);
     expect(screen.getByTestId('mock-player')).toBe(player);
     expect(player).toHaveAttribute('data-playing', 'true');
-    expect(playbackValue.previewRef.current).toBe(previewApi);
+    expect(mockPlayerApi).toBe(previewApi);
     expect(screen.queryByRole('region', { name: 'Preview panel' })).not.toBeInTheDocument();
 
     usePanesStoreMock.mockReturnValue({ isGenerationsPaneLocked: false, isGenerationsPaneOpen: true });

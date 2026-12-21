@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import type { VideoEditorRenderContext } from '@/tools/video-editor/runtime/extensionSurface';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type * as KeyboardShortcutsModule from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
-import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { PANEL_PREVIEW_MAIN, type PanelSlotRegistryApi } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import type * as PanelRegistryModule from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import type * as ReactModule from 'react';
 
@@ -370,7 +370,27 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurfa
       const slot = usePanelSlotFrom(useOptionalPanelRegistry(), panelId);
       return { slotRef: { current: null }, portal: <Player previewRef={slot?.previewRef} /> };
     },
-    usePreviewPanelMetadata: () => ({ slotRef: { current: null }, portal: null, hasConfig: false }),
+    // RS1.16 — resolve the *real* registry slot, exactly as the production hook
+    // does, so the shell's layout metadata (slotRef, hidden, previewRef) is the
+    // provider boundary under test, not a hardcoded handle. The shell passes its
+    // own registry explicitly (RS1.4: context cannot flow up to its own call).
+    usePreviewPanelMetadata: ({ panelId = PANEL_PREVIEW_MAIN, registry }: { panelId?: string; registry?: PanelSlotRegistryApi | null } = {}) => {
+      const contextRegistry = useOptionalPanelRegistry();
+      const slot = usePanelSlotFrom(registry ?? contextRegistry, panelId);
+      if (!slot) {
+        throw new Error('usePreviewPanelMetadata needs a PanelRegistryProvider or an explicit registry.');
+      }
+      return {
+        panelId,
+        slotRef: slot.slotRef,
+        portal: null,
+        hasConfig: false,
+        lifecycle: slot.lifecycle,
+        hidden: slot.hidden,
+        previewRef: slot.previewRef,
+        playerContainerRef: slot.playerContainerRef,
+      };
+    },
   };
 });
 

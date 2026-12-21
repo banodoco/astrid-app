@@ -516,7 +516,7 @@ vi.mock('@/tools/video-editor/data-kinds/useDataLanes.ts', () => ({
 import { TimelineEditorShellCore } from '@/tools/video-editor/components/TimelineEditorShellCore';
 import { usePaneControlsHosted } from '@/shared/state/paneControlsHost.ts';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents.ts';
-import { createRef } from 'react';
+import { createRef, useEffect, useState } from 'react';
 import { TimelineCanvas } from '@/tools/video-editor/components/TimelineEditor/TimelineCanvas.tsx';
 import type { TimelineCanvasHandle, TimelineRow } from '@/tools/video-editor/types/timeline-canvas.ts';
 import type { TrackDefinition } from '@/tools/video-editor/types/index.ts';
@@ -703,7 +703,11 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(within(dock).getByTestId('video-editor-preview-surface')).toBeInTheDocument();
     expect(screen.queryByTestId('preview-panel')).toBeNull();
     expect(dock.style.gridRow).toBe('1 / -1');
-    const timeline = screen.getByTestId('timeline-editor').parentElement;
+    // RS1.9 — the canvas is hosted at shell scope and portalled into this grid
+    // cell, so it now sits behind the panel's transparent host node; walk up to
+    // the cell itself.
+    const timeline = screen.getByTestId('timeline-editor')
+      .closest<HTMLElement>('[data-video-editor-shell-region="timeline"]');
     expect(timeline).toHaveAttribute('data-video-editor-shell-region', 'timeline');
     expect(timeline?.style.gridColumn).toBe('1');
     expect(timeline?.style.gridRow).toBe('2');
@@ -1263,6 +1267,121 @@ describe('TimelineEditorShellCore — RS1.6 preview-panel ownership', () => {
     __playerHandle.isPlaying = false;
     act(() => canvasRef.current!.setTime(4));
     expect(published.at(-1)?.playhead).toEqual({ time: 4, isPlaying: false });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 RS1.9 — one timeline panel, hosted at shell scope, not per branch
+// ---------------------------------------------------------------------------
+/**
+ * A stand-in for the canvas: it records its own mount/unmount count and holds
+ * observable state — a scroll position on its DOM node and a React selection.
+ * If the shell rendered the timeline region at each layout branch's own
+ * position, a branch switch would unmount it (count > 1) and reset both.
+ */
+const __timelinePanelProbe = { mounts: 0, unmounts: 0 };
+
+function Rs19ProbeTimeline() {
+  const [selectedClip, setSelectedClip] = useState<string | null>(null);
+  useEffect(() => {
+    __timelinePanelProbe.mounts += 1;
+    return () => {
+      __timelinePanelProbe.unmounts += 1;
+    };
+  }, []);
+  return (
+    <div
+      data-testid="rs19-timeline"
+      data-selected={selectedClip ?? ''}
+      onClick={() => setSelectedClip('clip-1')}
+    >
+      Timeline
+    </div>
+  );
+}
+
+describe('TimelineEditorShellCore — RS1.9 the timeline panel survives a layout switch', () => {
+  beforeEach(() => {
+    __timelinePanelProbe.mounts = 0;
+    __timelinePanelProbe.unmounts = 0;
+    __deviceClass = 'desktop';
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  it('keeps one canvas instance, its scroll and its selection across desktop, condensed, touch and back', () => {
+    const renderShell = (forceCondensed: boolean) => (
+      <TimelineEditorShellCore
+        timelineId="test-timeline"
+        forceCondensed={forceCondensed}
+        renderTimeline={() => <Rs19ProbeTimeline />}
+      />
+    );
+
+    const { rerender } = render(renderShell(false));
+    const canvas = screen.getByTestId('rs19-timeline');
+    expect(__timelinePanelProbe.mounts).toBe(1);
+
+    // The artist's own state: a scroll position on the canvas node and a React
+    // selection. Both must survive every later layout switch.
+    canvas.scrollTop = 120;
+    fireEvent.click(canvas);
+    expect(canvas).toHaveAttribute('data-selected', 'clip-1');
+
+    // desktop -> condensed: React replaces the layout branch around the panel.
+    rerender(renderShell(true));
+    expect(screen.getByTestId('rs19-timeline')).toBe(canvas);
+    expect(__timelinePanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    // condensed -> touch.
+    __deviceClass = 'phone';
+    rerender(renderShell(false));
+    expect(screen.getByTestId('rs19-timeline')).toBe(canvas);
+    expect(__timelinePanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    // touch -> desktop: same node, same scroll, same selection, never unmounted.
+    __deviceClass = 'desktop';
+    rerender(renderShell(false));
+    expect(screen.getByTestId('rs19-timeline')).toBe(canvas);
+    expect(canvas.scrollTop).toBe(120);
+    expect(canvas).toHaveAttribute('data-selected', 'clip-1');
+    expect(__timelinePanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  it('moves one persistent host node between the branches instead of rebuilding the panel', () => {
+    /** The panel's transparent host node: registry-owned, so `display` is inline. */
+    const panelHost = (canvas: HTMLElement) => {
+      for (let node = canvas.parentElement; node; node = node.parentElement) {
+        if (node.style.display === 'contents') return node;
+      }
+      return null;
+    };
+    const renderShell = (forceCondensed: boolean) => (
+      <TimelineEditorShellCore timelineId="test-timeline" forceCondensed={forceCondensed} />
+    );
+
+    const { rerender } = render(renderShell(false));
+    const canvas = screen.getByTestId('timeline-editor');
+    const host = panelHost(canvas);
+    expect(host).not.toBeNull();
+
+    // Every later branch carries the very same host node, and it never leaves
+    // the document — so nothing under it is ever torn down or stranded.
+    rerender(renderShell(true));
+    expect(panelHost(canvas)).toBe(host);
+    expect(host!.isConnected).toBe(true);
+
+    __deviceClass = 'phone';
+    rerender(renderShell(false));
+    expect(panelHost(canvas)).toBe(host);
+    expect(host!.isConnected).toBe(true);
+
+    __deviceClass = 'desktop';
+    rerender(renderShell(false));
+    expect(panelHost(canvas)).toBe(host);
+    expect(host!.isConnected).toBe(true);
   });
 });
 

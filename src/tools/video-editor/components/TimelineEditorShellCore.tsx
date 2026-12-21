@@ -44,12 +44,16 @@ import {
 import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import {
   ASTRID_PREVIEW_PLAYER,
+  ASTRID_TIMELINE,
   PANEL_BINDING_PREVIEW,
+  PANEL_BINDING_TIMELINE,
   PANEL_PREVIEW_MAIN,
+  PANEL_TIMELINE,
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
+import { TimelinePanelHost } from '@/tools/video-editor/runtime/TimelinePanelHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
 import { useTimelineRealtime } from '@/tools/video-editor/hooks/useTimelineRealtime.ts';
@@ -655,6 +659,17 @@ function TimelineEditorShellCoreComponent({
       version: ASTRID_PREVIEW_PLAYER.version,
       binding: PANEL_BINDING_PREVIEW,
     });
+    // RS1.9 — the timeline is the App's other panel: one instance for the whole
+    // session, bound through the `timeline` binding so it is never mistaken for
+    // a preview player (RS1.6). Its host node is materialised here, before any
+    // subscriber exists, so the first host render finds it instead of creating
+    // it (and notifying) mid-render.
+    registry.register(PANEL_TIMELINE, {
+      componentId: ASTRID_TIMELINE.componentId,
+      version: ASTRID_TIMELINE.version,
+      binding: PANEL_BINDING_TIMELINE,
+    });
+    registry.hostNode(PANEL_TIMELINE);
     return registry;
   }, []);
   // Reactive: a panel registered or unregistered later mounts/unmounts its
@@ -675,6 +690,10 @@ function TimelineEditorShellCoreComponent({
     panelId: PANEL_PREVIEW_MAIN,
     registry: panelRegistry,
   });
+  // RS1.9 — the timeline's mount points, one per layout branch. Each branch
+  // renders one; the host node moves between them, so a branch switch never
+  // unmounts the canvas.
+  const timelinePanel = usePanelSlotFrom(panelRegistry, PANEL_TIMELINE);
 
   const {
     compileOnlyExportFormats,
@@ -1015,10 +1034,20 @@ function TimelineEditorShellCoreComponent({
   };
   const saveSurface = renderSaveSurface();
 
-  /** The timeline region, contained so a render throw under it cannot take the
-   *  toolbar (and therefore undo) down with it. Shared by all three layout
-   *  branches — the boundary is per-branch instance, which is what we want: a
-   *  layout switch re-mounts the timeline anyway.
+  /** The timeline region — the complete timeline panel: the save and conflict
+   *  surfaces, the load-failure card and the canvas under its own error
+   *  boundary.
+   *
+   *  It is rendered exactly once, by the shell-scope `TimelinePanelHost` below,
+   *  which portals it into whichever layout branch is mounted. Registry identity
+   *  is the identity of this whole panel, so a desktop <-> condensed <-> touch
+   *  switch only moves the panel's host node: the same subtree — and with it the
+   *  canvas store, its scroll position and its selection — survives the switch
+   *  instead of being unmounted and rebuilt.
+   *
+   *  The error boundary is per-panel, not per-branch: it keeps the toolbar (and
+   *  therefore undo) alive when the timeline throws, and only `Reload editor`
+   *  re-mounts the canvas.
    *
    *  A *load* failure cannot reach that boundary (it happens before the first
    *  render, so nothing throws during rendering); it takes the explicit branch
@@ -1165,8 +1194,10 @@ function TimelineEditorShellCoreComponent({
               </div>
             </div>
 
-            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]" onClick={openInspectorFromTap}>
-              {timelineRegion}
+            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]">
+              {/* The timeline panel's mount point. The panel itself is hosted at
+                  shell scope (RS1.9); this branch only places it. */}
+              <div ref={timelinePanel?.slotRef} className="contents" />
             </div>
 
             {/* The touch shell's way to Astrid and to what goes into the film (gallery
@@ -1224,7 +1255,9 @@ function TimelineEditorShellCoreComponent({
             {hasActivityRegion && <div style={{ gridColumn: 1, gridRow: 2 }}>{activityRegion}</div>}
 
             <div className="relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} style={{ gridColumn: 1, gridRow: hasActivityRegion ? 3 : 2 }}>
-              {timelineRegion}
+              {/* The timeline panel's mount point (RS1.9): the panel is hosted
+                  at shell scope and moves in here. */}
+              <div ref={timelinePanel?.slotRef} className="contents" />
               {timelineFooterSlot}
             </div>
 
@@ -1317,7 +1350,9 @@ function TimelineEditorShellCoreComponent({
             )}
 
             <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} style={{ gridRow: hasActivityRegion ? 4 : 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
-              {timelineRegion}
+              {/* The timeline panel's mount point (RS1.9): the panel is hosted
+                  at shell scope and moves in here. */}
+              <div ref={timelinePanel?.slotRef} className="contents" />
               {timelineFooterSlot}
             </div>
 
@@ -1345,6 +1380,19 @@ function TimelineEditorShellCoreComponent({
         // so two panels in differently sized containers adapt independently.
         <PreviewPanelHost key={id} panelId={id} compact={condensed} touchChrome={touchChrome} />
       ))}
+      {/* RS1.9 — the complete timeline panel, hosted once at shell scope and
+          portalled into whichever layout branch is mounted. Its call site is
+          outside every branch, so a layout switch moves the panel's host node
+          instead of unmounting the canvas.
+
+          The touch shell's pick-to-inspect belongs to the panel, not to the
+          branch that used to draw it, so it travels with the portalled content
+          (React events do not bubble through a portal to the branch). */}
+      <TimelinePanelHost registry={panelRegistry}>
+        <div className="contents" onClick={mobileSinglePane ? openInspectorFromTap : undefined}>
+          {timelineRegion}
+        </div>
+      </TimelinePanelHost>
       {/* Extension-contributed dialog slot */}
       {dialogsSlot}
       <Dialog open={isExtensionManagerOpen} onOpenChange={setIsExtensionManagerOpen}>

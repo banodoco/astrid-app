@@ -402,6 +402,8 @@ export function VisionRoadmap({ milestones, projects }: {
     <div ref={scroll} className="astrid-roadmap-scroll" role="region" aria-label="Roadmap timeline" onScroll={() => { if (active.current) dismiss(); }}>
       <div className="astrid-roadmap-track">
         <div className="astrid-roadmap-origin" data-progress="complete">
+          <VisionRoadmapSigil version="0.0" />
+          <MilestoneLabel title="Starting point" />
           <span className="astrid-roadmap-checkpoint" aria-hidden="true" />
           <span className="astrid-roadmap-version">0.0</span>
         </div>

@@ -171,6 +171,12 @@ export interface PanelSlotRegistryApi {
 export const PANEL_PREVIEW_MAIN = 'preview:main';
 /** The main timeline surface's panel id. */
 export const PANEL_TIMELINE = 'timeline:main';
+/** RS1.9 — the complete preview panel: frame, status strip and overlay editor. */
+export const PANEL_PREVIEW_STAGE = 'stage:main';
+/** RS1.9 — the preview's overlay row (navigation controls, timecode, Render). */
+export const PANEL_PREVIEW_OVERLAY = 'overlay:main';
+/** RS1.9 — the inspector surface (`PropertiesPanel`). */
+export const PANEL_INSPECTOR = 'inspector:main';
 
 /**
  * The bindings the App declares for its panels. Panel ids are
@@ -179,6 +185,9 @@ export const PANEL_TIMELINE = 'timeline:main';
  */
 export const PANEL_BINDING_PREVIEW = 'preview';
 export const PANEL_BINDING_TIMELINE = 'timeline';
+export const PANEL_BINDING_STAGE = 'stage';
+export const PANEL_BINDING_OVERLAY = 'overlay';
+export const PANEL_BINDING_INSPECTOR = 'inspector';
 
 /**
  * The App's own panel components (owner "Move C"; Plan 24 `LW-2` §1.2). RS1.1
@@ -210,10 +219,55 @@ export const ASTRID_TIMELINE: PanelComponentDefinition = {
   extensionPoints: ['timeline.lane'],
 };
 
+/**
+ * RS1.9 — the complete preview panel. Its own definition (not the player's),
+ * because the panel is the frame, the status strip and the overlay editor that
+ * surround the player; the player is one nested panel inside it. Registry
+ * identity is the identity of this whole surface, so a layout switch moves it
+ * instead of unmounting an overlay gesture in progress.
+ */
+export const ASTRID_PREVIEW_STAGE: PanelComponentDefinition = {
+  componentId: 'astrid.preview-stage',
+  version: 1,
+  contractVersion: PANEL_COMPONENT_CONTRACT_VERSION,
+  owner: 'Move C',
+  capabilities: ['overlay-edit', 'gesture', 'status'],
+  bindings: [PANEL_BINDING_STAGE],
+  constraints: { minWidth: 160, minHeight: 90, idealWidth: 480, idealHeight: 270 },
+  extensionPoints: ['panel.overlay'],
+};
+
+/** RS1.9 — the preview's overlay row, a sibling surface of the player. */
+export const ASTRID_PREVIEW_OVERLAY: PanelComponentDefinition = {
+  componentId: 'astrid.preview-overlay',
+  version: 1,
+  contractVersion: PANEL_COMPONENT_CONTRACT_VERSION,
+  owner: 'Move C',
+  capabilities: ['navigate', 'render', 'timecode'],
+  bindings: [PANEL_BINDING_OVERLAY],
+  constraints: { minWidth: 160, minHeight: 32, idealWidth: 480, idealHeight: 48 },
+  extensionPoints: ['panel.overlay'],
+};
+
+/** RS1.9 — the inspector surface: selection, properties and in-progress edits. */
+export const ASTRID_INSPECTOR: PanelComponentDefinition = {
+  componentId: 'astrid.inspector',
+  version: 1,
+  contractVersion: PANEL_COMPONENT_CONTRACT_VERSION,
+  owner: 'Move C',
+  capabilities: ['inspect', 'select', 'edit'],
+  bindings: [PANEL_BINDING_INSPECTOR],
+  constraints: { minWidth: 240, minHeight: 160, idealWidth: 360, idealHeight: 600 },
+  extensionPoints: ['inspector.section'],
+};
+
 /** Every definition the App declares before any pack adds one. */
 export const APP_PANEL_COMPONENTS: readonly PanelComponentDefinition[] = Object.freeze([
   ASTRID_PREVIEW_PLAYER,
   ASTRID_TIMELINE,
+  ASTRID_PREVIEW_STAGE,
+  ASTRID_PREVIEW_OVERLAY,
+  ASTRID_INSPECTOR,
 ]);
 
 interface PanelEntry {

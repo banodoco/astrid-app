@@ -42,6 +42,13 @@ export interface VideoEditorRightPanelDockProps {
     /** RS1.10 — the panel this surface shows and hides through the registry. */
     panelId?: string;
   };
+  /**
+   * RS1.9 — the inspector panel's mount point, when the shell hosts that panel
+   * at shell scope. The dock then only places it, so switching layout branches
+   * moves the inspector instead of unmounting it and discarding a draft.
+   * Omitted (standalone callers) keeps the dock's own `PropertiesPanel`.
+   */
+  readonly inspector?: ReactNode;
 }
 const controlLook = 'flex min-w-0 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const control = `${controlLook} h-8 min-h-10 sm:min-h-8`;
@@ -63,6 +70,7 @@ export function VideoEditorRightPanelDock({
   extensionManagerOpen,
   touch = false,
   video,
+  inspector,
 }: VideoEditorRightPanelDockProps) {
   const panels = useVideoEditorAssetPanels();
   const runtime = useOptionalVideoEditorRuntime();
@@ -231,7 +239,7 @@ export function VideoEditorRightPanelDock({
   const body = <div className="min-h-0 flex-1 overflow-hidden" style={{ minWidth: contentWidth, visibility: open ? undefined : 'hidden' }}>
     {enabled && <>
       {video && <div className="flex h-full min-h-0 flex-col" hidden={tab !== 'video'} style={{ display: tab === 'video' ? undefined : 'none' }}>{video.content}</div>}
-      <div className={`h-full min-h-0 overflow-auto ${touch ? 'px-3' : 'p-3'}`} hidden={tab !== 'inspector'}><PropertiesPanel visible={open && tab === 'inspector'} /></div>
+      <div className={`h-full min-h-0 overflow-auto ${touch ? 'px-3' : 'p-3'}`} hidden={tab !== 'inspector'}>{inspector ?? <PropertiesPanel visible={open && tab === 'inspector'} />}</div>
       <div className="h-full min-h-0 overflow-hidden" hidden={tab !== 'extensions'}>{panels.length === 0 && !infoExtension && tab === 'extensions' && <p data-testid="extensions-empty-state" className="p-4 text-center text-sm text-muted-foreground">No extensions are active for this project yet.</p>}{infoExtension && <ExtensionInfoView extension={infoExtension} commandRegistry={runtime?.commandRegistry} />}{contentReady && <VideoEditorAssetPanelSurface includeBuiltIn={false} activePanelKey={open && tab === 'extensions' && !infoActive ? toolKey : null} settingsByPanelKey={settingsByPanelKey} fullscreenPanelKey={fullscreenPanelKey} onFullscreenPanelKeyChange={setFullscreenPanelKey} />}</div>
     </>}
   </div>;

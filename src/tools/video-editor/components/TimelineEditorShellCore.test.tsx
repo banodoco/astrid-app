@@ -69,6 +69,11 @@ const __playerHandle: PreviewHandle = {
   toggleFullscreen: __toggleFullscreen,
   isPlaying: false,
 };
+/**
+ * RS1.9 — the inspector fixture's own mount count. The panel is hosted at shell
+ * scope, so no layout switch may ever unmount it (and discard a draft).
+ */
+const __inspectorPanelProbe = { mounts: 0, unmounts: 0 };
 /** That registry-backed ref: populated on mount, cleared when the player unmounts. */
 const __previewRef: { current: PreviewHandle | null } = { current: null };
 let __playback = {
@@ -325,7 +330,23 @@ vi.mock('@/tools/video-editor/runtime/useVideoEditorRenderContext.ts', () => ({
 }));
 
 vi.mock('@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx', () => ({
-  PreviewPanel: () => <div data-testid="preview-panel">Preview</div>,
+  /**
+   * RS1.9 — the complete preview panel fixture. Like the real `PreviewPanel` it
+   * renders the panel's own surface mount point (and its RS1.10 hide), so the
+   * player the shell hosts is placed *inside the panel* instead of by the layout
+   * branch that used to draw it.
+   */
+  PreviewPanel: ({ surface }: { surface?: { slotRef?: (node: HTMLDivElement | null) => void; hidden?: boolean } }) => (
+    <div data-testid="preview-panel">
+      Preview
+      <div
+        ref={surface?.slotRef}
+        data-testid="video-editor-preview-surface"
+        hidden={surface?.hidden === true}
+        style={surface?.hidden === true ? { display: 'none' } : undefined}
+      />
+    </div>
+  ),
   default: () => <div data-testid="preview-panel">Preview</div>,
 }));
 
@@ -394,15 +415,34 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurfa
   };
 });
 
-vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx', () => ({
-  PropertiesPanel: () => <div data-testid="properties-panel">Properties
-    {__deviceClass !== 'desktop' && __selectedClipIds.size === 1 && <ClipInspectorActions
-      muted={false} canMoveTrack canSplit canToggleMute setActiveTab={() => {}}
-      onSetInteractionMode={__editorOps.setInteractionMode} onMoveTrackUp={() => {}} onMoveTrackDown={() => {}}
-      onSplitAtPlayhead={__editorOps.handleSplitSelectedClip} onToggleMute={() => {}}
-    />}
-  </div>,
-}));
+vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx', async () => {
+  const React = await vi.importActual<typeof ReactModule>('react');
+  /**
+   * RS1.9 — the inspector fixture: an in-progress draft and its own mount count.
+   * The panel is hosted at shell scope, so no layout switch may unmount it; if
+   * one did, the draft field would be recreated (losing the typed text) and the
+   * counters would move.
+   */
+  function InspectablePropertiesPanel({ visible = true }: { visible?: boolean }) {
+    React.useEffect(() => {
+      __inspectorPanelProbe.mounts += 1;
+      return () => {
+        __inspectorPanelProbe.unmounts += 1;
+      };
+    }, []);
+    return (
+      <div data-testid="properties-panel" data-visible={String(visible)}>Properties
+        <input data-testid="inspector-draft" defaultValue="draft" />
+        {__deviceClass !== 'desktop' && __selectedClipIds.size === 1 && <ClipInspectorActions
+          muted={false} canMoveTrack canSplit canToggleMute setActiveTab={() => {}}
+          onSetInteractionMode={__editorOps.setInteractionMode} onMoveTrackUp={() => {}} onMoveTrackDown={() => {}}
+          onSplitAtPlayhead={__editorOps.handleSplitSelectedClip} onToggleMute={() => {}}
+        />}
+      </div>
+    );
+  }
+  return { PropertiesPanel: InspectablePropertiesPanel };
+});
 
 vi.mock('@/tools/video-editor/components/PropertiesPanel/VideoEditorAssetPanelSurface.tsx', () => ({
   VideoEditorAssetPanelSurface: ({ activePanelKey }: { activePanelKey?: string | null }) =>
@@ -669,17 +709,20 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(anchored[0]).toHaveAttribute('data-video-editor-shell-region', 'preview');
   });
 
-  it('mounts the shared preview portal for the condensed layout, which has no PreviewPanel', () => {
+  it('places the one complete preview panel in the condensed layout too', () => {
     render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
 
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    // RS1.9 — the preview panel is hosted at shell scope and placed here, so
+    // the condensed layout carries the same single panel (and its one player
+    // portal) as desktop, never a branch-owned copy of it.
+    expect(screen.getAllByTestId('preview-panel')).toHaveLength(1);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
   });
 
   it('keeps one preview owner when switching between condensed and desktop layouts', () => {
     const { rerender } = render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    expect(screen.getAllByTestId('preview-panel')).toHaveLength(1);
 
     rerender(<TimelineEditorShellCore timelineId="test-timeline" />);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
@@ -687,7 +730,7 @@ describe('TimelineEditorShellCore surface slots', () => {
 
     rerender(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    expect(screen.getAllByTestId('preview-panel')).toHaveLength(1);
   });
 
   it.each(['dock', 'compact'])('uses the sidebar Video tab when locked and restores the %s layout on unlock', (layout) => {
@@ -701,7 +744,7 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(tabs.map((tab) => tab.textContent)).toEqual(['Video', 'Inspector', 'Extensions']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
     expect(within(dock).getByTestId('video-editor-preview-surface')).toBeInTheDocument();
-    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    expect(within(dock).getByTestId('preview-panel')).toBeInTheDocument();
     expect(dock.style.gridRow).toBe('1 / -1');
     // RS1.9 — the canvas is hosted at shell scope and portalled into this grid
     // cell, so it now sits behind the panel's transparent host node; walk up to
@@ -1382,6 +1425,155 @@ describe('TimelineEditorShellCore — RS1.9 the timeline panel survives a layout
     rerender(renderShell(false));
     expect(panelHost(canvas)).toBe(host);
     expect(host!.isConnected).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 RS1.9 part 2 — the preview overlay and the inspector are panels too
+// ---------------------------------------------------------------------------
+/**
+ * A stand-in for the preview overlay row. Before part 2 the shell composed the
+ * row and each layout branch drew its own copy, so a desktop <-> condensed <->
+ * touch switch unmounted it and dropped an overlay gesture in progress.
+ */
+const __overlayPanelProbe = { mounts: 0, unmounts: 0 };
+
+function Rs19OverlayProbe() {
+  const [gesture, setGesture] = useState<string | null>(null);
+  useEffect(() => {
+    __overlayPanelProbe.mounts += 1;
+    return () => {
+      __overlayPanelProbe.unmounts += 1;
+    };
+  }, []);
+  return (
+    <div data-testid="rs19-overlay" data-gesture={gesture ?? ''} onClick={() => setGesture('clip-1')}>
+      Overlay
+    </div>
+  );
+}
+
+describe('TimelineEditorShellCore — RS1.9 the preview overlay and the inspector survive a layout switch', () => {
+  beforeEach(() => {
+    __overlayPanelProbe.mounts = 0;
+    __overlayPanelProbe.unmounts = 0;
+    __inspectorPanelProbe.mounts = 0;
+    __inspectorPanelProbe.unmounts = 0;
+    __deviceClass = 'desktop';
+    // The shell requires the host runtime for editability checks; this describe
+    // is self-contained, so it never depends on an earlier one having run.
+    __clearRuntimeContext();
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  const probeShell = (forceCondensed: boolean) => (
+    <TimelineEditorShellCore
+      timelineId="test-timeline"
+      forceCondensed={forceCondensed}
+      renderPreviewOverlay={() => <Rs19OverlayProbe />}
+    />
+  );
+
+  it('keeps one overlay instance and one inspector instance, with the draft, across desktop, condensed, touch and back', () => {
+    const { rerender } = render(probeShell(false));
+    const overlay = screen.getByTestId('rs19-overlay');
+    const inspector = screen.getByTestId('properties-panel');
+    const draft = screen.getByTestId('inspector-draft');
+    expect(__overlayPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+    expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    // The artist's own work: an overlay gesture in progress and a typed draft.
+    fireEvent.click(overlay);
+    fireEvent.change(draft, { target: { value: 'Trim the in-point by 4 frames' } });
+    expect(overlay).toHaveAttribute('data-gesture', 'clip-1');
+
+    /** Every later layout must carry the same two instances and the same work. */
+    const survives = () => {
+      expect(screen.getByTestId('rs19-overlay')).toBe(overlay);
+      expect(screen.getByTestId('properties-panel')).toBe(inspector);
+      expect(screen.getByTestId('inspector-draft')).toBe(draft);
+      expect(overlay).toHaveAttribute('data-gesture', 'clip-1');
+      expect(draft).toHaveValue('Trim the in-point by 4 frames');
+      expect(__overlayPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+      expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+    };
+
+    // desktop -> condensed: React replaces the layout branch around both panels.
+    rerender(probeShell(true));
+    survives();
+
+    // condensed -> touch.
+    __deviceClass = 'phone';
+    rerender(probeShell(false));
+    survives();
+
+    // touch -> desktop: same nodes, same gesture, same draft, never unmounted.
+    __deviceClass = 'desktop';
+    rerender(probeShell(false));
+    survives();
+  });
+
+  it('keeps the real inspector panel, and the draft in it, across the same switch', () => {
+    const shell = (forceCondensed: boolean) => (
+      <TimelineEditorShellCore timelineId="test-timeline" forceCondensed={forceCondensed} />
+    );
+
+    const { rerender } = render(shell(false));
+    const panel = screen.getByTestId('properties-panel');
+    const draft = screen.getByTestId('inspector-draft');
+    fireEvent.change(draft, { target: { value: 'Hold the cut two frames longer' } });
+    expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+
+    const survives = () => {
+      expect(screen.getByTestId('properties-panel')).toBe(panel);
+      expect(screen.getByTestId('inspector-draft')).toBe(draft);
+      expect(draft).toHaveValue('Hold the cut two frames longer');
+      expect(__inspectorPanelProbe).toEqual({ mounts: 1, unmounts: 0 });
+    };
+
+    rerender(shell(true));
+    survives();
+
+    __deviceClass = 'phone';
+    rerender(shell(false));
+    survives();
+
+    __deviceClass = 'desktop';
+    rerender(shell(false));
+    survives();
+  });
+
+  it('moves one persistent host node per panel between the branches', () => {
+    /** A panel's transparent host node: registry-owned, so `display` is inline. */
+    const panelHost = (node: HTMLElement) => {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (parent.style.display === 'contents') return parent;
+      }
+      return null;
+    };
+
+    const { rerender } = render(probeShell(false));
+    const overlayHost = panelHost(screen.getByTestId('rs19-overlay'));
+    const inspectorHost = panelHost(screen.getByTestId('properties-panel'));
+    expect(overlayHost).not.toBeNull();
+    expect(inspectorHost).not.toBeNull();
+
+    // Each branch carries the very same host nodes, and neither ever leaves the
+    // document — so nothing under them is torn down or stranded.
+    for (const step of [
+      () => rerender(probeShell(true)),
+      () => { __deviceClass = 'phone'; rerender(probeShell(false)); },
+      () => { __deviceClass = 'desktop'; rerender(probeShell(false)); },
+    ]) {
+      step();
+      expect(panelHost(screen.getByTestId('rs19-overlay'))).toBe(overlayHost);
+      expect(panelHost(screen.getByTestId('properties-panel'))).toBe(inspectorHost);
+      expect(overlayHost!.isConnected).toBe(true);
+      expect(inspectorHost!.isConnected).toBe(true);
+    }
   });
 });
 

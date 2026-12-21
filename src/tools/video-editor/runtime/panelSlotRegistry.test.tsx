@@ -13,11 +13,20 @@ import { cleanup, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ASTRID_INSPECTOR,
+  ASTRID_PREVIEW_OVERLAY,
   ASTRID_PREVIEW_PLAYER,
+  ASTRID_PREVIEW_STAGE,
   ASTRID_TIMELINE,
+  PANEL_BINDING_INSPECTOR,
+  PANEL_BINDING_OVERLAY,
   PANEL_BINDING_PREVIEW,
+  PANEL_BINDING_STAGE,
   PANEL_BINDING_TIMELINE,
+  PANEL_INSPECTOR,
   PANEL_PREVIEW_MAIN,
+  PANEL_PREVIEW_OVERLAY,
+  PANEL_PREVIEW_STAGE,
   PANEL_TIMELINE,
   createPanelSlotRegistry,
   type PanelSlotRegistryApi,
@@ -334,12 +343,29 @@ describe('panel component contract (RS1.1)', () => {
     expect(preview?.extensionPoints).toEqual(['panel.overlay']);
 
     // Every declared definition is readable, and a panel id's namespace is the
-    // binding a bare register mounts it through.
+    // binding a bare register mounts it through. RS1.9 added the three surfaces
+    // the shell hosts around the player: the complete preview, its overlay row
+    // and the inspector.
     expect(registry.definitions().map((definition) => definition.componentId)).toEqual([
       ASTRID_PREVIEW_PLAYER.componentId,
       ASTRID_TIMELINE.componentId,
+      ASTRID_PREVIEW_STAGE.componentId,
+      ASTRID_PREVIEW_OVERLAY.componentId,
+      ASTRID_INSPECTOR.componentId,
     ]);
     expect(registry.definitionFor(PANEL_TIMELINE)?.capabilities).toContain('zoom');
+    // RS1.9 — each new surface declares exactly its own binding, and a bare
+    // register mounts it through that binding's component (never the player's).
+    for (const [panelId, definition, binding] of [
+      [PANEL_PREVIEW_STAGE, ASTRID_PREVIEW_STAGE, PANEL_BINDING_STAGE],
+      [PANEL_PREVIEW_OVERLAY, ASTRID_PREVIEW_OVERLAY, PANEL_BINDING_OVERLAY],
+      [PANEL_INSPECTOR, ASTRID_INSPECTOR, PANEL_BINDING_INSPECTOR],
+    ] as const) {
+      expect(definition.bindings).toEqual([binding]);
+      registry.register(panelId);
+      expect(registry.bindingOf(panelId)).toBe(binding);
+      expect(registry.definitionFor(panelId)?.componentId).toBe(definition.componentId);
+    }
     expect(registry.definitionFor('nothing:here')).toBeNull();
   });
 

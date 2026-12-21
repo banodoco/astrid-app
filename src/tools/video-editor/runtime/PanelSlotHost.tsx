@@ -1,19 +1,21 @@
 /**
- * TimelinePanelHost — the shell-scope host for the complete timeline panel
- * (Plan 24 `RS1.9`).
+ * PanelSlotHost — the shell-scope host for one complete panel (Plan 24
+ * `RS1.9`).
  *
- * The timeline region is the whole panel: the save/conflict surfaces, the load
- * failure card, the error boundary and the canvas itself. Rendering it at each
- * layout branch's own position — as the shell did before — unmounted and
- * rebuilt the canvas on every desktop <-> condensed <-> touch switch, taking its
- * live store, its scroll position and its selection with it. Registry identity
- * is the identity of the complete panel, never of one branch's copy of it.
+ * A panel is the whole surface the artist works on: the timeline region, the
+ * preview frame with its overlay editor, the preview's overlay row, the
+ * inspector. Rendering any of them at each layout branch's own position
+ * unmounted and rebuilt them on every desktop <-> condensed <-> touch switch,
+ * taking live stores, scroll positions, inspector drafts and overlay gestures
+ * with them. Registry identity is the identity of the complete panel, never of
+ * one branch's copy of it.
  *
  * This host's call site is outside every layout branch, so the shell — not a
  * layout branch — owns the portal (exactly as `PreviewPanelHost` does for a
  * player). The panel's single host node is moved between the branches by the
- * registry's `slotRef`/`placePanelNode` machinery, so the same React subtree
- * (and therefore the same canvas store) survives every layout switch.
+ * registry's `slotRef`/`placePanelNode` machinery (RS1.8 parking included), so
+ * the same React subtree survives every layout switch. There is no second
+ * movement primitive: every panel moves through the registry's own node.
  */
 
 import { createPortal } from 'react-dom';
@@ -21,7 +23,7 @@ import type { ReactNode } from 'react';
 import { PANEL_TIMELINE, type PanelSlotRegistryApi } from './panelSlotRegistry.ts';
 import { usePanelSlotFrom } from './PanelRegistryProvider.tsx';
 
-export function TimelinePanelHost({ registry, panelId = PANEL_TIMELINE, children }: {
+export function PanelSlotHost({ registry, panelId = PANEL_TIMELINE, children }: {
   registry: PanelSlotRegistryApi | null;
   panelId?: string;
   children: ReactNode;

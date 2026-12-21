@@ -43,17 +43,26 @@ import {
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import {
+  ASTRID_INSPECTOR,
+  ASTRID_PREVIEW_OVERLAY,
   ASTRID_PREVIEW_PLAYER,
+  ASTRID_PREVIEW_STAGE,
   ASTRID_TIMELINE,
+  PANEL_BINDING_INSPECTOR,
+  PANEL_BINDING_OVERLAY,
   PANEL_BINDING_PREVIEW,
+  PANEL_BINDING_STAGE,
   PANEL_BINDING_TIMELINE,
+  PANEL_INSPECTOR,
   PANEL_PREVIEW_MAIN,
+  PANEL_PREVIEW_OVERLAY,
+  PANEL_PREVIEW_STAGE,
   PANEL_TIMELINE,
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
-import { TimelinePanelHost } from '@/tools/video-editor/runtime/TimelinePanelHost.tsx';
+import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
 import { useTimelineRealtime } from '@/tools/video-editor/hooks/useTimelineRealtime.ts';
@@ -151,6 +160,10 @@ export interface TimelineEditorShellCoreProps {
   timelineId: string;
   /** Replace the app-specific timeline body while retaining the shared editor shell. */
   renderTimeline?: (actions: TimelineEditorRenderActions) => ReactNode;
+  /** Replace the inspector panel body; the panel itself stays shell-scope. */
+  renderInspector?: () => ReactNode;
+  /** Replace the preview overlay row; the panel itself stays shell-scope. */
+  renderPreviewOverlay?: () => ReactNode;
   forceCondensed?: boolean;
   isOnEditorPage?: boolean;
   isEditorPaneLocked?: boolean;
@@ -369,6 +382,8 @@ function TimelineSeekTargetBridge(): null {
 function TimelineEditorShellCoreComponent({
   timelineId,
   renderTimeline,
+  renderInspector,
+  renderPreviewOverlay,
   forceCondensed = false,
   isOnEditorPage = false,
   isEditorPaneLocked = false,
@@ -659,17 +674,35 @@ function TimelineEditorShellCoreComponent({
       version: ASTRID_PREVIEW_PLAYER.version,
       binding: PANEL_BINDING_PREVIEW,
     });
-    // RS1.9 — the timeline is the App's other panel: one instance for the whole
-    // session, bound through the `timeline` binding so it is never mistaken for
-    // a preview player (RS1.6). Its host node is materialised here, before any
-    // subscriber exists, so the first host render finds it instead of creating
-    // it (and notifying) mid-render.
+    // RS1.9 — the shell's other three surfaces are panels too: the complete
+    // preview (frame + overlay editor), the preview's overlay row and the
+    // inspector. Each is one instance for the whole session, bound through its
+    // own binding so none is mistaken for a preview player (RS1.6). Their host
+    // nodes are materialised here, before any subscriber exists, so the first
+    // host render finds them instead of creating them (and notifying) mid-render.
     registry.register(PANEL_TIMELINE, {
       componentId: ASTRID_TIMELINE.componentId,
       version: ASTRID_TIMELINE.version,
       binding: PANEL_BINDING_TIMELINE,
     });
-    registry.hostNode(PANEL_TIMELINE);
+    registry.register(PANEL_PREVIEW_STAGE, {
+      componentId: ASTRID_PREVIEW_STAGE.componentId,
+      version: ASTRID_PREVIEW_STAGE.version,
+      binding: PANEL_BINDING_STAGE,
+    });
+    registry.register(PANEL_PREVIEW_OVERLAY, {
+      componentId: ASTRID_PREVIEW_OVERLAY.componentId,
+      version: ASTRID_PREVIEW_OVERLAY.version,
+      binding: PANEL_BINDING_OVERLAY,
+    });
+    registry.register(PANEL_INSPECTOR, {
+      componentId: ASTRID_INSPECTOR.componentId,
+      version: ASTRID_INSPECTOR.version,
+      binding: PANEL_BINDING_INSPECTOR,
+    });
+    for (const panelId of [PANEL_TIMELINE, PANEL_PREVIEW_STAGE, PANEL_PREVIEW_OVERLAY, PANEL_INSPECTOR]) {
+      registry.hostNode(panelId);
+    }
     return registry;
   }, []);
   // Reactive: a panel registered or unregistered later mounts/unmounts its
@@ -690,10 +723,14 @@ function TimelineEditorShellCoreComponent({
     panelId: PANEL_PREVIEW_MAIN,
     registry: panelRegistry,
   });
-  // RS1.9 — the timeline's mount points, one per layout branch. Each branch
-  // renders one; the host node moves between them, so a branch switch never
-  // unmounts the canvas.
+  // RS1.9 — the other three panels' mount points, one per layout branch. Each
+  // branch renders one; the host node moves between them, so a branch switch
+  // never unmounts the canvas, the overlay editor, the overlay row or the
+  // inspector (and never discards an inspector draft).
   const timelinePanel = usePanelSlotFrom(panelRegistry, PANEL_TIMELINE);
+  const stagePanel = usePanelSlotFrom(panelRegistry, PANEL_PREVIEW_STAGE);
+  const overlayPanel = usePanelSlotFrom(panelRegistry, PANEL_PREVIEW_OVERLAY);
+  const inspectorPanel = usePanelSlotFrom(panelRegistry, PANEL_INSPECTOR);
 
   const {
     compileOnlyExportFormats,
@@ -893,7 +930,7 @@ function TimelineEditorShellCoreComponent({
 
   // The touch shell keeps the picture clear: the timeline picker and Render sit in the
   // document row above it, the readout with the scrubber below it.
-  const previewOverlay = mobileSinglePane ? null : (
+  const previewOverlayRow = mobileSinglePane ? null : (
     <div
       ref={previewRowRef}
       className={cn(
@@ -946,6 +983,33 @@ function TimelineEditorShellCoreComponent({
       </div>
     </div>
   );
+
+  /** RS1.9 — the three panels the shell hosts exactly once, at shell scope, and
+   *  portals into whichever layout branch is mounted. Their content is fixed
+   *  here, outside every branch, so a desktop <-> condensed <-> touch switch
+   *  moves each panel's host node instead of unmounting it:
+   *
+   *  - the complete preview panel (frame, status strip and overlay editor), so
+   *    an overlay gesture in progress survives the switch;
+   *  - the preview's overlay row, a sibling surface of the player;
+   *  - the inspector, so an in-progress draft survives the switch.
+   *
+   *  The player itself stays a nested panel inside the preview panel: one
+   *  `RemotionPreview`, portalled by `PreviewPanelHost` into the preview's own
+   *  slot, never a second instance. */
+  const stagePanelChrome = mobileSinglePane || condensed;
+  const previewStagePanel = (
+    <PreviewPanel
+      surface={previewSurface}
+      panelClassName={stagePanelChrome ? 'rounded-none border-0 bg-transparent' : undefined}
+      surfaceClassName={stagePanelChrome ? 'bg-[var(--video-editor-stage-bg)]' : undefined}
+    />
+  );
+  const previewOverlayPanel = renderPreviewOverlay ? renderPreviewOverlay() : previewOverlayRow;
+  const inspectorPanelContent = renderInspector ? renderInspector() : <PropertiesPanel />;
+  /** A branch places this where the inspector belongs; the panel never moves
+   *  with it. */
+  const inspectorSlotNode = <div ref={inspectorPanel?.slotRef} className="contents" />;
 
   /** Write-ack watchdog banner: an edit went unacknowledged (or was dropped on
    *  the null-data path). Persistent and actionable — never a silent badge. */
@@ -1170,12 +1234,21 @@ function TimelineEditorShellCoreComponent({
                 <VideoEditorRightPanelDock
                   leftPanelPresent={false}
                   touch
+                  /* RS1.9 — the inspector panel is hosted at shell scope; the
+                     dock only places its mount point. */
+                  inspector={inspectorSlotNode}
                   video={{
                     activeTab: condensedRightPanel,
                     onTabChange: setCondensedRightPanel,
                     panelId: PANEL_PREVIEW_MAIN,
                     content: <div className="relative min-h-0 flex-1" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')}>
-                      <PreviewPanel surface={previewSurface} panelClassName="rounded-none border-0 bg-transparent" surfaceClassName="bg-[var(--video-editor-stage-bg)]" />
+                      {/* RS1.9 — the overlay row and the complete preview panel
+                          are both hosted at shell scope; this branch only places
+                          their mount points. The touch shell's row content is
+                          empty by design (the readout lives under the picture),
+                          so the host stays parked here instead of unmounting. */}
+                      <div ref={overlayPanel?.slotRef} className="contents" />
+                      <div ref={stagePanel?.slotRef} className="contents" />
                     </div>,
                   }}
                   onOpenExtensionManager={openExtensionManager}
@@ -1264,6 +1337,10 @@ function TimelineEditorShellCoreComponent({
             <VideoEditorRightPanelDock
               key="video-editor-right-panel-dock"
               leftPanelPresent={false}
+              /* RS1.9 — the inspector panel is hosted at shell scope; the dock
+                 only places its mount point, so a branch switch never discards
+                 a draft. */
+              inspector={inspectorSlotNode}
               video={{
                 activeTab: condensedRightPanel,
                 onTabChange: setCondensedRightPanel,
@@ -1272,18 +1349,13 @@ function TimelineEditorShellCoreComponent({
                   {/* One continuous stage: letterbox bars share the frame's
                       black instead of showing slivers of panel. */}
                   <div className="relative min-h-0 flex-1 bg-[var(--video-editor-stage-bg)]" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}>
-                    {previewOverlay}
-                    {/* RS1.10 — the condensed layout mounts the preview through
-                        the dock's Video tab, so this slot carries the same hide:
-                        a hidden panel keeps its host (and frame) attached but is
-                        not displayed. */}
-                    <div
-                      ref={previewSurface.slotRef}
-                      data-testid="video-editor-preview-surface"
-                      className="flex h-full w-full min-h-0 items-center justify-center"
-                      hidden={previewSurface.hidden === true}
-                      style={previewSurface.hidden === true ? { display: 'none' } : undefined}
-                    />
+                    {/* RS1.9 — the overlay row and the complete preview panel
+                        are hosted at shell scope; this branch only places their
+                        mount points. The preview panel carries the RS1.10 hide
+                        itself, so a hidden panel keeps its host (and frame)
+                        attached but is not displayed. */}
+                    <div ref={overlayPanel?.slotRef} className="contents" />
+                    <div ref={stagePanel?.slotRef} className="contents" />
                   </div>
                   {/* Pointer layouts scrub on the adjacent timeline, as the
                       main preview does; touch keeps a larger scrub target. */}
@@ -1328,13 +1400,15 @@ function TimelineEditorShellCoreComponent({
             )}
 
             <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: '1' }}>
-              {previewOverlay}
-              <PreviewPanel surface={previewSurface} />
+              {/* RS1.9 — the preview overlay row and the preview panel are
+                  hosted at shell scope; this branch only places them. */}
+              <div ref={overlayPanel?.slotRef} className="contents" />
+              <div ref={stagePanel?.slotRef} className="contents" />
             </div>
 
             {hasCustomRightPanelSlot && (
               <div className="row-span-2 min-h-0 overflow-hidden" {...shellRegionAttrs('rightPanel')}>
-                {rightPanelSlot ?? inspectorPanelSlot ?? <PropertiesPanel />}
+                {rightPanelSlot ?? inspectorPanelSlot ?? inspectorSlotNode}
               </div>
             )}
 
@@ -1360,6 +1434,11 @@ function TimelineEditorShellCoreComponent({
               key="video-editor-right-panel-dock"
               leftPanelPresent={Boolean(leftPanelSlot)}
               enabled={!hasCustomRightPanelSlot}
+              /* RS1.9 — the inspector panel is hosted at shell scope (see the
+                 hosts below); the dock only places its mount point. A custom
+                 right-panel slot owns that place instead, so the dock then
+                 renders nothing and never takes a second slot node. */
+              inspector={hasCustomRightPanelSlot ? undefined : inspectorSlotNode}
               compactDock={rightPanelLayout === 'compact'}
               measuredHeight={rightPanelLayout === 'compact' ? panelHeights.compact : panelHeights.full}
               onOpenExtensionManager={openExtensionManager}
@@ -1380,19 +1459,34 @@ function TimelineEditorShellCoreComponent({
         // so two panels in differently sized containers adapt independently.
         <PreviewPanelHost key={id} panelId={id} compact={condensed} touchChrome={touchChrome} />
       ))}
-      {/* RS1.9 — the complete timeline panel, hosted once at shell scope and
-          portalled into whichever layout branch is mounted. Its call site is
-          outside every branch, so a layout switch moves the panel's host node
-          instead of unmounting the canvas.
+      {/* RS1.9 — the App's four panels, each hosted once at shell scope and
+          portalled into whichever layout branch is mounted. Their call sites are
+          outside every branch, so a layout switch moves each panel's host node
+          instead of unmounting it. Every one of them moves through the same
+          registry primitive: there is no second movement path.
 
-          The touch shell's pick-to-inspect belongs to the panel, not to the
-          branch that used to draw it, so it travels with the portalled content
-          (React events do not bubble through a portal to the branch). */}
-      <TimelinePanelHost registry={panelRegistry}>
+          The touch shell's pick-to-inspect belongs to the timeline panel, not
+          to the branch that used to draw it, so it travels with the portalled
+          content (React events do not bubble through a portal to the branch). */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_TIMELINE}>
         <div className="contents" onClick={mobileSinglePane ? openInspectorFromTap : undefined}>
           {timelineRegion}
         </div>
-      </TimelinePanelHost>
+      </PanelSlotHost>
+      {/* The complete preview panel: frame, status strip and overlay editor.
+          The player (one `RemotionPreview`) stays a nested panel inside it, so a
+          switch never interrupts an overlay gesture. */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_PREVIEW_STAGE}>
+        {previewStagePanel}
+      </PanelSlotHost>
+      {/* The preview's overlay row, a sibling surface of the player. */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_PREVIEW_OVERLAY}>
+        {previewOverlayPanel}
+      </PanelSlotHost>
+      {/* The inspector: an in-progress draft survives every layout switch. */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_INSPECTOR}>
+        {inspectorPanelContent}
+      </PanelSlotHost>
       {/* Extension-contributed dialog slot */}
       {dialogsSlot}
       <Dialog open={isExtensionManagerOpen} onOpenChange={setIsExtensionManagerOpen}>

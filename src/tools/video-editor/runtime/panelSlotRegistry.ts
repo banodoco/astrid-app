@@ -131,6 +131,15 @@ export interface PanelSlotRegistryApi {
    */
   hide(panelId: string): void;
   show(panelId: string): void;
+  /**
+   * LW-3 — placement: re-order a live panel, inserting it before `before` (or
+   * last when `before` is null or names no live panel). Only placement changes:
+   * the instance, its definition, its host node, its player handles and its
+   * state are untouched, and `restorePriorLayout` returns the captured order.
+   * A panel that is not live (never created, or removed) is never resurrected
+   * by a move.
+   */
+  movePanel(panelId: string, options?: { before?: string | null }): void;
   /** `hidden` keeps hostNode attached; `removed` detaches it and drops the entry. */
   setLifecycle(panelId: string, lifecycle: PanelLifecycle): void;
   subscribe(listener: () => void): () => void;
@@ -563,6 +572,28 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       const entry = entries.get(panelId);
       if (!entry || !entry.hidden) return;
       entry.hidden = false;
+      notify();
+    },
+
+    movePanel(panelId, options) {
+      const entry = entries.get(panelId);
+      // A move is a placement change, never a lifecycle one: an id with no live
+      // entry (a tombstone, or one never created) is left exactly as it is.
+      if (!entry) return;
+      const before = options?.before ?? null;
+      if (before === panelId) return;
+      const ordered: PanelEntry[] = [];
+      for (const current of entries.values()) {
+        if (current === entry) continue;
+        if (before !== null && current.panelId === before) ordered.push(entry);
+        ordered.push(current);
+      }
+      // `before` names no live panel: the moved panel goes last.
+      if (!ordered.includes(entry)) ordered.push(entry);
+      const currentOrder = [...entries.keys()];
+      if (ordered.every((current, index) => currentOrder[index] === current.panelId)) return;
+      entries.clear();
+      for (const current of ordered) entries.set(current.panelId, current);
       notify();
     },
 

@@ -3,11 +3,13 @@
  *
  * `LW-2` lands the registry primitive (`setLifecycle` + one-step
  * `capturePriorLayout`/`restorePriorLayout`) so nothing re-derives a second
- * full-screen mode; `LW-3` owns the Full Screen *operation* over it. These
- * tests pin the primitive the operation must use.
+ * full-screen mode. These tests pin that primitive, and the RS1.12 block below
+ * drives the real `LW-3` operation (`createLayoutOperations`) over it instead of
+ * a test-local copy, so the operation and the primitive cannot drift apart.
  */
 
 import { describe, expect, it } from 'vitest';
+import { createLayoutOperations } from './layoutOperations';
 import { createPanelSlotRegistry, type PanelSlotRegistryApi } from './panelSlotRegistry';
 
 const P = 'preview:p';
@@ -79,31 +81,6 @@ describe('full screen hides siblings, restores only those it hid', () => {
  * inert and a replacement instance never inherits a captured visibility.
  */
 describe('the full screen call restores only what it hid, to its prior layout (RS1.12)', () => {
-  /**
-   * The operation LW-3 runs over the primitive. Entering a second panel leaves
-   * the first, so a new call never captures a baseline taken while another
-   * panel is already full screen.
-   */
-  function fullScreen(registry: PanelSlotRegistryApi) {
-    let active: string | null = null;
-    return {
-      activePanelId: () => active,
-      enter(panelId: string) {
-        if (active !== null) this.exit();
-        registry.capturePriorLayout();
-        for (const id of registry.panelIds()) {
-          if (id !== panelId) registry.setLifecycle(id, 'hidden');
-        }
-        active = panelId;
-      },
-      exit() {
-        if (active === null) return;
-        registry.restorePriorLayout();
-        active = null;
-      },
-    };
-  }
-
   /** P and Q visible with their own sizes; R hidden by the user, not by Full Screen. */
   function sizedRegistry(): PanelSlotRegistryApi {
     const registry = createPanelSlotRegistry();
@@ -119,15 +96,15 @@ describe('the full screen call restores only what it hid, to its prior layout (R
 
   it('restores only the siblings the call hid, through a switched target and a replaced sibling', () => {
     const registry = sizedRegistry();
-    const full = fullScreen(registry);
+    const operations = createLayoutOperations(registry);
 
-    full.enter(P);
+    operations.enterFullScreen(P);
     expect(registry.isHidden(P)).toBe(false);
     expect(registry.isHidden(Q)).toBe(true);
 
     // The hidden sibling re-measures; switching targets must restore it first.
     registry.setPanelSizeClass(Q, 'below-minimum');
-    full.enter(Q);
+    operations.enterFullScreen(Q);
     expect(registry.isHidden(P)).toBe(true);
     expect(registry.isHidden(Q)).toBe(false);
     expect(registry.sizeClassOf(Q)).toBe('compact');
@@ -136,7 +113,7 @@ describe('the full screen call restores only what it hid, to its prior layout (R
     registry.setLifecycle(R, 'removed');
     registry.register(R);
 
-    full.exit();
+    operations.exitFullScreen();
     expect(registry.isHidden(P)).toBe(false); // the only sibling this call hid
     expect(registry.isHidden(Q)).toBe(false);
     expect(registry.isHidden(R)).toBe(false); // the replacement keeps its own visibility

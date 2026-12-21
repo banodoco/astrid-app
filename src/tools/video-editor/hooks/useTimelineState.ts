@@ -30,6 +30,7 @@ import { useDragCoordinator } from '@/tools/video-editor/hooks/useDragCoordinato
 import { useEditorPreferences } from '@/tools/video-editor/hooks/useEditorPreferences.ts';
 import { useExternalDrop } from '@/tools/video-editor/hooks/useExternalDrop.ts';
 import { useTimelinePlayback } from '@/tools/video-editor/hooks/useTimelinePlayback.ts';
+import { useStoreWithEqualityFn } from 'zustand/traditional';
 import { useRenderState } from '@/tools/video-editor/hooks/useRenderState.ts';
 import { useTimelineHistory } from '@/tools/video-editor/hooks/useTimelineHistory.ts';
 import { useTimelineQueries } from '@/tools/video-editor/hooks/useTimelineQueries.ts';
@@ -621,7 +622,10 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     () => store.getState().focusedPreviewResolver?.() ?? null,
     [store],
   );
-  const playback = useTimelinePlayback({ resolvePreviewHandle });
+  // Plan 24 `RS1.7` — the store owns focus; read it reactively here (this hook
+  // runs above the `TimelineStoreProvider`, so a context read would see nothing).
+  const focusedPanelId = useStoreWithEqualityFn(store, (state) => state.focusedPanelId);
+  const playback = useTimelinePlayback({ resolvePreviewHandle, focusedPanelId });
   const preferences = useEditorPreferences(runtime.timelineId, viewportWidth, { persist: isDataProviderPersistenceEnabled(runtime.provider) });
   const resolveAssetUrl = useCallback(async (file: string) => {
     if (runtime.assetResolver) {

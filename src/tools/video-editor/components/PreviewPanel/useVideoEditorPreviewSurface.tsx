@@ -1,9 +1,9 @@
 import type { ReactPortal, RefCallback, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { shallow } from 'zustand/shallow';
 import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
-import { useTimelineChromeSelector, useTimelineDataSelector, useTimelinePlaybackSelector } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineChromeSelector, useTimelineDataSelector, useTimelinePlaybackSelector, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { isDataProviderPersistenceEnabled } from '@/tools/video-editor/data/DataProvider.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { PANEL_PREVIEW_MAIN, type PanelLifecycle, type PanelSlotRegistryApi } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
@@ -126,6 +126,13 @@ export function useVideoEditorPreviewSurface({
   // bound to, so RemotionPreview's minimum height is the component's declared
   // rule instead of one global constant.
   const minHeightPx = activeRegistry?.definitionFor(panelId)?.constraints.minHeight;
+  // Plan 24 `RS1.7` — the panel the artist is working in is written by real
+  // interaction: a pointer-down or focus inside this panel's player makes it
+  // the focus, and the store is the one source of truth.
+  const store = useTimelineStoreApiSafe();
+  const focusThisPanel = useCallback(() => {
+    store?.getState().setFocusedPanelId(panelId);
+  }, [store, panelId]);
 
   const portal = useMemo(() => {
     // `removed` is the only state that ends a panel's life, so it is the only
@@ -136,24 +143,34 @@ export function useVideoEditorPreviewSurface({
     }
 
     return createPortal(
-      <RemotionPreview
-        // Only a content scope change replaces the player. The registry moves
-        // its host between layout slots, so a move retains playback and the
-        // player-owned DOM.
-        key={`${runtime?.project?.projectId ?? ''}:${runtime?.timelineId ?? ''}:${previewSource}`}
-        ref={previewRef}
-        config={previewConfig}
-        previewRevision={previewRevision}
-        compact={compact}
-        minHeightPx={minHeightPx}
-        initialTime={currentTime}
-        onTimeUpdate={onPreviewTimeUpdate}
-        playerContainerRef={playerContainerRef}
-      />,
+      <div
+        // A transparent wrapper: it adds no box, so the panel's own container
+        // (and its measurement) is unchanged. React events from the portal
+        // bubble to it, which is how a real pointer-down or focus is caught.
+        style={{ display: 'contents' }}
+        onPointerDownCapture={focusThisPanel}
+        onFocusCapture={focusThisPanel}
+      >
+        <RemotionPreview
+          // Only a content scope change replaces the player. The registry moves
+          // its host between layout slots, so a move retains playback and the
+          // player-owned DOM.
+          key={`${runtime?.project?.projectId ?? ''}:${runtime?.timelineId ?? ''}:${previewSource}`}
+          ref={previewRef}
+          config={previewConfig}
+          previewRevision={previewRevision}
+          compact={compact}
+          minHeightPx={minHeightPx}
+          initialTime={currentTime}
+          onTimeUpdate={(time) => onPreviewTimeUpdate(panelId, time)}
+          playerContainerRef={playerContainerRef}
+        />
+      </div>,
       hostNode,
     );
   }, [
     compact,
+    focusThisPanel,
     minHeightPx,
     touchChrome,
     hostNode,

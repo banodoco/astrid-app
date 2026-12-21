@@ -48,7 +48,7 @@ import {
   PANEL_PREVIEW_MAIN,
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
@@ -339,15 +339,26 @@ function ShellKeyboardShortcuts({
 function TimelineSeekTargetBridge(): null {
   const store = useTimelineStoreApi();
   const registry = useOptionalPanelRegistry();
+  const panels = usePanelSnapshots();
   useEffect(() => {
     if (!registry) return;
     const resolve = () => {
-      const panelId = store.getState().playback.focusedPanelId;
+      const panelId = store.getState().focusedPanelId;
       return panelId ? registry.previewRef(panelId).current : null;
     };
     store.getState().setFocusedPreviewResolver(resolve);
     return () => store.getState().setFocusedPreviewResolver(null);
   }, [registry, store]);
+  // Plan 24 `RS1.7` — a removed panel cannot keep focus. Clearing it is the
+  // deterministic fallback: no invented panel, and nothing re-creates the
+  // removed instance just to hold focus.
+  useEffect(() => {
+    if (!registry) return;
+    const focused = store.getState().focusedPanelId;
+    if (focused && !registry.has(focused)) {
+      store.getState().setFocusedPanelId(null);
+    }
+  }, [panels, registry, store]);
   return null;
 }
 

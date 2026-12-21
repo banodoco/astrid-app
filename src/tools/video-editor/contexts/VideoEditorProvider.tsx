@@ -245,7 +245,7 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
   const { data, resolvedConfig, selectedClipIds } = useTimelineEditorData();
   // The focused panel the agent resolves *"fullscreen that"* against (Plan 24
   // LW-2 §2); re-registers only when focus moves, never on the playhead tick.
-  const focusedPanelId = useSafeTimelineStoreValue((state) => state.playback.focusedPanelId) ?? null;
+  const focusedPanelId = useSafeTimelineStoreValue((state) => state.focusedPanelId) ?? null;
   const timelineHead = useRef(data?.head);
   timelineHead.current = data?.head;
   const effectCatalog = useEffectResources();

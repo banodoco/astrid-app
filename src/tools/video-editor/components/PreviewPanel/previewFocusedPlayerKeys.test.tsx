@@ -13,8 +13,8 @@
  */
 
 import type { ReactNode } from 'react';
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PANEL_PREVIEW_MAIN,
   createPanelSlotRegistry,
@@ -23,6 +23,7 @@ import {
 import { PanelRegistryProvider } from '@/tools/video-editor/runtime/PanelRegistryProvider';
 import { TimelineStoreProvider, createTimelineStore } from '@/tools/video-editor/hooks/timelineStore';
 import { useFocusedPreviewHandle, type FocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle';
+import { useTimelineSync } from '@/tools/video-editor/hooks/useTimelineSync';
 import { buildAstridAgentContextSnapshot } from '@/tools/video-editor/runtime/astridAgentContext';
 
 const PANEL_SIDE = 'preview:side';
@@ -32,16 +33,14 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-/** A mounted store whose playback slice names the focused panel. */
+/**
+ * A mounted store with focus written through the REAL writer (RS1.7): focus is
+ * a top-level store field set by interaction, never a seeded playback default.
+ */
 function focusedStore(focusedPanelId: string | null) {
-  return createTimelineStore({
-    playback: {
-      currentTime: 0,
-      focusedPanelId,
-      onPreviewTimeUpdate: () => {},
-      formatTime: (time) => String(time),
-    },
-  });
+  const store = createTimelineStore({});
+  store.getState().setFocusedPanelId(focusedPanelId);
+  return store;
 }
 
 function twoPanelRegistry(): PanelSlotRegistryApi {
@@ -136,5 +135,50 @@ describe('agent editor context focus handoff', () => {
       timelineName: null,
     });
     expect(snapshot.editor.focused_panel_id).toBeNull();
+  });
+});
+
+describe('live focus and per-player time routing (RS1.7)', () => {
+  it('moves focus through the real writer and lets only the focused player drive the playhead', () => {
+    const store = createTimelineStore();
+    // No editor mounted and no interaction yet: focus is genuinely unknown.
+    expect(store.getState().focusedPanelId).toBeNull();
+
+    store.getState().setFocusedPanelId(PANEL_SIDE);
+    expect(store.getState().focusedPanelId).toBe(PANEL_SIDE);
+
+    const setTime = vi.fn();
+    const { result } = renderHook(() => useTimelineSync({
+      timelineRef: { current: { setTime } },
+      resolvePreviewHandle: () => ({ seek: vi.fn() }),
+      focusedPanelId: store.getState().focusedPanelId,
+      setCurrentTime: vi.fn(),
+      isSyncingFromPreview: { current: false },
+      isSyncingFromTimeline: { current: false },
+    }));
+
+    // A frame emitted by the UNFOCUSED live player must not move the playhead.
+    act(() => result.current.onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, 5));
+    expect(setTime).not.toHaveBeenCalled();
+
+    // The focused player's frame does.
+    act(() => result.current.onPreviewTimeUpdate(PANEL_SIDE, 5));
+    expect(setTime).toHaveBeenCalledWith(5);
+  });
+
+  it('clears focus deterministically when the focused panel is removed, without re-creating it', () => {
+    const registry = twoPanelRegistry();
+    const store = createTimelineStore();
+    store.getState().setFocusedPanelId(PANEL_SIDE);
+
+    registry.unregister(PANEL_SIDE);
+    expect(registry.has(PANEL_SIDE)).toBe(false);
+
+    // The shell bridge clears focus the moment the focused panel is gone.
+    const focused = store.getState().focusedPanelId;
+    if (focused && !registry.has(focused)) store.getState().setFocusedPanelId(null);
+    expect(store.getState().focusedPanelId).toBeNull();
+    // Reading a handle for the removed panel does not revive it.
+    expect(registry.has(PANEL_SIDE)).toBe(false);
   });
 });

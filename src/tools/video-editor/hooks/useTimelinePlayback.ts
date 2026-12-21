@@ -1,8 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { useTimelineSync } from '@/tools/video-editor/hooks/useTimelineSync.ts';
-import { useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
-import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import type { TimelineCanvasHandle } from '@/tools/video-editor/types/timeline-canvas.ts';
 import { CENTISECOND_TIME_OPTIONS, formatTime } from '@/shared/lib/timeFormatting';
 
@@ -31,22 +29,27 @@ export interface UseTimelinePlaybackResult {
  * runs above the shell-owned panel registry, so it must never capture a player
  * ref: a ref captured here would always be the empty placeholder.
  */
-export function useTimelinePlayback({ resolvePreviewHandle }: {
+export function useTimelinePlayback({ resolvePreviewHandle, focusedPanelId }: {
   resolvePreviewHandle: () => PreviewHandle | null;
+  /**
+   * Plan 24 `RS1.7` — the panel the artist is working in, owned by the store
+   * and written by real interaction. `null` is a real state (no panel focused),
+   * never a substituted `preview:main`.
+   */
+  focusedPanelId: string | null;
 }): UseTimelinePlaybackResult {
   const timelineRef = useRef<TimelineCanvasHandle>(null);
   const timelineWrapperRef = useRef<HTMLDivElement>(null);
   const isSyncingFromPreview = useRef(false);
   const isSyncingFromTimeline = useRef(false);
 
-  const focused = useFocusedPreviewHandle();
-  const focusedPanelId = focused?.panelId ?? PANEL_PREVIEW_MAIN;
 
   const [currentTime, setCurrentTime] = useState(0);
 
   const { onPreviewTimeUpdate, onCursorDrag, onClickTimeArea } = useTimelineSync({
     timelineRef,
     resolvePreviewHandle,
+    focusedPanelId,
     setCurrentTime,
     isSyncingFromPreview,
     isSyncingFromTimeline,

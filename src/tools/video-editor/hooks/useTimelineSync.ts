@@ -17,18 +17,29 @@ interface UseTimelineSyncOptions {
   setCurrentTime: React.Dispatch<React.SetStateAction<number>>;
   isSyncingFromPreview: React.MutableRefObject<boolean>;
   isSyncingFromTimeline: React.MutableRefObject<boolean>;
+  /**
+   * Plan 24 `RS1.7` — the panel whose frames drive the playhead. A frame update
+   * from any other live player is ignored, so two players never fight over the
+   * one timeline clock.
+   */
+  focusedPanelId: string | null;
 }
 
 export function useTimelineSync({
   timelineRef,
   resolvePreviewHandle,
+  focusedPanelId,
   setCurrentTime,
   isSyncingFromPreview,
   isSyncingFromTimeline,
 }: UseTimelineSyncOptions) {
   const lastTimeUpdateRef = useRef(0);
 
-  const onPreviewTimeUpdate = useCallback((time: number) => {
+  const onPreviewTimeUpdate = useCallback((panelId: string, time: number) => {
+    // Only the focused player drives the shared timeline playhead (RS1.7).
+    if (panelId !== focusedPanelId) {
+      return;
+    }
     if (isSyncingFromTimeline.current) {
       return;
     }
@@ -44,7 +55,7 @@ export function useTimelineSync({
         isSyncingFromPreview.current = false;
       });
     }
-  }, [isSyncingFromPreview, isSyncingFromTimeline, setCurrentTime, timelineRef]);
+  }, [focusedPanelId, isSyncingFromPreview, isSyncingFromTimeline, setCurrentTime, timelineRef]);
 
   const onCursorDrag = useCallback((time: number) => {
     if (isSyncingFromPreview.current) {

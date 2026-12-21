@@ -116,6 +116,16 @@ export interface TimelineStoreState extends TimelineStoreBootstrap {
    */
   focusedPreviewResolver: (() => PreviewHandle | null) | null;
   setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => void;
+
+  /**
+   * Plan 24 `RS1.7` — the panel the artist is working in. This is the ONLY
+   * focus source: a real pointer-down or focus inside a panel surface writes it
+   * through `setFocusedPanelId`, and it is cleared when that panel is removed.
+   * `playback.focusedPanelId` mirrors it and never substitutes a default, so
+   * agent context reports demonstrated focus rather than `preview:main`.
+   */
+  focusedPanelId: string | null;
+  setFocusedPanelId: (panelId: string | null) => void;
   setMounted: (mounted: boolean) => void;
   setConfigVersion: (version: number) => void;
   syncDataSlice: (data: TimelineEditorDataContextValue) => void;
@@ -480,6 +490,10 @@ export function createTimelineStore(bootstrap?: Partial<TimelineStoreBootstrap>)
         state.focusedPreviewResolver === resolve ? state : { focusedPreviewResolver: resolve }
       ));
     },
+    focusedPanelId: null,
+    setFocusedPanelId: (panelId) => {
+      set((state) => (state.focusedPanelId === panelId ? state : { focusedPanelId: panelId }));
+    },
     setMounted: (mounted) => {
       set((state) => (
         state.availability.mounted === mounted
@@ -583,6 +597,7 @@ export function createTimelineStore(bootstrap?: Partial<TimelineStoreBootstrap>)
         ...createInitialSlices(),
         configVersion: 0,
         proposalImportDiagnostics: null,
+        focusedPanelId: null,
       }));
     },
   }));

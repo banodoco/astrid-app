@@ -31,7 +31,7 @@ export interface FocusedPreviewHandle {
 export function useFocusedPreviewHandle(): FocusedPreviewHandle | null {
   // The safe reader keeps this hook's documented null contract: no editor
   // mounted means no focused panel, and callers fall back to the inert ref.
-  const focusedPanelId = useSafeTimelineStoreValue((state) => state.playback.focusedPanelId);
+  const focusedPanelId = useSafeTimelineStoreValue((state) => state.focusedPanelId);
   const registry = useOptionalPanelRegistry();
   if (!focusedPanelId || !registry) {
     return null;

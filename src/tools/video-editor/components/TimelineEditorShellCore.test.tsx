@@ -74,7 +74,8 @@ const __previewRef: { current: PreviewHandle | null } = { current: null };
 let __playback = {
   currentTime: 0,
   previewRef: __previewRef,
-  // The real slice always names the focused panel; the seek bridge reads it.
+  // The store keeps `focusedPanelId` at the top level (Plan 24 `RS1.7`); this
+  // slice mirrors it and the seek bridge reads the top-level field.
   focusedPanelId: PANEL_PREVIEW_MAIN as string | null,
   formatTime: (time: number) => `${time.toFixed(1)}s`,
 };
@@ -173,6 +174,13 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
     useTimelineStoreApi: () => ({
       getState: () => ({
         playback: __playback,
+        // Plan 24 `RS1.7` — the store owns focus at the top level (the seek
+        // bridge reads `getState().focusedPanelId`); `playback.focusedPanelId`
+        // is only the mirror slice.
+        focusedPanelId: __playback.focusedPanelId,
+        setFocusedPanelId: (panelId: string | null) => {
+          __playback = { ...__playback, focusedPanelId: panelId };
+        },
         focusedPreviewResolver: __focusedPreviewResolver,
         setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => {
           __focusedPreviewResolver = resolve;
@@ -189,8 +197,8 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
     // (matches `useTimelineStoreApiSafe: () => null`). Focus *resolution* is not
     // mocked: the real hook still resolves the panel through the shell's own
     // registry, which is the path this file exists to exercise.
-    useSafeTimelineStoreValue: (selector: (state: { playback: { focusedPanelId: string | null } }) => unknown) =>
-      selector({ playback: { focusedPanelId: PANEL_PREVIEW_MAIN } }) ?? null,
+    useSafeTimelineStoreValue: (selector: (state: { focusedPanelId: string | null }) => unknown) =>
+      selector({ focusedPanelId: __playback.focusedPanelId }) ?? null,
     // RS1.6 proof mounts the real `TimelineCanvas` inside the shell, so the two
     // store readers the canvas owns must resolve here too. Mutable adapters keep
     // the shapes the canvas reads; nothing about the shell's path changes.

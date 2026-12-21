@@ -20,9 +20,9 @@ import {
   PANEL_PREVIEW_MAIN,
   PANEL_TIMELINE,
   createPanelSlotRegistry,
-  placePanelNode,
   type PanelSlotRegistryApi,
 } from './panelSlotRegistry';
+import { placePanelNode } from './placePanelNode';
 
 afterEach(() => {
   cleanup();

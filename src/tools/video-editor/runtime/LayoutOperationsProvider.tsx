@@ -15,10 +15,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, type ReactN
 import { usePanelIds } from './PanelRegistryProvider.tsx';
 import { createLayoutOperations, type LayoutOperations } from './layoutOperations.ts';
 import { parseLayoutUtterance } from './layoutUtterance.ts';
+import { createLayoutUtteranceToolRegistry, type LayoutUtteranceToolRegistry } from './layoutUtteranceTool.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
 import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 
 const LayoutOperationsContext = createContext<LayoutOperations | null>(null);
+const LayoutUtteranceToolContext = createContext<LayoutUtteranceToolRegistry | null>(null);
 
 export function LayoutOperationsProvider({ registry, operations: provided, children }: {
   registry: PanelSlotRegistryApi;
@@ -30,8 +32,14 @@ export function LayoutOperationsProvider({ registry, operations: provided, child
     () => provided ?? createLayoutOperations(registry),
     [provided, registry],
   );
+  // The agent-chat tool (Plan 24 LW-3): one App-local registry per provider, so
+  // the conversational driver a chat invokes is the same vintage as the
+  // operations a drag runs. `LayoutUtteranceToolBinding` registers the handler.
+  const utteranceTool = useMemo(() => createLayoutUtteranceToolRegistry(), []);
   return (
-    <LayoutOperationsContext.Provider value={operations}>{children}</LayoutOperationsContext.Provider>
+    <LayoutOperationsContext.Provider value={operations}>
+      <LayoutUtteranceToolContext.Provider value={utteranceTool}>{children}</LayoutUtteranceToolContext.Provider>
+    </LayoutOperationsContext.Provider>
   );
 }
 
@@ -45,6 +53,15 @@ export function useLayoutOperations(): LayoutOperations {
     throw new Error('useLayoutOperations must be used inside a LayoutOperationsProvider.');
   }
   return operations;
+}
+
+/**
+ * The agent chat's layout tool, or null outside a `LayoutOperationsProvider`.
+ * A chat surface calls `dispatch(text)` and, on `true`, reports the layout move
+ * it drove; on `false` the request is not a layout one and its own handling runs.
+ */
+export function useLayoutUtteranceTool(): LayoutUtteranceToolRegistry | null {
+  return useContext(LayoutUtteranceToolContext);
 }
 
 /**
@@ -68,6 +85,21 @@ export function LayoutEscapeBinding(): null {
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, [operations]);
+
+  return null;
+}
+
+/**
+ * The registration itself: expose the conversational driver as the App-local
+ * agent-chat layout tool. Mounted once inside the provider, exactly like
+ * {@link LayoutEscapeBinding}; it renders nothing and its disposer clears the
+ * tool on unmount.
+ */
+export function LayoutUtteranceToolBinding(): null {
+  const dispatch = useLayoutUtteranceDispatch();
+  const tool = useLayoutUtteranceTool();
+
+  useEffect(() => tool?.register(dispatch), [tool, dispatch]);
 
   return null;
 }

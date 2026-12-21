@@ -61,7 +61,7 @@ import {
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
-import { LayoutEscapeBinding, LayoutOperationsProvider } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
@@ -1184,6 +1184,10 @@ function TimelineEditorShellCoreComponent({
           snap back a conversational rearrangement in one step, and stand aside
           (so clear-selection runs) once the layout is at rest. */}
       <LayoutEscapeBinding />
+      {/* Plan 24 LW-3 — register the conversational driver as the agent chat's
+          layout tool, so an agent turn ("show me that full screen") reaches the
+          same `movePanel`/`enterFullScreen` a drag and the Esc binding run. */}
+      <LayoutUtteranceToolBinding />
       {/* Plan 24 RS1.5 — same reason as the shortcuts above: the timeline seek
           resolver reads the registry from this provider's context. */}
       <TimelineSeekTargetBridge />

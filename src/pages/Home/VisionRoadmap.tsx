@@ -377,22 +377,11 @@ export function VisionRoadmap({ milestones, projects }: {
     onReleaseActivate: activateRelease,
   };
   const projectMap = new Map(projects.map(project => [project.id, project]));
-  // Release numbers are global. Patch versions restart at each final minor or major.
-  let version = '0.0';
-  let patch = 0;
-  let currentRelease: number | undefined;
-  for (const milestone of milestones) {
-    for (const release of milestone.releases) {
-      if (release.state !== 'Final') continue;
-      currentRelease = release.number;
-      if (release.kind === 'patch') patch++;
-      else {
-        version = milestone.version;
-        patch = 0;
-      }
-    }
-  }
-  const nextMilestone = milestones.find(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'));
+  // A roadmap stage is not a claim about the installed product's semantic version:
+  // it names the version interval the roadmap has reached (last finished milestone → next).
+  const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'));
+  const nextMilestone = nextIndex < 0 ? undefined : milestones[nextIndex];
+  const currentStage = nextIndex < 0 ? milestones.at(-1)?.version ?? '0.0' : nextIndex === 0 ? '0.0' : milestones[nextIndex - 1].version;
 
   return <section ref={root} id="astrid-vision-roadmap" className="astrid-vision-roadmap" data-details-open={!!open || undefined} aria-labelledby="astrid-vision-roadmap-title">
     <div className="astrid-vision-section-head" data-reveal>
@@ -469,7 +458,7 @@ export function VisionRoadmap({ milestones, projects }: {
     </div>}
     <div className="astrid-roadmap-stage">
       <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current state:</span>
-      <span className="astrid-roadmap-stage-value">{currentRelease ? `Release ${currentRelease} (${version}.${patch})` : 'No final release yet'}</span>
+      <span className="astrid-roadmap-stage-value">{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</span>
     </div>
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" data-covered={!!secondary || undefined}

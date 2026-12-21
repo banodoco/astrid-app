@@ -526,7 +526,9 @@ export function PublicAstridVision({
         <div className="astrid-vision-hero">
           <div className="astrid-vision-hero-copy">
             <p className="astrid-vision-eyebrow" data-index="01">Vision</p>
-            <div className="astrid-vision-hero-text">
+            <div className="astrid-vision-hero-text"
+              role={loading ? 'status' : undefined}
+              aria-label={loading ? "Loading Astrid's vision" : undefined}>
               {/* The canonical headline and intro paint on the first frame; the feed
                   only ever hydrates these same nodes, so nothing is hidden while
                   vision.json is in flight. */}

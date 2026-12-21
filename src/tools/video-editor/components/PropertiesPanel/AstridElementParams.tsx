@@ -12,10 +12,12 @@ type JsonSchemaPropertyShape = {
 };
 
 /**
- * Mirror of the property branches CodePathParamEditor renders natively
- * (number/integer, boolean, string, array of strings). Every other shape
- * falls back to a raw JSON editor there, so this inspector hides it
- * instead of exposing an unsupported control.
+ * Property shapes the inspector exposes. CodePathParamEditor renders
+ * number/integer, boolean and string controls natively and edits arrays of
+ * primitives as JSON, so an array of numbers — a tint such as
+ * `color: [r, g, b, a]` — stays editable and must not be hidden. Objects and
+ * arrays of objects have no native control, so they stay hidden rather than
+ * exposing a raw JSON editor.
  */
 function isSupportedParamProperty(property: unknown): boolean {
   if (!property || typeof property !== 'object' || Array.isArray(property)) return false;
@@ -24,7 +26,11 @@ function isSupportedParamProperty(property: unknown): boolean {
     ? shape.type.find((entry) => entry !== 'null')
     : shape.type;
   if (type === 'number' || type === 'integer' || type === 'boolean' || type === 'string') return true;
-  return type === 'array' && shape.items?.type === 'string';
+  if (type !== 'array') return false;
+  const itemType = Array.isArray(shape.items?.type)
+    ? shape.items.type.find((entry) => entry !== 'null')
+    : shape.items?.type;
+  return itemType === 'string' || itemType === 'number' || itemType === 'integer';
 }
 
 function supportedSchema(schema: object): { schema: object; supportedCount: number } {

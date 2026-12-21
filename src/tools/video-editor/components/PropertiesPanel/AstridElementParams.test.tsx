@@ -249,9 +249,10 @@ describe('AstridElementParams PG-1 examples', () => {
     expect(screen.getByTestId('astrid-element-params')).toBeTruthy();
     expect(screen.getByTestId('astrid-element-source-revision').textContent)
       .toBe(`Source revision ${PG1_PYTHON_REVISION}`);
-    // Supported (integer) control is shown; unsupported array/object shapes hide.
+    // Supported integer and number-array (tint) controls are shown; the
+    // unsupported object shape hides.
     expect(screen.getByLabelText('Size')).toBeTruthy();
-    expect(screen.queryByLabelText('Color')).toBeNull();
+    expect(screen.getByLabelText('Color')).toBeTruthy();
     expect(screen.queryByLabelText('Media Bindings')).toBeNull();
     // Selection/inspection alone invokes nothing.
     expect(onChange).not.toHaveBeenCalled();
@@ -447,7 +448,7 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     // PG-2 facts for both instances, and inspecting invokes nothing.
     expect(screen.getAllByTestId('astrid-element-params')).toHaveLength(2);
     expect(screen.getAllByTestId('astrid-element-source-revision')).toHaveLength(2);
-    expect(screen.queryByLabelText('Color')).toBeNull();
+    expect(screen.getAllByLabelText('Color')).toHaveLength(2);
     expect(sizeValues()).toEqual(['20', '30']);
     expect(onAChange).not.toHaveBeenCalled();
     expect(onBChange).not.toHaveBeenCalled();
@@ -623,5 +624,86 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith({ params: { ...paramsB } });
     expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+  });
+
+  // R1.4: the example tint is a number array (`color: [r, g, b, a]`), so it
+  // must be editable. The test provider's document holds one params entry per
+  // instance, patched only through the panel that owns the clip.
+  it("edits B's color, emits one patch for B only, and its inverse restores both A and B", () => {
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    const document: Record<string, Record<string, unknown>> = {
+      'pg2a-clip-a': { ...paramsA },
+      'pg2a-clip-b': { ...paramsB },
+    };
+    const emitted: Array<{ id: string; params: Record<string, unknown> }> = [];
+    const patchFor = (id: string) => (patch: { params: Record<string, unknown> }) => {
+      emitted.push({ id, params: patch.params });
+      document[id] = patch.params;
+    };
+    render(twoPythonInstances(patchFor('pg2a-clip-a'), patchFor('pg2a-clip-b')));
+    const before = { ...document };
+
+    // The tint is an editable control on both instances.
+    const colorFields = screen.getAllByLabelText('Color') as HTMLInputElement[];
+    expect(colorFields.map((field) => field.value)).toEqual(['[0,0,255,128]', '[1,2,3,4]']);
+
+    // Staging a color edit on B commits nothing on either instance.
+    fireEvent.change(colorFields[1], { target: { value: '[9, 8, 7, 6]' } });
+    expect(emitted).toHaveLength(0);
+
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+
+    // Exactly one patch, for id:B only, preserving B's other saved params.
+    expect(emitted).toHaveLength(1);
+    const [patch] = emitted;
+    expect(patch.id).toBe('pg2a-clip-b');
+    expect(patch.params).toEqual({ size: 30, color: [9, 8, 7, 6] });
+    expect(document['pg2a-clip-a']).toEqual(paramsA);
+    expect(document['pg2a-clip-b']).toEqual({ size: 30, color: [9, 8, 7, 6] });
+
+    // The inverse patch (B's pre-edit params) restores both A and B exactly.
+    const inverse = { id: patch.id, params: before[patch.id] };
+    expect(inverse.params).toEqual(paramsB);
+    document[inverse.id] = inverse.params;
+    expect(document).toEqual(before);
+  });
+
+  // R1.4: the inverse is reachable through the panel itself, not only built by
+  // hand. Editing B's color back to its saved value emits the restoring patch
+  // from B alone, and applying it returns both instances to their pre-edit
+  // document.
+  it("emits the inverse patch from B's panel and restores both A and B", () => {
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    const document: Record<string, Record<string, unknown>> = {
+      'pg2a-clip-a': { ...paramsA },
+      'pg2a-clip-b': { ...paramsB },
+    };
+    const before = { 'pg2a-clip-a': { ...paramsA }, 'pg2a-clip-b': { ...paramsB } };
+    const emitted: Array<{ id: string; params: Record<string, unknown> }> = [];
+    const patchFor = (id: string) => (patch: { params: Record<string, unknown> }) => {
+      emitted.push({ id, params: patch.params });
+      document[id] = patch.params;
+    };
+    const view = render(twoPythonInstances(patchFor('pg2a-clip-a'), patchFor('pg2a-clip-b')));
+
+    // Forward edit: B's color changes and one patch for B alone is emitted.
+    fireEvent.change((screen.getAllByLabelText('Color') as HTMLInputElement[])[1], {
+      target: { value: '[9, 8, 7, 6]' },
+    });
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toEqual({ id: 'pg2a-clip-b', params: { size: 30, color: [9, 8, 7, 6] } });
+
+    // The inverse goes through the same panel: B re-renders at its edited
+    // params, its color is set back, and Accept emits the restoring patch.
+    view.rerender(twoPythonInstances(patchFor('pg2a-clip-a'), patchFor('pg2a-clip-b'), document['pg2a-clip-b']));
+    fireEvent.change((screen.getAllByLabelText('Color') as HTMLInputElement[])[1], {
+      target: { value: '[1, 2, 3, 4]' },
+    });
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+
+    expect(emitted).toHaveLength(2);
+    expect(emitted[1]).toEqual({ id: 'pg2a-clip-b', params: paramsB });
+    expect(document).toEqual(before);
   });
 });

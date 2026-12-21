@@ -1,7 +1,7 @@
-import { memo, type CSSProperties, type ReactNode } from 'react';
+import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import { PreviewPanel } from '@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx';
-import { useVideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import { usePreviewPanelMetadata } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
 import { PropertiesPanel } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx';
 import { VideoEditorAssetPanelSurface } from '@/tools/video-editor/components/PropertiesPanel/VideoEditorAssetPanelSurface.tsx';
 import { TimelineEditor } from '@/tools/video-editor/components/TimelineEditor/TimelineEditor.tsx';
@@ -17,6 +17,14 @@ import {
   useVideoEditorSlotRenderers,
 } from '@/tools/video-editor/runtime/useVideoEditorRenderContext.ts';
 import type { VideoEditorRenderContext, VideoEditorSlotRenderer } from '@/tools/video-editor/runtime/extensionSurface.ts';
+import {
+  ASTRID_PREVIEW_PLAYER,
+  PANEL_BINDING_PREVIEW,
+  PANEL_PREVIEW_MAIN,
+  createPanelSlotRegistry,
+} from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { PanelRegistryProvider, usePanelIdsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 
 function resolveSlot(
   slotRenderer: VideoEditorSlotRenderer | undefined,
@@ -37,7 +45,31 @@ function CustomTwoPaneVideoEditorShellComponent({
 }: CustomTwoPaneVideoEditorShellProps) {
   const renderContext = useVideoEditorRenderContext();
   const slotRenderers = useVideoEditorSlotRenderers();
-  const previewSurface = useVideoEditorPreviewSurface();
+  // The example owns its own shell-scope registry, exactly as the real
+  // `TimelineEditorShellCore` does: one preview panel bound through the App's
+  // declared component contract. The player's portal is owned by the
+  // shell-scope `PreviewPanelHost` below, so a layout move re-parents the
+  // mounted `<video>` instead of remounting it (Plan 24 LW-2 §1.3/§1.4).
+  const panelRegistry = useMemo(() => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_PREVIEW_PLAYER.componentId,
+      version: ASTRID_PREVIEW_PLAYER.version,
+      binding: PANEL_BINDING_PREVIEW,
+    });
+    return registry;
+  }, []);
+  const panelIds = usePanelIdsFrom(panelRegistry);
+  const previewPanelIds = useMemo(
+    () => panelIds.filter((id) => panelRegistry.bindingOf(id) === PANEL_BINDING_PREVIEW),
+    [panelIds, panelRegistry],
+  );
+  // Metadata only: the portal is owned by `PreviewPanelHost`, so the shell must
+  // not resolve the composition or subscribe to `currentTime` a second time.
+  const previewSurface = usePreviewPanelMetadata({
+    panelId: PANEL_PREVIEW_MAIN,
+    registry: panelRegistry,
+  });
   const editorData = useTimelineEditorData();
   const chrome = useTimelineChromeContext();
   const playback = useTimelinePlaybackContext();
@@ -109,22 +141,28 @@ function CustomTwoPaneVideoEditorShellComponent({
   );
 
   return (
-    <div
-      className={cn('min-h-screen bg-background text-foreground', className)}
-      style={VIDEO_EDITOR_THEME_VARS as CSSProperties}
-      data-testid="custom-two-pane-shell"
-    >
-      <div className="mx-auto flex min-h-screen w-full max-w-[1600px] flex-col gap-3 p-4">
-        {header}
-        {toolbar}
-        <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]">
-          {resolveSlot(slotRenderers.leftPanel, renderContext, leftPaneFallback)}
-          {resolveSlot(slotRenderers.rightPanel, renderContext, rightPaneFallback)}
+    <PanelRegistryProvider registry={panelRegistry}>
+      <div
+        className={cn('min-h-screen bg-background text-foreground', className)}
+        style={VIDEO_EDITOR_THEME_VARS as CSSProperties}
+        data-testid="custom-two-pane-shell"
+      >
+        <div className="mx-auto flex min-h-screen w-full max-w-[1600px] flex-col gap-3 p-4">
+          {header}
+          {toolbar}
+          <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]">
+            {resolveSlot(slotRenderers.leftPanel, renderContext, leftPaneFallback)}
+            {resolveSlot(slotRenderers.rightPanel, renderContext, rightPaneFallback)}
+          </div>
+          {statusBar}
         </div>
-        {statusBar}
+        {resolveSlot(slotRenderers.dialogs, renderContext)}
       </div>
-      {resolveSlot(slotRenderers.dialogs, renderContext)}
-    </div>
+      {/* Shell-owned portals, one per preview panel (Plan 24 LW-2 §1.3). */}
+      {previewPanelIds.map((id) => (
+        <PreviewPanelHost key={id} panelId={id} />
+      ))}
+    </PanelRegistryProvider>
   );
 }
 

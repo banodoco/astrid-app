@@ -82,9 +82,12 @@ function editedGraph(atMs: number, headId: string) {
   const pauses = graph.parent_composition.config.app.visualSeamContract.gaps
     .filter((gap) => gap.kind === 'pause' && gap.track === 'video');
   const deltaFrames = Math.round(atMs * 30 / 1000);
-  pauses[0]!.startFrame = 60 + deltaFrames;
+  // occ-1 and occ-2 keep their authored 2000 ms rows, so the moved clip is
+  // cut at the row end (2.0 s and 6.0 s) and each pause runs from that cut to
+  // the next visible picture, not from the content extent.
+  pauses[0]!.startFrame = 60;
   pauses[0]!.endFrame = 120 + deltaFrames;
-  pauses[1]!.startFrame = 180 + deltaFrames;
+  pauses[1]!.startFrame = 180;
   pauses[1]!.endFrame = 240;
   return graph;
 }
@@ -92,6 +95,26 @@ function editedGraph(atMs: number, headId: string) {
 function graphWithGenerationBackedPopupAsset(headId: string) {
   const graph = JSON.parse(JSON.stringify(fixture)) as typeof fixture;
   graph.primary_timeline.head.revision_id = headId;
+  return graph;
+}
+
+function graphWithCutSecondUse(headId: string) {
+  // u2 (occ-2) is cut: its authored row is 2500 ms below a 3000 ms content
+  // extent, and its next same-lane use starts 4000 ms later, so only the row
+  // bounds the picture. occ-1 keeps the whole 3000 ms. The declared pauses run
+  // from each use's window end to the next picture.
+  const graph = JSON.parse(JSON.stringify(fixture)) as typeof fixture;
+  graph.primary_timeline.head.revision_id = headId;
+  const revision = graph.shot_revisions.find((candidate) => candidate.shot_id === 'shot-alpha' && candidate.revision_id === 'rev-a')!;
+  for (const clip of revision.internal_timeline_revision.timeline.clips) clip.duration_ms = 3000;
+  graph.occurrences.find((row) => row.occurrence_id === 'occ-1')!.duration_ms = 3000;
+  graph.occurrences.find((row) => row.occurrence_id === 'occ-2')!.duration_ms = 2500;
+  const pauses = graph.parent_composition.config.app.visualSeamContract.gaps
+    .filter((gap) => gap.kind === 'pause' && gap.track === 'video');
+  pauses[0]!.startFrame = 90;
+  pauses[0]!.endFrame = 120;
+  pauses[1]!.startFrame = 195;
+  pauses[1]!.endFrame = 240;
   return graph;
 }
 
@@ -620,5 +643,69 @@ describe('shot timeline popup real recovery integration', () => {
     expect(publish.mock.calls[0]![0]).toMatchObject({ expectedHeadRevisionId: compositionH1.headRevisionId });
     view.unmount();
     await clearTimelineDraft(recoveryKey);
+  });
+
+  it('publishes a popup clip edit on a cut use and keeps its authored 2500 ms row', async () => {
+    const cutRecoveryKey = shotTimelineRecoveryId('document-primary', 'occ-2');
+    await clearTimelineDraft(cutRecoveryKey);
+    const graph = graphWithCutSecondUse('head-cut-u2');
+    const publish = vi.fn(async (request: { graph: unknown }) => request.graph);
+    const adapter = createShotCompositionAdapter({ load: vi.fn().mockResolvedValue(graph), publish });
+    const composition = adapter.prepare(graph);
+    const cutUse = composition.occurrences.find((item) => item.occurrenceId === 'occ-2')!;
+    expect(cutUse.durationMs).toBe(2500);
+    const onDraft = vi.fn();
+    const view = render(
+      <ShotTimelinePreview
+        composition={composition}
+        occurrenceId="occ-2"
+        shotCompositionAdapter={adapter}
+        onCanonicalDraftProjectionChange={onDraft}
+      />,
+      { wrapper: wrapper() },
+    );
+    try {
+      await waitFor(() => expect(document.querySelector('.timeline-wrapper')).toBeTruthy());
+      const audioClip = await waitFor(() => {
+        const element = Array.from(document.querySelectorAll('.clip-action'))
+          .find((node) => node.closest('[data-clip-id]')?.getAttribute('data-clip-id')?.includes('alpha-audio')
+            || node.getAttribute('data-clip-id')?.includes('alpha-audio'));
+        if (!element) throw new Error('the audio clip has not rendered');
+        return element;
+      });
+      fireEvent.keyDown(audioClip, { key: 'Enter' });
+      fireEvent.contextMenu(audioClip, { clientX: 20, clientY: 20 });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        fireEvent.click(screen.getByText('Delete Clip'));
+        await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // The live parent projection keeps the cut while the popup edits.
+      await waitFor(() => expect(onDraft).toHaveBeenCalled());
+      const draftUse = onDraft.mock.calls.at(-1)![0].composition.occurrences
+        .find((item: { occurrenceId: string }) => item.occurrenceId === 'occ-2');
+      expect(draftUse.durationMs).toBe(2500);
+
+      // Visual seam admission runs before the port; reaching it proves admission.
+      await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+      const published = adapter.prepare(publish.mock.calls[0]![0].graph);
+      const publishedRow = (publish.mock.calls[0]![0].graph as typeof fixture).occurrences
+        .find((row) => row.occurrence_id === 'occ-2')!;
+      expect(publishedRow.duration_ms).toBe(2500);
+      const publishedUse = published.occurrences.find((item) => item.occurrenceId === 'occ-2')!;
+      expect(publishedUse.durationMs).toBe(2500);
+      const reloaded = projectCanonicalComposition(published).config;
+      const u2Picture = reloaded.clips.filter((clip) => clip.id.startsWith('occ-2:') && clip.track.includes('video'));
+      expect(u2Picture).toHaveLength(1);
+      expect(u2Picture[0]!.at).toBeCloseTo(4, 5);
+      expect(u2Picture[0]!.hold).toBeCloseTo(2.5, 5);
+      expect(reloaded.clips.some((clip) => clip.id.startsWith('occ-2:') && clip.track.includes('audio'))).toBe(false);
+    } finally {
+      view.unmount();
+      await clearTimelineDraft(cutRecoveryKey);
+    }
   });
 });

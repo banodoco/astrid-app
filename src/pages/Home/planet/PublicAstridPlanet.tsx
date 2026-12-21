@@ -139,6 +139,12 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const [rendered, setRendered] = useState(false);
   const stackRef = useRef<HTMLDivElement>(null);
   const [boot, setBoot] = useState(false);
+  // A Home↔Vision view transition marks <html> with `data-astrid-page-transition` and
+  // clears it once the transition settles. Starting the WebGL engine while that marker
+  // is up (software-rendered CI especially) starves the main thread and strands the
+  // marker, so hold the engine until the transition has settled.
+  const [transitionSettled, setTransitionSettled] = useState(
+    () => typeof document === 'undefined' || !document.documentElement.dataset.astridPageTransition);
   const [finished, setFinished] = useState(false);
   const [adjustments, setAdjustments] = useState<Partial<typeof defaults>>({});
   const tuning = { ...defaults, ...adjustments };
@@ -259,8 +265,21 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   }, [active, canRender]);
 
   useEffect(() => {
+    if (transitionSettled) return;
+    const root = document.documentElement;
+    if (!root.dataset.astridPageTransition) { setTransitionSettled(true); return; }
+    const observer = new MutationObserver(() => {
+      if (root.dataset.astridPageTransition) return;
+      observer.disconnect();
+      setTransitionSettled(true);
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['data-astrid-page-transition'] });
+    return () => observer.disconnect();
+  }, [transitionSettled]);
+
+  useEffect(() => {
     const stage = stageRef.current;
-    if (!canRender || !boot || !stage) return;
+    if (!canRender || !boot || !transitionSettled || !stage) return;
     let mounted = true;
     let scene: import('./planetEngine').PlanetEngineAPI | undefined;
     void import('./planetEngine').then(({ initPlanetEngine }) => {
@@ -288,7 +307,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       setRendered(false);
       setFinished(false);
     };
-  }, [boot, canRender, session]);
+  }, [boot, canRender, session, transitionSettled]);
 
   useLayoutEffect(() => {
     const paused = !active || !inView;

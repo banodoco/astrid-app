@@ -594,4 +594,43 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     document[inverse.id] = inverse.params;
     expect(document).toEqual(before);
   });
+
+  // R1.4: the inverse is reachable through the panel itself, not only built by
+  // hand. Editing B's color back to its saved value emits the restoring patch
+  // from B alone, and applying it returns both instances to their pre-edit
+  // document.
+  it("emits the inverse patch from B's panel and restores both A and B", () => {
+    runtimeState.descriptors = [pythonFixtureDescriptor];
+    const document: Record<string, Record<string, unknown>> = {
+      'pg2a-clip-a': { ...paramsA },
+      'pg2a-clip-b': { ...paramsB },
+    };
+    const before = { 'pg2a-clip-a': { ...paramsA }, 'pg2a-clip-b': { ...paramsB } };
+    const emitted: Array<{ id: string; params: Record<string, unknown> }> = [];
+    const patchFor = (id: string) => (patch: { params: Record<string, unknown> }) => {
+      emitted.push({ id, params: patch.params });
+      document[id] = patch.params;
+    };
+    const view = render(twoPythonInstances(patchFor('pg2a-clip-a'), patchFor('pg2a-clip-b')));
+
+    // Forward edit: B's color changes and one patch for B alone is emitted.
+    fireEvent.change((screen.getAllByLabelText('Color') as HTMLInputElement[])[1], {
+      target: { value: '[9, 8, 7, 6]' },
+    });
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toEqual({ id: 'pg2a-clip-b', params: { size: 30, color: [9, 8, 7, 6] } });
+
+    // The inverse goes through the same panel: B re-renders at its edited
+    // params, its color is set back, and Accept emits the restoring patch.
+    view.rerender(twoPythonInstances(patchFor('pg2a-clip-a'), patchFor('pg2a-clip-b'), document['pg2a-clip-b']));
+    fireEvent.change((screen.getAllByLabelText('Color') as HTMLInputElement[])[1], {
+      target: { value: '[1, 2, 3, 4]' },
+    });
+    fireEvent.click(within(screen.getAllByTestId('astrid-element-params')[1]).getByTestId('astrid-element-accept'));
+
+    expect(emitted).toHaveLength(2);
+    expect(emitted[1]).toEqual({ id: 'pg2a-clip-b', params: paramsB });
+    expect(document).toEqual(before);
+  });
 });

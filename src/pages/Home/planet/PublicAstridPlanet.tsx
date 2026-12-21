@@ -140,11 +140,16 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const stackRef = useRef<HTMLDivElement>(null);
   const [boot, setBoot] = useState(false);
   // A Home↔Vision view transition marks <html> with `data-astrid-page-transition` and
-  // clears it once the transition settles. Starting the WebGL engine while that marker
+  // clears it once the transition settles. Running the WebGL engine while that marker
   // is up (software-rendered CI especially) starves the main thread and strands the
-  // marker, so hold the engine until the transition has settled.
+  // marker, so the engine starts only once the first transition has settled.
   const [transitionSettled, setTransitionSettled] = useState(
     () => typeof document === 'undefined' || !document.documentElement.dataset.astridPageTransition);
+  // Every later room switch begins with this planet already mounted, and Vision becomes
+  // active inside the transition's own callback. Track the marker for as long as the
+  // planet is mounted, so each transition holds the engine again rather than only the first.
+  const [transitionLive, setTransitionLive] = useState(
+    () => typeof document !== 'undefined' && !!document.documentElement.dataset.astridPageTransition);
   const [finished, setFinished] = useState(false);
   const [adjustments, setAdjustments] = useState<Partial<typeof defaults>>({});
   const tuning = { ...defaults, ...adjustments };
@@ -278,6 +283,13 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   }, [transitionSettled]);
 
   useEffect(() => {
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => setTransitionLive(!!root.dataset.astridPageTransition));
+    observer.observe(root, { attributes: true, attributeFilter: ['data-astrid-page-transition'] });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     const stage = stageRef.current;
     if (!canRender || !boot || !transitionSettled || !stage) return;
     let mounted = true;
@@ -310,15 +322,16 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   }, [boot, canRender, session, transitionSettled]);
 
   useLayoutEffect(() => {
-    const paused = !active || !inView;
-    engine?.setPaused(paused);
-    if (paused) {
+    // A transition holds only the engine. Vision first mounts inside one with its
+    // entrance still armed, and a paused embed reports `lost` itself.
+    engine?.setPaused(!active || !inView || transitionLive);
+    if (!active || !inView) {
       initialEntrance.current = false;
       if (stackRef.current) delete stackRef.current.dataset.armed;
       setRendered(false);
       setFinished(false);
     }
-  }, [active, inView, engine]);
+  }, [active, inView, transitionLive, engine]);
 
   useEffect(() => {
     if (!engine || !active || !inView || !rendered) return;

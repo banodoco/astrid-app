@@ -15,7 +15,13 @@ export interface UseTimelinePlaybackResult {
    * so two live players never share one `previewRef`.
    */
   focusedPanelId: string | null;
-  onPreviewTimeUpdate: (time: number) => void;
+  /**
+   * A player's frame report (Plan 24 `RS1.7`): the panel the frames came from
+   * and the time. Only the focused panel's frames move the shared playhead, so
+   * every caller names the panel it speaks for — the shell passes the registry
+   * panel it hosts, a standalone surface the panel it declares.
+   */
+  onPreviewTimeUpdate: (panelId: string, time: number) => void;
   onCursorDrag: (time: number) => void;
   onClickTimeArea: (time: number) => undefined;
   formatTime: (time: number) => string;

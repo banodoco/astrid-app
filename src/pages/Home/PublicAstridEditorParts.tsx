@@ -4,6 +4,8 @@ import { TimelineEditorCoreBody } from '@/tools/video-editor/components/Timeline
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
 import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 
 function usePublicAstridTimelineObservations() {
@@ -67,6 +69,9 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   const example = usePublicAstridExample();
   const {resolvedConfig} = useTimelineEditorData();
   const {currentTime, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  // The staged homepage editor hosts one player: it is the focused panel, so its
+  // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
+  useStandalonePreviewPanelFocus();
   if (!resolvedConfig) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
   return (
     <RemotionPreview
@@ -74,7 +79,7 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
       config={resolvedConfig}
       initialTime={currentTime}
       currentTime={currentTime}
-      onTimeUpdate={onPreviewTimeUpdate}
+      onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
       playerContainerRef={playerContainerRef}
       transportOutlet={transportOutlet}
       touchChrome

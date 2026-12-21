@@ -514,7 +514,11 @@ describe('VideoEditorShell preview persistence', () => {
     expect(screen.getByTestId('mock-player')).toBe(player);
     expect(player).toHaveAttribute('data-playing', 'true');
     expect(mockPlayerApi).toBe(previewApi);
-    expect(screen.queryByRole('region', { name: 'Preview panel' })).not.toBeInTheDocument();
+    // The complete panel — card, status strip and overlay — moves into the dock's
+    // Video tab with the player (RS1.9 part 2 + RS1.10): there is exactly one, it
+    // is the dock's, and it is the same player that comes back on unlock.
+    expect(screen.getAllByRole('region', { name: 'Preview panel' })).toHaveLength(1);
+    expect(within(sidebar).getByRole('region', { name: 'Preview panel' })).toContainElement(player);
 
     usePanesStoreMock.mockReturnValue({ isGenerationsPaneLocked: false, isGenerationsPaneOpen: true });
     view.rerender(shellTree('full'));

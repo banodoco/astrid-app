@@ -16,6 +16,8 @@ import { useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineS
 import { useTimelineChromeContext } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useTimelineEditorData } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { createTimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import { recordShotTimelinePhase, SHOT_TIMELINE_TIMING_EVENT, type ShotTimelineTimingDetail } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
@@ -160,6 +162,9 @@ function ShotTimelineEditorSurface({
 }) {
   const chrome = useTimelineChromeContext();
   const { currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  // The standalone shot preview hosts one player: it is the focused panel, so
+  // its frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
+  useStandalonePreviewPanelFocus();
   // A standalone preview surface owns its player handles; the editor store no longer
   // carries one shared preview ref for every mounted player.
   const previewRef = useRef<PreviewHandle>(null);
@@ -323,7 +328,7 @@ function ShotTimelineEditorSurface({
             config={previewConfig}
             previewRevision={previewRevision}
             compact
-            onTimeUpdate={onPreviewTimeUpdate}
+            onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
             playerContainerRef={playerContainerRef}
           />
         </div>

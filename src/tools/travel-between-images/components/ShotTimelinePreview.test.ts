@@ -103,8 +103,11 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
   // Plan 24 RS1.5 — a stand-in App-local store, so the standalone surface's
   // seek resolver has somewhere to publish. Tests read it back through
   // `__shotTimelineTestStore`.
-  const storeState: Record<string, unknown> = { focusedPreviewResolver: null };
+  const storeState: Record<string, unknown> = { focusedPreviewResolver: null, focusedPanelId: null };
   storeState.setFocusedPreviewResolver = (resolve: unknown) => { storeState.focusedPreviewResolver = resolve; };
+  // Plan 24 RS1.7 — the standalone surface declares its single player as the
+  // focused panel; the real store exposes `focusedPanelId`/`setFocusedPanelId`.
+  storeState.setFocusedPanelId = (panelId: unknown) => { storeState.focusedPanelId = panelId; };
   const storeApi = { getState: () => storeState };
   return {
     __shotTimelineTestContext: context,

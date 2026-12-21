@@ -7,6 +7,7 @@ import { Slider } from '@/shared/components/ui/slider.tsx';
 import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { getTimelineDurationInFrames } from '@/tools/video-editor/lib/config-utils.ts';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
+import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
 import {
   useTimelineChromeContext,
   useTimelineEditorData,
@@ -39,6 +40,9 @@ export function CompactPreviewCore({ timelineId, onCreateTimeline, onOpenEditor 
   const previewConfig = compositionResolution.config;
   const { saveStatus } = useTimelineChromeContext();
   const { currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  // The compact surface hosts one player: it is the focused panel, so its frames
+  // drive the shared timeline playhead and timecode (Plan 24 RS1.7).
+  useStandalonePreviewPanelFocus();
   // The compact surface is its own panel: it owns its player handles, and
   // keeps local ones when it renders outside a registry.
   const panelSlot = useOptionalPanelSlot(PANEL_PREVIEW_MAIN);
@@ -93,7 +97,7 @@ export function CompactPreviewCore({ timelineId, onCreateTimeline, onOpenEditor 
             ref={previewRef}
             config={previewConfig}
             compact
-            onTimeUpdate={onPreviewTimeUpdate}
+            onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
             playerContainerRef={playerContainerRef}
           />
         </div>

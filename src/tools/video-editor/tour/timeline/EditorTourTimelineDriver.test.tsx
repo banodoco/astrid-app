@@ -18,6 +18,7 @@ import {
   type TimelineStoreApi,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { EDITOR_TOUR_TRACK_IDS } from '@/tools/video-editor/tour/anchors.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { EDITOR_TOUR_MEDIA } from '../tourMedia.ts';
 import { TOUR_CLIP_IDS } from './tourStages.ts';
 import { installFakeMedia } from './tourPictureTestMedia.ts';
@@ -46,7 +47,9 @@ function createHarness() {
     ...state,
     timelineOps: { apply } as never,
     data: { ...state.data, isLoading: false, data: {} as never, scaleWidth: 160, timelineRef: { current: { setTime } } as never },
-    playback: { ...state.playback, previewRef: { current: previewHandle } as never, onPreviewTimeUpdate: (time: number) => { times.push(time); } },
+    // The tour reports the preview panel's time (Plan 24 RS1.7): the panel id
+    // says whose picture it is, the time is what the tour wants the editor to show.
+    playback: { ...state.playback, previewRef: { current: previewHandle } as never, onPreviewTimeUpdate: (panelId: string, time: number) => { if (panelId === PANEL_PREVIEW_MAIN) times.push(time); } },
     chrome: {
       ...state.chrome,
       setScaleWidth: ((update: number | ((value: number) => number)) => {

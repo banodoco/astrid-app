@@ -149,8 +149,19 @@ describe('panel lifecycle — the mounted portal subtree', () => {
     }
 
     render(createPortal(<Content />, host));
+
+    // Hide …
     registry.setLifecycle(PANEL_PREVIEW_MAIN, 'hidden');
+    expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
     expect(counts).toEqual({ mounts: 1, unmounts: 0 });
     expect(host.isConnected).toBe(true);
+
+    // … then actually show it again (RS1.10): one step, same node, no remount.
+    registry.show(PANEL_PREVIEW_MAIN);
+    expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(registry.lifecycleOf(PANEL_PREVIEW_MAIN)).toBe('hidden');
+    expect(registry.hostNode(PANEL_PREVIEW_MAIN)).toBe(host);
+    expect(host.isConnected).toBe(true);
+    expect(counts).toEqual({ mounts: 1, unmounts: 0 });
   });
 });

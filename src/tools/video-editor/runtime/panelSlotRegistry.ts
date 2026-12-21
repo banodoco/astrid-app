@@ -131,6 +131,13 @@ export interface PanelSlotRegistryApi {
   instanceOf(panelId: string): PanelInstance | null;
   /** The definition `panelId` is bound to, or null while it is unbound. */
   definitionFor(panelId: string): PanelComponentDefinition | null;
+  /**
+   * The binding this instance is mounted through (`preview`, `timeline`, …), or
+   * null while the id is unbound. RS1.6 — this is how a host tells a player
+   * panel from any other surface: an entry another surface lazily created has no
+   * instance and therefore no kind.
+   */
+  bindingOf(panelId: string): string | null;
   /** RS1.2 — the panel's current adaptive size class, readable at any time. */
   sizeClassOf(panelId: string): PanelSizeClass;
   /**
@@ -552,6 +559,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     instanceOf: (panelId) => entries.get(panelId)?.instance ?? null,
 
     definitionFor: (panelId) => entries.get(panelId)?.instance?.definition ?? null,
+    bindingOf: (panelId) => entries.get(panelId)?.instance?.binding ?? null,
 
     sizeClassOf: (panelId) => entries.get(panelId)?.sizeClass ?? DEFAULT_PANEL_SIZE_CLASS,
 

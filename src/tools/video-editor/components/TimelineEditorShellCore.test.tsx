@@ -191,6 +191,34 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
     // registry, which is the path this file exists to exercise.
     useSafeTimelineStoreValue: (selector: (state: { playback: { focusedPanelId: string | null } }) => unknown) =>
       selector({ playback: { focusedPanelId: PANEL_PREVIEW_MAIN } }) ?? null,
+    // RS1.6 proof mounts the real `TimelineCanvas` inside the shell, so the two
+    // store readers the canvas owns must resolve here too. Mutable adapters keep
+    // the shapes the canvas reads; nothing about the shell's path changes.
+    useTimelineMutableAdapters: () => ({
+      dataRef: { current: null },
+      previewRef: { current: null },
+      pendingOpsRef: { current: 0 },
+      interactionStateRef: { current: { drag: false, resize: false } },
+      selectedClipIdsRef: { current: new Set<string>() },
+      additiveSelectionRef: { current: false },
+      ops: __editorOps,
+    }),
+    useTimelineMutableAdaptersSafe: () => ({
+      dataRef: { current: null },
+      previewRef: { current: null },
+      pendingOpsRef: { current: 0 },
+      interactionStateRef: { current: { drag: false, resize: false } },
+      selectedClipIdsRef: { current: new Set<string>() },
+      additiveSelectionRef: { current: false },
+      ops: __editorOps,
+    }),
+    useTimelineEditorOpsSafe: () => __editorOps,
+    useTimelineEditorDataSafe: () => ({
+      selectedDataItems: [],
+      selectedClipIds: new Set<string>(),
+      data: null,
+      preferences: __editorPreferences,
+    }),
   });
 });
 
@@ -298,6 +326,9 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurfa
   const { useOptionalPanelRegistry, usePanelSlotFrom } = await vi.importActual<PanelRegistryModule>(
     '@/tools/video-editor/runtime/PanelRegistryProvider.tsx',
   );
+  const { DemoPreviewCaptureContext } = await vi.importActual<
+    typeof import('@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts')
+  >('@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts');
   /**
    * The mounted player, standing in for `<RemotionPreview>`: it attaches the
    * recording handle to the ref the *real* registry hands out for its own
@@ -305,12 +336,22 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurfa
    */
   function Player({ previewRef }: { previewRef?: { current: PreviewHandle | null } | null }) {
     const [playing, setPlaying] = React.useState(false);
+    const captureSlot = React.useContext(DemoPreviewCaptureContext);
     React.useEffect(() => {
       if (!previewRef) return undefined;
       previewRef.current = __playerHandle;
       __playerMount();
-      return () => { previewRef.current = null; __playerUnmount(); };
-    }, [previewRef]);
+      // RS1.6 — mirror `<RemotionPreview>`'s demo-capture contract: the visible
+      // player publishes ITS OWN registry ref to the shared capture slot. A
+      // second, unattachable preview host (the pre-fix `timeline:main`) would
+      // overwrite this slot with a player nobody is watching.
+      if (captureSlot) captureSlot.current = { previewRef, observe: () => null, flush: () => false };
+      return () => {
+        previewRef.current = null;
+        if (captureSlot && captureSlot.current?.previewRef === previewRef) captureSlot.current = null;
+        __playerUnmount();
+      };
+    }, [previewRef, captureSlot]);
     return <div data-testid="preview-portal" data-playing={String(playing)} onClick={() => setPlaying(!playing)}>Preview portal</div>;
   }
   // The shell now reads layout metadata (no portal) while `PreviewPanelHost`
@@ -393,7 +434,11 @@ vi.mock('@/shared/lib/typedEvents.ts', () => ({
   dispatchAppEvent: vi.fn(),
 }));
 
-vi.mock('@/shared/state/selectionStore.ts', () => ({
+vi.mock('@/shared/state/selectionStore.ts', async (importOriginal) => ({
+  // The real store module stays available (the RS1.6 proof mounts the real
+  // `TimelineCanvas`, which reads `useTimelineSelectionStore` and
+  // `systemPruneTimelineDataItems`); only the two shell entry points are spies.
+  ...(await importOriginal<typeof import('@/shared/state/selectionStore.ts')>()),
   editorReplaceTimelineSelection: vi.fn(),
   activateTimelineClipData: vi.fn(),
 }));
@@ -418,15 +463,22 @@ function __clearRuntimeContext() {
   __runtimeContext = __defaultRuntimeContext;
 }
 
-vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
+vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', async (importOriginal) => ({
+  // Keep the REAL context object and provider so a component that reads the
+  // context directly (the timeline canvas reads `useContext`) sees the value a
+  // test supplies; the two hooks stay overridden for the shell's own reads.
+  ...(await importOriginal<typeof import('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx')>()),
   useOptionalVideoEditorRuntime: () => __runtimeContext,
   useVideoEditorRuntime: () => {
     if (!__runtimeContext) throw new Error('No runtime context');
     return __runtimeContext;
   },
-  VideoEditorRuntimeContext: {
-    Provider: ({ children }: any) => children,
-  },
+}));
+// RS1.6 — the real TimelineCanvas reads its data lanes through this hook. The
+// shell harness mounts no provider store, so resolve an empty, settled plane.
+vi.mock('@/tools/video-editor/data-kinds/useDataLanes.ts', () => ({
+  useDataLanePlane: () => ({ data: null, resolved: true }),
+  useDataLanes: () => null,
 }));
 
 // ---------------------------------------------------------------------------
@@ -436,6 +488,14 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
 import { TimelineEditorShellCore } from '@/tools/video-editor/components/TimelineEditorShellCore';
 import { usePaneControlsHosted } from '@/shared/state/paneControlsHost.ts';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents.ts';
+import { createRef } from 'react';
+import { TimelineCanvas } from '@/tools/video-editor/components/TimelineEditor/TimelineCanvas.tsx';
+import type { TimelineCanvasHandle, TimelineRow } from '@/tools/video-editor/types/timeline-canvas.ts';
+import type { TrackDefinition } from '@/tools/video-editor/types/index.ts';
+import { DemoPreviewCaptureContext } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
+import type { DemoPreviewCaptureSlot } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
+import { VideoEditorRuntimeProvider } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { PANEL_TIMELINE } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 
 /** Whether a page currently hosts the app's pane entry points (read outside the shell). */
 function paneControlsHosted(): boolean {
@@ -1071,6 +1131,110 @@ describe('TimelineEditorShellCore surface slots', () => {
 
     const codePlaceholder = document.querySelector('[data-video-editor-slot="codePanel"]');
     expect(codePlaceholder).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 RS1.6 — the timeline surface is not a player panel
+// ---------------------------------------------------------------------------
+/**
+ * The real `TimelineCanvas`, whose panel id defaults to `timeline:main`. Before
+ * RS1.6 it read a panel slot of its own id — lazily registering `timeline:main`
+ * — so the shell mounted a second, unattachable preview player for it, which
+ * could overwrite the demo capture handle; the canvas then read that unrelated
+ * handle for `playhead.isPlaying`.
+ */
+function Rs16ProbeCanvas({ canvasRef }: { canvasRef: { current: TimelineCanvasHandle | null } }) {
+  const rows: TimelineRow[] = [{ id: 'V1', actions: [{ id: 'clip-1', start: 0, end: 2, effectId: 'effect-clip-1' }] }];
+  const tracks: TrackDefinition[] = [{ id: 'V1', kind: 'visual', label: 'V1' }];
+  return (
+    <TimelineCanvas
+      ref={canvasRef}
+      rows={rows}
+      tracks={tracks}
+      deviceClass="desktop"
+      inputModality="mouse"
+      interactionMode="select"
+      gestureOwner="none"
+      scale={1}
+      scaleWidth={100}
+      scaleSplitCount={1}
+      startLeft={0}
+      rowHeight={48}
+      minScaleCount={1}
+      maxScaleCount={10}
+      selectedTrackId={null}
+      getActionRender={() => <div>clip</div>}
+      onSelectTrack={() => {}}
+      onTrackChange={() => {}}
+      onRemoveTrack={() => {}}
+      onTrackDragEnd={() => {}}
+      trackSensors={[] as never}
+      onCursorDrag={() => {}}
+      onClickTimeArea={() => {}}
+      setInputModalityFromPointerType={() => 'mouse'}
+      setGestureOwner={() => {}}
+      dragSessionRef={{ current: null }}
+    />
+  );
+}
+
+describe('TimelineEditorShellCore — RS1.6 preview-panel ownership', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __playback = { ...__playback, currentTime: 0 };
+    __playbackListeners.clear();
+    __focusedPreviewResolver = null;
+    __clearSlotRenderers();
+    __clearRuntimeContext();
+    __deviceClass = 'desktop';
+    __playerHandle.isPlaying = false;
+  });
+
+  it('mounts one preview player with a real TimelineCanvas, keeps the capture handle on it, and reads the playhead from it', () => {
+    const captureSlot: DemoPreviewCaptureSlot = { current: null };
+    const published: Array<{ playhead?: { time: number; isPlaying: boolean } }> = [];
+    const timelineViewStore = {
+      publish: (patch: { playhead?: { time: number; isPlaying: boolean } }) => { published.push(patch); },
+      publishSurface: vi.fn(),
+      subscribe: () => () => {},
+      getState: () => ({ playhead: { time: 0, isPlaying: false }, surfaces: {}, focusedPanelId: null }),
+    };
+    __runtimeContext = { ...__defaultRuntimeContext, timelineViewStore };
+
+    const canvasRef = createRef<TimelineCanvasHandle>();
+    render(
+      <VideoEditorRuntimeProvider value={__runtimeContext}>
+        <DemoPreviewCaptureContext.Provider value={captureSlot}>
+          <TimelineEditorShellCore
+            timelineId="test-timeline"
+            renderTimeline={() => <Rs16ProbeCanvas canvasRef={canvasRef} />}
+          />
+        </DemoPreviewCaptureContext.Provider>
+      </VideoEditorRuntimeProvider>,
+    );
+
+    // The real canvas mounted — and its surface is bound to `timeline:main`.
+    expect(canvasRef.current).not.toBeNull();
+
+    // (1)+(2) exactly one preview player, one attached host: the canvas surface
+    // is not a preview panel, so `timeline:main` gets no second, unattachable
+    // preview host (which would be a second `preview-portal`).
+    expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
+    expect(__playerMount).toHaveBeenCalledTimes(1);
+
+    // (3) the demo capture handle addresses that one visible player.
+    expect(captureSlot.current?.previewRef.current).toBe(__playerHandle);
+
+    // (4) the SDK playhead reports the focused player's actual playing state —
+    // not a hardcoded `false` and not an unrelated panel's handle.
+    __playerHandle.isPlaying = true;
+    act(() => canvasRef.current!.setTime(3));
+    expect(published.at(-1)?.playhead).toEqual({ time: 3, isPlaying: true });
+
+    __playerHandle.isPlaying = false;
+    act(() => canvasRef.current!.setTime(4));
+    expect(published.at(-1)?.playhead).toEqual({ time: 4, isPlaying: false });
   });
 });
 

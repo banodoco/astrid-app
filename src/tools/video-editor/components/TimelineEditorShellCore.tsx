@@ -649,6 +649,14 @@ function TimelineEditorShellCoreComponent({
   // Reactive: a panel registered or unregistered later mounts/unmounts its
   // shell-scope host (Plan 24 LW-2 §1.4 finding — the list must subscribe).
   const panelIds = usePanelIdsFrom(panelRegistry);
+  // RS1.6 — a preview host belongs only to a panel bound through the App's
+  // `preview` binding. An entry another surface lazily created (the timeline
+  // canvas reads its own handles) is not a player panel: hosting it would mount
+  // a second, unattachable preview player and could overwrite the demo capture.
+  const previewPanelIds = useMemo(
+    () => panelIds.filter((id) => panelRegistry.bindingOf(id) === PANEL_BINDING_PREVIEW),
+    [panelIds, panelRegistry],
+  );
   // Metadata only: the portal is owned by the shell-scope `PreviewPanelHost`
   // below, so the shell must not resolve the composition or subscribe to
   // `currentTime` a second time just to discard the portal.
@@ -1307,8 +1315,8 @@ function TimelineEditorShellCoreComponent({
 
         {!mobileSinglePane && reservedSlots}
       </div>
-      {/* Shell-owned portals, one per registered panel (Plan 24 LW-2 §1.3/§1.4). */}
-      {panelIds.map((id) => (
+      {/* Shell-owned portals, one per preview panel (Plan 24 LW-2 §1.3/§1.4). */}
+      {previewPanelIds.map((id) => (
         // RS1.2 — `condensed` is only this shell's hint. Each host classifies
         // its own panel's container against that panel's declared constraints,
         // so two panels in differently sized containers adapt independently.

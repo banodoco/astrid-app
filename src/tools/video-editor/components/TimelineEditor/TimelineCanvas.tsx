@@ -5,7 +5,7 @@ import { buildTimelineRowLayout, resolveTimelineLaneHeight } from '@/tools/video
 import { publishTimelineRowLayout } from '@/tools/video-editor/lib/drop-position.ts';
 import { PANEL_TIMELINE } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
-import { useOptionalPanelSlot } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
 import React, {
   useContext,
@@ -424,11 +424,14 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       .map((lane) => ({ ...lane, height: resolveTimelineLaneHeight(lane, rowHeight) })),
   } : null, [laneData, rowHeight, showDataLanes, showDataLanesByKind]);
   const { dataRef, selectedClipIdsRef, ops } = useTimelineMutableAdapters();
-  // This surface reads the playhead from its OWN panel's player handle. A
-  // canvas rendered without a registry (a focused unit test) keeps a local one.
-  const panelSlot = useOptionalPanelSlot(panelId);
+  // RS1.6 — this surface is not a player panel. Reading a panel slot of its own
+  // id lazily registered `timeline:main`, and the shell mounted a second,
+  // unattachable preview player for it. The playhead's `isPlaying` is the state
+  // of the player the artist is watching, resolved through the one focused-handle
+  // seam; a standalone canvas with no registry keeps an inert local ref.
+  const focusedPreview = useFocusedPreviewHandle();
   const localPreviewRef = useRef<PreviewHandle>(null);
-  const previewRef = panelSlot?.previewRef ?? localPreviewRef;
+  const previewRef = focusedPreview?.previewRef ?? localPreviewRef;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const latestScrollMetricsRef = useRef({ scrollLeft: 0, scrollTop: 0, viewportWidth: 0 });
   const [overlayScrollContainer, setOverlayScrollContainer] = useState<HTMLDivElement | null>(null);

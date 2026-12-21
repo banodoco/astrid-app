@@ -70,13 +70,19 @@ export interface PanelSlotSnapshot {
   readonly sizeClass: PanelSizeClass;
 }
 
-/** One stackless prior-layout snapshot (owner amendment 8; consumed by LW-3). */
+/**
+ * One stackless prior-layout snapshot (owner amendment 8; consumed by LW-3).
+ * It carries everything a Full Screen exit must restore — the placement order
+ * and each instance's own visibility and size class — so `restorePriorLayout`
+ * never has to guess a default (RS1.12).
+ */
 export interface PanelLayoutSnapshot {
   readonly entries: readonly {
     panelId: string;
     lifecycle: PanelLifecycle;
     hidden: boolean;
     order: number;
+    sizeClass: PanelSizeClass;
   }[];
 }
 
@@ -327,6 +333,12 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
   }>();
   let panels: { readonly panels: readonly PanelSlotSnapshot[] } | null = null;
   let priorLayout: PanelLayoutSnapshot | null = null;
+  // RS1.12 — the live entries the pending snapshot was taken from, keyed by
+  // panel id. A panel removed after the snapshot and re-registered under the
+  // same id gets a NEW entry object, so comparing entry identity is how the
+  // restore tells an original instance from its replacement: the replacement
+  // keeps its own visibility instead of inheriting the captured one.
+  let priorEntries: Map<string, PanelEntry> | null = null;
   // RS1.8 — a connected parking node for a host whose layout slot React is
   // about to remove. React detaches the old slot's ref and removes that slot
   // before it attaches the replacement, so a host left inside the old slot
@@ -555,22 +567,47 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
           lifecycle: panel.lifecycle,
           hidden: panel.hidden,
           order,
+          sizeClass: panel.sizeClass,
         }))),
       });
+      priorEntries = new Map(entries);
       return priorLayout;
     },
 
     restorePriorLayout() {
       const target = priorLayout;
-      if (!target) return;
-      // One step, in place: hidden panels come back to their prior visibility,
-      // and panels removed since the snapshot are not resurrected.
+      const originals = priorEntries;
+      // One step, and one only: the snapshot is consumed here, so a repeated
+      // exit is inert instead of re-applying a layout that is already gone.
+      priorLayout = null;
+      priorEntries = null;
+      if (!target || !originals) return;
+      // Visibility and size come back only for the original instances still
+      // live: a panel removed after the snapshot is not resurrected, and a
+      // replacement registered under the removed id keeps its own visibility
+      // and size rather than inheriting the captured ones.
       for (const entry of target.entries) {
         const current = entries.get(entry.panelId);
-        if (!current) continue;
+        if (!current || originals.get(entry.panelId) !== current) continue;
         current.hidden = entry.hidden;
         current.lifecycle = 'hidden';
+        current.sizeClass = entry.sizeClass;
       }
+      // Placement returns for every panel the snapshot still knows about: they
+      // go back to their captured order, ahead of anything registered since.
+      const ordered: PanelEntry[] = [];
+      const placed = new Set<string>();
+      for (const entry of target.entries) {
+        const current = entries.get(entry.panelId);
+        if (!current || placed.has(entry.panelId)) continue;
+        placed.add(entry.panelId);
+        ordered.push(current);
+      }
+      for (const entry of entries.values()) {
+        if (!placed.has(entry.panelId)) ordered.push(entry);
+      }
+      entries.clear();
+      for (const entry of ordered) entries.set(entry.panelId, entry);
       notify();
     },
 
@@ -618,6 +655,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       holdingNode?.remove();
       holdingNode = null;
       priorLayout = null;
+      priorEntries = null;
       listeners.clear();
       panels = null;
     },

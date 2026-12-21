@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   readLocalStorageItem,
+  readSessionStorageItem,
   removeLocalStorageItem,
+  removeSessionStorageItem,
   writeLocalStorageItem,
 } from './localStorageSafe';
 
@@ -15,8 +17,10 @@ vi.mock('@/shared/lib/errorHandling/runtimeError', () => ({
 
 describe('localStorageSafe', () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     vi.clearAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it('reads and writes localStorage values successfully', () => {
@@ -98,6 +102,70 @@ describe('localStorageSafe', () => {
         context: 'localStorageSafe.remove.error',
         showToast: false,
         logData: { key: 'remove-key' },
+      }),
+    );
+  });
+
+  it('reads and removes sessionStorage values successfully', () => {
+    sessionStorage.setItem('session-key', 'session-value');
+
+    const value = readSessionStorageItem('session-key', {
+      context: 'localStorageSafe.session.read',
+      fallback: null,
+    });
+
+    expect(value).toBe('session-value');
+
+    removeSessionStorageItem('session-key', {
+      context: 'localStorageSafe.session.remove',
+      fallback: undefined,
+    });
+
+    expect(sessionStorage.getItem('session-key')).toBeNull();
+    expect(mocks.normalizeAndPresentError).not.toHaveBeenCalled();
+  });
+
+  it('returns fallback and reports sessionStorage read failures', () => {
+    const error = new Error('session read failed');
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw error;
+    });
+
+    const value = readSessionStorageItem('session-read-key', {
+      context: 'localStorageSafe.session.read.error',
+      fallback: 'session-fallback',
+    });
+
+    expect(value).toBe('session-fallback');
+    expect(mocks.normalizeAndPresentError).toHaveBeenCalledWith(
+      error,
+      expect.objectContaining({
+        context: 'localStorageSafe.session.read.error',
+        showToast: false,
+        logData: { key: 'session-read-key' },
+      }),
+    );
+  });
+
+  it('reports sessionStorage remove failures without throwing', () => {
+    const error = new Error('session remove failed');
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw error;
+    });
+
+    expect(() => {
+      removeSessionStorageItem('session-remove-key', {
+        context: 'localStorageSafe.session.remove.error',
+        fallback: undefined,
+      });
+    }).not.toThrow();
+
+    expect(mocks.normalizeAndPresentError).toHaveBeenCalledWith(
+      error,
+      expect.objectContaining({
+        context: 'localStorageSafe.session.remove.error',
+        showToast: false,
+        logData: { key: 'session-remove-key' },
       }),
     );
   });

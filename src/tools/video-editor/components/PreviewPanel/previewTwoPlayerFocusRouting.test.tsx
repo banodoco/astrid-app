@@ -1,0 +1,563 @@
+// @vitest-environment jsdom
+/**
+ * Plan 24 `LW-4` §2 — the integrated side-by-side focus and key-routing proof.
+ *
+ * The seam this file proves is production wiring, not a primitive:
+ *
+ *  - `TimelineEditorShellCore`'s `ShellKeyboardShortcuts` is mounted *inside*
+ *    the shell's own `PanelRegistryProvider` (RS1.4), so `Space` / `F` / `←/→`
+ *    resolve their target through `useFocusedPreviewHandle()` and never through
+ *    a ref captured above the provider;
+ *  - the focus that decides the target is written by the real surface
+ *    (`useVideoEditorPreviewSurface`'s pointer-down/focus capture, RS1.7) into
+ *    the real `createTimelineStore` store, which `TimelineSeekTargetBridge`
+ *    (RS1.5) also reads;
+ *  - `PreviewPanelHost` mounts each preview panel's player into its own
+ *    registry ref, so two live players in one shell is the normal case.
+ *
+ * What is *not* mocked, on purpose: the shell, the store (`createTimelineStore`
+ * + `TimelineStoreProvider`), the panel registry/provider, the layout
+ * operations provider, both panel hosts, the preview surface module
+ * (`useVideoEditorPreviewSurface`) and the real `PreviewPanel`. The unit-level
+ * sibling (`previewFocusedPlayerKeys.test.tsx`) builds a store and a registry by
+ * hand and never dispatches a key; this file mounts the shell and dispatches the
+ * keys the artist actually presses.
+ *
+ * The one stub is the leaf media component (`RemotionPreview`, the Remotion
+ * `<Player>` wrapper): jsdom has no decoder, so it is replaced by a real DOM
+ * node plus a real imperative handle, exactly as `panelLifecycleProductionProvider
+ * .test.tsx` does. Everything above it — the surface, the registry refs the
+ * shell resolves, the focus writer — is production code.
+ *
+ * Scope note (Release 19 Qualification): decoder/gesture *lifetime* against a
+ * real browser is an installed-browser claim and is recorded there, not here.
+ */
+
+import { useEffect, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+
+const PANEL_SIDE = 'preview:side';
+
+/** One mounted leaf player, as its panel's own registry ref sees it. */
+interface PlayerMount {
+  panel: string | null;
+  containerRef: object | null;
+  minHeightPx: number | undefined;
+  audible: boolean | undefined;
+  handle: PreviewHandle;
+  node: HTMLDivElement;
+}
+
+/**
+ * The media boundary's record of what the production surface mounted. `throwFor`
+ * names the one panel whose player must fail while mounting (a decoder the
+ * browser refuses, a config it cannot render), matched by that panel's own
+ * persistent container ref — never by mount order.
+ */
+const player = vi.hoisted(() => ({
+  mounts: [] as PlayerMount[],
+  removed: [] as PlayerMount[],
+  throwFor: null as object | null,
+}));
+
+vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', async () => {
+  const React = await import('react');
+  const RemotionPreview = React.forwardRef<PreviewHandle, {
+    playerContainerRef?: { current: HTMLDivElement | null } | null;
+    minHeightPx?: number;
+    audible?: boolean;
+  }>(function RemotionPreview(props, ref) {
+    const { playerContainerRef, minHeightPx, audible } = props;
+    if (playerContainerRef && player.throwFor === playerContainerRef) {
+      throw new Error('preview player mount failed: the decoder refused this surface');
+    }
+    const nodeRef = React.useRef<HTMLDivElement | null>(null);
+    const [handle] = React.useState<PreviewHandle>(() => ({
+      seek: vi.fn(),
+      play: vi.fn(),
+      pause: vi.fn(),
+      togglePlayPause: vi.fn(),
+      toggleFullscreen: vi.fn(),
+      isPlaying: false,
+    }));
+    React.useImperativeHandle(ref, () => handle, [handle]);
+    // One record per player instance: the mount effect and the prop-sync effect
+    // must write the same object, and it only exists while the instance does.
+    const [record] = React.useState<PlayerMount>(() => ({
+      panel: null,
+      containerRef: playerContainerRef ?? null,
+      minHeightPx,
+      audible,
+      handle,
+      node: null as never,
+    }));
+    React.useEffect(() => {
+      const node = nodeRef.current;
+      if (!node) return undefined;
+      // The real player's wrapper *is* what `playerContainerRef` points at, and
+      // PreviewPanel's slot carries the panel id, so the mount can name itself.
+      if (playerContainerRef) playerContainerRef.current = node;
+      record.node = node;
+      record.panel = node.closest('[data-panel-drop-id]')?.getAttribute('data-panel-drop-id') ?? null;
+      player.mounts.push(record);
+      // No dependency array: this effect's lifetime IS the player instance's.
+      return () => {
+        player.removed.push(record);
+      };
+    }, []);
+    // Props a live player may receive without being replaced (auto-solo flips
+    // `audible`, a resize flips `minHeightPx`): kept fresh, never remounts.
+    React.useEffect(() => {
+      record.audible = audible;
+      record.minHeightPx = minHeightPx;
+    }, [audible, minHeightPx]);
+    // Mirrors the contract the real preview keeps: the panel's declared floor is
+    // the rendered min-height (`RemotionPreview` line ~737).
+    return <div ref={nodeRef} data-testid="preview-player" style={{ minHeight: `${minHeightPx ?? 0}px` }} />;
+  });
+  const FirstFrameCover = ({ children }: { children: ReactNode }) => children;
+  return { RemotionPreview, FirstFrameCover };
+});
+
+/* ---------------------------------------------------------------------------
+ * Peripheral app modules — outside the seam. Each is a context or a
+ * cross-app integration the editor chrome merely reads.
+ * ------------------------------------------------------------------------- */
+
+vi.mock('@/tools/video-editor/hooks/usePerfDiagnostics.ts', () => ({
+  useRenderDiagnostic: vi.fn(),
+  // The real hook returns the effect's marker callback, which consumers call.
+  useEffectDiagnostic: () => () => {},
+}));
+
+vi.mock('@/tools/video-editor/lib/perf-diagnostics.ts', () => ({
+  bootDiagnostics: vi.fn(),
+  MemoryPressureDetector: { start: vi.fn(), stop: vi.fn() },
+}));
+
+vi.mock('@/tools/video-editor/hooks/useTimelineRealtime.ts', () => ({
+  useTimelineRealtime: () => ({
+    isOpen: false,
+    setOpen: vi.fn(),
+    keepLocalChanges: vi.fn(),
+    discardAndReload: vi.fn(),
+  }),
+}));
+
+vi.mock('@/tools/video-editor/components/CommandPalette/CommandPalette.tsx', () => ({
+  CommandPalette: () => null,
+}));
+
+vi.mock('@/tools/video-editor/data-kinds/useDataLanes.ts', () => ({
+  useDataLanes: () => null,
+  useDataLanePlane: () => ({ data: null, resolved: true }),
+}));
+
+vi.mock('@/tools/video-editor/runtime/useVideoEditorRenderContext.ts', () => ({
+  useVideoEditorSlotRenderers: () => ({}),
+  useVideoEditorRenderContext: () => ({
+    provider: {},
+    timelineId: 'test-timeline',
+    timelineName: 'Test Timeline',
+    userId: 'user-1',
+    extensions: {
+      slots: {},
+      dialogHost: { dialogs: [] },
+      registry: { panels: [], inspectorSections: [] },
+      outputFormats: [],
+    },
+    data: {},
+    ops: {},
+    chrome: {},
+    playback: {},
+  }),
+  useVideoEditorAssetPanels: () => [],
+  useVideoEditorDialogDescriptors: () => [],
+  useVideoEditorPanelRegistry: () => ({ panels: [], inspectorSections: [] }),
+  useResolvedVideoEditorPanelRegistry: () => ({
+    assetPanels: [],
+    inspectorSections: { all: [], beforeDefault: [], afterDefault: [] },
+  }),
+  useVideoEditorInspectorSections: () => [],
+}));
+
+// The inspector pane is the shell's right-hand chrome, not a preview player.
+vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx', () => ({
+  PropertiesPanel: () => null,
+}));
+
+vi.mock('@/tools/video-editor/components/PropertiesPanel/VideoEditorAssetPanelSurface.tsx', () => ({
+  VideoEditorAssetPanelSurface: () => null,
+}));
+
+vi.mock('@/integrations/runtime/RuntimeConnectionProvider.tsx', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/integrations/runtime/RuntimeConnectionProvider.tsx')>()),
+  useRuntimeConnection: () => ({ isConnected: false, managedByPinokio: false }),
+}));
+
+vi.mock('@/shared/lib/typedEvents.ts', () => ({ dispatchAppEvent: vi.fn() }));
+
+vi.mock('@/shared/state/selectionStore.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/shared/state/selectionStore.ts')>()),
+  editorReplaceTimelineSelection: vi.fn(),
+  activateTimelineClipData: vi.fn(),
+}));
+
+/**
+ * The host runtime the shell reads (`shellRootRef`, editability). The context
+ * object and provider stay real; only these two reads are supplied, because the
+ * app-level provider lives outside the editor shell.
+ */
+const runtime = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }));
+
+vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx')>()),
+  useOptionalVideoEditorRuntime: () => runtime.value,
+  useVideoEditorRuntime: () => {
+    if (!runtime.value) throw new Error('useVideoEditorRuntime requires a runtime');
+    return runtime.value;
+  },
+}));
+
+// Imported after the mocks so the production modules pick them up.
+import { TimelineEditorShellCore } from '@/tools/video-editor/components/TimelineEditorShellCore.tsx';
+import { PreviewPanel } from '@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx';
+import { usePreviewPanelMetadata } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import { createTimelineStore, TimelineStoreProvider } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { usePanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import {
+  ASTRID_PREVIEW_PLAYER,
+  PANEL_BINDING_PREVIEW,
+  PANEL_PREVIEW_MAIN,
+  type PanelSlotRegistryApi,
+} from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import type { LayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
+
+/* ---------------------------------------------------------------------------
+ * Fixtures: a real document, so the real surface resolves a real player.
+ * ------------------------------------------------------------------------- */
+
+const timelineData = {
+  output: { fps: 30, resolution: '1920x1080', file: 'output.mp4' },
+  config: { pinnedShotGroups: [] },
+  rows: [{ id: 'V1', actions: [{ id: 'clip-1', start: 0, end: 2, effectId: 'effect-clip-1' }] }],
+  tracks: [{ id: 'V1', kind: 'visual' as const, label: 'V1' }],
+  registry: { assets: {} },
+  meta: { 'clip-1': { asset: 'asset-1', track: 'V1' } },
+};
+
+const resolvedConfig = {
+  output: { fps: 30, resolution: '1920x1080' },
+  clips: [{ id: 'clip-1', clipType: 'video', track: 'V1', assetEntry: { src: 'test.mp4', type: 'video/mp4', duration: 10 } }],
+  tracks: [{ id: 'V1', kind: 'visual' as const, label: 'V1' }],
+  registry: { assets: {} },
+};
+
+interface ShellProbe {
+  registry: PanelSlotRegistryApi;
+  operations: LayoutOperations;
+}
+
+/**
+ * The second preview panel, placed through the shell's own overlay seam.
+ *
+ * The shell hosts one player per panel bound through the App's `preview`
+ * binding — `previewPanelIds.map(<PreviewPanelHost>)` — so registering the id
+ * through the real registry is what makes a second live player appear, and the
+ * real `PreviewPanel` is what gives it a surface to mount into. No test-local
+ * registry, no store stand-in: both come from the shell's own providers.
+ */
+function SidePreviewPane({
+  onReady,
+  throwOnThisPanel,
+}: {
+  onReady: (probe: ShellProbe) => void;
+  throwOnThisPanel: boolean;
+}) {
+  const registry = usePanelRegistry();
+  const operations = useLayoutOperations();
+  const surface = usePreviewPanelMetadata({ panelId: PANEL_SIDE, registry });
+
+  useEffect(() => {
+    onReady({ registry, operations });
+    if (throwOnThisPanel) player.throwFor = registry.playerContainerRef(PANEL_SIDE);
+    registry.register(PANEL_SIDE, {
+      componentId: ASTRID_PREVIEW_PLAYER.componentId,
+      version: ASTRID_PREVIEW_PLAYER.version,
+      binding: PANEL_BINDING_PREVIEW,
+    });
+    return () => {
+      player.throwFor = null;
+    };
+  }, [onReady, operations, registry, throwOnThisPanel]);
+
+  return <PreviewPanel surface={surface} />;
+}
+
+function mountShell({ sidePanelThrows = false }: { sidePanelThrows?: boolean } = {}) {
+  const store = createTimelineStore();
+  const initial = store.getState();
+  // The real slice APIs seed the real store — the same writes the editor's own
+  // load path makes.
+  initial.syncDataSlice({
+    ...initial.data,
+    data: timelineData as never,
+    resolvedConfig: resolvedConfig as never,
+    dataRef: { current: timelineData as never },
+  });
+  initial.syncPlaybackSlice({ ...initial.playback, currentTime: 5 });
+
+  const probeRef: { current: ShellProbe | null } = { current: null };
+  // The store's mutation slice is seeded with recording stand-ins: its real
+  // entries throw until the editor's own load path syncs them, and mutations
+  // are not the seam under test. Everything else stays the production slice.
+  initial.syncOpsSlice(Object.fromEntries(
+    Object.entries(initial.ops).map(([name, value]) => [name, typeof value === 'function' ? vi.fn() : value]),
+  ) as typeof initial.ops);
+  const view = render(
+    <TimelineStoreProvider store={store}>
+      <TimelineEditorShellCore
+        timelineId="test-timeline"
+        renderTimeline={() => <div data-testid="timeline-region" />}
+        renderPreviewOverlay={() => (
+          <SidePreviewPane
+            throwOnThisPanel={sidePanelThrows}
+            onReady={(probe) => {
+              probeRef.current = probe;
+            }}
+          />
+        )}
+      />
+    </TimelineStoreProvider>,
+  );
+
+  if (!probeRef.current) throw new Error('the shell never mounted its panel registry provider');
+  const shellRoot = view.container.querySelector('[data-video-editor-instance]');
+  if (!(shellRoot instanceof HTMLElement)) throw new Error('the shell root was not rendered');
+  return { store, probe: probeRef.current as ShellProbe, view, shellRoot };
+}
+
+/** The live mount behind a panel's own registry ref — the identity the shell resolves. */
+function mountFor(registry: PanelSlotRegistryApi, panelId: string): PlayerMount {
+  const handle = registry.previewRef(panelId).current;
+  const mount = player.mounts.find((candidate) => candidate.handle === handle);
+  if (!mount) throw new Error(`no live player is mounted for ${panelId}`);
+  return mount;
+}
+
+/** The four whole-player keys the shell owns, dispatched as real DOM events. */
+function pressTransportKeys(shellRoot: HTMLElement): void {
+  fireEvent.keyDown(shellRoot, { key: ' ', code: 'Space' });
+  fireEvent.keyDown(shellRoot, { key: 'f' });
+  fireEvent.keyDown(shellRoot, { key: 'ArrowLeft' });
+  fireEvent.keyDown(shellRoot, { key: 'ArrowRight' });
+}
+
+beforeEach(() => {
+  player.mounts = [];
+  player.removed = [];
+  player.throwFor = null;
+  runtime.value = {
+    userId: 'user-1',
+    timelineId: 'test-timeline',
+    timelineEditability: { check: () => ({ allowed: true }) },
+    shellRootRef: { current: null },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  document.body.innerHTML = '';
+  runtime.value = null;
+});
+
+describe('LW-4 §2 — two live preview panels through the real shell', () => {
+  it('mounts one live player per preview panel, each behind its own registry ref', () => {
+    const { store, probe } = mountShell();
+
+    const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
+    const side = mountFor(probe.registry, PANEL_SIDE);
+    expect(main.panel).toBe(PANEL_PREVIEW_MAIN);
+    expect(side.panel).toBe(PANEL_SIDE);
+    expect(main.node).not.toBe(side.node);
+    expect(main.handle).not.toBe(side.handle);
+    // Each panel's live player resolves through that panel's own ref — the
+    // identity the shell's transport keys will command.
+    expect(probe.registry.previewRef(PANEL_PREVIEW_MAIN).current).toBe(main.handle);
+    expect(probe.registry.previewRef(PANEL_SIDE).current).toBe(side.handle);
+
+    // Nobody has worked in a panel yet, so nothing is focused: there is no
+    // mount-order default for whole-player commands to fall back on.
+    expect(store.getState().focusedPanelId).toBeNull();
+  });
+
+  it('routes Space, F and both relative seeks only to the focused panel', () => {
+    const { store, probe, shellRoot } = mountShell();
+    const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
+    const side = mountFor(probe.registry, PANEL_SIDE);
+
+    // A real pointer-down inside panel B's own player: the production focus
+    // writer (`useVideoEditorPreviewSurface`, RS1.7) decides the target.
+    fireEvent.pointerDown(side.node);
+    expect(store.getState().focusedPanelId).toBe(PANEL_SIDE);
+
+    pressTransportKeys(shellRoot);
+
+    expect(side.handle.togglePlayPause).toHaveBeenCalledTimes(1);
+    expect(side.handle.toggleFullscreen).toHaveBeenCalledTimes(1);
+    expect(side.handle.seek.mock.calls).toEqual([[4], [6]]);
+    // Panel A is live and reachable, and received nothing.
+    expect(main.handle.togglePlayPause).not.toHaveBeenCalled();
+    expect(main.handle.toggleFullscreen).not.toHaveBeenCalled();
+    expect(main.handle.seek).not.toHaveBeenCalled();
+
+    side.handle.togglePlayPause.mockClear();
+    side.handle.toggleFullscreen.mockClear();
+    side.handle.seek.mockClear();
+
+    // …and the inverse: focus moves to panel A through the same real path, so
+    // the next transport keys reach A's player and never B's.
+    fireEvent.pointerDown(main.node);
+    expect(store.getState().focusedPanelId).toBe(PANEL_PREVIEW_MAIN);
+
+    pressTransportKeys(shellRoot);
+
+    expect(main.handle.togglePlayPause).toHaveBeenCalledTimes(1);
+    expect(main.handle.toggleFullscreen).toHaveBeenCalledTimes(1);
+    expect(main.handle.seek.mock.calls).toEqual([[4], [6]]);
+    expect(side.handle.togglePlayPause).not.toHaveBeenCalled();
+    expect(side.handle.toggleFullscreen).not.toHaveBeenCalled();
+    expect(side.handle.seek).not.toHaveBeenCalled();
+  });
+
+  it('clamps a panel to its declared floor across the minimum/compact/expanded boundaries', () => {
+    const { probe } = mountShell();
+    const side = mountFor(probe.registry, PANEL_SIDE);
+    const definition = probe.registry.definitionFor(PANEL_SIDE);
+    const instance = probe.registry.instanceOf(PANEL_SIDE);
+
+    // The numbers are the definition's own declared bounds (RS1.1/RS1.2).
+    expect(definition?.constraints).toEqual({ minWidth: 160, minHeight: 90, idealWidth: 480, idealHeight: 270 });
+
+    const resize = (width: number, height: number) => {
+      act(() => {
+        probe.operations.run({ kind: 'resize', panelId: PANEL_SIDE, box: { width, height } });
+      });
+    };
+    /** The panel's rendered floor: never below the definition's declared minimum. */
+    const floorPx = () => mountFor(probe.registry, PANEL_SIDE).node.style.minHeight;
+
+    // Below the declared minimum on both axes, then on one axis only, through
+    // the boundary, at the minimum, and at/past the ideal.
+    resize(40, 20);
+    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('below-minimum');
+    expect(floorPx()).toBe('90px');
+
+    resize(400, 80);
+    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('below-minimum');
+    expect(floorPx()).toBe('90px');
+
+    resize(160, 90);
+    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('compact');
+    expect(floorPx()).toBe('90px');
+
+    resize(240, 135);
+    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('compact');
+    expect(floorPx()).toBe('90px');
+
+    resize(479, 269);
+    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('compact');
+    expect(floorPx()).toBe('90px');
+
+    resize(480, 270);
+    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('expanded');
+    expect(floorPx()).toBe('90px');
+
+    resize(4000, 3000);
+    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('expanded');
+    expect(floorPx()).toBe('90px');
+
+    // No box ever produced a size below the minimum: the panel kept its
+    // instance, its own player and its one mount through the whole sweep.
+    expect(probe.registry.instanceOf(PANEL_SIDE)).toBe(instance);
+    expect(player.mounts.filter((mount) => mount.panel === PANEL_SIDE)).toHaveLength(1);
+    expect(player.removed).toHaveLength(0);
+  });
+
+  it('contains a panel whose player throws at mount and leaves the shell and sibling working', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { probe, shellRoot } = mountShell({ sidePanelThrows: true });
+
+      // The failing panel's own fallback is what rendered…
+      const fallback = document.querySelector('[data-video-editor-contribution-error="true"]');
+      expect(fallback?.getAttribute('data-video-editor-contribution-kind')).toBe('panel');
+      expect(fallback?.textContent).toContain(PANEL_SIDE);
+      // …the panel never mounted a player at all…
+      expect(player.mounts.filter((mount) => mount.panel === PANEL_SIDE)).toHaveLength(0);
+
+      // …and the shell, its timeline and the sibling panel are still standing
+      // and still working: focus the sibling and drive the transport keys.
+      expect(screen.getByTestId('timeline-region')).toBeTruthy();
+      const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
+      fireEvent.pointerDown(main.node);
+
+      pressTransportKeys(shellRoot);
+
+      expect(main.handle.togglePlayPause).toHaveBeenCalledTimes(1);
+      expect(main.handle.toggleFullscreen).toHaveBeenCalledTimes(1);
+      expect(main.handle.seek).toHaveBeenCalledTimes(2);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('restores the siblings Full Screen hid, leaving the full-screened panel’s player instance intact', () => {
+    const { store, probe, shellRoot } = mountShell();
+    const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
+    const side = mountFor(probe.registry, PANEL_SIDE);
+
+    fireEvent.pointerDown(side.node);
+    expect(store.getState().focusedPanelId).toBe(PANEL_SIDE);
+
+    act(() => {
+      probe.operations.run({ kind: 'full-screen', panelId: PANEL_SIDE });
+    });
+
+    // Full Screen hides the siblings, keeps the panel it shows focused, and
+    // hides them through the registry's one visibility fact (RS1.10/RS1.12).
+    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_SIDE);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
+    expect(probe.registry.isHidden(PANEL_SIDE)).toBe(false);
+    expect(store.getState().focusedPanelId).toBe(PANEL_SIDE);
+    expect(document.querySelector('[data-panel-drop-id="preview:main"]')?.hasAttribute('hidden')).toBe(true);
+    expect(mountFor(probe.registry, PANEL_SIDE).node).toBe(side.node);
+
+    act(() => {
+      probe.operations.run({ kind: 'exit-full-screen' });
+    });
+
+    // Restoring returns the sibling it hid to its prior state, and neither
+    // player was replaced — same node, same handle, one instance each, nothing
+    // unmounted. The auto-solo that followed focus (LW-4 slice 1) only ever
+    // flipped the `audible` prop.
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(document.querySelector('[data-panel-drop-id="preview:main"]')?.hasAttribute('hidden')).toBe(false);
+    const sideAfter = mountFor(probe.registry, PANEL_SIDE);
+    expect(sideAfter.node).toBe(side.node);
+    expect(sideAfter.handle).toBe(side.handle);
+    expect(player.mounts.map((mount) => mount.panel).sort()).toEqual([PANEL_PREVIEW_MAIN, PANEL_SIDE]);
+    expect(player.removed).toHaveLength(0);
+    expect(main.audible).toBe(false);
+    expect(sideAfter.audible).toBe(true);
+
+    side.handle.togglePlayPause.mockClear();
+    main.handle.togglePlayPause.mockClear();
+    pressTransportKeys(shellRoot);
+    expect(side.handle.togglePlayPause).toHaveBeenCalledTimes(1);
+    expect(main.handle.togglePlayPause).not.toHaveBeenCalled();
+  });
+});

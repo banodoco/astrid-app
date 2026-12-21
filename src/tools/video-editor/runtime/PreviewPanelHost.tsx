@@ -15,6 +15,7 @@
 
 import { useEffect, type ReactNode } from 'react';
 import { useVideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import { HostContributionErrorBoundary } from '@/tools/video-editor/runtime/ContributionErrorBoundary.tsx';
 import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
@@ -61,5 +62,14 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
 
   // `null` only when the panel is `removed`, so React unmounts the player and
   // its decoders exactly once. A move or a hide keeps the same portal.
-  return surface.portal;
+  if (!surface.portal) return null;
+  // A player that cannot mount (a decoder the browser refuses, a config it
+  // cannot render) is a failing *panel*, not a failing editor: the host
+  // contains it exactly as `ExtensionPanelHost` contains an extension panel, so
+  // the shell and every sibling panel's live player keep working.
+  return (
+    <HostContributionErrorBoundary contributionId={panelId} kind="panel">
+      {surface.portal}
+    </HostContributionErrorBoundary>
+  );
 }

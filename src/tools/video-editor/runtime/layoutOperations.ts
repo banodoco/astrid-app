@@ -16,6 +16,10 @@
  * Screen the call's own baseline is the pending one, so its exit is what
  * reverses the arrangement that preceded it.
  *
+ * A creator can also *name* an arrangement (`saveLayout`) and come back to it
+ * (`applySavedLayout`). That is a separate App-local map (see `savedLayouts.ts`),
+ * not a second prior-layout slot, so a save never clobbers the `Esc` baseline.
+ *
  * Nothing here unmounts a live panel: a move re-parents the one host node
  * (`movePanel` + `slotRef`), a resize only re-classifies the panel's own
  * container, and Full Screen hides siblings through the ordinary RS1.10 `hide`,
@@ -24,6 +28,7 @@
 
 import type { PanelSizeBox } from './panelAdaptiveSize.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
+import { createSavedLayouts } from './savedLayouts.ts';
 
 /**
  * Every operation the vocabulary exposes. A surface (keyboard, drag, agent
@@ -35,7 +40,9 @@ export type LayoutOperationName =
   | 'showPanels'
   | 'enterFullScreen'
   | 'exitFullScreen'
-  | 'restorePriorLayout';
+  | 'restorePriorLayout'
+  | 'saveLayout'
+  | 'applySavedLayout';
 
 export const LAYOUT_OPERATION_NAMES: readonly LayoutOperationName[] = Object.freeze([
   'movePanel',
@@ -44,6 +51,8 @@ export const LAYOUT_OPERATION_NAMES: readonly LayoutOperationName[] = Object.fre
   'enterFullScreen',
   'exitFullScreen',
   'restorePriorLayout',
+  'saveLayout',
+  'applySavedLayout',
 ]);
 
 /** Where a move puts the panel: its position, and optionally its mount point. */
@@ -68,7 +77,9 @@ export type LayoutCommand =
   | { readonly kind: 'side-by-side'; readonly panelIds: readonly string[] }
   | { readonly kind: 'full-screen'; readonly panelId: string }
   | { readonly kind: 'exit-full-screen' }
-  | { readonly kind: 'restore-prior-layout' };
+  | { readonly kind: 'restore-prior-layout' }
+  | { readonly kind: 'save-layout'; readonly name: string }
+  | { readonly kind: 'apply-layout'; readonly name: string };
 
 export interface LayoutOperations {
   /** The vocabulary, for a surface that enumerates what it may drive. */
@@ -84,8 +95,20 @@ export interface LayoutOperations {
   exitFullScreen(): void;
   /** The panel currently shown Full Screen, or null when none is. */
   fullScreenPanelId(): string | null;
+  /**
+   * True while there is an arrangement `restorePriorLayout` can still reverse —
+   * a panel in Full Screen, or an un-consumed prior-layout snapshot. Surfaces
+   * bind Esc to it so the one-step reverse runs only when it would do something.
+   */
+  hasPendingRestore(): boolean;
   /** One step, stackless: the arrangement in force before the last change. */
   restorePriorLayout(): void;
+  /** Capture the current arrangement under `name`, readable by `savedLayoutNames`. */
+  saveLayout(name: string): void;
+  /** Re-apply a named arrangement in one step (reversible via `restorePriorLayout`). */
+  applySavedLayout(name: string): void;
+  /** Every saved-layout name, in first-saved order. */
+  savedLayoutNames(): readonly string[];
   /** The conversational entry point: a command drives the methods above. */
   run(command: LayoutCommand): void;
 }
@@ -94,12 +117,19 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi): LayoutOp
   // Full Screen is App-local state about the arrangement, not a panel-local
   // flag: `hidden` stays the only per-panel visibility fact (RS1.10).
   let fullScreen: string | null = null;
+  // Whether the registry holds a prior-layout snapshot this session recorded and
+  // has not yet consumed — the other half of what Esc can reverse.
+  let pending = false;
+  const savedLayouts = createSavedLayouts(registry);
 
   function recordPriorLayout(): void {
     // A Full Screen call already owns the pending baseline, so a move or a
     // resize made while a panel is full screen must not overwrite the layout
     // its exit restores: one exit then reverses both, in one step.
-    if (fullScreen === null) registry.capturePriorLayout();
+    if (fullScreen === null) {
+      registry.capturePriorLayout();
+      pending = true;
+    }
   }
 
   const operations: LayoutOperations = {
@@ -148,6 +178,7 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi): LayoutOp
     exitFullScreen() {
       if (fullScreen === null) return;
       fullScreen = null;
+      pending = false;
       // Restores ONLY the siblings this call hid, to their captured visibility,
       // size and placement (RS1.12). A panel the user had already hidden stays
       // hidden, and an instance removed during Full Screen is not resurrected.
@@ -156,13 +187,30 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi): LayoutOp
 
     fullScreenPanelId: () => fullScreen,
 
+    hasPendingRestore: () => fullScreen !== null || pending,
+
     restorePriorLayout() {
       // Esc is App-local and stackless: one step, which also leaves Full Screen.
       // With no pending snapshot it is inert, so it never re-applies a layout
       // that is already gone.
       fullScreen = null;
+      pending = false;
       registry.restorePriorLayout();
     },
+
+    saveLayout(name) {
+      // Saving reads the current arrangement; it does not change the layout, so
+      // it never records a prior layout (Esc must keep reversing the last move).
+      savedLayouts.save(name);
+    },
+
+    applySavedLayout(name) {
+      if (!savedLayouts.has(name)) return;
+      recordPriorLayout();
+      savedLayouts.apply(name);
+    },
+
+    savedLayoutNames: () => savedLayouts.names(),
 
     run(command) {
       switch (command.kind) {
@@ -183,6 +231,12 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi): LayoutOp
           break;
         case 'restore-prior-layout':
           operations.restorePriorLayout();
+          break;
+        case 'save-layout':
+          operations.saveLayout(command.name);
+          break;
+        case 'apply-layout':
+          operations.applySavedLayout(command.name);
           break;
       }
     },

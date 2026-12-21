@@ -61,6 +61,7 @@ import {
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { LayoutEscapeBinding, LayoutOperationsProvider } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
@@ -1161,6 +1162,7 @@ function TimelineEditorShellCoreComponent({
 
   return (
     <PanelRegistryProvider registry={panelRegistry}>
+    <LayoutOperationsProvider registry={panelRegistry}>
       <>
       {/* Mounted inside the provider on purpose: the transport shortcuts resolve
           the focused panel's player from the registry context this provider owns. */}
@@ -1178,6 +1180,10 @@ function TimelineEditorShellCoreComponent({
         deleteSelectedClip={handleKeyboardDelete}
         clearSelection={editorOps.clearSelection}
       />
+      {/* Plan 24 LW-3 — Esc is the one stackless reverse: leave Full Screen or
+          snap back a conversational rearrangement in one step, and stand aside
+          (so clear-selection runs) once the layout is at rest. */}
+      <LayoutEscapeBinding />
       {/* Plan 24 RS1.5 — same reason as the shortcuts above: the timeline seek
           resolver reads the registry from this provider's context. */}
       <TimelineSeekTargetBridge />
@@ -1505,6 +1511,7 @@ function TimelineEditorShellCoreComponent({
         />
       )}
       </>
+    </LayoutOperationsProvider>
     </PanelRegistryProvider>
   );
 }

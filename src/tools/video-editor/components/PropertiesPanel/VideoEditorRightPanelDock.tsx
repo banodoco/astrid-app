@@ -6,6 +6,7 @@ import { useTimelineEditorData, useTimelineEditorOps } from '@/tools/video-edito
 import { getPanelKey } from '@/tools/video-editor/runtime/ExtensionPanelHost';
 import { useVideoEditorAssetPanels } from '@/tools/video-editor/runtime/useVideoEditorRenderContext';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext';
+import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider';
 import { defaultPreferences } from '@/tools/video-editor/hooks/useEditorPreferences';
 import { shellRegionAttrs } from '@/tools/video-editor/lib/timeline-dom';
 import { VIDEO_EDITOR_THEME_VARS } from '@/tools/video-editor/lib/themeTokens.ts';
@@ -38,6 +39,8 @@ export interface VideoEditorRightPanelDockProps {
     content: ReactNode;
     activeTab: VideoEditorRightPanelTab;
     onTabChange: (tab: VideoEditorRightPanelTab) => void;
+    /** RS1.10 — the panel this surface shows and hides through the registry. */
+    panelId?: string;
   };
 }
 const controlLook = 'flex min-w-0 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -100,6 +103,19 @@ export function VideoEditorRightPanelDock({
   const fullscreenTooltipId = useId();
   const selected = preferences.selectedRightPanelId;
   const tab = video?.activeTab ?? (selected ? selected === HOST_PROPERTIES_PANEL_KEY ? 'inspector' : 'extensions' : preferences.rightPanelTab ?? 'inspector');
+
+  // RS1.10 — the dock's Video tab owns the panel's visibility: switching away
+  // hides the live panel through the registry, so PreviewPanelHost and every
+  // layout branch receive the same hide the CSS already performs and the player
+  // pauses at its frame; switching back shows it in one step, with no
+  // prior-layout capture.
+  const panelRegistry = useOptionalPanelRegistry();
+  const videoPanelId = video?.panelId;
+  useEffect(() => {
+    if (!panelRegistry || !videoPanelId) return;
+    if (tab === 'video') panelRegistry.show(videoPanelId);
+    else panelRegistry.hide(videoPanelId);
+  }, [panelRegistry, videoPanelId, tab]);
   const remembered = panels.find((panel) => getPanelKey(panel) === preferences.lastExtensionPanelId) ?? panels[0];
   const tool = panels.find((panel) => getPanelKey(panel) === selected) ?? remembered;
   const toolKey = tool ? getPanelKey(tool) : null;

@@ -116,6 +116,14 @@ export interface PanelSlotRegistryApi {
   lifecycleOf(panelId: string): PanelLifecycle;
   /** True while the panel is alive but not displayed. */
   isHidden(panelId: string): boolean;
+  /**
+   * Ordinary visibility (RS1.10): hide a live panel and show it again, in one
+   * step and independently of `capturePriorLayout`/`restorePriorLayout`. Both
+   * keep the instance, its host node and its current frame; only display is
+   * suppressed. A destroyed panel is never resurrected by `show`.
+   */
+  hide(panelId: string): void;
+  show(panelId: string): void;
   /** `hidden` keeps hostNode attached; `removed` detaches it and drops the entry. */
   setLifecycle(panelId: string, lifecycle: PanelLifecycle): void;
   subscribe(listener: () => void): () => void;
@@ -498,6 +506,20 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     lifecycleOf: (panelId) => entries.get(panelId)?.lifecycle ?? 'removed',
 
     isHidden: (panelId) => entries.get(panelId)?.hidden ?? false,
+
+    hide(panelId) {
+      const entry = entries.get(panelId);
+      if (!entry || entry.hidden) return;
+      entry.hidden = true;
+      notify();
+    },
+
+    show(panelId) {
+      const entry = entries.get(panelId);
+      if (!entry || !entry.hidden) return;
+      entry.hidden = false;
+      notify();
+    },
 
     setLifecycle(panelId, lifecycle) {
       const entry = entries.get(panelId);

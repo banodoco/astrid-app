@@ -79,6 +79,10 @@ function PreviewPanelComponent({
   const localPlayerContainerRef = useRef<HTMLDivElement>(null);
   const playerContainerRef = panelSlot?.playerContainerRef ?? localPlayerContainerRef;
   const slotRef = panelSlot?.slotRef ?? surface.slotRef;
+  // RS1.10 — the complete panel, not just its inner player slot, is what a hide
+  // must suppress: the card, its overlays and the OverlayEditor all go
+  // noninteractive together, while the player stays mounted at its frame.
+  const panelHidden = panelSlot?.hidden === true;
 
   if (!data || !resolvedConfig || !surface.hasConfig) {
     // The card's paper is there from the shell's first frame, so nothing pops in when the timeline
@@ -92,6 +96,9 @@ function PreviewPanelComponent({
         role="region"
         aria-label="Preview panel"
         {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}
+        hidden={panelHidden}
+        aria-hidden={panelHidden || undefined}
+        style={panelHidden ? { display: 'none' } : undefined}
         aria-busy="true"
       />
     );
@@ -113,6 +120,9 @@ function PreviewPanelComponent({
         role="region"
         aria-label="Preview panel"
         {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}
+        hidden={panelHidden}
+        aria-hidden={panelHidden || undefined}
+        style={panelHidden ? { display: 'none' } : undefined}
       >
         <div className="relative flex min-h-0 flex-1">
           <div

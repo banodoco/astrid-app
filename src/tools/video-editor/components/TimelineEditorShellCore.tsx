@@ -1144,6 +1144,7 @@ function TimelineEditorShellCoreComponent({
                   video={{
                     activeTab: condensedRightPanel,
                     onTabChange: setCondensedRightPanel,
+                    panelId: PANEL_PREVIEW_MAIN,
                     content: <div className="relative min-h-0 flex-1" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')}>
                       <PreviewPanel surface={previewSurface} panelClassName="rounded-none border-0 bg-transparent" surfaceClassName="bg-[var(--video-editor-stage-bg)]" />
                     </div>,
@@ -1233,12 +1234,23 @@ function TimelineEditorShellCoreComponent({
               video={{
                 activeTab: condensedRightPanel,
                 onTabChange: setCondensedRightPanel,
+                panelId: PANEL_PREVIEW_MAIN,
                 content: <>
                   {/* One continuous stage: letterbox bars share the frame's
                       black instead of showing slivers of panel. */}
                   <div className="relative min-h-0 flex-1 bg-[var(--video-editor-stage-bg)]" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}>
                     {previewOverlay}
-                    <div ref={previewSurface.slotRef} data-testid="video-editor-preview-surface" className="flex h-full w-full min-h-0 items-center justify-center" />
+                    {/* RS1.10 — the condensed layout mounts the preview through
+                        the dock's Video tab, so this slot carries the same hide:
+                        a hidden panel keeps its host (and frame) attached but is
+                        not displayed. */}
+                    <div
+                      ref={previewSurface.slotRef}
+                      data-testid="video-editor-preview-surface"
+                      className="flex h-full w-full min-h-0 items-center justify-center"
+                      hidden={previewSurface.hidden === true}
+                      style={previewSurface.hidden === true ? { display: 'none' } : undefined}
+                    />
                   </div>
                   {/* Pointer layouts scrub on the adjacent timeline, as the
                       main preview does; touch keeps a larger scrub target. */}

@@ -302,6 +302,14 @@ for (const width of [375, 390, 414]) {
     const response = await request.get(FEED); expect(response.ok()).toBe(true);
     const feed = await response.json() as PublicVisionContent;
     await page.route(FEED, route => route.fulfill({ json: feed }));
+    // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
+    // loop on the host thread in WebKit, starving this trace: 23 frame samples
+    // in 20 s with the embed live vs thousands when it is held. Defer the embed
+    // past the arrival trace; the headline line-box invariants below do not
+    // depend on it, and the planet has its own dedicated coverage.
+    let releasePlanet!: () => void;
+    const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
+    await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
     const preloaded = page.waitForResponse(FEED);
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('link', { name: 'Vision', exact: true })).toBeVisible({ timeout: 30000 });
@@ -332,6 +340,7 @@ for (const width of [375, 390, 414]) {
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
       await expect(page.locator('.astrid-vision')).toHaveCount(0);
     }
+    releasePlanet();
   });
 }
 

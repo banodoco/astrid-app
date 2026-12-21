@@ -441,8 +441,21 @@ test('two-column mobile pillars animate in reading order as scroll advances and 
   await expect(cards).toHaveCount(4);
   await page.evaluate(() => document.fonts.ready);
   // Exercise actual forward/backward scrolling, not coordinates copied from
-  // the selection algorithm. At page top the first row is already visible.
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  // the selection algorithm. The Living Planet hero sits above the Principles
+  // list, so at scrollY = 0 row 0 is below the fold and the reveal correctly
+  // withholds data-play (PublicAstridVision.tsx:445). Start the check and the
+  // whole sweep at row 0's real viewport-band entry instead: the scroll where
+  // the source's row start first crosses (row.top + scrollY - viewportHeight * .76).
+  const viewportHeight = await page.evaluate(() => window.innerHeight);
+  const rowEntry = await cards.first().evaluate((node, vh) => {
+    const box = node.getBoundingClientRect();
+    return Math.max(0, box.top + window.scrollY - vh * 0.76);
+  }, viewportHeight);
+  const entryTop = rowEntry + 1; // land just inside the band, never on the boundary
+  const beforeEntry = await page.evaluate(() => window.scrollY);
+  await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), entryTop);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  console.log(`[mobile-catalogs] pillar row 0 viewport-band entry: scrollY ${beforeEntry} -> ${entryTop}`);
   await expect(cards.first()).toHaveAttribute('data-play', 'true');
   const end = await cards.last().evaluate(node => {
     const box = node.getBoundingClientRect();
@@ -451,9 +464,10 @@ test('two-column mobile pillars animate in reading order as scroll advances and 
   const samples: { direction: string; scrollY: number; active: number }[] = [];
   const sweep = async (direction: 'down' | 'up') => {
     const observed: number[] = [];
-    const steps = Math.ceil(end / 32);
+    const span = Math.max(1, end - entryTop);
+    const steps = Math.ceil(span / 32);
     for (let step = 0; step <= steps; step++) {
-      const top = end * (direction === 'down' ? step / steps : 1 - step / steps);
+      const top = entryTop + span * (direction === 'down' ? step / steps : 1 - step / steps);
       await page.evaluate(top => new Promise<void>(resolve => {
         window.scrollTo({ top, behavior: 'instant' });
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));

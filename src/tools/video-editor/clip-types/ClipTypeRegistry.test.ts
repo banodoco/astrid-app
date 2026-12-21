@@ -567,8 +567,26 @@ describe('resolveElementInspectionState', () => {
     const renderer = vi.fn(() => null);
     registry.register(makeRecord({ clipTypeId: 'audio-reactive-colour', renderer }));
 
-    expect(resolveClipType(registry, 'audio-reactive-colour')).toBeDefined();
+    // The path a render would take: resolve the record from the registry and
+    // call the renderer it carries. The App has no render client yet, so spy on
+    // the registry method the render path resolves through — resolving the
+    // record is how a render reaches `renderer` — rather than leaving the spy
+    // on a registry `resolveElementInspectionState` never touches.
+    const resolveSpy = vi.spyOn(registry, 'resolve');
+
+    const record = resolveClipType(registry, 'audio-reactive-colour');
+    expect(record).toBeDefined();
+    // The render path is exercised here, so this spy can fail on its own code:
+    // stop resolving through the registry and this assertion goes red.
+    expect(resolveSpy).toHaveBeenCalledWith('audio-reactive-colour');
+    expect(record!.renderer).toBe(renderer);
+    resolveSpy.mockClear();
+
+    // Inspection resolution is a pure identity comparison over host
+    // descriptors: it never resolves the record, so it cannot reach the
+    // renderer the render path would call.
     expect(resolveElementInspectionState(remotionReference, [remotionReference])).toBe('current');
+    expect(resolveSpy).not.toHaveBeenCalled();
     expect(renderer).not.toHaveBeenCalled();
 
     registry.dispose();

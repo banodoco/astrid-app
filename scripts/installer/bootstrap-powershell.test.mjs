@@ -40,13 +40,13 @@ async function canonicalTestPath(value) {
 }
 
 test('PowerShell opens install log appends with sharing compatible with the running service', async () => {
-  const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  const script = await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8');
   assert.match(script, /new FileStream\(log, FileMode\.Append, FileAccess\.Write, FileShare\.ReadWrite \| FileShare\.Delete\)/);
   assert.doesNotMatch(script, /File\.AppendAllText\(log/);
 });
 
 test('PowerShell bootstrap source selects local manifest pins before download and forwards args in the child scope', async () => {
-  const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  const script = await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8');
   const manifestScan = script.indexOf('for ($Index = 0; $Index -lt $InstallerArgs.Count; $Index++)');
   const download = script.indexOf('Invoke-WebRequest -UseBasicParsing $ManifestUrl -OutFile $Manifest');
   const pinRead = script.indexOf('Get-Content -Raw -Encoding UTF8 $Manifest | ConvertFrom-Json');
@@ -96,7 +96,7 @@ for (const architecture of ['PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432'])
 }
 
 test('PowerShell -File reports ARM64 refusal as one sentence with a failure status', () => scenario(async (context) => {
-  const result = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', path.join(repo, 'public/install.ps1')], {
+  const result = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', path.join(repo, 'scripts/installer/bootstrap/install.ps1')], {
     PROCESSOR_ARCHITECTURE: 'AMD64', PROCESSOR_ARCHITEW6432: 'ARM64',
   });
   assert.equal(result.code, 1);
@@ -134,7 +134,7 @@ test('PowerShell decodes UTF-8 stdout and stderr and enables isolated Python UTF
 // creation call and ACL observations are faked; production admission runs.
 async function windowsDirectories(context, env = {}) {
   const harness = await context.powershell();
-  let script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  let script = await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8');
   if (process.platform !== 'win32') {
     script = script.replace('$PowerShell = Join-Path $PSHOME $PowerShellName', '$PowerShell = (Get-Process -Id $PID).Path');
   }
@@ -413,7 +413,7 @@ for (const code of ['2', '3']) {
 
 // Runs without pwsh too: the same receipt check as the POSIX bootstrap, ahead of the generic throw.
 nodeTest('PowerShell bootstrap source stops quietly after a streamed receipt with a Details line', async () => {
-  const script = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  const script = await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8');
   const receipt = script.indexOf("$FailureStart -lt 0 -and $Result.Output -match '(?m)^Details: '");
   const generic = script.indexOf("throw 'The Astrid installer did not finish; see the log.'");
   assert.ok(receipt >= 0 && generic > receipt);
@@ -509,7 +509,7 @@ function Remove-Item {
 }));
 
 test('PowerShell -File reports a nonzero process status on a pre-core failure', () => scenario(async (context) => {
-  const result = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', path.join(repo, 'public/install.ps1')]);
+  const result = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', path.join(repo, 'scripts/installer/bootstrap/install.ps1')]);
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /Astrid couldn't finish\. Your work is kept\./);
 }));
@@ -533,7 +533,7 @@ test('PowerShell handles stderr progress from native uv bootstrap setup', () => 
     await cp(context.env.MOCK_UV_SOURCE, context.env.MOCK_SOURCE_UV);
     await rm(bootstrapUv, { force: true });
     await assert.rejects(readFile(bootstrapUv), { code: 'ENOENT' });
-    const installScript = (await readFile(path.join(repo, 'public/install.ps1'), 'utf8'))
+    const installScript = (await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8'))
       .replace('Join-Path $PSHOME $PowerShellName', 'Join-Path $env:SystemRoot $PowerShellName');
     const scriptPath = path.join(context.root, 'install-current-shell.ps1');
     await writeFile(scriptPath, installScript);
@@ -587,7 +587,7 @@ for (const coreExit of ['0', '23']) {
     });
     try {
       const flags = ['--update', '--data-root', '/a path/with spaces', 'embedded"quote', 'trailing slash\\'];
-      const result = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', path.join(repo, 'public/install.ps1'), ...flags], {
+      const result = await context.run(powershell, ['-NoProfile', '-NonInteractive', '-File', path.join(repo, 'scripts/installer/bootstrap/install.ps1'), ...flags], {
         ASTRID_INSTALL_MANIFEST_URL: `http://127.0.0.1:${server.address().port}/install-manifest.json`,
         ...(coreExit === '0' ? {} : { MOCK_CORE_EXIT: coreExit }),
       });

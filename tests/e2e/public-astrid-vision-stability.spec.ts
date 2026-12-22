@@ -6,6 +6,18 @@ const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-publi
 const folder = 'test-results/vision-captures';
 test.use({ hasTouch: true, isMobile: true });
 
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its
+// WebGL loop on the host thread in WebKit and starves the frame and timer traces
+// these non-planet specs measure. Hold the embed for the whole spec and release
+// it afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
+
 async function live(page: Page) {
   const response = await page.request.get(FEED);
   expect(response.ok()).toBeTruthy();

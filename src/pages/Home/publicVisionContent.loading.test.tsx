@@ -10,7 +10,9 @@ function deferredResponse() {
   return { promise, resolve };
 }
 const response = () => new Response(JSON.stringify(visionFixture()), { status: 200 });
-beforeEach(() => vi.resetModules());
+// Module state and the persisted snapshot are one cache across mounts; both must
+// start empty so one case's success cannot warm the next case's first render.
+beforeEach(() => { vi.resetModules(); window.localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('shared public vision loading', () => {

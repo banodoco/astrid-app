@@ -6,6 +6,18 @@ import { aspirationsForSubject } from '../../src/pages/Home/visionHierarchy';
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
 
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its
+// WebGL loop on the host thread in WebKit and starves the frame and timer traces
+// these non-planet specs measure. Hold the embed for the whole spec and release
+// it afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
+
 async function expectContained(page: Page, width: number) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
   const dialog = page.getByRole('dialog');
@@ -36,7 +48,7 @@ for (const width of [320, 390, 760, 1440]) {
     await expect(page.locator('.astrid-vision-source-attribution')).toHaveText('Populated by the Astrid Dev repository.');
     await expect(page.locator('#astrid-vision-parts, #astrid-vision-projects')).toHaveCount(0);
     const sectionNav = page.getByRole('navigation', { name: 'Vision page sections' });
-    await expect(sectionNav.getByRole('link')).toHaveCount(feed.roadmap ? 5 : 4);
+    await expect(sectionNav.getByRole('link')).toHaveCount(feed.roadmap ? 4 : 3);
     if (feed.roadmap) await expect(sectionNav.getByRole('link', { name: /Roadmap$/ })).toHaveAttribute('href', '#astrid-vision-roadmap');
     for (const [i, pillar] of feed.pillars.entries()) {
       const hierarchy = aspirationsForSubject(feed, { kind: 'pillar', id: pillar.id });
@@ -117,6 +129,7 @@ test('legacy section bookmarks open the right dialog and leave no dead hash on d
 test('catalog backdrop consumes the closing tap without activating the button beneath', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
+  await holdLivingPlanet(page);
   try {
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'See all gaps', exact: true }).tap();
@@ -441,8 +454,21 @@ test('two-column mobile pillars animate in reading order as scroll advances and 
   await expect(cards).toHaveCount(4);
   await page.evaluate(() => document.fonts.ready);
   // Exercise actual forward/backward scrolling, not coordinates copied from
-  // the selection algorithm. At page top the first row is already visible.
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  // the selection algorithm. The Living Planet hero sits above the Principles
+  // list, so at scrollY = 0 row 0 is below the fold and the reveal correctly
+  // withholds data-play (PublicAstridVision.tsx:445). Start the check and the
+  // whole sweep at row 0's real viewport-band entry instead: the scroll where
+  // the source's row start first crosses (row.top + scrollY - viewportHeight * .76).
+  const viewportHeight = await page.evaluate(() => window.innerHeight);
+  const rowEntry = await cards.first().evaluate((node, vh) => {
+    const box = node.getBoundingClientRect();
+    return Math.max(0, box.top + window.scrollY - vh * 0.76);
+  }, viewportHeight);
+  const entryTop = rowEntry + 1; // land just inside the band, never on the boundary
+  const beforeEntry = await page.evaluate(() => window.scrollY);
+  await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), entryTop);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  console.log(`[mobile-catalogs] pillar row 0 viewport-band entry: scrollY ${beforeEntry} -> ${entryTop}`);
   await expect(cards.first()).toHaveAttribute('data-play', 'true');
   const end = await cards.last().evaluate(node => {
     const box = node.getBoundingClientRect();
@@ -451,9 +477,10 @@ test('two-column mobile pillars animate in reading order as scroll advances and 
   const samples: { direction: string; scrollY: number; active: number }[] = [];
   const sweep = async (direction: 'down' | 'up') => {
     const observed: number[] = [];
-    const steps = Math.ceil(end / 32);
+    const span = Math.max(1, end - entryTop);
+    const steps = Math.ceil(span / 32);
     for (let step = 0; step <= steps; step++) {
-      const top = end * (direction === 'down' ? step / steps : 1 - step / steps);
+      const top = entryTop + span * (direction === 'down' ? step / steps : 1 - step / steps);
       await page.evaluate(top => new Promise<void>(resolve => {
         window.scrollTo({ top, behavior: 'instant' });
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));

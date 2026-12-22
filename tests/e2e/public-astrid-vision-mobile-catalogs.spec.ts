@@ -309,7 +309,13 @@ test('320px vision nav stays flush at the right edge after the scroll spy settle
   await expect.poll(() => nav.evaluate(node =>
     node.querySelector('a[aria-current="location"]')?.textContent.trim() ?? '')).toContain('Goals');
   await page.waitForTimeout(300);
-  expect(await nav.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  // banodoco/astrid-dev#2629: after the spy settles the strip must come to rest
+  // at its right end with the last link flush there. Release 18's Vision rework
+  // (4bb381494) folded Pillars + Principles into one chapter, so at 320px the
+  // four links fit and the strip has no scroll range at all; the right end is
+  // still the contract, and the flush-right check below is the whole of it now.
+  expect(await nav.evaluate(node =>
+    Math.round(node.scrollWidth - node.clientWidth - node.scrollLeft))).toBeLessThan(2);
   await expect.poll(async () => nav.evaluate(node => {
     const bar = node.closest('.astrid-vision-bar')!;
     const last = node.querySelector('a:last-child')!;

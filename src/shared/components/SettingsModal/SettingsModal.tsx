@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -13,6 +13,8 @@ import { useScrollFade } from "@/shared/hooks/useScrollFade";
 import { PreferencesSection } from "./sections/PreferencesSection";
 import { AstridStatusSection } from "./sections/AstridStatusSection";
 import { AstridUpdatesSection } from "./sections/AstridUpdatesSection";
+import { AstridRuntimeClient } from "@/integrations/runtime/client";
+import { PackManagementSection } from "./sections/ExtensionsSection";
 import type { SettingsModalProps } from "./types";
 
 const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -24,6 +26,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
   // Opening lands on the title, not the first control: while the update check runs its button is disabled, so the
   // dialog's default (the first tabbable element) was the Diagnostics disclosure, which then showed a focus ring.
   const titleRef = useRef<HTMLHeadingElement>(null);
+
+  // PK-9-app's typed pack-management door. One client per open, so the section reads availability and the PK-1
+  // view once and never re-negotiates on a re-render.
+  const [packClient] = useState(() => new AstridRuntimeClient());
 
   // Modal styling and scroll fade
   const modal = useLargeModal();
@@ -74,6 +80,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 onReplayTour();
               })}
             />
+            <PackManagementSection isMobile={isMobile} isOpen={isOpen} client={packClient} />
           </div>
         </div>
 

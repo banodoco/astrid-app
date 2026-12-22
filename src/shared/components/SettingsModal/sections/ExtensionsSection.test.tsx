@@ -1,9 +1,17 @@
 import React from "react";
-import { act, render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
-import { ExtensionsSection } from "./ExtensionsSection";
+import { ExtensionsSection, PackManagementSection } from "./ExtensionsSection";
+import type { PackManagementClient } from "./ExtensionsSection";
 import type { ExtensionDisplayInfo, SettingsFieldInfo, MigrationSummaryDisplayInfo } from "../types";
 import type { ExtensionReferenceReport, ExtensionReference, ReferenceKind } from "@/tools/video-editor/runtime/extensionReferenceReport";
+import { ApiError } from "@/integrations/runtime/generated";
+import type {
+  PackManagementCommit,
+  PackManagementPack,
+  PackManagementPreview,
+  PackManagementView,
+} from "@/integrations/runtime/client";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -3752,4 +3760,223 @@ describe("ExtensionsSection uninstall flow", () => {
 });
 
 
+});
+
+// ---------------------------------------------------------------------------
+// Pack management (PK-3)
+// ---------------------------------------------------------------------------
+
+function makePack(overrides: Partial<PackManagementPack> = {}): PackManagementPack {
+  return {
+    pack_id: "nkd",
+    installed: false,
+    origin: "release",
+    source: "github.com/banodoco/nkd",
+    commit: "a".repeat(40),
+    digest: `sha256:${"b".repeat(64)}`,
+    public_entries: [],
+    requires: [],
+    required_by: [],
+    recommends: [],
+    recommended_by: [],
+    extends: [],
+    extended_by: [],
+    calls: [],
+    used_by: [],
+    ...overrides,
+  };
+}
+
+function makeView(overrides: Partial<PackManagementView> = {}): PackManagementView {
+  return { version: 1, revision: 7, transaction_id: null, packs: [], problems: [], ...overrides };
+}
+
+function makePackClient(overrides: Partial<PackManagementClient> = {}): PackManagementClient {
+  return {
+    packManagementAvailability: vi.fn().mockResolvedValue({ available: true }),
+    readPackManagementView: vi.fn().mockResolvedValue(makeView()),
+    previewPackManagement: vi.fn(),
+    commitPackManagement: vi.fn(),
+    cancelPackManagement: vi.fn().mockResolvedValue({ version: 1, cancelled: true, attempt_id: "pack-attempt-1" }),
+    ...overrides,
+  };
+}
+
+const CALLER_PACK = makePack({
+  pack_id: "steerable_motion",
+  installed: true,
+  public_entries: [{ id: "h3", active: true }],
+  calls: [{
+    host: "steerable_motion", entry: "h3", operation: "reference.strength", version: 1,
+    summary: "Reference strength",
+  }],
+});
+const EXTENSION_PACK = makePack({
+  pack_id: "ramp",
+  source: "github.com/banodoco/ramp",
+  extends: [{
+    pack_id: "ramp", point: "steerable_motion.provider", owner: "steerable_motion",
+    contribution: "ramp.strength", key: "strength", state: "active",
+  }],
+});
+const PREVIEW: PackManagementPreview = {
+  revision: 7, commit: 8, offered: ["nkd", "ramp"],
+  identities: { nkd: `sha256:${"c".repeat(64)}`, ramp: `sha256:${"d".repeat(64)}` },
+  add: ["ramp"], remove: [], kept: ["nkd"], skipped: [["dials", "incompatible"]],
+};
+
+describe("ExtensionsSection pack management", () => {
+  it("groups the relationship view into its callers and extensions", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [CALLER_PACK, EXTENSION_PACK] })),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    expect(await screen.findByText("Callers")).toBeTruthy();
+    expect(screen.getByText("Extensions")).toBeTruthy();
+    expect(screen.getByText("steerable_motion")).toBeTruthy();
+    expect(screen.getByText("ramp")).toBeTruthy();
+    expect(screen.getByText("Source: github.com/banodoco/nkd")).toBeTruthy();
+    expect(screen.getByText("Entries: h3 (active)")).toBeTruthy();
+  });
+
+  it("explains unavailable management on an older Runtime instead of hiding it", async () => {
+    const client = makePackClient({
+      packManagementAvailability: vi.fn().mockResolvedValue({
+        available: false, reason: "runtime-too-old",
+        message: "This Astrid Runtime is older than pack management. Update Astrid, then reconnect.",
+      }),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    expect(await screen.findByText(/older than pack management/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Preview changes/ })).toBeNull();
+    expect(client.readPackManagementView).not.toHaveBeenCalled();
+  });
+
+  it("previews the impact of the individual choices before consent", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(
+        makeView({ packs: [makePack({ pack_id: "nkd", installed: true }), EXTENSION_PACK] }),
+      ),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Include ramp" }));
+    fireEvent.click(screen.getByRole("button", { name: /Preview changes/ }));
+
+    await waitFor(() => expect(client.previewPackManagement).toHaveBeenCalledWith({
+      revision: 7, selected: ["nkd", "ramp"], declined: [],
+    }));
+    expect(await screen.findByText("Add: ramp")).toBeTruthy();
+    expect(screen.getByText("Kept: nkd")).toBeTruthy();
+    expect(screen.getByText("Skipped dials: incompatible")).toBeTruthy();
+    expect(client.commitPackManagement).not.toHaveBeenCalled();
+  });
+
+  it("cancels the preview without mutating", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(client.cancelPackManagement).toHaveBeenCalledTimes(1));
+    expect(client.commitPackManagement).not.toHaveBeenCalled();
+    expect(await screen.findByText("Cancelled. Nothing was changed.")).toBeTruthy();
+  });
+
+  it("reloads the view after a committed selection", async () => {
+    const readView = vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] }));
+    const client = makePackClient({
+      readPackManagementView: readView,
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+      commitPackManagement: vi.fn().mockResolvedValue({
+        attempt_id: "pack-attempt-1", preview_revision: 7, revision: 8, transaction_id: "tx-2",
+        changed_ids: ["ramp"], replayed: false,
+      }),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+
+    expect(await screen.findByText(/Applied 1 change at revision 8/)).toBeTruthy();
+    expect(readView).toHaveBeenCalledTimes(2);
+  });
+
+  it("reconciles the same attempt after a lost response before another mutation", async () => {
+    const attempts: string[] = [];
+    const commit = vi.fn((next: PackManagementCommit) => {
+      attempts.push(next.attemptId);
+      return Promise.reject(new Error("network down"));
+    });
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+      commitPackManagement: commit,
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+
+    expect(await screen.findByText(/response was lost/)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Include nkd" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(2));
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]).toBe(attempts[1]);
+  });
+
+  it("refuses to remove a pack another installed pack requires", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({
+        packs: [
+          makePack({ pack_id: "nkd", installed: true, requires: ["ramp"] }),
+          makePack({ ...EXTENSION_PACK, installed: true, required_by: ["nkd"] }),
+        ],
+      })),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    const ramp = await screen.findByRole("checkbox", { name: "Include ramp" });
+    expect(ramp).toBeChecked();
+
+    fireEvent.click(ramp);
+
+    expect(await screen.findByText("ramp is required by nkd; it cannot be removed.")).toBeTruthy();
+    expect(ramp).toBeChecked();
+    expect(client.previewPackManagement).not.toHaveBeenCalled();
+  });
+
+  it("reloads the view when the preview is stale", async () => {
+    const readView = vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] }));
+    const client = makePackClient({
+      readPackManagementView: readView,
+      previewPackManagement: vi.fn().mockRejectedValue(
+        new ApiError(409, "conflict", "The pack view is stale.", "", { reason: "stale_preview" }),
+      ),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+
+    expect(await screen.findByText(/stale; it has been reloaded/)).toBeTruthy();
+    expect(readView).toHaveBeenCalledTimes(2);
+  });
 });

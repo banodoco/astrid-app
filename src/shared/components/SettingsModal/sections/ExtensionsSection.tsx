@@ -29,6 +29,17 @@ import {
 } from "lucide-react";
 import type { ExtensionsSectionProps, ExtensionDisplayInfo, DependencySummary, DegradedContributionInfo, LifecycleEventDisplayInfo, SettingsFieldInfo, MigrationSummaryDisplayInfo } from "../types";
 import type { ExtensionReferenceReport, ExtensionReference, ReferenceKind } from "@/tools/video-editor/runtime/extensionReferenceReport";
+import { packManagementRefusalReason } from "@/integrations/runtime/client";
+import type {
+  PackManagementAvailability,
+  PackManagementCancellation,
+  PackManagementCommit,
+  PackManagementPack,
+  PackManagementPreview,
+  PackManagementReceipt,
+  PackManagementSelection,
+  PackManagementView,
+} from "@/integrations/runtime/client";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1501,6 +1512,431 @@ const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({
           </p>
         </div>
       )}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Pack management (PK-3)
+//
+// The same companion choices the CLI (PK-2) and the Agent (PK-9) offer, shown
+// in App Settings: the PK-1 relationship view grouped into its callers and
+// extensions, the shared preview impact and consent. Trusted-local installation
+// stays its own control above; this section never installs local code.
+// ---------------------------------------------------------------------------
+
+/** The pack-management v1 door PK-9-app exposes; `AstridRuntimeClient` satisfies it. */
+export interface PackManagementClient {
+  packManagementAvailability(): Promise<PackManagementAvailability>;
+  readPackManagementView(): Promise<PackManagementView>;
+  previewPackManagement(selection: PackManagementSelection): Promise<PackManagementPreview>;
+  commitPackManagement(commit: PackManagementCommit): Promise<PackManagementReceipt>;
+  cancelPackManagement(attemptId: string): Promise<PackManagementCancellation>;
+}
+
+export interface PackManagementSectionProps {
+  isMobile: boolean;
+  /** Settings open: the view is read once per open, like the Updates section. */
+  isOpen: boolean;
+  client: PackManagementClient;
+}
+
+type PackLoadState = "idle" | "loading" | "ready" | "error";
+
+/** Render one unknown PK-1 field (origin, source, commit, digest) without inventing a shape. */
+function packField(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
+}
+
+
+/** One pack row: its relationship facts and the individual include choice. */
+const PackRow: React.FC<{
+  pack: PackManagementPack;
+  isMobile: boolean;
+  included: boolean;
+  disabled: boolean;
+  onToggle: (pack: PackManagementPack, include: boolean) => void;
+}> = ({ pack, isMobile, included, disabled, onToggle }) => (
+  <div
+    className={`${
+      isMobile ? "p-3" : "p-4"
+    } space-y-2 rounded-lg border border-transparent bg-muted/30 hover:border-border/40`}
+  >
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <label className="flex min-w-0 items-center gap-2">
+        <input
+          type="checkbox"
+          className="h-3.5 w-3.5"
+          checked={included}
+          disabled={disabled}
+          onChange={(event) => onToggle(pack, event.target.checked)}
+          aria-label={`Include ${pack.pack_id}`}
+        />
+        <Package className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+        <span className="truncate font-medium">{pack.pack_id}</span>
+      </label>
+      <span
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+          pack.installed
+            ? "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300"
+            : "bg-gray-100 dark:bg-gray-700/50 text-gray-500 dark:text-gray-400"
+        }`}
+      >
+        {pack.installed ? <CheckCircle className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+        {pack.installed ? "Installed" : "Not installed"}
+      </span>
+    </div>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      <span>Source: {packField(pack.source)}</span>
+      <span>Commit: {packField(pack.commit)}</span>
+      <span>Digest: {packField(pack.digest)}</span>
+      {pack.public_entries.length > 0 && (
+        <span>
+          Entries:{" "}
+          {pack.public_entries
+            .map((entry) => `${entry.id} (${entry.active ? "active" : "inactive"})`)
+            .join(", ")}
+        </span>
+      )}
+      {pack.requires.length > 0 && (
+        <span className="flex items-center gap-1">
+          <Link2 className="h-3 w-3" />
+          Requires: {pack.requires.join(", ")}
+        </span>
+      )}
+      {pack.required_by.length > 0 && (
+        <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+          <Unlink2 className="h-3 w-3" />
+          Required by: {pack.required_by.join(", ")}
+        </span>
+      )}
+    </div>
+  </div>
+);
+
+/**
+ * The pack-management view and consent. It reads the negotiated availability
+ * first, so an older Runtime or an installation without the helper is explained
+ * rather than silently ignored, then the PK-1 view, the shared preview and the
+ * commit. A lost commit response keeps its attempt so the retry reconciles it
+ * before any other change is sent.
+ */
+export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ isMobile, isOpen, client }) => {
+  const [state, setState] = useState<PackLoadState>("idle");
+  const [availability, setAvailability] = useState<PackManagementAvailability | null>(null);
+  const [view, setView] = useState<PackManagementView | null>(null);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<readonly string[]>([]);
+  const [declined, setDeclined] = useState<readonly string[]>([]);
+  const [attemptId, setAttemptId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PackManagementPreview | null>(null);
+  const [pending, setPending] = useState<PackManagementCommit | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const attempts = useRef(0);
+
+  const reload = useCallback(async () => {
+    setState("loading");
+    setError("");
+    setPreview(null);
+    setAttemptId(null);
+    setPending(null);
+    try {
+      const nextAvailability = await client.packManagementAvailability();
+      setAvailability(nextAvailability);
+      if (!nextAvailability.available) {
+        setView(null);
+        setState("ready");
+        return;
+      }
+      const nextView = await client.readPackManagementView();
+      setView(nextView);
+      setSelected(nextView.packs.filter((pack) => pack.installed).map((pack) => pack.pack_id));
+      setDeclined([]);
+      setState("ready");
+    } catch (failure) {
+      setError(failure instanceof Error && failure.message ? failure.message : "Could not read packs.");
+      setState("error");
+    }
+  }, [client]);
+
+  useEffect(() => {
+    if (isOpen) void reload();
+  }, [isOpen, reload]);
+
+  const toggle = (pack: PackManagementPack, include: boolean) => {
+    const dependents = pack.required_by.filter((id) => selected.includes(id));
+    if (!include && pack.installed && dependents.length > 0) {
+      setNotice(`${pack.pack_id} is required by ${dependents.join(", ")}; it cannot be removed.`);
+      return;
+    }
+    setNotice("");
+    setPreview(null);
+    setAttemptId(null);
+    setSelected((ids) =>
+      include
+        ? ids.includes(pack.pack_id)
+          ? ids
+          : [...ids, pack.pack_id]
+        : ids.filter((id) => id !== pack.pack_id),
+    );
+    setDeclined((ids) => {
+      if (include) return ids.filter((id) => id !== pack.pack_id);
+      if (pack.installed || ids.includes(pack.pack_id)) return ids;
+      return [...ids, pack.pack_id];
+    });
+  };
+
+  const runPreview = async () => {
+    if (!view) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const next = await client.previewPackManagement({
+        revision: view.revision,
+        selected: [...selected],
+        declined: [...declined],
+      });
+      setPreview(next);
+      setAttemptId(`pack-attempt-${++attempts.current}`);
+    } catch (failure) {
+      const reason = packManagementRefusalReason(failure);
+      if (reason === "stale_preview") {
+        await reload();
+        setNotice("The pack view was stale; it has been reloaded. Preview again.");
+      } else {
+        setNotice(reason ?? (failure instanceof Error && failure.message ? failure.message : "Could not read packs."));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCommit = async (commit: PackManagementCommit) => {
+    setBusy(true);
+    setNotice("");
+    try {
+      const receipt = await client.commitPackManagement(commit);
+      setPending(null);
+      setPreview(null);
+      setAttemptId(null);
+      await reload();
+      setNotice(
+        `Applied ${receipt.changed_ids.length} change${receipt.changed_ids.length === 1 ? "" : "s"} at revision ${receipt.revision}.`,
+      );
+    } catch (failure) {
+      const reason = packManagementRefusalReason(failure);
+      if (reason === "stale_preview") {
+        setPending(null);
+        await reload();
+        setNotice("The pack view was stale; it has been reloaded. Preview again.");
+        return;
+      }
+      if (reason) {
+        setPending(null);
+        setNotice(reason);
+        return;
+      }
+      // The outcome is unknown: keep this exact attempt so a retry reconciles it.
+      setPending(commit);
+      setNotice("The response was lost. Retry to reconcile the same attempt before making another change.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = () => {
+    if (!view || !preview || !attemptId) return;
+    void runCommit({
+      revision: view.revision,
+      selected: [...selected],
+      declined: [...declined],
+      identities: preview.identities,
+      attemptId,
+    });
+  };
+
+  const cancel = async () => {
+    if (!attemptId) return;
+    setBusy(true);
+    try {
+      await client.cancelPackManagement(attemptId);
+    } catch {
+      // A local cancellation writes nothing; a lost acknowledgement still leaves the view unchanged.
+    }
+    setPreview(null);
+    setAttemptId(null);
+    setPending(null);
+    setNotice("Cancelled. Nothing was changed.");
+    setBusy(false);
+  };
+
+  const packs = view?.packs ?? [];
+  const groups: ReadonlyArray<readonly [string, readonly PackManagementPack[]]> = [
+    ["Callers", packs.filter((pack) => pack.calls.length > 0)],
+    ["Extensions", packs.filter((pack) => pack.calls.length === 0 && pack.extends.length > 0)],
+    ["Packs", packs.filter((pack) => pack.calls.length === 0 && pack.extends.length === 0)],
+  ];
+  const locked = busy || pending !== null;
+
+  return (
+    <div className="space-y-3">
+      <h3 className="mb-3 text-sm font-medium text-muted-foreground">Pack management</h3>
+
+      {state === "idle" || state === "loading" ? (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          Reading installed packs…
+        </p>
+      ) : state === "error" ? (
+        <div className="space-y-2 rounded-lg bg-muted/20 p-3">
+          <p className="text-xs text-muted-foreground">{error}</p>
+          <button
+            type="button"
+            onClick={() => void reload()}
+            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted/40"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Try again
+          </button>
+        </div>
+      ) : availability && !availability.available ? (
+        <div className="space-y-2 rounded-lg bg-muted/20 p-3">
+          <p className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <AlertCircle className="h-3.5 w-3.5" />
+            Pack management is unavailable
+          </p>
+          <p className="text-xs text-muted-foreground">{availability.message}</p>
+        </div>
+      ) : view ? (
+        <div className="space-y-3">
+          <p className="px-1 text-xs text-muted-foreground">
+            {packs.length} pack{packs.length === 1 ? "" : "s"} · revision {view.revision}
+          </p>
+
+          {groups
+            .filter(([, list]) => list.length > 0)
+            .map(([label, list]) => (
+              <div key={label} className="space-y-2">
+                <h4 className="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {label}
+                </h4>
+                <div className="space-y-2">
+                  {list.map((pack) => (
+                    <PackRow
+                      key={pack.pack_id}
+                      pack={pack}
+                      isMobile={isMobile}
+                      included={selected.includes(pack.pack_id)}
+                      disabled={locked}
+                      onToggle={toggle}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+
+          {view.problems.length > 0 && (
+            <div className="space-y-1 rounded-lg bg-amber-50 p-3 dark:bg-amber-900/20">
+              <p className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Problems
+              </p>
+              {view.problems.map((problem) => (
+                <p
+                  key={`${problem.kind}:${problem.id}:${problem.path}`}
+                  className="text-xs text-muted-foreground"
+                >
+                  <span className="font-mono">{problem.id}</span> ({problem.kind}): {problem.error} —{" "}
+                  {problem.fix}
+                </p>
+              ))}
+            </div>
+          )}
+
+          {notice && (
+            <p role="status" className="px-1 text-xs text-muted-foreground">
+              {notice}
+            </p>
+          )}
+
+          {preview && (
+            <div className="space-y-2 rounded-lg border border-border/60 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Impact</p>
+              <ul className="space-y-1 text-xs text-muted-foreground">
+                {preview.add.map((id) => (
+                  <li key={`add:${id}`}>Add: {id}</li>
+                ))}
+                {preview.remove.map((id) => (
+                  <li key={`remove:${id}`}>Remove: {id}</li>
+                ))}
+                {preview.kept.map((id) => (
+                  <li key={`kept:${id}`}>Kept: {id}</li>
+                ))}
+                {preview.skipped.map(([id, reason]) => (
+                  <li key={`skipped:${id}`} className="text-amber-600 dark:text-amber-400">
+                    Skipped {id}: {reason}
+                  </li>
+                ))}
+                {Object.entries(preview.identities).map(([id, identity]) => (
+                  <li key={`identity:${id}`}>
+                    Identity {id}: {identity}
+                  </li>
+                ))}
+              </ul>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={confirm}
+                  disabled={locked}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-800/50 dark:bg-emerald-900/20 dark:text-emerald-300"
+                >
+                  <Save className="h-3 w-3" />
+                  Apply changes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void cancel()}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {pending && (
+            <div className="space-y-2 rounded-lg border border-amber-300 p-3 dark:border-amber-800/60">
+              <p className="text-xs text-muted-foreground">The last change was not acknowledged.</p>
+              <button
+                type="button"
+                onClick={() => void runCommit(pending)}
+                disabled={busy}
+                className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-300"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Retry
+              </button>
+            </div>
+          )}
+
+          {!preview && !pending && (
+            <button
+              type="button"
+              onClick={() => void runPreview()}
+              disabled={locked}
+              className="inline-flex items-center gap-1 rounded border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              Preview changes
+            </button>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 };

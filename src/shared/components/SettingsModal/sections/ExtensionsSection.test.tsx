@@ -3933,6 +3933,10 @@ describe("ExtensionsSection pack management", () => {
 
     expect(await screen.findByText(/response was lost/)).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Include nkd" })).toBeDisabled();
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    expect(client.cancelPackManagement).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
@@ -3978,5 +3982,66 @@ describe("ExtensionsSection pack management", () => {
 
     expect(await screen.findByText(/stale; it has been reloaded/)).toBeTruthy();
     expect(readView).toHaveBeenCalledTimes(2);
+  });
+
+  it("explains an installation without the pack-management helper", async () => {
+    const client = makePackClient({
+      packManagementAvailability: vi.fn().mockResolvedValue({
+        available: false, reason: "installation-without-helper",
+        message: "This installation cannot manage packs. Update Astrid to a release that includes pack management.",
+      }),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    expect(await screen.findByText(/cannot manage packs/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Preview changes/ })).toBeNull();
+    expect(client.readPackManagementView).not.toHaveBeenCalled();
+  });
+
+  it("still explains unavailability when the Runtime omits its message", async () => {
+    const client = makePackClient({
+      packManagementAvailability: vi.fn().mockResolvedValue({ available: false, reason: "runtime-too-old" }),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    expect(await screen.findByText("Pack management is unavailable for this installation.")).toBeTruthy();
+  });
+
+  it("keeps a preview failure's own wording rather than reporting a read failure", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+      previewPackManagement: vi.fn().mockRejectedValue(new Error("")),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+
+    expect(await screen.findByText("Could not preview the pack changes.")).toBeTruthy();
+  });
+
+  it("lists repeated keys diagnosed on different points without a duplicate-key warning", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const client = makePackClient({
+        readPackManagementView: vi.fn().mockResolvedValue(makeView({
+          packs: [makePack({ pack_id: "nkd", installed: true })],
+          problems: [
+            { kind: "repeated_key", id: "swatch", point: "steerable_motion.provider", path: "extensions/pack.yaml", error: "key reused", fix: "rename one" },
+            { kind: "repeated_key", id: "swatch", point: "steerable_motion.caption", path: "extensions/pack.yaml", error: "key reused", fix: "rename one" },
+          ],
+        })),
+      });
+
+      render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+      expect(await screen.findByText("Problems")).toBeTruthy();
+      expect(screen.getAllByText("swatch")).toHaveLength(2);
+      expect(errorSpy.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

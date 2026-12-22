@@ -1708,7 +1708,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
         await reload();
         setNotice("The pack view was stale; it has been reloaded. Preview again.");
       } else {
-        setNotice(reason ?? (failure instanceof Error && failure.message ? failure.message : "Could not read packs."));
+        setNotice(reason ?? (failure instanceof Error && failure.message ? failure.message : "Could not preview the pack changes."));
       }
     } finally {
       setBusy(false);
@@ -1809,7 +1809,9 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
             <AlertCircle className="h-3.5 w-3.5" />
             Pack management is unavailable
           </p>
-          <p className="text-xs text-muted-foreground">{availability.message}</p>
+          <p className="text-xs text-muted-foreground">
+            {availability.message ?? "Pack management is unavailable for this installation."}
+          </p>
         </div>
       ) : view ? (
         <div className="space-y-3">
@@ -1847,7 +1849,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
               </p>
               {view.problems.map((problem) => (
                 <p
-                  key={`${problem.kind}:${problem.id}:${problem.path}`}
+                  key={`${problem.kind}:${problem.id}:${problem.point ?? ""}:${problem.path}`}
                   className="text-xs text-muted-foreground"
                 >
                   <span className="font-mono">{problem.id}</span> ({problem.kind}): {problem.error} —{" "}
@@ -1897,10 +1899,13 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
                   <Save className="h-3 w-3" />
                   Apply changes
                 </button>
+                {/* While an attempt awaits reconciliation the only action is Retry: cancelling here
+                    would drop an attempt whose commit may already have been applied, then report
+                    "Nothing was changed" for it. */}
                 <button
                   type="button"
                   onClick={() => void cancel()}
-                  disabled={busy}
+                  disabled={locked}
                   className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Cancel

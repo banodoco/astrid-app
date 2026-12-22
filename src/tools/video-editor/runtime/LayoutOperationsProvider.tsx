@@ -24,6 +24,9 @@ import { createLayoutUtteranceToolRegistry, type LayoutUtteranceToolRegistry } f
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
 import { useTimelineStoreApiSafe, useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { isEditorKeyboardEvent } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
+import { isEditableTarget } from '@/tools/video-editor/lib/coordinate-utils.ts';
+import { PREVIEW_FULLSCREEN_ATTRIBUTE } from '@/tools/video-editor/components/PreviewPanel/usePreviewFullscreen.ts';
 
 const LayoutOperationsContext = createContext<LayoutOperations | null>(null);
 const LayoutUtteranceToolContext = createContext<LayoutUtteranceToolRegistry | null>(null);
@@ -99,14 +102,36 @@ export function useLayoutUtteranceTool(): LayoutUtteranceToolRegistry | null {
  * conversational rearrangement — in one step. It acts only when there is a
  * pending reverse, so the timeline's own `Esc` (clear selection) keeps working
  * once the layout is at rest. Mounted inside the provider.
+ *
+ * R1.18 — the binding is scoped to ITS OWN editor. RS1.9 mounted one binding
+ * per shell, so an unscoped window capture let one editor's pending layout
+ * consume `Esc` meant for another editor (or for an in-progress edit). It now
+ * acts only for a key pressed inside this shell, and stands aside for an
+ * editable control, an open dialog / full-screen player, and a gesture in
+ * flight — the surfaces whose own `Esc` must run first.
  */
 export function LayoutEscapeBinding(): null {
   const operations = useOptionalLayoutOperations();
+  const runtime = useOptionalVideoEditorRuntime();
+  const store = useTimelineStoreApiSafe();
 
   useEffect(() => {
     if (!operations) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== 'Escape') return;
+      // Shell ownership: a second mounted editor (or a chat surface) must not
+      // spend this editor's pending reverse, and this one must not reach into
+      // another shell. Mirrors the shell's own shortcut ownership rule.
+      if (runtime?.shellRootRef && !isEditorKeyboardEvent(event, runtime.shellRootRef.current)) return;
+      // An in-progress edit owns `Esc`: a draft field, a text input or an open
+      // autocomplete dismisses first.
+      if (isEditableTarget(event.target)) return;
+      // A modal dialog or a full-screen player is the top layer: its `Esc`
+      // closes it and never reaches the layout underneath.
+      if (document.querySelector(`[data-panel-fullscreen-frame], [${PREVIEW_FULLSCREEN_ATTRIBUTE}], [role="dialog"], [role="alertdialog"]`)) return;
+      // A gesture in flight (a ruler scrub, an overlay or panel drag) owns the
+      // pointer; reversing the layout now would fight it.
+      if ((store?.getState().gestureOwner ?? 'none') !== 'none') return;
       if (!operations.hasPendingRestore()) return;
       event.preventDefault();
       event.stopPropagation();
@@ -114,7 +139,7 @@ export function LayoutEscapeBinding(): null {
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [operations]);
+  }, [operations, runtime, store]);
 
   return null;
 }

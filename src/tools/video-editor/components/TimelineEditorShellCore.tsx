@@ -581,6 +581,16 @@ function TimelineEditorShellCoreComponent({
     runtime.agentChat?.activateTimeline?.();
     if (runtime.agentSelectionOwner) activateTimelineClipData(runtime.agentSelectionOwner);
   }, [runtime.agentChat, runtime.agentSelectionOwner]);
+  // R1.18 — the activation capture the shell root and the portal band below
+  // both run. RS1.9 hosts the App's panels as React *siblings* of the shell
+  // root, and portal events follow the React tree rather than their physical
+  // slot ancestry, so the band needs its own copy: without it an interaction
+  // with the portalled timeline, preview or inspector never activates this
+  // editor, and its chat/selection ownership stays stale.
+  const captureInstanceActivation = useCallback(() => {
+    activateInstance();
+    if (!outerRef.current?.contains(document.activeElement)) outerRef.current?.focus({ preventScroll: true });
+  }, [activateInstance]);
   const selectedClipIdsList = useMemo(() => [...editorData.selectedClipIds], [editorData.selectedClipIds]);
   const lanePlane = useDataLanes({ base: editorData.data });
   const kindRecords = useDataKindRegistrySnapshot();
@@ -1239,10 +1249,7 @@ function TimelineEditorShellCoreComponent({
       {/* Plan 24 RS1.5 — same reason as the shortcuts above: the timeline seek
           resolver reads the registry from this provider's context. */}
       <TimelineSeekTargetBridge />
-      <div ref={setShellRoot} data-video-editor-instance={runtime.instanceScope?.instanceId ?? ''} tabIndex={-1} onFocusCapture={activateInstance} onPointerDownCapture={() => {
-        activateInstance();
-        if (!outerRef.current?.contains(document.activeElement)) outerRef.current?.focus({ preventScroll: true });
-      }} className={cn(
+      <div ref={setShellRoot} data-video-editor-instance={runtime.instanceScope?.instanceId ?? ''} tabIndex={-1} onFocusCapture={activateInstance} onPointerDownCapture={captureInstanceActivation} className={cn(
         'relative flex h-full w-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden bg-transparent text-foreground',
         // The page draws edge to edge (viewport-fit=cover): keep touch chrome clear of the notch and rounded corners.
         mobileSinglePane && 'pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]',
@@ -1520,6 +1527,11 @@ function TimelineEditorShellCoreComponent({
 
         {!mobileSinglePane && reservedSlots}
       </div>
+      {/* R1.18 — the shell-owned portals are React siblings of the shell root
+          above, so the root's own capture never sees an interaction with the
+          portalled timeline, preview or inspector. This band carries the same
+          activation capture the root does. */}
+      <div className="contents" onFocusCapture={activateInstance} onPointerDownCapture={captureInstanceActivation}>
       {/* Shell-owned portals, one per preview panel (Plan 24 LW-2 §1.3/§1.4). */}
       {previewPanelIds.map((id) => (
         // RS1.2 — `condensed` is only this shell's hint. Each host classifies
@@ -1578,6 +1590,7 @@ function TimelineEditorShellCoreComponent({
           </HostContributionErrorBoundary>
         </PanelSlotHost>
       )}
+      </div>
       {/* Extension-contributed dialog slot */}
       {dialogsSlot}
       <Dialog open={isExtensionManagerOpen} onOpenChange={setIsExtensionManagerOpen}>

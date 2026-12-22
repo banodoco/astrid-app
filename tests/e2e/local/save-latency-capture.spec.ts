@@ -12,6 +12,7 @@
  *
  * Not part of `npm test`. Run: npm run test:e2e:save-latency
  */
+// throwaway re-pin run: proof/75/fs1-capture-pins-v2 (release-19-lead 2026-12-22T1148Z, step 2) — this line exists only to match direct-journey.yml's paths: trigger.
 import { expect, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

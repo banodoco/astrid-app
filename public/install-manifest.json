@@ -2,11 +2,11 @@
   "schema_version": 1,
   "release": 17,
   "agent": {
-    "sha": "4bb39aa88ff51e25ed661cd4f963d134e6874b79"
+    "sha": "f12a36fd3d2a9a393ead6fb5df58d2a141e29cc2"
   },
   "runtime": {
-    "sha": "759fa41ed83e8004abd610966379a6e942902c29",
-    "schema_digest": "sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22"
+    "sha": "aa58e6ef290b8d182283fd5648be206aa6a88657",
+    "schema_digest": "sha256:86801699731fb0f308b0bf575cfa09a94cec400205c77ef67beb9210cd4bbade"
   },
   "packs": {
     "astrid_motion": {
@@ -128,7 +128,7 @@
     }
   },
   "vibecomfy": {
-    "sha": "ebce92abb03a5f669ccbaf33cb96c39528bd800d"
+    "sha": "d9cdf4dd753df61619ce420feb77793715e5018b"
   },
   "lifecycle": {
     "repo": "https://github.com/banodoco/runpod-lifecycle.git",

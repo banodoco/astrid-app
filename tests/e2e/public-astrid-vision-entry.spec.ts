@@ -147,6 +147,11 @@ test('Home to Vision joins its pending preload and keeps headline line boxes sta
   expect.soft(requestsBeforeRelease).toBe(1);
   expect.soft(new Set(frames.map(frame => `${frame.height}/${frame.width}/${frame.font}`)).size).toBe(1);
   await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
+  // The Home→Vision commit is deferred inside the view transition, so the
+  // Vision room is still mounted (and `link` can resolve to its parked
+  // section-nav item) when the round trip re-clicks. Wait for the parked room
+  // to hide first, mirroring the retained-mount idiom used by the other cases.
+  await expect(page.locator('.astrid-vision')).toBeHidden();
   await expect(link).toBeVisible();
   await link.click();
   await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);

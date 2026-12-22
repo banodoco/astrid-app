@@ -3,14 +3,21 @@
  * TimelineViewStore primitive.
  *
  * The runtime assembly owns ONE store per provider mount and injects it as
- * `ctx.creative.timelineView`. Each mounted timeline surface publishes its own
- * layout through `publishSurface(panelId, patch)` regardless of whether the
- * overlay host is enabled; extensions observe the per-surface entries plus a
- * flat projection of the focused surface through the read-only SDK contract.
+ * `ctx.creative.timelineView`. Each mounted surface publishes its own state
+ * through `publishSurface(panelId, patch)` — a timeline canvas with its
+ * viewport and geometry, a preview host with its mount truth — regardless of
+ * whether the overlay host is enabled; extensions observe the per-surface
+ * entries plus a flat projection of the live timeline through the read-only SDK
+ * contract.
  *
- * The write surface (`publish` / `publishSurface`) is host-only: it never
- * appears on the SDK `TimelineViewStore` type, so extensions cannot mutate
- * timeline view state.
+ * R1.23 — the store keeps no focus opinion of its own. The flat projection's
+ * source is derived from the surfaces themselves (see
+ * `resolveProjectionPanelId`) and the focused panel is the editor's one focus
+ * authority, mirrored by the host, so the two can never disagree.
+ *
+ * The write surface (`publish` / `publishSurface` / `focusSurface`) is
+ * host-only: it never appears on the SDK `TimelineViewStore` type, so
+ * extensions cannot mutate timeline view state.
  */
 
 import type {
@@ -57,13 +64,21 @@ export interface TimelineViewStoreApi extends TimelineViewStore {
    * a surface re-mounting under a new id must not steal the focused surface.
    * The first mount claims focus only while none is held; `focusSurface` is the
    * one real writer. Removing the focused surface still releases focus.
+   *
+   * R1.23 — only a publication that carries real timeline layout can claim.
+   * A mount-only reporter (a preview host rendering its player) has no viewport
+   * or geometry, so it never takes focus and never blanks the flat projection
+   * while a real timeline is live.
    */
   publishSurface(panelId: string, patch: TimelineSurfacePatch): void;
   /**
    * Move focus to `panelId` on a REAL focus event (a pointer-down or focus
    * inside the panel's player; Plan 24 `RS1.13`). Passing `null`, or a surface
-   * that is not mounted, releases focus. This is the only operation that
-   * acquires focus, so a nonfocused surface remeasuring cannot steal it.
+   * that is not mounted, releases focus.
+   *
+   * R1.23 — this store keeps no focus opinion of its own: the host mirrors the
+   * editor's one focus authority (the timeline store's `focusedPanelId`) into
+   * this operation, so the SDK's focus and the editor's focus cannot disagree.
    */
   focusSurface(panelId: string | null): void;
   /** Release all subscribers and drop the snapshot. */
@@ -109,6 +124,38 @@ function resolveFocusedPanelId(
 }
 
 /**
+ * The surface the flat `viewport`/`geometry`/`surfaceMounted` projection
+ * describes (Plan 24 `RS1.13`, finding R1.23).
+ *
+ * The focused surface describes the projection while it publishes real timeline
+ * layout. A surface that only reports its mount — a preview host rendering a
+ * live player — has no viewport or geometry of its own, so a player taking the
+ * artist's focus must never blank the timeline projection: it falls back to the
+ * live timeline surface (the most recently published surface that carries
+ * layout). With no layout published anywhere the focused surface still
+ * describes it, so a mounted surface with a pre-layout frame reads as
+ * mounted-but-not-ready instead of disappearing.
+ */
+function resolveProjectionPanelId(
+  surfaces: Readonly<Record<string, TimelineSurfaceView>>,
+  focusedPanelId: string | null,
+): string | null {
+  const focused = focusedPanelId ? surfaces[focusedPanelId] : undefined;
+  if (focused?.surfaceMounted && (focused.viewport !== null || focused.geometry !== null)) {
+    return focusedPanelId;
+  }
+  let fallback: string | null = null;
+  for (const id of Object.keys(surfaces)) {
+    const entry = surfaces[id]!;
+    if (entry.surfaceMounted && (entry.viewport !== null || entry.geometry !== null)) {
+      fallback = id;
+    }
+  }
+  if (fallback) return fallback;
+  return focused?.surfaceMounted ? focusedPanelId : null;
+}
+
+/**
  * Create one provider-owned timeline view store.
  *
  * Snapshots are immutable and reference-stable between publishes; every
@@ -130,10 +177,13 @@ export function createTimelineViewStore(): TimelineViewStoreApi {
     selection?: TimelineViewSnapshot['selection'];
     surfaces: Readonly<Record<string, TimelineSurfaceView>>;
     focusedPanelId: string | null;
-    /** Explicit flat values win over the focused-surface projection (legacy `publish`). */
+    /** Explicit flat values win over the surface projection (legacy `publish`). */
     flat?: { viewport?: TimelineViewportSnapshot | null; geometry?: TimelineOverlayGeometry | null; surfaceMounted?: boolean };
   }): void {
-    const focused = next.focusedPanelId ? next.surfaces[next.focusedPanelId] : undefined;
+    // R1.23 — the flat projection describes the live timeline, never a surface
+    // that only reported its mount.
+    const projectionId = resolveProjectionPanelId(next.surfaces, next.focusedPanelId);
+    const projected = projectionId ? next.surfaces[projectionId] : undefined;
     const playhead = next.playhead ?? snapshot.playhead;
     const selection = next.selection ?? snapshot.selection;
     snapshot = Object.freeze({
@@ -150,11 +200,11 @@ export function createTimelineViewStore(): TimelineViewStoreApi {
           }),
       viewport: next.flat?.viewport !== undefined
         ? (next.flat.viewport ? Object.freeze({ ...next.flat.viewport }) : null)
-        : (focused?.viewport ?? null),
-      geometry: next.flat?.geometry !== undefined ? next.flat.geometry : (focused?.geometry ?? null),
+        : (projected?.viewport ?? null),
+      geometry: next.flat?.geometry !== undefined ? next.flat.geometry : (projected?.geometry ?? null),
       surfaceMounted: next.flat?.surfaceMounted !== undefined
         ? next.flat.surfaceMounted
-        : (focused?.surfaceMounted ?? false),
+        : (projected?.surfaceMounted ?? false),
       surfaces: next.surfaces,
       focusedPanelId: next.focusedPanelId,
     });
@@ -208,10 +258,16 @@ export function createTimelineViewStore(): TimelineViewStoreApi {
       // focused surface, so the first mount claims focus only while none is
       // held and a real focus event is the one writer. Removing the focused
       // surface still releases focus to another mounted surface (or null).
+      //
+      // R1.23 — only a publication that carries real timeline layout can claim.
+      // A mount-only reporter (a preview host rendering its player) has no
+      // viewport or geometry, so it can neither take focus nor blank the flat
+      // projection of a live timeline.
       const held = snapshot.focusedPanelId;
       const firstMount = patch.surfaceMounted === true
         && previous?.surfaceMounted !== true
-        && held === null;
+        && held === null
+        && ((patch.viewport ?? null) !== null || (patch.geometry ?? null) !== null);
       const focusedPanelId = firstMount
         ? panelId
         : (held === null ? null : resolveFocusedPanelId(surfaces, held));

@@ -1272,6 +1272,7 @@ describe('TimelineEditorShellCore — RS1.6 preview-panel ownership', () => {
     const timelineViewStore = {
       publish: (patch: { playhead?: { time: number; isPlaying: boolean } }) => { published.push(patch); },
       publishSurface: vi.fn(),
+      focusSurface: vi.fn(),
       subscribe: () => () => {},
       getState: () => ({ playhead: { time: 0, isPlaying: false }, surfaces: {}, focusedPanelId: null }),
     };

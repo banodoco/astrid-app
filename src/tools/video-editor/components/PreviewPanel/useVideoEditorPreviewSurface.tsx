@@ -131,14 +131,15 @@ export function useVideoEditorPreviewSurface({
   // interaction: a pointer-down or focus inside this panel's player makes it
   // the focus, and the store is the one source of truth.
   const store = useTimelineStoreApiSafe();
-  // The same real focus event also moves the SDK's per-surface projection, so
-  // `ctx.creative.timelineView` follows the panel the artist is working in
-  // instead of whichever surface published its layout last (Plan 24 `RS1.13`).
-  const viewStore = runtime?.timelineViewStore;
+  // R1.23 — this one write IS the focus acquisition: the timeline store owns the
+  // panel the artist is working in, and the editor's single mirror
+  // (`LayoutOperationsProvider`) publishes it to `ctx.creative.timelineView`.
+  // The SDK store keeps no focus opinion of its own, so a preview interaction
+  // and a layout-driven canvas focus can no longer disagree about which surface
+  // is focused.
   const focusThisPanel = useCallback(() => {
     store?.getState().setFocusedPanelId(panelId);
-    viewStore?.focusSurface(panelId);
-  }, [store, panelId, viewStore]);
+  }, [store, panelId]);
 
   // Plan 24 `LW-4` — auto-solo. Only the panel holding focus is audible; every other
   // live player stays silent but keeps decoding its frame and its own state. A panel

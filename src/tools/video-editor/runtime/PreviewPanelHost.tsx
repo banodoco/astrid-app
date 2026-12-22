@@ -49,8 +49,13 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
   // is ready; a player that threw is contained by the boundary below and counts
   // as unmounted too. A truthful `surfaceMounted:false` clears that surface's
   // viewport/geometry so the flat projection never reports ready with stale data.
-  const [playerFailed, setPlayerFailed] = useState(false);
-  const mounted = surface.portal != null && !playerFailed;
+  //
+  // The failure belongs to the player ATTEMPT, not to the panel: the boundary
+  // resets its error state whenever this host renders a new portal (its
+  // children-change rule), so a retried player that mounts is reported mounted
+  // again instead of leaving a stale, untrue `false` behind.
+  const [failedPortal, setFailedPortal] = useState<ReactNode>(null);
+  const mounted = surface.portal != null && failedPortal !== surface.portal;
   useEffect(() => {
     if (!timelineViewStore) return;
     timelineViewStore.publishSurface(panelId, mounted
@@ -78,7 +83,7 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
   // contains it exactly as `ExtensionPanelHost` contains an extension panel, so
   // the shell and every sibling panel's live player keep working.
   return (
-    <HostContributionErrorBoundary contributionId={panelId} kind="panel" onError={() => setPlayerFailed(true)}>
+    <HostContributionErrorBoundary contributionId={panelId} kind="panel" onError={() => setFailedPortal(surface.portal)}>
       {surface.portal}
     </HostContributionErrorBoundary>
   );

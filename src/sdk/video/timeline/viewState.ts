@@ -60,20 +60,23 @@ export interface TimelineViewSnapshot {
   /** Current timeline selection (selected clip ids, has-selection flag). */
   readonly selection: TimelineOverlaySelection;
   /**
-   * Derived projection of the focused surface's viewport (Plan 24 `LW-2`:
-   * `surfaces[focusedPanelId].viewport`), or `null` before any surface has
-   * published its first layout.
+   * The live timeline's viewport (Plan 24 `LW-2`/`RS1.13`). Described by the
+   * focused surface while that surface publishes timeline layout, and otherwise
+   * by the live timeline surface — a panel that only reports its mount (a
+   * preview player) has no viewport of its own and never blanks this value
+   * (finding R1.23). `null` before any surface has published its first layout.
    */
   readonly viewport: TimelineViewportSnapshot | null;
   /**
-   * Derived projection of the focused surface's geometry, or `null` before any
-   * surface has published its first layout.
+   * The live timeline's time↔pixel geometry; same source as `viewport`, so a
+   * non-`null` value always belongs to a mounted timeline surface.
    */
   readonly geometry: TimelineOverlayGeometry | null;
   /**
-   * Derived projection of the focused surface's mount state: true once the
-   * focused surface is mounted and publishing layout state. Extensions can use
-   * this to distinguish "timeline not ready" from a legitimate playhead at 0s.
+   * Whether the surface the flat `viewport`/`geometry` describe is mounted.
+   * Extensions use this to distinguish "timeline not ready" from a legitimate
+   * playhead at 0s: a mounted surface that has not published layout yet reports
+   * `true` with a `null` viewport.
    */
   readonly surfaceMounted: boolean;
   /**
@@ -83,12 +86,15 @@ export interface TimelineViewSnapshot {
    */
   readonly surfaces: Readonly<Record<string, TimelineSurfaceView>>;
   /**
-   * The panel whose surface the flat `viewport`/`geometry`/`surfaceMounted`
-   * projection above describes, or `null` when no surface is mounted.
+   * The panel the artist is working in (Plan 24 `RS1.7`), or `null`.
    *
-   * Focus moves when a surface MOUNTS (or the focused surface is removed),
-   * never on a mere re-publication, so a nonfocused surface remeasuring — a
-   * resize, a scroll — cannot steal the flat projection (Plan 24 `RS1.13`).
+   * R1.23 — this is the editor's ONE focus value: the host mirrors the timeline
+   * store's focused panel into the store, so the SDK keeps no second focus
+   * opinion that a layout-driven or canvas focus could disagree with. Focus
+   * moves on real interaction (a pointer-down or focus inside a surface, a
+   * layout operation taking one Full Screen), never on a mere re-publication,
+   * so a nonfocused surface remeasuring — a resize, a scroll — cannot steal the
+   * flat projection (Plan 24 `RS1.13`).
    */
   readonly focusedPanelId: string | null;
 }

@@ -9,6 +9,11 @@
  * stackless reverse (owner amendment 8): it restores the prior layout only while
  * there is one to restore, so it never fights the timeline's own `Esc` (clear
  * selection) when the layout is already at rest.
+ *
+ * It also owns the SDK's focus mirror (R1.23): the panel the artist is working
+ * in is the timeline store's, and `ctx.creative.timelineView` is told about it
+ * here — once per editor, through the one writer — so the SDK store never keeps
+ * a second focus that a layout operation or a canvas focus could disagree with.
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
@@ -17,10 +22,30 @@ import { createLayoutOperations, type LayoutOperations } from './layoutOperation
 import { parseLayoutUtterance } from './layoutUtterance.ts';
 import { createLayoutUtteranceToolRegistry, type LayoutUtteranceToolRegistry } from './layoutUtteranceTool.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
-import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineStoreApiSafe, useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 
 const LayoutOperationsContext = createContext<LayoutOperations | null>(null);
 const LayoutUtteranceToolContext = createContext<LayoutUtteranceToolRegistry | null>(null);
+
+/**
+ * R1.23 — the SDK timeline view's ONE focus authority.
+ *
+ * The panel the artist is working in is owned by the timeline store: a real
+ * pointer-down or focus inside a player, a layout operation taking a panel Full
+ * Screen, and the shell clearing a removed panel all write it. The SDK's
+ * `ctx.creative.timelineView` must report that same focus, so this is the only
+ * production writer of `focusSurface` — the store keeps no focus opinion of its
+ * own and the two can no longer disagree.
+ */
+function useTimelineViewFocusMirror(): void {
+  const viewStore = useOptionalVideoEditorRuntime()?.timelineViewStore;
+  const focusedPanelId = useSafeTimelineStoreValue((state) => state.focusedPanelId) ?? null;
+
+  useEffect(() => {
+    viewStore?.focusSurface(focusedPanelId);
+  }, [viewStore, focusedPanelId]);
+}
 
 export function LayoutOperationsProvider({ registry, operations: provided, children }: {
   registry: PanelSlotRegistryApi;
@@ -29,6 +54,7 @@ export function LayoutOperationsProvider({ registry, operations: provided, child
   children: ReactNode;
 }): ReactNode {
   const store = useTimelineStoreApiSafe();
+  useTimelineViewFocusMirror();
   const operations = useMemo(
     // Taking a panel Full Screen makes it the focused panel: a full-screened
     // player must stay audible (Plan 24 LW-4 auto-solo) and keep the editor's

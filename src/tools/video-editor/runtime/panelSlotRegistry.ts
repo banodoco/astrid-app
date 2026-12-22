@@ -424,7 +424,14 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     if (typeof document === 'undefined') return null;
     if (!holdingNode) {
       holdingNode = document.createElement('div');
-      holdingNode.style.display = 'contents';
+      // R1.22 — a parked host must stay connected (so its portal, its decoders
+      // and a later connected move all survive) while contributing nothing to
+      // the page. `display:contents` removed the wrapper box but left the parked
+      // subtree rendered at the document level, i.e. visible and pointer-live at
+      // `body`. `display:none` keeps the node — and everything inside it —
+      // connected to the document while removing it from rendering and input;
+      // `aria-hidden` also keeps it out of the accessibility tree.
+      holdingNode.style.display = 'none';
       holdingNode.setAttribute('aria-hidden', 'true');
       holdingNode.dataset.panelHolding = 'true';
       document.body.appendChild(holdingNode);
@@ -533,9 +540,14 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         sizeClass: entry.sizeClass,
         hostNode: entry.hostNode,
         slotNode: entry.slotNode,
+        // R1.22 — `mounted` is truthful only while the panel really lives in
+        // the rendered document. A slot React has detached (but not yet dropped)
+        // is still `host.parentNode`, so parentage alone over-reports; require
+        // the slot to be connected to the document.
         mounted: entry.hostNode !== null
           && entry.slotNode !== null
-          && entry.hostNode.parentNode === entry.slotNode,
+          && entry.hostNode.parentNode === entry.slotNode
+          && entry.slotNode.isConnected,
       }))),
     });
     return panels;

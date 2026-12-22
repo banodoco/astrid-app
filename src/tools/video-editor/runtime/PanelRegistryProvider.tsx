@@ -17,7 +17,7 @@ import {
   type RefCallback,
   type RefObject,
 } from 'react';
-import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { useOwnedResourceDisposal } from '@/tools/video-editor/hooks/useOwnedResourceDisposal.ts';
 import type {
   PanelLifecycle,
   PanelSlotRegistryApi,
@@ -36,6 +36,12 @@ export function PanelRegistryProvider({ registry, children }: {
   registry: PanelSlotRegistryApi;
   children: ReactNode;
 }): ReactNode {
+  // R1.22 — the provider owns the registry for its subtree, so a final unmount
+  // (the shell's, or the example's) releases every host node, the parked
+  // holding node and the catalog bindings instead of leaking them into
+  // `document.body`. The shared hook defers terminal disposal past StrictMode's
+  // setup/cleanup replay, so a replayed mount is not torn down underneath.
+  useOwnedResourceDisposal(registry, (owned) => owned.dispose());
   return <PanelRegistryContext.Provider value={registry}>{children}</PanelRegistryContext.Provider>;
 }
 

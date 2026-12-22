@@ -10,7 +10,7 @@
  */
 
 import { cleanup, render } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ASTRID_INSPECTOR,
@@ -32,6 +32,7 @@ import {
   type PanelSlotRegistryApi,
 } from './panelSlotRegistry';
 import { placePanelNode } from './placePanelNode';
+import { PanelRegistryProvider } from './PanelRegistryProvider';
 
 afterEach(() => {
   cleanup();
@@ -549,5 +550,72 @@ describe('RS1.20 / RS1.21 — registry and catalog identity truth', () => {
     // Before the fix `ensure` notified on entry creation, before the instance
     // was assigned, so the first observed value was null.
     expect(observed).toEqual([PANEL_PREVIEW_MAIN]);
+  });
+});
+
+describe('R1.22 — connected live host and truthful mount state', () => {
+  it('R1.22 — a slot detached from the document never reports mounted', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    const ref = registry.slotRef(PANEL_PREVIEW_MAIN);
+    const detachedSlot = document.createElement('div'); // never appended
+    ref(detachedSlot);
+    expect(host.parentNode).toBe(detachedSlot);
+    // Before the fix `mounted` was only `host.parentNode === slotNode`, which a
+    // slot React had detached — but not yet dropped — still satisfied.
+    expect(registry.getSnapshot().panels.find((candidate) => candidate.panelId === PANEL_PREVIEW_MAIN)!.mounted)
+      .toBe(false);
+
+    ref(appendSlot());
+    expect(registry.getSnapshot().panels.find((candidate) => candidate.panelId === PANEL_PREVIEW_MAIN)!.mounted)
+      .toBe(true);
+  });
+
+  it('R1.22 — a parked host stays connected but is neither rendered nor interactive', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+    const ref = registry.slotRef(PANEL_PREVIEW_MAIN);
+    ref(appendSlot());
+
+    ref(null); // the slot leaves the DOM; the host parks in the holding node
+    const holding = document.querySelector<HTMLDivElement>('[data-panel-holding]');
+    expect(holding).not.toBeNull();
+    expect(holding!.contains(host)).toBe(true);
+    expect(host.isConnected).toBe(true);
+    // Before the fix the holding node was `display:contents`, so the parked
+    // subtree rendered at `body` level — visible and pointer-live.
+    expect(holding!.style.display).toBe('none');
+    expect(holding!.getAttribute('aria-hidden')).toBe('true');
+    expect(registry.getSnapshot().panels
+      .find((candidate) => candidate.panelId === PANEL_PREVIEW_MAIN)!.mounted).toBe(false);
+  });
+
+  it('R1.22 — a StrictMode provider unmount disposes the registry and its nodes', async () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
+    const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
+
+    function Surface(): ReactNode {
+      const ref = registry.slotRef(PANEL_PREVIEW_MAIN);
+      return <div ref={ref} />;
+    }
+
+    const { unmount } = render(
+      <StrictMode>
+        <PanelRegistryProvider registry={registry}>
+          <Surface />
+        </PanelRegistryProvider>
+      </StrictMode>,
+    );
+    expect(host.isConnected).toBe(true);
+
+    unmount();
+    // Terminal disposal is deferred past StrictMode's setup/cleanup replay, so
+    // it lands on a microtask after the unmount.
+    await vi.waitFor(() => expect(registry.panelIds()).toEqual([]));
+    expect(host.isConnected).toBe(false);
+    expect(document.querySelector('[data-panel-holding]')).toBeNull();
   });
 });

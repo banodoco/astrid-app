@@ -773,7 +773,31 @@ export class DirectHarness {
       const watchdogSeconds = process.env.ASTRID_P2_COMMIT_PHASE_CAPTURE_WATCHDOG_SECONDS?.trim();
       if (watchdogSeconds) env.ASTRID_P2_COMMIT_PHASE_CAPTURE_WATCHDOG_SECONDS = watchdogSeconds;
     }
+    env.ASTRID_HARNESS_INFO_LOG = path.join(this.tmp, 'runtime.info.log');
+    env.PYTHONPATH = [env.PYTHONPATH ?? '', this.writeRuntimeInfoShim()].join(path.delimiter);
     return env;
+  }
+
+  /**
+   * Plan 75 FS-1: `runtime_protocol.cli start` installs no log handler unless `--log-file` is passed, and that
+   * flag also redirects the endpoint handshake off stdout. A `sitecustomize` shim on the Runtime's own
+   * `PYTHONPATH` gives the process an INFO sink without touching its streams.
+   */
+  private writeRuntimeInfoShim(): string {
+    const dir = path.join(this.tmp, 'runtime-info-shim');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'sitecustomize.py'), [
+      'import logging, os',
+      '',
+      '_path = os.environ.get("ASTRID_HARNESS_INFO_LOG")',
+      'if _path:',
+      '    try:',
+      '        logging.basicConfig(level=logging.INFO, handlers=[logging.FileHandler(_path)], force=True)',
+      '    except Exception:',
+      '        pass',
+      '',
+    ].join('\n'), { mode: 0o600 });
+    return dir;
   }
 
   /** Health identifies the running instance; the authenticated realm route identifies its realm. */
@@ -948,6 +972,63 @@ export class DirectHarness {
     return token;
   }
 
+  /**
+   * Plan 75 FS-1: the Runtime's own `runtime.timeline_commit.timing` records seen so far, parsed in order. The capture
+   * pairs these with the page's `astrid.save.*` marks so the editor-observed save and the Runtime's own span are read
+   * from the same run rather than from a separate instrument.
+   */
+  runtimeTimingLines(): Array<Record<string, unknown>> {
+    const records: Array<Record<string, unknown>> = [];
+    const runtime = this.runtime;
+    // The timing records are INFO log records, and `runtime_protocol.cli start` configures no handler unless
+    // `--log-file` is passed (which would also swallow the endpoint handshake on stdout). So read the private
+    // sink the launch shim installs, plus whatever reached the captured streams.
+    const reported = /Astrid Runtime log: (\S+)/.exec(runtime?.stderr ?? '');
+    const streams = [runtime?.stdout ?? '', runtime?.stderr ?? ''];
+    for (const file of [path.join(this.tmp, 'runtime.info.log'), ...(reported ? [reported[1]] : [])]) {
+      try { streams.push(readFileSync(file, 'utf8')); } catch { /* the sink is not readable yet */ }
+    }
+    for (const line of streams.join('\n').split('\n')) {
+      if (!line.includes('timeline_commit.timing')) continue;
+      const start = line.indexOf('{');
+      if (start < 0) continue;
+      try {
+        const parsed: unknown = JSON.parse(line.slice(start));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) records.push(parsed as Record<string, unknown>);
+      } catch { /* an interleaved or partial line is not a timing record */ }
+    }
+    return records;
+  }
+
+  /**
+   * Plan 75 FS-1: author the seeded timeline as one media clip and then append ordinary accepted commits until it holds
+   * exactly `depth` history entries, so the editor's next save is measured against `depth` entries of history. Every tick
+   * goes through the same provider authoring path as the journey seeds (a `parent`-fixture commit) and changes only an
+   * opaque `x_fs1_tick` config field, so each patch is non-empty and the Runtime accepts it as a real revision.
+   */
+  async seedOneClipHistory(depth: number): Promise<{ commits: number; headRevisionId: string }> {
+    const { projectId, timelineId, image } = this.seed;
+    const registry = {
+      assets: {
+        'fs1-image': { file: 'fs1-image.png', type: 'image/png', media_id: image.objectId, content_sha256: image.digest.replace(/^sha256:/, '') },
+      },
+    };
+    const clips = [{ id: 'fs1-clip', at: 0, track: 'V1', clipType: 'media', asset: 'fs1-image', from: 0, to: 5, speed: 1 }];
+    let head = await this.timelineHead(projectId, timelineId);
+    for (let tick = 0; tick < depth; tick += 1) {
+      head = await this.commitNativeSeed({
+        fixture: 'parent', initialize: false, label: `FS-1 one-clip history ${tick + 1}`,
+        project_id: projectId, timeline_id: timelineId,
+        head_revision_id: head.revisionId, base_publication_id: head.publicationId,
+        idempotency_key: randomUUID(), raw_media: [image.objectId],
+        parent: { name: 'Main', registry, clips: [...clips], config: { x_fs1_tick: String(tick) } },
+      });
+    }
+    this.seedInitialized = true;
+    this.seedHead = head;
+    return { commits: depth, headRevisionId: head.revisionId };
+  }
+
   /** Initialize the common empty timeline or author the Gate-5 closure through the provider. */
   private async commitNativeSeed(payload: Record<string, unknown>): Promise<{ revisionId: string; publicationId: string }> {
     const python = this.authoringPython;
@@ -995,8 +1076,27 @@ if case['initialize']:
         'resolution': '1280x720', 'fps': 30, 'file': 'output.mp4',
         'background': None, 'background_scale': None,
     }))
-if not any(track.get('id') == 'V1' for track in bundle['parent']['config']['tracks']):
-    add(capture_track_create(bundle, 'parent', {'id': 'V1', 'kind': 'visual', 'label': 'V1'}))
+def ensure_v1_visual_track():
+    # The V1 visual track is not created when the opened revision already carries a V1 row, so a
+    # base revision the Runtime canonicalised can leave that row without the authored kind/label.
+    # Repair the row through the guarded patch path instead of building a second V1.
+    tracks = bundle['parent']['config']['tracks']
+    if any(track.get('id') == 'V1' and track.get('kind') == 'visual' and track.get('label') == 'V1' for track in tracks):
+        return
+    if not any(track.get('id') == 'V1' for track in tracks):
+        add(capture_track_create(bundle, 'parent', {'id': 'V1', 'kind': 'visual', 'label': 'V1'}))
+        return
+    before = copy.deepcopy(bundle)
+    after = copy.deepcopy(bundle)
+    for track in after['parent']['config']['tracks']:
+        if track.get('id') == 'V1':
+            track['kind'] = 'visual'
+            track['label'] = 'V1'
+    for command in emit_document_commands(before, after):
+        add(command)
+
+
+ensure_v1_visual_track()
 assert any(track.get('id') == 'V1' and track.get('kind') == 'visual' and track.get('label') == 'V1'
            for track in bundle['parent']['config']['tracks'])
 if case['fixture'] == 'three-products':

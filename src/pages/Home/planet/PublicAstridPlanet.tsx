@@ -129,10 +129,14 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   active?: boolean;
   session: PublicAstridSkySession;
 }) {
-  // Both hosts pass live=false for reduced motion. The embed itself freezes
-  // its simulation in that mode, so we can still reveal its resting frame.
+  // Both hosts pass live=false for reduced motion. The embed does freeze after its
+  // resting frame in that mode, but on a software renderer that one WebGL frame
+  // starves the page's main thread (SwiftShader at 1440×900: three animation frames,
+  // then no timer for the next 30 s; held before its first frame, one 5 s stall).
+  // So reduced motion keeps the graded poster canvases and never boots the engine.
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const canRender = (live || reduced) && typeof WebGL2RenderingContext !== 'undefined';
+  const canRender = live && typeof WebGL2RenderingContext !== 'undefined';
+  const graded = canRender || reduced;
   const stageRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<import('./planetEngine').PlanetEngineAPI | null>(null);
   const [inView, setInView] = useState(true);
@@ -223,7 +227,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [canRender, finished, reduced, session]);
+  }, [graded, finished, reduced, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -347,7 +351,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         '--tune-y': adjustments.y === undefined ? undefined : `${adjustments.y}px`,
       } as CSSProperties}>
       <div className="planet-stage" ref={stageRef}>
-        {!canRender ? <img src={livingPlanetPoster} alt="" /> :
+        {!graded ? <img src={livingPlanetPoster} alt="" /> :
           (!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true">
             {(reduced ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
             <img src={livingPlanetPoster} decoding="sync" alt="" />

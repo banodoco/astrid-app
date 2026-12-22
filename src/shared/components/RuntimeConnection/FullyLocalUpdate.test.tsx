@@ -7,11 +7,16 @@ import { RuntimeConnectionPanel } from './RuntimeConnectionPanel.tsx';
 import { pageLocalUpdate } from '@/shared/lib/updates/updateOperation.ts';
 import renderedManifest from '@/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
 
-const { connectionMock, localCheckMock, originMock } = vi.hoisted(() => ({
+const { connectionMock, localCheckMock, originMock, installerMock } = vi.hoisted(() => ({
   connectionMock: { value: null as unknown },
   localCheckMock: vi.fn(),
   originMock: { value: '' },
+  installerMock: { value: null as unknown },
 }));
+vi.mock('@/shared/lib/updates/useInstallerUpdate.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/lib/updates/useInstallerUpdate.ts')>();
+  return { ...actual, useInstallerUpdate: (connection: never) => installerMock.value ?? actual.useInstallerUpdate(connection) };
+});
 vi.mock('@/integrations/runtime/RuntimeConnectionProvider.tsx', () => ({ useRuntimeConnection: () => connectionMock.value }));
 vi.mock('@/integrations/runtime/connection.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/integrations/runtime/connection.ts')>()),
@@ -47,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  installerMock.value = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -75,6 +81,17 @@ describe('fully-local update guidance', () => {
   });
 
   it('keeps the fully-local hard card on install-command guidance', async () => {
+    // Behind is known from the launcher status; only then does the hard card offer the command.
+    installerMock.value = {
+      health: null, status: null, pending: false, error: null, fresh: false,
+      restartRequired: false, refusalCode: null, updated: null,
+      releaseStatus: {
+        release: 3, app: 'local', servedRelease: 4, servedApp: 'served', behind: true,
+        managedBy: null, installedReleaseKnown: true,
+        resolution: { installedRelease: 3, servedRelease: 4, releaseBehind: true },
+      },
+      installType: 'fully-local', available: false, updateReason: undefined, refresh: async () => {}, start: async () => {},
+    };
     render(<RuntimeConnectionPanel connection={connectionFor({ status: 'update_needed' }, { managedByPinokio: false })} />);
 
     expect(screen.queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();

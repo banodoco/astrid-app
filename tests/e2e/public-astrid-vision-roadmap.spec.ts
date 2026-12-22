@@ -46,7 +46,12 @@ test.describe('desktop hover details', () => {
   test('releases lead into their milestone, with compact hover and keyboard details', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const roadmap = await showRoadmap(page, roadmapVisionFixture());
-    expect(await roadmap.evaluate(element => element.previousElementSibling?.id)).toBe('astrid-vision-standards');
+    // Release 18's Vision rework (4bb381494) folded Pillars + Principles into one "Goals"
+    // chapter inside a new `.astrid-vision-chapters` wrapper, so `#astrid-vision-standards`
+    // is no longer a sibling section. Keep the guarantee that the roadmap follows the
+    // "What guides us" chapter by asserting on the chapter itself.
+    expect(await roadmap.evaluate(element =>
+      element.previousElementSibling?.querySelector('#astrid-vision-standards-title')?.textContent)).toBe('What guides us');
     await expect(page.getByRole('navigation', { name: 'Vision page sections' }).getByRole('link', { name: /Roadmap$/ }))
       .toHaveAttribute('href', '#astrid-vision-roadmap');
     await expect(roadmap.locator('.astrid-roadmap-version')).toHaveText(['0.0', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1.0']);

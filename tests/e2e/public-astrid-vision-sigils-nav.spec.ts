@@ -132,8 +132,14 @@ test('mobile hero gets breathing room and the editorial cues and pillar numbers 
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     const hero = page.locator('#astrid-vision-manifesto');
     const heroPadding = await hero.evaluate(el => Number.parseFloat(getComputedStyle(el).paddingTop));
-    if (width === 390) expect(heroPadding).toBeGreaterThanOrEqual(34);
-    else expect(heroPadding).toBeLessThan(20);
+    // The phone hero clears the sticky bar by its own 26px pad, then the planet
+    // reserves a full row below the copy (PublicAstridPlanet.css, <=960px).
+    if (width === 390) {
+      expect(heroPadding).toBe(26);
+      const copyTop = await page.locator('.astrid-vision-hero-copy').evaluate(el => el.getBoundingClientRect().top);
+      const barBottom = await page.locator('.astrid-vision > .astrid-vision-bar').evaluate(el => el.getBoundingClientRect().bottom);
+      expect(copyTop - barBottom).toBeGreaterThanOrEqual(26);
+    } else expect(heroPadding).toBeLessThan(20);
     const pixelNumbers = page.locator('.astrid-vision-pillar-number');
     await expect(pixelNumbers).toHaveCount(4);
     await expect(pixelNumbers.first()).toHaveCSS('font-family', /Departure Mono/);

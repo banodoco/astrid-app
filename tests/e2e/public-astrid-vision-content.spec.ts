@@ -173,8 +173,10 @@ test('every chapter, Help us included, opens with one shared rule, pixel eyebrow
   const content = await pinnedFeed(page, request);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-  const heads = page.locator('.astrid-vision-north-star > .astrid-vision-section-head, .astrid-vision-standards > .astrid-vision-section-head, .astrid-vision-roadmap > .astrid-vision-section-head, .astrid-vision-parts > .astrid-vision-section-head, .astrid-vision-projects > .astrid-vision-section-head, .astrid-vision-contribute');
-  await expect(heads).toHaveCount(content.roadmap ? 4 : 3);
+  // Goals, Roadmap and Help are the chapters that open a destination. The
+  // principle list is a sub-section of Goals, so its second heading is not one.
+  const heads = page.locator('.astrid-vision-north-star > .astrid-vision-section-head, .astrid-vision-roadmap > .astrid-vision-section-head, .astrid-vision-parts > .astrid-vision-section-head, .astrid-vision-projects > .astrid-vision-section-head, .astrid-vision-contribute');
+  await expect(heads).toHaveCount(content.roadmap ? 3 : 2);
   const styles = await heads.evaluateAll(elements => elements.map(element => {
     const css = getComputedStyle(element);
     // Only the chapters that open a destination carry a pixel eyebrow: the
@@ -195,8 +197,16 @@ test('every chapter, Help us included, opens with one shared rule, pixel eyebrow
       width: box.width,
     };
   }));
-  expect(styles.every(s => s.topStyle === 'solid' && s.topWidth === '1px' && s.bottomWidth === '0px')).toBeTruthy();
-  expect(new Set(styles.map(s => s.topColor)).size).toBe(1);
+  // Each chapter opens with exactly one shared rule: the wrapping chapter panel
+  // carries it, and no chapter head adds a second one of its own.
+  expect(styles.every(s => s.topStyle === 'none' && s.topWidth === '0px' && s.bottomWidth === '0px')).toBeTruthy();
+  const panels = page.locator('.astrid-vision-chapters, .astrid-vision-roadmap');
+  await expect(panels).toHaveCount(content.roadmap ? 2 : 1);
+  const panelRules = await panels.evaluateAll(elements => elements.map(element => {
+    const css = getComputedStyle(element);
+    return { style: css.borderTopStyle, width: css.borderTopWidth, color: css.borderTopColor };
+  }));
+  expect(panelRules.every(rule => rule.style === 'solid' && rule.width === '1px')).toBeTruthy();
   expect(new Set(styles.map(s => s.paddingTop)).size).toBe(1);
   expect(new Set(styles.map(s => s.headingSize)).size).toBe(1);
   const eyebrows = styles.filter(s => s.eyebrowFont);

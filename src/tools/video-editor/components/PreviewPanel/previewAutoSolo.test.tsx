@@ -13,8 +13,11 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import {
+  getPreviewPlaybackPreferences,
   isPreviewPanelAudible,
   resetPreviewPlaybackPreferencesForTests,
+  setPreviewPlaybackPreferences,
+  STANDALONE_PREVIEW_PANEL_ID,
 } from '@/tools/video-editor/components/PreviewPanel/previewPlaybackPreferences.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types';
 
@@ -73,7 +76,7 @@ function makeConfig(label: string, hold = 1, fps = 30): ResolvedTimelineConfig {
   } as ResolvedTimelineConfig;
 }
 
-function renderPreview({ config = makeConfig('auto-solo'), audible }: { config?: ResolvedTimelineConfig; audible?: boolean } = {}) {
+function renderPreview({ config = makeConfig('auto-solo'), audible, panelId }: { config?: ResolvedTimelineConfig; audible?: boolean; panelId?: string } = {}) {
   const playerContainerRef = createRef<HTMLDivElement>();
   const view = render(
     <RemotionPreview
@@ -81,6 +84,7 @@ function renderPreview({ config = makeConfig('auto-solo'), audible }: { config?:
       onTimeUpdate={vi.fn()}
       playerContainerRef={playerContainerRef}
       audible={audible}
+      panelId={panelId}
     />,
   );
   return view;
@@ -100,20 +104,20 @@ afterEach(() => {
 });
 
 describe('isPreviewPanelAudible', () => {
-  it('stays audible while no panel holds focus, so a single-player editor is never silent', () => {
-    expect(isPreviewPanelAudible(null, 'preview:main')).toBe(true);
-    expect(isPreviewPanelAudible(undefined, 'preview:side')).toBe(true);
+  it('is audible only for the panel the caller resolved as focused', () => {
+    expect(isPreviewPanelAudible('preview:main', 'preview:main')).toBe(true);
+    expect(isPreviewPanelAudible('preview:main', 'preview:side')).toBe(false);
   });
 
-  it('is audible only for the focused panel', () => {
-    expect(isPreviewPanelAudible('preview:side', 'preview:side')).toBe(true);
-    expect(isPreviewPanelAudible('preview:side', 'preview:main')).toBe(false);
+  it('is audible for no panel while no resolved focus is given, never for every panel', () => {
+    expect(isPreviewPanelAudible(null, 'preview:main')).toBe(false);
+    expect(isPreviewPanelAudible(undefined, 'preview:side')).toBe(false);
   });
 });
 
 describe('RemotionPreview auto-solo', () => {
   it('mounts a non-focused player silent without unmounting it', () => {
-    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ volume: 0.4, muted: false }));
+    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ [STANDALONE_PREVIEW_PANEL_ID]: { volume: 0.4, muted: false } }));
     resetPreviewPlaybackPreferencesForTests();
 
     renderPreview({ audible: false });
@@ -122,7 +126,7 @@ describe('RemotionPreview auto-solo', () => {
   });
 
   it('mounts the focused player at the viewer level', () => {
-    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ volume: 0.4, muted: false }));
+    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ [STANDALONE_PREVIEW_PANEL_ID]: { volume: 0.4, muted: false } }));
     resetPreviewPlaybackPreferencesForTests();
 
     renderPreview({ audible: true });
@@ -131,7 +135,7 @@ describe('RemotionPreview auto-solo', () => {
   });
 
   it('unmutes the player when focus moves back to it, and mutes it again when focus leaves', () => {
-    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ volume: 0.4, muted: false }));
+    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ [STANDALONE_PREVIEW_PANEL_ID]: { volume: 0.4, muted: false } }));
     resetPreviewPlaybackPreferencesForTests();
 
     const config = makeConfig('auto-solo-focus');
@@ -154,5 +158,23 @@ describe('RemotionPreview auto-solo', () => {
       );
     });
     expect(handle.mute).toHaveBeenCalled();
+  });
+
+  it('keeps two side-by-side players on their own volume, mute and speed', () => {
+    renderPreview({ panelId: 'preview:main' });
+    renderPreview({ panelId: 'preview:side' });
+    expect(playerPropsHistory).toHaveLength(2);
+
+    act(() => {
+      setPreviewPlaybackPreferences('preview:main', { volume: 0.2, muted: true });
+      setPreviewPlaybackPreferences('preview:side', { volume: 0.9, rate: 1.5 });
+    });
+
+    // The first player follows its own change; the second is untouched and still audible.
+    expect(playerHandles[0]!.mute).toHaveBeenCalled();
+    expect(playerHandles[1]!.mute).not.toHaveBeenCalled();
+    expect(playerHandles[1]!.setVolume).toHaveBeenCalledWith(0.9);
+    expect(getPreviewPlaybackPreferences('preview:main')).toMatchObject({ volume: 0.2, muted: true, rate: 1 });
+    expect(getPreviewPlaybackPreferences('preview:side')).toMatchObject({ volume: 0.9, muted: false, rate: 1.5 });
   });
 });

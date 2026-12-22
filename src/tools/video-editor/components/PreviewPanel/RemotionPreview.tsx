@@ -27,6 +27,7 @@ import { PREVIEW_FULLSCREEN_ATTRIBUTE, usePreviewFullscreen } from './usePreview
 import {
   getPreviewPlaybackPreferences,
   setPreviewPlaybackPreferences,
+  STANDALONE_PREVIEW_PANEL_ID,
   togglePreviewMuted,
   usePreviewPlaybackPreferences,
 } from './previewPlaybackPreferences.ts';
@@ -168,6 +169,12 @@ interface RemotionPreviewProps {
    * declared adaptation constraints drive it (`RS1.2`); a standalone preview
    * that belongs to no panel definition keeps the default floor.
    */
+  /**
+   * Plan 24 `R1.16` — the panel whose volume, mute and speed this player owns. Each live
+   * player keeps its own, so two side-by-side players never share one slider. A player
+   * outside any panel registry keeps the standalone default.
+   */
+  panelId?: string;
   minHeightPx?: number;
 }
 
@@ -178,7 +185,7 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
@@ -497,14 +504,14 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 
   // Listening and watching preferences belong to the viewer, not the timeline: they reach only
   // this Player (which scales every clip's own level), never the timeline's levels or an export.
-  const playback = usePreviewPlaybackPreferences();
+  const playback = usePreviewPlaybackPreferences(panelId);
   // Plan 24 `LW-4` — auto-solo: the viewer's own volume/mute reach only the panel the
   // artist is working in. A non-focused live player stays silent (muted) while keeping
   // its decoder, frame and state, so two side-by-side players never both sound.
   const desiredVolume = audible ? playback.volume : 0;
   const desiredMuted = !audible || playback.muted;
   const [initialAudio] = useState(() => {
-    const { volume, muted } = getPreviewPlaybackPreferences();
+    const { volume, muted } = getPreviewPlaybackPreferences(panelId);
     return { volume, muted };
   });
   const [initialAudible] = useState(audible);
@@ -593,9 +600,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       const { fps } = metadataRef.current;
       const step = (seconds: number) => seek(Math.max(0, (player?.getCurrentFrame() ?? 0) / fps + seconds));
       const nudgeVolume = (delta: number) => {
-        const { volume, muted } = getPreviewPlaybackPreferences();
+        const { volume, muted } = getPreviewPlaybackPreferences(panelId);
         const next = Math.min(1, Math.max(0, (muted ? 0 : volume) + delta));
-        setPreviewPlaybackPreferences({ volume: next, muted: next === 0 });
+        setPreviewPlaybackPreferences(panelId, { volume: next, muted: next === 0 });
       };
       switch (event.key.length === 1 ? event.key.toLowerCase() : event.key) {
         case 'Escape':
@@ -607,7 +614,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           togglePlayPause();
           break;
         case 'm':
-          togglePreviewMuted();
+          togglePreviewMuted(panelId);
           break;
         case 'ArrowLeft':
           step(-FULLSCREEN_SEEK_SECONDS);
@@ -700,6 +707,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 
   const transportControls = (
     <PreviewTransport
+      panelId={panelId}
       playerRef={playerRef}
       fps={metadata.fps}
       durationInFrames={metadata.durationInFrames}

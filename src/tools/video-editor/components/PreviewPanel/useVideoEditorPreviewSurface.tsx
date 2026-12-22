@@ -142,10 +142,12 @@ export function useVideoEditorPreviewSurface({
   }, [store, panelId]);
 
   // Plan 24 `LW-4` — auto-solo. Only the panel holding focus is audible; every other
-  // live player stays silent but keeps decoding its frame and its own state. A panel
-  // nobody has focused yet stays audible, so a single-player editor is never silent.
+  // live player stays silent but keeps decoding its frame and its own state.
+  // Plan 24 `R1.16` — with nothing focused yet, or after the focused player is removed,
+  // the primary panel holds focus, so exactly one player sounds instead of every player
+  // sounding while focus is null.
   const focusedPanelId = useSafeTimelineStoreValue((state) => state.focusedPanelId);
-  const audible = isPreviewPanelAudible(focusedPanelId, panelId);
+  const audible = isPreviewPanelAudible(focusedPanelId ?? PANEL_PREVIEW_MAIN, panelId);
 
   const portal = useMemo(() => {
     // `removed` is the only state that ends a panel's life, so it is the only
@@ -180,6 +182,7 @@ export function useVideoEditorPreviewSurface({
           initialTime={currentTime}
           onTimeUpdate={(time) => onPreviewTimeUpdate(panelId, time)}
           playerContainerRef={playerContainerRef}
+          panelId={panelId}
           audible={audible}
         />
       </div>,

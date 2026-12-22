@@ -78,10 +78,24 @@ export function usePanelIdsFrom(registry: PanelSlotRegistryApi | null): readonly
   return useMemo(() => snapshot.panels.map((panel) => panel.panelId), [snapshot]);
 }
 
+/**
+ * The same read, against a registry the caller owns. A caller with no registry
+ * reads an empty list rather than throwing, so a surface that may render
+ * without a provider can still subscribe (Plan 24 `R1.15`).
+ */
+export function usePanelSnapshotsFrom(
+  registry: PanelSlotRegistryApi | null,
+): readonly PanelSlotSnapshot[] {
+  return useSyncExternalStore(
+    registry ? registry.subscribe : NOOP_SUBSCRIBE,
+    registry ? registry.getSnapshot : emptySnapshot,
+    registry ? registry.getSnapshot : emptySnapshot,
+  ).panels;
+}
+
 /** The registry snapshot, for callers that need more than the ids. */
 export function usePanelSnapshots(): readonly PanelSlotSnapshot[] {
-  const registry = usePanelRegistry();
-  return useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot).panels;
+  return usePanelSnapshotsFrom(usePanelRegistry());
 }
 
 /** Persistent per-panel player handles (Plan 24 `LW-2` §2). */

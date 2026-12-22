@@ -86,6 +86,13 @@ let __playback = {
   focusedPanelId: PANEL_PREVIEW_MAIN as string | null,
   formatTime: (time: number) => `${time.toFixed(1)}s`,
 };
+
+/**
+ * The shell's declared playable panel (Plan 24 `R1.13`), the top-level store
+ * field `resolvePlayablePanelId` falls back to before the artist has clicked
+ * anything. `preview:main` is what the shell registers here.
+ */
+let __playablePanelId: string | null = PANEL_PREVIEW_MAIN;
 const __playbackListeners = new Set<() => void>();
 /** The bridge publishes its registry-backed seek resolver here (Plan 24 RS1.5). */
 let __focusedPreviewResolver: (() => PreviewHandle | null) | null = null;
@@ -97,6 +104,36 @@ function __setPlaybackTime(currentTime: number) {
   __getCurrentTime.mockReturnValue(currentTime);
   __playbackListeners.forEach((listener) => listener());
 }
+
+/**
+ * The provider store the shell's own readers resolve: the seek bridge
+ * (`RS1.5`/`R1.13`), the panel hosts and the layout operations all read it
+ * through the safe reader. One stable object, so an effect that lists it as a
+ * dependency does not re-run on every render, whose `getState()` reports the
+ * live module-level fixtures above.
+ */
+const __storeApi = {
+  getState: () => ({
+    playback: __playback,
+    // Plan 24 `RS1.7` — the store owns focus at the top level (the seek bridge
+    // reads `getState().focusedPanelId`); `playback.focusedPanelId` is only the
+    // mirror slice.
+    focusedPanelId: __playback.focusedPanelId,
+    setFocusedPanelId: (panelId: string | null) => {
+      __playback = { ...__playback, focusedPanelId: panelId };
+    },
+    // Plan 24 `R1.13` — the shell's declared playable panel, published by the
+    // bridge and read back through `resolvePlayablePanelId`.
+    playablePanelId: __playablePanelId,
+    setPlayablePanelId: (panelId: string | null) => {
+      __playablePanelId = panelId;
+    },
+    focusedPreviewResolver: __focusedPreviewResolver,
+    setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => {
+      __focusedPreviewResolver = resolve;
+    },
+  }),
+};
 
 /** Stable op spies, so tests can assert what a rendered control actually calls. */
 const __editorOps = {
@@ -182,34 +219,31 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
         () => selector(__playback),
       );
     },
-    useTimelineStoreApi: () => ({
-      getState: () => ({
-        playback: __playback,
-        // Plan 24 `RS1.7` — the store owns focus at the top level (the seek
-        // bridge reads `getState().focusedPanelId`); `playback.focusedPanelId`
-        // is only the mirror slice.
-        focusedPanelId: __playback.focusedPanelId,
-        setFocusedPanelId: (panelId: string | null) => {
-          __playback = { ...__playback, focusedPanelId: panelId };
-        },
-        focusedPreviewResolver: __focusedPreviewResolver,
-        setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => {
-          __focusedPreviewResolver = resolve;
-        },
-      }),
-    }),
-    // useDataLanes reads the provider-scoped item host through this; no store means no host.
-    useTimelineStoreApiSafe: () => null,
+    useTimelineStoreApi: () => __storeApi,
+    // The shell mounts a real `TimelineStoreProvider`, so its readers resolve
+    // the store above; a consumer that reads it through the safe reader (the
+    // seek bridge, the panel hosts, the layout operations) must find it.
+    useTimelineStoreApiSafe: () => __storeApi,
     useProposalRuntimeFromStoreSafe: () => null,
     useProposalImportDiagnosticsFromStoreSafe: () => null,
-    // No provider store is mounted in this harness, so the safe reader applies
-    // the selector to a stand-in state carrying the one slice the focused-handle
-    // hook reads, and keeps its documented null contract for every other slice
-    // (matches `useTimelineStoreApiSafe: () => null`). Focus *resolution* is not
-    // mocked: the real hook still resolves the panel through the shell's own
-    // registry, which is the path this file exists to exercise.
-    useSafeTimelineStoreValue: (selector: (state: { focusedPanelId: string | null }) => unknown) =>
-      selector({ focusedPanelId: __playback.focusedPanelId }) ?? null,
+    // The safe reader applies the selector to a stand-in state carrying the two
+    // slices the focused-handle hook reads (the store API above supplies the
+    // rest), and keeps its documented null contract for every other slice.
+    // Focus *resolution* is not mocked: the real hook still resolves the panel
+    // through the shell's own registry, which is the path this file exists to
+    // exercise.
+    resolvePlayablePanelId: (state: {
+      focusedPanelId: string | null;
+      playablePanelId: string | null;
+    }) => state.focusedPanelId ?? state.playablePanelId,
+    useSafeTimelineStoreValue: (selector: (state: {
+      focusedPanelId: string | null;
+      playablePanelId: string | null;
+    }) => unknown) =>
+      selector({
+        focusedPanelId: __playback.focusedPanelId,
+        playablePanelId: __playablePanelId,
+      }) ?? null,
     // RS1.6 proof mounts the real `TimelineCanvas` inside the shell, so the two
     // store readers the canvas owns must resolve here too. Mutable adapters keep
     // the shapes the canvas reads; nothing about the shell's path changes.

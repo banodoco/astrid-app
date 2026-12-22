@@ -29,6 +29,7 @@ import {
   getFullBoundsFromVisibleBounds,
   getVisibleBoundsFromCrop,
   getVisibleClipIds,
+  layoutsAgree,
   MAX_CROP_FRACTION,
   MIN_CLIP_SIZE,
   normalizeCropValues,
@@ -286,9 +287,20 @@ function OverlayEditorComponent({
     };
   }, [compositionHeight, compositionWidth, playerContainerRef]);
 
+  // The layout is a measurement of the player box, and the effect is its
+  // subscription. `markLayoutEffect` is a diagnostic recorder, not an input:
+  // listing it re-subscribes (and re-measures) whenever that callback's
+  // identity changes, and a fresh `{left, top, width, height}` per run turns
+  // that into an unbounded render loop. Only `computeLayout` — which already
+  // carries the container ref and the composition size — may re-run this.
   useEffect(() => {
     markLayoutEffect();
-    const updateLayout = () => setLayout(computeLayout());
+    const updateLayout = () => {
+      const measured = computeLayout();
+      // A re-measure that agrees with the current layout is not a change;
+      // writing it would still schedule a render for nothing.
+      setLayout((current) => (layoutsAgree(current, measured) ? current : measured));
+    };
 
     updateLayout();
     window.addEventListener('resize', updateLayout);
@@ -302,7 +314,8 @@ function OverlayEditorComponent({
       window.removeEventListener('resize', updateLayout);
       observer?.disconnect();
     };
-  }, [computeLayout, markLayoutEffect, playerContainerRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- markLayoutEffect is a diagnostic recorder, not an effect input; the container ref is already a `computeLayout` dependency.
+  }, [computeLayout]);
 
   const finishDrag = useCallback((pointerId: number | null) => {
     const state = dragState.current;

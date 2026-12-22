@@ -2,7 +2,7 @@ import { useDataLanes } from '@/tools/video-editor/data-kinds/useDataLanes.ts';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors';
 import { useDataKindRegistrySnapshot } from '@/tools/video-editor/data-kinds/DataKindRegistryContext.tsx';
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { CommandPalette } from '@/tools/video-editor/components/CommandPalette/CommandPalette.tsx';
 import { Images, Loader2, Maximize2, Sparkles } from 'lucide-react';
 import { VIDEO_EDITOR_THEME_VARS } from '@/tools/video-editor/lib/themeTokens.ts';
@@ -22,6 +22,7 @@ import { usePanesStore } from '@/shared/state/panesStore.ts';
 import { useAgentChatActions, useOptionalAgentChatBridge } from '@/shared/contexts/AgentChatContext.tsx';
 import { PreviewPanel } from '@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx';
 import { usePreviewPanelMetadata } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { PropertiesPanel } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx';
 import { ExtensionManager } from '@/tools/video-editor/components/ExtensionManager';
 import {
@@ -124,9 +125,23 @@ function PlaybackTimecode() {
   return <>{formatTime(currentTime)}</>;
 }
 
-function PlaybackSlider({ max, onUserSeek }: { max: number; onUserSeek?: () => void }) {
+/**
+ * The playhead control under the picture.
+ *
+ * It moves the playhead of the panel it sits under — the shell's main preview —
+ * rather than asking the store for a live command target. On a phone the dock's
+ * Inspector or Extensions tab hides that panel through the registry (`RS1.10`)
+ * and the store's focus and playable target are cleared with it (`R1.15`), but
+ * this row still belongs to that picture, and scrubbing is what brings it back
+ * (`onUserSeek`): a gesture on the playhead must reach its player in the same
+ * press that restores it, never be dropped as a command to "nobody".
+ */
+function PlaybackSlider({ max, onUserSeek, previewRef }: {
+  max: number;
+  onUserSeek?: () => void;
+  previewRef?: RefObject<PreviewHandle>;
+}) {
   const currentTime = useTimelinePlaybackSelector((playback) => playback.currentTime);
-  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
 
   return (
     <Slider
@@ -137,7 +152,7 @@ function PlaybackSlider({ max, onUserSeek }: { max: number; onUserSeek?: () => v
       // The slider reports only the person's drags and keys, never playback moving `value`.
       onValueChange={(value) => {
         onUserSeek?.();
-        previewRef.current?.seek(value);
+        previewRef?.current?.seek(value);
       }}
     />
   );
@@ -1296,7 +1311,11 @@ function TimelineEditorShellCoreComponent({
                   <PlaybackTimecode />
                 </span>
                 <div className="min-w-0 flex-1 px-3">
-                  <PlaybackSlider max={Math.max(1, totalSeconds)} onUserSeek={showVideoForUserSeek} />
+                  <PlaybackSlider
+                    max={Math.max(1, totalSeconds)}
+                    onUserSeek={showVideoForUserSeek}
+                    previewRef={previewSurface.previewRef}
+                  />
                 </div>
               </div>
             </div>
@@ -1402,7 +1421,7 @@ function TimelineEditorShellCoreComponent({
                   {/* Pointer layouts scrub on the adjacent timeline, as the
                       main preview does; touch keeps a larger scrub target. */}
                   {touchChrome && <div className="shrink-0 border-t border-border px-3 py-2">
-                    <PlaybackSlider max={Math.max(1, totalSeconds)} />
+                    <PlaybackSlider max={Math.max(1, totalSeconds)} previewRef={previewSurface.previewRef} />
                   </div>}
                 </>,
               }}

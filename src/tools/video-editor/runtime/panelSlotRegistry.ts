@@ -578,6 +578,16 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       removedIds.delete(panelId);
       const entry = ensureEntry(panelId);
       if (!entry) return instance;
+      // R1.29 — a repeat registration is not a change. The catalog hands back
+      // the instance the id is already bound to, the host node already exists
+      // and its slot is already placed, so no field a snapshot exposes has
+      // moved. Notifying anyway would re-render every subscriber, and a caller
+      // that registers from an effect whose dependencies include a callback the
+      // parent recreates per render (the shell's overlay seam, a StrictMode
+      // double-invoke) would then never settle.
+      const changed = entry.instance !== instance
+        || entry.hostNode === null
+        || (entry.slotNode !== null && entry.hostNode.parentNode !== entry.slotNode);
       // RS1.21 — bind the instance before notifying, so no subscriber can
       // observe a live panel whose instance is still null.
       entry.instance = instance;
@@ -589,7 +599,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       if (entry.hostNode && entry.slotNode && entry.hostNode.parentNode !== entry.slotNode) {
         placePanelNode(entry.hostNode, entry.slotNode);
       }
-      notify();
+      if (changed) notify();
       return instance;
     },
 

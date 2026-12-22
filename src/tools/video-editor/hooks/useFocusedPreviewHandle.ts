@@ -15,7 +15,7 @@
 import type { RefObject } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { resolvePlayablePanelId, useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
-import { useOptionalPanelRegistry, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { useOptionalPanelRegistry, usePanelSnapshotsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 
 /**
  * A stable, never-null player ref for callers that must keep calling
@@ -39,8 +39,11 @@ export function useFocusedPreviewHandle(): FocusedPreviewHandle | null {
   // Plan 24 `R1.15` — subscribe to registry changes so a panel hidden (or
   // removed) after it took focus stops resolving this render, before the
   // bridge's store-clearing effect has run. Without this, a transport key
-  // pressed in that window would command a player nobody can see.
-  usePanelSnapshots();
+  // pressed in that window would command a player nobody can see. The
+  // subscription is optional, so a standalone surface — this hook with no
+  // provider, per its null contract — reads an empty registry instead of
+  // throwing.
+  usePanelSnapshotsFrom(registry);
   if (!panelId || !registry) {
     return null;
   }

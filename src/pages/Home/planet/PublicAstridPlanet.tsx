@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { PublicAstridSkySceneSnapshot, PublicAstridSkySession } from '../publicAstridSkySession';
+import { hasSoftwareWebGLRenderer } from './planetRenderer';
 import './PublicAstridPlanet.css';
 
 // Bake /living-planet/index.html?embed&angle=-122&zoom=2.40&hour=16&v=15 at 1800×1600, DPR 1, transparent and uncropped.
@@ -133,10 +134,14 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   // resting frame in that mode, but on a software renderer that one WebGL frame
   // starves the page's main thread (SwiftShader at 1440×900: three animation frames,
   // then no timer for the next 30 s; held before its first frame, one 5 s stall).
-  // So reduced motion keeps the graded poster canvases and never boots the engine.
+  // A software WebGL renderer starves the thread the same way even with live motion,
+  // so reduced motion and software renderers both keep the graded poster canvases and
+  // never boot the engine; hardware GPUs keep the live engine.
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const canRender = live && typeof WebGL2RenderingContext !== 'undefined';
-  const graded = canRender || reduced;
+  const softwareRenderer = hasSoftwareWebGLRenderer();
+  const poster = reduced || softwareRenderer;
+  const canRender = live && typeof WebGL2RenderingContext !== 'undefined' && !softwareRenderer;
+  const graded = canRender || poster;
   const stageRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<import('./planetEngine').PlanetEngineAPI | null>(null);
   const [inView, setInView] = useState(true);
@@ -197,7 +202,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     }
     const show = (sample: ImageBitmap) => {
       if (disposed) return;
-      const layers = reduced ? calm : diffusion;
+      const layers = poster ? calm : diffusion;
       const sky = session.getSnapshot();
       const paint = (snapshot: PublicAstridSkySceneSnapshot) => {
         layers.forEach(([cols, noise, step], index) => {
@@ -233,7 +238,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [canRender, graded, finished, reduced, session]);
+  }, [canRender, graded, finished, poster, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -359,7 +364,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       <div className="planet-stage" ref={stageRef}>
         {!graded ? <img src={livingPlanetPoster} alt="" /> :
           (!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true">
-            {(reduced ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
+            {(poster ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
             <img src={livingPlanetPoster} decoding="sync" alt="" />
           </div>}
       </div>

@@ -55,14 +55,24 @@ const chromeState = {
   startRender: vi.fn(async () => undefined),
 };
 
-const previewRef = {
-  current: {
-    seek: vi.fn(),
-    play: vi.fn(),
-    pause: vi.fn(),
-    togglePlayPause: vi.fn(),
-    isPlaying: false,
-  },
+/**
+ * Plan 24 `R1.14` — the player the shell publishes as `focusedPreviewResolver`
+ * on the provider-scoped store. The command facade resolves through the store,
+ * not a `PanelRegistryProvider` descendant: `useVideoEditorCommands` is exported
+ * for custom shells whose command surface is a provider-level sibling of the
+ * shell, so a registry-only resolution would silently no-op for them. The
+ * obsolete store `playback.previewRef` is gone; this is the new safe reader.
+ */
+const playerApi = {
+  seek: vi.fn(),
+  play: vi.fn(),
+  pause: vi.fn(),
+  togglePlayPause: vi.fn(),
+  toggleFullscreen: vi.fn(),
+  isPlaying: false,
+};
+const storeApi = {
+  getState: () => ({ focusedPreviewResolver: () => playerApi }),
 };
 
 vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext', () => ({
@@ -85,13 +95,14 @@ vi.mock('@/tools/video-editor/hooks/timelineStore', () => ({
   useTimelineDataSelector: (selector: (state: typeof timelineState) => unknown) => selector(timelineState),
   useTimelineOpsSelector: (selector: (state: typeof opsState) => unknown) => selector(opsState),
   useTimelineChromeSelector: (selector: (state: typeof chromeState) => unknown) => selector(chromeState),
-  useTimelinePlaybackSelector: (selector: (state: { currentTime: number; previewRef: typeof previewRef }) => unknown) => (
-    selector({ currentTime: 2.5, previewRef })
+  useTimelinePlaybackSelector: (selector: (state: { currentTime: number }) => unknown) => (
+    selector({ currentTime: 2.5 })
   ),
+  useTimelineStoreApiSafe: () => storeApi,
 }));
 
 vi.mock('@/tools/video-editor/sequence.ts', async () => {
-  const actual = await vi.importActual<typeof import('@/tools/video-editor/sequence.ts')>('@/tools/video-editor/sequence.ts');
+  const actual = await vi.importActual<Record<string, unknown>>('@/tools/video-editor/sequence.ts');
   return {
     ...actual,
     applySequenceDraftToTimeline,
@@ -111,6 +122,9 @@ function HookProbe() {
       <button type="button" onClick={() => commands.selectClip('clip-9')}>select</button>
       <button type="button" onClick={() => commands.replaceTimelineConfig({ ...timeline.config!, clips: [{ id: 'clip-9', track: 'V1', at: 0, clipType: 'text', hold: 2 }] })}>replace</button>
       <button type="button" onClick={() => commands.seek(4)}>seek</button>
+      <button type="button" onClick={() => commands.play()}>play</button>
+      <button type="button" onClick={() => commands.pause()}>pause</button>
+      <button type="button" onClick={() => commands.togglePlayPause()}>toggle</button>
       <button
         type="button"
         onClick={() => {
@@ -131,7 +145,10 @@ describe('public browser hooks', () => {
     applySequenceDraftToTimeline.mockReset();
     opsState.selectClip.mockClear();
     opsState.applyEdit.mockClear();
-    previewRef.current.seek.mockClear();
+    playerApi.seek.mockClear();
+    playerApi.play.mockClear();
+    playerApi.pause.mockClear();
+    playerApi.togglePlayPause.mockClear();
   });
 
   it('exposes supported host and timeline data for custom browser shells', async () => {
@@ -163,6 +180,9 @@ describe('public browser hooks', () => {
       screen.getByRole('button', { name: 'select' }).click();
       screen.getByRole('button', { name: 'replace' }).click();
       screen.getByRole('button', { name: 'seek' }).click();
+      screen.getByRole('button', { name: 'play' }).click();
+      screen.getByRole('button', { name: 'pause' }).click();
+      screen.getByRole('button', { name: 'toggle' }).click();
       screen.getByRole('button', { name: 'sequence' }).click();
     });
 
@@ -178,7 +198,12 @@ describe('public browser hooks', () => {
       selectedTrackId: 'V1',
       semantic: undefined,
     });
-    expect(previewRef.current.seek).toHaveBeenCalledWith(4);
+    // Playback commands reach the provider's mounted player through the store
+    // resolver, from a caller that mounts no panel registry of its own.
+    expect(playerApi.seek).toHaveBeenCalledWith(4);
+    expect(playerApi.play).toHaveBeenCalledTimes(1);
+    expect(playerApi.pause).toHaveBeenCalledTimes(1);
+    expect(playerApi.togglePlayPause).toHaveBeenCalledTimes(1);
     expect(applySequenceDraftToTimeline).toHaveBeenCalledWith(
       timelineState.data.config,
       timelineState.data.registry,

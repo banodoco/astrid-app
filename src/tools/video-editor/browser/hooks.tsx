@@ -13,8 +13,8 @@ import {
   useTimelineDataSelector,
   useTimelineOpsSelector,
   useTimelinePlaybackSelector,
+  useTimelineStoreApiSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
-import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import type {
   VideoEditorAssetResolver,
   VideoEditorExporter,
@@ -199,7 +199,14 @@ export function useVideoEditorCommands(): VideoEditorCommands {
     reloadFromServer: state.reloadFromServer,
     startRender: state.startRender,
   }), shallow);
-  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
+  // Plan 24 `R1.14` — the public command facade addresses the provider's
+  // player, not a panel-registry descendant. It is exported for custom shells
+  // whose command surface is a provider-level sibling of the shell and so sits
+  // outside any `PanelRegistryProvider`. The store is provider-scoped and the
+  // shell publishes `focusedPreviewResolver` onto it, so every command resolves
+  // at call time: correct across focus moves and remounts, and never a silent
+  // `NO_PREVIEW_REF` no-op while a player is mounted.
+  const store = useTimelineStoreApiSafe();
   const currentTime = useTimelinePlaybackSelector((state) => state.currentTime);
 
   const replaceTimelineConfig: VideoEditorCommands['replaceTimelineConfig'] = (nextConfig, options) => {
@@ -235,16 +242,16 @@ export function useVideoEditorCommands(): VideoEditorCommands {
       ops.setSelectedTrackId(trackId);
     },
     seek: (time) => {
-      previewRef.current?.seek(Math.max(0, time));
+      store?.getState().focusedPreviewResolver?.()?.seek(Math.max(0, time));
     },
     play: () => {
-      previewRef.current?.play();
+      store?.getState().focusedPreviewResolver?.()?.play();
     },
     pause: () => {
-      previewRef.current?.pause();
+      store?.getState().focusedPreviewResolver?.()?.pause();
     },
     togglePlayPause: () => {
-      previewRef.current?.togglePlayPause();
+      store?.getState().focusedPreviewResolver?.()?.togglePlayPause();
     },
     undo: chrome.undo,
     redo: chrome.redo,

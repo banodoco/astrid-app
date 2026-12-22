@@ -33,7 +33,6 @@ import { TimelineEditor } from '@/tools/video-editor/components/TimelineEditor/T
 import { CREATE_ANIMATION_PROMPT } from '@/tools/video-editor/components/TimelineEditor/TimelineCreateTools.tsx';
 import { TimelineErrorBoundary } from '@/tools/video-editor/components/TimelineEditor/TimelineErrorBoundary.tsx';
 import {
-  resolvePlayablePanelId,
   useTimelineChromeContext,
   useTimelineEditorData,
   useTimelineEditorOps,
@@ -64,10 +63,11 @@ import {
   PANEL_TIMELINE,
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
+import { TimelineSeekTargetBridge } from '@/tools/video-editor/runtime/TimelineSeekTargetBridge.tsx';
 import { HostContributionErrorBoundary } from '@/tools/video-editor/runtime/ContributionErrorBoundary.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
@@ -358,57 +358,6 @@ function ShellKeyboardShortcuts({
       timelineStore.getState().playback.currentTime + deltaSeconds,
     )),
   });
-  return null;
-}
-/**
- * Plan 24 `RS1.5` / `R1.13` — publish the shell's playable panel to the
- * App-local store, so the timeline synchroniser (which runs above this
- * provider) and the resolver can seek the mounted player on a ruler click or a
- * cursor drag.
- *
- * The shell also declares its own preview panel as the initial playable target
- * here, so a freshly mounted editor is controllable before the artist has
- * interacted with any panel: `focusedPanelId` alone records demonstrated
- * interaction and would otherwise leave the resolver answering `null`.
- *
- * Mounted inside the registry provider on purpose, for the same reason the
- * transport shortcuts are: the resolver has to read the registry, and React
- * context only flows down. The resolver reads the target at call time, so it
- * stays correct when focus moves without re-registering.
- */
-function TimelineSeekTargetBridge(): null {
-  const store = useTimelineStoreApi();
-  const registry = useOptionalPanelRegistry();
-  const panels = usePanelSnapshots();
-  // Plan 24 `R1.13` — the shell's declared playable panel, re-read whenever the
-  // registry changes (`panels` drives the re-render). `null` outside the shell.
-  const hasMainPreview = registry?.has(PANEL_PREVIEW_MAIN) ?? false;
-  useEffect(() => {
-    if (!registry) return;
-    store.getState().setPlayablePanelId(hasMainPreview ? PANEL_PREVIEW_MAIN : null);
-  }, [hasMainPreview, registry, store]);
-  useEffect(() => {
-    if (!registry) return;
-    const resolve = () => {
-      const panelId = resolvePlayablePanelId(store.getState());
-      return panelId ? registry.previewRef(panelId).current : null;
-    };
-    store.getState().setFocusedPreviewResolver(resolve);
-    return () => store.getState().setFocusedPreviewResolver(null);
-  }, [registry, store]);
-  // Plan 24 `RS1.7` / `R1.13` — a removed panel can keep neither focus nor the
-  // playable target. Clearing is the deterministic fallback: no invented panel,
-  // and nothing re-creates the removed instance just to hold either.
-  useEffect(() => {
-    if (!registry) return;
-    const state = store.getState();
-    if (state.focusedPanelId && !registry.has(state.focusedPanelId)) {
-      state.setFocusedPanelId(null);
-    }
-    if (state.playablePanelId && !registry.has(state.playablePanelId)) {
-      state.setPlayablePanelId(null);
-    }
-  }, [panels, registry, store]);
   return null;
 }
 

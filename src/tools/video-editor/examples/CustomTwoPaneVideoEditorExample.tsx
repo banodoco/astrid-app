@@ -25,6 +25,7 @@ import {
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, usePanelIdsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
+import { TimelineSeekTargetBridge } from '@/tools/video-editor/runtime/TimelineSeekTargetBridge.tsx';
 
 function resolveSlot(
   slotRenderer: VideoEditorSlotRenderer | undefined,
@@ -142,6 +143,11 @@ function CustomTwoPaneVideoEditorShellComponent({
 
   return (
     <PanelRegistryProvider registry={panelRegistry}>
+      {/* Publishes this shell's focused player onto the provider store, so the
+          timeline synchroniser (ruler click, cursor drag) and the exported
+          browser command facade reach the mounted `<video>` — Plan 24 R1.14.
+          Without it a custom shell's timeline has no `focusedPreviewResolver`. */}
+      <TimelineSeekTargetBridge />
       <div
         className={cn('min-h-screen bg-background text-foreground', className)}
         style={VIDEO_EDITOR_THEME_VARS as CSSProperties}

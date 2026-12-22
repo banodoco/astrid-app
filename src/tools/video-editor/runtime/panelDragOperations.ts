@@ -24,6 +24,18 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LayoutOperations } from './layoutOperations.ts';
 
+/**
+ * The DOM node that scopes a drag to its own editor instance (`R1.27`). Every
+ * shell root carries it (`TimelineEditorShellCore` line 1236), so a page with
+ * two editors resolves each drag against its own panels, never its neighbour's.
+ */
+const EDITOR_ROOT_SELECTOR = '[data-video-editor-instance]';
+
+/** A pointer event's id, tolerating hosts that omit it (`R1.27`). */
+function pointerIdOf(event: { readonly pointerId?: number }): number {
+  return typeof event.pointerId === 'number' ? event.pointerId : 0;
+}
+
 /** One live panel's rendered box, in the order the layout renders them. */
 export interface PanelDropRect {
   readonly panelId: string;
@@ -89,9 +101,14 @@ export function resolvePanelDropTarget(
 /**
  * Read the live panel boxes straight from the rendered panel slots, in render
  * order. A panel that has not mounted (or was removed) is simply absent.
+ *
+ * `R1.27` — a hidden panel keeps its slot mounted but is not a drop target: the
+ * artist cannot drop onto what the layout is not showing, and a hidden box must
+ * not skew the axis or the insertion point the drag reads.
  */
 export function measurePanelDropRects(root: ParentNode = document): readonly PanelDropRect[] {
   return Array.from(root.querySelectorAll<HTMLElement>('[data-panel-drop-id]'))
+    .filter((node) => node.closest('[hidden]') === null)
     .map((node) => {
       const rect = node.getBoundingClientRect();
       return {
@@ -131,30 +148,53 @@ export function usePanelChromeDrag(
     if (!operations || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
+
+    // `R1.27` — one pointer owns the gesture and one editor owns its geometry.
+    // A second finger (a different `pointerId`) and a release over another
+    // editor instance must never finish this drag or order against its boxes.
+    const pointerId = pointerIdOf(event);
+    const handle = event.currentTarget;
+    const root: ParentNode = handle?.closest?.(EDITOR_ROOT_SELECTOR) ?? document;
     setDragging(true);
 
-    // Function declarations so the release handler and the cancel handler share
-    // one teardown regardless of which fires first.
+    // Function declarations so the release handler, the cancel handler and the
+    // lost-capture handler share one teardown regardless of which fires first.
     function endDrag() {
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('lostpointercapture', onLostCapture, true);
+      if (handle && typeof handle.releasePointerCapture === 'function') {
+        handle.releasePointerCapture(pointerId);
+      }
       endGesture.current = null;
       setDragging(false);
     }
     function onUp(upEvent: PointerEvent) {
+      if (pointerIdOf(upEvent) !== pointerId) return;
       endDrag();
-      const target = resolvePanelDropTarget(panelId, measurePanelDropRects(), {
+      const target = resolvePanelDropTarget(panelId, measurePanelDropRects(root), {
         x: upEvent.clientX,
         y: upEvent.clientY,
       });
       if (target) operations.movePanel(panelId, { before: target.before });
     }
-    function onCancel() {
+    function onCancel(cancelEvent: PointerEvent) {
+      if (pointerIdOf(cancelEvent) !== pointerId) return;
+      endDrag();
+    }
+    function onLostCapture(lostEvent: PointerEvent) {
+      if (pointerIdOf(lostEvent) !== pointerId) return;
       endDrag();
     }
 
+    // Capture the pointer so release, cancel and lost-capture arrive even after
+    // the artist drags past the editor's own bounds (hosts without capture fall
+    // back to the window listeners below).
+    if (handle && typeof handle.setPointerCapture === 'function') handle.setPointerCapture(pointerId);
+
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('lostpointercapture', onLostCapture, true);
     endGesture.current = endDrag;
   }, [operations, panelId]);
 

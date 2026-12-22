@@ -122,3 +122,146 @@ describe('usePanelChromeDrag', () => {
     document.body.innerHTML = '';
   });
 });
+
+describe('R1.27 — one pointer and one editor own a drag', () => {
+  // A test seam: every case needs the same no-op operations bag with only
+  // `movePanel` observing, so the shape is built once.
+  const operationsSpy = (calls: Array<{ panelId: string; before: string | null }>) => ({
+    operationNames: [],
+    movePanel: (panelId: string, target?: { before?: string | null }) => {
+      calls.push({ panelId, before: target?.before ?? null });
+    },
+    resizePanel: () => {},
+    showPanels: () => {},
+    enterFullScreen: () => {},
+    exitFullScreen: () => {},
+    fullScreenPanelId: () => null,
+    hasPendingRestore: () => false,
+    restorePriorLayout: () => {},
+    saveLayout: () => {},
+    applySavedLayout: () => {},
+    savedLayoutNames: () => [],
+    run: () => {},
+  } as unknown as LayoutOperations);
+
+  const pointerDownOn = (handle: HTMLElement, pointerId: number) => ({
+    button: 0,
+    pointerId,
+    currentTarget: handle,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  } as never);
+
+  it('skips a hidden panel and never crosses into a neighbouring editor instance', () => {
+    document.body.innerHTML = `
+      <div id="one">
+        <div data-panel-drop-id="a"></div>
+        <div data-panel-drop-id="b" hidden></div>
+      </div>
+      <div id="two">
+        <div data-panel-drop-id="x"></div>
+      </div>
+    `;
+    expect(measurePanelDropRects(document.getElementById('one')!).map((panel) => panel.panelId))
+      .toEqual(['a']);
+    // Whole-document reads still see both editors' live panels, but not the hidden one.
+    expect(measurePanelDropRects(document).map((panel) => panel.panelId)).toEqual(['a', 'x']);
+    document.body.innerHTML = '';
+  });
+
+  it('reorders only against its own editor root, never a neighbouring one', () => {
+    // The drag starts in editor `one`, which holds a single panel: nothing to
+    // reorder. A document-wide measure would instead see editor `two`'s boxes.
+    document.body.innerHTML = `
+      <div data-video-editor-instance="one">
+        <button id="grip"></button>
+        <div data-panel-drop-id="a"></div>
+      </div>
+      <div data-video-editor-instance="two">
+        <div data-panel-drop-id="b"></div>
+        <div data-panel-drop-id="c"></div>
+      </div>
+    `;
+    const calls: Array<{ panelId: string; before: string | null }> = [];
+    const { result, unmount } = renderHook(() => usePanelChromeDrag('a', operationsSpy(calls)));
+    result.current.onPointerDown(pointerDownOn(document.getElementById('grip')!, 1));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 5_000, clientY: 10 }));
+    expect(calls).toHaveLength(0);
+    unmount();
+    document.body.innerHTML = '';
+  });
+
+  it('ignores a second finger and finishes on the owning pointer', () => {
+    document.body.innerHTML = `
+      <div data-video-editor-instance="one">
+        <button id="grip"></button>
+        <div data-panel-drop-id="a"></div>
+        <div data-panel-drop-id="b"></div>
+      </div>
+    `;
+    const calls: Array<{ panelId: string; before: string | null }> = [];
+    const { result, unmount } = renderHook(() => usePanelChromeDrag('a', operationsSpy(calls)));
+    result.current.onPointerDown(pointerDownOn(document.getElementById('grip')!, 1));
+    // A different pointer's release must not finish the drag.
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: 5_000, clientY: 10 }));
+    expect(calls).toHaveLength(0);
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 5_000, clientY: 10 }));
+    expect(calls).toEqual([{ panelId: 'a', before: null }]);
+    unmount();
+    document.body.innerHTML = '';
+  });
+
+  it('ends a drag on pointercancel without moving the panel', () => {
+    document.body.innerHTML = `
+      <div data-video-editor-instance="one">
+        <button id="grip"></button>
+        <div data-panel-drop-id="a"></div>
+        <div data-panel-drop-id="b"></div>
+      </div>
+    `;
+    const calls: Array<{ panelId: string; before: string | null }> = [];
+    const { result, unmount } = renderHook(() => usePanelChromeDrag('a', operationsSpy(calls)));
+    result.current.onPointerDown(pointerDownOn(document.getElementById('grip')!, 1));
+    window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 }));
+    // A release after the gesture was cancelled must not revive it.
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 5_000, clientY: 10 }));
+    expect(calls).toHaveLength(0);
+    unmount();
+    document.body.innerHTML = '';
+  });
+
+  it('ends a drag when pointer capture is lost', () => {
+    document.body.innerHTML = `
+      <div data-video-editor-instance="one">
+        <button id="grip"></button>
+        <div data-panel-drop-id="a"></div>
+        <div data-panel-drop-id="b"></div>
+      </div>
+    `;
+    const calls: Array<{ panelId: string; before: string | null }> = [];
+    const { result, unmount } = renderHook(() => usePanelChromeDrag('a', operationsSpy(calls)));
+    result.current.onPointerDown(pointerDownOn(document.getElementById('grip')!, 1));
+    window.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 5_000, clientY: 10 }));
+    expect(calls).toHaveLength(0);
+    unmount();
+    document.body.innerHTML = '';
+  });
+
+  it('ends a drag, and leaves the layout alone, when the panel unmounts mid-gesture', () => {
+    document.body.innerHTML = `
+      <div data-video-editor-instance="one">
+        <button id="grip"></button>
+        <div data-panel-drop-id="a"></div>
+        <div data-panel-drop-id="b"></div>
+      </div>
+    `;
+    const calls: Array<{ panelId: string; before: string | null }> = [];
+    const { result, unmount } = renderHook(() => usePanelChromeDrag('a', operationsSpy(calls)));
+    result.current.onPointerDown(pointerDownOn(document.getElementById('grip')!, 1));
+    unmount();
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 5_000, clientY: 10 }));
+    expect(calls).toHaveLength(0);
+    document.body.innerHTML = '';
+  });
+});

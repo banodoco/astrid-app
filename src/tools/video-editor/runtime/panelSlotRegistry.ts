@@ -452,7 +452,11 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     }
   }
 
-  function ensure(panelId: string): PanelEntry | null {
+  // RS1.21 — the live entry for `panelId`, created if absent, WITHOUT notifying.
+  // `register` binds its instance first and notifies once, so no subscriber can
+  // observe a live entry whose instance is still null; `ensure` is the reading
+  // wrapper that notifies when it had to create the entry.
+  function ensureEntry(panelId: string): PanelEntry | null {
     if (removedIds.has(panelId)) {
       return null;
     }
@@ -504,8 +508,15 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         },
       };
       entries.set(panelId, entry);
-      notify();
+      return entry;
     }
+    return entry;
+  }
+
+  function ensure(panelId: string): PanelEntry | null {
+    const existed = entries.has(panelId);
+    const entry = ensureEntry(panelId);
+    if (entry && !existed) notify();
     return entry;
   }
 
@@ -537,8 +548,12 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       // registry (and any tombstone) exactly as it was.
       const instance = bindPanelInstance(catalog, panelId, options);
       removedIds.delete(panelId);
-      const entry = ensure(panelId);
+      // RS1.21 — bind the instance before notifying, and notify once even when
+      // the id already had a lazily created entry, so no subscriber can observe
+      // a live panel whose instance is still null.
+      const entry = ensureEntry(panelId);
       if (entry) entry.instance = instance;
+      notify();
       return instance;
     },
 
@@ -547,6 +562,11 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
       entry?.hostNode?.remove();
       entries.delete(panelId);
       removedIds.add(panelId);
+      // RS1.20 — `removed` destroys the instance, so the catalog must drop it
+      // too. Otherwise the id stays bound in the catalog and a later
+      // re-registration of a different compatible definition or version under
+      // that id throws `instance-id-conflict` forever.
+      catalog.releaseInstance(panelId);
       notify();
     },
 
@@ -633,6 +653,9 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         entry.hostNode?.remove();
         entries.delete(panelId);
         removedIds.add(panelId);
+        // RS1.20 — `removed` destroys the instance, so the catalog releases the
+        // binding too; the id can be bound again to a fresh instance.
+        catalog.releaseInstance(panelId);
       } else {
         // `hidden` keeps the host node attached, so the player's frame, DOM and
         // in-flight state all survive; only its display is suppressed.
@@ -740,6 +763,9 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
     dispose() {
       for (const entry of entries.values()) {
         entry.hostNode?.remove();
+        // RS1.20 — teardown releases each binding, so a disposed registry holds
+        // no live instance the catalog would keep serving.
+        catalog.releaseInstance(entry.panelId);
       }
       entries.clear();
       removedIds.clear();

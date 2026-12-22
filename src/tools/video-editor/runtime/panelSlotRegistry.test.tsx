@@ -492,3 +492,62 @@ describe('panel adaptive size protocol (RS1.2)', () => {
     expect(registry.measurePanelSize(PANEL_PREVIEW_MAIN, { width: 640, height: 360 })).toBe('expanded');
   });
 });
+
+describe('RS1.20 / RS1.21 — registry and catalog identity truth', () => {
+  it('RS1.20 — a removed panel id is released by the catalog and re-binds as a fresh instance', () => {
+    const registry = createPanelSlotRegistry();
+    const first = registry.register(PANEL_PREVIEW_MAIN);
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBe(first);
+
+    registry.setLifecycle(PANEL_PREVIEW_MAIN, 'removed');
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBeNull();
+
+    // Before the fix the catalog kept the id bound, so re-registering returned
+    // the released instance instead of binding a new one.
+    const second = registry.register(PANEL_PREVIEW_MAIN);
+    expect(second).not.toBe(first);
+    expect(registry.instanceOf(PANEL_PREVIEW_MAIN)).toBe(second);
+  });
+
+  it('RS1.20 — a removed panel id can be re-bound to a different compatible definition', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_PREVIEW_PLAYER.componentId,
+      version: ASTRID_PREVIEW_PLAYER.version,
+      binding: PANEL_BINDING_PREVIEW,
+    });
+    registry.setLifecycle(PANEL_PREVIEW_MAIN, 'removed');
+
+    // Before the fix this threw `instance-id-conflict` forever, because the
+    // catalog still held the released preview binding under the same id.
+    const rebound = registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_TIMELINE.componentId,
+      version: ASTRID_TIMELINE.version,
+      binding: PANEL_BINDING_TIMELINE,
+    });
+    expect(rebound.definition.componentId).toBe(ASTRID_TIMELINE.componentId);
+    expect(registry.definitionFor(PANEL_PREVIEW_MAIN)?.componentId).toBe(ASTRID_TIMELINE.componentId);
+  });
+
+  it('RS1.20 — unregister releases the binding too', () => {
+    const registry = createPanelSlotRegistry();
+    const first = registry.register(PANEL_PREVIEW_MAIN);
+    registry.unregister(PANEL_PREVIEW_MAIN);
+    const second = registry.register(PANEL_PREVIEW_MAIN);
+    expect(second).not.toBe(first);
+  });
+
+  it('RS1.21 — a registration never notifies with an unbound instance', () => {
+    const registry = createPanelSlotRegistry();
+    const observed: (string | null)[] = [];
+    registry.subscribe(() => {
+      observed.push(registry.instanceOf(PANEL_PREVIEW_MAIN)?.panelId ?? null);
+    });
+
+    registry.register(PANEL_PREVIEW_MAIN);
+
+    // Before the fix `ensure` notified on entry creation, before the instance
+    // was assigned, so the first observed value was null.
+    expect(observed).toEqual([PANEL_PREVIEW_MAIN]);
+  });
+});

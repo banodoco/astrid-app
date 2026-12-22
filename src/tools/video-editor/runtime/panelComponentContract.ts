@@ -95,6 +95,16 @@ export interface PanelComponentCatalog {
   defineComponent(definition: PanelComponentDefinition): PanelComponentDefinition;
   /** Bind `spec.panelId`, or return the existing instance when it is identical. */
   registerInstance(spec: PanelInstanceSpec): PanelInstance;
+  /**
+   * RS1.20 — release a bound instance so its panel id can be bound again.
+   *
+   * `removed` destroys the instance and releases its state, so the catalog must
+   * forget it too: without this the id stays bound in the catalog after the
+   * registry deleted its entry, and re-registering a different compatible
+   * definition or version under that id throws `instance-id-conflict` forever.
+   * A no-op for an id that is not bound.
+   */
+  releaseInstance(panelId: string): void;
   instanceOf(panelId: string): PanelInstance | null;
   definitions(): readonly PanelComponentDefinition[];
   /** Discovery: a definition by identity, or `null` when it is unknown. */
@@ -188,6 +198,13 @@ export function createPanelComponentCatalog(): PanelComponentCatalog {
       const instance: PanelInstance = Object.freeze({ ...spec, definition });
       instances.set(spec.panelId, instance);
       return instance;
+    },
+    // RS1.20 — `removed` destroys the instance, so the catalog forgets it: the
+    // id is free to be bound again to a fresh instance, including a different
+    // compatible definition or version. Without this the panel id stays bound
+    // in the catalog after the registry dropped its entry.
+    releaseInstance: (panelId) => {
+      instances.delete(panelId);
     },
 
     instanceOf: (panelId) => instances.get(panelId) ?? null,

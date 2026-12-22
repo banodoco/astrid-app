@@ -153,3 +153,44 @@ describe('panelComponentContract', () => {
     expect(catalog.instanceOf('preview:main')).toBe(main);
   });
 });
+
+describe('RS1.20 — catalog release', () => {
+  it('releases a bound id so it can be bound again to a fresh instance', () => {
+    const { catalog, main } = twoPreviewInstances();
+    expect(catalog.instanceOf('preview:main')).toBe(main);
+
+    catalog.releaseInstance('preview:main');
+    expect(catalog.instanceOf('preview:main')).toBeNull();
+
+    const rebound = catalog.registerInstance({
+      panelId: 'preview:main',
+      componentId: PREVIEW.componentId,
+      version: PREVIEW.version,
+      binding: 'preview',
+    });
+    expect(rebound).not.toBe(main);
+    expect(catalog.instanceOf('preview:main')).toBe(rebound);
+  });
+
+  it('lets a released id bind a different compatible definition instead of conflicting', () => {
+    const { catalog } = twoPreviewInstances();
+    catalog.defineComponent(TIMELINE);
+
+    // Without the release this is an `instance-id-conflict`, not a swap.
+    catalog.releaseInstance('preview:main');
+    const timelineBound = catalog.registerInstance({
+      panelId: 'preview:main',
+      componentId: TIMELINE.componentId,
+      version: TIMELINE.version,
+      binding: 'timeline',
+    });
+    expect(timelineBound.componentId).toBe('astrid.timeline');
+    expect(timelineBound.definition).toBe(catalog.definitionOf('astrid.timeline', 1));
+  });
+
+  it('is a no-op for an id that is not bound', () => {
+    const { catalog, main } = twoPreviewInstances();
+    expect(() => catalog.releaseInstance('preview:unknown')).not.toThrow();
+    expect(catalog.instanceOf('preview:main')).toBe(main);
+  });
+});

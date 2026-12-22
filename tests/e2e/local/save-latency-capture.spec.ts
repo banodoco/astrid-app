@@ -1,3 +1,4 @@
+// Throwaway proof-PR marker: re-run direct-journey against the plan-75 pins (see #518 ruling).
 /**
  * Plan 75 FS-1 capture: the editor's own save for a one-clip timeline at 3 and 300 history entries.
  *

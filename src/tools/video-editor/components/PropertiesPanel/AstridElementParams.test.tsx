@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import type { AstridElementDescriptor } from '@/tools/video-editor/runtime/astrid-element-host.ts';
 import type { ResolvedTimelineClip, ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
-import { AstridElementParams } from './AstridElementParams.tsx';
+import { AstridElementParams, AstridOutputCopyContext } from './AstridElementParams.tsx';
+import type { AstridOutputCopy } from './AstridElementParams.tsx';
 import type { ClipPanelProps } from './ClipPanelBody.tsx';
 import { resolveAstridElementParamDescriptor } from './astrid-element-param-descriptor.ts';
 
@@ -705,5 +706,106 @@ describe('AstridElementParams PG-2a edit one graphic', () => {
     expect(emitted).toHaveLength(2);
     expect(emitted[1]).toEqual({ id: 'pg2a-clip-b', params: paramsB });
     expect(document).toEqual(before);
+  });
+});
+
+// R1.3: a clip's output copy has its own status, render quality and
+// provenance. The provider below is the test provider: it owns the copy facts
+// per clip, exactly as the editor host does, and the panel only presents them.
+describe('AstridElementParams output copy', () => {
+  const provenance = { renderIdentity: 'rendering@sha256:5', taskId: 'task-5', attemptId: 'attempt-2' };
+  const remotionClip = pg1Clip({
+    id: 'pg1-remotion-clip',
+    clipType: 'audio-reactive-colour',
+    elementRef: {
+      id: 'audio-reactive-colour',
+      kind: 'effect',
+      packId: 'rendering',
+      revision: PG1_REMOTION_REVISION,
+    },
+    params: { schemaVersion: 1, initialColor: '#3A7BD5', events: [] },
+  });
+
+  function renderWithOutputCopy(
+    copy: AstridOutputCopy,
+    descriptors: AstridElementDescriptor[],
+    clipId: string = remotionClip.id,
+  ) {
+    runtimeState.descriptors = descriptors;
+    return render(
+      <AstridOutputCopyContext.Provider value={{ [clipId]: copy }}>
+        <AstridElementParams
+          clip={remotionClip}
+          registry={{} as ResolvedTimelineConfig['registry']}
+          onChange={() => undefined}
+        />
+      </AstridOutputCopyContext.Provider>,
+    );
+  }
+
+  it('renders a current output copy with its render quality and provenance', () => {
+    renderWithOutputCopy({ status: 'current', quality: 'preview', provenance }, [remotionDescriptor]);
+
+    const section = screen.getByTestId('astrid-element-params');
+    expect(within(section).getByTestId('astrid-output-copy-status').textContent).toBe('Output copy current');
+    expect(within(section).getByTestId('astrid-output-copy-quality').textContent).toBe('Render quality preview');
+    expect(within(section).getByTestId('astrid-output-copy-provenance').textContent)
+      .toBe('Rendered by rendering@sha256:5 (task task-5, attempt attempt-2)');
+  });
+
+  it('renders a stale output copy from the provider while the source revision is current', () => {
+    // The copy status is the provider's fact: it is not read from the source
+    // inspection state, which is current for this clip and keeps its form.
+    renderWithOutputCopy({ status: 'stale', quality: 'final', provenance }, [remotionDescriptor]);
+
+    const section = screen.getByTestId('astrid-element-params');
+    expect(screen.queryByTestId('astrid-element-stale-params')).toBeNull();
+    expect(screen.getByLabelText('Initial Color')).toBeTruthy();
+    expect(within(section).getByTestId('astrid-output-copy-status').textContent).toBe('Output copy stale');
+    expect(within(section).getByTestId('astrid-output-copy-quality').textContent).toBe('Render quality final');
+    expect(within(section).getByTestId('astrid-output-copy-provenance').textContent)
+      .toBe('Rendered by rendering@sha256:5 (task task-5, attempt attempt-2)');
+  });
+
+  it('renders an unavailable output copy with no render quality or provenance', () => {
+    renderWithOutputCopy({ status: 'unavailable', quality: null, provenance: null }, [remotionDescriptor]);
+
+    const section = screen.getByTestId('astrid-element-params');
+    expect(within(section).getByTestId('astrid-output-copy-status').textContent).toBe('Output copy unavailable');
+    expect(screen.queryByTestId('astrid-output-copy-quality')).toBeNull();
+    expect(screen.queryByTestId('astrid-output-copy-provenance')).toBeNull();
+  });
+
+  it('shows the copy facts beside a stale source revision and an unavailable producer', () => {
+    const staleSource = renderWithOutputCopy(
+      { status: 'current', quality: 'preview', provenance },
+      [{ ...remotionDescriptor, revision: PG1_REMOTION_AVAILABLE_REVISION }],
+    );
+    const staleSection = screen.getByTestId('astrid-element-stale-params');
+    expect(within(staleSection).getByTestId('astrid-element-inspection-state').textContent)
+      .toMatch(/Stale source revision/);
+    expect(within(staleSection).getByTestId('astrid-output-copy-status').textContent).toBe('Output copy current');
+    expect(within(staleSection).getByTestId('astrid-output-copy-quality').textContent).toBe('Render quality preview');
+    staleSource.unmount();
+
+    const unavailableProducer = renderWithOutputCopy(
+      { status: 'stale', quality: 'preview', provenance },
+      [],
+    );
+    const unavailableSection = screen.getByTestId('astrid-element-unavailable-params');
+    expect(within(unavailableSection).getByTestId('astrid-element-inspection-state').textContent)
+      .toMatch(/Unavailable producer/);
+    expect(within(unavailableSection).getByTestId('astrid-output-copy-status').textContent).toBe('Output copy stale');
+    expect(within(unavailableSection).getByTestId('astrid-output-copy-provenance').textContent)
+      .toBe('Rendered by rendering@sha256:5 (task task-5, attempt attempt-2)');
+    expect(unavailableSection.querySelectorAll('input, button, select, textarea')).toHaveLength(0);
+    unavailableProducer.unmount();
+  });
+
+  it('claims no output copy for a clip the provider has no record for', () => {
+    renderWithOutputCopy({ status: 'current', quality: 'preview', provenance }, [remotionDescriptor], 'another-clip');
+
+    expect(screen.getByTestId('astrid-element-params')).toBeTruthy();
+    expect(screen.queryByTestId('astrid-output-copy')).toBeNull();
   });
 });

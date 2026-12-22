@@ -13,7 +13,7 @@
  * input (the hint used while no box is measurable), never the only source.
  */
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useVideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
 import { HostContributionErrorBoundary } from '@/tools/video-editor/runtime/ContributionErrorBoundary.tsx';
 import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
@@ -43,13 +43,23 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
   // canvas alone, and a remeasure of one never reports another unmounted.
   const runtime = useOptionalVideoEditorRuntime();
   const timelineViewStore = runtime?.timelineViewStore;
+  // R1.23 — mount truth. The host publishes a *mounted* surface only while it
+  // actually renders a live portal: no configuration, an absent slot/host and a
+  // `removed` panel all yield no portal, so the SDK must not be told the surface
+  // is ready; a player that threw is contained by the boundary below and counts
+  // as unmounted too. A truthful `surfaceMounted:false` clears that surface's
+  // viewport/geometry so the flat projection never reports ready with stale data.
+  const [playerFailed, setPlayerFailed] = useState(false);
+  const mounted = surface.portal != null && !playerFailed;
   useEffect(() => {
     if (!timelineViewStore) return;
-    timelineViewStore.publishSurface(panelId, { surfaceMounted: true });
+    timelineViewStore.publishSurface(panelId, mounted
+      ? { surfaceMounted: true }
+      : { surfaceMounted: false, viewport: null, geometry: null });
     return () => {
       timelineViewStore.publishSurface(panelId, { surfaceMounted: false, viewport: null, geometry: null });
     };
-  }, [timelineViewStore, panelId]);
+  }, [timelineViewStore, panelId, mounted]);
 
 
   useEffect(() => {
@@ -68,7 +78,7 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
   // contains it exactly as `ExtensionPanelHost` contains an extension panel, so
   // the shell and every sibling panel's live player keep working.
   return (
-    <HostContributionErrorBoundary contributionId={panelId} kind="panel">
+    <HostContributionErrorBoundary contributionId={panelId} kind="panel" onError={() => setPlayerFailed(true)}>
       {surface.portal}
     </HostContributionErrorBoundary>
   );

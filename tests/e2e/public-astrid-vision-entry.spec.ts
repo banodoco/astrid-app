@@ -18,6 +18,18 @@ async function hero(page: Page) {
   });
 }
 
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its
+// WebGL loop on the host thread in WebKit and starves the frame and timer traces
+// these non-planet specs measure. Hold the embed for the whole spec and release
+// it afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
+
 for (const width of [390, 1440]) {
   test.describe(`header continuity at ${width}px`, () => {
     // A desktop-sized WebKit window should not retain an iPhone's 3x raster
@@ -167,6 +179,7 @@ test('iPad single-screen Home rejects document overflow and remains fitted', asy
     deviceScaleFactor: 1, reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
+    await holdLivingPlanet(page);
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     const home = page.locator('.astrid-public-site');
@@ -218,6 +231,7 @@ test('iPad returns from scrolled Vision at the top without a second adjustment',
     deviceScaleFactor: 1, reducedMotion: 'no-preference' });
   try {
     const page = await context.newPage();
+    await holdLivingPlanet(page);
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     const home = page.locator('.astrid-public-site');

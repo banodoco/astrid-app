@@ -6,6 +6,18 @@ import { aspirationsForSubject } from '../../src/pages/Home/visionHierarchy';
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
 
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its
+// WebGL loop on the host thread in WebKit and starves the frame and timer traces
+// these non-planet specs measure. Hold the embed for the whole spec and release
+// it afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
+
 async function expectContained(page: Page, width: number) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
   const dialog = page.getByRole('dialog');
@@ -117,6 +129,7 @@ test('legacy section bookmarks open the right dialog and leave no dead hash on d
 test('catalog backdrop consumes the closing tap without activating the button beneath', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
+  await holdLivingPlanet(page);
   try {
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'See all gaps', exact: true }).tap();

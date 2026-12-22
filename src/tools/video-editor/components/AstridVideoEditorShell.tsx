@@ -2,9 +2,20 @@ import { memo, useCallback, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useHomeNavigation } from '@/shared/hooks/useHomeNavigation.ts';
 import { usePanesStore } from '@/shared/state/panesStore.ts';
+import { GenerationsPane } from '@/features/gallery/components/GenerationsPane/GenerationsPane.tsx';
 import { CompactPreview } from '@/tools/video-editor/components/CompactPreview.tsx';
 import { TimelineEditorShellCore } from '@/tools/video-editor/components/TimelineEditorShellCore.tsx';
 import type { AppHeaderNavigationMode } from '@/shared/components/AppHeader.tsx';
+
+/**
+ * Plan 24 `LW-4` — the editor's second creative domain. The App composes the
+ * Generation gallery into the editor shell as a panel body, exactly as it
+ * composes the timeline and preview bodies: the shell owns the panel, its
+ * placement and its lifecycle, the App owns which view fills it. Declared at
+ * module scope so the identity is stable across renders and the shell's panel
+ * registry is never rebuilt.
+ */
+const renderGallery = () => <GenerationsPane />;
 
 interface AstridVideoEditorShellProps {
   mode: 'full' | 'compact';
@@ -52,6 +63,7 @@ function AstridVideoEditorShellComponent({
   return (
     <TimelineEditorShellCore
       timelineId={timelineId}
+      renderGallery={renderGallery}
       forceCondensed={mode === 'compact'}
       isOnEditorPage={isOnEditorPage}
       isEditorPaneLocked={isEditorPaneLocked}

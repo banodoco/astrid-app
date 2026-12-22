@@ -186,6 +186,8 @@ export const PANEL_PREVIEW_STAGE = 'stage:main';
 export const PANEL_PREVIEW_OVERLAY = 'overlay:main';
 /** RS1.9 — the inspector surface (`PropertiesPanel`). */
 export const PANEL_INSPECTOR = 'inspector:main';
+/** Plan 24 `LW-4` — the second creative domain's panel: the Generation gallery. */
+export const PANEL_GALLERY = 'gallery:main';
 
 /**
  * The bindings the App declares for its panels. Panel ids are
@@ -197,6 +199,7 @@ export const PANEL_BINDING_TIMELINE = 'timeline';
 export const PANEL_BINDING_STAGE = 'stage';
 export const PANEL_BINDING_OVERLAY = 'overlay';
 export const PANEL_BINDING_INSPECTOR = 'inspector';
+export const PANEL_BINDING_GALLERY = 'gallery';
 
 /**
  * The App's own panel components (owner "Move C"; Plan 24 `LW-2` §1.2). RS1.1
@@ -268,6 +271,31 @@ export const ASTRID_INSPECTOR: PanelComponentDefinition = {
   bindings: [PANEL_BINDING_INSPECTOR],
   constraints: { minWidth: 240, minHeight: 160, idealWidth: 360, idealHeight: 600 },
   extensionPoints: ['inspector.section'],
+};
+
+/**
+ * Plan 24 `LW-4` — the Generation gallery: the App's first *non-video* domain
+ * view, declared as a versioned component definition so the editor can host it
+ * beside the timeline and the player instead of only as the app shell's
+ * floating bottom pane.
+ *
+ * It is bound through its own `gallery` binding (`gallery:main`), never the
+ * `preview` one, so no host mistakes it for a player panel (RS1.6). Its
+ * constraints describe the pane box the gallery draws into; the measurements
+ * are the gallery's own, not a player's. The definition is declared into the
+ * registry that hosts it (`defineComponent`) rather than into the App's base
+ * video catalog, because the gallery's binding is editor-local: a registry that
+ * hosts no gallery must not advertise one.
+ */
+export const ASTRID_GALLERY: PanelComponentDefinition = {
+  componentId: 'astrid.generation-gallery',
+  version: 1,
+  contractVersion: PANEL_COMPONENT_CONTRACT_VERSION,
+  owner: 'Move C',
+  capabilities: ['browse', 'filter', 'add-to-timeline'],
+  bindings: [PANEL_BINDING_GALLERY],
+  constraints: { minWidth: 240, minHeight: 120, idealWidth: 640, idealHeight: 240 },
+  extensionPoints: ['panel.overlay'],
 };
 
 /** Every definition the App declares before any pack adds one. */

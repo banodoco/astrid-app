@@ -15,7 +15,7 @@ import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import { COARSE_TOUCH_TARGET } from '@/shared/components/ui/contracts/touchTarget.ts';
 import { safeAreaCalc } from '@/shared/lib/safeArea.ts';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents.ts';
-import { acquirePaneControlsHost } from '@/shared/state/paneControlsHost.ts';
+import { acquireGalleryPaneHost, acquirePaneControlsHost } from '@/shared/state/paneControlsHost.ts';
 import { Slider } from '@/shared/components/ui/slider.tsx';
 import { activateTimelineClipData, editorReplaceTimelineSelection } from '@/shared/state/selectionStore.ts';
 import { usePanesStore } from '@/shared/state/panesStore.ts';
@@ -43,16 +43,19 @@ import {
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import {
+  ASTRID_GALLERY,
   ASTRID_INSPECTOR,
   ASTRID_PREVIEW_OVERLAY,
   ASTRID_PREVIEW_PLAYER,
   ASTRID_PREVIEW_STAGE,
   ASTRID_TIMELINE,
+  PANEL_BINDING_GALLERY,
   PANEL_BINDING_INSPECTOR,
   PANEL_BINDING_OVERLAY,
   PANEL_BINDING_PREVIEW,
   PANEL_BINDING_STAGE,
   PANEL_BINDING_TIMELINE,
+  PANEL_GALLERY,
   PANEL_INSPECTOR,
   PANEL_PREVIEW_MAIN,
   PANEL_PREVIEW_OVERLAY,
@@ -64,6 +67,7 @@ import { PanelRegistryProvider, useOptionalPanelRegistry, usePanelIdsFrom, usePa
 import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
+import { HostContributionErrorBoundary } from '@/tools/video-editor/runtime/ContributionErrorBoundary.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
 import { useTimelineRealtime } from '@/tools/video-editor/hooks/useTimelineRealtime.ts';
@@ -165,6 +169,17 @@ export interface TimelineEditorShellCoreProps {
   renderInspector?: () => ReactNode;
   /** Replace the preview overlay row; the panel itself stays shell-scope. */
   renderPreviewOverlay?: () => ReactNode;
+  /**
+   * The second creative domain's panel body (Plan 24 `LW-4`): the App's
+   * Generation gallery. Supplying it is what makes the gallery a panel of this
+   * workspace — registered through the same component/slot contract, moved with
+   * the branches and lifecycle-managed exactly like the timeline, the players
+   * and the inspector. The shell never imports the domain view: the App composes
+   * it, as it does for `renderTimeline`/`renderInspector`/`renderPreviewOverlay`,
+   * and a shell mounted without it (the demo surface, the onboarding tour) simply
+   * has no gallery panel.
+   */
+  renderGallery?: () => ReactNode;
   forceCondensed?: boolean;
   isOnEditorPage?: boolean;
   isEditorPaneLocked?: boolean;
@@ -385,6 +400,7 @@ function TimelineEditorShellCoreComponent({
   renderTimeline,
   renderInspector,
   renderPreviewOverlay,
+  renderGallery,
   forceCondensed = false,
   isOnEditorPage = false,
   isEditorPaneLocked = false,
@@ -662,6 +678,11 @@ function TimelineEditorShellCoreComponent({
     if (rulerGesture) showVideoForUserSeek();
   }, [rulerGesture, showVideoForUserSeek]);
 
+  // LW-4 — does this workspace have a second creative domain? The App supplies
+  // the gallery panel's body; a shell mounted without one (the demo surface, the
+  // onboarding tour) has no gallery panel at all, and therefore never suppresses
+  // the app shell's own floating gallery.
+  const hasGallery = renderGallery != null;
   // Amendment 3 — the registry owns panel instances, the shell owns the layout.
   // Created here (App-local, owner Move C) and never joined to the provider store.
   const panelRegistry = useMemo(() => {
@@ -701,11 +722,33 @@ function TimelineEditorShellCoreComponent({
       version: ASTRID_INSPECTOR.version,
       binding: PANEL_BINDING_INSPECTOR,
     });
-    for (const panelId of [PANEL_TIMELINE, PANEL_PREVIEW_STAGE, PANEL_PREVIEW_OVERLAY, PANEL_INSPECTOR]) {
+    // LW-4 — the second creative domain: the App's Generation gallery, hosted by
+    // the editor as a panel instead of only as the app shell's floating pane.
+    // Its definition is declared into this registry through the same catalog path
+    // the App's base definitions use, bound through its own `gallery` binding so
+    // no host mistakes it for a player panel (RS1.6).
+    const panelIds = [
+      PANEL_TIMELINE,
+      PANEL_PREVIEW_STAGE,
+      PANEL_PREVIEW_OVERLAY,
+      PANEL_INSPECTOR,
+    ];
+    if (hasGallery) {
+      registry.defineComponent(ASTRID_GALLERY);
+      registry.register(PANEL_GALLERY, {
+        componentId: ASTRID_GALLERY.componentId,
+        version: ASTRID_GALLERY.version,
+        binding: PANEL_BINDING_GALLERY,
+      });
+      panelIds.push(PANEL_GALLERY);
+    }
+    // Materialised here, before any subscriber exists, so the first host render
+    // finds them instead of creating them (and notifying) mid-render.
+    for (const panelId of panelIds) {
       registry.hostNode(panelId);
     }
     return registry;
-  }, []);
+  }, [hasGallery]);
   // Reactive: a panel registered or unregistered later mounts/unmounts its
   // shell-scope host (Plan 24 LW-2 §1.4 finding — the list must subscribe).
   const panelIds = usePanelIdsFrom(panelRegistry);
@@ -732,6 +775,9 @@ function TimelineEditorShellCoreComponent({
   const stagePanel = usePanelSlotFrom(panelRegistry, PANEL_PREVIEW_STAGE);
   const overlayPanel = usePanelSlotFrom(panelRegistry, PANEL_PREVIEW_OVERLAY);
   const inspectorPanel = usePanelSlotFrom(panelRegistry, PANEL_INSPECTOR);
+  // LW-4 — the gallery panel's mount point, placed with the timeline's in every
+  // branch, so the second domain view is hosted by this shell and moves with it.
+  const galleryPanel = usePanelSlotFrom(panelRegistry, PANEL_GALLERY);
 
   const {
     compileOnlyExportFormats,
@@ -824,6 +870,11 @@ function TimelineEditorShellCoreComponent({
   // The touch shell carries chat and the gallery in its own bottom bar, so the app's
   // floating pane tabs step aside instead of covering the picture and the timeline.
   useEffect(() => (mobileSinglePane ? acquirePaneControlsHost() : undefined), [mobileSinglePane]);
+  // LW-4 — while this shell is the one hosting the gallery, the app shell's
+  // floating mount steps aside: one gallery, one `panesStore`, whichever
+  // placement the app has mounted. A shell the App gave no gallery panel (the
+  // demo surface, the onboarding tour) leaves the floating mount alone.
+  useEffect(() => (hasGallery ? acquireGalleryPaneHost() : undefined), [hasGallery]);
   const openAgentComposer = useCallback(() => {
     runtime.agentChat?.activateTimeline?.();
     if (runtime.agentSelectionOwner) activateTimelineClipData(runtime.agentSelectionOwner);
@@ -1281,6 +1332,9 @@ function TimelineEditorShellCoreComponent({
               {/* The timeline panel's mount point. The panel itself is hosted at
                   shell scope (RS1.9); this branch only places it. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
+              {/* LW-4 — the gallery panel's mount point, beside the timeline's:
+                  the second domain view moves with the branch, never unmounts. */}
+              <div ref={galleryPanel?.slotRef} className="contents" />
             </div>
 
             {/* The touch shell's way to Astrid and to what goes into the film (gallery
@@ -1341,6 +1395,8 @@ function TimelineEditorShellCoreComponent({
               {/* The timeline panel's mount point (RS1.9): the panel is hosted
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
+              {/* LW-4 — the gallery panel moves with the branch too. */}
+              <div ref={galleryPanel?.slotRef} className="contents" />
               {timelineFooterSlot}
             </div>
 
@@ -1437,6 +1493,8 @@ function TimelineEditorShellCoreComponent({
               {/* The timeline panel's mount point (RS1.9): the panel is hosted
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
+              {/* LW-4 — the gallery panel moves with the branch too. */}
+              <div ref={galleryPanel?.slotRef} className="contents" />
               {timelineFooterSlot}
             </div>
 
@@ -1497,6 +1555,29 @@ function TimelineEditorShellCoreComponent({
       <PanelSlotHost registry={panelRegistry} panelId={PANEL_INSPECTOR}>
         {inspectorPanelContent}
       </PanelSlotHost>
+      {/* LW-4 — the second creative domain (the App's Generation gallery),
+          hosted by this shell through the same panel contract as the timeline
+          and the players, and portalled into whichever branch places its mount
+          point. Exactly one gallery exists: while this host is up, the app
+          shell's floating mount steps aside (`acquireGalleryPaneHost`). A
+          `hidden` panel keeps the live gallery and its state, only stopping its
+          display; `removed` is what destroys the instance. */}
+      {renderGallery && (
+        <PanelSlotHost registry={panelRegistry} panelId={PANEL_GALLERY}>
+          {/* A domain view that cannot mount (no Runtime on the page, a surface
+              the browser refuses) is a failing *panel*, not a failing editor: it
+              is contained exactly as a failing player or extension panel is, and
+              the shell, the timeline and every sibling keep working. */}
+          <HostContributionErrorBoundary contributionId={PANEL_GALLERY} kind="panel">
+            <div
+              hidden={galleryPanel?.hidden === true}
+              style={galleryPanel?.hidden === true ? { display: 'none' } : undefined}
+            >
+              {renderGallery()}
+            </div>
+          </HostContributionErrorBoundary>
+        </PanelSlotHost>
+      )}
       {/* Extension-contributed dialog slot */}
       {dialogsSlot}
       <Dialog open={isExtensionManagerOpen} onOpenChange={setIsExtensionManagerOpen}>

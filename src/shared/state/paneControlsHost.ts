@@ -12,41 +12,64 @@ import { useSyncExternalStore } from 'react';
  * is hosted, every pane is transient on any device: it never locks or pushes the
  * page, it draws a backdrop, and a tap outside closes it (`useSlidingPane`,
  * `usePaneLockPolicyState`, `LayoutMainContent`).
+ *
+ * The gallery pane itself is a second, narrower flag on the same machinery
+ * (`acquireGalleryPaneHost`, Plan 24 `LW-4`): the video editor hosts the gallery
+ * as a panel of its own workspace, so the app shell's floating mount steps
+ * aside and the gallery exists once, still driven by the one `panesStore`.
  */
 type Listener = () => void;
 
-let hostCount = 0;
-const listeners = new Set<Listener>();
-
-function notifyListeners(): void {
-  listeners.forEach((listener) => listener());
+interface HostedPaneFlag {
+  /** The hosting page holds this; call the returned function to release it. */
+  acquire(): () => void;
+  /** Stable subscribe/snapshot pair for `useSyncExternalStore`. */
+  readonly subscribe: (listener: Listener) => () => void;
+  readonly getSnapshot: () => boolean;
 }
 
-function getSnapshot(): boolean {
-  return hostCount > 0;
-}
-
-function subscribe(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
+function createHostedPaneFlag(): HostedPaneFlag {
+  let count = 0;
+  const listeners = new Set<Listener>();
+  return {
+    acquire() {
+      count += 1;
+      listeners.forEach((listener) => listener());
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        count = Math.max(0, count - 1);
+        listeners.forEach((listener) => listener());
+      };
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => count > 0,
   };
 }
+
+const paneControlsHost = createHostedPaneFlag();
+const galleryPaneHost = createHostedPaneFlag();
 
 /** Marks the pane entry points as hosted by the page; call the returned function to release. */
 export function acquirePaneControlsHost(): () => void {
-  hostCount += 1;
-  notifyListeners();
-
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    hostCount = Math.max(0, hostCount - 1);
-    notifyListeners();
-  };
+  return paneControlsHost.acquire();
 }
 
 export function usePaneControlsHosted(): boolean {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(paneControlsHost.subscribe, paneControlsHost.getSnapshot, paneControlsHost.getSnapshot);
+}
+
+/** Marks the gallery pane as hosted by the page; call the returned function to release. */
+export function acquireGalleryPaneHost(): () => void {
+  return galleryPaneHost.acquire();
+}
+
+export function useGalleryPaneHosted(): boolean {
+  return useSyncExternalStore(galleryPaneHost.subscribe, galleryPaneHost.getSnapshot, galleryPaneHost.getSnapshot);
 }

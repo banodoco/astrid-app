@@ -9,11 +9,11 @@ async function scenario(fn) {
   const context = await fixture();
   try { await fn(context); } finally { await context.cleanup(); }
 }
-const run = (context, args = [], env = {}) => context.run('/bin/sh', [path.join(repo, 'public/install'), ...args], env);
+const run = (context, args = [], env = {}) => context.run('/bin/sh', [path.join(repo, 'scripts/installer/bootstrap/install'), ...args], env);
 
 test('POSIX explains first-run preparation before Python setup completes', () => scenario(async (context) => {
   const release = path.join(context.root, 'release-python');
-  const child = await context.start('/bin/sh', [path.join(repo, 'public/install')], { MOCK_PYTHON_RELEASE: release });
+  const child = await context.start('/bin/sh', [path.join(repo, 'scripts/installer/bootstrap/install')], { MOCK_PYTHON_RELEASE: release });
   const output = observe(child);
   try {
     await output.until(preparation);
@@ -214,7 +214,7 @@ test('POSIX accepts localhost file URLs as local pinned repositories', () => sce
 
 test('POSIX streams an unbuffered installer stage before the transaction can finish', () => scenario(async (context) => {
   const release = path.join(context.root, 'release-stage');
-  const child = await context.start('/bin/sh', [path.join(repo, 'public/install')], { MOCK_STAGE_RELEASE: release });
+  const child = await context.start('/bin/sh', [path.join(repo, 'scripts/installer/bootstrap/install')], { MOCK_STAGE_RELEASE: release });
   const output = observe(child);
   try {
     await output.until('Installing Astrid.');
@@ -245,7 +245,7 @@ test('POSIX preserves a native core exit code without the core failure paragraph
 
 test('POSIX terminal Ctrl+C reaches the installer and waits for cooperative recovery', () => scenario(async (context) => {
   const receipt = path.join(context.root, 'interrupted');
-  const result = await context.run('python3', ['-c', terminalInterrupt, '/bin/sh', path.join(repo, 'public/install')], {
+  const result = await context.run('python3', ['-c', terminalInterrupt, '/bin/sh', path.join(repo, 'scripts/installer/bootstrap/install')], {
     MOCK_STAGE_RELEASE: path.join(context.root, 'never-release'), MOCK_INTERRUPTED: receipt,
   }, 120_000);
   assert.equal(result.code, 0, result.stderr);
@@ -260,7 +260,7 @@ test('POSIX terminal Ctrl+C reaches the installer and waits for cooperative reco
 
 test('POSIX piped bootstrap preserves terminal stdin for uv cancellation', () => scenario(async (context) => {
   const receipt = path.join(context.root, 'interrupted');
-  const result = await context.run('python3', ['-c', terminalInterrupt, '/bin/bash', '--noprofile', '--norc', '-i', '-c', 'cat "$1" | sh', 'piped-installer', path.join(repo, 'public/install')], {
+  const result = await context.run('python3', ['-c', terminalInterrupt, '/bin/bash', '--noprofile', '--norc', '-i', '-c', 'cat "$1" | sh', 'piped-installer', path.join(repo, 'scripts/installer/bootstrap/install')], {
     MOCK_STAGE_RELEASE: path.join(context.root, 'never-release'), MOCK_INTERRUPTED: receipt, MOCK_REQUIRE_TTY: '1',
   }, 120_000);
   assert.equal(result.code, 0, result.stderr);

@@ -25,8 +25,8 @@ test('every production manifest download has its own exact SHA256 digest', async
 
 test('both bootstraps agree with the manifest uv and Python pins', async () => {
   const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
-  const posix = await readFile(path.join(repo, 'public/install'), 'utf8');
-  const powershell = await readFile(path.join(repo, 'public/install.ps1'), 'utf8');
+  const posix = await readFile(path.join(repo, 'scripts/installer/bootstrap/install'), 'utf8');
+  const powershell = await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8');
   assert.equal(posix.match(/^UV_VERSION=(\S+)$/m)?.[1], manifest.tools.uv.version);
   assert.equal(posix.match(/^PYTHON_VERSION=(\S+)$/m)?.[1], manifest.tools.python.version);
   assert.equal(powershell.match(/\$UvVersion = '([^']+)'/)?.[1], manifest.tools.uv.version);

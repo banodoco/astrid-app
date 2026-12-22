@@ -92,7 +92,7 @@ print('Astrid was uninstalled.' if '--uninstall' in args else 'Astrid is ready.'
 export async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'astrid-bootstrap-test-'));
   const home = path.join(root, 'home');
-  // The POSIX installer's own layout (public/install): macOS is HOME-based and ignores XDG_*; Linux honours them.
+  // The POSIX installer's own layout (scripts/installer/bootstrap/install): macOS is HOME-based and ignores XDG_*; Linux honours them.
   const macos = process.platform === 'darwin';
   const data = macos ? path.join(home, '.local/share') : path.join(root, 'data');
   const bootstrap = path.join(data, 'astrid/bootstrap');
@@ -238,7 +238,7 @@ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:MOCK_SYSTEM_POWERSHELL_SOU
         await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', systemPowerShellScript], { cwd: repo, env });
         env.MOCK_UV_SOURCE = executable;
         const windowsInstaller = path.join(root, 'windows-install.ps1');
-        const installerScript = (await readFile(path.join(repo, 'public/install.ps1'), 'utf8'))
+        const installerScript = (await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8'))
           .replace(systemPowerShellCommand, `$PowerShell = '${systemPowerShell}'`);
         await writeFile(windowsInstaller, installerScript);
         env.MOCK_INSTALL_SCRIPT = windowsInstaller;
@@ -248,7 +248,7 @@ Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:MOCK_SYSTEM_POWERSHELL_SOU
         await cp(path.join(bootstrap, 'uv'), env.MOCK_UV_SOURCE);
         await chmod(env.MOCK_UV_SOURCE, 0o755);
         const posixInstaller = path.join(root, 'posix-test-install.ps1');
-        const installerScript = (await readFile(path.join(repo, 'public/install.ps1'), 'utf8'))
+        const installerScript = (await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8'))
           .replace(systemPowerShellCommand, '$PowerShell = (Get-Process -Id $PID).Path');
         await writeFile(posixInstaller, installerScript);
         env.MOCK_INSTALL_SCRIPT = posixInstaller;

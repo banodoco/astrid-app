@@ -212,6 +212,13 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
 
     applySavedLayout(name) {
       if (!savedLayouts.has(name)) return;
+      // R1.6 — a named layout is visibility-explicit: applying one takes over
+      // the arrangement, so it leaves Full Screen rather than keep reporting a
+      // full-screen panel whose siblings the saved visibility just contradicted.
+      // The arrangement in force before the apply is the one step `Esc`
+      // reverses, so the apply stays reversible in one step.
+      fullScreen = null;
+      pending = false;
       recordPriorLayout();
       savedLayouts.apply(name);
     },

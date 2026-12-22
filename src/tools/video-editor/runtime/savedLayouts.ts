@@ -53,43 +53,77 @@ function capture(registry: PanelSlotRegistryApi): PanelLayoutSnapshot {
 
 export function createSavedLayouts(registry: PanelSlotRegistryApi): SavedLayouts {
   const saved = new Map<string, PanelLayoutSnapshot>();
+  // R1.6 — instance identity per saved name. A capture records each live entry's
+  // host node; a panel removed after the save and re-registered under the same
+  // id gets a NEW host node, so comparing the recorded one against the live one
+  // tells an original instance from its replacement. A replacement keeps its own
+  // visibility, size and place instead of inheriting the captured ones, exactly
+  // as the registry's own `RS1.12` restore distinguishes them.
+  const savedIdentity = new Map<string, ReadonlyMap<string, unknown>>();
 
-  function applySnapshot(snapshot: PanelLayoutSnapshot): void {
+  /** Each live panel's current entry identity, keyed by panel id. */
+  function identityNow(): ReadonlyMap<string, unknown> {
+    return new Map(registry.getSnapshot().panels.map((panel) => [panel.panelId, panel.hostNode]));
+  }
+
+  function applySnapshot(name: string, snapshot: PanelLayoutSnapshot): void {
+    const captured = savedIdentity.get(name) ?? new Map<string, unknown>();
+    const current = identityNow();
+    // A panel applies only while its ORIGINAL instance is still live: neither a
+    // removed id nor a replacement bound under it may inherit the captured
+    // visibility or size.
+    const isOriginal = (panelId: string): boolean =>
+      registry.has(panelId) && captured.get(panelId) === current.get(panelId);
+
     // Visibility and size first, so the placement moves act on the intended
     // panels. A panel the snapshot never named is left exactly as it is.
     for (const entry of snapshot.entries) {
-      if (!registry.has(entry.panelId)) continue;
+      if (!isOriginal(entry.panelId)) continue;
       if (entry.hidden) registry.hide(entry.panelId);
       else registry.show(entry.panelId);
       registry.setPanelSizeClass(entry.panelId, entry.sizeClass);
     }
-    // Placement: re-order the live ids back to the captured order, each inserted
-    // before the next one and the last going to the end. A removed id is never
-    // resurrected, and a panel registered since keeps its place after them.
-    const live = snapshot.entries
-      .map((entry) => entry.panelId)
-      .filter((panelId) => registry.has(panelId));
-    live.forEach((panelId, index) => {
-      registry.movePanel(panelId, { before: index + 1 < live.length ? live[index + 1] : null });
-    });
+    // Placement restores the captured order ahead of anything registered since,
+    // exactly as `restorePriorLayout` does. The old loop moved each panel while
+    // reading the mutating list, so it landed saved A,B,C from C,B,A as B,A,C.
+    // Build the whole target order once — captured originals in their saved
+    // order, then every other live panel in its current order — and move from
+    // the last panel backwards, so each move settles the one before it.
+    const wanted: string[] = [];
+    const placed = new Set<string>();
+    for (const entry of snapshot.entries) {
+      if (placed.has(entry.panelId) || !isOriginal(entry.panelId)) continue;
+      placed.add(entry.panelId);
+      wanted.push(entry.panelId);
+    }
+    for (const panelId of registry.panelIds()) {
+      if (!placed.has(panelId)) wanted.push(panelId);
+    }
+    for (let index = wanted.length - 1; index >= 0; index -= 1) {
+      registry.movePanel(wanted[index], {
+        before: index + 1 < wanted.length ? wanted[index + 1] : null,
+      });
+    }
   }
 
   return {
     save(name) {
       const snapshot = capture(registry);
       saved.set(name, snapshot);
+      savedIdentity.set(name, identityNow());
       return snapshot;
     },
     apply(name) {
       const snapshot = saved.get(name);
       if (!snapshot) return false;
-      applySnapshot(snapshot);
+      applySnapshot(name, snapshot);
       return true;
     },
     has: (name) => saved.has(name),
     names: () => [...saved.keys()],
     remove(name) {
       saved.delete(name);
+      savedIdentity.delete(name);
     },
     snapshotOf: (name) => saved.get(name) ?? null,
   };

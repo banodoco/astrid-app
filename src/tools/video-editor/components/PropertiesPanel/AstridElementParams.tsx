@@ -168,8 +168,11 @@ export function AstridElementParams({
   useEffect(() => {
     const current = clipRef.current;
     const basis = basisRef.current;
-    const draftIsUnmodified = basis.clipId === (current?.id ?? null)
-      && stableParamsKey(draftRef.current) === basis.paramsKey;
+    // The draft is unmodified when the user has typed nothing since the basis
+    // was taken. Do not compare the clip id here: the panel mounts before a
+    // clip is selected, so the basis starts empty and must heal onto the first
+    // clip the built-in panel shows (otherwise Accept refuses its own draft).
+    const draftIsUnmodified = stableParamsKey(draftRef.current) === basis.paramsKey;
     if (!draftIsUnmodified) return;
     basisRef.current = {
       clipId: current?.id ?? null,

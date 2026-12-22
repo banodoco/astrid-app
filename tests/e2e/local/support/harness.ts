@@ -1003,30 +1003,102 @@ export class DirectHarness {
   /**
    * Plan 75 FS-1: author the seeded timeline as one media clip and then append ordinary accepted commits until it holds
    * exactly `depth` history entries, so the editor's next save is measured against `depth` entries of history. Every tick
-   * goes through the same provider authoring path as the journey seeds (a `parent`-fixture commit) and changes only an
-   * opaque `x_fs1_tick` config field, so each patch is non-empty and the Runtime accepts it as a real revision.
+   * is the same provider authoring path as the journey seeds (a `parent`-fixture commit, as `commitNativeSeed` builds it)
+   * and changes only an opaque `x_fs1_tick` config field, so each patch is non-empty and the Runtime accepts it as a real
+   * revision.
+   *
+   * The ticks run in ONE interpreter. `commitNativeSeed` spawns a process per commit, so a 300-entry seed pays the
+   * interpreter and `astrid` import cost 300 times (~75 s) and overruns the direct-journey hang guard; the commit itself is
+   * unchanged, and the seed actor's credential is minted once instead of per tick.
    */
   async seedOneClipHistory(depth: number): Promise<{ commits: number; headRevisionId: string }> {
     const { projectId, timelineId, image } = this.seed;
+    const python = this.authoringPython;
+    if (!python) throw new Error('native seed requires the authoring Runtime');
+    const astridCredential = path.join(this.tmp, 'astrid-credential.json');
+    const credential = existsSync(astridCredential) ? astridCredential : path.join(this.tmp, 'three-products-seed-credential.json');
+    if (!existsSync(credential)) await this.provisionCredential(ASTRID_ACTOR, path.basename(credential));
     const registry = {
       assets: {
         'fs1-image': { file: 'fs1-image.png', type: 'image/png', media_id: image.objectId, content_sha256: image.digest.replace(/^sha256:/, '') },
       },
     };
     const clips = [{ id: 'fs1-clip', at: 0, track: 'V1', clipType: 'media', asset: 'fs1-image', from: 0, to: 5, speed: 1 }];
-    let head = await this.timelineHead(projectId, timelineId);
-    for (let tick = 0; tick < depth; tick += 1) {
-      head = await this.commitNativeSeed({
-        fixture: 'parent', initialize: false, label: `FS-1 one-clip history ${tick + 1}`,
-        project_id: projectId, timeline_id: timelineId,
-        head_revision_id: head.revisionId, base_publication_id: head.publicationId,
-        idempotency_key: randomUUID(), raw_media: [image.objectId],
-        parent: { name: 'Main', registry, clips: [...clips], config: { x_fs1_tick: String(tick) } },
-      });
-    }
+    const head = await this.timelineHead(projectId, timelineId);
+    const script = String.raw`
+import copy, hashlib, json, sys, uuid
+from pathlib import Path
+from astrid.core.receipts.canonical import canonical_json
+from astrid.sdk.client import AstridClient
+from astrid.sdk.timeline.commands import execute
+from astrid.sdk.timeline.emitter import emit_document_commands
+
+case = json.loads(sys.argv[1])
+client = AstridClient.open(endpoint=case['endpoint'], credential=Path(case['credential']),
+                           realm_id=case['realm_id'], actor_id=case['actor_id'],
+                           client_name='journey-seed', client_version='1', protocol_version='workspace.v1')
+raw_pins = [{'media_id': media_id, 'content_digest': media_id} for media_id in case['raw_media']]
+verified = [{'object_id': pin['media_id'], 'pin': pin} for pin in raw_pins]
+head_revision_id, base_publication_id = case['head_revision_id'], case['base_publication_id']
+for tick in range(case['ticks']):
+    opened = client.timelines.open_bundle(case['project_id'], case['timeline_id'],
+                                          revision_id=head_revision_id, publication_id=base_publication_id)
+    if not opened.ok:
+        raise RuntimeError(str(opened.error))
+    before = copy.deepcopy(opened.data['bundle'])
+    after = copy.deepcopy(before)
+    # The same parent-fixture payload commitNativeSeed builds: the Runtime-normalized tracks, the caller's registry and
+    # clips, plus the one opaque field that changes per tick.
+    expected_parent = {'slug': 'main', 'name': case['name'], 'registry': copy.deepcopy(case['registry']),
+                       'clips': copy.deepcopy(case['clips']),
+                       'config': {'output': {'resolution': '1280x720', 'fps': 30, 'file': 'out.mp4'},
+                                  'x_fs1_tick': str(tick), 'clips': copy.deepcopy(case['clips']),
+                                  'tracks': copy.deepcopy(before['parent']['config']['tracks'])}}
+    after['parent'] = copy.deepcopy(expected_parent)
+    commands = [{'schema_version': 1, 'op': 'media.admit', 'version': '1', 'select': None,
+                 'args': {'inputs': [{'pin': pin} for pin in raw_pins]}}]
+    commands += emit_document_commands(before, after)
+    execute(before, commands, verified_media=verified)
+    label = 'FS-1 one-clip history ' + str(tick + 1)
+    scope_reads = [{'kind': 'scope', 'ref': 'timeline', 'path': []}]
+    steps = [{'id': 'seed-' + str(ordinal), 'label': command['op'], 'intent': label, 'tags': [],
+              'command_ordinals': [ordinal],
+              'patch': copy.deepcopy(command['args']['changes']) if command['op'] == 'doc.patch' else [],
+              'reads': copy.deepcopy(scope_reads)} for ordinal, command in enumerate(commands)]
+    idempotency_key = str(uuid.uuid4())
+    body = {'api_version': 1, 'project_id': case['project_id'], 'timeline_id': case['timeline_id'],
+            'base_revision_id': head_revision_id, 'base_publication_id': base_publication_id,
+            'commands': commands, 'label': label, 'steps': steps, 'merge': 'atomic',
+            'reads': scope_reads, 'dry_run': False, 'source': {'via': 'python'}}
+    result = client.timelines.commit(case['project_id'], case['timeline_id'], body, idempotency_key=idempotency_key)
+    if not result.ok:
+        raise RuntimeError(str(result.error))
+    accepted = result.as_dict()
+    data, receipt = accepted['data'], accepted['receipt']
+    assert data['status'] == 'accepted', data
+    assert receipt['result'] == data and receipt['idempotency_key'] == idempotency_key
+    assert data['base_revision_id'] == data['previous_revision_id'] == head_revision_id
+    assert data['base_publication_id'] == data['previous_publication_id'] == base_publication_id
+    assert receipt['receipt_id'] and receipt['receipt_id'] != base_publication_id
+    document = data['canonical_document']
+    assert data['document_digest'] == 'sha256:' + hashlib.sha256(canonical_json(document).encode()).hexdigest()
+    raw_parent = copy.deepcopy(document['parent_revision']['payload'])
+    raw_parent.pop('occurrences')
+    assert canonical_json(raw_parent) == canonical_json(expected_parent), 'seed changed authored parent payload'
+    head_revision_id, base_publication_id = data['accepted_revision_id'], receipt['receipt_id']
+print(json.dumps({'revisionId': head_revision_id, 'publicationId': base_publication_id}))
+`;
+    const output = execFileSync(python, ['-c', script, JSON.stringify({
+      credential, endpoint: this.runtimeUrl, realm_id: this.realmId, actor_id: ASTRID_ACTOR,
+      project_id: projectId, timeline_id: timelineId,
+      head_revision_id: head.revisionId, base_publication_id: head.publicationId,
+      raw_media: [image.objectId], ticks: depth, name: 'Main', registry, clips,
+    })], { cwd: this.tmp, env: this.runtimeEnv(), encoding: 'utf8', timeout: 600_000 });
+    const result = JSON.parse(output.trim().split('\n').pop() ?? '{}') as { revisionId: string; publicationId: string };
+    if (!result.revisionId || !result.publicationId) throw new Error(`FS-1 seed returned no head pair: ${output}`);
     this.seedInitialized = true;
-    this.seedHead = head;
-    return { commits: depth, headRevisionId: head.revisionId };
+    this.seedHead = result;
+    return { commits: depth, headRevisionId: result.revisionId };
   }
 
   /** Initialize the common empty timeline or author the Gate-5 closure through the provider. */

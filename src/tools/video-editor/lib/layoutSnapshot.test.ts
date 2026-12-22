@@ -30,7 +30,7 @@ describe('panel layout snapshot', () => {
 
     registry.restorePriorLayout();
     expect(registry.isHidden(PANEL_TIMELINE)).toBe(false);
-    expect(registry.lifecycleOf(PANEL_TIMELINE)).toBe('hidden');
+    expect(registry.lifecycleOf(PANEL_TIMELINE)).toBe('visible');
   });
 
   it('keeps exactly one snapshot; a second capture overwrites, never stacks', () => {

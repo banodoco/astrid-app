@@ -727,12 +727,6 @@ function TimelineEditorShellCoreComponent({
     // Its definition is declared into this registry through the same catalog path
     // the App's base definitions use, bound through its own `gallery` binding so
     // no host mistakes it for a player panel (RS1.6).
-    const panelIds = [
-      PANEL_TIMELINE,
-      PANEL_PREVIEW_STAGE,
-      PANEL_PREVIEW_OVERLAY,
-      PANEL_INSPECTOR,
-    ];
     if (hasGallery) {
       registry.defineComponent(ASTRID_GALLERY);
       registry.register(PANEL_GALLERY, {
@@ -740,13 +734,10 @@ function TimelineEditorShellCoreComponent({
         version: ASTRID_GALLERY.version,
         binding: PANEL_BINDING_GALLERY,
       });
-      panelIds.push(PANEL_GALLERY);
     }
-    // Materialised here, before any subscriber exists, so the first host render
-    // finds them instead of creating them (and notifying) mid-render.
-    for (const panelId of panelIds) {
-      registry.hostNode(panelId);
-    }
+    // R1.21 — `register` materialises each panel's host node, so the first host
+    // render only reads it: no render-phase notification, and no panel the shell
+    // never declared.
     return registry;
   }, [hasGallery]);
   // Reactive: a panel registered or unregistered later mounts/unmounts its
@@ -1334,7 +1325,10 @@ function TimelineEditorShellCoreComponent({
               <div ref={timelinePanel?.slotRef} className="contents" />
               {/* LW-4 — the gallery panel's mount point, beside the timeline's:
                   the second domain view moves with the branch, never unmounts. */}
-              <div ref={galleryPanel?.slotRef} className="contents" />
+              {/* R1.21 — no gallery panel, no mount point: a shell without
+                  `renderGallery` (the demo surface, the tour) must not bring a
+                  gallery entry into existence by placing one. */}
+              {hasGallery && <div ref={galleryPanel?.slotRef} className="contents" />}
             </div>
 
             {/* The touch shell's way to Astrid and to what goes into the film (gallery
@@ -1396,7 +1390,7 @@ function TimelineEditorShellCoreComponent({
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
               {/* LW-4 — the gallery panel moves with the branch too. */}
-              <div ref={galleryPanel?.slotRef} className="contents" />
+              {hasGallery && <div ref={galleryPanel?.slotRef} className="contents" />}
               {timelineFooterSlot}
             </div>
 
@@ -1494,7 +1488,7 @@ function TimelineEditorShellCoreComponent({
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
               {/* LW-4 — the gallery panel moves with the branch too. */}
-              <div ref={galleryPanel?.slotRef} className="contents" />
+              {hasGallery && <div ref={galleryPanel?.slotRef} className="contents" />}
               {timelineFooterSlot}
             </div>
 

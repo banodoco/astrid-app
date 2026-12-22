@@ -32,7 +32,10 @@ export function PanelSlotHost({ registry, panelId = PANEL_TIMELINE, children }: 
   // own lifecycle instead of one branch's mount: a slot attach moves the host,
   // a hide keeps it, and only `removed` ends the portal.
   const slot = usePanelSlotFrom(registry, panelId);
-  const hostNode = registry?.hostNode(panelId) ?? null;
+  // R1.21 — a host is not a registrar: it hosts a panel that exists and reads
+  // the node `register` materialised. Hosting an id the shell never declared
+  // must not bring a panel into existence.
+  const hostNode = registry?.has(panelId) ? registry.hostNode(panelId) : null;
   if (!slot || slot.removed || !hostNode) {
     return null;
   }

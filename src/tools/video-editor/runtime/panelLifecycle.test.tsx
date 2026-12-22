@@ -1,11 +1,12 @@
 /**
- * Panel lifecycle — `hidden` (live instance kept) vs `removed` (instance
- * destroyed) is the only lifecycle (Plan 24 `LW-2` §3; §8.2 file 2; owner
- * amendment 1).
+ * Panel lifecycle — `visible` displayed, `hidden` (live instance kept) and
+ * `removed` (instance destroyed); owner amendment 1 names the two removal
+ * states, R1.21 adds the displayed default so the published state and the
+ * `hidden` flag always agree (Plan 24 `LW-2` §3; §8.2 file 2).
  *
- * There is no detached/remounted third state: a move, a resize, a Full Screen
- * or a dock switch re-parents the one host node, so a mounted player and its
- * state survive.
+ * There is no detached/remounted state: a move, a resize, a Full Screen or a
+ * dock switch re-parents the one host node, so a mounted player and its state
+ * survive.
  */
 
 import { useEffect, type ReactNode } from 'react';
@@ -24,8 +25,8 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-/** Compile-time proof that the lifecycle union has exactly these two members. */
-const LIFECYCLE_MEMBERS = { hidden: true, removed: true } as const satisfies Record<PanelLifecycle, true>;
+/** Compile-time proof that the lifecycle union has exactly these three members. */
+const LIFECYCLE_MEMBERS = { visible: true, hidden: true, removed: true } as const satisfies Record<PanelLifecycle, true>;
 
 function appendSlot(): HTMLDivElement {
   const slot = document.createElement('div');
@@ -34,12 +35,13 @@ function appendSlot(): HTMLDivElement {
 }
 
 describe('panel lifecycle — hidden vs removed', () => {
-  it('exposes exactly two lifecycle members', () => {
-    expect(Object.keys(LIFECYCLE_MEMBERS).sort()).toEqual(['hidden', 'removed']);
+  it('exposes exactly three lifecycle members', () => {
+    expect(Object.keys(LIFECYCLE_MEMBERS).sort()).toEqual(['hidden', 'removed', 'visible']);
   });
 
   it('hidden keeps the host node attached and the entry live', () => {
     const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
     const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
     const slot = appendSlot();
     registry.slotRef(PANEL_PREVIEW_MAIN)(slot);
@@ -55,6 +57,7 @@ describe('panel lifecycle — hidden vs removed', () => {
 
   it('removed detaches the host node and drops the entry', () => {
     const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
     const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
     registry.slotRef(PANEL_PREVIEW_MAIN)(appendSlot());
     registry.setLifecycle(PANEL_PREVIEW_MAIN, 'removed');
@@ -66,6 +69,7 @@ describe('panel lifecycle — hidden vs removed', () => {
 
   it('a stale slot ref after removal does not resurrect the panel', () => {
     const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
     const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
     const slot = appendSlot();
     const ref = registry.slotRef(PANEL_PREVIEW_MAIN);
@@ -78,6 +82,7 @@ describe('panel lifecycle — hidden vs removed', () => {
 
   it('keeps one instance across a move, a hide and a dock switch', () => {
     const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
     const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
     const dock = appendSlot();
     const compact = appendSlot();
@@ -105,6 +110,7 @@ describe('panel lifecycle — hidden vs removed', () => {
 describe('panel lifecycle — the mounted portal subtree', () => {
   it('a re-parent of the host preserves the mounted subtree (same DOM node, one mount)', () => {
     const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
     const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
     const counts = { mounts: 0, unmounts: 0 };
 
@@ -134,6 +140,7 @@ describe('panel lifecycle — the mounted portal subtree', () => {
 
   it('hiding then showing does not remount the portal subtree', () => {
     const registry = createPanelSlotRegistry();
+    registry.register(PANEL_PREVIEW_MAIN);
     const host = registry.hostNode(PANEL_PREVIEW_MAIN)!;
     registry.slotRef(PANEL_PREVIEW_MAIN)(appendSlot());
     const counts = { mounts: 0, unmounts: 0 };
@@ -159,7 +166,7 @@ describe('panel lifecycle — the mounted portal subtree', () => {
     // … then actually show it again (RS1.10): one step, same node, no remount.
     registry.show(PANEL_PREVIEW_MAIN);
     expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
-    expect(registry.lifecycleOf(PANEL_PREVIEW_MAIN)).toBe('hidden');
+    expect(registry.lifecycleOf(PANEL_PREVIEW_MAIN)).toBe('visible');
     expect(registry.hostNode(PANEL_PREVIEW_MAIN)).toBe(host);
     expect(host.isConnected).toBe(true);
     expect(counts).toEqual({ mounts: 1, unmounts: 0 });

@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
 import { cloneElement } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppEventListener } from '@/shared/lib/typedEvents.ts';
 import { ASTRID_STATUS_COPY } from '@/shared/components/SettingsModal/sections/astridStatusCopy.ts';
 import { INSTALLER_UPDATE_REASON_MESSAGES } from '@/integrations/runtime/installerUpdateReasons.ts';
 import renderedManifest from '@/shared/lib/updates/__fixtures__/rendered-install-manifest.json';
 
-const { readStatusMock, hostedCheckMock, localCheckMock } = vi.hoisted(() => ({ readStatusMock: vi.fn(), hostedCheckMock: vi.fn(), localCheckMock: vi.fn() }));
+const { readStatusMock, hostedCheckMock, localCheckMock, originMock } = vi.hoisted(() => ({ readStatusMock: vi.fn(), hostedCheckMock: vi.fn(), localCheckMock: vi.fn(), originMock: { value: 'https://astrid.test' } }));
 vi.mock('@/integrations/runtime/client.ts', () => ({ AstridRuntimeClient: class { readInstallerUpdateHealth = async () => (await readStatusMock()).health; } }));
-vi.mock('@/integrations/runtime/connection.ts', () => ({ runtimeOrigin: () => 'https://astrid.test', runtimeApiBase: () => 'https://astrid.test/api/runtime' }));
+vi.mock('@/integrations/runtime/connection.ts', () => ({ runtimeOrigin: () => originMock.value, runtimeApiBase: () => 'https://astrid.test/api/runtime' }));
 vi.mock('@/shared/lib/updates/updateStatus.ts', () => ({ checkHostedUpdate: hostedCheckMock, checkLocalUpdate: localCheckMock }));
 vi.mock('./AppBuildProvider.tsx', () => ({ usePageStale: () => false }));
 
 import { QuietUpdateNotice } from './QuietUpdateNotice.tsx';
+
+beforeEach(() => {
+  originMock.value = 'https://astrid.test';
+  vi.unstubAllEnvs();
+});
 
 describe('quiet Update available notice', () => {
   it('uses the shared resolver once per page load and routes its action to Settings Updates', async () => {
@@ -53,6 +58,24 @@ describe('quiet Update available notice', () => {
     const { QuietUpdateNotice: VersionNotice } = await import('./QuietUpdateNotice.tsx');
     render(<VersionNotice connection={{ isConnected: true, managedByPinokio: false } as never} />);
     expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent('Update available: Astrid 0.1.0');
+  });
+
+  it.each([
+    ['a mapped release', renderedManifest.versions, 'Update available: Astrid 0.1.0'],
+    ['an unmapped release', undefined, 'Update available: an earlier version'],
+  ] as const)('shows the served version on a local launcher notice for %s', async (_name, versions, line) => {
+    originMock.value = '';
+    vi.stubEnv('VITE_ASTRID_LOCAL_UPDATE_STATUS', '1');
+    readStatusMock.mockResolvedValue({ health: { status: 'ok', release: 15 } });
+    localCheckMock.mockResolvedValue({
+      release: 15, app: 'local', servedRelease: renderedManifest.release, servedApp: renderedManifest.app.sha, behind: true,
+      ...(versions === undefined ? {} : { version: renderedManifest.version, versions }),
+      resolution: { installedRelease: 15, servedRelease: renderedManifest.release, releaseBehind: true },
+    });
+    vi.resetModules();
+    const { QuietUpdateNotice: LocalNotice } = await import('./QuietUpdateNotice.tsx');
+    render(<LocalNotice connection={{ isConnected: true, managedByPinokio: false } as never} />);
+    expect(await screen.findByTestId('quiet-update-notice')).toHaveTextContent(line);
   });
 
   it('offers a Pinokio Astrid only Pinokio\u2019s Update in the bottom-left notice', async () => {

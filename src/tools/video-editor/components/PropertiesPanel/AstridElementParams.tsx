@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getAdmittedElementSelection, subscribeAdmittedElements } from '../../runtime/admitted-elements';
 import { resolveElementInspectionState } from '@/tools/video-editor/clip-types/ClipTypeRegistry.ts';
 import { CodePathParamEditor } from '@/tools/video-editor/components/SequenceCreator/CodePathParamEditor.tsx';
@@ -79,6 +79,53 @@ type EditBasis = {
   readonly identityKey: string;
 };
 
+/**
+ * Host-owned facts about one clip's rendered output copy. The host owns
+ * currentness (the saved clip is compared on the host side), so the panel
+ * presents these facts and never derives them from the pinned source revision.
+ */
+export type AstridOutputCopy = {
+  /**
+   * `current`: the copy matches the saved clip. `stale`: an older copy exists.
+   * `unavailable`: no verified copy exists.
+   */
+  readonly status: 'current' | 'stale' | 'unavailable';
+  /** Render quality the copy was produced at; null when no copy exists. */
+  readonly quality: string | null;
+  /** The attempt that produced the copy; null when no copy exists. */
+  readonly provenance: {
+    readonly renderIdentity: string;
+    readonly taskId: string;
+    readonly attemptId: string;
+  } | null;
+};
+
+/**
+ * Output copies by clip id, supplied by the editor host. Without a record for
+ * a clip the panel claims nothing about its copy.
+ */
+export const AstridOutputCopyContext = createContext<Readonly<Record<string, AstridOutputCopy>> | null>(null);
+
+function OutputCopyFacts({ copy }: { copy: AstridOutputCopy }) {
+  return (
+    <div className="space-y-1" data-testid="astrid-output-copy">
+      <p className="text-xs text-muted-foreground" data-testid="astrid-output-copy-status">
+        {`Output copy ${copy.status}`}
+      </p>
+      {copy.quality === null ? null : (
+        <p className="text-xs text-muted-foreground" data-testid="astrid-output-copy-quality">
+          {`Render quality ${copy.quality}`}
+        </p>
+      )}
+      {copy.provenance === null ? null : (
+        <p className="text-xs text-muted-foreground" data-testid="astrid-output-copy-provenance">
+          {`Rendered by ${copy.provenance.renderIdentity} (task ${copy.provenance.taskId}, attempt ${copy.provenance.attemptId})`}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Editable host-provided parameters for the exact pinned Astrid element revision. */
 export function AstridElementParams({
   clip,
@@ -89,6 +136,7 @@ export function AstridElementParams({
   useSyncExternalStore(subscribeAdmittedElements, getAdmittedElementSelection, getAdmittedElementSelection);
   const runtime = useVideoEditorRuntime();
   const descriptors = runtime.astridElementHost?.descriptors ?? [];
+  const outputCopies = useContext(AstridOutputCopyContext);
 
   // Staged edits: typing updates only this draft. Nothing reaches the
   // parameter commit path until Accept, and Cancel discards the draft, so
@@ -135,6 +183,9 @@ export function AstridElementParams({
 
   if (!clip) return null;
 
+  const hasOutputCopy = outputCopies !== null && Object.prototype.hasOwnProperty.call(outputCopies, clip.id);
+  const outputCopy = hasOutputCopy ? outputCopies[clip.id] : undefined;
+
   const reference = clip.elementRef;
   const inspection = resolveElementInspectionState(reference ?? null, descriptors);
   // A managed file (or any clip without an elementRef) has no producer, so
@@ -166,6 +217,7 @@ export function AstridElementParams({
                 {`Available revision ${available.revision}`}
               </p>
             )}
+            {outputCopy && <OutputCopyFacts copy={outputCopy} />}
           </div>
         </section>
       );
@@ -180,6 +232,7 @@ export function AstridElementParams({
           <p className="text-xs text-muted-foreground" data-testid="astrid-element-source-revision">
             {`Source revision ${pinned.revision}`}
           </p>
+          {outputCopy && <OutputCopyFacts copy={outputCopy} />}
         </div>
       </section>
     );
@@ -256,6 +309,7 @@ export function AstridElementParams({
         <p className="text-xs text-muted-foreground" data-testid="astrid-element-source-revision">
           {`Source revision ${descriptor.revision}`}
         </p>
+        {outputCopy && <OutputCopyFacts copy={outputCopy} />}
       </div>
       {filtered.supportedCount > 0 ? (
         <>

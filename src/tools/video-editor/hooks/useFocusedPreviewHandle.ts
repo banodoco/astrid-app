@@ -7,13 +7,14 @@
  * mounted first. The focused panel's handles come from the App-local panel
  * registry instead, and this hook is the one place that resolves them.
  *
- * Returns `null` when no panel holds focus or no registry is mounted, so
- * callers keep the same optional-chaining semantics the store refs had.
+ * Returns `null` when no panel is addressable (no demonstrated focus and no
+ * shell-declared playable panel) or no registry is mounted, so callers keep the
+ * same optional-chaining semantics the store refs had.
  */
 
 import type { RefObject } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
-import { useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { resolvePlayablePanelId, useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 
 /**
@@ -30,15 +31,17 @@ export interface FocusedPreviewHandle {
 
 export function useFocusedPreviewHandle(): FocusedPreviewHandle | null {
   // The safe reader keeps this hook's documented null contract: no editor
-  // mounted means no focused panel, and callers fall back to the inert ref.
-  const focusedPanelId = useSafeTimelineStoreValue((state) => state.focusedPanelId);
+  // mounted means no target, and callers fall back to the inert ref. Plan 24
+  // `R1.13` — the target is demonstrated focus or, before any interaction, the
+  // shell's declared playable panel, so the transport is not a no-op on mount.
+  const panelId = useSafeTimelineStoreValue(resolvePlayablePanelId);
   const registry = useOptionalPanelRegistry();
-  if (!focusedPanelId || !registry) {
+  if (!panelId || !registry) {
     return null;
   }
   return {
-    panelId: focusedPanelId,
-    previewRef: registry.previewRef(focusedPanelId),
-    playerContainerRef: registry.playerContainerRef(focusedPanelId),
+    panelId,
+    previewRef: registry.previewRef(panelId),
+    playerContainerRef: registry.playerContainerRef(panelId),
   };
 }

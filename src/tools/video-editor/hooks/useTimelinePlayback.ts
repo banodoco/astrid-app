@@ -35,14 +35,21 @@ export interface UseTimelinePlaybackResult {
  * runs above the shell-owned panel registry, so it must never capture a player
  * ref: a ref captured here would always be the empty placeholder.
  */
-export function useTimelinePlayback({ resolvePreviewHandle, focusedPanelId }: {
+export function useTimelinePlayback({ resolvePreviewHandle, focusedPanelId, targetPanelId }: {
   resolvePreviewHandle: () => PreviewHandle | null;
   /**
    * Plan 24 `RS1.7` — the panel the artist is working in, owned by the store
-   * and written by real interaction. `null` is a real state (no panel focused),
-   * never a substituted `preview:main`.
+   * and written by real interaction. `null` is a real state (nothing
+   * demonstrated) and is what agent context reports, never a substituted
+   * `preview:main`.
    */
   focusedPanelId: string | null;
+  /**
+   * Plan 24 `R1.13` — the panel the synchroniser and the transport actually
+   * address: demonstrated focus, or the shell's declared playable panel before
+   * any interaction.
+   */
+  targetPanelId: string | null;
 }): UseTimelinePlaybackResult {
   const timelineRef = useRef<TimelineCanvasHandle>(null);
   const timelineWrapperRef = useRef<HTMLDivElement>(null);
@@ -55,7 +62,7 @@ export function useTimelinePlayback({ resolvePreviewHandle, focusedPanelId }: {
   const { onPreviewTimeUpdate, onCursorDrag, onClickTimeArea } = useTimelineSync({
     timelineRef,
     resolvePreviewHandle,
-    focusedPanelId,
+    targetPanelId,
     setCurrentTime,
     isSyncingFromPreview,
     isSyncingFromTimeline,

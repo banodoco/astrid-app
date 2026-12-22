@@ -151,7 +151,7 @@ describe('live focus and per-player time routing (RS1.7)', () => {
     const { result } = renderHook(() => useTimelineSync({
       timelineRef: { current: { setTime } },
       resolvePreviewHandle: () => ({ seek: vi.fn() }),
-      focusedPanelId: store.getState().focusedPanelId,
+      targetPanelId: store.getState().focusedPanelId,
       setCurrentTime: vi.fn(),
       isSyncingFromPreview: { current: false },
       isSyncingFromTimeline: { current: false },

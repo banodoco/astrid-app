@@ -126,6 +126,22 @@ export interface TimelineStoreState extends TimelineStoreBootstrap {
    */
   focusedPanelId: string | null;
   setFocusedPanelId: (panelId: string | null) => void;
+
+  /**
+   * Plan 24 `R1.13` — the shell's declared initial playable target.
+   *
+   * `focusedPanelId` records only demonstrated interaction, so a freshly
+   * mounted editor has none and the seek resolver used to answer `null` until
+   * the artist clicked a panel; timeline scrubbing, the transport, the demo
+   * controller and the tour were silent no-ops on a real single-player editor.
+   * The shell writes its own preview panel here while that panel is
+   * registered; the effective playback target is
+   * `focusedPanelId ?? playablePanelId`. Agent context keeps reading
+   * `focusedPanelId`, so it still reports demonstrated focus rather than a
+   * substituted `preview:main`.
+   */
+  playablePanelId: string | null;
+  setPlayablePanelId: (panelId: string | null) => void;
   setMounted: (mounted: boolean) => void;
   setConfigVersion: (version: number) => void;
   syncDataSlice: (data: TimelineEditorDataContextValue) => void;
@@ -494,6 +510,10 @@ export function createTimelineStore(bootstrap?: Partial<TimelineStoreBootstrap>)
     setFocusedPanelId: (panelId) => {
       set((state) => (state.focusedPanelId === panelId ? state : { focusedPanelId: panelId }));
     },
+    playablePanelId: null,
+    setPlayablePanelId: (panelId) => {
+      set((state) => (state.playablePanelId === panelId ? state : { playablePanelId: panelId }));
+    },
     setMounted: (mounted) => {
       set((state) => (
         state.availability.mounted === mounted
@@ -598,9 +618,24 @@ export function createTimelineStore(bootstrap?: Partial<TimelineStoreBootstrap>)
         configVersion: 0,
         proposalImportDiagnostics: null,
         focusedPanelId: null,
+        playablePanelId: null,
       }));
     },
   }));
+}
+
+/**
+ * Plan 24 `R1.13` — the panel the shell's playback, seek and tour address.
+ *
+ * Demonstrated focus wins when it exists; otherwise the shell's declared
+ * playable panel is the target, so a freshly mounted editor is controllable
+ * before the artist has clicked anything. `null` means no target is registered
+ * and a seek stays a no-op.
+ */
+export function resolvePlayablePanelId(
+  state: Pick<TimelineStoreState, 'focusedPanelId' | 'playablePanelId'>,
+): string | null {
+  return state.focusedPanelId ?? state.playablePanelId;
 }
 
 export function seedTimelineStoreBeforeRender(

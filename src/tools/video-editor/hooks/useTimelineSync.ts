@@ -18,17 +18,18 @@ interface UseTimelineSyncOptions {
   isSyncingFromPreview: React.MutableRefObject<boolean>;
   isSyncingFromTimeline: React.MutableRefObject<boolean>;
   /**
-   * Plan 24 `RS1.7` — the panel whose frames drive the playhead. A frame update
-   * from any other live player is ignored, so two players never fight over the
-   * one timeline clock.
+   * The panel whose frames drive the playhead: demonstrated focus, or the
+   * shell's declared playable panel before any interaction (Plan 24 `R1.13`).
+   * A frame update from any other live player is ignored, so two players never
+   * fight over the one timeline clock.
    */
-  focusedPanelId: string | null;
+  targetPanelId: string | null;
 }
 
 export function useTimelineSync({
   timelineRef,
   resolvePreviewHandle,
-  focusedPanelId,
+  targetPanelId,
   setCurrentTime,
   isSyncingFromPreview,
   isSyncingFromTimeline,
@@ -36,8 +37,9 @@ export function useTimelineSync({
   const lastTimeUpdateRef = useRef(0);
 
   const onPreviewTimeUpdate = useCallback((panelId: string, time: number) => {
-    // Only the focused player drives the shared timeline playhead (RS1.7).
-    if (panelId !== focusedPanelId) {
+    // Only the target player drives the shared timeline playhead (RS1.7); with
+    // no interaction yet that is the shell's declared playable panel (R1.13).
+    if (panelId !== targetPanelId) {
       return;
     }
     if (isSyncingFromTimeline.current) {
@@ -55,7 +57,7 @@ export function useTimelineSync({
         isSyncingFromPreview.current = false;
       });
     }
-  }, [focusedPanelId, isSyncingFromPreview, isSyncingFromTimeline, setCurrentTime, timelineRef]);
+  }, [targetPanelId, isSyncingFromPreview, isSyncingFromTimeline, setCurrentTime, timelineRef]);
 
   const onCursorDrag = useCallback((time: number) => {
     if (isSyncingFromPreview.current) {

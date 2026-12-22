@@ -39,6 +39,7 @@ import { withTimelineSaveReadiness } from '@/tools/video-editor/lib/timeline-edi
 import { useTimelineSelection } from '@/tools/video-editor/hooks/useTimelineSelection.ts';
 import {
   createTimelineStore,
+  resolvePlayablePanelId,
   seedTimelineStoreBeforeRender,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import {
@@ -625,7 +626,11 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
   // Plan 24 `RS1.7` — the store owns focus; read it reactively here (this hook
   // runs above the `TimelineStoreProvider`, so a context read would see nothing).
   const focusedPanelId = useStoreWithEqualityFn(store, (state) => state.focusedPanelId);
-  const playback = useTimelinePlayback({ resolvePreviewHandle, focusedPanelId });
+  // Plan 24 `R1.13` — the synchroniser and the transport address the playable
+  // target (demonstrated focus, else the shell's declared panel), while agent
+  // context keeps reading demonstrated focus alone.
+  const targetPanelId = useStoreWithEqualityFn(store, resolvePlayablePanelId);
+  const playback = useTimelinePlayback({ resolvePreviewHandle, focusedPanelId, targetPanelId });
   const preferences = useEditorPreferences(runtime.timelineId, viewportWidth, { persist: isDataProviderPersistenceEnabled(runtime.provider) });
   const resolveAssetUrl = useCallback(async (file: string) => {
     if (runtime.assetResolver) {

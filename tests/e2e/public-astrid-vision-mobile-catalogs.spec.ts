@@ -304,8 +304,10 @@ test('320px vision nav stays flush at the right edge after the scroll spy settle
   await expect(nav.getByRole('link', { name: 'Help', exact: true })).toBeVisible();
   await page.locator('.astrid-vision-standards-list > li').first().scrollIntoViewIfNeeded();
   await nav.evaluate(node => node.scrollTo({ left: node.scrollWidth, behavior: 'instant' }));
+  // Release 18's Vision rework (4bb381494) folded Pillars + Principles into the
+  // numbered "Goals" chapter (#astrid-vision-pillars), which owns this list.
   await expect.poll(() => nav.evaluate(node =>
-    node.querySelector('a[aria-current="location"]')?.textContent.trim() ?? '')).toContain('Principles');
+    node.querySelector('a[aria-current="location"]')?.textContent.trim() ?? '')).toContain('Goals');
   await page.waitForTimeout(300);
   expect(await nav.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
   await expect.poll(async () => nav.evaluate(node => {

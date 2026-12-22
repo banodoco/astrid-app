@@ -150,12 +150,17 @@ describe('live focus and per-player time routing (RS1.7)', () => {
     const setTime = vi.fn();
     const { result } = renderHook(() => useTimelineSync({
       timelineRef: { current: { setTime } },
-      resolvePreviewHandle: () => ({ seek: vi.fn() }),
+      resolvePreviewHandle: () => ({ seek: vi.fn(), getCurrentTime: () => 0 }),
       targetPanelId: store.getState().focusedPanelId,
       setCurrentTime: vi.fn(),
       isSyncingFromPreview: { current: false },
       isSyncingFromTimeline: { current: false },
     }));
+
+    // Plan 24 `R1.17` — on mount the clock re-baselines to the focused player
+    // (the paused side panel, at 0s). That is the mount reading, not a frame.
+    expect(setTime).toHaveBeenLastCalledWith(0);
+    setTime.mockClear();
 
     // A frame emitted by the UNFOCUSED live player must not move the playhead.
     act(() => result.current.onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, 5));

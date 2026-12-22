@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { TimelineCanvasHandle } from '@/tools/video-editor/types/timeline-canvas.ts';
 
@@ -35,6 +35,19 @@ export function useTimelineSync({
   isSyncingFromTimeline,
 }: UseTimelineSyncOptions) {
   const lastTimeUpdateRef = useRef(0);
+
+  // Plan 24 `R1.17` — the shared clock follows the focused player, so a focus
+  // transition re-baselines the playhead, the timecode and the agent reading to
+  // that player's own position. Without this the clock keeps the panel the
+  // artist left until the newly focused player reports a frame, which a paused
+  // player never does.
+  useEffect(() => {
+    if (!targetPanelId) return;
+    const time = resolvePreviewHandle()?.getCurrentTime();
+    if (typeof time !== 'number' || !Number.isFinite(time)) return;
+    timelineRef.current?.setTime(time);
+    setCurrentTime(time);
+  }, [targetPanelId, resolvePreviewHandle, setCurrentTime, timelineRef]);
 
   const onPreviewTimeUpdate = useCallback((panelId: string, time: number) => {
     // Only the target player drives the shared timeline playhead (RS1.7); with

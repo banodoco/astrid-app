@@ -37,7 +37,6 @@ import {
   useTimelineEditorData,
   useTimelineEditorOps,
   useTimelinePlaybackSelector,
-  useTimelineStoreApi,
   useProposalRuntimeFromStoreSafe,
   useProposalImportDiagnosticsFromStoreSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
@@ -336,7 +335,6 @@ function ShellKeyboardShortcuts({
   clearSelection,
 }: ShellKeyboardShortcutBindings): null {
   const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
-  const timelineStore = useTimelineStoreApi();
 
   useKeyboardShortcuts({
     hasSelectedClip,
@@ -353,10 +351,15 @@ function ShellKeyboardShortcuts({
     clearSelection,
     togglePlayPause: () => previewRef.current?.togglePlayPause(),
     toggleFullscreen: () => previewRef.current?.toggleFullscreen(),
-    seekRelative: (deltaSeconds) => previewRef.current?.seek(Math.max(
-      0,
-      timelineStore.getState().playback.currentTime + deltaSeconds,
-    )),
+    // Plan 24 `R1.17` — a relative seek is relative to the focused player's own
+    // position. The shared clock advances only for the target panel and is
+    // throttled, so reading it here seeked the focused player from whichever
+    // panel held the clock before the focus change.
+    seekRelative: (deltaSeconds) => {
+      const preview = previewRef.current;
+      if (!preview) return;
+      preview.seek(Math.max(0, preview.getCurrentTime() + deltaSeconds));
+    },
   });
   return null;
 }

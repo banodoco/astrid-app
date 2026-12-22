@@ -39,6 +39,14 @@ export interface PreviewHandle {
   togglePlayPause: () => void;
   /** Fills the screen with the picture and its own controls, or returns it to the editor. */
   toggleFullscreen: () => void;
+  /**
+   * This player's own position, in seconds (Plan 24 `R1.17`). A whole-player
+   * command relative to where the artist actually is — the arrow-key seeks —
+   * reads this rather than the shared timeline clock: that clock advances only
+   * for the target panel and is throttled, so after a focus change it still
+   * describes the panel the artist left, and a paused player never corrects it.
+   */
+  getCurrentTime: () => number;
   readonly isPlaying: boolean;
 }
 
@@ -697,6 +705,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       pause,
       togglePlayPause,
       toggleFullscreen,
+      // The player's own frame, not the shared clock: `seek` above reads the
+      // same `metadataRef` fps, so a relative command composes with it exactly.
+      getCurrentTime: () => (playerRef.current?.getCurrentFrame() ?? 0) / metadataRef.current.fps,
       get isPlaying() {
         return playerRef.current?.isPlaying() ?? isPlaying;
       },

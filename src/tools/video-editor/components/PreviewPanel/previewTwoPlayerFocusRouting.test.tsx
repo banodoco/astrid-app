@@ -35,7 +35,7 @@
 
 import { useEffect, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 
 const PANEL_SIDE = 'preview:side';
@@ -80,6 +80,10 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', asyn
       pause: vi.fn(),
       togglePlayPause: vi.fn(),
       toggleFullscreen: vi.fn(),
+      // Plan 24 `R1.17` — the player's own clock. A test pins a player to its
+      // own paused position; a relative seek must read THIS, not the shell's
+      // shared timeline clock.
+      getCurrentTime: vi.fn(() => 0),
       isPlaying: false,
     }));
     React.useImperativeHandle(ref, () => handle, [handle]);
@@ -348,6 +352,11 @@ function mountFor(registry: PanelSlotRegistryApi, panelId: string): PlayerMount 
   return mount;
 }
 
+/** Pin a mounted player to its own paused position (Plan 24 R1.17). */
+function setPlayerTime(mount: PlayerMount, seconds: number): void {
+  (mount.handle.getCurrentTime as unknown as Mock).mockReturnValue(seconds);
+}
+
 /** The four whole-player keys the shell owns, dispatched as real DOM events. */
 function pressTransportKeys(shellRoot: HTMLElement): void {
   fireEvent.keyDown(shellRoot, { key: ' ', code: 'Space' });
@@ -399,6 +408,13 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
     const side = mountFor(probe.registry, PANEL_SIDE);
 
+    // Each player holds its own paused position (Plan 24 R1.17): the side panel
+    // sits at 30s, the main panel at 5s. The shared timeline clock never moves
+    // here, so a relative seek that read it would command BOTH players from the
+    // same place — the exact defect this row fixes.
+    setPlayerTime(side, 30);
+    setPlayerTime(main, 5);
+
     // A real pointer-down inside panel B's own player: the production focus
     // writer (`useVideoEditorPreviewSurface`, RS1.7) decides the target.
     fireEvent.pointerDown(side.node);
@@ -408,7 +424,9 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
 
     expect(side.handle.togglePlayPause).toHaveBeenCalledTimes(1);
     expect(side.handle.toggleFullscreen).toHaveBeenCalledTimes(1);
-    expect(side.handle.seek.mock.calls).toEqual([[4], [6]]);
+    // Exactly one seek per arrow, relative to the SIDE player's own 30s — never
+    // the main panel's 5s, and never a second command for one press.
+    expect(side.handle.seek.mock.calls).toEqual([[29], [31]]);
     // Panel A is live and reachable, and received nothing.
     expect(main.handle.togglePlayPause).not.toHaveBeenCalled();
     expect(main.handle.toggleFullscreen).not.toHaveBeenCalled();
@@ -419,7 +437,7 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     side.handle.seek.mockClear();
 
     // …and the inverse: focus moves to panel A through the same real path, so
-    // the next transport keys reach A's player and never B's.
+    // the next transport keys reach A's player, relative to A's own 5s.
     fireEvent.pointerDown(main.node);
     expect(store.getState().focusedPanelId).toBe(PANEL_PREVIEW_MAIN);
 
@@ -561,3 +579,4 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     expect(main.handle.togglePlayPause).not.toHaveBeenCalled();
   });
 });
+

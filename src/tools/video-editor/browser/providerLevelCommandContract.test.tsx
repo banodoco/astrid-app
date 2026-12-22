@@ -47,6 +47,7 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', asyn
       pause: vi.fn(),
       togglePlayPause: vi.fn(),
       toggleFullscreen: vi.fn(),
+      getCurrentTime: vi.fn(() => 0),
       isPlaying: false,
     }));
     React.useImperativeHandle(ref, () => handle, [handle]);

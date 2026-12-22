@@ -78,6 +78,7 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', asyn
       },
       togglePlayPause: () => {},
       toggleFullscreen: () => {},
+      getCurrentTime: () => 0,
       isPlaying: false,
     }), [panelId]);
     return React.createElement(

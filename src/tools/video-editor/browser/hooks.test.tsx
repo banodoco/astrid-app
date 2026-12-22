@@ -69,6 +69,7 @@ const playerApi = {
   pause: vi.fn(),
   togglePlayPause: vi.fn(),
   toggleFullscreen: vi.fn(),
+  getCurrentTime: vi.fn(() => 0),
   isPlaying: false,
 };
 const storeApi = {

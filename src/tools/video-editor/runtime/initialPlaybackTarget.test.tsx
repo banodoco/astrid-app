@@ -15,7 +15,7 @@
  * (`RemotionPreview`, the Remotion `<Player>` wrapper) is a stub, because jsdom
  * has no decoder. The synchroniser case runs the hook directly.
  */
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context, ReactNode } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
@@ -41,6 +41,7 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx', asyn
       pause: vi.fn(),
       togglePlayPause: vi.fn(),
       toggleFullscreen: vi.fn(),
+      getCurrentTime: vi.fn(() => 0),
       isPlaying: false,
     }));
     React.useImperativeHandle(ref, () => handle, [handle]);
@@ -286,7 +287,7 @@ describe('R1.13 — the synchroniser follows the declared target with no focus',
     const setTime = vi.fn();
     const { result } = renderHook(() => useTimelineSync({
       timelineRef: { current: { setTime } },
-      resolvePreviewHandle: () => ({ seek: vi.fn() }),
+      resolvePreviewHandle: () => ({ seek: vi.fn(), getCurrentTime: () => 0 }),
       targetPanelId: PANEL_PREVIEW_MAIN,
       setCurrentTime: vi.fn(),
       isSyncingFromPreview: { current: false },
@@ -301,5 +302,25 @@ describe('R1.13 — the synchroniser follows the declared target with no focus',
     setTime.mockClear();
     act(() => result.current.onPreviewTimeUpdate('preview:other', 9));
     expect(setTime).not.toHaveBeenCalled();
+  });
+});
+
+describe('R1.17 — the transport seeks the focused player from its own position', () => {
+  it('composes the arrow seeks from the focused player’s own clock, not the shared one', () => {
+    const { probe, shellRoot } = mountShell(makeRuntime());
+
+    // The mounted player owns its own paused position (Plan 24 `R1.17`). Pin it to
+    // 30s while `mountShell` leaves the shared clock at 5s, so the two sources
+    // disagree and the assertion below can only hold for one of them.
+    const handle = probe.registry.previewRef(PANEL_PREVIEW_MAIN).current;
+    if (!handle) throw new Error('the shell mounted no player to address');
+    vi.mocked(handle.getCurrentTime).mockReturnValue(30);
+
+    fireEvent.keyDown(shellRoot, { key: 'ArrowLeft' });
+    fireEvent.keyDown(shellRoot, { key: 'ArrowRight' });
+
+    // Exactly one seek per arrow, relative to the player's own 30s. Reading the
+    // shared clock instead would have produced [4, 6].
+    expect(vi.mocked(handle.seek).mock.calls).toEqual([[29], [31]]);
   });
 });

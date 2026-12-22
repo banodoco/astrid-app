@@ -51,6 +51,7 @@ let __conflictDialog: Record<string, unknown> = {};
 /** Interaction mode reported by the mocked timeline store. */
 let __interactionMode: 'browse' | 'select' | 'move' | 'trim' | 'precision' = 'browse';
 const __seek = vi.fn();
+const __getCurrentTime = vi.fn(() => 0);
 const __togglePlayPause = vi.fn();
 const __toggleFullscreen = vi.fn();
 const __playerMount = vi.fn();
@@ -67,6 +68,7 @@ const __playerHandle: PreviewHandle = {
   pause: vi.fn(),
   togglePlayPause: __togglePlayPause,
   toggleFullscreen: __toggleFullscreen,
+  getCurrentTime: __getCurrentTime,
   isPlaying: false,
 };
 /**
@@ -89,6 +91,10 @@ const __playbackListeners = new Set<() => void>();
 let __focusedPreviewResolver: (() => PreviewHandle | null) | null = null;
 function __setPlaybackTime(currentTime: number) {
   __playback = { ...__playback, currentTime };
+  // Plan 24 `R1.17` — the shared clock IS the focused player's own position, so a
+  // relative seek reads the player, not this faked store echo. Mirror the fake
+  // onto the player's clock exactly as real frame reports would.
+  __getCurrentTime.mockReturnValue(currentTime);
   __playbackListeners.forEach((listener) => listener());
 }
 
@@ -613,7 +619,8 @@ describe('TimelineEditorShellCore surface slots', () => {
 
     expect(useRenderDiagnostic).not.toHaveBeenCalled();
     expect(screen.getByText('2.5s')).toBeTruthy();
-
+    // Plan 24 `R1.17` — the relative seek starts from the FOCUSED PLAYER's own
+    // position (2.5s, mirrored above), not a stale shared clock.
     const options = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)![0];
     options.seekRelative(1);
     expect(__seek).toHaveBeenCalledWith(3.5);

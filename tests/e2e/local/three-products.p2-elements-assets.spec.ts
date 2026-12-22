@@ -1077,8 +1077,12 @@ test('P2 mounted element edit: real catalog apply, exact params patch, reload an
   await expect(bob).toBeVisible();
   const paramsCommit = await commitFromGesture(page, wire, async () => {
     await bob.fill('12');
-    await bob.press('Enter');
     await bob.blur();
+    // The inspector stages parameter edits: blur commits nothing, and only the
+    // panel's Accept reaches the commit path (AstridElementParams.acceptDraft),
+    // so the journey stages the value, confirms it is shown, then clicks Accept.
+    await expect(bob).toHaveValue('12');
+    await page.getByTestId('astrid-element-params').getByTestId('astrid-element-accept').click();
   });
   assertRequestV2(paramsCommit, beforeParams.head, { project_id: harness.seed.projectId, timeline_id: seed3.timelineId });
   expect(paramsCommit.body.commands[0]!.op).toBe('doc.patch');

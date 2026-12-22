@@ -185,10 +185,16 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     let disposed = false;
     let frame = 0;
     let unsubscribe: (() => void) | undefined;
-    // Give the initial grid a paint before the embed starts compiling.
-    frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setBoot(true));
-    });
+    // Give the initial grid a paint before the embed starts compiling. Only the
+    // WebGL path boots: under reduced motion the graded poster canvases are the
+    // final picture (see the note above), so scheduling a boot frame for
+    // `setBoot(true)` is dead work that strands the page's main thread on a
+    // software renderer and leaves a pending frame the page must own.
+    if (canRender) {
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setBoot(true));
+      });
+    }
     const show = (sample: ImageBitmap) => {
       if (disposed) return;
       const layers = reduced ? calm : diffusion;
@@ -227,7 +233,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [graded, finished, reduced, session]);
+  }, [canRender, graded, finished, reduced, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;

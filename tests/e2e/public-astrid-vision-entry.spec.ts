@@ -397,14 +397,12 @@ for (const scenario of [
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
       // loop on the host thread in WebKit, starving the frame/timer measurements
-      // below (the desktop sky canvas never gets a width). Defer the embed past
-      // this trace; none of the invariants below depend on it, and the planet has
-      // its own dedicated coverage.
-      let releasePlanet: (() => void) | undefined;
-      if (scenario.label === 'desktop-day') {
-        const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
-        await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
-      }
+      // below (the sky canvas never gets a width). Defer the embed past this
+      // trace for every backdrop-continuity scenario; none of the invariants
+      // below depend on it, and the planet has its own dedicated coverage.
+      let releasePlanet!: () => void;
+      const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
+      await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
       await page.clock.setFixedTime(new Date(`2026-11-15T${scenario.hour}:00:00Z`));
       const response = await request.get(FEED); expect(response.ok()).toBe(true);
       const feed = await response.json() as PublicVisionContent;
@@ -525,7 +523,7 @@ for (const scenario of [
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
       }
-      releasePlanet?.();
+      releasePlanet();
     });
   });
 }

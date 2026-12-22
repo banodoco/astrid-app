@@ -330,9 +330,24 @@ for (const width of [390, 1440]) {
     await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
     const expectedHomeY = await page.evaluate(() => (window as typeof window & { __homeTapY: number }).__homeTapY);
     expect(Number.isFinite(expectedHomeY)).toBe(true);
+    // The condensed Vision header folds its wordmark after the scroll lands and
+    // the browser then re-anchors the page by the folded height (900 -> 886).
+    // Sample until that re-anchor settles so this reads the scroll the
+    // transition will record, not the transient value the fold replaces.
     const outgoing = await page.evaluate(() => new Promise<number>(resolve => {
       window.scrollTo({ top: 900, behavior: 'instant' });
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY)));
+      const started = performance.now();
+      let previous = Number.NaN;
+      let stable = 0;
+      const sample = () => {
+        const y = window.scrollY;
+        stable = y === previous ? stable + 1 : 0;
+        previous = y;
+        const elapsed = performance.now() - started;
+        if ((stable >= 24 && elapsed >= 800) || elapsed >= 3_000) resolve(y);
+        else requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
     }));
     expect(outgoing).toBeGreaterThan(500);
     // The sticky link shrinks while its wordmark folds. Locator.click() can

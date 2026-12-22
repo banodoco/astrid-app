@@ -19,6 +19,7 @@ import { HostContributionErrorBoundary } from '@/tools/video-editor/runtime/Cont
 import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 
 export function PreviewPanelHost({ panelId, compact = false, touchChrome = false }: {
   panelId: string;
@@ -67,13 +68,19 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
   }, [timelineViewStore, panelId, mounted]);
 
 
+  const timelineStoreApi = useTimelineStoreApiSafe();
   useEffect(() => {
-    // Amendment 7 — calm layout while work is running: a hidden player keeps its
-    // frame and state but must not burn CPU/GPU while nobody is watching it.
-    if (hidden) {
-      previewRef?.current?.pause();
-    }
-  }, [hidden, previewRef]);
+    // Amendment 7 / Plan 24 `R1.15` — calm layout while work is running: a
+    // hidden player keeps its frame and state but must not burn CPU/GPU while
+    // nobody is watching it, and must not be played again by a transport key.
+    // Pause it and drop any focus it still holds, so command resolution cannot
+    // reach a player nobody can see even in a shell that mounts hosts without
+    // the seek-target bridge.
+    if (!hidden) return;
+    previewRef?.current?.pause();
+    const state = timelineStoreApi?.getState();
+    if (state?.focusedPanelId === panelId) state.setFocusedPanelId(null);
+  }, [hidden, previewRef, panelId, timelineStoreApi]);
 
   // `null` only when the panel is `removed`, so React unmounts the player and
   // its decoders exactly once. A move or a hide keeps the same portal.

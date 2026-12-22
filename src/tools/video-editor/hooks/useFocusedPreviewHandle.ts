@@ -15,7 +15,7 @@
 import type { RefObject } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { resolvePlayablePanelId, useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
-import { useOptionalPanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { useOptionalPanelRegistry, usePanelSnapshots } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 
 /**
  * A stable, never-null player ref for callers that must keep calling
@@ -36,7 +36,18 @@ export function useFocusedPreviewHandle(): FocusedPreviewHandle | null {
   // shell's declared playable panel, so the transport is not a no-op on mount.
   const panelId = useSafeTimelineStoreValue(resolvePlayablePanelId);
   const registry = useOptionalPanelRegistry();
+  // Plan 24 `R1.15` — subscribe to registry changes so a panel hidden (or
+  // removed) after it took focus stops resolving this render, before the
+  // bridge's store-clearing effect has run. Without this, a transport key
+  // pressed in that window would command a player nobody can see.
+  usePanelSnapshots();
   if (!panelId || !registry) {
+    return null;
+  }
+  // Plan 24 `R1.15` — a hidden panel is not a live target, and an id with no
+  // bound definition has no player: both must read as no target, never a stale
+  // or unbound handle.
+  if (registry.lifecycleOf(panelId) !== 'visible' || !registry.definitionFor(panelId)) {
     return null;
   }
   return {

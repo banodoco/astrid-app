@@ -38,9 +38,11 @@ export function TimelineSeekTargetBridge(): null {
   const store = useTimelineStoreApiSafe();
   const registry = useOptionalPanelRegistry();
   const panels = usePanelSnapshots();
-  // Plan 24 `R1.13` — the shell's declared playable panel, re-read whenever the
-  // registry changes (`panels` drives the re-render). `null` outside the shell.
-  const hasMainPreview = registry?.has(PANEL_PREVIEW_MAIN) ?? false;
+  // Plan 24 `R1.13` / `R1.15` — the shell's declared playable panel, re-read
+  // whenever the registry changes (`panels` drives the re-render). Only a
+  // *displayed* main preview is a target: a hidden one is not the artist's live
+  // preview, so `null` outside the shell and while the panel is suppressed.
+  const hasMainPreview = registry?.lifecycleOf(PANEL_PREVIEW_MAIN) === 'visible';
   useEffect(() => {
     if (!registry || !store) return;
     store.getState().setPlayablePanelId(hasMainPreview ? PANEL_PREVIEW_MAIN : null);
@@ -49,21 +51,27 @@ export function TimelineSeekTargetBridge(): null {
     if (!registry || !store) return;
     const resolve = () => {
       const panelId = resolvePlayablePanelId(store.getState());
-      return panelId ? registry.previewRef(panelId).current : null;
+      // Plan 24 `R1.15` — a hidden panel is not live focus: never seek (or
+      // play) a player nobody can see.
+      if (!panelId || registry.lifecycleOf(panelId) !== 'visible') return null;
+      return registry.previewRef(panelId).current;
     };
     store.getState().setFocusedPreviewResolver(resolve);
     return () => store.getState().setFocusedPreviewResolver(null);
   }, [registry, store]);
-  // Plan 24 `RS1.7` / `R1.13` — a removed panel can keep neither focus nor the
-  // playable target. Clearing is the deterministic fallback: no invented panel,
-  // and nothing re-creates the removed instance just to hold either.
+  // Plan 24 `RS1.7` / `R1.13` / `R1.15` — a removed *or hidden* panel can keep
+  // neither focus nor the playable target: a hidden player must not be played
+  // again by a transport key. `lifecycleOf` reads `removed` for an absent id and
+  // `hidden` for a suppressed one, so only `visible` is addressable. Clearing is
+  // the deterministic fallback: no invented panel, and nothing re-creates the
+  // instance just to hold either.
   useEffect(() => {
     if (!registry || !store) return;
     const state = store.getState();
-    if (state.focusedPanelId && !registry.has(state.focusedPanelId)) {
+    if (state.focusedPanelId && registry.lifecycleOf(state.focusedPanelId) !== 'visible') {
       state.setFocusedPanelId(null);
     }
-    if (state.playablePanelId && !registry.has(state.playablePanelId)) {
+    if (state.playablePanelId && registry.lifecycleOf(state.playablePanelId) !== 'visible') {
       state.setPlayablePanelId(null);
     }
   }, [panels, registry, store]);

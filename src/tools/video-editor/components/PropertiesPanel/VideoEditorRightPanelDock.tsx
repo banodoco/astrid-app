@@ -112,18 +112,37 @@ export function VideoEditorRightPanelDock({
   const selected = preferences.selectedRightPanelId;
   const tab = video?.activeTab ?? (selected ? selected === HOST_PROPERTIES_PANEL_KEY ? 'inspector' : 'extensions' : preferences.rightPanelTab ?? 'inspector');
 
-  // RS1.10 — the dock's Video tab owns the panel's visibility: switching away
-  // hides the live panel through the registry, so PreviewPanelHost and every
+  // RS1.10 / R1.15 — the dock's Video tab owns the panel's visibility: switching
+  // away hides the live panel through the registry, so PreviewPanelHost and every
   // layout branch receive the same hide the CSS already performs and the player
   // pauses at its frame; switching back shows it in one step, with no
-  // prior-layout capture.
+  // prior-layout capture. The dock tracks the hide it set, so a branch change to a
+  // dock with no `videoPanelId` (condensed Inspector → desktop) releases that hide
+  // instead of leaving the desktop preview suppressed, while a panel hidden by
+  // anyone else is never revealed.
   const panelRegistry = useOptionalPanelRegistry();
   const videoPanelId = video?.panelId;
+  const dockHiddenPanelRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!panelRegistry || !videoPanelId) return;
-    if (tab === 'video') panelRegistry.show(videoPanelId);
-    else panelRegistry.hide(videoPanelId);
+    if (!panelRegistry) return;
+    const owned = dockHiddenPanelRef.current;
+    // Release the dock's own hide before re-applying: on a tab change to Video,
+    // on a switch to a different panel, and on a branch with no panel at all.
+    if (owned && (owned !== videoPanelId || tab === 'video')) {
+      panelRegistry.show(owned);
+      dockHiddenPanelRef.current = null;
+    }
+    if (!videoPanelId || tab === 'video') return;
+    panelRegistry.hide(videoPanelId);
+    dockHiddenPanelRef.current = videoPanelId;
   }, [panelRegistry, videoPanelId, tab]);
+  // A dock that unmounts (the condensed branch is torn down) must not leave its
+  // hide behind either; only the hide it owned is released.
+  useEffect(() => () => {
+    const owned = dockHiddenPanelRef.current;
+    if (owned && panelRegistry) panelRegistry.show(owned);
+    dockHiddenPanelRef.current = null;
+  }, [panelRegistry]);
   const remembered = panels.find((panel) => getPanelKey(panel) === preferences.lastExtensionPanelId) ?? panels[0];
   const tool = panels.find((panel) => getPanelKey(panel) === selected) ?? remembered;
   const toolKey = tool ? getPanelKey(tool) : null;

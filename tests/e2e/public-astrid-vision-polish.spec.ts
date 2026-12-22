@@ -287,6 +287,13 @@ for (const width of [390, 1440]) {
     if (width === 1440) test.use({ isMobile: false, deviceScaleFactor: 1, hasTouch: false });
   test(`scrolled Vision returns to the retained main page without moving its snapshot at ${width}px`, async ({ page }, info) => {
     await pinLive(page);
+    // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
+    // loop on the host thread in WebKit and starves both the page-transition
+    // marker clear and the frame sampling below. Defer the embed past this
+    // trace; the planet has its own dedicated coverage.
+    let releasePlanet!: () => void;
+    const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
+    await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.addInitScript(() => {
@@ -393,6 +400,7 @@ for (const width of [390, 1440]) {
     expect(await page.evaluate(() => history.scrollRestoration)).toBe('manual');
     mkdirSync(folder, { recursive: true });
     await page.screenshot({ path: `${folder}/real-main-after-vision-${info.project.name}-${width}.png` });
+    releasePlanet();
   });
   });
 }

@@ -1,3 +1,4 @@
+import { parseInstallManifest } from '../../../../scripts/installer/manifest-schema.mjs';
 import type { InstallerUpdateHealth } from '@/integrations/runtime/client.ts';
 import type { UpdateResolutionInput } from './resolveUpdate.ts';
 import { APP_BUILD, fetchBuildInfo } from './appBuildWatch.ts';
@@ -27,9 +28,7 @@ function releaseNumber(value: unknown): number {
 async function readManifest(fetchImpl: typeof fetch): Promise<Record<string, unknown>> {
   const response = await fetchImpl('/install-manifest.json', { cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error(`Update check returned HTTP ${response.status}`);
-  const value: unknown = await response.json();
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Update check response was invalid');
-  return value as Record<string, unknown>;
+  return parseInstallManifest(await response.json());
 }
 
 export async function checkHostedUpdate(health: InstallerUpdateHealth, fetchImpl: typeof fetch = fetch): Promise<UpdateStatus> {

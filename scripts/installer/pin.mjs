@@ -166,10 +166,6 @@ export async function checkManifest(manifest, reader = readRaw) {
   return `Manifest pins agent ${agentSha}, Runtime ${runtimeSha}, and ${schemaDigest}.`;
 }
 
-async function check() {
-  process.stdout.write(`${await checkManifest(JSON.parse(await readFile(manifestPath, 'utf8')))}\n`);
-}
-
 async function main() {
   const args = process.argv.slice(2);
   // `--in <manifest>` reads another base manifest and `--out <file>` writes the result there (defaults: the repo manifest).
@@ -181,8 +177,7 @@ async function main() {
     if (flag === '--in') { manifestPath = file; } else outputPath = file;
     args.splice(at, 2);
   }
-  if (args.includes('--check') ? false : (manifestPath !== defaultPath && outputPath === defaultPath)) throw new Error('--in needs --out so the input file is never overwritten');
-  if (args.length === 1 && args[0] === '--check') return check();
+  if (manifestPath !== defaultPath && outputPath === defaultPath) throw new Error('--in needs --out so the input file is never overwritten');
   let reason;
   let agentSha;
   for (let index = 0; index < args.length; index += 1) {
@@ -193,11 +188,11 @@ async function main() {
     } else if (!agentSha && /^[0-9a-f]{40}$/i.test(args[index])) {
       agentSha = args[index];
     } else {
-      throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--require "<reason>"] | --check');
+      throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--require "<reason>"]');
     }
   }
   if (agentSha) return pin(agentSha, reason);
-  throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--require "<reason>"] | --check');
+  throw new Error('Usage: node scripts/installer/pin.mjs <agent-sha> [--require "<reason>"]');
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

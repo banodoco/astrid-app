@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { repo } from './fixture.mjs';
+import { checkBootstrapPins } from './manifest-check.mjs';
+
+const manifestPath = path.join(repo, 'public/install-manifest.json');
+const manifestCheck = path.join(repo, 'scripts/installer/manifest-check.mjs');
+const readManifest = async () => JSON.parse(await readFile(manifestPath, 'utf8'));
 
 test('every production manifest download has its own exact SHA256 digest', async () => {
-  const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
+  const manifest = await readManifest();
   for (const [tool, pin] of Object.entries(manifest.tools)) {
     for (const [platform, asset] of Object.entries(pin.assets || {})) {
       const label = `${tool}/${platform}`;
@@ -24,62 +30,60 @@ test('every production manifest download has its own exact SHA256 digest', async
 });
 
 test('both bootstraps agree with the manifest uv and Python pins', async () => {
-  const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
-  const posix = await readFile(path.join(repo, 'scripts/installer/bootstrap/install'), 'utf8');
-  const powershell = await readFile(path.join(repo, 'scripts/installer/bootstrap/install.ps1'), 'utf8');
-  assert.equal(posix.match(/^UV_VERSION=(\S+)$/m)?.[1], manifest.tools.uv.version);
-  assert.equal(posix.match(/^PYTHON_VERSION=(\S+)$/m)?.[1], manifest.tools.python.version);
-  assert.equal(powershell.match(/\$UvVersion = '([^']+)'/)?.[1], manifest.tools.uv.version);
-  assert.equal(powershell.match(/\$PythonVersion = '([^']+)'/)?.[1], manifest.tools.python.version);
+  await checkBootstrapPins(await readManifest());
 });
 
-test('manifest pins its agent Runtime and schema digest', () => {
-  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '--check'], {
-    cwd: repo,
-    encoding: 'utf8',
-  });
+test('the bootstrap agreement refuses a manifest that names a different tool version', async () => {
+  const manifest = await readManifest();
+  manifest.tools.uv.version = '0.0.0';
+  await assert.rejects(checkBootstrapPins(manifest), /install pins uv 0\.11\.32 but the manifest names 0\.0\.0/);
+});
+
+test('manifest-check validates the pinned manifest', () => {
+  const result = spawnSync(process.execPath, [manifestCheck, manifestPath], { cwd: repo, encoding: 'utf8' });
   assert.ifError(result.error);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
 
-test('--check refuses a manifest whose lifecycle block is missing', async () => {
-  const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
-  const os = await import('node:os');
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'pin-check-'));
-  await mkdir(path.join(dir, 'public'));
-  const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
+test('manifest-check refuses a manifest whose lifecycle block is missing', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'manifest-check-'));
+  const file = path.join(dir, 'install-manifest.json');
+  const manifest = await readManifest();
   delete manifest.lifecycle;
-  await writeFile(path.join(dir, 'public/install-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '--check'], {
-    cwd: dir,
-    encoding: 'utf8',
-  });
+  await writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  const result = spawnSync(process.execPath, [manifestCheck, file], { cwd: repo, encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}${result.stderr}`, /missing the lifecycle block/);
 });
 
-test('--in checks another manifest file without touching the repo manifest', async () => {
-  const { mkdtemp, writeFile } = await import('node:fs/promises');
-  const os = await import('node:os');
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'pin-in-'));
+test('manifest-check refuses a manifest with a bad versions entry', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'manifest-check-versions-'));
+  const file = path.join(dir, 'install-manifest.json');
+  const manifest = await readManifest();
+  manifest.versions = { ...manifest.versions, '3': 'not a version' };
+  await writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  const result = spawnSync(process.execPath, [manifestCheck, file], { cwd: repo, encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}${result.stderr}`, /versions\.3/);
+});
+
+test('manifest-check checks another manifest file without touching the repo manifest', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'manifest-check-in-'));
   const file = path.join(dir, 'other.json');
-  const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
+  const before = await readFile(manifestPath, 'utf8');
+  const manifest = JSON.parse(before);
   delete manifest.lifecycle;
   await writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`);
-  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '--check', '--in', file], {
-    cwd: dir,
-    encoding: 'utf8',
-  });
+  const result = spawnSync(process.execPath, [manifestCheck, file], { cwd: repo, encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}${result.stderr}`, /missing the lifecycle block/);
+  assert.equal(await readFile(manifestPath, 'utf8'), before);
 });
 
 test('--in without --out refuses instead of overwriting its input', async () => {
-  const { mkdtemp, writeFile } = await import('node:fs/promises');
-  const os = await import('node:os');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pin-in-only-'));
   const file = path.join(dir, 'other.json');
-  const before = await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8');
+  const before = await readFile(manifestPath, 'utf8');
   await writeFile(file, before);
   const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '0'.repeat(40), '--in', file], {
     cwd: dir,
@@ -91,7 +95,7 @@ test('--in without --out refuses instead of overwriting its input', async () => 
 });
 
 test('manifest pins the default motion pack to exact source and digest', async () => {
-  const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
+  const manifest = await readManifest();
   const pin = manifest.packs?.astrid_motion;
   assert.equal(pin?.repo, 'https://github.com/banodoco/poms_packs');
   assert.match(pin?.commit ?? '', /^[0-9a-f]{40}$/);

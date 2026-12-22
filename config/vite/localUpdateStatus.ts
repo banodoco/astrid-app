@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import type { Plugin } from 'vite';
+import { parseInstallManifest } from '../../scripts/installer/manifest-schema.mjs';
 import { isReleaseNumber } from '../../src/shared/lib/updates/installedRelease.ts';
 import { readVersionMetadata, type ReleaseVersionMetadata } from '../../src/shared/lib/updates/releaseVersion.ts';
 
@@ -25,18 +26,16 @@ export function validLocalStatusRequest(method: string | undefined, url: string 
   } catch { return false; }
 }
 
+// The install manifest is the RL2a-1 schema's to validate: parse through it, then read the release.
 function readLocalRelease(raw: string): number {
-  const manifest = JSON.parse(raw) as { release?: unknown };
-  const value = manifest.release === undefined ? 0 : manifest.release;
-  if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error('Local install manifest has no valid release');
-  return value as number;
+  const manifest = parseInstallManifest(JSON.parse(raw));
+  return manifest.release === undefined ? 0 : manifest.release;
 }
 
 // The required update is published on astrid.haus, not in the checkout: a checkout pinned with --require
 // carries required.release <= its own release, so only the served manifest can require an update.
 function servedRequirement(raw: unknown, servedRelease: number): ReleaseVersionMetadata & { requiredRelease?: number; requiredReason?: string } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Astrid install manifest response was invalid');
-  const manifest = raw as Record<string, unknown>;
+  const manifest = parseInstallManifest(raw);
   const release = manifest.release === undefined ? 0 : manifest.release;
   if (release !== servedRelease) throw new Error('Astrid install manifest release does not match build.json');
   const metadata = readVersionMetadata(manifest);

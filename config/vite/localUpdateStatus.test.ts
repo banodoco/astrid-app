@@ -225,6 +225,78 @@ describe('local update status endpoint boundary', () => {
     }
   });
 
+  it('parses both manifests through the typed install-manifest schema', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'astrid-local-update-schema-'));
+    tempDirs.push(dir);
+    const checkout = path.join(dir, 'checkout');
+    await mkdir(checkout);
+    execFileSync('git', ['init', '-q', '-b', 'main', checkout]);
+    execFileSync('git', ['-C', checkout, 'config', 'user.name', 'Update test']);
+    execFileSync('git', ['-C', checkout, 'config', 'user.email', 'update-test@example.test']);
+    await writeFile(path.join(checkout, 'tracked.txt'), 'local checkout');
+    execFileSync('git', ['-C', checkout, 'add', 'tracked.txt']);
+    execFileSync('git', ['-C', checkout, 'commit', '-qm', 'fixture']);
+    const localHead = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const manifestPath = path.join(dir, 'install-manifest.json');
+    const originalFlag = process.env.ASTRID_LOCAL_UPDATE_STATUS;
+    process.env.ASTRID_LOCAL_UPDATE_STATUS = '1';
+    const plugin = createLocalUpdateStatusPlugin({ manifestPath });
+    let middleware!: (request: unknown, response: unknown, next: () => void) => Promise<void>;
+    const server = { config: { root: checkout, server: { port: 4317 } }, middlewares: { use: (handler: typeof middleware) => { middleware = handler; } } };
+    plugin.configureServer?.(server as never);
+    const request = { method: 'POST', url: '/__astrid/local-update-status', headers: {
+      host: '127.0.0.1:4317', origin: 'http://127.0.0.1:4317', 'sec-fetch-site': 'same-origin', 'content-length': '0', 'content-type': 'application/json', accept: 'application/json',
+    } };
+    const run = async () => {
+      const headers: Record<string, string> = {};
+      let raw = '';
+      const response = { statusCode: 0, setHeader: (name: string, value: string) => { headers[name.toLowerCase()] = value; }, end: (body: string) => { raw = body; } };
+      await middleware(request, response, () => { throw new Error('Unexpected middleware pass-through'); });
+      return { response, headers, body: JSON.parse(raw) as Record<string, unknown> };
+    };
+    const serve = (manifest: object) => vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url === 'https://astrid.haus/build.json') return new Response(JSON.stringify({ app: localHead, release: 5 }), { status: 200 });
+      if (url === 'https://astrid.haus/install-manifest.json') return new Response(JSON.stringify(manifest), { status: 200 });
+      throw new Error(`Unexpected fetch ${url}`);
+    }));
+    try {
+      await writeFile(manifestPath, JSON.stringify({ release: 3 }));
+      // The served manifest's version metadata is the schema's to validate: a bad label is refused, never filtered out.
+      for (const served of [{ release: 5, version: 'v5' }, { release: 5, versions: { '5': 'not a version' } },
+        { release: 5, versions: { five: '0.0.5' } }, { release: 5, app: { sha: 'short' } }]) {
+        serve(served);
+        const status = await run();
+        expect(status.response.statusCode).toBe(503);
+        expect(status.body).toEqual({ error: 'local_update_status_unavailable', stage: 'served_manifest_validation' });
+      }
+      // A valid served manifest answers with the version metadata the schema parsed, whatever shape `app` takes.
+      for (const app of [{ sha: localHead }, localHead]) {
+        serve({ release: 5, app, version: '0.0.5', versions: { '5': '0.0.5' } });
+        const served = await run();
+        expect(served.response.statusCode).toBe(200);
+        expect(served.body).toMatchObject({ release: 3, servedRelease: 5, behind: true, version: '0.0.5', versions: { '5': '0.0.5' } });
+      }
+      // The local install manifest goes through the same schema: an invalid field is a diagnostic, not a silent release read.
+      serve({ release: 5 });
+      for (const local of [{ release: 3, version: 'v3' }, { release: 3, versions: { '3': 'nope' } }, { release: 3, agent: { sha: 'short' } }]) {
+        await writeFile(manifestPath, JSON.stringify(local));
+        const status = await run();
+        expect(status.response.statusCode).toBe(503);
+        expect(status.body).toMatchObject({ error: 'local_update_status_unavailable' });
+        expect(status.body).not.toHaveProperty('behind');
+      }
+      // A valid local manifest still answers, its release read through the same schema.
+      await writeFile(manifestPath, JSON.stringify({ release: 3, version: '0.0.3', versions: { '3': '0.0.3' } }));
+      const local = await run();
+      expect(local.response.statusCode).toBe(200);
+      expect(local.body).toMatchObject({ release: 3, servedRelease: 5, behind: true });
+    } finally {
+      if (originalFlag === undefined) delete process.env.ASTRID_LOCAL_UPDATE_STATUS;
+      else process.env.ASTRID_LOCAL_UPDATE_STATUS = originalFlag;
+    }
+  });
+
   it('answers the status under vite preview with the same request checks, never 501', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'astrid-local-update-preview-'));
     tempDirs.push(dir);

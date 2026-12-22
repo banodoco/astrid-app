@@ -139,9 +139,9 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   // never boot the engine; hardware GPUs keep the live engine.
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const softwareRenderer = hasSoftwareWebGLRenderer();
-  const poster = reduced || softwareRenderer;
+  const posterMode = reduced || softwareRenderer;
   const canRender = live && typeof WebGL2RenderingContext !== 'undefined' && !softwareRenderer;
-  const graded = canRender || poster;
+  const graded = canRender || posterMode;
   const stageRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<import('./planetEngine').PlanetEngineAPI | null>(null);
   const [inView, setInView] = useState(true);
@@ -202,7 +202,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     }
     const show = (sample: ImageBitmap) => {
       if (disposed) return;
-      const layers = poster ? calm : diffusion;
+      const layers = posterMode ? calm : diffusion;
       const sky = session.getSnapshot();
       const paint = (snapshot: PublicAstridSkySceneSnapshot) => {
         layers.forEach(([cols, noise, step], index) => {
@@ -238,7 +238,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [canRender, graded, finished, poster, session]);
+  }, [canRender, graded, finished, posterMode, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -364,7 +364,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       <div className="planet-stage" ref={stageRef}>
         {!graded ? <img src={livingPlanetPoster} alt="" /> :
           (!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true">
-            {(poster ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
+            {(posterMode ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
             <img src={livingPlanetPoster} decoding="sync" alt="" />
           </div>}
       </div>

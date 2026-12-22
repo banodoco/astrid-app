@@ -17,6 +17,8 @@ import {
   createTimelineStore,
   type TimelineStoreApi,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import type { TimelinePlaybackContextValue } from '@/tools/video-editor/hooks/useTimelineState.types.ts';
 import { EDITOR_TOUR_TRACK_IDS } from '@/tools/video-editor/tour/anchors.ts';
 import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { EDITOR_TOUR_MEDIA } from '../tourMedia.ts';
@@ -38,18 +40,23 @@ import { EditorTourTimelineDriver, TOUR_ANCHOR_DWELL_MS } from './EditorTourTime
 
 function createHarness() {
   const apply = vi.fn((_patch: { operations: ReadonlyArray<{ op: string; target?: string; payload?: unknown }>; source?: string; version?: number }) => ({}));
-  // The editor's own player: the tour must never drive it.
-  const previewHandle = { seek: vi.fn(), play: vi.fn(), pause: vi.fn() };
+  // The editor's own player, published the way the shell publishes it (Plan 24 `RS1.5`):
+  // the tour must never drive it.
+  const previewHandle = createPreviewHandle();
   const times: number[] = [];
   const setTime = vi.fn();
   const store: TimelineStoreApi = createTimelineStore();
+  store.getState().setFocusedPreviewResolver(() => previewHandle);
+  // The tour reports the preview panel's time (Plan 24 RS1.7): the panel id says
+  // whose picture it is, the time is what the tour wants the editor to show.
+  const onPreviewTimeUpdate: TimelinePlaybackContextValue['onPreviewTimeUpdate'] = (panelId, time) => {
+    if (panelId === PANEL_PREVIEW_MAIN) times.push(time);
+  };
   store.setState((state) => ({
     ...state,
     timelineOps: { apply } as never,
     data: { ...state.data, isLoading: false, data: {} as never, scaleWidth: 160, timelineRef: { current: { setTime } } as never },
-    // The tour reports the preview panel's time (Plan 24 RS1.7): the panel id
-    // says whose picture it is, the time is what the tour wants the editor to show.
-    playback: { ...state.playback, previewRef: { current: previewHandle } as never, onPreviewTimeUpdate: (panelId: string, time: number) => { if (panelId === PANEL_PREVIEW_MAIN) times.push(time); } },
+    playback: { ...state.playback, focusedPanelId: PANEL_PREVIEW_MAIN, onPreviewTimeUpdate },
     chrome: {
       ...state.chrome,
       setScaleWidth: ((update: number | ((value: number) => number)) => {
@@ -63,6 +70,22 @@ function createHarness() {
     </TimelineStoreProvider>,
   );
   return { apply, previewHandle, times, setTime, store, ...view };
+}
+
+/**
+ * The editor's own player at full production shape: whole-player commands and the
+ * player's own clock, not just the seek this fixture used to hand the store.
+ */
+function createPreviewHandle(): PreviewHandle {
+  return {
+    seek: vi.fn(),
+    play: vi.fn(),
+    pause: vi.fn(),
+    togglePlayPause: vi.fn(),
+    toggleFullscreen: vi.fn(),
+    getCurrentTime: () => 0,
+    isPlaying: false,
+  };
 }
 
 const goTo = (act: EditorTourAct, beat: EditorTourBeat) => act_(() => setEditorTourBeat(act, beat));

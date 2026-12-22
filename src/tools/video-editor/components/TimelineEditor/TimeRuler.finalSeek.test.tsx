@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -7,69 +7,93 @@ import {
 } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview';
 import { TimeRuler } from '@/tools/video-editor/components/TimelineEditor/TimeRuler';
 import { useTimelineSync } from '@/tools/video-editor/hooks/useTimelineSync';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry';
 
 vi.mock('@/tools/video-editor/compositions/TimelineRenderer', () => ({
   TimelineRenderer: () => null,
 }));
 
-const boundary = vi.hoisted(() => ({
-  player: null as any,
-  props: null as any,
-  events: [] as any[],
-  listeners: new Map<string, Set<any>>(),
-}));
+/**
+ * Every mocked `<Player>` instance, in mount order. The fixture mounts the sibling
+ * live player first and the focused panel's player second, so mount order is the
+ * role each one plays — fixed when it mounts, never by a later render.
+ */
+const boundary = vi.hoisted(() => {
+  const players: any[] = [];
+  return {
+    players,
+    events: [] as any[],
+    /** The focused panel's player: the one the ruler's gestures and frame reports address. */
+    get focused() {
+      return players[1] ?? null;
+    },
+    /** The sibling live player beside it, whose frames must never reach the shared clock. */
+    get sibling() {
+      return players[0] ?? null;
+    },
+    /** The focused panel's handle, the one production's target panel resolves to. */
+    get player() {
+      return players[1]?.handle ?? null;
+    },
+  };
+});
 
 vi.mock('@remotion/player', async () => {
   const ReactModule = await import('react');
   return {
     Player: ReactModule.forwardRef(function Player(props: any, ref: any) {
-      boundary.props = props;
-      const handle = ReactModule.useRef<any>(null);
-      if (!handle.current) {
+      const mounted = ReactModule.useRef<any>(null);
+      if (!mounted.current) {
         let frame = props.initialFrame;
         let playing = false;
+        const listeners = new Map<string, Set<(event: { detail?: any }) => void>>();
         const emit = (name: string, detail?: any) => {
-          for (const listener of boundary.listeners.get(name) ?? []) {
+          for (const listener of listeners.get(name) ?? []) {
             listener({ detail });
           }
         };
-        handle.current = {
-          seekTo: vi.fn((next: number) => {
-            frame = next;
-            boundary.events.push({
-              kind: 'seek',
-              frame,
-              fps: boundary.props.fps,
-              config: boundary.props.inputProps.config.output.file,
-            });
-          }),
-          getCurrentFrame: vi.fn(() => frame),
-          isPlaying: vi.fn(() => playing),
-          play: vi.fn(() => {
-            playing = true;
-            emit('play');
-          }),
-          pause: vi.fn(() => {
-            playing = false;
-            emit('pause');
-          }),
-          toggle: vi.fn(() => {
-            playing = !playing;
-            emit(playing ? 'play' : 'pause');
-          }),
-          addEventListener: (name: string, listener: any) => {
-            if (!boundary.listeners.has(name)) {
-              boundary.listeners.set(name, new Set());
-            }
-            boundary.listeners.get(name)!.add(listener);
-          },
-          removeEventListener: (name: string, listener: any) => {
-            boundary.listeners.get(name)?.delete(listener);
+        mounted.current = {
+          props,
+          listeners,
+          handle: {
+            seekTo: vi.fn((next: number) => {
+              frame = next;
+              boundary.events.push({
+                kind: 'seek',
+                frame,
+                fps: mounted.current.props.fps,
+                config: mounted.current.props.inputProps.config.output.file,
+              });
+            }),
+            getCurrentFrame: vi.fn(() => frame),
+            isPlaying: vi.fn(() => playing),
+            play: vi.fn(() => {
+              playing = true;
+              emit('play');
+            }),
+            pause: vi.fn(() => {
+              playing = false;
+              emit('pause');
+            }),
+            toggle: vi.fn(() => {
+              playing = !playing;
+              emit(playing ? 'play' : 'pause');
+            }),
+            addEventListener: (name: string, listener: any) => {
+              if (!listeners.has(name)) {
+                listeners.set(name, new Set());
+              }
+              listeners.get(name)!.add(listener);
+            },
+            removeEventListener: (name: string, listener: any) => {
+              listeners.get(name)?.delete(listener);
+            },
           },
         };
+        boundary.players.push(mounted.current);
       }
-      ReactModule.useImperativeHandle(ref, () => handle.current, []);
-      boundary.player = handle.current;
+      mounted.current.props = props;
+      ReactModule.useImperativeHandle(ref, () => mounted.current.handle, []);
       return <div data-testid="external-player" />;
     }),
   };
@@ -107,12 +131,23 @@ function settle() {
   expect(raf.size, 'finite RAF work exhausted').toBe(0);
 }
 
-function emitFrame(frame: number) {
+/** A real one-argument frame report, exactly as `RemotionPreview` receives it from `frameupdate`. */
+function reportFrame(player: any, frame: number) {
   act(() => {
-    for (const listener of boundary.listeners.get('frameupdate') ?? []) {
+    for (const listener of player.listeners.get('frameupdate') ?? []) {
       listener({ detail: { frame } });
     }
   });
+}
+
+/** The focused panel's player reports a frame: production's frame → `onTimeUpdate(seconds)` path. */
+function emitFrame(frame: number) {
+  reportFrame(boundary.focused, frame);
+}
+
+/** The sibling live player reports its own frames, which the synchroniser must discard (Plan 24 `RS1.7`). */
+function emitSiblingFrame(frame: number) {
+  reportFrame(boundary.sibling, frame);
 }
 
 
@@ -140,9 +175,19 @@ function point(
   fireEvent(target, Pointer(kind, { bubbles: true, clientX: x, pointerId, pointerType, button: 0 }));
 }
 
+/**
+ * The panel under the artist's hand: what production resolves to when it addresses
+ * the focused player (Plan 24 `RS1.5`/`RS1.7`).
+ */
+const FOCUSED_PANEL_ID = PANEL_PREVIEW_MAIN;
+/** A second live player beside it, whose frames must never move the one shared clock. */
+const SIBLING_PANEL_ID = 'preview:side';
+
 function OwnerChain() {
   const previewRef = useRef<PreviewHandle>(null);
+  const siblingRef = useRef<PreviewHandle>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
+  const siblingContainerRef = useRef<HTMLDivElement>(null);
   const timelineRef = useRef({ setTime: vi.fn() } as any);
   const fromPreview = useRef(false);
   const fromTimeline = useRef(false);
@@ -152,13 +197,19 @@ function OwnerChain() {
   const captures = useRef(new Set<number>());
   const sync = useTimelineSync({
     timelineRef,
-    resolvePreviewHandle: () => previewRef.current,
+    // Stable, as production publishes it (Plan 24 `RS1.5`): the synchroniser's
+    // focus re-baseline must run on a focus change, not on every render.
+    resolvePreviewHandle: useCallback(() => previewRef.current, []),
+    // The panel the synchroniser addresses: production reads it from the store, where
+    // demonstrated focus (or the shell's declared panel) is what the artist is in.
+    targetPanelId: FOCUSED_PANEL_ID,
     setCurrentTime: setTime,
     isSyncingFromPreview: fromPreview,
     isSyncingFromTimeline: fromTimeline,
   });
   observed = {
     previewRef,
+    siblingRef,
     fromPreview,
     fromTimeline,
     timelineRef,
@@ -170,10 +221,22 @@ function OwnerChain() {
 
   return (
     <>
+      {/* Two live players, mounted the way the shell mounts them. Each hands its own
+          player's one-argument frame report on under its own panel id, and the
+          synchroniser keeps only the focused panel's (Plan 24 `RS1.7`). The sibling
+          mounts first so mount order gives `boundary` each player its role. */}
+      <RemotionPreview
+        ref={siblingRef}
+        config={timelineConfig}
+        panelId={SIBLING_PANEL_ID}
+        onTimeUpdate={(seconds) => sync.onPreviewTimeUpdate(SIBLING_PANEL_ID, seconds)}
+        playerContainerRef={siblingContainerRef}
+      />
       <RemotionPreview
         ref={previewRef}
         config={timelineConfig}
-        onTimeUpdate={sync.onPreviewTimeUpdate}
+        panelId={FOCUSED_PANEL_ID}
+        onTimeUpdate={(seconds) => sync.onPreviewTimeUpdate(FOCUSED_PANEL_ID, seconds)}
         playerContainerRef={playerContainerRef}
       />
       <TimeRuler
@@ -235,10 +298,8 @@ function beginDrag(hit: Element, pointerType = 'mouse') {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  boundary.player = null;
-  boundary.props = null;
+  boundary.players.length = 0;
   boundary.events = [];
-  boundary.listeners.clear();
   raf = new Map();
   nextRaf = 0;
   clock = 1000;
@@ -277,6 +338,9 @@ it('commits the final release through explicit seek while preview feedback holds
 
   emitFrame(15);
   expect(observed.fromPreview.current, 'actual preview callback enters held-RAF branch').toBe(true);
+  // The focused panel's own frame report (15 frames at the timeline's 30 fps) reaches the
+  // shared playhead: the fixture delivers it as the player does, one argument of seconds.
+  expect(observed.timelineRef.current.setTime, 'the focused panel\'s frames drive the playhead').toHaveBeenLastCalledWith(0.5);
   point(hit, 'pointermove', 7);
   expect(boundary.player.seekTo).toHaveBeenCalledTimes(1);
   expect(observed.fromPreview.current).toBe(true);
@@ -336,9 +400,12 @@ it('suppresses timeline-origin frame feedback and avoids recursive seeks during 
   const { hit } = mountedRuler();
   beginDrag(hit);
   expect(observed.fromTimeline.current).toBe(true);
+  // The drag is the source: a report arriving while it runs writes the clock no further
+  // time, which is the write that would seek the player again from inside its own callback.
+  const writesBeforeTheReport = observed.timelineRef.current.setTime.mock.calls.length;
   emitFrame(6);
 
-  expect(observed.timelineRef.current.setTime).not.toHaveBeenCalled();
+  expect(observed.timelineRef.current.setTime).toHaveBeenCalledTimes(writesBeforeTheReport);
   expect(boundary.player.seekTo).toHaveBeenCalledTimes(1);
   expect(boundary.player.seekTo).toHaveBeenLastCalledWith(15);
 
@@ -348,6 +415,38 @@ it('suppresses timeline-origin frame feedback and avoids recursive seeks during 
   expect(boundary.player.seekTo).toHaveBeenCalledTimes(2);
   expect(boundary.player.seekTo).toHaveBeenLastCalledWith(30);
   expect(boundary.player.play).not.toHaveBeenCalled();
+});
+
+it('takes the clock from the focused panel\'s frames and discards the sibling player\'s', () => {
+  mountedRuler();
+  const writes = observed.timelineRef.current.setTime.mock.calls.length;
+
+  // The focused panel's player reports a frame; 15 frames at 30 fps is 0.5 s.
+  emitFrame(15);
+  expect(observed.timelineRef.current.setTime).toHaveBeenLastCalledWith(0.5);
+  expect(observed.time, 'the timecode follows the focused picture').toBe(0.5);
+  expect(observed.fromPreview.current, 'the report entered the preview-feedback guard').toBe(true);
+  flushFrame();
+  expect(observed.fromPreview.current, 'the guard releases on the next frame').toBe(false);
+
+  // The sibling live player reports its own frames. Two players, one clock (Plan 24 `RS1.7`).
+  emitSiblingFrame(90);
+  expect(observed.timelineRef.current.setTime).toHaveBeenCalledTimes(writes + 1);
+  expect(observed.timelineRef.current.setTime).toHaveBeenLastCalledWith(0.5);
+  expect(observed.time).toBe(0.5);
+  expect(observed.fromPreview.current).toBe(false);
+});
+
+it('commands only the focused panel\'s player, never the sibling\'s', () => {
+  const { hit } = mountedRuler();
+  beginDrag(hit);
+  flushFrame();
+  point(hit, 'pointerup', 10);
+  settle();
+
+  expect(boundary.player.seekTo).toHaveBeenLastCalledWith(30);
+  expect(boundary.sibling.handle.seekTo).not.toHaveBeenCalled();
+  expect(boundary.sibling.handle.play).not.toHaveBeenCalled();
 });
 
 it('keeps only the latest final target when release arrives during active seek work', () => {

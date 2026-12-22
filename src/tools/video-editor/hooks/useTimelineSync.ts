@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { TimelineCanvasHandle } from '@/tools/video-editor/types/timeline-canvas.ts';
 
-interface UseTimelineSyncOptions {
+export interface UseTimelineSyncOptions {
   timelineRef: React.RefObject<TimelineCanvasHandle>;
   /**
    * Resolves the focused panel's player handle at call time (Plan 24 `RS1.5`).

@@ -1049,7 +1049,13 @@ function TimelineEditorShellCoreComponent({
     />
   );
   const previewOverlayPanel = renderPreviewOverlay ? renderPreviewOverlay() : previewOverlayRow;
-  const inspectorPanelContent = renderInspector ? renderInspector() : <PropertiesPanel />;
+  /* R1.19 — the shell hosts the inspector panel, so it (not the dock) must tell
+     the panel whether it is on screen: `PropertiesPanel`'s touch reopen
+     transition fires on a false→true `visible`, and the dock's equivalent
+     condition in a `video` surface is `open && tab === 'inspector'`. */
+  const inspectorPanelContent = renderInspector ? renderInspector() : (
+    <PropertiesPanel visible={condensedRightPanel === 'inspector'} />
+  );
   /** A branch places this where the inspector belongs; the panel never moves
    *  with it. */
   const inspectorSlotNode = <div ref={inspectorPanel?.slotRef} className="contents" />;

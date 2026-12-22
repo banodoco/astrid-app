@@ -173,6 +173,9 @@ export function useVideoEditorPreviewSurface({
           config={previewConfig}
           previewRevision={previewRevision}
           compact={compact}
+          // R1.19 — the touch shell's device class must reach the real player:
+          // its transport, hover-reveal and minimum-height floor all key off it.
+          touchChrome={touchChrome}
           minHeightPx={minHeightPx}
           initialTime={currentTime}
           onTimeUpdate={(time) => onPreviewTimeUpdate(panelId, time)}

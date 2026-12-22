@@ -701,6 +701,28 @@ describe('TimelineEditorShellCore surface slots', () => {
     expect(screen.getAllByTestId('preview-portal')).toHaveLength(1);
   });
 
+  // R1.19 — the shell hosts the inspector panel, so the shell (not the dock)
+  // must report whether it is on screen. `PropertiesPanel`'s touch reopen
+  // transition fires on a false→true `visible`; a panel that only ever sees
+  // `true` keeps the previous clip tab when the artist re-taps a selection.
+  it('reports the shell-hosted inspector visible exactly while the touch dock has it selected', () => {
+    __deviceClass = 'phone';
+    render(<TimelineEditorShellCore timelineId="test-timeline" />);
+
+    const inspector = screen.getByTestId('properties-panel');
+    expect(inspector).toHaveAttribute('data-visible', 'false');
+
+    const dock = screen.getByRole('region', { name: 'Video editor right panel' });
+    fireEvent.click(within(dock).getByRole('tab', { name: 'Inspector' }));
+    expect(screen.getByTestId('properties-panel')).toHaveAttribute('data-visible', 'true');
+    // Visibility never replaces the retained panel subtree: one inspector, kept.
+    expect(screen.getByTestId('properties-panel')).toBe(inspector);
+
+    fireEvent.click(within(dock).getByRole('tab', { name: 'Video' }));
+    expect(screen.getByTestId('properties-panel')).toHaveAttribute('data-visible', 'false');
+    expect(screen.getByTestId('properties-panel')).toBe(inspector);
+  });
+
   it('gives the condensed stage the tour preview anchor, on exactly one element', () => {
     render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
 

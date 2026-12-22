@@ -89,8 +89,23 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
   // cannot render) is a failing *panel*, not a failing editor: the host
   // contains it exactly as `ExtensionPanelHost` contains an extension panel, so
   // the shell and every sibling panel's live player keep working.
+  //
+  // Plan 24 `R1.25` — containment happens *in the panel's own box*. The
+  // boundary renders its fallback into the portal's container (the panel's
+  // host node, inside its `data-panel-drop-id` box), so the creator sees the
+  // failure where the panel was, not at this host's position in the shell.
+  // A built-in preview panel has no owning extension, so the host owns its
+  // bounded, debounced recovery control and reports the recovered attempt back
+  // through `onRecover`, keeping R1.23's mount truth exact.
   return (
-    <HostContributionErrorBoundary contributionId={panelId} kind="panel" onError={() => setFailedPortal(surface.portal)}>
+    <HostContributionErrorBoundary
+      contributionId={panelId}
+      kind="panel"
+      fallbackContainer={surface.portal.containerInfo as Element | null}
+      hostRecovery
+      onError={() => setFailedPortal(surface.portal)}
+      onRecover={() => setFailedPortal(null)}
+    >
       {surface.portal}
     </HostContributionErrorBoundary>
   );

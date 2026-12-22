@@ -1567,8 +1567,12 @@ function TimelineEditorShellCoreComponent({
           {/* A domain view that cannot mount (no Runtime on the page, a surface
               the browser refuses) is a failing *panel*, not a failing editor: it
               is contained exactly as a failing player or extension panel is, and
-              the shell, the timeline and every sibling keep working. */}
-          <HostContributionErrorBoundary contributionId={PANEL_GALLERY} kind="panel">
+              the shell, the timeline and every sibling keep working. This
+              boundary already sits inside `PanelSlotHost`'s portal, so the
+              fallback renders in the gallery's own box (Plan 24 `R1.25`); the
+              built-in gallery has no owning extension, so the host owns its
+              bounded, debounced recovery control. */}
+          <HostContributionErrorBoundary contributionId={PANEL_GALLERY} kind="panel" hostRecovery>
             <div
               hidden={galleryPanel?.hidden === true}
               style={galleryPanel?.hidden === true ? { display: 'none' } : undefined}

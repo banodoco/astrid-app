@@ -44,9 +44,14 @@ import { loadWorkspaceRuntimeConfig, type WorkspaceRuntimeConfig } from './works
 // gateway on the hosted build. It never caches the base, so a client built before boot still
 // reaches the right place.
 export const RUNTIME_CLIENT_VERSION = 'astrid-r1-consumer-20260911';
+/** Pack management v1 is its own change scope, never implied by installer updates or asset inventory. */
+export const PACK_MANAGEMENT_SCOPE = 'packs:manage';
+/** The capability the Runtime advertises only while the selected installation carries the pack-management helper. */
+export const PACK_MANAGEMENT_CAPABILITY = 'pack.management.v1';
 export const RUNTIME_CLIENT_SCOPES = [
   'handshake',
   'installer:update',
+  PACK_MANAGEMENT_SCOPE,
   'projects:read',
   'projects:write',
   'objects:read',
@@ -142,11 +147,21 @@ function sharedSlotFor(key: string): SessionSlot {
   return slot;
 }
 
-const LEGACY_RUNTIME_CLIENT_SCOPES = RUNTIME_CLIENT_SCOPES.filter((scope) => scope !== 'installer:update');
+// The Runtime door accepts exactly one product scope set per generation: the
+// current set, the installer-update set, and the pre-update set. Optional
+// scopes are dropped newest first, so a Runtime or credential that predates
+// pack management keeps a working session while the missing capability is
+// reported (never silently assumed).
+const OPTIONAL_RUNTIME_CLIENT_SCOPES = [PACK_MANAGEMENT_SCOPE, 'installer:update'] as const;
+const RUNTIME_CLIENT_SCOPE_LADDER: readonly string[][] = OPTIONAL_RUNTIME_CLIENT_SCOPES.reduce<string[][]>(
+  (ladder, scope) => [...ladder, ladder[ladder.length - 1].filter((candidate) => candidate !== scope)],
+  [[...RUNTIME_CLIENT_SCOPES]],
+);
 function hasExactScopes(actual: string[]): boolean {
-  return [RUNTIME_CLIENT_SCOPES, LEGACY_RUNTIME_CLIENT_SCOPES].some((expected) =>
-    actual.length === expected.length
-      && [...actual].sort().every((scope, index) => scope === [...expected].sort()[index]));
+  return RUNTIME_CLIENT_SCOPE_LADDER.some((expected) => {
+    const sorted = [...expected].sort();
+    return actual.length === sorted.length && [...actual].sort().every((scope, index) => scope === sorted[index]);
+  });
 }
 
 export class RuntimeUnavailableError extends Error {
@@ -305,6 +320,295 @@ function validateInstallerUpdateHealth(value: unknown): InstallerUpdateHealth {
     ...value,
     ...(typeof identity?.release === 'number' ? { release: identity.release } : {}),
   } as unknown as InstallerUpdateHealth;
+}
+
+/** The fixed pack-management v1 request envelope the Runtime door dispatches to the installation. */
+export type PackManagementRequest =
+  | { version: 1; action: 'view' }
+  | { version: 1; action: 'preview'; revision: number; selected: string[]; declined: string[] }
+  | { version: 1; action: 'commit'; revision: number; selected: string[]; declined: string[];
+      identities: Record<string, string>; attempt_id: string }
+  | { version: 1; action: 'cancel'; attempt_id: string };
+
+/** One proposed companion selection, at the collection revision a confirmation must carry back. */
+export interface PackManagementSelection {
+  /** The collection revision the view reported; a stale preview is refused, never silently re-based. */
+  revision: number;
+  selected: string[];
+  declined: string[];
+}
+
+/** One approved companion selection, bound to the staged identities it previewed. */
+export interface PackManagementCommit extends PackManagementSelection {
+  /** Staged identity per companion id; must cover exactly `selected ∪ declined`. */
+  identities: Record<string, string>;
+  /** The caller's attempt id; an identical retry reuses the committed Agent receipt. */
+  attemptId: string;
+}
+
+/** One relationship edge, listed in both directions (`extends`/`extended_by`, ...). */
+export interface PackManagementEdge {
+  pack_id: string;
+  point: string;
+  owner: string | null;
+  contribution: string;
+  key: string;
+  state: string;
+}
+
+/** A declared public call; the display summary is never part of the identity. */
+export interface PackManagementCall {
+  host: string;
+  entry: string;
+  operation: string;
+  version: number;
+  summary: string;
+}
+
+/** Actual use, carried only with an execution receipt. */
+export interface PackManagementUse extends PackManagementCall {
+  pack_id: string;
+  receipt: Record<string, unknown>;
+}
+
+/** One public entry of a pack, active only when the pack is installed. */
+export interface PackManagementEntry {
+  id: string;
+  active: boolean;
+}
+
+/** One diagnosed relationship problem (quarantined, disabled, shadowed or a repeated key). */
+export interface PackManagementProblem {
+  kind: string;
+  id: string;
+  point: string | null;
+  path: string;
+  error: string;
+  fix: string;
+  [field: string]: unknown;
+}
+
+/** One pack row of the PK-1 relationship projection. */
+export interface PackManagementPack {
+  pack_id: string;
+  installed: boolean;
+  origin: unknown;
+  source: unknown;
+  commit: unknown;
+  digest: unknown;
+  public_entries: PackManagementEntry[];
+  requires: string[];
+  required_by: string[];
+  recommends: string[];
+  recommended_by: string[];
+  extends: PackManagementEdge[];
+  extended_by: PackManagementEdge[];
+  calls: PackManagementCall[];
+  used_by: PackManagementUse[];
+}
+
+/** The PK-1 read-only relationship view over admitted packs and extension points. */
+export interface PackManagementView {
+  version: 1;
+  revision: number;
+  transaction_id: string | null;
+  packs: PackManagementPack[];
+  problems: PackManagementProblem[];
+}
+
+/** The lock-free add/remove impact of one proposed companion selection. */
+export interface PackManagementPreview {
+  /** The collection revision this preview was computed at. */
+  revision: number;
+  /** The release revision a commit would produce. */
+  commit: number;
+  offered: string[];
+  identities: Record<string, string>;
+  add: string[];
+  remove: string[];
+  kept: string[];
+  skipped: Array<[string, string]>;
+}
+
+/** The durable receipt of one committed selection. */
+export interface PackManagementReceipt {
+  attempt_id: string;
+  preview_revision: number;
+  revision: number;
+  transaction_id: string;
+  changed_ids: string[];
+  /** True when an identical retry reused the committed Agent receipt instead of minting a new attempt. */
+  replayed: boolean;
+}
+
+/** A local cancellation acknowledgement; the Runtime writes nothing. */
+export interface PackManagementCancellation {
+  version: 1;
+  cancelled: true;
+  attempt_id: string;
+}
+
+/** Why pack management v1 is unavailable to this session. */
+export type PackManagementUnavailableReason = 'runtime-too-old' | 'installation-without-helper';
+
+export interface PackManagementAvailability {
+  available: boolean;
+  reason?: PackManagementUnavailableReason;
+  message?: string;
+}
+
+const PACK_MANAGEMENT_UNAVAILABLE_MESSAGES: Readonly<Record<PackManagementUnavailableReason, string>> = Object.freeze({
+  'runtime-too-old': 'This Astrid Runtime is older than pack management. Update Astrid, then reconnect.',
+  'installation-without-helper': 'This installation cannot manage packs. Update Astrid to a release that includes pack management.',
+});
+
+/**
+ * The negotiated session's pack-management v1 availability, from its granted
+ * scope and advertised capability. The scope is the change grant the door
+ * requires; the capability is a property of the selected installation. Either
+ * one missing is reported, never silently assumed.
+ */
+export function packManagementAvailabilityOf(
+  handshake: Pick<Handshake, 'scopes' | 'capabilities'>,
+): PackManagementAvailability {
+  if (!handshake.scopes.includes(PACK_MANAGEMENT_SCOPE)) {
+    return { available: false, reason: 'runtime-too-old', message: PACK_MANAGEMENT_UNAVAILABLE_MESSAGES['runtime-too-old'] };
+  }
+  if (!handshake.capabilities.includes(PACK_MANAGEMENT_CAPABILITY)) {
+    return { available: false, reason: 'installation-without-helper', message: PACK_MANAGEMENT_UNAVAILABLE_MESSAGES['installation-without-helper'] };
+  }
+  return { available: true };
+}
+
+/** The Runtime's pack-management refusal reason, when the failure carries one. */
+export function packManagementRefusalReason(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const reason = error.details?.reason;
+  return typeof reason === 'string' && reason ? reason : undefined;
+}
+
+function packManagementStrings(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new Error(`invalid pack management ${field}`);
+  }
+  return value as string[];
+}
+
+function packManagementIdentities(value: unknown): Record<string, string> {
+  if (!objectValue(value) || Object.values(value).some((item) => typeof item !== 'string')) {
+    throw new Error('invalid pack management identities');
+  }
+  return value as Record<string, string>;
+}
+
+function packManagementEdge(value: unknown): PackManagementEdge {
+  if (!objectValue(value) || typeof value.pack_id !== 'string' || typeof value.point !== 'string'
+    || (value.owner !== null && typeof value.owner !== 'string')
+    || typeof value.contribution !== 'string' || typeof value.key !== 'string'
+    || typeof value.state !== 'string') {
+    throw new Error('invalid pack management relationship edge');
+  }
+  return value as unknown as PackManagementEdge;
+}
+
+function packManagementCall(value: unknown): PackManagementCall {
+  if (!objectValue(value) || typeof value.host !== 'string' || typeof value.entry !== 'string'
+    || typeof value.operation !== 'string' || typeof value.version !== 'number'
+    || typeof value.summary !== 'string') {
+    throw new Error('invalid pack management public call');
+  }
+  return value as unknown as PackManagementCall;
+}
+
+function packManagementUse(value: unknown): PackManagementUse {
+  if (!objectValue(value) || typeof value.pack_id !== 'string' || !objectValue(value.receipt)) {
+    throw new Error('invalid pack management use');
+  }
+  return { ...packManagementCall(value), pack_id: value.pack_id, receipt: value.receipt };
+}
+
+function packManagementProblem(value: unknown): PackManagementProblem {
+  if (!objectValue(value) || typeof value.kind !== 'string' || typeof value.id !== 'string') {
+    throw new Error('invalid pack management problem');
+  }
+  return value as unknown as PackManagementProblem;
+}
+
+function packManagementPack(value: unknown): PackManagementPack {
+  if (!objectValue(value) || typeof value.pack_id !== 'string' || typeof value.installed !== 'boolean'
+    || !Array.isArray(value.public_entries) || !Array.isArray(value.extends) || !Array.isArray(value.extended_by)
+    || !Array.isArray(value.calls) || !Array.isArray(value.used_by)) {
+    throw new Error('invalid pack management pack row');
+  }
+  const publicEntries = value.public_entries.map((entry) => {
+    if (!objectValue(entry) || typeof entry.id !== 'string' || typeof entry.active !== 'boolean') {
+      throw new Error('invalid pack management public entry');
+    }
+    return { id: entry.id, active: entry.active };
+  });
+  return {
+    ...value,
+    public_entries: publicEntries,
+    requires: packManagementStrings(value.requires, 'requires'),
+    required_by: packManagementStrings(value.required_by, 'required_by'),
+    recommends: packManagementStrings(value.recommends, 'recommends'),
+    recommended_by: packManagementStrings(value.recommended_by, 'recommended_by'),
+    extends: value.extends.map(packManagementEdge),
+    extended_by: value.extended_by.map(packManagementEdge),
+    calls: value.calls.map(packManagementCall),
+    used_by: value.used_by.map(packManagementUse),
+  } as unknown as PackManagementPack;
+}
+
+function packManagementView(value: unknown): PackManagementView {
+  if (!objectValue(value) || value.version !== 1 || !Number.isSafeInteger(value.revision)
+    || (value.transaction_id !== null && typeof value.transaction_id !== 'string')
+    || !Array.isArray(value.packs) || !Array.isArray(value.problems)) {
+    throw new Error('invalid pack management view response');
+  }
+  return {
+    ...value,
+    packs: value.packs.map(packManagementPack),
+    problems: value.problems.map(packManagementProblem),
+  } as unknown as PackManagementView;
+}
+
+function packManagementPreview(value: unknown): PackManagementPreview {
+  if (!objectValue(value) || !Number.isSafeInteger(value.revision) || !Number.isSafeInteger(value.commit)
+    || !Array.isArray(value.skipped)) {
+    throw new Error('invalid pack management preview response');
+  }
+  const skipped = value.skipped.map((row) => {
+    if (!Array.isArray(row) || row.length !== 2 || row.some((item) => typeof item !== 'string')) {
+      throw new Error('invalid pack management skipped companion');
+    }
+    return row as [string, string];
+  });
+  return {
+    ...value,
+    offered: packManagementStrings(value.offered, 'offered'),
+    identities: packManagementIdentities(value.identities),
+    add: packManagementStrings(value.add, 'add'),
+    remove: packManagementStrings(value.remove, 'remove'),
+    kept: packManagementStrings(value.kept, 'kept'),
+    skipped,
+  } as unknown as PackManagementPreview;
+}
+
+function packManagementReceipt(value: unknown): PackManagementReceipt {
+  if (!objectValue(value) || typeof value.attempt_id !== 'string' || !Number.isSafeInteger(value.preview_revision)
+    || !Number.isSafeInteger(value.revision) || typeof value.transaction_id !== 'string'
+    || typeof value.replayed !== 'boolean') {
+    throw new Error('invalid pack management receipt response');
+  }
+  return { ...value, changed_ids: packManagementStrings(value.changed_ids, 'changed_ids') } as unknown as PackManagementReceipt;
+}
+
+function packManagementCancellation(value: unknown): PackManagementCancellation {
+  if (!objectValue(value) || value.version !== 1 || value.cancelled !== true || typeof value.attempt_id !== 'string') {
+    throw new Error('invalid pack management cancellation response');
+  }
+  return value as unknown as PackManagementCancellation;
 }
 
 export function isRuntimeUnavailableFailure(error: unknown): boolean {
@@ -646,6 +950,41 @@ export class AstridRuntimeClient {
     return { actorId: handshake.actor_id, realmId: handshake.realm_id };
   }
 
+  /**
+   * Negotiate the widest exact scope set this Runtime and credential both accept.
+   *
+   * The door accepts one product scope set per generation, so a credential that
+   * predates pack management is refused for exactly the scopes it lacks. Walk
+   * down to the next accepted set instead of failing the whole session, and
+   * never request a scope the credential did not grant: the missing capability
+   * is reported by `packManagementAvailability`, never silently assumed.
+   */
+  private async negotiateHandshake(): Promise<Handshake> {
+    for (let index = 0; ; index += 1) {
+      try {
+        return await this.client.handshake('astrid-browser', RUNTIME_CLIENT_VERSION, RUNTIME_CLIENT_SCOPE_LADDER[index]);
+      } catch (error) {
+        const next = this.nextScopeSet(index, error);
+        if (next === undefined) throw error;
+        index = next - 1;
+      }
+    }
+  }
+
+  /** The next smaller accepted scope set that omits every refused scope, or undefined. */
+  private nextScopeSet(index: number, error: unknown): number | undefined {
+    if (!(error instanceof ApiError) || error.status !== 401 || error.code !== 'unauthorized') return undefined;
+    const refused = error.details.scopes;
+    if (!Array.isArray(refused) || refused.length === 0 || refused.some((scope) => typeof scope !== 'string')) {
+      return undefined;
+    }
+    const requested = RUNTIME_CLIENT_SCOPE_LADDER[index];
+    if (!refused.every((scope) => requested.includes(scope as string))) return undefined;
+    const next = RUNTIME_CLIENT_SCOPE_LADDER.findIndex((candidate, position) =>
+      position > index && refused.every((scope) => !candidate.includes(scope as string)));
+    return next === -1 ? undefined : next;
+  }
+
   private async openSession(allowDegradedHealth = false) {
     try {
       // Health and handshake are independent, so they share one round trip.
@@ -653,17 +992,7 @@ export class AstridRuntimeClient {
       // the race is observed here so it never surfaces as unhandled. The realm read
       // stays after validation: an incompatible Runtime is never asked for more.
       const healthRead = this.client.health();
-      const handshakeRead = this.client.handshake('astrid-browser', RUNTIME_CLIENT_VERSION, RUNTIME_CLIENT_SCOPES)
-        .catch((error: unknown) => {
-          // Older owners and credentials keep normal use and command fallback.
-          // Only the precise missing update grant permits a legacy negotiation.
-          if (error instanceof ApiError && error.status === 401 && error.code === 'unauthorized'
-            && Array.isArray(error.details.scopes) && error.details.scopes.length === 1
-            && error.details.scopes[0] === 'installer:update') {
-            return this.client.handshake('astrid-browser', RUNTIME_CLIENT_VERSION, LEGACY_RUNTIME_CLIENT_SCOPES);
-          }
-          throw error;
-        });
+      const handshakeRead = this.negotiateHandshake();
       for (const pending of [healthRead, handshakeRead]) pending.catch(() => undefined);
       const health = await healthRead;
       if (health.status !== 'ok' && !(allowDegradedHealth && health.status === 'degraded')) {
@@ -754,10 +1083,18 @@ export class AstridRuntimeClient {
     }
   }
 
-  /** Direct extension and installer transport; callers choose whether negotiation is required. */
-  private async directRequest(method: 'GET' | 'POST', path: string, description = 'Installer update', timeoutMs = method === 'GET' ? 8000 : 30_000): Promise<Uint8Array> {
+  /** Direct extension, installer and pack-management transport; callers choose whether negotiation is required. */
+  private async directRequest(
+    method: 'GET' | 'POST',
+    path: string,
+    description = 'Installer update',
+    timeoutMs = method === 'GET' ? 8000 : 30_000,
+    options: { body?: Uint8Array; expectedStatus?: number } = {},
+  ): Promise<Uint8Array> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const { body, expectedStatus = method === 'POST' ? 202 : 200 } = options;
+    if (body) headers['Content-Type'] = 'application/json';
     let response: { status: number; headers: Record<string, string>; body: Uint8Array };
     if (this.transport) {
       const controller = new AbortController();
@@ -770,7 +1107,7 @@ export class AstridRuntimeClient {
       });
       try {
         if (controller.signal.aborted) throw controller.signal.reason;
-        response = await Promise.race([this.transport(method, path, headers, undefined), interrupted]);
+        response = await Promise.race([this.transport(method, path, headers, body), interrupted]);
       } finally {
         if (timeout !== undefined) clearTimeout(timeout);
         this.signal?.removeEventListener('abort', abortCaller);
@@ -787,6 +1124,7 @@ export class AstridRuntimeClient {
           headers,
           signal: controller.signal,
           ...(method === 'GET' ? { cache: 'no-store' as const } : {}),
+          ...(body ? { body: body as BodyInit } : {}),
         });
         response = {
           status: fetched.status,
@@ -798,8 +1136,7 @@ export class AstridRuntimeClient {
         this.signal?.removeEventListener('abort', abortCaller);
       }
     }
-    const expected = method === 'POST' ? 202 : 200;
-    if (response.status !== expected) {
+    if (response.status !== expectedStatus) {
       try {
         const value = JSON.parse(new TextDecoder().decode(response.body)) as Record<string, unknown>;
         throw new ApiError(
@@ -837,6 +1174,68 @@ export class AstridRuntimeClient {
     return validateInstallerUpdateAcceptance(JSON.parse(new TextDecoder().decode(
       await this.directRequest('POST', '/v1/update'),
     )) as unknown);
+  }
+
+  /**
+   * The negotiated pack-management v1 availability. An older Runtime or
+   * credential keeps its working session at a smaller exact scope set; the
+   * missing change scope is reported here rather than silently assumed.
+   */
+  async packManagementAvailability(): Promise<PackManagementAvailability> {
+    return packManagementAvailabilityOf((await this.ensureSession()).handshake);
+  }
+
+  /** The PK-1 relationship view over admitted packs and extension points. */
+  async readPackManagementView(): Promise<PackManagementView> {
+    const envelope = await this.packManagementRequest({ version: 1, action: 'view' }, 'Pack management view');
+    return packManagementView(envelope.view);
+  }
+
+  /** The lock-free add/remove impact of one proposed companion selection. */
+  async previewPackManagement(selection: PackManagementSelection): Promise<PackManagementPreview> {
+    const envelope = await this.packManagementRequest({
+      version: 1, action: 'preview', revision: selection.revision,
+      selected: [...selection.selected], declined: [...selection.declined],
+    }, 'Pack management preview');
+    return packManagementPreview(envelope.preview);
+  }
+
+  /** Commit one approved selection; an identical retry reuses the committed Agent receipt. */
+  async commitPackManagement(commit: PackManagementCommit): Promise<PackManagementReceipt> {
+    if (this.readOnly) throw new RuntimeCompatibilityError('identity', 'A discovery client cannot commit pack management.', this.baseUrl);
+    const envelope = await this.packManagementRequest({
+      version: 1, action: 'commit', revision: commit.revision,
+      selected: [...commit.selected], declined: [...commit.declined],
+      identities: { ...commit.identities }, attempt_id: commit.attemptId,
+    }, 'Pack management commit');
+    return packManagementReceipt(envelope.receipt);
+  }
+
+  /** Acknowledge a local cancellation; the Runtime writes nothing. */
+  async cancelPackManagement(attemptId: string): Promise<PackManagementCancellation> {
+    const envelope = await this.packManagementRequest(
+      { version: 1, action: 'cancel', attempt_id: attemptId }, 'Pack management cancel');
+    return packManagementCancellation(envelope);
+  }
+
+  /**
+   * One fixed pack-management v1 request. The session must carry the change
+   * scope and the installation capability; otherwise the client refuses
+   * locally with the same remedy it reports, instead of sending a doomed call.
+   */
+  private async packManagementRequest(request: PackManagementRequest, description: string): Promise<Record<string, unknown>> {
+    const availability = packManagementAvailabilityOf((await this.ensureSession()).handshake);
+    if (!availability.available) {
+      throw new RuntimeCompatibilityError('capability', availability.message ?? 'Pack management is unavailable.', this.baseUrl);
+    }
+    const body = new TextEncoder().encode(JSON.stringify(request));
+    const envelope = JSON.parse(new TextDecoder().decode(await this.directRequest(
+      'POST', '/v1/packs/management', description, 30_000, { body, expectedStatus: 200 },
+    ))) as unknown;
+    if (!objectValue(envelope) || envelope.version !== 1) {
+      throw new Error('invalid pack management response envelope');
+    }
+    return envelope;
   }
 
   async listProjects(): Promise<Project[]> {

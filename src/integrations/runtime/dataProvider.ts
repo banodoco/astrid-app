@@ -79,7 +79,7 @@ import {
 } from './generationProjection.ts';
 import { listAllRuntimeVariants } from './generationAccess.ts';
 import { recordShotTimelinePhase } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
-import { recordTimelineSaveMark } from '@/tools/video-editor/lib/timeline-save-marks.ts';
+import { recordTimelineSaveMark, timelineSaveJsonBytes } from '@/tools/video-editor/lib/timeline-save-marks.ts';
 import { isTimelineDiagnosticsEnabled } from '@/tools/video-editor/lib/timeline-diagnostics.ts';
 import { initializeBootstrapTimeline as initializeNativeBootstrapTimeline, recoverBootstrapInitialization } from './bootstrapInitialization.ts';
 import { createCommitOutbox } from '@/tools/video-editor/commands/commitOutbox.ts';
@@ -782,14 +782,16 @@ export class RuntimeDataProvider implements DataProvider {
     }
     const traceId = this.shotTimelineTraceId;
     this.shotTimelineTraceId = null;
+    // What the wire actually carries; measured once, before dispatch.
+    const documentBytes = traceId ? timelineSaveJsonBytes(request) : undefined;
     const response = await this.client.commitTimeline(
       request.project_id,
       request.timeline_id,
       request,
       idempotencyKey,
-      traceId ? () => recordTimelineSaveMark(traceId, 'post-sent') : undefined,
+      traceId ? () => recordTimelineSaveMark(traceId, 'post-sent', { documentBytes }) : undefined,
     );
-    if (traceId) recordTimelineSaveMark(traceId, '200');
+    if (traceId) recordTimelineSaveMark(traceId, '200', { replyBytes: timelineSaveJsonBytes(response) });
     if (response.receipt === null) {
       throw new TimelineSchemaIncompatibleError('Timeline preview is not an accepted commit');
     }

@@ -517,6 +517,32 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
       // …the panel never mounted a player at all…
       expect(player.mounts.filter((mount) => mount.panel === PANEL_SIDE)).toHaveLength(0);
 
+      // R1.25 — and it is contained in the FAILED PANEL'S OWN BOX, not at the
+      // shell scope: the fallback is a child of that panel's drop box, so the
+      // creator sees the failure where the panel was, and the panel is still a
+      // live (hidden = false, not removed) member of the arrangement.
+      const sideBox = document.querySelector(`[data-panel-drop-id="${PANEL_SIDE}"]`);
+      expect(sideBox).toBeTruthy();
+      expect(sideBox?.contains(fallback as Node)).toBe(true);
+      expect(probe.registry.isHidden(PANEL_SIDE)).toBe(false);
+
+      // A built-in preview panel owns no extension, so the HOST owns the
+      // recovery action: the fallback carries an enabled, bounded retry.
+      const retry = fallback?.querySelector(
+        '[data-video-editor-contribution-retry="true"]',
+      ) as HTMLButtonElement;
+      expect(retry).toBeTruthy();
+      expect(retry.disabled).toBe(false);
+
+      // Recovering remounts the real player into that same panel box and stops
+      // reporting the stale failure (R1.23's mount truth is not left untrue).
+      player.throwFor = null;
+      fireEvent.click(retry);
+      const recovered = mountFor(probe.registry, PANEL_SIDE);
+      expect(sideBox?.contains(recovered.node)).toBe(true);
+      expect(document.querySelector('[data-video-editor-contribution-error="true"]')).toBeNull();
+
+
       // …and the shell, its timeline and the sibling panel are still standing
       // and still working: focus the sibling and drive the transport keys.
       expect(screen.getByTestId('timeline-region')).toBeTruthy();

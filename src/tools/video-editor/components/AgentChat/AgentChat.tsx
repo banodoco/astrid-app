@@ -1124,8 +1124,6 @@ function AvailableAgentChatPanel({
     composerClearAttachments();
     setFileImports((previous) => previous.filter((item) => item.status !== 'done'));
 
-    // eslint-disable-next-line no-console
-    console.log('DEBUG branch', { sending: sendingRef.current, isFollower, isProcessing, pending: sendMessage.isPending, optimistic: Boolean(optimisticMessage), queued: queue.some((row) => row.sessionId === activeSessionId && !pausedQueuedIdsRef.current.has(row.id)), activeSessionId, projectId, hasLayoutTool: Boolean(layoutUtteranceTool) });
     if (
       sendingRef.current
       || isFollower

@@ -134,7 +134,18 @@ function mockShippedChat() {
       draft: { text: '', revision: 0, queued_messages: [] },
     },
   });
-  const saveDraft = { mutateAsync: vi.fn().mockResolvedValue(undefined) };
+  // `persistDraftForOwner` reads `result.draft.revision` off the save, so the
+  // draft write must resolve the saved chat like the real hook does.
+  const saveDraft = {
+    mutateAsync: vi.fn().mockImplementation(async (input: { text: string; queuedMessages: unknown[] }) => ({
+      project_id: 'project-1',
+      scope_key: 'scope-1',
+      revision: 1,
+      selected_session_id: 'session-1',
+      sessions: [{ id: 'session-1' }],
+      draft: { text: input.text, revision: 1, queued_messages: input.queuedMessages },
+    })),
+  };
   mocks.useSaveProjectDraft.mockReturnValue(saveDraft);
   mocks.useSelectProjectSession.mockReturnValue({ mutateAsync: vi.fn().mockResolvedValue(undefined) });
   mocks.useSetMainProjectSession.mockReturnValue({ isPending: false, mutateAsync: vi.fn().mockResolvedValue(undefined) });
@@ -279,13 +290,6 @@ describe('the shipped chat reaches the editor layout operations (R1.10)', () => 
     const { registry } = renderShippedChat();
 
     await sendThroughComposer('export this timeline as mp4');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    // eslint-disable-next-line no-console
-    console.log('DEBUG mutateAsync', sendMessage.mutateAsync.mock.calls.length,
-      'checkAccepted', sendMessage.checkAcceptedRequest.mock.calls.length,
-      'saveDraft', saveDraft.mutateAsync.mock.calls.length,
-      'queueTexts', Array.from(document.querySelectorAll('.line-clamp-2')).map((n) => n.textContent),
-      'composerValue', (screen.getByRole('textbox') as HTMLTextAreaElement).value);
 
     await waitFor(() => expect(sendMessage.mutateAsync).toHaveBeenCalledTimes(1));
     // Nothing in the layout moved.

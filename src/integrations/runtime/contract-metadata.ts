@@ -25,6 +25,9 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   // Release 17 Runtime 35a1cda7 adds an optional loaded_manifest to health.
   // Its generated timeline commit types and component manifest are unchanged.
   'sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22',
+  // Release 19 Runtime e0213fc2 adds the clip-render request/lookup operations.
+  // Its generated timeline commit types and component manifest are unchanged.
+  'sha256:86801699731fb0f308b0bf575cfa09a94cec400205c77ef67beb9210cd4bbade',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

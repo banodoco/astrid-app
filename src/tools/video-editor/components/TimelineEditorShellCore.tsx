@@ -64,7 +64,8 @@ import {
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
-import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, SavedLayoutsControl, useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { browserSavedLayoutStorage } from '@/tools/video-editor/runtime/savedLayouts.ts';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
 import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
@@ -422,6 +423,11 @@ function TimelineEditorShellCoreComponent({
   const [previewRowRef, previewRowWidth] = useElementWidth<HTMLDivElement>();
   const renderIconOnly = previewRowWidth !== null && previewRowWidth < RENDER_ICON_ONLY_BELOW_PX;
   const runtime = useVideoEditorRuntime();
+  // R1.5 — the App-local durable store the named layouts this workspace saves are
+  // written to and reopened from. `localStorage` is one object per window, so the
+  // identity is stable across renders; `timelineId` scopes it to this
+  // workspace/editor, so reopening the same workspace lists the same layouts.
+  const savedLayoutsStorage = useMemo(() => browserSavedLayoutStorage(), []);
   const editorData = useTimelineEditorData();
   const editorOps = useTimelineEditorOps();
   const chrome = useTimelineChromeContext();
@@ -979,6 +985,16 @@ function TimelineEditorShellCoreComponent({
     />
   );
 
+  // R1.5 — the toolbar row also carries the production saved-layouts control, so
+  // a creator names the arrangement of real panels they are looking at and
+  // applies it back from the editor itself, not from a test capture.
+  const toolbarRow = (
+    <div className="flex min-w-0 items-center gap-1">
+      <div className="min-w-0 flex-1">{toolbarSlot ?? toolbar}</div>
+      <SavedLayoutsControl />
+    </div>
+  );
+
   /** Mount extension activity only when it has visible content. */
   const activityRegion = hasActivityRegion ? (
     <ExtensionActivityRegion
@@ -1245,7 +1261,11 @@ function TimelineEditorShellCoreComponent({
 
   return (
     <PanelRegistryProvider registry={panelRegistry}>
-    <LayoutOperationsProvider registry={panelRegistry}>
+    <LayoutOperationsProvider
+      registry={panelRegistry}
+      savedLayoutsStorage={savedLayoutsStorage}
+      savedLayoutsScope={timelineId}
+    >
       <>
       {/* Mounted inside the provider on purpose: the transport shortcuts resolve
           the focused panel's player from the registry context this provider owns. */}
@@ -1304,7 +1324,7 @@ function TimelineEditorShellCoreComponent({
             )}
           >
             <div className="min-w-0 [grid-area:toolbar]">
-              {toolbar}
+              {toolbarRow}
             </div>
 
             {/* Extension activity region — only mounted when it has content. */}
@@ -1527,7 +1547,7 @@ function TimelineEditorShellCoreComponent({
             )}
 
             <div ref={dividerRef} className="video-editor-panel-work-area min-w-0" style={{ gridRow: 2, gridColumn: hasCustomRightPanelSlot ? (leftPanelSlot ? '2' : '1') : workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
-              {toolbarSlot ?? toolbar}
+              {toolbarRow}
             </div>
 
             {/* Extension activity region — between toolbar and timeline */}

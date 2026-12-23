@@ -16,9 +16,14 @@
  * a second focus that a layout operation or a canvas focus could disagree with.
  */
 
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Button } from '@/shared/components/ui/button.tsx';
+import { cn } from '@/shared/components/ui/contracts/cn.ts';
+import { Input } from '@/shared/components/ui/input.tsx';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/components/ui/popover.tsx';
 import { usePanelIds } from './PanelRegistryProvider.tsx';
 import { createLayoutOperations, type LayoutOperations } from './layoutOperations.ts';
+import type { SavedLayoutStorage } from './savedLayouts.ts';
 import { isEligibleLayoutCommand, parseLayoutUtterance } from './layoutUtterance.ts';
 import { createLayoutUtteranceToolRegistry, type LayoutUtteranceToolRegistry } from './layoutUtteranceTool.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
@@ -50,10 +55,19 @@ function useTimelineViewFocusMirror(): void {
   }, [viewStore, focusedPanelId]);
 }
 
-export function LayoutOperationsProvider({ registry, operations: provided, children }: {
+export function LayoutOperationsProvider({ registry, operations: provided, savedLayoutsStorage, savedLayoutsScope, children }: {
   registry: PanelSlotRegistryApi;
   /** A caller that already owns the instance (the shell) may hand it in. */
   operations?: LayoutOperations;
+  /**
+   * R1.5 — the durable App-local store the named layouts this provider's
+   * operations save are written to, and read back from on mount, so a shell
+   * remount in the same workspace reopens them. The shell passes its own
+   * `localStorage`; omitting it keeps the layouts in memory for the session.
+   */
+  savedLayoutsStorage?: SavedLayoutStorage | null;
+  /** R1.5 — the workspace/editor those saved layouts belong to. */
+  savedLayoutsScope?: string | null;
   children: ReactNode;
 }): ReactNode {
   const store = useTimelineStoreApiSafe();
@@ -62,8 +76,12 @@ export function LayoutOperationsProvider({ registry, operations: provided, child
     // Taking a panel Full Screen makes it the focused panel: a full-screened
     // player must stay audible (Plan 24 LW-4 auto-solo) and keep the editor's
     // whole-player keys, even when focus was left on a now-hidden sibling.
-    () => provided ?? createLayoutOperations(registry, (panelId) => store?.getState().setFocusedPanelId(panelId)),
-    [provided, registry, store],
+    () => provided ?? createLayoutOperations(
+      registry,
+      (panelId) => store?.getState().setFocusedPanelId(panelId),
+      { savedLayoutsStorage, savedLayoutsScope },
+    ),
+    [provided, registry, store, savedLayoutsStorage, savedLayoutsScope],
   );
   // The agent-chat tool (Plan 24 LW-3): one App-local registry per provider, so
   // the conversational driver a chat invokes is the same vintage as the
@@ -95,6 +113,112 @@ export function useLayoutOperations(): LayoutOperations {
  */
 export function useLayoutUtteranceTool(): LayoutUtteranceToolRegistry | null {
   return useContext(LayoutUtteranceToolContext);
+}
+
+/**
+ * R1.5 — the production surface for named saved layouts: the one control that
+ * saves the arrangement of real panels the creator is looking at under a name and
+ * applies it back. It drives the same `LayoutOperations` the drag, the keys and
+ * the agent chat drive, so a name saved here is the map `savedLayouts.ts`
+ * persists. The list is read from those operations — and therefore from
+ * App-local storage — whenever the surface opens, so a layout saved before the
+ * editor was destroyed is listed and applicable after the provider remounts. A
+ * saved representation this build refuses says why, with the reason the
+ * compatibility check recorded, instead of silently doing nothing.
+ */
+export function SavedLayoutsControl({ className }: { className?: string }): ReactNode {
+  const operations = useLayoutOperations();
+  const [names, setNames] = useState<readonly string[]>(() => operations.savedLayoutNames());
+  const [draft, setDraft] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+
+  const refresh = useCallback(() => setNames([...operations.savedLayoutNames()]), [operations]);
+  useEffect(() => {
+    if (open) refresh();
+  }, [open, refresh]);
+
+  const name = draft.trim();
+  const saveCurrent = useCallback(() => {
+    if (!name) return;
+    operations.saveLayout(name);
+    setDraft('');
+    setNotice(`Saved “${name}”.`);
+    refresh();
+  }, [name, operations, refresh]);
+  const applyNamed = useCallback((saved: string) => {
+    const applied = operations.applySavedLayout(saved);
+    setNotice(applied
+      ? `Applied “${saved}”.`
+      : operations.savedLayoutRefusal()?.detail ?? `Could not apply “${saved}”.`);
+    refresh();
+  }, [operations, refresh]);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={cn('h-7 shrink-0 px-2 text-xs', className)}
+          title="Saved layouts"
+        >
+          Layouts
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 space-y-1.5 p-2" data-testid="video-editor-saved-layouts">
+        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+          Saved layouts
+        </div>
+        {names.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Nothing saved yet. Name this arrangement below.</p>
+        ) : names.map((saved) => (
+          <div key={saved} className="flex items-center justify-between gap-1">
+            <span className="min-w-0 truncate text-xs text-foreground">{saved}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-xs"
+              onClick={() => applyNamed(saved)}
+            >
+              Apply
+            </Button>
+          </div>
+        ))}
+        <div className="flex items-center gap-1 border-t border-border/60 pt-1.5">
+          <Input
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                saveCurrent();
+              }
+            }}
+            placeholder="Layout name"
+            aria-label="Layout name"
+            className="h-7 text-xs"
+          />
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 shrink-0 px-2 text-xs"
+            disabled={name.length === 0}
+            onClick={saveCurrent}
+          >
+            Save
+          </Button>
+        </div>
+        {notice && (
+          <p role="status" className="text-[11px] text-muted-foreground" data-testid="video-editor-saved-layouts-notice">
+            {notice}
+          </p>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 /**

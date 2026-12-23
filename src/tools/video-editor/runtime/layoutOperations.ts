@@ -28,7 +28,22 @@
 
 import type { PanelSizeBox } from './panelAdaptiveSize.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
-import { createSavedLayouts } from './savedLayouts.ts';
+import {
+  createSavedLayouts,
+  type SavedLayoutRefusal,
+  type SavedLayoutStorage,
+} from './savedLayouts.ts';
+
+/**
+ * R1.5 — how the App wires the durable side of named layouts: the store they
+ * persist into, and the workspace/editor they belong to. Passing nothing keeps
+ * the map in memory for the session, which is what a standalone reading surface
+ * (and a unit test) wants.
+ */
+export interface LayoutOperationsOptions {
+  readonly savedLayoutsStorage?: SavedLayoutStorage | null;
+  readonly savedLayoutsScope?: string | null;
+}
 
 /**
  * Every operation the vocabulary exposes. A surface (keyboard, drag, agent
@@ -105,8 +120,16 @@ export interface LayoutOperations {
   restorePriorLayout(): void;
   /** Capture the current arrangement under `name`, readable by `savedLayoutNames`. */
   saveLayout(name: string): void;
-  /** Re-apply a named arrangement in one step (reversible via `restorePriorLayout`). */
-  applySavedLayout(name: string): void;
+  /**
+   * Re-apply a named arrangement in one step (reversible via
+   * `restorePriorLayout`). False — and inert — for an unknown name and for a
+   * saved representation this registry cannot honestly reproduce (R1.5): a
+   * format version it does not write, or a panel-definition binding that no
+   * longer matches, refuses with `savedLayoutRefusal()` recording why.
+   */
+  applySavedLayout(name: string): boolean;
+  /** Why the last `applySavedLayout` was refused, or null after one applied. */
+  savedLayoutRefusal(): SavedLayoutRefusal | null;
   /** Every saved-layout name, in first-saved order. */
   savedLayoutNames(): readonly string[];
   /** The conversational entry point: a command drives the methods above. */
@@ -118,7 +141,11 @@ export interface LayoutOperations {
  * the panel the artist is now working in becomes the focused panel, so a
  * full-screened player stays audible and keeps the editor's whole-player keys.
  */
-export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPanel?: (panelId: string) => void): LayoutOperations {
+export function createLayoutOperations(
+  registry: PanelSlotRegistryApi,
+  onFocusPanel?: (panelId: string) => void,
+  options?: LayoutOperationsOptions,
+): LayoutOperations {
   // Full Screen is App-local state about the arrangement, not a panel-local
   // flag: `hidden` stays the only per-panel visibility fact (RS1.10).
   let fullScreen: string | null = null;
@@ -130,7 +157,10 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
   // reverses *was* a Full Screen (a side-by-side issued from one), and it can
   // never disagree with the visibility that same restore puts back.
   let priorFullScreen: string | null = null;
-  const savedLayouts = createSavedLayouts(registry);
+  const savedLayouts = createSavedLayouts(registry, {
+    storage: options?.savedLayoutsStorage ?? null,
+    scopeKey: options?.savedLayoutsScope ?? null,
+  });
 
   /** Record the arrangement in force as the one step Esc reverses. */
   function captureBaseline(scope?: readonly string[]): void {
@@ -239,7 +269,11 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
     },
 
     applySavedLayout(name) {
-      if (!savedLayouts.has(name)) return;
+      // R1.5 — the compatibility check runs first: a saved representation this
+      // registry cannot honestly reproduce is refused (with the reason recorded)
+      // before anything moves — the arrangement, the Full Screen state and the
+      // one step `Esc` reverses all stay exactly as they were.
+      if (savedLayouts.refusalFor(name)) return false;
       // R1.6 — a named layout is visibility-explicit: applying one takes over
       // the arrangement, so it leaves Full Screen rather than keep reporting a
       // full-screen panel whose siblings the saved visibility just contradicted.
@@ -248,10 +282,12 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
       fullScreen = null;
       pending = false;
       recordPriorLayout();
-      savedLayouts.apply(name);
+      return savedLayouts.apply(name);
     },
 
     savedLayoutNames: () => savedLayouts.names(),
+
+    savedLayoutRefusal: () => savedLayouts.lastRefusal(),
 
     run(command) {
       switch (command.kind) {

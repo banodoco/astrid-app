@@ -506,3 +506,25 @@ describe('Full Screen focuses the panel it shows (LW-4 auto-solo seam)', () => {
     expect(focused).toEqual([PANEL_SIDE, PANEL_PREVIEW_MAIN]);
   });
 });
+
+describe('LW-3 saved layouts — the same vocabulary, and Full Screen', () => {
+  it('applying a named layout leaves Full Screen, restores visibility and stays truthful (R1.6)', () => {
+    const { registry, operations } = mountTwoPanelEditor();
+
+    operations.saveLayout('review'); // both panels visible: the named layout
+    act(() => {
+      operations.enterFullScreen(PANEL_PREVIEW_MAIN);
+    });
+    expect(operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_MAIN);
+    expect(registry.isHidden(PANEL_SIDE)).toBe(true);
+
+    act(() => {
+      operations.applySavedLayout('review');
+    });
+
+    // The saved visibility wins, and no full-screen panel is reported after.
+    expect(operations.fullScreenPanelId()).toBeNull();
+    expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(registry.isHidden(PANEL_SIDE)).toBe(false);
+  });
+});

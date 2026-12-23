@@ -87,4 +87,46 @@ describe('saved layouts', () => {
     registry.restorePriorLayout();
     expect(registry.isHidden(PANEL_TIMELINE)).toBe(false);
   });
+
+  it('restores the exact saved order from a fully reversed arrangement (R1.6)', () => {
+    const registry = threePanelRegistry();
+    const saved = createSavedLayouts(registry);
+
+    // Saved order is the registration order: preview, timeline, inspector.
+    saved.save('ordered');
+    // Drift to the reversed permutation — the one the old forward move loop
+    // landed as [timeline, preview, inspector] instead of the saved order.
+    registry.movePanel(PANEL_INSPECTOR, { before: PANEL_PREVIEW_MAIN });
+    registry.movePanel(PANEL_TIMELINE, { before: PANEL_PREVIEW_MAIN });
+    expect(registry.panelIds()).toEqual([PANEL_INSPECTOR, PANEL_TIMELINE, PANEL_PREVIEW_MAIN]);
+
+    expect(saved.apply('ordered')).toBe(true);
+    expect(registry.panelIds()).toEqual([PANEL_PREVIEW_MAIN, PANEL_TIMELINE, PANEL_INSPECTOR]);
+  });
+
+  it('never lets a replacement under a saved id inherit the captured state (R1.6)', () => {
+    const registry = threePanelRegistry();
+    const saved = createSavedLayouts(registry);
+
+    // The captured arrangement: preview hidden and compact, timeline expanded.
+    registry.hide(PANEL_PREVIEW_MAIN);
+    registry.setPanelSizeClass(PANEL_PREVIEW_MAIN, 'compact');
+    registry.setPanelSizeClass(PANEL_TIMELINE, 'expanded');
+    saved.save('with-preview');
+
+    // Remove the preview and bind a fresh instance under the same id.
+    registry.setLifecycle(PANEL_PREVIEW_MAIN, 'removed');
+    registry.register(PANEL_PREVIEW_MAIN);
+    expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    const replacementSize = registry.sizeClassOf(PANEL_PREVIEW_MAIN);
+
+    expect(saved.apply('with-preview')).toBe(true);
+    // The replacement keeps its own visibility and size …
+    expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(registry.sizeClassOf(PANEL_PREVIEW_MAIN)).toBe(replacementSize);
+    // … while an original instance still restores from the same snapshot.
+    expect(registry.sizeClassOf(PANEL_TIMELINE)).toBe('expanded');
+    expect(registry.isHidden(PANEL_TIMELINE)).toBe(false);
+  });
+
 });

@@ -19,9 +19,13 @@
  */
 
 import { createPortal } from 'react-dom';
-import type { ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { PANEL_TIMELINE, type PanelSlotRegistryApi } from './panelSlotRegistry.ts';
 import { usePanelSlotFrom } from './PanelRegistryProvider.tsx';
+
+/** The host node's own display value (see `createHostNode`): the node is a
+ *  transparent box, so it never adds a layout box of its own. */
+const HOST_DISPLAY = 'contents';
 
 export function PanelSlotHost({ registry, panelId = PANEL_TIMELINE, children }: {
   registry: PanelSlotRegistryApi | null;
@@ -36,6 +40,20 @@ export function PanelSlotHost({ registry, panelId = PANEL_TIMELINE, children }: 
   // the node `register` materialised. Hosting an id the shell never declared
   // must not bring a panel into existence.
   const hostNode = registry?.has(panelId) ? registry.hostNode(panelId) : null;
+  // R1.7 — a panel's `hidden` state is a display fact, not an unmount. Until
+  // this host applied it, entering Full Screen hid four panels in the registry
+  // and left every one of them on screen. Suppressing the host node's own
+  // display keeps the instance, its frame, its gestures and its drafts exactly
+  // as they were (the portal stays mounted) and stops only the display, which
+  // is what `hidden` means; `removed` is the state that ends the portal.
+  const hidden = slot?.hidden === true;
+  useLayoutEffect(() => {
+    if (!hostNode) return undefined;
+    hostNode.style.display = hidden ? 'none' : HOST_DISPLAY;
+    return () => {
+      hostNode.style.display = HOST_DISPLAY;
+    };
+  }, [hostNode, hidden]);
   if (!slot || slot.removed || !hostNode) {
     return null;
   }

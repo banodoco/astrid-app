@@ -24,6 +24,33 @@ import {
 } from './panelSlotRegistry.ts';
 import type { LayoutCommand } from './layoutOperations.ts';
 
+/**
+ * Whether the operation vocabulary may run this command right now (R1.11): a
+ * target command must name live panels and the two reverse commands must have a
+ * reverse pending. Anything else is not this driver's to run, so the caller
+ * reports "unhandled" instead of a false success.
+ */
+export function isEligibleLayoutCommand(
+  command: LayoutCommand,
+  panelIds: readonly string[],
+  hasPendingRestore: () => boolean,
+): boolean {
+  switch (command.kind) {
+    case 'full-screen':
+      return panelIds.includes(command.panelId);
+    case 'side-by-side':
+      return command.panelIds.length >= 2
+        && new Set(command.panelIds).size === command.panelIds.length
+        && command.panelIds.every((id) => panelIds.includes(id));
+    case 'restore-prior-layout':
+    case 'exit-full-screen':
+      return hasPendingRestore();
+    default:
+      // The conversational surface never produces move/resize/save/apply.
+      return false;
+  }
+}
+
 export interface LayoutUtteranceContext {
   /** The panel *"that"* / *"this"* resolves to, or null when focus is elsewhere. */
   readonly focusedPanelId: string | null;
@@ -42,6 +69,15 @@ const PANEL_ALIASES: Record<string, string> = {
   stage: PANEL_PREVIEW_STAGE,
   overlay: PANEL_PREVIEW_OVERLAY,
 };
+
+/**
+ * A negated request ("don't full screen that", "never restore the layout") is
+ * not an operation this vocabulary owns, so it returns `null` rather than being
+ * read as its opposite. The bare word "not" is deliberately absent: *"not full
+ * screen"* is the exit case below, not a refusal.
+ */
+const NEGATED_REQUEST = /\b(?:do(?:es)?\s+n(?:o|'|\u2019)?t|don'?t|didn'?t|never|won'?t|can'?t|cannot|no\s+thanks)\b/;
+const DEICTIC = /\b(?:that|this|it)\b/;
 
 const FULL_SCREEN = /\bfull\s*-?\s*screen\b|\bfullscreen\b/;
 const EXIT_FULL_SCREEN = /\b(?:exit|leave|stop|end|close|un-?)\s*(?:the\s*)?full\s*-?\s*screen\b|\bnot\s+full\s*-?\s*screen\b/;
@@ -67,6 +103,23 @@ function mentionedPanels(text: string, ctx: LayoutUtteranceContext): string[] {
 }
 
 /**
+ * Whether the request named a panel the editor is not currently showing — an
+ * everyday alias ("timeline", "inspector") or a panel id ("preview:main"). Such
+ * a request names an explicit target; R1.11 forbids substituting focus or the
+ * first preview for it, so the caller declines rather than acting on the wrong
+ * panel.
+ */
+function namesUnavailablePanel(text: string, ctx: LayoutUtteranceContext): boolean {
+  return text.split(/[^a-z0-9:_-]+/).some((word) => {
+    const token = word.replace(/^["'`]+|["'`]+$/g, '').toLowerCase();
+    if (!token || ctx.panelIds.includes(token)) return false;
+    const alias = PANEL_ALIASES[token];
+    if (alias) return !ctx.panelIds.includes(alias);
+    return token.includes(':');
+  });
+}
+
+/**
  * The panel a bare *"that"* / Full Screen resolves to: the focused panel when it
  * is live, else the first preview panel — never an id the request did not name
  * or the editor is not showing.
@@ -87,6 +140,8 @@ export function parseLayoutUtterance(
 ): LayoutCommand | null {
   const normalized = text.trim().toLowerCase();
   if (!normalized) return null;
+  // A refusal is not a mapping: decline it so the caller leaves the layout alone.
+  if (NEGATED_REQUEST.test(normalized)) return null;
 
   if (RESTORE_LAYOUT.test(normalized)) {
     return { kind: 'restore-prior-layout' };
@@ -97,21 +152,29 @@ export function parseLayoutUtterance(
   }
 
   if (FULL_SCREEN.test(normalized)) {
-    // An explicit panel wins; "that"/"this" (no panel named) falls to focus.
-    const panelId = mentionedPanels(normalized, ctx)[0] ?? focusOrDefault(ctx);
+    // An explicitly named live panel wins; a request that names one the editor
+    // is not showing is declined rather than redirected to another panel.
+    const named = mentionedPanels(normalized, ctx)[0];
+    if (named) return { kind: 'full-screen', panelId: named };
+    if (namesUnavailablePanel(normalized, ctx)) return null;
+    // No panel named: "that"/"this" (or a bare request) falls to focus.
+    const panelId = focusOrDefault(ctx);
     return panelId ? { kind: 'full-screen', panelId } : null;
   }
 
   if (SIDE_BY_SIDE.test(normalized)) {
-    // "A and B": the named panels if two are named, else the focused panel and
-    // the next one — "two of them side by side" still has a concrete default.
+    // Both sides must be named: an explicit panel alias/id, or *"that"* / *"this"*
+    // resolving to a live focused panel. A request that names fewer than two live
+    // panels is left to the caller rather than guessed from registry order — the
+    // vocabulary never invents a panel the creator did not ask for.
     const named = mentionedPanels(normalized, ctx);
-    const panelIds = named.length >= 2
-      ? named.slice(0, 2)
-      : [ctx.focusedPanelId, ...ctx.panelIds]
-        .filter((id, index, all): id is string => id !== null && all.indexOf(id) === index)
-        .slice(0, 2);
-    return panelIds.length >= 2 ? { kind: 'side-by-side', panelIds } : null;
+    const focused = DEICTIC.test(normalized)
+      && ctx.focusedPanelId !== null
+      && ctx.panelIds.includes(ctx.focusedPanelId)
+      ? ctx.focusedPanelId
+      : null;
+    const panelIds = [...new Set([...named, ...(focused ? [focused] : [])])];
+    return panelIds.length >= 2 ? { kind: 'side-by-side', panelIds: panelIds.slice(0, 2) } : null;
   }
 
   return null;

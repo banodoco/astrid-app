@@ -329,14 +329,17 @@ describe('R1.18 — Esc belongs to exactly one editor', () => {
     expect(probe.operations.hasPendingRestore()).toBe(true);
     dialog.remove();
 
-    // 3. A gesture in flight owns the pointer.
+    // 3. A gesture in flight owns the pointer. R1.11: the interaction state
+    // lives on the editor-data slice (`data.gestureOwner`), which is what
+    // `setGestureOwner` writes — the previous top-level key was never set in
+    // production, so this guard was dead.
     act(() => {
-      store.setState({ gestureOwner: 'ruler' });
+      store.getState().syncSlices({ data: { ...store.getState().data, gestureOwner: 'ruler' } });
     });
     fireEvent.keyDown(shellRoot, { key: 'Escape' });
     expect(probe.operations.hasPendingRestore()).toBe(true);
     act(() => {
-      store.setState({ gestureOwner: 'none' });
+      store.getState().syncSlices({ data: { ...store.getState().data, gestureOwner: 'none' } });
     });
 
     // 4. With nothing in the way, the one-step reverse runs.

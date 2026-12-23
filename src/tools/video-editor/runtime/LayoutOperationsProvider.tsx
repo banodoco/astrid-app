@@ -19,7 +19,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { usePanelIds } from './PanelRegistryProvider.tsx';
 import { createLayoutOperations, type LayoutOperations } from './layoutOperations.ts';
-import { parseLayoutUtterance } from './layoutUtterance.ts';
+import { isEligibleLayoutCommand, parseLayoutUtterance } from './layoutUtterance.ts';
 import { createLayoutUtteranceToolRegistry, type LayoutUtteranceToolRegistry } from './layoutUtteranceTool.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
 import { useTimelineStoreApiSafe, useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
@@ -130,8 +130,9 @@ export function LayoutEscapeBinding(): null {
       // closes it and never reaches the layout underneath.
       if (document.querySelector(`[data-panel-fullscreen-frame], [${PREVIEW_FULLSCREEN_ATTRIBUTE}], [role="dialog"], [role="alertdialog"]`)) return;
       // A gesture in flight (a ruler scrub, an overlay or panel drag) owns the
-      // pointer; reversing the layout now would fight it.
-      if ((store?.getState().gestureOwner ?? 'none') !== 'none') return;
+      // pointer; reversing the layout now would fight it. `gestureOwner` is the
+      // interaction-state field on the editor-data slice, not a store top-level.
+      if ((store?.getState().data?.gestureOwner ?? 'none') !== 'none') return;
       if (!operations.hasPendingRestore()) return;
       event.preventDefault();
       event.stopPropagation();
@@ -172,9 +173,18 @@ export function useLayoutUtteranceDispatch(): (text: string) => boolean {
   const store = useTimelineStoreApiSafe();
 
   return useCallback((text: string) => {
+    // A gesture in flight owns the pointer (a ruler scrub, an overlay or a panel
+    // drag — the same editor-data signal R1.18's `Esc` guard reads): running a
+    // layout command now would fight the creator's hand, so the request is
+    // declined and the layout left untouched.
+    if ((store?.getState().data?.gestureOwner ?? 'none') !== 'none') return false;
     const focusedPanelId = store?.getState().focusedPanelId ?? null;
     const command = parseLayoutUtterance(text, { focusedPanelId, panelIds });
     if (!command) return false;
+    // Only an eligible command runs: a target must name live panels and a
+    // reverse must have one pending (R1.11), so an utterance over a missing take
+    // or a stale layout reports "unhandled" instead of a false success.
+    if (!isEligibleLayoutCommand(command, panelIds, () => operations.hasPendingRestore())) return false;
     operations.run(command);
     return true;
   }, [operations, panelIds, store]);

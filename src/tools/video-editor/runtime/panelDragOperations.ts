@@ -39,6 +39,12 @@ function pointerIdOf(event: { readonly pointerId?: number }): number {
 /** One live panel's rendered box, in the order the layout renders them. */
 export interface PanelDropRect {
   readonly panelId: string;
+  /**
+   * R1.2 — the rendered node itself. A release over this box means "put the
+   * dragged panel here", so the driver hands this node to `movePanel` as the
+   * destination mount point rather than only a place in the order.
+   */
+  readonly node: HTMLElement;
   readonly top: number;
   readonly left: number;
   readonly width: number;
@@ -113,6 +119,7 @@ export function measurePanelDropRects(root: ParentNode = document): readonly Pan
       const rect = node.getBoundingClientRect();
       return {
         panelId: node.dataset.panelDropId ?? '',
+        node,
         top: rect.top,
         left: rect.left,
         width: rect.width,
@@ -120,6 +127,36 @@ export function measurePanelDropRects(root: ParentNode = document): readonly Pan
       };
     })
     .filter((panel) => panel.panelId !== '');
+}
+
+/**
+ * The rendered box a release lands on: the one under the pointer, or the
+ * nearest panel by centre distance when it lands in a gap (`R1.2`). The
+ * dragged panel's own box is never its own destination. Returns `null` when the
+ * editor holds no other panel to move into.
+ */
+export function resolvePanelDropSlot(
+  panelId: string,
+  panels: readonly PanelDropRect[],
+  pointer: { readonly x: number; readonly y: number },
+): PanelDropRect | null {
+  const others = panels.filter((panel) => panel.panelId !== panelId);
+  if (others.length === 0) return null;
+  const inside = others.find((panel) => pointer.x >= panel.left && pointer.x <= panel.left + panel.width
+    && pointer.y >= panel.top && pointer.y <= panel.top + panel.height);
+  if (inside) return inside;
+  let best: PanelDropRect | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const panel of others) {
+    const dx = panel.left + panel.width / 2 - pointer.x;
+    const dy = panel.top + panel.height / 2 - pointer.y;
+    const distance = dx * dx + dy * dy;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = panel;
+    }
+  }
+  return best;
 }
 
 /**
@@ -172,11 +209,16 @@ export function usePanelChromeDrag(
     function onUp(upEvent: PointerEvent) {
       if (pointerIdOf(upEvent) !== pointerId) return;
       endDrag();
-      const target = resolvePanelDropTarget(panelId, measurePanelDropRects(root), {
-        x: upEvent.clientX,
-        y: upEvent.clientY,
-      });
-      if (target) operations.movePanel(panelId, { before: target.before });
+      const rects = measurePanelDropRects(root);
+      const pointer = { x: upEvent.clientX, y: upEvent.clientY };
+      const target = resolvePanelDropTarget(panelId, rects, pointer);
+      if (target) {
+        // R1.2 — the release names the region it landed on, so the panel really
+        // leaves its own box for the target's (`movePanel` re-parents the live
+        // host there) and a later `restorePriorLayout` puts it back in one step.
+        const slot = resolvePanelDropSlot(panelId, rects, pointer);
+        operations.movePanel(panelId, { before: target.before, slot: slot?.node ?? null });
+      }
     }
     function onCancel(cancelEvent: PointerEvent) {
       if (pointerIdOf(cancelEvent) !== pointerId) return;

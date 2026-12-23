@@ -11,6 +11,7 @@ import type { LayoutOperations } from './layoutOperations.ts';
 
 const rowOf = (ids: readonly string[]): readonly PanelDropRect[] => ids.map((panelId, index) => ({
   panelId,
+  node: document.createElement('div'),
   top: 0,
   left: index * 400,
   width: 400,
@@ -19,6 +20,7 @@ const rowOf = (ids: readonly string[]): readonly PanelDropRect[] => ids.map((pan
 
 const columnOf = (ids: readonly string[]): readonly PanelDropRect[] => ids.map((panelId, index) => ({
   panelId,
+  node: document.createElement('div'),
   top: index * 300,
   left: 0,
   width: 400,

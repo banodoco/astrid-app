@@ -4,7 +4,7 @@ import { useDataKindRegistrySnapshot } from '@/tools/video-editor/data-kinds/Dat
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { CommandPalette } from '@/tools/video-editor/components/CommandPalette/CommandPalette.tsx';
-import { Images, Loader2, Maximize2, Sparkles } from 'lucide-react';
+import { GripVertical, Images, Loader2, Maximize2, Sparkles } from 'lucide-react';
 import { VIDEO_EDITOR_THEME_VARS } from '@/tools/video-editor/lib/themeTokens.ts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog.tsx';
 import { SaveBar } from './SaveBar.tsx';
@@ -66,7 +66,8 @@ import {
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshotsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
-import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, SavedLayoutsControl, useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, SavedLayoutsControl, useLayoutOperations, useOptionalLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { usePanelChromeDrag } from '@/tools/video-editor/runtime/panelDragOperations.ts';
 import { browserSavedLayoutStorage } from '@/tools/video-editor/runtime/savedLayouts.ts';
 import { createLayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
 import { measurePanelBox } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
@@ -144,6 +145,30 @@ export function panelSplitRows(
 const TIMELINE_CONFLICT_SENTENCE = 'Keep your changes, or switch to the latest version.';
 const TIMELINE_CONFLICT_USE_LATEST = 'Use latest version';
 const TIMELINE_CONFLICT_KEEP_MINE = 'Keep my changes';
+
+/**
+ * R1.2 — a region's own drag grip. A release over another region runs the same
+ * `movePanel` an utterance and a Full Screen command run, so a region grip is
+ * not a second movement path; the four region boxes below are its drop targets.
+ */
+function PanelRegionGrip({ panelId }: { panelId: string }) {
+  const operations = useOptionalLayoutOperations();
+  const { dragging, onPointerDown } = usePanelChromeDrag(panelId, operations);
+  if (!operations) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`Move ${panelId}`}
+      title="Drag to move this region"
+      data-testid={`region-grip-${panelId}`}
+      data-dragging={dragging ? 'true' : undefined}
+      className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 touch-none cursor-grab items-center justify-center rounded-md border border-border/60 bg-card/90 text-muted-foreground shadow-sm backdrop-blur-sm active:cursor-grabbing"
+      onPointerDown={onPointerDown}
+    >
+      <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+    </button>
+  );
+}
 
 /** Show the time a recovered draft was last written. */
 function formatDraftTime(updatedAt: number | string | Date): string {
@@ -1248,7 +1273,12 @@ function TimelineEditorShellCoreComponent({
   );
   /** A branch places this where the inspector belongs; the panel never moves
    *  with it. */
-  const inspectorSlotNode = <div ref={inspectorPanel?.slotRef} className="contents" />;
+  const inspectorSlotNode = (
+    <div data-panel-region="inspector" data-panel-drop-id={PANEL_INSPECTOR} className="contents">
+      <PanelRegionGrip panelId={PANEL_INSPECTOR} />
+      <div ref={inspectorPanel?.slotRef} className="contents" />
+    </div>
+  );
 
   /** Write-ack watchdog banner: an edit went unacknowledged (or was dropped on
    *  the null-data path). Persistent and actionable — never a silent badge. */
@@ -1534,6 +1564,8 @@ function TimelineEditorShellCoreComponent({
               {hasGallery && (
                 <div
                   ref={galleryMountRef}
+                  data-panel-region="gallery"
+                  data-panel-drop-id={PANEL_GALLERY}
                   data-panel-size-class={gallerySizeClass}
                   data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
                   className="pointer-events-none absolute inset-0"
@@ -1604,6 +1636,8 @@ function TimelineEditorShellCoreComponent({
               {hasGallery && (
                 <div
                   ref={galleryMountRef}
+                  data-panel-region="gallery"
+                  data-panel-drop-id={PANEL_GALLERY}
                   data-panel-size-class={gallerySizeClass}
                   data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
                   className="pointer-events-none absolute inset-0"
@@ -1680,7 +1714,8 @@ function TimelineEditorShellCoreComponent({
               </div>
             )}
 
-            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: '1' }}>
+            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: '1' }}>
+              <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
               {/* RS1.9 — the preview overlay row and the preview panel are
                   hosted at shell scope; this branch only places them. */}
               <div ref={overlayPanel?.slotRef} className="contents" />
@@ -1704,7 +1739,8 @@ function TimelineEditorShellCoreComponent({
               </div>
             )}
 
-            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} style={{ gridRow: hasActivityRegion ? 4 : 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
+            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={{ gridRow: hasActivityRegion ? 4 : 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
+              <PanelRegionGrip panelId={PANEL_TIMELINE} />
               {/* The timeline panel's mount point (RS1.9): the panel is hosted
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
@@ -1712,6 +1748,8 @@ function TimelineEditorShellCoreComponent({
               {hasGallery && (
                 <div
                   ref={galleryMountRef}
+                  data-panel-region="gallery"
+                  data-panel-drop-id={PANEL_GALLERY}
                   data-panel-size-class={gallerySizeClass}
                   data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
                   className="pointer-events-none absolute inset-0"

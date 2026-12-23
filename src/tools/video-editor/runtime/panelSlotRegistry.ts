@@ -102,6 +102,13 @@ export interface PanelLayoutSnapshot {
      * width the artist had, not merely its class.
      */
     sizeBox: PanelSizeBox | null;
+    /**
+     * R1.2 — the layout mount point the panel's host node lived in when the
+     * snapshot was taken. A move re-parents the live host into the drop
+     * target's region and records that node here, so one Esc puts the panel
+     * back where it came from without recreating its instance.
+     */
+    slotNode: HTMLDivElement | null;
   }[];
 }
 
@@ -824,6 +831,8 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
           order,
           sizeClass: panel.sizeClass,
           sizeBox: panel.sizeBox,
+          // R1.2 — the placement in force, so a move is reversible in one step.
+          slotNode: entries.get(panel.panelId)?.slotNode ?? null,
         }))),
       });
       priorEntries = new Map();
@@ -854,6 +863,15 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         // R1.3 — the box comes back with the class: a resize that moved the
         // panel is reversed in the same one step, at the width it had.
         current.sizeBox = entry.sizeBox;
+        // R1.2 — and so does the placement: a drag that re-parented the host
+        // into another region is moved back into the mount point it came from,
+        // so one Esc visibly reverses the move while the instance, its host
+        // node and its local state stay exactly as they were. A mount point
+        // React has since detached is not a home the panel can return to, so
+        // the panel is then left where it is rather than parked off-page.
+        if (entry.slotNode && entry.slotNode.isConnected) {
+          attachSlot(entry.panelId, entry.slotNode);
+        }
       }
       // Placement returns for the panels the snapshot covers: they go back to
       // their captured relative order, in the positions they now occupy, so a

@@ -603,7 +603,7 @@ import type { TrackDefinition } from '@/tools/video-editor/types/index.ts';
 import { DemoPreviewCaptureContext } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
 import type { DemoPreviewCaptureSlot } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
 import { VideoEditorRuntimeProvider } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
-import { PANEL_TIMELINE, PANEL_INSPECTOR, PANEL_PREVIEW_STAGE } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { PANEL_TIMELINE, PANEL_INSPECTOR, PANEL_PREVIEW_STAGE, PANEL_PREVIEW_OVERLAY, PANEL_GALLERY } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import type { LayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
 import { usePanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
@@ -3278,5 +3278,71 @@ describe('TimelineEditorShellCore — R1.2 desktop stack rows follow registry or
     expect(inspector!.width).toBeGreaterThan(0);
     expect(inspector!.height).toBeGreaterThan(0);
     expect(resolvePanelDropSlot(PANEL_TIMELINE, rects, { x: 5, y: 5 })).toBe(inspector);
+  });
+});
+
+describe('TimelineEditorShellCore — R1.2 condensed and touch branches expose the regions', () => {
+  beforeEach(() => {
+    __clearRuntimeContext();
+    __deviceClass = 'desktop';
+    __assetPanels = [];
+    __editorPreferences = {
+      selectedRightPanelId: 'host:properties',
+      rightPanelLayoutSlotsByPanelId: {},
+      showDataLanes: false,
+    };
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  /** R1.2 (Slice 3) — the branch really places each participating region as a box
+   *  the drag driver's own reader finds, carrying the same grip the desktop
+   *  branch binds, so a region is dragged here exactly as it is on desktop. */
+  const expectRegions = () => {
+    const ids = measurePanelDropRects(document).map((rect) => rect.panelId);
+    expect(ids).toEqual(expect.arrayContaining([PANEL_PREVIEW_STAGE, PANEL_TIMELINE]));
+    expect(document.querySelector(`[data-testid="region-grip-${PANEL_PREVIEW_STAGE}"]`)).not.toBeNull();
+    expect(document.querySelector(`[data-testid="region-grip-${PANEL_TIMELINE}"]`)).not.toBeNull();
+  };
+
+  it('resolves a release to the region it landed on in the condensed layout', () => {
+    render(<TimelineEditorShellCore timelineId="test-timeline" forceCondensed />);
+    expectRegions();
+
+    // jsdom has no layout; give the two regions the boxes a browser would, then
+    // assert a release resolves the region under the pointer through the same
+    // reader the drag driver runs, so this is the production path, not a copy.
+    const stage = document.querySelector<HTMLElement>(`[data-panel-drop-id="${PANEL_PREVIEW_STAGE}"]`)!;
+    const timeline = document.querySelector<HTMLElement>(`[data-panel-drop-id="${PANEL_TIMELINE}"]`)!;
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 640, 360);
+    timeline.getBoundingClientRect = () => new DOMRect(0, 400, 1200, 300);
+
+    const rects = measurePanelDropRects(document);
+    expect(resolvePanelDropSlot(PANEL_TIMELINE, rects, { x: 10, y: 10 }))
+      .toBe(rects.find((rect) => rect.panelId === PANEL_PREVIEW_STAGE));
+    expect(resolvePanelDropSlot(PANEL_PREVIEW_STAGE, rects, { x: 10, y: 500 }))
+      .toBe(rects.find((rect) => rect.panelId === PANEL_TIMELINE));
+  });
+
+  it('places the stage and timeline as real drop targets in the touch layout', () => {
+    __deviceClass = 'phone';
+    render(<TimelineEditorShellCore timelineId="test-timeline" />);
+    expectRegions();
+  });
+
+  it('gives the gallery and the overlay their own drop-target regions, not bare mount points', () => {
+    render(<TimelineEditorShellCore timelineId="test-timeline" renderGallery={() => <div data-testid="gallery-body" />} />);
+
+    const gallery = document.querySelector<HTMLElement>('[data-panel-region="gallery"]');
+    expect(gallery).not.toBeNull();
+    expect(gallery!.getAttribute('data-panel-drop-id')).toBe(PANEL_GALLERY);
+    expect(gallery!.querySelector(`[data-testid="region-grip-${PANEL_GALLERY}"]`)).not.toBeNull();
+
+    const overlay = document.querySelector<HTMLElement>('[data-panel-region="overlay"]');
+    expect(overlay).not.toBeNull();
+    expect(overlay!.getAttribute('data-panel-drop-id')).toBe(PANEL_PREVIEW_OVERLAY);
+    expect(overlay!.querySelector(`[data-testid="region-grip-${PANEL_PREVIEW_OVERLAY}"]`)).not.toBeNull();
   });
 });

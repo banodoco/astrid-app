@@ -175,7 +175,7 @@ function PanelRegionGrip({ panelId }: { panelId: string }) {
       title="Drag to move this region"
       data-testid={`region-grip-${panelId}`}
       data-dragging={dragging ? 'true' : undefined}
-      className="absolute right-1.5 top-1.5 z-20 flex h-6 w-6 touch-none cursor-grab items-center justify-center rounded-md border border-border/60 bg-card/90 text-muted-foreground shadow-sm backdrop-blur-sm active:cursor-grabbing"
+      className="pointer-events-auto absolute right-1.5 top-1.5 z-20 flex h-6 w-6 touch-none cursor-grab items-center justify-center rounded-md border border-border/60 bg-card/90 text-muted-foreground shadow-sm backdrop-blur-sm active:cursor-grabbing"
       onPointerDown={onPointerDown}
     >
       <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1323,6 +1323,42 @@ function TimelineEditorShellCoreComponent({
     </div>
   );
 
+  /** R1.2 (Slice 3) — the gallery is a region in its own right, not a bare mount
+   *  point nested inside the timeline's box: it carries its own drop id and grip,
+   *  so the second domain view is dragged between regions in every branch just as
+   *  the stage and the timeline are. The box is hit-transparent, so an empty
+   *  mount point never swallows a click meant for the timeline behind it; the
+   *  grip re-enables its own events (`pointer-events-auto`). */
+  const galleryRegionNode = hasGallery ? (
+    <div
+      ref={galleryMountRef}
+      data-panel-region="gallery"
+      data-panel-drop-id={PANEL_GALLERY}
+      data-panel-size-class={gallerySizeClass}
+      data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
+      className="pointer-events-none absolute inset-0"
+      style={galleryBoxStyle}
+    >
+      <PanelRegionGrip panelId={PANEL_GALLERY} />
+    </div>
+  ) : null;
+
+  /** R1.2 (Slice 3) — the preview's overlay row is its own region too, so it is a
+   *  drop target and a draggable panel rather than an anonymous mount point
+   *  inside the stage's box. The wrapper is `absolute inset-0`, the stage content
+   *  div's own box, so the overlay row keeps the exact rectangle it had when its
+   *  mount was `display: contents`. */
+  const overlayRegionNode = (
+    <div
+      data-panel-region="overlay"
+      data-panel-drop-id={PANEL_PREVIEW_OVERLAY}
+      className="pointer-events-none absolute inset-0"
+    >
+      <PanelRegionGrip panelId={PANEL_PREVIEW_OVERLAY} />
+      <div ref={overlayPanel?.slotRef} className="contents" />
+    </div>
+  );
+
   /** Write-ack watchdog banner: an edit went unacknowledged (or was dropped on
    *  the null-data path). Persistent and actionable — never a silent badge. */
   const watchdogBanner = chrome.watchdogTripped && !chrome.saveBar && !chrome.permanentSaveRejection ? (
@@ -1565,13 +1601,14 @@ function TimelineEditorShellCoreComponent({
                     activeTab: condensedRightPanel,
                     onTabChange: setCondensedRightPanel,
                     panelId: PANEL_PREVIEW_MAIN,
-                    content: <div className="relative min-h-0 flex-1" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')}>
+                    content: <div className="relative min-h-0 flex-1" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE}>
+                      <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
                       {/* RS1.9 — the overlay row and the complete preview panel
                           are both hosted at shell scope; this branch only places
                           their mount points. The touch shell's row content is
                           empty by design (the readout lives under the picture),
                           so the host stays parked here instead of unmounting. */}
-                      <div ref={overlayPanel?.slotRef} className="contents" />
+                      {overlayRegionNode}
                       <div ref={stagePanel?.slotRef} className="contents" />
                     </div>,
                   }}
@@ -1595,7 +1632,8 @@ function TimelineEditorShellCoreComponent({
               </div>
             </div>
 
-            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]">
+            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]" data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE}>
+              <PanelRegionGrip panelId={PANEL_TIMELINE} />
               {/* The timeline panel's mount point. The panel itself is hosted at
                   shell scope (RS1.9); this branch only places it. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
@@ -1604,17 +1642,7 @@ function TimelineEditorShellCoreComponent({
               {/* R1.21 — no gallery panel, no mount point: a shell without
                   `renderGallery` (the demo surface, the tour) must not bring a
                   gallery entry into existence by placing one. */}
-              {hasGallery && (
-                <div
-                  ref={galleryMountRef}
-                  data-panel-region="gallery"
-                  data-panel-drop-id={PANEL_GALLERY}
-                  data-panel-size-class={gallerySizeClass}
-                  data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
-                  className="pointer-events-none absolute inset-0"
-                  style={galleryBoxStyle}
-                />
-              )}
+              {hasGallery && galleryRegionNode}
             </div>
 
             {/* The touch shell's way to Astrid and to what goes into the film (gallery
@@ -1671,22 +1699,13 @@ function TimelineEditorShellCoreComponent({
             {/* Extension activity region — only mounted when it has content. */}
             {hasActivityRegion && <div style={{ gridColumn: 1, gridRow: 2 }}>{activityRegion}</div>}
 
-            <div className="relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} style={{ gridColumn: 1, gridRow: hasActivityRegion ? 3 : 2 }}>
+            <div className="relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={{ gridColumn: 1, gridRow: hasActivityRegion ? 3 : 2 }}>
+              <PanelRegionGrip panelId={PANEL_TIMELINE} />
               {/* The timeline panel's mount point (RS1.9): the panel is hosted
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
               {/* LW-4 — the gallery panel moves with the branch too. */}
-              {hasGallery && (
-                <div
-                  ref={galleryMountRef}
-                  data-panel-region="gallery"
-                  data-panel-drop-id={PANEL_GALLERY}
-                  data-panel-size-class={gallerySizeClass}
-                  data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
-                  className="pointer-events-none absolute inset-0"
-                  style={galleryBoxStyle}
-                />
-              )}
+              {hasGallery && galleryRegionNode}
               {timelineFooterSlot}
             </div>
 
@@ -1704,13 +1723,14 @@ function TimelineEditorShellCoreComponent({
                 content: <>
                   {/* One continuous stage: letterbox bars share the frame's
                       black instead of showing slivers of panel. */}
-                  <div className="relative min-h-0 flex-1 bg-[var(--video-editor-stage-bg)]" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}>
+                  <div className="relative min-h-0 flex-1 bg-[var(--video-editor-stage-bg)]" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}>
+                    <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
                     {/* RS1.9 — the overlay row and the complete preview panel
                         are hosted at shell scope; this branch only places their
                         mount points. The preview panel carries the RS1.10 hide
                         itself, so a hidden panel keeps its host (and frame)
                         attached but is not displayed. */}
-                    <div ref={overlayPanel?.slotRef} className="contents" />
+                    {overlayRegionNode}
                     <div ref={stagePanel?.slotRef} className="contents" />
                   </div>
                   {/* Pointer layouts scrub on the adjacent timeline, as the
@@ -1761,7 +1781,7 @@ function TimelineEditorShellCoreComponent({
               <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
               {/* RS1.9 — the preview overlay row and the preview panel are
                   hosted at shell scope; this branch only places them. */}
-              <div ref={overlayPanel?.slotRef} className="contents" />
+              {overlayRegionNode}
               <div ref={stagePanel?.slotRef} className="contents" />
             </div>
 
@@ -1788,17 +1808,7 @@ function TimelineEditorShellCoreComponent({
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
               {/* LW-4 — the gallery panel moves with the branch too. */}
-              {hasGallery && (
-                <div
-                  ref={galleryMountRef}
-                  data-panel-region="gallery"
-                  data-panel-drop-id={PANEL_GALLERY}
-                  data-panel-size-class={gallerySizeClass}
-                  data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
-                  className="pointer-events-none absolute inset-0"
-                  style={galleryBoxStyle}
-                />
-              )}
+              {hasGallery && galleryRegionNode}
               {timelineFooterSlot}
             </div>
 

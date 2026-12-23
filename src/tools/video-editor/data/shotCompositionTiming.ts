@@ -131,13 +131,46 @@ export function timelineOccurrenceHardDurationMs(
   return nextStartMs === undefined ? undefined : Math.max(0, nextStartMs - startMs);
 }
 
-/** Content-derived duration capped at the next same-lane hard blocker. */
+/**
+ * The occurrence row a shot-timeline edit writes (SWN-4b). A use whose
+ * authored row is below its pre-edit content extent is a cut: it keeps its
+ * row, shortened only if the new content is shorter. Any other use (no valid
+ * row, or a row at or above the old extent) follows the new content extent.
+ * The same-lane blocker is applied by the caller.
+ */
+export function timelineEditOccurrenceDurationMs(
+  authoredDurationMs: unknown,
+  oldContentExtentMs: number,
+  newContentExtentMs: number,
+): number {
+  const authored = Number(authoredDurationMs);
+  const hasAuthoredWindow = Number.isInteger(authored) && authored > 0;
+  return hasAuthoredWindow && authored < oldContentExtentMs
+    ? Math.min(authored, newContentExtentMs)
+    : newContentExtentMs;
+}
+
+/**
+ * Content-derived duration capped at the authored window and at the next
+ * same-lane hard blocker. The authored duration only shortens the window:
+ * a window at or above the content extent leaves the projection unchanged.
+ * A missing, non-integer or non-positive authored value is ignored.
+ */
 export function timelineOccurrenceEffectiveDurationMs(
   occurrence: unknown,
   occurrences: readonly unknown[],
   contentDurationMs: number,
+  authoredDurationMs?: number,
 ): number {
   const contentDuration = Math.max(0, contentDurationMs);
   const hardDuration = timelineOccurrenceHardDurationMs(occurrence, occurrences);
-  return hardDuration === undefined ? contentDuration : Math.min(contentDuration, hardDuration);
+  const authored = typeof authoredDurationMs === 'number'
+    && Number.isInteger(authoredDurationMs)
+    && authoredDurationMs > 0
+    ? authoredDurationMs
+    : undefined;
+  let effective = contentDuration;
+  if (hardDuration !== undefined) effective = Math.min(effective, hardDuration);
+  if (authored !== undefined) effective = Math.min(effective, authored);
+  return effective;
 }

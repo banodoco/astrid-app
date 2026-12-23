@@ -5,6 +5,7 @@ import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from './
 import { acceptedCommit } from './__tests__/timelineCommitFixture.ts';
 import { RuntimeOperationHost } from './operationHost.ts';
 import { setRuntimeOrigin } from './connection.ts';
+import { withoutExpectedAuthority } from '@/test/fakeWorkspaceRuntime.ts';
 
 vi.mock('./client.ts', async (original) => ({
   ...await original<typeof import('./client.ts')>(),
@@ -37,7 +38,8 @@ function fixture() {
   let intercept: ((path: string, options: RequestInit, response: Response) => Response | Promise<Response>) | undefined;
   let data: unknown = { task_id: 'task', items: [], next_cursor: null };
   const fetchImpl = vi.fn(async (url: RequestInfo | URL, options: RequestInit = {}) => {
-    const path = String(url);
+    // The vendored client binds authority-owned reads with `expected_authority`; compare the path without it.
+    const path = withoutExpectedAuthority(String(url));
     calls.push({ path, options });
     let response: Response;
     if (path === O) response = options.method === 'POST'

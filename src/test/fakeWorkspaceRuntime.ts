@@ -80,6 +80,20 @@ export function json(value: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(value));
 }
 
+/**
+ * The vendored Runtime client binds authority-owned reads (project, document,
+ * task, generation and variant reads) with an `expected_authority` query
+ * parameter. Test transports match paths, so drop exactly that parameter before
+ * comparing—other parameters and their original encoding stay untouched.
+ */
+export function withoutExpectedAuthority(path: string): string {
+  const separator = path.indexOf('?');
+  if (separator === -1) return path;
+  const params = path.slice(separator + 1).split('&')
+    .filter((param) => param !== 'expected_authority' && !param.startsWith('expected_authority='));
+  return params.length ? `${path.slice(0, separator)}?${params.join('&')}` : path.slice(0, separator);
+}
+
 // Parent payloads are deliberately partial or malformed in tests; the fixture stores them verbatim.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type FixtureParentComposition = Record<string, any>;
@@ -233,7 +247,8 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
       name: 'Fresh project', metadata: projectMetadata, version: projectVersion, created_at: FIXTURE_CREATED_AT, updated_at: FIXTURE_CREATED_AT });
     const timeline = () => ({ project_id: projectId, timeline_id: timelineId, version: 1, name: timelineName,
       archived: false, shots: [], references: [], head_revision_id: headRevisionId, head_publication_id: 'publication-current' });
-    if (path === `/v1/projects/${projectId}`) {
+    // The vendored client binds project reads with `?expected_authority=...`; route on the path alone.
+    if (route === `/v1/projects/${projectId}`) {
       if (method === 'PATCH') {
         if (parsedBody?.expected_version !== projectVersion) return { status: 409, headers: {}, body: fixtureError('version_conflict', 'project changed') };
         projectMetadata = parsedBody.metadata as Record<string, unknown>;

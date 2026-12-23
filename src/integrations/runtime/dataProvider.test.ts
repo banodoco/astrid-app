@@ -11,7 +11,7 @@ import {
 } from './contract-metadata.ts';
 import { createDefaultTimelineConfig } from '@/tools/video-editor/lib/defaults.ts';
 import type { ProjectObjectMetadata } from '@astrid/editor-sdk';
-import { MANAGED_OBJECT_DIGEST, MANAGED_OBJECT_ID, PROJECT_ID, TIMELINE_ID, json, runtimeFixture } from '@/test/fakeWorkspaceRuntime.ts';
+import { MANAGED_OBJECT_DIGEST, MANAGED_OBJECT_ID, PROJECT_ID, TIMELINE_ID, json, runtimeFixture, withoutExpectedAuthority } from '@/test/fakeWorkspaceRuntime.ts';
 import type { MediaSelection, MediaSelectionQuery, VerifiedMedia } from './generated.ts';
 
 const MANAGED_OBJECT_URL = `http://runtime.test/v1/objects/${encodeURIComponent(MANAGED_OBJECT_ID)}`;
@@ -768,7 +768,8 @@ describe('RuntimeDataProvider', () => {
 
   it('loads the lightbox primary from the complete paginated variant set', async () => {
     const requests: string[] = [];
-    const transport = async (method: string, path: string) => {
+    const transport = async (method: string, requestPath: string) => {
+      const path = withoutExpectedAuthority(requestPath);
       requests.push(`${method} ${path}`);
       if (path === '/v1/health') {
         return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: 'runtime-instance-lightbox', runtime_session_id: 'runtime-session-lightbox' }) };

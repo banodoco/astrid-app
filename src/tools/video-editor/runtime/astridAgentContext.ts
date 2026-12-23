@@ -31,6 +31,14 @@ export type AstridAgentContextSnapshot = {
     deep_link: string | null;
     /** The panel an utterance like *"fullscreen that"* resolves to (Plan 24 LW-2 §2). */
     focused_panel_id: string | null;
+    /**
+     * The focused player's playhead in seconds when the turn was captured (Plan
+     * 24 `R1.12`). `null` means no panel holds focus, or its player has no
+     * position to read — never a stale frame from another panel.
+     */
+    focused_current_time: number | null;
+    /** The timeline's output fps, so *"cut here"* can be resolved to a frame (Plan 24 `R1.12`). */
+    fps: number | null;
   };
   selection?: {
     clip_ids: string[];
@@ -89,6 +97,8 @@ export function buildAstridAgentContextSnapshot(
     ...(attachment.at === undefined ? {} : { at: attachment.at }),
     ...(attachment.duration === undefined ? {} : { duration: attachment.duration }),
   }));
+  // Focus and playhead are per-turn capture state, not document state: they move
+  // every frame, so they stay out of the revision that identifies the timeline.
   const revisionInput = JSON.stringify({
     projectId: editorContext.projectId,
     projectSlug: editorContext.projectSlug,
@@ -129,6 +139,13 @@ export function buildAstridAgentContextSnapshot(
       // The focused panel an utterance like *"fullscreen that"* resolves to
       // (Plan 24 LW-2 §2). `null` means no panel holds focus.
       focused_panel_id: editorContext.focusedPanelId ?? null,
+      // Plan 24 `R1.12` — the focused player's own position and the timeline's
+      // output rate, read here so the reading is the one the artist saw when
+      // they pressed Send, not whatever the playhead did while the turn queued.
+      // The readers own "no reading" (an unreadable player or an absent reader
+      // both answer `null`), so nothing is invented here.
+      focused_current_time: editorContext.focusedTimeReader?.() ?? null,
+      fps: editorContext.fpsReader?.() ?? null,
     },
     ...(assets.length > 0
       ? {

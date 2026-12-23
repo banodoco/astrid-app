@@ -60,7 +60,7 @@ import { buildVideoEditorLightboxMedia } from '@/tools/video-editor/lib/video-ed
 import { getAssetResolvedSource } from '@/tools/video-editor/lib/asset-registry.ts';
 import { loadGenerationForLightbox } from '@/tools/video-editor/lib/generation-utils.ts';
 import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
-import { useSafeTimelineStoreValue, useTimelineConfigVersion, useTimelineEditorData } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useSafeTimelineStoreValue, useTimelineConfigVersion, useTimelineEditorData, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useEffectResources } from '@/tools/video-editor/hooks/useEffectResources.ts';
 import { useSequenceResources } from '@/tools/video-editor/hooks/useSequenceResources.ts';
 import { getPinnedTimelineElementDescriptors } from '@/tools/video-editor/runtime/pinned-element-source.ts';
@@ -246,6 +246,26 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
   // The focused panel the agent resolves *"fullscreen that"* against (Plan 24
   // LW-2 §2); re-registers only when focus moves, never on the playhead tick.
   const focusedPanelId = useSafeTimelineStoreValue((state) => state.focusedPanelId) ?? null;
+  // Plan 24 `R1.12` — the focused player's position and the timeline's output
+  // rate reach the agent as readers, for the same reason: the playhead advances
+  // every tick, and a value would re-register this editor (and every chat
+  // consumer) on each frame. `useFocusedPreviewHandle()` cannot be called here —
+  // this bridge renders above the shell-owned panel registry — so the reader
+  // resolves the same handle the shell publishes for its transport
+  // (`focusedPreviewResolver`, Plan 24 `RS1.5`/`R1.17`) at capture time.
+  const timelineStore = useTimelineStoreApiSafe();
+  const focusedTimeReader = useCallback((): number | null => {
+    const state = timelineStore?.getState();
+    // No demonstrated focus means no focused player: report no position rather
+    // than the playable fallback's frame for a panel the agent was not told about.
+    if (!state?.focusedPanelId) return null;
+    const time = state.focusedPreviewResolver?.()?.getCurrentTime();
+    return typeof time === 'number' && Number.isFinite(time) ? time : null;
+  }, [timelineStore]);
+  const fpsReader = useCallback((): number | null => {
+    const fps = timelineStore?.getState().data?.resolvedConfig?.output?.fps;
+    return typeof fps === 'number' && Number.isFinite(fps) && fps > 0 ? fps : null;
+  }, [timelineStore]);
   const timelineHead = useRef(data?.head);
   timelineHead.current = data?.head;
   const effectCatalog = useEffectResources();
@@ -389,12 +409,14 @@ function AgentChatBridgeRegistration({ operationsEnabled = true, elementTimeline
       elementOperationAdapter,
       liveSceneOperationPort: operationsEnabled && timelineWritable ? liveSceneOperationPort : undefined,
       focusedPanelId,
+      focusedTimeReader,
+      fpsReader,
     });
     chatRegistration.current = {
       register: registerTimeline, unregister: unregisterTimeline,
       release: typeof release === 'function' ? release : unregisterTimeline,
     };
-  }, [elementContext, elementOperationAdapter, focusedPanelId, liveSceneOperationPort, operationsEnabled, timelineWritable, project.projectId, project.projectSlug, registerTimeline, timelineId, timelineName, timelineSummary, unregisterTimeline]);
+  }, [elementContext, elementOperationAdapter, focusedPanelId, focusedTimeReader, fpsReader, liveSceneOperationPort, operationsEnabled, timelineWritable, project.projectId, project.projectSlug, registerTimeline, timelineId, timelineName, timelineSummary, unregisterTimeline]);
 
   return null;
 }
@@ -1077,6 +1099,8 @@ function VideoEditorProviderInstance({
     elementOperationAdapter?: AgentChatEditorContext['elementOperationAdapter'];
     liveSceneOperationPort?: AgentChatEditorContext['liveSceneOperationPort'];
     focusedPanelId?: AgentChatEditorContext['focusedPanelId'];
+    focusedTimeReader?: AgentChatEditorContext['focusedTimeReader'];
+    fpsReader?: AgentChatEditorContext['fpsReader'];
   }) => {
     return agentChatRegistry.register({
       timelineId: value.timelineId,
@@ -1088,6 +1112,8 @@ function VideoEditorProviderInstance({
             timelineId: value.timelineId,
             timelineName: value.timelineName ?? null,
             focusedPanelId: value.focusedPanelId ?? null,
+            focusedTimeReader: value.focusedTimeReader,
+            fpsReader: value.fpsReader,
             ...(value.timelineId ? {
               timelineSummary: value.timelineSummary,
               elementContext: value.elementContext,

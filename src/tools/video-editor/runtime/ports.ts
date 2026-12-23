@@ -109,6 +109,10 @@ export interface VideoEditorAgentChatHost {
     liveSceneOperationPort?: LiveSceneOperationPort;
     /** The panel agent utterances resolve against (Plan 24 LW-2 §2). */
     focusedPanelId?: string | null;
+    /** The focused player's playhead, in seconds, read when the agent context is captured (Plan 24 `R1.12`). */
+    focusedTimeReader?: () => number | null;
+    /** The timeline's output fps, read when the agent context is captured (Plan 24 `R1.12`). */
+    fpsReader?: () => number | null;
   }) => void | (() => void);
   /** Activate this registered instance for host Chat/Gallery/Tasks. */
   activateTimeline?: () => void;

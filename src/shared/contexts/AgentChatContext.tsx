@@ -19,6 +19,20 @@ export type AgentChatEditorContext = {
    * resolves against (Plan 24 LW-2 §2); null when no panel holds focus.
    */
   focusedPanelId?: string | null;
+  /**
+   * The focused player's playhead, in seconds, read at capture time (Plan 24
+   * `R1.12`). A reader rather than a value: the playhead advances every tick,
+   * so a value would re-register this editor — and every chat consumer — on
+   * each frame. `null` (or a missing reader) means no focused player has a
+   * position to report.
+   */
+  focusedTimeReader?: () => number | null;
+  /**
+   * The timeline's output fps, read at capture time (Plan 24 `R1.12`), so the
+   * agent can turn "cut here" into a frame. `null` means the timeline has no
+   * usable output rate.
+   */
+  fpsReader?: () => number | null;
   /** Compact, host-owned timeline facts for agent scope display and prompts. */
   timelineSummary?: {
     configVersion: number;

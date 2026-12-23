@@ -64,7 +64,7 @@ import {
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
-import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
 import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
@@ -350,7 +350,14 @@ function ShellKeyboardShortcuts({
   deleteSelectedClip,
   clearSelection,
 }: ShellKeyboardShortcutBindings): null {
-  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
+  const focusedPreview = useFocusedPreviewHandle();
+  const previewRef = focusedPreview?.previewRef ?? NO_PREVIEW_REF;
+  // Plan 24 `R1.8` — `F` is the panel's Full Screen, and there is exactly one
+  // such operation: the hide-every-sibling layout operation this provider owns,
+  // the same one the drag, the toolbar and an agent utterance drive. The player
+  // handle's own browser-fullscreen toggle is not a second, competing Full
+  // Screen, so the shell's key path never calls it.
+  const layoutOperations = useLayoutOperations();
 
   useKeyboardShortcuts({
     hasSelectedClip,
@@ -366,7 +373,16 @@ function ShellKeyboardShortcuts({
     deleteSelectedClip,
     clearSelection,
     togglePlayPause: () => previewRef.current?.togglePlayPause(),
-    toggleFullscreen: () => previewRef.current?.toggleFullscreen(),
+    // Plan 24 `R1.8` — a panel already Full Screen exits; otherwise the panel
+    // the artist is working in becomes the Full Screen one, which is also the
+    // operation that focuses it (`onFocusPanel`).
+    toggleFullscreen: () => {
+      if (layoutOperations.fullScreenPanelId() !== null) {
+        layoutOperations.exitFullScreen();
+        return;
+      }
+      if (focusedPreview) layoutOperations.enterFullScreen(focusedPreview.panelId);
+    },
     // Plan 24 `R1.17` — a relative seek is relative to the focused player's own
     // position. The shared clock advances only for the target panel and is
     // throttled, so reading it here seeked the focused player from whichever

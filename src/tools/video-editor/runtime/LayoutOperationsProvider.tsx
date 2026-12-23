@@ -27,6 +27,7 @@ import type { SavedLayoutStorage } from './savedLayouts.ts';
 import { isEligibleLayoutCommand, parseLayoutUtterance } from './layoutUtterance.ts';
 import { createLayoutUtteranceToolRegistry, type LayoutUtteranceToolRegistry } from './layoutUtteranceTool.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
+import { useOptionalAgentChatRegistry } from '@/shared/contexts/AgentChatContext.tsx';
 import { useTimelineStoreApiSafe, useSafeTimelineStoreValue } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { isEditorKeyboardEvent } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
@@ -297,8 +298,17 @@ export function LayoutEscapeBinding(): null {
 export function LayoutUtteranceToolBinding(): null {
   const dispatch = useLayoutUtteranceDispatch();
   const tool = useLayoutUtteranceTool();
+  // The chat lives in another subtree (the tasks pane), so the same tool is also
+  // published to the app-level bridge `AgentChat` reads: a chat turn dispatches
+  // through this very registry, and a turn that claims no layout move leaves the
+  // ordinary send path untouched. In-tree surfaces keep using the local tool.
+  const agentChatRegistry = useOptionalAgentChatRegistry();
 
   useEffect(() => tool?.register(dispatch), [tool, dispatch]);
+  useEffect(() => {
+    if (!agentChatRegistry || !tool) return;
+    return agentChatRegistry.publishLayoutUtteranceTool(tool);
+  }, [agentChatRegistry, tool]);
 
   return null;
 }

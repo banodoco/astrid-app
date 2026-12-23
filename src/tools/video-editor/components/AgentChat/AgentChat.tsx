@@ -230,6 +230,7 @@ function AvailableAgentChatPanel({
     editorContext,
     pendingComposerPrompt,
     clearPendingComposerPrompt,
+    layoutUtteranceTool,
   } = useAgentChatBridge();
   const projectId = editorContext?.projectId ?? null;
   const galleryProject = useResolvedGalleryProject();
@@ -1082,6 +1083,19 @@ function AvailableAgentChatPanel({
     if (!text || !activeSessionId || !hasProject || composerLockedRef.current
       || hasPendingUploads || pendingUploadsRef.current.size > 0) return;
 
+    // Plan 24 `LW-3` — the layout vocabulary is App-local, so a request that
+    // names a layout move (*"show me that full screen"*, *"put takes A and B
+    // side by side"*) runs the same operation a drag runs and never reaches the
+    // agent. `false` — any ordinary message, or no editor mounted — falls
+    // through to the send path below, unchanged.
+    if (layoutUtteranceTool?.dispatch(text)) {
+      if (rawText === undefined) {
+        setDraft('');
+        draftSnapshotRef.current = { ...draftSnapshotRef.current, text: '' };
+      }
+      return;
+    }
+
     const attachments: AgentTurnAttachment[] = clips.map((clip) => ({
       clipId: clip.clipId,
       url: clip.url,
@@ -1110,6 +1124,8 @@ function AvailableAgentChatPanel({
     composerClearAttachments();
     setFileImports((previous) => previous.filter((item) => item.status !== 'done'));
 
+    // eslint-disable-next-line no-console
+    console.log('DEBUG branch', { sending: sendingRef.current, isFollower, isProcessing, pending: sendMessage.isPending, optimistic: Boolean(optimisticMessage), queued: queue.some((row) => row.sessionId === activeSessionId && !pausedQueuedIdsRef.current.has(row.id)), activeSessionId, projectId, hasLayoutTool: Boolean(layoutUtteranceTool) });
     if (
       sendingRef.current
       || isFollower
@@ -1126,7 +1142,7 @@ function AvailableAgentChatPanel({
     try { await sendNow(item); } catch {
       // The durable queue and visible recovery retain the failed submission.
     }
-  }, [activeSessionId, clips, draft, hasProject, hasPendingUploads, isProcessing, isFollower, optimisticMessage, queue, sendMessage.isPending, sendNow]);
+  }, [activeSessionId, clips, draft, hasProject, hasPendingUploads, isProcessing, isFollower, layoutUtteranceTool, optimisticMessage, queue, sendMessage.isPending, sendNow]);
   sendFromVoiceRef.current = (text) => { void handleSend(text); };
 
   useEffect(() => {

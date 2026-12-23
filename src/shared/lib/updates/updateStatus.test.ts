@@ -53,7 +53,7 @@ describe('update status queries', () => {
     expect(versionLabel(15, { '16': '0.1.0' })).toBe('an earlier version');
   });
 
-  it('uses zero for an absent installed release and queries the live build and manifest without cache', async () => {
+  it('treats an absent installed release as unknown and queries the live build and manifest without cache', async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
       .mockResolvedValueOnce(response({ release: 4 }));
@@ -61,9 +61,11 @@ describe('update status queries', () => {
     expect(fetcher.mock.calls.map(([url, options]) => [url, options?.cache])).toEqual([
       ['/build.json', 'no-store'], ['/install-manifest.json', 'no-store'],
     ]);
+    // Display fallback stays 0, but direction is unknown: never behind without a number.
     expect(result.release).toBe(0);
-    expect(result.behind).toBe(true);
-    expect(result.resolution.installedRelease).toBe(0);
+    expect(result.behind).toBe(false);
+    expect(result.installedReleaseKnown).toBe(false);
+    expect(result.resolution.installedRelease).toBeUndefined();
     expect(result.resolution.updateNowAvailable).toBeUndefined();
   });
 
@@ -75,9 +77,36 @@ describe('update status queries', () => {
     expect(withRelease).toMatchObject({ release: 4, behind: false });
     expect(withRelease.resolution).toMatchObject({ installedRelease: 4, releaseBehind: false });
     const withoutRelease = await checkHostedUpdate(health(), served());
-    expect(withoutRelease).toMatchObject({ release: 0, behind: true });
+    expect(withoutRelease).toMatchObject({ release: 0, behind: false, installedReleaseKnown: false });
+    expect(withoutRelease.resolution.installedRelease).toBeUndefined();
     const malformed = await checkHostedUpdate({ ...(health() as object), release: '4' } as never, served());
-    expect(malformed).toMatchObject({ release: 0, behind: true });
+    expect(malformed).toMatchObject({ release: 0, behind: false, installedReleaseKnown: false });
+    expect(malformed.resolution.installedRelease).toBeUndefined();
+  });
+
+  it('offers no update through checkHostedUpdate when the installed release is malformed or absent', async () => {
+    const served = () => vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
+      .mockResolvedValueOnce(response({ release: 4 }));
+    // Malformed: the field is present but is not a release number, so the direction is unknown, never behind.
+    const malformed = await checkHostedUpdate({ ...(health() as object), release: '4' } as never, served());
+    expect(malformed.behind).toBe(false);
+    expect(malformed.resolution.installedRelease).toBeUndefined();
+    expect(malformed.resolution.releaseBehind).toBeFalsy();
+    expect(malformed.installedReleaseKnown).toBe(false);
+    // Absent: a Runtime with no release field (for example a pre-release-number Runtime) is also unknown:
+    // without a number there is no basis to claim it is behind, so no update is offered from numbers alone.
+    const absent = await checkHostedUpdate(health(), served());
+    expect(absent.behind).toBe(false);
+    expect(absent.resolution.installedRelease).toBeUndefined();
+    expect(absent.resolution.releaseBehind).toBeFalsy();
+    expect(absent.installedReleaseKnown).toBe(false);
+    // A valid number is known and compares normally.
+    const known = await checkHostedUpdate(health(3), served());
+    expect(known.installedReleaseKnown).toBe(true);
+    expect(known.resolution.installedRelease).toBe(3);
+    expect(known.behind).toBe(true);
+    expect(known.resolution.releaseBehind).toBe(true);
   });
 
   it('handles equal, behind, ahead, and required release facts', async () => {
@@ -93,6 +122,13 @@ describe('update status queries', () => {
       .mockResolvedValueOnce(response({ release: 4, required: { release: 4, reason: 'Security fix' } }));
     const required = await checkHostedUpdate(health(3), fetcher);
     expect(required.resolution).toMatchObject({ requiredRelease: 4, requiredReason: 'Security fix' });
+  });
+
+  it('refuses a required release above the served release', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response({ app: 'served-build', release: 4 }))
+      .mockResolvedValueOnce(response({ release: 4, required: { release: 5, reason: 'Security fix' } }));
+    await expect(checkHostedUpdate(health(3), fetcher)).rejects.toThrow('Required update information was invalid');
   });
 
   it('accepts the renderer floor variants and refuses malformed hosted/local floors', async () => {
@@ -113,16 +149,23 @@ describe('update status queries', () => {
         expect(status.resolution.requiredRelease).toBe(required?.release);
         expect(status.resolution.requiredReason).toBe(required?.reason);
         expect(versionLabel(status.resolution.installedRelease, status.resolution.versions)).toBe('0.0.1');
+        expect(status).toMatchObject({ release: 1, servedRelease: 16, behind: true, version: '0.1.0', versions: renderedManifest.versions });
+        if (required === undefined) {
+          expect(status.resolution).not.toHaveProperty('requiredRelease');
+          expect(status.resolution).not.toHaveProperty('requiredReason');
+        }
       }
     }
     for (const invalid of [null, [], 0, {}, { release: -1, reason: 'fix' },
       { release: 17, reason: 'fix' }, { release: '15', reason: 'fix' },
+      { release: true, reason: 'fix' }, { release: 15 },
       { release: 15, reason: '' }, { release: 15, reason: '  ' }]) {
       await expect(hosted({ ...noFloor, required: invalid })).rejects.toThrow();
     }
     for (const invalid of [{ requiredRelease: null, requiredReason: 'fix' },
       { requiredRelease: -1, requiredReason: 'fix' }, { requiredRelease: 17, requiredReason: 'fix' },
       { requiredRelease: '15', requiredReason: 'fix' }, { requiredRelease: 15 },
+      { requiredRelease: true, requiredReason: 'fix' }, { requiredRelease: 15, requiredReason: '' },
       { requiredRelease: 15, requiredReason: '  ' }, { requiredReason: 'fix' }]) {
       await expect(local(invalid)).rejects.toThrow();
     }

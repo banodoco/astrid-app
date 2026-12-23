@@ -18,6 +18,18 @@ async function hero(page: Page) {
   });
 }
 
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its
+// WebGL loop on the host thread in WebKit and starves the frame and timer traces
+// these non-planet specs measure. Hold the embed for the whole spec and release
+// it afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
+
 for (const width of [390, 1440]) {
   test.describe(`header continuity at ${width}px`, () => {
     // A desktop-sized WebKit window should not retain an iPhone's 3x raster
@@ -147,6 +159,11 @@ test('Home to Vision joins its pending preload and keeps headline line boxes sta
   expect.soft(requestsBeforeRelease).toBe(1);
   expect.soft(new Set(frames.map(frame => `${frame.height}/${frame.width}/${frame.font}`)).size).toBe(1);
   await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
+  // The Home→Vision commit is deferred inside the view transition, so the
+  // Vision room is still mounted (and `link` can resolve to its parked
+  // section-nav item) when the round trip re-clicks. Wait for the parked room
+  // to hide first, mirroring the retained-mount idiom used by the other cases.
+  await expect(page.locator('.astrid-vision')).toBeHidden();
   await expect(link).toBeVisible();
   await link.click();
   await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
@@ -162,6 +179,7 @@ test('iPad single-screen Home rejects document overflow and remains fitted', asy
     deviceScaleFactor: 1, reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
+    await holdLivingPlanet(page);
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     const home = page.locator('.astrid-public-site');
@@ -213,6 +231,7 @@ test('iPad returns from scrolled Vision at the top without a second adjustment',
     deviceScaleFactor: 1, reducedMotion: 'no-preference' });
   try {
     const page = await context.newPage();
+    await holdLivingPlanet(page);
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     const home = page.locator('.astrid-public-site');
@@ -226,7 +245,7 @@ test('iPad returns from scrolled Vision at the top without a second adjustment',
       await page.evaluate(() => window.scrollTo({ top: 900, behavior: 'instant' }));
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(899);
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
-      await expect(page.locator('.astrid-vision')).toHaveCount(0);
+      await expect(page.locator('.astrid-vision')).toBeHidden();
       await expect(home).toHaveAttribute('data-astrid-lifecycle', 'active');
       const frames = await page.evaluate(() => new Promise<{ y: number; top: number; overflow: number }[]>(resolve => {
         const samples: { y: number; top: number; overflow: number }[] = [];
@@ -302,6 +321,14 @@ for (const width of [375, 390, 414]) {
     const response = await request.get(FEED); expect(response.ok()).toBe(true);
     const feed = await response.json() as PublicVisionContent;
     await page.route(FEED, route => route.fulfill({ json: feed }));
+    // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
+    // loop on the host thread in WebKit, starving this trace: 23 frame samples
+    // in 20 s with the embed live vs thousands when it is held. Defer the embed
+    // past the arrival trace; the headline line-box invariants below do not
+    // depend on it, and the planet has its own dedicated coverage.
+    let releasePlanet!: () => void;
+    const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
+    await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
     const preloaded = page.waitForResponse(FEED);
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('link', { name: 'Vision', exact: true })).toBeVisible({ timeout: 30000 });
@@ -330,8 +357,9 @@ for (const width of [375, 390, 414]) {
       expect.soft(samples.every(sample => sample.lines.join(' ') === feed.vision.title)).toBe(true);
       if (width === 390) await page.screenshot({ path: `${folder}/ready-headline-${info.project.name}-${trip}.png` });
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
-      await expect(page.locator('.astrid-vision')).toHaveCount(0);
+      await expect(page.locator('.astrid-vision')).toBeHidden();
     }
+    releasePlanet();
   });
 }
 
@@ -381,6 +409,14 @@ for (const scenario of [
       test.setTimeout(150000);
       await page.setViewportSize({ width: scenario.width, height: 844 });
       await page.emulateMedia({ reducedMotion: 'no-preference' });
+      // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
+      // loop on the host thread in WebKit, starving the frame/timer measurements
+      // below (the sky canvas never gets a width). Defer the embed past this
+      // trace for every backdrop-continuity scenario; none of the invariants
+      // below depend on it, and the planet has its own dedicated coverage.
+      let releasePlanet!: () => void;
+      const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
+      await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
       await page.clock.setFixedTime(new Date(`2026-11-15T${scenario.hour}:00:00Z`));
       const response = await request.get(FEED); expect(response.ok()).toBe(true);
       const feed = await response.json() as PublicVisionContent;
@@ -501,6 +537,7 @@ for (const scenario of [
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
       }
+      releasePlanet();
     });
   });
 }

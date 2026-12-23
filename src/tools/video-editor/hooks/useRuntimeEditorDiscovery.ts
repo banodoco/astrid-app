@@ -13,6 +13,7 @@ const timelineSchema = z.looseObject({
   slug: z.string().optional(),
   is_default: z.boolean().optional(),
   is_shot: z.boolean().optional(),
+  archived: z.boolean().optional(),
   created_at: z.string().optional(),
   updated_at: z.string().optional(),
 });

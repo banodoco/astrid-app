@@ -218,10 +218,37 @@ export function parsePublicVisionContent(value: unknown): PublicVisionContent {
   return value as unknown as PublicVisionContent;
 }
 
-// One validated snapshot and one request owner for both Home preloading and
-// Vision. Joining an in-flight preload must not start a second cold request.
-let lastGood: PublicVisionContent | null = null;
+/* One published snapshot, kept for the whole session and, so a repeat visit paints
+   the page's copy before the network answers, in local storage too. Only validated
+   snapshots are stored, and every mount still revalidates against the feed. */
+const CACHE_KEY = 'astrid-public-vision';
+
+/** One validated snapshot and one request owner for both Home preloading and
+ * Vision. Joining an in-flight preload must not start a second cold request. */
+let fresh: PublicVisionContent | null = null;
 let pending: Promise<PublicVisionContent> | null = null;
+let cacheRead = false;
+let cached: PublicVisionContent | null = null;
+
+function readCachedVision(): PublicVisionContent | null {
+  if (cacheRead) return cached;
+  cacheRead = true;
+  try {
+    const raw = window.localStorage.getItem(CACHE_KEY);
+    return cached = raw ? parsePublicVisionContent(JSON.parse(raw)) : null;
+  } catch {
+    // A missing, unreadable or outdated snapshot simply warms nothing.
+    return cached = null;
+  }
+}
+
+function writeCachedVision(content: PublicVisionContent) {
+  try {
+    window.localStorage.setItem(CACHE_KEY, JSON.stringify(content));
+  } catch {
+    // Storage may be unavailable or full; the session copy still stands.
+  }
+}
 
 function requestPublicVisionContent(): Promise<PublicVisionContent> {
   if (pending) return pending;
@@ -233,7 +260,8 @@ function requestPublicVisionContent(): Promise<PublicVisionContent> {
     if (!response.ok) throw new Error('Vision feed unavailable');
     return parsePublicVisionContent(await response.json());
   }).then(next => {
-    lastGood = next;
+    fresh = next;
+    writeCachedVision(next);
     return next;
   }).finally(() => {
     window.clearTimeout(timeout);
@@ -244,12 +272,14 @@ function requestPublicVisionContent(): Promise<PublicVisionContent> {
 
 /** Warm the same bounded request the Vision page will join. */
 export function preloadPublicVisionContent() {
-  if (lastGood || typeof fetch !== 'function') return;
+  if (fresh || typeof fetch !== 'function') return;
   void requestPublicVisionContent().catch(() => {});
 }
 
 export function usePublicVisionContent() {
-  const [content, setContent] = useState<PublicVisionContent | null>(() => lastGood);
+  // The last published snapshot paints the copy on the first render; the feed
+  // below replaces it in place the moment it answers.
+  const [content, setContent] = useState<PublicVisionContent | null>(() => fresh ?? readCachedVision());
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(current => current + 1), []);

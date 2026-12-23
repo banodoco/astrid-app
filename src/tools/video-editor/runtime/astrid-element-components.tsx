@@ -7,6 +7,7 @@ import {
   describeClipCapabilityWith,
   resolveSequenceClipEntry,
 } from '@/tools/video-editor/sequences/registry.ts';
+import { ClipTransition, isRenderingClipTransition } from '@/tools/video-editor/compositions/ClipTransition.tsx';
 import { resolvePublicCompositionElementComponent } from './publicCompositionElementRegistry.ts';
 import type {
   AstridDynamicSequenceEntry,
@@ -40,6 +41,19 @@ const ASTRID_PREVIEW_COMPONENT_OVERRIDES: Record<
     LOCAL_SEQUENCE_REGISTRY['frame-overlay'].component,
   ),
 };
+
+// These file-less rendering transitions use the same preview as TimelineRenderer.
+// Bind the full catalog identity once. An installed preview is not an export grant.
+const CLIP_TRANSITION_PREVIEWS = new Map<string, ComponentType<AstridElementComponentProps>>();
+for (const descriptor of ASTRID_RENDERING_ELEMENTS) {
+  const { id, kind, packId, renderability } = descriptor;
+  if (kind !== 'transition' || packId !== 'rendering' || renderability.preview !== 'supported'
+    || !isRenderingClipTransition(id)) continue;
+
+  CLIP_TRANSITION_PREVIEWS.set(id, function InstalledClipTransition({ clip, fps, children }) {
+    return <ClipTransition clip={clip} fps={fps} descriptor={descriptor}>{children}</ClipTransition>;
+  });
+}
 
 // Astrid owns the element implementations. Vite resolves this glob through
 // the configured @astrid source alias, so Astrid App previews the same checked-out
@@ -86,6 +100,13 @@ export function resolveAstridElementComponent(
   if (descriptor.packId === 'rendering') {
     const compositionComponent = resolvePublicCompositionElementComponent(elementId, kind);
     if (compositionComponent) return compositionComponent;
+    if (kind === 'transition') {
+      const preview = CLIP_TRANSITION_PREVIEWS.get(elementId);
+      if (preview) {
+        // The generic catalog check can omit a revision. A pinned edit needs its owner too.
+        return revision !== undefined && packId === undefined ? undefined : preview;
+      }
+    }
   }
 
   const componentPath = descriptor.componentPath;

@@ -6,10 +6,39 @@ import { consumeAutoConnectQuery } from '@/integrations/runtime/autoConnectReque
 import { CONNECTED_MIN_MS, LEAVE_MS, RuntimeConnectionPanel, SETTLED_QUIET_MS } from './RuntimeConnectionPanel.tsx';
 import { installCommand, PINOKIO_INSTALL_COPY, pinokioReconnectInstructions, RUNTIME_CONNECTION_COPY as COPY } from './copy.ts';
 import { COPY_FOR_AGENT_ACTION } from '@/shared/lib/updates/resolveUpdate.ts';
-import { CONNECTED_REALM, connectionFor } from './connectionFixture.ts';
+import { CONNECTED_REALM, connectionFor, recoveryVersionOperation } from './connectionFixture.ts';
+import * as installerUpdate from '@/shared/lib/updates/useInstallerUpdate.ts';
+import * as runtimeConnection from '@/integrations/runtime/connection.ts';
+
+const { installerMock } = vi.hoisted(() => ({ installerMock: { value: null as unknown } }));
+vi.mock('@/shared/lib/updates/useInstallerUpdate.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/lib/updates/useInstallerUpdate.ts')>();
+  const fallback = (connection: { managedByPinokio?: boolean | null } | null | undefined) => ({
+    health: null, status: null, releaseStatus: null, pending: false, error: null, fresh: false,
+    restartRequired: false, refusalCode: null, updated: null,
+    installType: connection?.managedByPinokio === true ? 'pinokio' as const : 'source' as const,
+    available: false, updateReason: undefined, refresh: async () => {}, start: async () => {},
+  });
+  return { ...actual, useInstallerUpdate: (connection: never) => installerMock.value ?? fallback(connection) };
+});
+
+/** A behind/equal/ahead release status for the update-needed card, as `checkHostedUpdate` builds it. */
+function setInstallerStatus(installedRelease: number, servedRelease: number, installType: string, managedBy: string | null = null) {
+  installerMock.value = {
+    health: null, status: null, pending: false, error: null, fresh: false,
+    restartRequired: false, refusalCode: null, updated: null,
+    releaseStatus: {
+      release: installedRelease, app: 'current', servedRelease, servedApp: 'served',
+      behind: installedRelease < servedRelease, managedBy, installedReleaseKnown: true,
+      resolution: { installedRelease, servedRelease, releaseBehind: installedRelease < servedRelease },
+    },
+    installType, available: false, updateReason: undefined, refresh: async () => {}, start: async () => {},
+  };
+}
 
 afterEach(() => {
   cleanup();
+  installerMock.value = null;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -390,7 +419,28 @@ describe('RuntimeConnectionPanel', () => {
     expect(clipboard.mock.calls[0][0]).toContain('May I install Astrid with these setup choices?');
   });
 
+  it.each([
+    ['mapped', true, '0.0.1'],
+    ['unmapped', false, 'an earlier version'],
+  ] as const)('shows recovery versions for a %s install without changing actions', (_case, mapped, installed) => {
+    const operation = recoveryVersionOperation(mapped);
+    vi.spyOn(installerUpdate, 'useInstallerUpdate').mockReturnValue(operation);
+    vi.spyOn(runtimeConnection, 'runtimeOrigin').mockReturnValue('https://astrid.test');
+    panel(connectionFor({ status: 'update_needed' }));
+    expect(screen.getByText('Astrid 0.1.0 is ready')).toBeInTheDocument();
+    const copy = screen.getByText(/You have .*Versions before 0\.0\.10/);
+    expect(copy).toHaveTextContent(`You have ${installed}. Versions before 0.0.10 can't update from this page`);
+    expect(copy).toHaveTextContent(operation.releaseStatus!.resolution.requiredReason!);
+    if (mapped) expect(copy).not.toHaveTextContent('an earlier version');
+    else expect(copy).not.toHaveTextContent('You have 0.0.1.');
+    expect(screen.getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
+    expect(screen.getByText('Run it yourself')).toBeInTheDocument();
+    expect(screen.getByText(installCommand('update'), { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Update( now)?$/ })).not.toBeInTheDocument();
+  });
+
   it('Pinokio update guidance points to Pinokio without installer steps', () => {
+    setInstallerStatus(3, 4, 'pinokio');
     panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: true }));
 
     expect(screen.getByText('This page needs a newer Astrid. Update in Pinokio.')).toBeInTheDocument();
@@ -405,11 +455,63 @@ describe('RuntimeConnectionPanel', () => {
   });
 
   it('source update guidance points to updating checkouts and never shows an installer command', () => {
+    setInstallerStatus(3, 4, 'source');
     panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: false }));
 
     expect(screen.getByText('update your checkouts')).toBeInTheDocument();
     expect(screen.queryByRole('code')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: COPY.agent.commandCopy })).not.toBeInTheDocument();
+  });
+
+  it('keeps a real source checkout (release 0, managed_by source) on its checkouts path whatever the release numbers', () => {
+    // Served 0 makes the numbers equal, so only the explicit source handling reaches the checkouts card.
+    setInstallerStatus(0, 0, 'source', 'source');
+    panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: false }));
+
+    expect(screen.getByText('update your checkouts')).toBeInTheDocument();
+    expect(screen.queryByRole('code')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: COPY.agent.commandCopy })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download diagnostics' })).not.toBeInTheDocument();
+    expect(shownText()).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+  });
+
+  it('shows the newer card and no update or downgrade when installed is ahead (5 vs 4)', () => {
+    setInstallerStatus(5, 4, 'installer');
+    panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: false }));
+
+    expect(screen.getByRole('heading', { name: 'Astrid on this computer is newer' })).toBeInTheDocument();
+    expect(screen.getByText(/newer than astrid\.haus/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: COPY_FOR_AGENT_ACTION })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download diagnostics' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('code')).not.toBeInTheDocument();
+    expect(shownText()).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+    expect(shownText()).not.toContain('update your checkouts');
+    expect(shownText()).not.toContain('Update in Pinokio');
+  });
+
+  it('offers no update and offers diagnostics when the update direction is unknown', () => {
+    // No release status yet (not signed in, no Runtime origin, check failed, first render): direction unknown.
+    panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: true }));
+
+    expect(screen.getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+    expect(screen.queryByText('Update in Pinokio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: COPY_FOR_AGENT_ACTION })).not.toBeInTheDocument();
+    expect(screen.queryByRole('code')).not.toBeInTheDocument();
+    expect(shownText()).not.toContain('Run it yourself');
+    expect(shownText()).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+  });
+
+  it('offers no update and offers diagnostics when releases are equal with a digest mismatch', () => {
+    setInstallerStatus(4, 4, 'pinokio');
+    panel(connectionFor({ status: 'update_needed' }, { managedByPinokio: true }));
+
+    expect(screen.getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+    expect(screen.queryByText('Update in Pinokio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: COPY_FOR_AGENT_ACTION })).not.toBeInTheDocument();
+    expect(screen.queryByRole('code')).not.toBeInTheDocument();
+    expect(shownText()).not.toContain('Run it yourself');
+    expect(shownText()).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
   });
 
   describe('refused', () => {
@@ -442,14 +544,16 @@ describe('RuntimeConnectionPanel', () => {
       expect(connect).toHaveBeenCalledOnce();
     });
 
-    it('tells the agent to update a Pinokio Astrid with Pinokio\u2019s Update, never the installer', async () => {
+    it('tells the agent to diagnose a refused Pinokio Astrid rather than assuming an update, never the installer', async () => {
       const writeText = vi.fn(async (_text: string) => undefined);
       stubClipboard(writeText);
       panel(connectionFor({ status: 'refused' }, { managedByPinokio: true }));
       fireEvent.click(screen.getByRole('button', { name: 'Copy for your agent' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
       const text = writeText.mock.calls[0]![0];
-      expect(text).toContain('open Pinokio and use the Update button for Astrid');
+      expect(text).toContain('diagnostics');
+      expect(text).toContain("If it is behind, update it in Pinokio (Update button); don't run the Astrid installer or its update command over a Pinokio install.");
+      expect(text).not.toContain('open Pinokio and use the Update button for Astrid');
       expect(text).not.toContain(installCommand('update'));
       expect(text).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
     });
@@ -548,6 +652,7 @@ describe('RuntimeConnectionPanel', () => {
 
     it.each(['not_running', 'update_needed'] as const)('%s prioritizes the complete agent brief and keeps command copying independent', async (status) => {
       if (status === 'update_needed') {
+        setInstallerStatus(3, 4, 'source');
         panel(connectionFor({ status }));
         expect(screen.getByText('update your checkouts')).toBeInTheDocument();
         expect(screen.queryByRole('code')).not.toBeInTheDocument();

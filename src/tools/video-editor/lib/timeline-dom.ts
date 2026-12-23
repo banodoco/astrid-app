@@ -55,6 +55,7 @@ export const OVERLAY_INTERACTIVE_ATTR = 'data-overlay-interactive';
 
 /** `data-action-id` value marking a pinned shot-group label. */
 export const SHOT_GROUP_LABEL_ACTION_ID = 'shot-group-label';
+export const SHOT_GROUP_BODY_ACTION_ID = 'shot-group-body';
 
 export const TIMELINE_DOM = {
   clipActionClass: CLIP_ACTION_CLASS,

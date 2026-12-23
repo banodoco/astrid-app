@@ -88,8 +88,8 @@ describe('ShotGroupLabels', () => {
     expect(label.className).toContain('focus-within:h-[18px]');
     expect(label.className).toContain('hover:opacity-100');
     expect(label.className).toContain('z-[1]');
-    expect(label.className).toContain('hover:z-10');
-    expect(label.className).toContain('focus-within:z-10');
+    expect(label.className).toContain('hover:z-30');
+    expect(label.className).toContain('focus-within:z-30');
     // An inline z-index would override the hover/focus utilities.
     expect(label.style.zIndex).toBe('');
   });
@@ -240,4 +240,140 @@ describe('ShotGroupLabels', () => {
     expect(onSelectClips).toHaveBeenCalledWith(['opening7']);
   });
 
+});
+
+describe('ShotGroupBorders body target', () => {
+  const identity = {
+    projectId: 'p', occurrenceId: 'occ-1', parentDocumentId: 't', shotId: 'shot-1', revisionId: 'rev-1',
+    ordinal: 0, atMs: 0, durationMs: 1000, stableDeepLink: 'x', outputIdentity: 'y', revision: {},
+  } as const;
+  const canonical = { ...positionedShotGroups[0], clipIds: [], canonicalIdentity: identity };
+
+  it('selects a canonical shot from a body click and opens it on double-click', () => {
+    const onSelectShotGroup = vi.fn();
+    const onShotGroupOpen = vi.fn();
+    const { container } = render(
+      <ShotGroupBorders
+        positionedShotGroups={[canonical]}
+        hidden={false}
+        openShotGroupMenu={vi.fn()}
+        onSelectShotGroup={onSelectShotGroup}
+        onShotGroupOpen={onShotGroupOpen}
+      />,
+    );
+    const body = container.querySelector<HTMLElement>('[data-shot-group-body]');
+    expect(body).toBeTruthy();
+    expect(body!.className).not.toContain('pointer-events-none');
+    expect(body!.getAttribute(ACTION_ID_ATTR)).toBeTruthy();
+
+    fireEvent.click(body!);
+    expect(onSelectShotGroup).toHaveBeenCalledWith(canonical);
+    fireEvent.doubleClick(body!);
+    expect(onShotGroupOpen).toHaveBeenCalledWith(identity);
+  });
+
+  it('keeps legacy groups (which have real clip elements) non-interactive', () => {
+    const { container } = render(
+      <ShotGroupBorders positionedShotGroups={[positionedShotGroups[0]]} hidden={false} onSelectShotGroup={vi.fn()} />,
+    );
+    expect(container.querySelector('[data-shot-group-body]')).toBeNull();
+  });
+});
+
+describe('ShotGroupLabels stacking', () => {
+  it('raises a hovered label above the time ruler (z-20)', () => {
+    const { getByTitle } = render(
+      <ShotGroupLabels
+        positionedShotGroups={positionedShotGroups}
+        hidden={false}
+        showTouchActions={false}
+        scrollLeft={0}
+        scrollTop={0}
+        openShotGroupMenu={vi.fn()}
+        hoveredShotGroupKey="shot-1:V1"
+      />,
+    );
+    expect(getByTitle('Shot 1').className).toContain('z-30');
+    expect(getByTitle('Shot 1').className).not.toMatch(/(^|\s)z-10(\s|$)/);
+  });
+});
+
+
+describe('ShotGroupBorders occurrence end-edge handle', () => {
+  const identityOf = (occurrenceId: string, atMs: number) => ({
+    projectId: 'p', occurrenceId, parentDocumentId: 't', shotId: `shot-${occurrenceId}`, revisionId: `rev-${occurrenceId}`,
+    ordinal: 0, atMs, durationMs: 3000, stableDeepLink: 'x', outputIdentity: 'y', revision: {},
+  });
+  const occurrenceGroup = (occurrenceId: string, left: number): PositionedShotGroup => ({
+    ...positionedShotGroups[0],
+    key: `${occurrenceId}:v1:${occurrenceId}:alpha-video`,
+    shotId: `shot-${occurrenceId}`,
+    shotName: `Shot ${occurrenceId}`,
+    clipIds: [`${occurrenceId}:alpha-video`, `${occurrenceId}:alpha-audio`],
+    rowId: 'v1',
+    left,
+    width: 300,
+    canonicalIdentity: identityOf(occurrenceId, left * 10),
+  });
+  const handles = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-occurrence-window]')];
+
+  it('renders exactly one end-edge handle per canonical occurrence group, at its outer end', () => {
+    const { container } = render(
+      <ShotGroupBorders
+        positionedShotGroups={[occurrenceGroup('u1', 0), occurrenceGroup('u2', 300)]}
+        hidden={false}
+        onSelectShotGroup={vi.fn()}
+        onClipEdgeResizeEnd={vi.fn()}
+      />,
+    );
+    const [u1, u2] = handles(container);
+    expect(handles(container)).toHaveLength(2);
+    expect(u1.dataset).toMatchObject({ resizeEdge: 'right', rowId: 'v1', occurrenceWindow: 'u1', occurrenceClipId: 'u1:alpha-video' });
+    expect(u2.dataset).toMatchObject({ resizeEdge: 'right', rowId: 'v1', occurrenceWindow: 'u2', occurrenceClipId: 'u2:alpha-video' });
+    // The handle is no clip: lookups by clip id never find it.
+    expect(u1.hasAttribute('data-clip-id')).toBe(false);
+    expect(container.querySelectorAll('[data-resize-edge="left"]')).toHaveLength(0);
+    expect(parseFloat(u1.style.left) + parseFloat(u1.style.width)).toBe(300);
+    expect(parseFloat(u2.style.left) + parseFloat(u2.style.width)).toBe(600);
+  });
+
+  it("names only its own occurrence: u1's handle never addresses u2", () => {
+    const { container } = render(
+      <ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0), occurrenceGroup('u2', 300)]}
+        hidden={false} onClipEdgeResizeEnd={vi.fn()} />,
+    );
+    const u1 = handles(container).find((handle) => handle.dataset.occurrenceWindow === 'u1')!;
+    expect(u1.dataset.occurrenceClipId?.startsWith('u1:')).toBe(true);
+    expect(JSON.stringify({ ...u1.dataset })).not.toContain('u2');
+  });
+
+  it('renders no handle for legacy or pending groups, a canonical group with no member clip, or without the resize end', () => {
+    const pending = { ...positionedShotGroups[0], key: 'occ-p:V1:', clipIds: [], pending: true };
+    const empty = { ...occurrenceGroup('u3', 600), clipIds: [] };
+    const { container, rerender } = render(
+      <ShotGroupBorders positionedShotGroups={[positionedShotGroups[0], pending, empty]} hidden={false} onClipEdgeResizeEnd={vi.fn()} />,
+    );
+    expect(handles(container)).toHaveLength(0);
+    rerender(<ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0)]} hidden={false} />);
+    expect(handles(container)).toHaveLength(0);
+    rerender(<ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0)]} hidden onClipEdgeResizeEnd={vi.fn()} />);
+    expect(handles(container)).toHaveLength(0);
+  });
+
+  it('keeps a click on the handle from selecting or opening the shot body', () => {
+    const onSelectShotGroup = vi.fn();
+    const onShotGroupOpen = vi.fn();
+    const onClipEdgeResizeEnd = vi.fn();
+    const { container } = render(
+      <ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0)]} hidden={false}
+        onSelectShotGroup={onSelectShotGroup} onShotGroupOpen={onShotGroupOpen} onClipEdgeResizeEnd={onClipEdgeResizeEnd} />,
+    );
+    const [handle] = handles(container);
+    fireEvent.click(handle);
+    fireEvent.doubleClick(handle);
+    expect(onSelectShotGroup).not.toHaveBeenCalled();
+    expect(onShotGroupOpen).not.toHaveBeenCalled();
+    // The overlay never ends a resize itself; the timeline's resize gesture does.
+    expect(onClipEdgeResizeEnd).not.toHaveBeenCalled();
+  });
 });

@@ -1,11 +1,20 @@
 import React from 'react';
 import { Ellipsis, Film, Loader2, RefreshCw, Video } from 'lucide-react';
 import { cn } from '@/shared/components/ui/contracts/cn.ts';
-import { shotGroupLabelAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
 import {
+  ACTION_ID_ATTR,
+  SHOT_GROUP_BODY_ACTION_ID,
+  RESIZE_EDGE_ATTR,
+  ROW_ID_ATTR,
+  shotGroupLabelAttrs,
+} from '@/tools/video-editor/lib/timeline-dom.ts';
+import {
+  RESIZE_HANDLE_WIDTH,
   SHOT_GROUP_LABEL_HEIGHT,
   TIME_RULER_HEIGHT,
 } from './timeline-canvas-constants.ts';
+import type { ClipEdgeResizeEndTarget } from '@/tools/video-editor/hooks/useClipResize.ts';
+import { OCCURRENCE_CLIP_ID_ATTR, OCCURRENCE_WINDOW_ATTR } from '@/tools/video-editor/hooks/useClipResizeGesture.helpers.ts';
 import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
 
@@ -60,6 +69,22 @@ interface ShotGroupLabelsProps {
 interface ShotGroupBordersProps {
   positionedShotGroups: PositionedShotGroup[];
   hidden: boolean;
+  openShotGroupMenu?: (clientX: number, clientY: number, group: PositionedShotGroup) => void;
+  onSelectShotGroup?: (group: PositionedShotGroup) => void;
+  onShotGroupOpen?: (occurrence: CanonicalShotOccurrence) => void;
+  /**
+   * The timeline's clip-edge resize end (`useClipResize`). When present, each
+   * canonical occurrence group shows one outer end-edge handle. The handle
+   * carries the ordinary resize-edge attributes plus its occurrence id, so the
+   * timeline's resize gesture owns the pointer (threshold, gesture owner,
+   * interaction lock, Escape and pointercancel) and ends in this callback.
+   */
+  onClipEdgeResizeEnd?: (params: ClipEdgeResizeEndTarget) => void;
+}
+
+/** The member clip an occurrence handle names as the selection, or none. */
+function occurrenceHandleClipId(group: PositionedShotGroup): string | undefined {
+  return group.canonicalIdentity && !group.pending ? group.clipIds[0] : undefined;
 }
 
 export const ShotGroupLabels = React.memo(function ShotGroupLabels({
@@ -115,8 +140,8 @@ export const ShotGroupLabels = React.memo(function ShotGroupLabels({
           <div
             key={`${group.key}:label`}
             className={cn(
-              'group/shot-label absolute overflow-hidden hover:z-10 focus-within:z-10 hover:h-[18px] focus-within:h-[18px] hover:translate-y-0 focus-within:translate-y-0 hover:opacity-100 focus-within:opacity-100 cursor-pointer select-none rounded-t-sm transition-opacity',
-              isHovered ? 'z-10 h-[18px] translate-y-0 opacity-100' : 'z-[1] h-1 translate-y-[14px] opacity-70',
+              'group/shot-label absolute overflow-hidden hover:z-30 focus-within:z-30 hover:h-[18px] focus-within:h-[18px] hover:translate-y-0 focus-within:translate-y-0 hover:opacity-100 focus-within:opacity-100 cursor-pointer select-none rounded-t-sm transition-opacity',
+              isHovered ? 'z-30 h-[18px] translate-y-0 opacity-100' : 'z-[1] h-1 translate-y-[14px] opacity-70',
             )}
             data-shot-group-key={group.key}
             title={group.shotName}
@@ -238,6 +263,10 @@ export const ShotGroupLabels = React.memo(function ShotGroupLabels({
 export const ShotGroupBorders = React.memo(function ShotGroupBorders({
   positionedShotGroups,
   hidden,
+  openShotGroupMenu,
+  onSelectShotGroup,
+  onShotGroupOpen,
+  onClipEdgeResizeEnd,
 }: ShotGroupBordersProps) {
   if (hidden) {
     return null;
@@ -311,6 +340,33 @@ export const ShotGroupBorders = React.memo(function ShotGroupBorders({
               <Film className="h-4 w-4" />
             </div>
           )}
+          {/* A canonical shot has no clip elements on its row, so its body is the only
+              click target: select on click, open on double-click, as the label does.
+              Legacy groups keep their real clips as targets. */}
+          {group.canonicalIdentity && onSelectShotGroup && (
+            <div
+              data-shot-group-body="true"
+              {...{ [ACTION_ID_ATTR]: SHOT_GROUP_BODY_ACTION_ID }}
+              className="absolute cursor-pointer rounded-md"
+              style={{ left: group.left, top: group.top, width: group.width, height: group.height, zIndex: 1 }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelectShotGroup(group);
+              }}
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                if (!group.canonicalIdentity || !onShotGroupOpen) return;
+                onSelectShotGroup(group);
+                onShotGroupOpen(group.canonicalIdentity);
+              }}
+              onContextMenu={(event) => {
+                if (!openShotGroupMenu) return;
+                event.preventDefault();
+                event.stopPropagation();
+                openShotGroupMenu(event.clientX, event.clientY, group);
+              }}
+            />
+          )}
           {!isPendingShotGroup(group) && <div
             className="pointer-events-none absolute rounded-md border-2 border-solid transition-colors"
             style={{
@@ -323,13 +379,37 @@ export const ShotGroupBorders = React.memo(function ShotGroupBorders({
             }}
           />}
           {/*
-            The dedicated round overlay edge handles were removed: they
-            visually overlapped (and z-index-blocked) the first/last
-            child clip's outer-edge resize handles, intercepting pointer
-            events. The clip handles now route those gestures through
-            `handleResizePointerDown`, providing a single unified
-            affordance.
+            One outer end-edge handle per canonical occurrence group: it sets
+            the occurrence window (`duration_ms`), never a clip. Group member
+            clips keep their clip-level handles hidden (ClipAction), so this
+            handle overlaps no clip handle. It names the occurrence and one
+            member clip; the resize gesture reads both on pointerdown.
           */}
+          {onClipEdgeResizeEnd && group.canonicalIdentity && occurrenceHandleClipId(group) && (
+            <div
+              data-shot-group-resize-handle="right"
+              {...{
+                [RESIZE_EDGE_ATTR]: 'right',
+                [ROW_ID_ATTR]: group.rowId,
+                [OCCURRENCE_WINDOW_ATTR]: group.canonicalIdentity.occurrenceId,
+                [OCCURRENCE_CLIP_ID_ATTR]: occurrenceHandleClipId(group),
+                [ACTION_ID_ATTR]: SHOT_GROUP_BODY_ACTION_ID,
+              }}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={`Resize end of ${group.shotName}`}
+              className="absolute cursor-ew-resize touch-none rounded-r-md"
+              style={{
+                left: group.left + group.width - RESIZE_HANDLE_WIDTH,
+                top: group.top,
+                width: RESIZE_HANDLE_WIDTH,
+                height: group.height,
+                zIndex: 2,
+              }}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+            />
+          )}
         </React.Fragment>
       ))}
     </>

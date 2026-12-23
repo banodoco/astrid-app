@@ -7,8 +7,11 @@ import {
   duplicateLinkedOccurrence,
   hardDurationMs,
   moveCanonicalOccurrence,
+  moveContentEndPausesToCut,
   replaceCanonicalMedia,
+  seamPauseMoveNotice,
   trimCanonicalOccurrence,
+  updateCanonicalShotName,
   updateCanonicalShotTimeline,
   updateCanonicalShotSettings,
 } from './shotCompositionEditor.ts';
@@ -17,6 +20,35 @@ import {
   timelineContentExtentMs,
   timelineOccurrenceEffectiveDurationMs,
 } from './shotCompositionTiming.ts';
+
+/** Two uses of shot-alpha/rev-a with 3000 ms content; u2 authors a 2500 ms window. */
+function authoredWindowGraph() {
+  const source = structuredClone(fixture) as Record<string, any>;
+  const alpha = source.shot_revisions.find((revision: Record<string, any>) => (
+    revision.shot_id === 'shot-alpha' && revision.revision_id === 'rev-a'
+  ));
+  if (!alpha) throw new Error('fixture shot-alpha revision is missing');
+  alpha.timing = { duration_ms: 3000 };
+  alpha.internal_timeline_revision.timeline.clips = alpha.internal_timeline_revision.timeline.clips
+    .map((clip: Record<string, unknown>) => ({ ...clip, duration_ms: 3000 }));
+  const projectId = String(source.project.project_id);
+  const documentId = String(source.project.document_id);
+  const row = (occurrenceId: string, atMs: number, durationMs: number, ordinal: number) => ({
+    occurrence_id: occurrenceId,
+    parent_document_id: documentId,
+    shot_id: 'shot-alpha',
+    revision_id: 'rev-a',
+    ordinal,
+    at_ms: atMs,
+    duration_ms: durationMs,
+    stable_deep_link: stableOccurrenceDeepLink(projectId, documentId, 'shot-alpha', 'rev-a', occurrenceId),
+    output_identity: stableOutputIdentity(projectId, documentId, occurrenceId),
+  });
+  return parseShotComposition({
+    ...source,
+    occurrences: [row('u1', 0, 3000, 0), row('u2', 3000, 2500, 1)],
+  });
+}
 
 function visualPauseGaps(graph: Record<string, unknown>): readonly unknown[] {
   const parent = graph.parent_composition as Record<string, unknown> | undefined;
@@ -293,6 +325,47 @@ describe('canonical shot-composition editor operations', () => {
     })).rejects.toThrow('next shot');
   });
 
+  it('keeps the authored window on a settings edit and forks only the edited use', async () => {
+    const graph = authoredWindowGraph();
+    const updated = await updateCanonicalShotSettings(graph, 'u2', { prompt: 'Keep the window' });
+    const u1 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u1');
+    const u2 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u2');
+    const fork = updated.shot_revisions.find((revision) => revision.revision_id === u2?.revision_id);
+
+    expect(u2).toMatchObject({ duration_ms: 2500 });
+    expect(u2?.shot_id).not.toBe('shot-alpha');
+    expect(u2?.revision_id).not.toBe('rev-a');
+    expect(fork?.timing).toEqual({ duration_ms: 2500 });
+    expect(u1).toMatchObject({ shot_id: 'shot-alpha', revision_id: 'rev-a', duration_ms: 3000 });
+  });
+
+  it('keeps the authored window on a name edit and forks only the edited use', async () => {
+    const graph = authoredWindowGraph();
+    const updated = await updateCanonicalShotName(graph, 'u2', 'Windowed shot');
+    const u1 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u1');
+    const u2 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u2');
+    const fork = updated.shot_revisions.find((revision) => revision.revision_id === u2?.revision_id);
+
+    expect(u2).toMatchObject({ duration_ms: 2500 });
+    expect(u2?.shot_id).not.toBe('shot-alpha');
+    expect(fork?.provenance).toMatchObject({ name: 'Windowed shot' });
+    expect(u1).toMatchObject({ shot_id: 'shot-alpha', revision_id: 'rev-a', duration_ms: 3000 });
+  });
+
+  it('keeps the authored window on a timeline edit with unchanged content', async () => {
+    const graph = authoredWindowGraph();
+    const sourceRevision = graph.shot_revisions.find((revision) => (
+      revision.shot_id === 'shot-alpha' && revision.revision_id === 'rev-a'
+    ));
+    const sourceTimeline = (sourceRevision?.internal_timeline_revision as Record<string, any>)?.timeline;
+    const updated = await updateCanonicalShotTimeline(graph, 'u2', structuredClone(sourceTimeline));
+    const u1 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u1');
+    const u2 = updated.occurrences.find((candidate) => candidate.occurrence_id === 'u2');
+
+    expect(u2).toMatchObject({ duration_ms: 2500 });
+    expect(u1).toMatchObject({ shot_id: 'shot-alpha', revision_id: 'rev-a', duration_ms: 3000 });
+  });
+
   it('derives extent from active audio/video/effect content and allows a contentless zero duration', () => {
     expect(timelineContentExtentMs({
       clips: [
@@ -426,5 +499,77 @@ describe('current App preservation', () => {
     expect(publication.expected_head).toBe('timeline-rev-2');
     expect(publication.shot_revisions).toEqual(expect.arrayContaining([expect.objectContaining({ shot_id: first.shot_id, revision_id: first.revision_id })]));
     expect((publication.internal_timeline_revisions as unknown[]).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * SWN-11 migrated overrun: occ-3 (shot-alpha/rev-b, 2600 ms of content at
+ * 8000 ms) carries a 2000 ms row from before Release 18, so it is cut at
+ * 10000 ms (frame 300), while its declared pause still starts at the old
+ * content end (frame 318) and runs to occ-4 at frame 330.
+ */
+function migratedOverrunGraph(pauseStartFrame = 318) {
+  const source = structuredClone(fixture) as Record<string, any>;
+  source.occurrences.find((occurrence: Record<string, any>) => occurrence.occurrence_id === 'occ-3').duration_ms = 2000;
+  const pause = source.parent_composition.config.app.visualSeamContract.gaps
+    .find((gap: Record<string, any>) => gap.startFrame === 318);
+  pause.startFrame = pauseStartFrame;
+  return parseShotComposition(source);
+}
+
+describe('SWN-11 publish moves a content-end pause to the cut', () => {
+  it('moves a pause at a migrated use\'s uncut content end to the cut, keeping the row', async () => {
+    const graph = migratedOverrunGraph();
+    const before = JSON.stringify(graph);
+    const { graph: moved, moves } = await moveContentEndPausesToCut(graph);
+
+    expect(moves).toEqual([{ track: 'video', occurrenceId: 'occ-3', fps: 30, fromStartFrame: 318, toStartFrame: 300, endFrame: 330 }]);
+    expect(seamPauseMoveNotice(moves)).toBe("pause moved to the shot's end at 0:10.0");
+    const gaps = visualPauseGaps(moved);
+    expect(gaps[2]).toEqual({ kind: 'pause', track: 'video', startFrame: 300, endFrame: 330 });
+    // The authored window still bounds the picture: the row is not raised.
+    expect(moved.occurrences.find((occurrence) => occurrence.occurrence_id === 'occ-3')).toMatchObject({ duration_ms: 2000 });
+    expect(moved.occurrences).toEqual(graph.occurrences);
+    expect(moved.shot_revisions).toEqual(graph.shot_revisions);
+    expect(moved.primary_timeline.head.content_digest).not.toBe(graph.primary_timeline.head.content_digest);
+    // Pure: the input graph is not rewritten.
+    expect(JSON.stringify(graph)).toBe(before);
+  });
+
+  it('returns a document without that shape as the same bytes', async () => {
+    const graph = parseShotComposition(fixture);
+    const before = JSON.stringify(graph);
+    const result = await moveContentEndPausesToCut(graph);
+    expect(result.moves).toEqual([]);
+    expect(result.graph).toBe(graph);
+    expect(JSON.stringify(result.graph)).toBe(before);
+    expect(seamPauseMoveNotice(result.moves)).toBeNull();
+  });
+
+  it('leaves a pause inside the row untouched, and every other pause', async () => {
+    // Same overrun use, but its pause already starts at the cut.
+    const atCut = migratedOverrunGraph(300);
+    const before = JSON.stringify(atCut);
+    const atCutResult = await moveContentEndPausesToCut(atCut);
+    expect(atCutResult.moves).toEqual([]);
+    expect(atCutResult.graph).toBe(atCut);
+    expect(JSON.stringify(atCutResult.graph)).toBe(before);
+
+    const { graph: moved } = await moveContentEndPausesToCut(migratedOverrunGraph());
+    const originalGaps = visualPauseGaps(migratedOverrunGraph());
+    const movedGaps = visualPauseGaps(moved);
+    expect(movedGaps.filter((_, index) => index !== 2)).toEqual(originalGaps.filter((_, index) => index !== 2));
+  });
+
+  it('undo restores the old pause', async () => {
+    const graph = migratedOverrunGraph();
+    const history = new CanonicalShotCompositionHistory(graph);
+    const { graph: moved } = await moveContentEndPausesToCut(graph);
+    history.commit(moved);
+    expect(visualPauseGaps(history.value)[2]).toMatchObject({ startFrame: 300, endFrame: 330 });
+    const undone = history.undo();
+    expect(undone).toBe(graph);
+    expect(visualPauseGaps(undone)[2]).toEqual({ kind: 'pause', track: 'video', startFrame: 318, endFrame: 330 });
+    expect(history.redo()).toBe(moved);
   });
 });

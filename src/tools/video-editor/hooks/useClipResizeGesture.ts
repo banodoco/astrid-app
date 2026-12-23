@@ -24,7 +24,10 @@ import {
   createResizePreviewStore,
   getPreviewUpdatesFromSnapshot,
   getResizePreviewIds,
+  OCCURRENCE_CLIP_ID_DATASET_KEY,
+  OCCURRENCE_WINDOW_DATASET_KEY,
   resolveClipEdgeResizeContext,
+  resolveOccurrenceWindowResizeContext,
   updateResize,
   type ResizePreviewStore,
 } from '@/tools/video-editor/hooks/useClipResizeGesture.helpers.ts';
@@ -255,14 +258,27 @@ export const useClipResizeGesture = ({
       const eventTarget = event.target instanceof HTMLElement ? event.target : null;
       const resizeTarget = eventTarget?.closest<HTMLElement>(RESIZE_EDGE_SELECTOR) ?? null;
       const edge = resizeTarget?.dataset[RESIZE_EDGE_DATASET_KEY];
-      const clipId = resizeTarget?.dataset[CLIP_ID_DATASET_KEY];
+      // An occurrence group's outer end edge (ShotGroupOverlay) names its
+      // occurrence and one member clip; it then follows the same
+      // pending/claim/end ordering as a clip edge.
+      const occurrenceId = resizeTarget?.dataset[OCCURRENCE_WINDOW_DATASET_KEY];
+      const clipId = occurrenceId !== undefined
+        ? resizeTarget?.dataset[OCCURRENCE_CLIP_ID_DATASET_KEY]
+        : resizeTarget?.dataset[CLIP_ID_DATASET_KEY];
       const rowId = resizeTarget?.dataset[ROW_ID_DATASET_KEY];
       if (!resizeTarget || !clipId || !rowId || (edge !== 'left' && edge !== 'right')) {
         return;
       }
 
       latestRef.current.setInputModalityFromPointerType(event.pointerType);
-      const resolved = resolveClipEdgeResizeContext(
+      const resolved = occurrenceId !== undefined ? resolveOccurrenceWindowResizeContext(
+        latestRef.current.shotGroups,
+        occurrenceId,
+        rowId,
+        clipId,
+        edge,
+        effectiveDataRef.current?.output.fps,
+      ) : resolveClipEdgeResizeContext(
         latestRef.current.rows,
         latestRef.current.shotGroups,
         resizePreviewStore.getSnapshot(),
@@ -318,7 +334,7 @@ export const useClipResizeGesture = ({
 
           currentState.session.claimedGestureOwner = true;
           latestRef.current.setGestureOwner('trim');
-          if (currentState.session.context.kind !== 'group') {
+          if (currentState.session.context.kind === 'free') {
             const row = latestRef.current.rows.find((candidate) => candidate.id === currentState.session.rowId);
             const action = row?.actions.find((candidate) => candidate.id === currentState.session.clipId);
             if (row && action) {
@@ -358,7 +374,7 @@ export const useClipResizeGesture = ({
         // exposed mouse target when captions overlap. Treat a press/release
         // that never crossed the resize threshold as selection; an actual
         // resize remains owned by the resizing branch and never selects here.
-        if (currentState.phase === 'pending') {
+        if (currentState.phase === 'pending' && currentState.session.context.kind !== 'occurrence') {
           latestRef.current.onSelectClips?.([currentState.session.clipId]);
         }
         endSession({ cancelled: false, clientX: upEvent.clientX, clientY: upEvent.clientY });
@@ -387,7 +403,8 @@ export const useClipResizeGesture = ({
       endSession({ cancelled: true });
     };
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && getActiveState()?.session.retimeMode) {
+      const active = getActiveState()?.session;
+      if (event.key === 'Escape' && (active?.retimeMode || active?.context.kind === 'occurrence')) {
         endSession({ cancelled: true });
       }
     };

@@ -1,0 +1,121 @@
+/**
+ * Living planet engine boundary.
+ *
+ * The scene is the standalone Astrid Living Planet build
+ * (https://github.com/xliry/astrid-living-planet, vendored under
+ * `public/living-planet/`; see its EMBED.md). It owns a full page of
+ * global DOM, keyboard handling and a WebGL render loop, so it runs in a
+ * same-origin iframe behind this boundary instead of inside the app page:
+ * the host keeps the frame connected until disposal.
+ */
+export interface PlanetEngineAPI {
+  setTimeOfDay: (hours: number) => void;
+  finishDenoise: () => void;
+  tune: (zoom: number, yawDeg: number) => void;
+  setPaused: (paused: boolean) => void;
+  dispose: () => void;
+}
+
+const FRAME_CLASS = 'astrid-vision-planet-frame';
+const TIME_MESSAGE = 'living-planet:time';
+const SET_TIME_MESSAGE = 'living-planet:set-time';
+
+function wrapHours(hours: number): number {
+  return ((hours % 24) + 24) % 24;
+}
+
+/** Upstream reads its initial time from `?hour=`; the host seeds it with page time. */
+function frameSrc(pageHours: number | undefined): string {
+  const hour = pageHours !== undefined && Number.isFinite(pageHours) ? wrapHours(pageHours) : 16;
+  return `living-planet/index.html?embed&angle=-122&zoom=2.40&hour=${hour.toFixed(4)}&v=26`;
+}
+
+export function initPlanetEngine(
+  parent: HTMLDivElement,
+  callbacks: { onReady: () => void; onLost: () => void; onTimeChange: (hours: number) => void },
+  pageHours: number,
+): PlanetEngineAPI {
+  const frame = document.createElement('iframe');
+  frame.className = FRAME_CLASS;
+  frame.title = 'Astrid living planet, an interactive 3D scene';
+  frame.src = `${import.meta.env.BASE_URL ?? '/'}${frameSrc(pageHours)}`;
+  parent.append(frame);
+
+  let disposed = false;
+  let paused = false;
+  const sendPause = () => frame.contentWindow?.postMessage({ type: 'living-planet:set-paused', paused }, location.origin);
+  let current: Document | null = null;
+  const lost = () => {
+    if (!disposed) callbacks.onLost();
+  };
+  function detach() {
+    current?.removeEventListener('webglcontextlost', lost, true);
+    current?.defaultView?.removeEventListener('pagehide', lost);
+  }
+  function loaded() {
+    if (current) lost();
+    detach();
+    current = frame.contentDocument;
+    // postMessage alone can land after the compositor has cleared the iframe.
+    current?.addEventListener('webglcontextlost', lost, true);
+    current?.defaultView?.addEventListener('pagehide', lost);
+    lastHours = pageHours;
+    sendPause();
+  }
+  frame.addEventListener('load', loaded);
+
+  // The sky session synchronously publishes each scrub back to its subscribers.
+  // Remember both directions at full precision, including sub-minute changes.
+  let lastHours = pageHours;
+  const onMessage = (event: MessageEvent) => {
+    if (disposed || event.source !== frame.contentWindow || event.origin !== location.origin) return;
+    const data = event.data as { type?: unknown; hours?: unknown; userDriven?: unknown } | null;
+    if (data?.type === 'living-planet:lost') {
+      if (!current?.documentElement.hasAttribute('data-drawn')) lost();
+      return;
+    }
+    if (data?.type === 'living-planet:ready') {
+      // A WindowProxy survives a reload; ignore queued replies from a retired document.
+      if (!paused && current === frame.contentDocument && current?.documentElement.hasAttribute('data-drawn')) {
+        callbacks.onReady();
+      }
+      return;
+    }
+    if (paused || data?.type !== TIME_MESSAGE || data.userDriven !== true ||
+      typeof data.hours !== 'number' || !Number.isFinite(data.hours)) return;
+    lastHours = wrapHours(data.hours);
+    callbacks.onTimeChange(data.hours);
+  };
+  window.addEventListener('message', onMessage);
+
+  const api: PlanetEngineAPI = {
+    finishDenoise: () => {
+      if (!disposed) frame.contentWindow?.postMessage({ type: 'living-planet:denoise-finish' }, location.origin);
+    },
+    setTimeOfDay: (hours: number) => {
+      if (disposed || !Number.isFinite(hours)) return;
+      const next = wrapHours(hours);
+      if (Math.abs(next - lastHours) < 1e-9) return;
+      lastHours = next;
+      frame.contentWindow?.postMessage({ type: SET_TIME_MESSAGE, hours: next }, location.origin);
+    },
+    tune: (zoom, yawDeg) => {
+      if (disposed) return;
+      frame.contentWindow?.postMessage({ type: 'living-planet:tune', zoom, yawDeg, pitchDeg: 0 }, location.origin);
+    },
+    setPaused: (value) => {
+      if (disposed || paused === value) return;
+      paused = value;
+      sendPause();
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      window.removeEventListener('message', onMessage);
+      frame.removeEventListener('load', loaded);
+      detach();
+      frame.remove();
+    },
+  };
+  return api;
+}

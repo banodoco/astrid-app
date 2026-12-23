@@ -53,7 +53,7 @@ npm install
 npm run dev:local
 ```
 
-The launcher attaches to a compatible Runtime or starts one, then prints the URL to open. Press Ctrl-C to stop the app and any Runtime it started. The agent chat panel is off in a source setup; start with `npm run dev:local -- --acp` or set `ASTRID_APP_ACP_ENABLED=1` to enable it. Until then, `/api/astrid/acp/*` returns 503 as expected. To select an existing workspace and checkout explicitly:
+The launcher attaches to a compatible Runtime or starts one, then prints the URL to open. Press Ctrl-C to stop the app and any Runtime it started. The agent chat panel is served by the Runtime, not by this launcher (`--acp` starts nothing): the Runtime starts chat only when its source profile names the agent's services declaration (see astrid-agent `docs/setup/run-from-source.md`). Without it, `/api/astrid/acp/*` returns 503 `acp_unavailable`. To select an existing workspace and checkout explicitly:
 
 ```sh
 npm run dev:local -- --data-root <path> --runtime <astrid-runtime-checkout> --astrid <astrid-agent-checkout>

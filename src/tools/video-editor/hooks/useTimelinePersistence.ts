@@ -165,6 +165,8 @@ interface PersistenceSession {
   captureFailure?: unknown;
   /** A refused edit that was undone on screen; the next flush reports it once, so a caller never believes it saved. */
   undoneRefusal?: { error: TimelineSaveError; seq: number };
+  /** A declined-revert refusal already shown to the user, so a later reload does not repeat it. */
+  refusalNotified?: unknown;
   recoveryWrites?: number;
   storageFailure?: unknown;
   retiredPending?: boolean;
@@ -1236,8 +1238,16 @@ export function useTimelinePersistence({
         // revertRefusedCaptureRef); every other failure, and every refusal
         // that is not safe to undo, keeps the terminal behaviour: the draft
         // is retained and the banner stays.
-        if (restoreTo && error instanceof TimelineSaveError && isTimelineAuthoringRefusal(error)
-          && revertRefusedCaptureRef.current(scheduledSave, restoreTo, error)) throw error;
+        if (restoreTo && error instanceof TimelineSaveError && isTimelineAuthoringRefusal(error)) {
+          if (revertRefusedCaptureRef.current(scheduledSave, restoreTo, error)) throw error;
+          // The revert was declined, so the edit stays on screen as a terminal
+          // failure. Say so now; a reload already in progress tells the user
+          // once when it completes instead.
+          if (!reloadInProgressRef.current) {
+            session.refusalNotified = error;
+            toast.error(timelineSaveRefusalHeadline(error.message));
+          }
+        }
         session.captureFailure = error;
         recordDraftReloadFailure();
         throw error;
@@ -1666,6 +1676,7 @@ export function useTimelinePersistence({
   /** Forget the failure a declined edit or an earlier refusal left, so the next save is attempted. */
   const clearSaveFailure = useCallback(() => {
     session.captureFailure = undefined;
+    session.refusalNotified = undefined;
     session.editFailure = false;
     setSaveState((current) => current.status === 'error' ? { status: 'saved' } : current);
   }, [session]);
@@ -1867,9 +1878,12 @@ export function useTimelinePersistence({
         // A refusal whose revert was declined (this reload) was never shown:
         // the canonical state replaces the refused edit, so say why it is gone.
         if (session.captureFailure instanceof TimelineSaveError && isTimelineAuthoringRefusal(session.captureFailure)) {
-          toast.error(timelineSaveRefusalHeadline(session.captureFailure.message));
+          if (session.refusalNotified !== session.captureFailure) {
+            toast.error(timelineSaveRefusalHeadline(session.captureFailure.message));
+          }
         }
         session.captureFailure = undefined;
+        session.refusalNotified = undefined;
         session.editFailure = false;
         invalidateDraftReload();
         reloadPreservedSeqRef.current = null;

@@ -8,6 +8,7 @@ import { useOnRecoveryCardCleared, useRecoveryCardShowing } from '@/integrations
 import { runtimeOrigin } from '@/integrations/runtime/connection.ts';
 import { useProjectSelectionContext } from '@/shared/contexts/ProjectContext.tsx';
 import { useShots } from '@/shared/contexts/ShotsContext.tsx';
+import { clearTimelineShots, publishTimelineShots } from '@/shared/state/timelineShotsStore.ts';
 import { useShotNavigation } from '@/shared/hooks/shots/useShotNavigation.ts';
 import { VideoGenerationModal } from '@/tools/travel-between-images/components/VideoGenerationModal.tsx';
 import { LocalTimelineShotBrowser } from '@/tools/travel-between-images/pages/LocalTimelineShotBrowser.tsx';
@@ -34,6 +35,7 @@ import {
   useTimelineChromeSelector,
   useTimelineConfigVersion,
   useTimelineOpsSelector,
+  useTimelinePlaybackContextSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { planGenerationAssetRegistration } from '@/tools/video-editor/lib/timeline-asset-plans.ts';
 import { duplicateGenerationAsset } from '@/tools/video-editor/lib/generation-utils.ts';
@@ -126,6 +128,17 @@ function AstridTimelineEditorComponent({ onOpenSequenceCreator, onOpenElementCre
     pendingOccurrences?: readonly ShotPlacement[];
   }))?.pendingOccurrences ?? EMPTY_SHOT_PLACEMENTS;
   const hasCanonicalOccurrences = canonicalOccurrences.length > 0;
+  // The Shots panel renders outside this runtime; hand it the occurrences and a seek.
+  const previewRef = useTimelinePlaybackContextSafe()?.previewRef;
+  const publishedOccurrences = runtime.shots?.canonicalOccurrences;
+  useEffect(() => {
+    if (!runtime.shots?.shotComposition || !publishedOccurrences) return;
+    publishTimelineShots({
+      occurrences: publishedOccurrences,
+      seek: (seconds) => previewRef?.current?.seek(Math.max(0, seconds)),
+    });
+  }, [publishedOccurrences, previewRef, runtime.shots?.shotComposition]);
+  useEffect(() => clearTimelineShots, []);
   // Route from the configured authority, not from the data returned by it:
   // an empty or failed canonical read must not activate UUID/legacy groups.
   const isCanonicalEditor = isDocumentShotMode && Boolean(runtime.shots?.shotComposition);

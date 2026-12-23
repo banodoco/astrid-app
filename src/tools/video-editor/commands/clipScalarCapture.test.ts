@@ -114,7 +114,14 @@ describe('Agent built-in clip.set capture parity', () => {
     } as Record<string, JsonValue>;
     const result = executeClipSet(input, captureClipSet(input, ref, { values }));
     const transition = clip(result.bundle, ref).transition as Record<string, JsonValue>;
-    expect(transition).toMatchObject({ type: 'crossfade', duration: 0.75, revision: 'transition-r1', future: { keep: true } });
+    expect(transition).toMatchObject({ type: 'crossfade', duration: 0.75, revision: 'transition-r1' });
+    expect(transition).not.toHaveProperty('future');
+    const write = result.record.writes.find((candidate) => candidate.path.length === 1 && candidate.path[0] === 'transition');
+    expect(write?.after.state).toBe('present');
+    if (write?.after.state === 'present') {
+      expect(write.after.value).toMatchObject({ type: 'crossfade', duration: 0.75, revision: 'transition-r1' });
+      expect(write.after.value).not.toHaveProperty('future');
+    }
     if (params === undefined) expect(transition).not.toHaveProperty('params');
     else expect(transition.params).toEqual(params);
   });

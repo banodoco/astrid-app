@@ -246,11 +246,21 @@ export function resolveRuntimeDataRoot({ platform = process.platform, env = proc
   const selection = pathJoin(programParent, 'astrid-install.json');
   if (existsSync(selection)) {
     const installed = JSON.parse(readFileSync(selection, 'utf8'));
-    if (installed.owner !== 'haus.astrid.runtime' || typeof installed.data_root !== 'string'
-      || !(path?.isAbsolute ?? isAbsolute)(installed.data_root)) {
+    // Like the Runtime: a present r1_data_root is the only selection (no fallback when it is unusable);
+    // data_root is used only when the key is absent.
+    const pathIsAbsolute = path?.isAbsolute ?? isAbsolute;
+    const r1Selected = installed !== null && typeof installed === 'object' && Object.hasOwn(installed, 'r1_data_root');
+    const raw = r1Selected ? installed.r1_data_root : installed?.data_root;
+    // The Runtime only strips to test emptiness; the selected value itself is never trimmed.
+    let preferred = typeof raw === 'string' && raw.trim() ? raw : undefined;
+    if (typeof preferred === 'string' && (preferred === '~' || /^~[\\/]/.test(preferred))) {
+      preferred = pathJoin(home, preferred.slice(1));
+    }
+    if (installed?.owner !== 'haus.astrid.runtime' || typeof preferred !== 'string' || !preferred
+      || !pathIsAbsolute(preferred)) {
       throw new Error(`Invalid Astrid installation record: ${selection}; rerun the official installer to repair it`);
     }
-    return installed.data_root;
+    return preferred;
   }
   if (platform === 'win32') return pathJoin(env.LOCALAPPDATA || pathJoin(home, 'AppData', 'Local'), 'Astrid Runtime');
   if (platform === 'darwin') return pathJoin(home, 'Library', 'Application Support', 'Astrid Runtime');
@@ -260,18 +270,26 @@ export function resolveRuntimeDataRoot({ platform = process.platform, env = proc
 export function resolveWorkspaceDiscoveryPath({ discovery, supportRoot, dataRoot, home, platform = process.platform, env = process.env }) {
   const path = platform === 'win32' ? win32 : undefined;
   const pathIsAbsolute = path?.isAbsolute ?? isAbsolute;
-  const selected = discovery?.trim();
-  if (selected) {
-    if (!pathIsAbsolute(selected)) throw new Error('ASTRID_WORKSPACE_DISCOVERY must be an absolute path');
-    return (path?.resolve ?? resolve)(selected);
+  const pathJoin = path?.join ?? join;
+  const pathResolve = path?.resolve ?? resolve;
+  const legacyDiscovery = discovery?.trim();
+  const legacySupportRoot = supportRoot?.trim();
+  const explicitRoot = dataRoot?.trim();
+  if (legacyDiscovery && !pathIsAbsolute(legacyDiscovery)) throw new Error('ASTRID_WORKSPACE_DISCOVERY must be an absolute path');
+  if (legacySupportRoot && !pathIsAbsolute(legacySupportRoot)) throw new Error('ASTRID_SUPPORT_ROOT must be an absolute path');
+  if (explicitRoot && !pathIsAbsolute(explicitRoot)) throw new Error('ASTRID_RUNTIME_DATA_ROOT must be an absolute path');
+  // Only --data-root / ASTRID_RUNTIME_DATA_ROOT (or the install record/default) selects the workspace.
+  // Legacy values may agree with that selection, but can no longer select a different one.
+  const selectedRoot = explicitRoot || resolveRuntimeDataRoot({ platform, env, home });
+  const canonical = (value) => { try { return realpathSync(value); } catch { return pathResolve(value); } };
+  const derivedDiscovery = pathJoin(selectedRoot, 'runtime', 'discovery.json');
+  if (legacySupportRoot && canonical(legacySupportRoot) !== canonical(selectedRoot)) {
+    throw new Error('ASTRID_SUPPORT_ROOT selects a different root than the selected data root; unset ASTRID_SUPPORT_ROOT and use --data-root or ASTRID_RUNTIME_DATA_ROOT');
   }
-  const roots = [supportRoot, dataRoot].map((value) => value?.trim()).filter(Boolean);
-  if (roots.some((value) => !pathIsAbsolute(value))) throw new Error('Runtime support root must be an absolute path');
-  const canonical = (value) => { try { return realpathSync(value); } catch { return (path?.resolve ?? resolve)(value); } };
-  if (roots.length === 2 && canonical(roots[0]) !== canonical(roots[1])) {
-    throw new Error('ASTRID_SUPPORT_ROOT and ASTRID_RUNTIME_DATA_ROOT select different roots');
+  if (legacyDiscovery && canonical(legacyDiscovery) !== canonical(derivedDiscovery)) {
+    throw new Error('ASTRID_WORKSPACE_DISCOVERY and ASTRID_RUNTIME_DATA_ROOT select different roots; unset ASTRID_WORKSPACE_DISCOVERY and use --data-root or ASTRID_RUNTIME_DATA_ROOT');
   }
-  return (path?.join ?? join)(roots[0] || resolveRuntimeDataRoot({ platform, env, home }), 'runtime', 'discovery.json');
+  return derivedDiscovery;
 }
 
 /** Quote one command path for the shell snippets shown to the person. */

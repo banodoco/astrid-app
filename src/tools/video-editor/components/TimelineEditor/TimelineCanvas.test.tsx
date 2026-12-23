@@ -1684,7 +1684,7 @@ describe('TimelineCanvas resize pending ops', () => {
 
     // A pointer entering anywhere inside the body reveals its label.
     fireEvent.pointerOver(scroller, { pointerType: 'mouse', clientX: 200, clientY: 24 });
-    expect(label.classList.contains('z-10')).toBe(true);
+    expect(label.classList.contains('z-30')).toBe(true);
     expect(label.classList.contains('h-[18px]')).toBe(true);
     expect(otherLabel.classList.contains('h-1')).toBe(true);
 

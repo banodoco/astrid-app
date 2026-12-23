@@ -603,7 +603,11 @@ import type { TrackDefinition } from '@/tools/video-editor/types/index.ts';
 import { DemoPreviewCaptureContext } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
 import type { DemoPreviewCaptureSlot } from '@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts';
 import { VideoEditorRuntimeProvider } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
-import { PANEL_TIMELINE } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { PANEL_TIMELINE, PANEL_INSPECTOR, PANEL_PREVIEW_STAGE } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import type { LayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
+import { usePanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { measurePanelDropRects, resolvePanelDropSlot } from '@/tools/video-editor/runtime/panelDragOperations.ts';
 
 /** Whether a page currently hosts the app's pane entry points (read outside the shell). */
 function paneControlsHosted(): boolean {
@@ -3156,4 +3160,123 @@ it('derives a mixed read-only target and declines media keyboard mutations', () 
   expect(__editorOps.handleSplitSelectedClip).not.toHaveBeenCalled();
   expect(__editorOps.setInspectorTarget).toHaveBeenCalledWith({ kind: 'selection', clipIds: ['clip-a', 'clip-b'], dataItems: __selectedDataItems });
   view.unmount(); __selectedClipIds = new Set(); __selectedDataItems = [];
+});
+
+// ---------------------------------------------------------------------------
+// Plan 24 R1.2 Slice 2 — the desktop stack rows render from registry order
+// ---------------------------------------------------------------------------
+/**
+ * A probe that reads the shell's *own* providers from inside them: the real
+ * panel registry and the real layout operations the production shell created.
+ * It is mounted through `renderPreviewOverlay`, so nothing here supplies a
+ * stand-in registry or injects layout state — the shell under test is the
+ * production `<TimelineEditorShellCore/>`.
+ */
+interface DesktopStackProbe {
+  registry: PanelSlotRegistryApi;
+  operations: LayoutOperations;
+}
+
+function ShellProviderProbe({ onReady }: { onReady: (probe: DesktopStackProbe) => void }) {
+  const registry = usePanelRegistry();
+  const operations = useLayoutOperations();
+  useEffect(() => {
+    onReady({ registry, operations });
+  });
+  return null;
+}
+
+describe('TimelineEditorShellCore — R1.2 desktop stack rows follow registry order', () => {
+  beforeEach(() => {
+    __clearRuntimeContext();
+    __deviceClass = 'desktop';
+    __assetPanels = [];
+    __editorPreferences = {
+      selectedRightPanelId: 'host:properties',
+      rightPanelLayoutSlotsByPanelId: {},
+      showDataLanes: false,
+    };
+  });
+
+  afterEach(() => {
+    __deviceClass = 'desktop';
+  });
+
+  it('swaps the stage and timeline grid rows on a movePanel reorder, keeping both hosts mounted', () => {
+    const probeRef: { current: DesktopStackProbe | null } = { current: null };
+    render(
+      <TimelineEditorShellCore
+        timelineId="test-timeline"
+        renderPreviewOverlay={() => (
+          <ShellProviderProbe onReady={(probe) => { probeRef.current = probe; }} />
+        )}
+      />,
+    );
+    const probe = probeRef.current;
+    expect(probe).not.toBeNull();
+
+    const stageRegion = document.querySelector<HTMLElement>('[data-panel-region="stage"]')!;
+    const timelineRegion = document.querySelector<HTMLElement>('[data-panel-region="timeline"]')!;
+    const grid = document.querySelector<HTMLElement>('main.video-editor-panel-grid')!;
+    // The declared default: the preview stage is the top region, the timeline the
+    // bottom one, exactly the grid the shell has always drawn.
+    expect(stageRegion.style.gridRow).toBe('1');
+    expect(timelineRegion.style.gridRow).toBe('3');
+
+    // A recorded box is a real track, so the template's order is observable too.
+    act(() => {
+      probe!.registry.setPanelSizeBox(PANEL_PREVIEW_STAGE, { width: 700, height: 400 });
+      probe!.registry.setPanelSizeBox(PANEL_TIMELINE, { width: 900, height: 300 });
+    });
+    const templateBefore = grid.style.gridTemplateRows;
+    expect(templateBefore).toContain('400px');
+    expect(templateBefore).toContain('300px');
+
+    const stageHost = probe!.registry.hostNode(PANEL_PREVIEW_STAGE);
+    const timelineHost = probe!.registry.hostNode(PANEL_TIMELINE);
+    expect(stageHost?.isConnected).toBe(true);
+    expect(timelineHost?.isConnected).toBe(true);
+
+    // The conversational / drag reorder: the same `movePanel` both run.
+    act(() => {
+      probe!.operations.movePanel(PANEL_TIMELINE, { before: PANEL_PREVIEW_STAGE });
+    });
+
+    // The rendered rows swap: the timeline region takes the top row and the
+    // preview stage the bottom, and the template is rebuilt in that same order
+    // (the top track carries the timeline's box, the bottom the stage's).
+    expect(timelineRegion.style.gridRow).toBe('1');
+    expect(stageRegion.style.gridRow).toBe('3');
+    const templateAfter = grid.style.gridTemplateRows;
+    expect(templateAfter).not.toBe(templateBefore);
+    expect(templateAfter.indexOf('300px')).toBeLessThan(templateAfter.indexOf('400px'));
+
+    // A move is a placement, never a remount: the same host nodes, still live.
+    expect(probe!.registry.hostNode(PANEL_PREVIEW_STAGE)).toBe(stageHost);
+    expect(probe!.registry.hostNode(PANEL_TIMELINE)).toBe(timelineHost);
+    expect(stageHost?.isConnected).toBe(true);
+    expect(timelineHost?.isConnected).toBe(true);
+  });
+
+  it('gives the inspector region a real measured box, resolved by intersection', () => {
+    render(<TimelineEditorShellCore timelineId="test-timeline" />);
+
+    const region = document.querySelector<HTMLElement>('[data-panel-region="inspector"]');
+    expect(region).not.toBeNull();
+    expect(region!.getAttribute('data-panel-drop-id')).toBe(PANEL_INSPECTOR);
+    // Not `display: contents`: the region carries its own box, sized to the
+    // dock's inspector body, so a browser measures a real allocation.
+    expect(region!.className).not.toContain('contents');
+    expect(region!.className).toContain('h-full');
+
+    // jsdom has no layout; supply the box a real renderer would produce for the
+    // region's own allocation and assert the release resolves it by intersection.
+    region!.getBoundingClientRect = () => new DOMRect(0, 0, 320, 600);
+    const rects = measurePanelDropRects(document);
+    const inspector = rects.find((rect) => rect.panelId === PANEL_INSPECTOR);
+    expect(inspector).toBeDefined();
+    expect(inspector!.width).toBeGreaterThan(0);
+    expect(inspector!.height).toBeGreaterThan(0);
+    expect(resolvePanelDropSlot(PANEL_TIMELINE, rects, { x: 5, y: 5 })).toBe(inspector);
+  });
 });

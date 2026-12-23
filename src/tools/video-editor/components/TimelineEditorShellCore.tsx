@@ -119,27 +119,40 @@ import {
 const THUMB_BAR_CIRCLE_CLASS = 'h-11 w-11 shrink-0 rounded-full border-border bg-card/95 text-muted-foreground shadow-sm hover:text-foreground';
 
 /**
- * R1.3 — the desktop preview/timeline grid rows, with each panel's own recorded
- * box as its real track. `fallbackRows` is the divider's own template (its drag
+ * R1.3/R1.2 — the desktop stack's grid rows, with each panel's own recorded box
+ * as its real track. `fallbackRows` is the divider's own template (its drag
  * state, or its maximized form); it stays in force for every panel that has no
  * recorded box, so a layout nobody resized is byte-for-byte what it was, and a
  * panel that was resized holds the height it was given instead of only
- * reporting a size class. The track order is the desktop grid's own: preview,
- * [activity], divider, timeline.
+ * reporting a size class. The first track is the stack's top region and the last
+ * is its bottom region, in the registry order the shell reads `topHeight` and
+ * `bottomHeight` from; the middle tracks are the divider and any activity region.
  */
 export function panelSplitRows(
   hasActivityRegion: boolean,
   fallbackRows: string,
-  previewHeight: number | null,
-  timelineHeight: number | null,
+  topHeight: number | null,
+  bottomHeight: number | null,
 ): string {
-  if (previewHeight === null && timelineHeight === null) return fallbackRows;
+  if (topHeight === null && bottomHeight === null) return fallbackRows;
   const tracks = fallbackRows.split(' ').filter((track) => track.length > 0);
-  const timelineIndex = hasActivityRegion ? 3 : 2;
-  if (previewHeight !== null) tracks[0] = `${previewHeight}px`;
-  if (timelineHeight !== null) tracks[timelineIndex] = `${timelineHeight}px`;
+  const bottomIndex = hasActivityRegion ? 3 : 2;
+  if (topHeight !== null) tracks[0] = `${topHeight}px`;
+  if (bottomHeight !== null) tracks[bottomIndex] = `${bottomHeight}px`;
   return tracks.join(' ');
 }
+
+/**
+ * R1.2 — the desktop stack's participating region panels, in their default
+ * order. The desktop grid reads them back in registry order (`panelIds`), so a
+ * `movePanel` reorder — a region drag or an agent utterance — rearranges the
+ * visible stack, not only the registry Map. The gallery and inspector join the
+ * stack in a later slice.
+ */
+const DESKTOP_STACK_PANEL_IDS: readonly string[] = Object.freeze([
+  PANEL_PREVIEW_STAGE,
+  PANEL_TIMELINE,
+]);
 
 /** Shared copy for the conflict dialog and its inline save bar. */
 const TIMELINE_CONFLICT_SENTENCE = 'Keep your changes, or switch to the latest version.';
@@ -772,15 +785,18 @@ function TimelineEditorShellCoreComponent({
     // own binding so none is mistaken for a preview player (RS1.6). Their host
     // nodes are materialised here, before any subscriber exists, so the first
     // host render finds them instead of creating them (and notifying) mid-render.
-    registry.register(PANEL_TIMELINE, {
-      componentId: ASTRID_TIMELINE.componentId,
-      version: ASTRID_TIMELINE.version,
-      binding: PANEL_BINDING_TIMELINE,
-    });
+    // R1.2 — the registration order is the desktop stack's default order, so the
+    // preview stage is declared before the timeline: a panel moved later (by a
+    // drag or an utterance) then swaps the two grid rows.
     registry.register(PANEL_PREVIEW_STAGE, {
       componentId: ASTRID_PREVIEW_STAGE.componentId,
       version: ASTRID_PREVIEW_STAGE.version,
       binding: PANEL_BINDING_STAGE,
+    });
+    registry.register(PANEL_TIMELINE, {
+      componentId: ASTRID_TIMELINE.componentId,
+      version: ASTRID_TIMELINE.version,
+      binding: PANEL_BINDING_TIMELINE,
     });
     registry.register(PANEL_PREVIEW_OVERLAY, {
       componentId: ASTRID_PREVIEW_OVERLAY.componentId,
@@ -854,8 +870,6 @@ function TimelineEditorShellCoreComponent({
   const panelSizeBox = useCallback((panelId: string): PanelSizeBox | null => (
     panelSnapshots.find((panel) => panel.panelId === panelId)?.sizeBox ?? null
   ), [panelSnapshots]);
-  const previewStageBox = panelSizeBox(PANEL_PREVIEW_STAGE);
-  const timelineBox = panelSizeBox(PANEL_TIMELINE);
   const inspectorBox = panelSizeBox(PANEL_INSPECTOR);
   const galleryBox = panelSizeBox(PANEL_GALLERY);
   // R1.3 — a resized gallery is that box, on its own mount point: the panel is
@@ -863,18 +877,39 @@ function TimelineEditorShellCoreComponent({
   const galleryBoxStyle = galleryBox
     ? { width: galleryBox.width, height: galleryBox.height }
     : undefined;
-  // R1.3 — the desktop grid rows, with a recorded panel box as its real track. A
-  // preview or timeline the artist resized (or an agent command resized) holds
-  // that height, so the mounted panel is really that tall; a panel with no
-  // recorded box keeps the fluid track the divider's own state produced.
+  // R1.2 — the desktop stack in registry order. The participating region panels
+  // (preview stage, timeline) are read in the order the registry holds them, so a
+  // `movePanel` reorder moves a region between the top and the bottom stack row,
+  // not only the registry Map.
+  const desktopStackOrder = useMemo(
+    () => panelIds.filter((id) => DESKTOP_STACK_PANEL_IDS.includes(id)),
+    [panelIds],
+  );
+  const topStackPanelId = desktopStackOrder[0] ?? PANEL_PREVIEW_STAGE;
+  const bottomStackPanelId = desktopStackOrder[desktopStackOrder.length - 1] ?? PANEL_TIMELINE;
+  // The two rows a stack region can occupy, in DOM order, with the divider (and
+  // any activity region) fixed between them.
+  const desktopStackRows = useMemo(
+    () => (hasActivityRegion ? [1, 4] : [1, 3]),
+    [hasActivityRegion],
+  );
+  /** The grid row a stack region occupies, in registry order; `fallback` for a
+   *  panel the stack never declared. */
+  const stackRowFor = (panelId: string, fallback: number): number => {
+    const index = desktopStackOrder.indexOf(panelId);
+    return index >= 0 && index < desktopStackRows.length ? desktopStackRows[index] : fallback;
+  };
+  // R1.3/R1.2 — the desktop grid rows, with a recorded panel box as its real
+  // track in stack order: the top region's box is the template's first track and
+  // the bottom region's is its last. A region with no recorded box keeps the
+  // fluid track the divider's own state produced; while the timeline is
+  // maximized the divider's own template stays in force and no recorded box pins
+  // a track that arrangement owns.
   const shellGridRows = panelSplitRows(
     hasActivityRegion,
     dividerGridTemplateRows,
-    // While the timeline is maximized the tracks are the maximized template,
-    // not a recorded box: which arrangement is on screen is the divider's own
-    // state, and a resize must not pin a track that arrangement owns.
-    isTimelineMaximized ? null : previewStageBox?.height ?? null,
-    isTimelineMaximized ? null : timelineBox?.height ?? null,
+    isTimelineMaximized ? null : panelSizeBox(topStackPanelId)?.height ?? null,
+    isTimelineMaximized ? null : panelSizeBox(bottomStackPanelId)?.height ?? null,
   );
   // RS1.6 — a preview host belongs only to a panel bound through the App's
   // `preview` binding. An entry another surface lazily created (the timeline
@@ -1274,7 +1309,15 @@ function TimelineEditorShellCoreComponent({
   /** A branch places this where the inspector belongs; the panel never moves
    *  with it. */
   const inspectorSlotNode = (
-    <div data-panel-region="inspector" data-panel-drop-id={PANEL_INSPECTOR} className="contents">
+    <div
+      data-panel-region="inspector"
+      data-panel-drop-id={PANEL_INSPECTOR}
+      // R1.2 — a real box, not `display: contents`: the region measures empty
+      // otherwise, so a release could only fall back to the nearest centre. It
+      // is sized to the dock's own allocation (its inspector body), so the box
+      // resolvePanelDropSlot reads is the region the artist sees.
+      className="relative h-full w-full min-h-0 min-w-0"
+    >
       <PanelRegionGrip panelId={PANEL_INSPECTOR} />
       <div ref={inspectorPanel?.slotRef} className="contents" />
     </div>
@@ -1714,7 +1757,7 @@ function TimelineEditorShellCoreComponent({
               </div>
             )}
 
-            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: '1' }}>
+            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: `${stackRowFor(PANEL_PREVIEW_STAGE, 1)}` }}>
               <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
               {/* RS1.9 — the preview overlay row and the preview panel are
                   hosted at shell scope; this branch only places them. */}
@@ -1739,7 +1782,7 @@ function TimelineEditorShellCoreComponent({
               </div>
             )}
 
-            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={{ gridRow: hasActivityRegion ? 4 : 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
+            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={{ gridRow: `${stackRowFor(PANEL_TIMELINE, hasActivityRegion ? 4 : 3)}`, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
               <PanelRegionGrip panelId={PANEL_TIMELINE} />
               {/* The timeline panel's mount point (RS1.9): the panel is hosted
                   at shell scope and moves in here. */}

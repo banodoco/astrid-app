@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { repairConfig } from '@/tools/video-editor/lib/migrate';
 import { serializeClipForDisk, serializeForDisk, validateSerializedConfig, withHeldClipSourceFields } from '@/tools/video-editor/lib/serialize';
-import { configToRows, rowsToConfig } from '@/tools/video-editor/lib/timeline-data';
+import { buildTimelineData, configToRows, rowsToConfig } from '@/tools/video-editor/lib/timeline-data';
 import { createDefaultTimelineConfig } from '@/tools/video-editor/lib/defaults';
 import {
   TIMELINE_POSTPROCESS_SHADER_APP_KEY,
@@ -11,6 +11,10 @@ import {
   validateTimelineConfigSnapshot,
 } from '@/tools/video-editor/lib/timeline-domain';
 import type { AssetRegistryEntry, ResolvedTimelineConfig, TimelineConfig, TimelineClip } from '@/tools/video-editor/types';
+import fixture from '../data/shotComposition.fixture.json';
+import { createShotCompositionAdapter } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
+import { resolveCanonicalComposition } from '@/tools/video-editor/data/canonicalCompositionState.ts';
+import { getClipTimelineDuration } from '@/tools/video-editor/lib/config-utils.ts';
 
 describe('video-editor serialization', () => {
   it.each([
@@ -1002,5 +1006,95 @@ describe('video-editor serialization', () => {
     ]);
     expect(pair.registry.assets['asset-dur']).toEqual({ file: 'video.mp4', duration: 6 });
     expect(pair.issues.every((i) => i.severity !== 'error')).toBe(true);
+  });
+
+  it('round-trips a projected authored-window cut through disk and reload without persisting storedOccurrenceDurationMs', async () => {
+    const graph = structuredClone(fixture);
+    const baseRevision = graph.shot_revisions.find((item) => item.shot_id === 'shot-alpha' && item.revision_id === 'rev-a')!;
+    const makeRevision = (shotId: string, revisionId: string) => {
+      const revision = structuredClone(baseRevision);
+      revision.shot_id = shotId;
+      revision.revision_id = revisionId;
+      revision.dependencies = [];
+      // Both revisions keep their full 3000 ms extent: only u2's occurrence row authors 2500.
+      revision.timing = { duration_ms: 3000 };
+      const timeline = revision.internal_timeline_revision.timeline as { clips: Array<Record<string, unknown>> };
+      timeline.clips = timeline.clips.map((clip) => ({ ...clip, duration_ms: 3000 }));
+      return revision;
+    };
+    graph.shot_revisions = [makeRevision('shot-u1', 'rev-u1'), makeRevision('shot-u2', 'rev-u2')];
+    const makeOccurrence = (id: string, shotId: string, revisionId: string, atMs: number, durationMs: number, ordinal: number) => ({
+      occurrence_id: id,
+      parent_document_id: 'document-primary',
+      shot_id: shotId,
+      revision_id: revisionId,
+      ordinal,
+      at_ms: atMs,
+      duration_ms: durationMs,
+      stable_deep_link: `project/project-001/document/document-primary/shot/${shotId}/revision/${revisionId}/occurrence/${id}`,
+      output_identity: `project/project-001/document/document-primary/occurrence/${id}/output/final-video`,
+    });
+    graph.occurrences = [
+      makeOccurrence('u1', 'shot-u1', 'rev-u1', 0, 3000, 0),
+      makeOccurrence('u2', 'shot-u2', 'rev-u2', 3000, 2500, 1),
+    ];
+    // The stored timeline and stored graph, as they sit on disk.
+    const storedTimeline: TimelineConfig = {
+      output: { resolution: '1920x1080', fps: 24, file: 'u.mp4' },
+      tracks: [{ id: 'video', kind: 'visual', label: 'Video' }],
+      clips: [],
+    };
+    const storedParent = JSON.stringify(storedTimeline);
+    const storedGraph = JSON.stringify(graph);
+    // The editor's load: the stored parent through buildTimelineData, the stored
+    // graph through the adapter's load, then the canonical projection over both.
+    const loadEditor = async (parentJson: string, graphJson: string) => {
+      const adapter = createShotCompositionAdapter({ load: async () => JSON.parse(graphJson) });
+      const composition = await adapter.load({ projectId: 'project-001', parentDocumentId: 'document-primary' });
+      const data = await buildTimelineData(JSON.parse(parentJson) as TimelineConfig, { assets: {} });
+      const resolution = resolveCanonicalComposition({
+        userId: null, hasShotClips: false, hasShotComposition: true,
+        composition, compositionError: null, baseConfig: data.resolvedConfig,
+      });
+      expect(resolution).toMatchObject({ source: 'canonical', status: 'ready', error: null });
+      return { composition, config: resolution.config! };
+    };
+    const framesOf = (config: ResolvedTimelineConfig, id: string) => {
+      const matches = config.clips.filter((candidate) => candidate.id === id);
+      expect(matches).toHaveLength(1);
+      return [Math.round(matches[0].at * 24), Math.round((matches[0].at + getClipTimelineDuration(matches[0])) * 24)];
+    };
+    const expectCut = (config: ResolvedTimelineConfig) => {
+      expect(framesOf(config, 'u1:alpha-video')).toEqual([0, 72]);
+      expect(framesOf(config, 'u1:alpha-audio')).toEqual([0, 72]);
+      expect(framesOf(config, 'u2:alpha-video')).toEqual([72, 132]);
+      expect(framesOf(config, 'u2:alpha-audio')).toEqual([72, 132]);
+    };
+
+    const first = await loadEditor(storedParent, storedGraph);
+    expectCut(first.config);
+    expect(first.config.clips.find((clip) => clip.id === 'u2:alpha-video')?.app?.canonicalTiming)
+      .toMatchObject({ storedOccurrenceDurationMs: 2500, occurrenceDurationMs: 2500 });
+
+    // Save: the projected config through the production disk serializer, and the graph as loaded.
+    const savedProjection = JSON.stringify(serializeForDisk(first.config, undefined, undefined, first.composition));
+    expect(savedProjection).not.toContain('storedOccurrenceDurationMs');
+    const savedGraph = JSON.stringify(first.composition.contract);
+    expect(savedGraph).not.toContain('storedOccurrenceDurationMs');
+
+    // Restore the saved projection through the production timeline loader: the cut is on disk.
+    const restored = await buildTimelineData(JSON.parse(savedProjection) as TimelineConfig, { assets: {} });
+    expectCut(restored.resolvedConfig);
+    expect(JSON.stringify(restored.config)).not.toContain('storedOccurrenceDurationMs');
+
+    // Reload the saved graph and re-project it: u2's row is still 2500 and the cut still shows.
+    const reloaded = await loadEditor(storedParent, savedGraph);
+    expect(reloaded.composition.contract.occurrences.find((row) => row.occurrence_id === 'u2')?.duration_ms).toBe(2500);
+    expect(reloaded.composition.occurrences.find((row) => row.occurrenceId === 'u2')?.durationMs).toBe(2500);
+    expectCut(reloaded.config);
+    expect(reloaded.config.clips.find((clip) => clip.id === 'u2:alpha-video')?.app?.canonicalTiming)
+      .toMatchObject({ occurrenceDurationMs: 2500 });
+    expect(JSON.stringify(serializeForDisk(reloaded.config, undefined, undefined, reloaded.composition)))
+      .toBe(savedProjection);
   });
 });

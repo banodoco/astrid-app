@@ -118,7 +118,9 @@ test('normal recovery check precedes selection and an up-to-date result is a no-
     editor: {},
     session: {},
     backendUpdate: async ({ action }) => { calls.push(`backend:${action.action}`); return { status: 'clean' }; },
-    selectTarget: async () => { calls.push('select'); return { upToDate: true }; },
+    selectTarget: async () => { calls.push('select'); return { upToDate: true, release: 2 }; },
+    // Both halves current: the installed backend is already at the target release.
+    backendRelease: async () => 2,
     preflight: async () => { calls.push('preflight'); },
     prepare: async () => { calls.push('prepare'); },
   });
@@ -220,7 +222,8 @@ test('the update path recovers with purpose "update"', async (t) => {
   const updater = createLocalUpdater({
     cwd: root.cwd, backend: { root: root.cwd }, editor: {}, session: {},
     backendUpdate: async ({ action }) => { actions.push(action); return { status: 'clean' }; },
-    selectTarget: async () => ({ upToDate: true }),
+    selectTarget: async () => ({ upToDate: true, release: 2 }),
+    backendRelease: async () => 2,
   });
   await updater();
   assert.deepEqual(actions, [{ action: 'recover', purpose: 'update' }]);
@@ -318,4 +321,84 @@ test('a recovery reply whose receipt did not update is not updated even with exi
   assert.equal(result.status, 'not-updated');
   assert.equal(result.exitCode, 3);
   assert.equal(result.message, lines.join('\n'));
+});
+
+/** A managed backend install under `root` whose selected version reports `release` (or none). */
+async function installBackend(root, { release, viaManifest = false } = {}) {
+  const versionRoot = join(root, 'versions', 'v1');
+  await mkdir(versionRoot, { recursive: true });
+  await writeFile(join(root, 'install.json'), JSON.stringify({ owner: 'haus.astrid.runtime', managed_by: null }));
+  await writeFile(join(root, 'current'), 'v1\n');
+  const record = { root: versionRoot, python: join(versionRoot, 'bin', 'python'), profile: join(versionRoot, 'profile.json'), env: {} };
+  if (release !== undefined && !viaManifest) record.identity = { release, managed_by: null };
+  await writeFile(join(versionRoot, 'version.json'), JSON.stringify(record));
+  if (release !== undefined && viaManifest) await writeFile(join(versionRoot, 'manifest.json'), JSON.stringify({ release }));
+}
+
+function currentAppUpdater({ cwd, backendRoot, calls, prepared, reply }) {
+  return createLocalUpdater({
+    cwd, backend: { root: backendRoot }, editor: { mode: 'local' }, session: { end: async () => {} },
+    backendUpdate: async ({ action }) => {
+      calls.push(`backend:${action.action}`);
+      return action.action === 'recover' ? { status: 'clean' } : reply;
+    },
+    selectTarget: async () => { calls.push('select'); return { manifest, oldSha: TARGET_SHA, targetSha: TARGET_SHA, release: 2, upToDate: true }; },
+    preflight: async () => { calls.push('preflight'); },
+    prepare: async () => { calls.push('prepare'); return prepared; },
+    release: async () => { calls.push('release'); },
+  });
+}
+
+test('App current but the installed backend is an older release: not up to date, the backend update runs', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const backendRoot = await mkdtemp(join(tmpdir(), 'astrid-runner-backend-')); t.after(() => rm(backendRoot, { recursive: true, force: true }));
+  await installBackend(backendRoot, { release: 1 });
+  const calls = [];
+  const prepared = await createApp(t, root.cwd);
+  const result = await currentAppUpdater({ cwd: root.cwd, backendRoot, calls, prepared,
+    reply: { status: 'complete', exitCode: 0, lines: ['Astrid updated: Release 1 → Release 2.'], outcome: { kind: 'updated', exit_code: 0 } } })();
+  assert.notEqual(result.status, 'up-to-date');
+  assert.ok(calls.includes('backend:update'), `backend update must run, calls: ${calls.join(',')}`);
+  assert.equal(result.status, 'updated');
+});
+
+test('App current but the backend release is only in its manifest and older: not up to date', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const backendRoot = await mkdtemp(join(tmpdir(), 'astrid-runner-backend-')); t.after(() => rm(backendRoot, { recursive: true, force: true }));
+  await installBackend(backendRoot, { release: 1, viaManifest: true });
+  const calls = [];
+  const prepared = await createApp(t, root.cwd);
+  const result = await currentAppUpdater({ cwd: root.cwd, backendRoot, calls, prepared,
+    reply: { status: 'complete', exitCode: 0, outcome: { kind: 'updated', exit_code: 0 } } })();
+  assert.notEqual(result.status, 'up-to-date');
+  assert.ok(calls.includes('backend:update'), `backend update must run, calls: ${calls.join(',')}`);
+});
+
+test('App current and the installed backend is the target release: up to date with no prepare and no backend update', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const backendRoot = await mkdtemp(join(tmpdir(), 'astrid-runner-backend-')); t.after(() => rm(backendRoot, { recursive: true, force: true }));
+  await installBackend(backendRoot, { release: 2 });
+  const calls = [];
+  const result = await currentAppUpdater({ cwd: root.cwd, backendRoot, calls,
+    reply: { status: 'complete', exitCode: 0, outcome: { kind: 'updated', exit_code: 0 } } })();
+  assert.equal(result.status, 'up-to-date');
+  assert.equal(result.message, 'Astrid is up to date.');
+  assert.deepEqual(calls, ['backend:recover', 'select']);
+});
+
+test('App current but the backend release cannot be read: never a false up to date; the backend transaction settles it', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const backendRoot = await mkdtemp(join(tmpdir(), 'astrid-runner-backend-')); t.after(() => rm(backendRoot, { recursive: true, force: true }));
+  await installBackend(backendRoot, {});
+  const calls = [];
+  const prepared = await createApp(t, root.cwd);
+  const result = await currentAppUpdater({ cwd: root.cwd, backendRoot, calls, prepared,
+    reply: { status: 'complete', exitCode: 0, outcome: { kind: 'updated', exit_code: 0 } } })();
+  assert.notEqual(result.status, 'up-to-date');
+  assert.ok(calls.includes('backend:update'), `backend update must run, calls: ${calls.join(',')}`);
+  // Unreadable is not "current": the Agent's own already-current receipt is what reports up to date.
+  const settled = await currentAppUpdater({ cwd: root.cwd, backendRoot, calls: [], prepared: await createApp(t, root.cwd),
+    reply: { status: 'complete', exitCode: 0, lines: ['Astrid is already up to date (Release 2). Nothing was changed.'], outcome: { kind: 'already-current', exit_code: 0 } } })();
+  assert.equal(settled.status, 'up-to-date');
+  assert.equal(settled.message, 'Astrid is already up to date (Release 2). Nothing was changed.');
 });

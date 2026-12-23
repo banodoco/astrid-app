@@ -25,6 +25,11 @@ import { emitTimelineSaveDiagnostic } from '../lib/timeline-diagnostics.ts';
 import { TimelineSaveError, TimelineVersionConflictError } from '../data/DataProvider.ts';
 import type { AssetRegistry, TimelineConfig } from '../types/index.ts';
 import { createTimelineLocalSaveHandoff, type TimelineSaveSource } from './timelineLocalSaveHandoff.ts';
+import fixture from '../data/shotComposition.fixture.json';
+import { createShotCompositionAdapter } from '../data/shotCompositionAdapter.ts';
+import { projectCanonicalComposition } from '../data/shotCompositionProjection.ts';
+import { getClipTimelineDuration } from '../lib/config-utils.ts';
+import type { ResolvedTimelineConfig } from '../types/index.ts';
 
 vi.mock('@/shared/components/ui/runtime/sonner.tsx', () => ({ toast: { error: vi.fn() } }));
 
@@ -1020,7 +1025,7 @@ it.each(['valid', 'missing owner', 'wrong owner', 'stale selection', 'child sele
   });
   const form = render(createElement(AstridElementParams, { clip: data.resolvedConfig.clips[0], registry: data.resolvedConfig.registry,
     onChange: patch => hook.result.current.handleSelectedClipChange(patch, propertyOwner.context) }));
-  act(() => fireEvent.change(screen.getByLabelText('Selected Segment Index'), { target: { value: '1' } }));
+  act(() => { fireEvent.change(screen.getByLabelText('Selected Segment Index'), { target: { value: '1' } }); fireEvent.click(screen.getByTestId('astrid-element-accept')); });
   if (control === 'stale head') {
     expect(captured).toBeDefined();
     await expect(captured).rejects.toThrow('Element parameter owner changed');
@@ -1094,6 +1099,155 @@ it.each(['valid', 'missing owner', 'wrong owner', 'stale selection', 'child sele
   expect((await env.outboxes.list(env.scope))[0].intents[0].payload).toEqual(stored.intents[1].payload);
   expect(env.handoff.canUndo()).toBe(false);
   await recovered.dispose();
+  form.unmount(); hook.unmount(); propertyOwner.context = null;
+  await env.session.dispose();
+});
+
+// PG-2a: two instances of the same `py_fixture` producer (a test fixture,
+// never an installed example). B's panel Accept drives the real PG-1 commit
+// path (handleSelectedClipChange -> saveElementParameterEdit -> handoff ->
+// outbox intent); the fake transport sits only at the network boundary.
+it.each(['accept', 'cancel', 'outdated'] as const)(
+  'edits one of two py_fixture instances through the real commit path: %s', async control => {
+  contractFixture.digest = CURRENT_V2_DIGEST;
+  const env = await environment(true, 'property', ['A', 'B']);
+  const textCard = buildAstridAgentElementContext({ astridEffects: ASTRID_EFFECT_CATALOG }).catalog
+    .find(item => item.id === 'text-card' && item.packId === 'rendering')!;
+  const pySchema = { title: 'Python square', properties: { size: { type: 'integer', title: 'Size' },
+    color: { type: 'array', items: { type: 'number' }, title: 'Color' } } };
+  const pyEntry = { ...textCard, id: 'py-square', label: 'Python square', kind: 'effect' as const, packId: 'py_fixture',
+    revision: `sha256:${'0'.repeat(64)}`, schema: pySchema };
+  delete (pyEntry as { defaults?: unknown }).defaults;
+  const context = buildAstridAgentElementContext({ admittedElements: [pyEntry] });
+  const element = { id: pyEntry.id, kind: pyEntry.kind, revision: pyEntry.revision, packId: pyEntry.packId };
+  const paramsA = { size: 20, color: [0, 0, 255, 128] };
+  const paramsB = { size: 30, color: [1, 2, 3, 4] };
+  let original = { ...env.source, config_version: 1 };
+  for (const [clipId, params] of [['A', paramsA], ['B', paramsB]] as const) {
+    const apply = { name: 'timeline.apply_element' as const, project: 'project-commit', timeline: 'timeline-commit', expected_version: 1,
+      clip_id: clipId, placement: 'clip' as const, element, params };
+    const next = { ...original, config: applyTimelineOperation(context, original.config, apply) };
+    await env.handoff.capture(next, { kind: 'element', config: original.config, registry: original.registry, clipId, operation: apply, context });
+    original = next;
+  }
+  const routes: ElementTimelineRoutes = { get: async () => original, save: vi.fn(async (_id, input) => {
+    await env.handoff.capture({ ...original, config: input.config as TimelineConfig, registry: input.registry as AssetRegistry }, {
+      kind: 'element', config: original.config, registry: original.registry, clipId: input.operation!.clip_id!, operation: input.operation!, context: input.context!,
+    });
+    original = { ...original, config: input.config as TimelineConfig };
+    return original;
+  }) };
+  const adapter = new AstridElementOperationAdapter(context, routes, 'project-commit', {
+    timelineId: 'timeline-commit', assertAuthority: () => {}, getHead: () => original.head,
+  });
+  const clipB = original.config.clips.find(clip => clip.id === 'B')!;
+  propertyOwner.context = { tool: 'video-editor', projectId: 'project-commit', projectSlug: 'project-commit', timelineId: 'timeline-commit', timelineName: null,
+    timelineSummary: { configVersion: 1, trackCount: 1, clipCount: 2, assetCount: 0, duration: 4 },
+    elementContext: { ...context, selectedClips: [{ id: 'B', trackId: 'V1', at: clipB.at, duration: 2, elementRef: element,
+      params: clipB.params, scope: 'parent-timeline' }] }, elementOperationAdapter: adapter };
+  propertyOwner.descriptors = [{ ...element, componentPath: 'rendering/python/square.py', schema: pySchema }];
+  const data = await buildTimelineData(original.config, original.registry);
+  data.head = original.head;
+  data.configVersion = 1;
+  const clipOf = (document: typeof env.initial.canonicalDocument, id: string) => JSON.stringify([
+    document.parent_revision.payload.config.clips.find((clip: { id: string }) => clip.id === id),
+    document.parent_revision.payload.clips.find((clip: { id: string }) => clip.id === id)]);
+  const beforeGesture = structuredClone(env.session.getDocument()) as unknown as typeof env.initial.canonicalDocument;
+  const serializedA = clipOf(beforeGesture, 'A');
+  expect(JSON.parse(serializedA)[0]).toMatchObject({ id: 'A', elementRef: element, params: paramsA });
+  expect(beforeGesture.parent_revision.payload.config.clips.find((clip: { id: string }) => clip.id === 'B')).toMatchObject({ elementRef: element, params: paramsB });
+  const intentsBefore = (await env.outboxes.list(env.scope))[0].intents.length;
+  expect(intentsBefore).toBe(2);
+  const eventBus = new TimelineEventBus();
+  let captured: Promise<void> | undefined;
+  eventBus.on('scheduleSave', () => { throw new Error('An element parameter edit must not take the generic save path'); });
+  const hook = renderHook(() => {
+    const commit = useTimelineCommit({ initialData: data, eventBus, lastSavedSignatureRef: { current: data.signature } });
+    return useClipEditing({ dataRef: commit.dataRef, resolvedConfig: commit.data?.resolvedConfig ?? null, selectedClipId: 'B',
+      selectedTrack: null, currentTime: 0, selectClip: vi.fn(), setSelectedTrackId: commit.setSelectedTrackId, applyEdit: (mutation, options) => {
+        if (options?.gestureBasis?.kind === 'element') {
+          adapter.updateContext(options.gestureBasis.context);
+          captured = saveElementParameterEdit(commit.dataRef.current!, mutation, options.gestureBasis, routes, 'timeline-commit', adapter.captureForTurn()).then(() => {});
+          void captured.catch(() => {});
+        } else commit.applyEdit(mutation, options);
+      } });
+  });
+  const panelFor = (clip: (typeof data.resolvedConfig.clips)[number]) => createElement(AstridElementParams, { clip, registry: data.resolvedConfig.registry,
+    onChange: patch => hook.result.current.handleSelectedClipChange(patch, propertyOwner.context) });
+  const resolvedB = data.resolvedConfig.clips.find(clip => clip.id === 'B')!;
+  const form = render(panelFor(resolvedB));
+  // Inspecting and staging invoke nothing and commit nothing.
+  act(() => { fireEvent.change(screen.getByLabelText('Size'), { target: { value: '42' } }); });
+  expect(captured).toBeUndefined();
+  if (control === 'outdated') form.rerender(panelFor({ ...resolvedB, params: { ...resolvedB.params, size: 77 } }));
+  act(() => { fireEvent.click(screen.getByTestId(control === 'cancel' ? 'astrid-element-cancel' : 'astrid-element-accept')); });
+  if (control !== 'accept') {
+    expect(captured).toBeUndefined();
+    expect(routes.save).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(env.session.getDocument()).toEqual(beforeGesture);
+    expect((await env.outboxes.list(env.scope))[0].intents).toHaveLength(intentsBefore);
+    expect(clipOf(env.session.getDocument() as unknown as typeof beforeGesture, 'A')).toBe(serializedA);
+    // Cancel discards the draft; a refused Accept rebases it to the current values and says so.
+    expect((screen.getByLabelText('Size') as HTMLInputElement).value).toBe(control === 'cancel' ? '30' : '77');
+    if (control === 'outdated') expect(screen.getByTestId('astrid-element-refused').textContent).toBe('The graphic changed; your edit was not applied.');
+    else expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+    expect(env.send).not.toHaveBeenCalled();
+    form.unmount(); hook.unmount();
+    await env.session.dispose();
+    return;
+  }
+  expect(captured).toBeDefined();
+  await captured;
+  expect(routes.save).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('astrid-element-refused')).toBeNull();
+  const [stored] = await env.outboxes.list(env.scope);
+  // Exactly one new intent, addressing B only.
+  expect(stored.intents).toHaveLength(intentsBefore + 1);
+  const intent = stored.intents[intentsBefore].payload.documentIntent as { changes: Array<{ op: string; ref: string; path: string[]; before: { state: string; value?: unknown }; value: unknown }> };
+  expect(intent.changes).toEqual([{ op: 'set', ref: 'parent', path: ['clips', 'id:B', 'params', 'size'],
+    before: { state: 'present', value: 30 }, value: 42 }]);
+  expect(JSON.stringify(intent.changes)).not.toContain('id:A');
+  const after = env.session.getDocument() as unknown as typeof beforeGesture;
+  expect(after.parent_revision.payload.config.clips.find((clip: { id: string }) => clip.id === 'B').params).toEqual({ ...paramsB, size: 42 });
+  // A's params, pinned revision and row are byte-identical.
+  expect(clipOf(after, 'A')).toBe(serializedA);
+  // The inverse (each change's `before`) restores B, and only B, exactly.
+  const inverted = structuredClone(after);
+  for (const change of intent.changes) {
+    expect(change.op).toBe('set');
+    const [collection, selector, ...rest] = change.path;
+    const target = (inverted.parent_revision.payload.config[collection] as Array<Record<string, unknown>>).find(clip => `id:${String(clip.id)}` === selector)!;
+    const leaf = rest.pop()!;
+    const owner = rest.reduce<Record<string, unknown>>((node, key) => node[key] as Record<string, unknown>, target);
+    if (change.before.state === 'present') owner[leaf] = change.before.value; else delete owner[leaf];
+  }
+  expect(JSON.stringify(inverted.parent_revision.payload.config.clips)).toBe(JSON.stringify(beforeGesture.parent_revision.payload.config.clips));
+  // The body the provider would receive for B's edit carries exactly that
+  // one patch: the two earlier apply intents are acknowledged first, then the
+  // fake transport at the network boundary records B's request.
+  env.prepareDisplay.mockImplementation(async basis => ({ document: toOutboxJson(basis.canonicalDocument), adopt() {} }));
+  const sent: Parameters<Transport>[] = [];
+  const client = new WorkspaceClient('http://runtime.test', 'token', async (...args) => {
+    sent.push(args);
+    throw new Error('Lost acknowledgement');
+  });
+  for (let index = 0; index < intentsBefore; index += 1) {
+    env.send.mockImplementationOnce(async () => {
+      const response = acceptedCommit({ revision_id: `r${index + 1}`, publication_id: `p${index + 1}` }, { revision_id: `r${index}`, publication_id: `p${index}` });
+      response.data.canonical_document = structuredClone(stored.intents[index].payload.after) as unknown as typeof env.initial.canonicalDocument;
+      response.data.canonical_document.parent_revision.revision_id = `r${index + 1}`;
+      return { response, accepted: { revisionId: `r${index + 1}`, publicationId: `p${index + 1}` }, canonicalDocument: response.data.canonical_document,
+        receipt: response.receipt, graph: {} };
+    });
+  }
+  env.send.mockImplementation((request, key) => client.commitTimeline(env.scope.projectId, env.scope.timelineId, request, key));
+  await expect(env.session.flush()).rejects.toThrow('unacknowledged');
+  expect(sent).toHaveLength(1);
+  const body = JSON.parse(new TextDecoder().decode(sent[0][3])) as { base_revision_id: string; commands: unknown[]; steps: Array<{ patch: unknown }> };
+  expect(body.base_revision_id).toBe(`r${intentsBefore}`);
+  expect(body.commands).toEqual([{ schema_version: 1, op: 'doc.patch', version: '1', select: null, created: [], args: { changes: intent.changes } }]);
+  expect(body.steps.map(step => step.patch)).toEqual([intent.changes]);
   form.unmount(); hook.unmount(); propertyOwner.context = null;
   await env.session.dispose();
 });
@@ -1411,8 +1565,7 @@ it('does not write placement migrations for a no-op', async () => {
   await env.session.dispose();
 });
 
-it.each(['fit', 'x', 'y', 'width', 'height', 'track.fit', 'track.scale'])
-  ('treats omitted %s as a partial view on no-op and unrelated edit', async omitted => {
+it.each(['fit', 'x', 'y', 'width', 'height', 'track.fit', 'track.scale'])('treats omitted %s as a partial view on no-op and unrelated edit', async omitted => {
     const env = await environment(false, 'property', ['authored'], { cropRegressionFixture: true, positionedRegressionFixture: true }, {
       key: 'media', registry: { assets: { media: { file: 'a.png', type: 'image/png', resolution: '1920x1080' } } },
     });
@@ -1434,3 +1587,269 @@ it.each(['fit', 'x', 'y', 'width', 'height', 'track.fit', 'track.scale'])
     expect(stored.intents[0].payload.documentIntent).not.toHaveProperty('merge');
     await env.session.dispose();
   });
+
+describe('occurrence-window gesture', () => {
+  const displayHeadOf = (basis: { head: { revisionId: string; publicationId: string } }) => ({
+    projectId: 'project-commit', timelineId: 'timeline-commit',
+    headRevisionId: basis.head.revisionId, headPublicationId: basis.head.publicationId,
+  });
+
+  async function occurrenceEnvironment(options: { projected?: boolean; accepting?: boolean } = {}) {
+    const head = { projectId: 'project-commit', timelineId: 'timeline-commit', headRevisionId: 'r0', headPublicationId: 'p0' };
+    const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' }, { revision_id: 'r0', publication_id: 'p0' }, { children: false }).data.canonical_document;
+    const occurrenceRow = (id: string, revisionId: string, atMs: number, ordinal: number) => ({
+      occurrence_id: id, shot_id: `shot-${revisionId}`, shot_revision_id: revisionId, revision_id: revisionId,
+      placement: { start_ms: atMs, track: 'v1' }, track: 'v1', at_ms: atMs, duration_ms: 3000, ordinal,
+      source_offset: 0, speed: 1,
+    });
+    const occurrences = [occurrenceRow('u1', 'rev-u1', 0, 0), occurrenceRow('u2', 'rev-u2', 3000, 1)];
+    const projectedClip = (id: string) => ({
+      id: `${id}:alpha-video`, track: 'v1', at: id === 'u1' ? 0 : 3, hold: 3, clipType: 'media', asset: 'asset-video',
+      from: 0, to: 3, speed: 1,
+      app: { canonical: { occurrenceId: id, rawClipId: 'alpha-video', clipRef: `occurrence:${id}/clip:alpha-video` } },
+    });
+    const config = {
+      output: { resolution: '1920x1080', fps: 24, file: 'u.mp4' },
+      tracks: [{ id: 'v1', kind: 'visual', label: 'Video' }, { id: 'v2', kind: 'visual', label: 'Spare' }],
+      clips: [
+        ...(options.projected ? [projectedClip('u1'), projectedClip('u2')] : []),
+        { id: 'parent-clip', track: 'v2', at: 0, hold: 2, clipType: 'hold' },
+      ],
+    };
+    const registry = { assets: { 'asset-video': { file: 'alpha.mp4', type: 'video/mp4', duration: 3 } } };
+    document.parent_revision.payload = { config: structuredClone(config), registry: structuredClone(registry), occurrences } as never;
+    for (const occurrence of occurrences) {
+      const shotPayload = { name: 'Shot', internal_timeline_revision_id: `internal-${occurrence.occurrence_id}`, timing: { duration_ms: 3000 }, assets: [] };
+      const internalPayload = {
+        tracks: [{ id: 'video', kind: 'visual', label: 'Video' }, { id: 'audio', kind: 'audio', label: 'Audio' }],
+        clips: [
+          { id: 'alpha-video', track: 'video', at: 0, hold: 3, clipType: 'media', asset: 'asset-video', from: 0, to: 3, speed: 1 },
+          { id: 'alpha-audio', track: 'audio', at: 0, hold: 3, clipType: 'media', asset: 'asset-audio', from: 0, to: 3, speed: 1 },
+        ],
+      };
+      const shot = { shot_id: occurrence.shot_id, revision_id: occurrence.shot_revision_id, internal_timeline_revision_id: `internal-${occurrence.occurrence_id}`,
+        content_digest: fixtureDigest(shotPayload), payload: shotPayload };
+      const internal = { timeline_id: `internal-timeline-${occurrence.occurrence_id}`, revision_id: `internal-${occurrence.occurrence_id}`,
+        content_digest: fixtureDigest(internalPayload), payload: internalPayload };
+      document.shot_revisions.push(shot as never);
+      document.internal_timeline_revisions.push(internal as never);
+      document.dependency_manifest.shots.push({ shot_id: shot.shot_id, revision_id: shot.revision_id, internal_timeline_revision_id: shot.internal_timeline_revision_id, content_digest: shot.content_digest });
+      document.dependency_manifest.internal_timelines.push({ timeline_id: internal.timeline_id, revision_id: internal.revision_id, content_digest: internal.content_digest });
+    }
+    document.parent_revision.content_digest = fixtureDigest(document.parent_revision.payload);
+    const built = await buildTimelineData({ ...structuredClone(config), ...withDefaultTimelineOutput(structuredClone(config) as never) } as unknown as TimelineConfig, structuredClone(registry));
+    const source: TimelineSaveSource = { config: built.config, registry: built.registry, head };
+    const historyEntry = (publication: string, revision: string, previous: { publication_id: string; revision_id: string } | null, intent: string) => ({
+      publication_id: publication, revision_id: revision, previous, publisher: 'actor', intent,
+      records: { schema_version: 1, commands: [], steps: [], undo_of: [], undo_steps: null, restored_from: null },
+    });
+    type Basis = { head: { revisionId: string; publicationId: string }; canonicalDocument: typeof document; history?: unknown };
+    let durable: Basis = { head: { revisionId: 'r0', publicationId: 'p0' }, canonicalDocument: document,
+      ...(options.accepting ? { history: { items: [], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } } } : {}) };
+    let acceptedSource: TimelineSaveSource | undefined;
+    let counter = 0;
+    const send = vi.fn(async (request: import('@/integrations/runtime/timeline-commit-types.ts').CommitRequest, key: string) => {
+      if (!options.accepting) throw new Error('no send expected');
+      counter++;
+      const next = structuredClone(durable.canonicalDocument);
+      const payload = next.parent_revision.payload as unknown as { occurrences: Array<Record<string, unknown>> };
+      for (const command of request.commands) {
+        if (command.op === 'doc.patch') {
+          for (const change of (command.args as { changes: Array<Record<string, unknown>> }).changes) {
+            const path = change.path as string[];
+            if (change.op === 'set' && path[0] === 'occurrences') {
+              payload.occurrences.find(row => row.occurrence_id === path[1].slice('occurrence_id:'.length))!.duration_ms = change.value;
+            }
+          }
+        } else if (command.op === 'timeline.inverse') {
+          payload.occurrences.find(row => row.occurrence_id === 'u2')!.duration_ms = 3000;
+        }
+      }
+      const headPin = { revisionId: `r${counter}`, publicationId: `p${counter}` };
+      next.parent_revision.revision_id = headPin.revisionId;
+      next.parent_revision.content_digest = fixtureDigest(next.parent_revision.payload);
+      const previousItems = ((durable.history as { items: unknown[] } | undefined)?.items ?? []) as Array<Record<string, unknown>>;
+      const previousHead = previousItems.length
+        ? { publication_id: previousItems.at(-1)!.publication_id as string, revision_id: previousItems.at(-1)!.revision_id as string }
+        : { publication_id: 'p0', revision_id: 'r0' };
+      const items = previousItems.length ? previousItems : [historyEntry('p0', 'r0', null, 'bootstrap')];
+      const history = { items: [...items, historyEntry(headPin.publicationId, headPin.revisionId, previousHead, 'recorded')],
+        next_cursor: null, head: { revision_id: headPin.revisionId, publication_id: headPin.publicationId } };
+      durable = { head: headPin, canonicalDocument: next, history };
+      const acceptedConfig = (next.parent_revision.payload as unknown as { config: TimelineConfig }).config;
+      const acceptedBuilt = await buildTimelineData(
+        { ...structuredClone(acceptedConfig), ...withDefaultTimelineOutput(structuredClone(acceptedConfig) as never) } as unknown as TimelineConfig,
+        structuredClone((next.parent_revision.payload as unknown as { registry: AssetRegistry }).registry));
+      acceptedSource = { config: acceptedBuilt.config, registry: acceptedBuilt.registry, head: displayHeadOf(durable) };
+      const response = acceptedCommit({ revision_id: headPin.revisionId, publication_id: headPin.publicationId },
+        { revision_id: 'r0', publication_id: 'p0' }, { commands: request.commands });
+      response.data.canonical_document = next;
+      response.data.document_digest = fixtureDigest(next);
+      response.receipt.idempotency_key = key;
+      response.receipt.result = response.data;
+      return { response, accepted: headPin, canonicalDocument: next, graph: {}, receipt: response.receipt };
+    });
+    const initial = structuredClone(durable) as typeof durable & { history?: unknown };
+    const scope = { realmId: 'realm', actorId: 'actor', projectId: head.projectId, timelineId: head.timelineId };
+    const outboxes = createCommitOutbox({ indexedDB: createFakeIndexedDB(), exclusiveLock: async (_key, work) => work() });
+    const session = await createLocalSaveSession({ scope, initial: initial as never, document: toOutboxJson(document), outboxes, send,
+      loadLatest: async () => structuredClone(durable) as never, changed: vi.fn(),
+      prepareDisplay: async basis => ({ document: toOutboxJson(basis.canonicalDocument), adopt() {} }) } as never);
+    const receipt = vi.fn((basis: Basis) => ({ source: acceptedSource ?? source, receipt: { configVersion: 2, head: displayHeadOf(basis) } }));
+    const handoff = createTimelineLocalSaveHandoff({ initial: initial as never, source, session,
+      adopted: receipt as never, ...(options.accepting ? { loadHistory: async () => structuredClone(durable) as never } : {}) });
+    const changesOf = (payload: { documentIntent?: Record<string, unknown> }) => {
+      const intent = payload.documentIntent as { changes?: unknown; patch?: { changes: unknown } } | undefined;
+      return intent?.changes ?? intent?.patch?.changes;
+    };
+    return { source, initial, scope, outboxes, send, session, receipt, handoff, durable: () => structuredClone(durable),
+      acceptedSource: () => structuredClone(acceptedSource!), changesOf };
+  }
+  type OccurrenceEnv = Awaited<ReturnType<typeof occurrenceEnvironment>>;
+  const windowBasis = (env: OccurrenceEnv, occurrenceId: string, durationMs: number, clipId?: string) => ({
+    kind: 'occurrence-window' as const, occurrenceId, durationMs, ...(clipId ? { clipId } : {}),
+    config: env.source.config, registry: env.source.registry,
+  });
+
+  it('emits one set on the selected occurrence window', async () => {
+    const env = await occurrenceEnvironment();
+    await env.handoff.capture(structuredClone(env.source), windowBasis(env, 'u2', 2500));
+    const [stored] = await env.outboxes.list(env.scope);
+    expect(stored.intents).toHaveLength(1);
+    expect(env.changesOf(stored.intents[0].payload)).toEqual([
+      { op: 'set', ref: 'parent', path: ['occurrences', 'occurrence_id:u2', 'duration_ms'], before: { state: 'present', value: 3000 }, value: 2500 },
+    ]);
+    const payload = env.session.getDocument().parent_revision.payload as unknown as { occurrences: Array<Record<string, unknown>>; config: TimelineConfig };
+    expect(payload.occurrences.find(row => row.occurrence_id === 'u2')!.duration_ms).toBe(2500);
+    expect(payload.occurrences.find(row => row.occurrence_id === 'u1')!.duration_ms).toBe(3000);
+    expect(payload.config.clips).toEqual((env.initial.canonicalDocument.parent_revision.payload as unknown as { config: TimelineConfig }).config.clips);
+    await env.session.dispose();
+  });
+
+  it('a cancelled window (unchanged duration) sends nothing', async () => {
+    const env = await occurrenceEnvironment();
+    await env.handoff.capture(structuredClone(env.source), windowBasis(env, 'u2', 3000));
+    expect((await env.outboxes.list(env.scope))[0].intents).toEqual([]);
+    expect(env.session.getDocument()).toEqual(env.initial.canonicalDocument);
+    expect(env.send).not.toHaveBeenCalled();
+    await env.session.dispose();
+  });
+
+  it('refuses a stale basis before writing', async () => {
+    const env = await occurrenceEnvironment();
+    const stale = windowBasis(env, 'u2', 2500);
+    stale.config = structuredClone(stale.config);
+    stale.config.clips.find(clip => clip.id === 'parent-clip')!.at = 9;
+    await expect(env.handoff.capture(structuredClone(env.source), stale)).rejects.toThrow('The timeline changed while you were editing');
+    expect((await env.outboxes.list(env.scope))[0].intents).toEqual([]);
+    expect(env.session.getDocument()).toEqual(env.initial.canonicalDocument);
+    await env.session.dispose();
+  });
+
+  it('refuses selecting u1 against u2\'s basis, and accepts the matching selection', async () => {
+    const env = await occurrenceEnvironment({ projected: true });
+    await expect(env.handoff.capture(structuredClone(env.source),
+      windowBasis(env, 'u2', 2500, 'u1:alpha-video'))).rejects.toThrow('different shot than the one selected');
+    expect((await env.outboxes.list(env.scope))[0].intents).toEqual([]);
+    await env.handoff.capture(structuredClone(env.source), windowBasis(env, 'u2', 2500, 'u2:alpha-video'));
+    const [stored] = await env.outboxes.list(env.scope);
+    expect(env.changesOf(stored.intents[0].payload)).toEqual([
+      { op: 'set', ref: 'parent', path: ['occurrences', 'occurrence_id:u2', 'duration_ms'], before: { state: 'present', value: 3000 }, value: 2500 },
+    ]);
+    await env.session.dispose();
+  });
+
+  it.each([2500.5, 0, -500])('refuses a non-integer or non-positive window %s before writing', async durationMs => {
+    const env = await occurrenceEnvironment();
+    await expect(env.handoff.capture(structuredClone(env.source),
+      windowBasis(env, 'u2', durationMs))).rejects.toThrow('whole number of milliseconds');
+    expect((await env.outboxes.list(env.scope))[0].intents).toEqual([]);
+    expect(env.session.getDocument()).toEqual(env.initial.canonicalDocument);
+    expect(env.send).not.toHaveBeenCalled();
+    await env.session.dispose();
+  });
+
+  it('keeps ordinary parent trim output unchanged beside the occurrence branch', async () => {
+    const env = await occurrenceEnvironment();
+    const next = structuredClone(env.source);
+    next.config.clips.find(clip => clip.id === 'parent-clip')!.hold = 3;
+    await env.handoff.capture(next, { kind: 'trim', clipId: 'parent-clip', patch: { hold: 3 },
+      config: env.source.config, registry: env.source.registry });
+    const [stored] = await env.outboxes.list(env.scope);
+    expect(env.changesOf(stored.intents[0].payload)).toEqual([
+      { op: 'set', ref: 'parent', path: ['config', 'clips', 'id:parent-clip', 'hold'], before: { state: 'present', value: 2 }, value: 3 },
+    ]);
+    await env.session.dispose();
+  });
+
+  it('round trip: acceptance becomes the head, a later track label leaves u2 alone, and projection shows [72,132)', async () => {
+    contractFixture.digest = CURRENT_V2_DIGEST;
+    const env = await occurrenceEnvironment({ accepting: true });
+    await env.handoff.capture(structuredClone(env.source), windowBasis(env, 'u2', 2500));
+    await expect(env.handoff.flush()).resolves.toMatchObject({ head: { headRevisionId: 'r1', headPublicationId: 'p1' } });
+    const acceptedDocument = env.durable().canonicalDocument;
+    const acceptedSource = env.acceptedSource();
+    const labelled = structuredClone(acceptedSource);
+    labelled.config.tracks!.find(track => track.id === 'v2')!.label = 'Renamed';
+    await env.handoff.capture(labelled, { kind: 'track-label', trackId: 'v2', label: 'Renamed',
+      config: acceptedSource.config, registry: acceptedSource.registry });
+    const [stored] = await env.outboxes.list(env.scope);
+    const changes = env.changesOf(stored.intents.at(-1)!.payload) as Array<Record<string, unknown>>;
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ op: 'set', path: ['config', 'tracks', 'id:v2', 'label'], value: 'Renamed' });
+    expect(JSON.stringify(changes)).not.toContain('occurrences');
+    const payload = env.session.getDocument().parent_revision.payload as unknown as { occurrences: Array<Record<string, unknown>> };
+    expect(payload.occurrences.find(row => row.occurrence_id === 'u2')!.duration_ms).toBe(2500);
+
+    const graph = structuredClone(fixture);
+    const baseRevision = graph.shot_revisions.find(item => item.shot_id === 'shot-alpha' && item.revision_id === 'rev-a')!;
+    const makeRevision = (shotId: string, revisionId: string) => {
+      const revision = structuredClone(baseRevision);
+      revision.shot_id = shotId;
+      revision.revision_id = revisionId;
+      revision.dependencies = [];
+      revision.timing = { duration_ms: 3000 };
+      const timeline = revision.internal_timeline_revision.timeline as { clips: Array<Record<string, unknown>> };
+      timeline.clips = timeline.clips.map(clip => ({ ...clip, duration_ms: 3000 }));
+      return revision;
+    };
+    const acceptedOccurrences = (acceptedDocument.parent_revision.payload as unknown as { occurrences: Array<Record<string, unknown>> }).occurrences;
+    graph.shot_revisions = [makeRevision('shot-rev-u1', 'rev-u1'), makeRevision('shot-rev-u2', 'rev-u2')];
+    graph.occurrences = acceptedOccurrences.map((row, ordinal) => ({
+      occurrence_id: row.occurrence_id as string, parent_document_id: 'document-primary',
+      shot_id: row.shot_id as string, revision_id: row.revision_id as string, ordinal,
+      at_ms: row.at_ms as number, duration_ms: row.duration_ms as number,
+      stable_deep_link: `project/project-001/document/document-primary/shot/${row.shot_id as string}/revision/${row.revision_id as string}/occurrence/${row.occurrence_id as string}`,
+      output_identity: `project/project-001/document/document-primary/occurrence/${row.occurrence_id as string}/output/final-video`,
+    }));
+    const composition = createShotCompositionAdapter({ load: async () => graph }).prepare(graph);
+    const base = { output: { resolution: '1920x1080', fps: 24, file: 'u.mp4' },
+      tracks: [{ id: 'video', kind: 'visual', label: 'Video' }], clips: [], registry: {} } as unknown as ResolvedTimelineConfig;
+    const projection = projectCanonicalComposition(composition, base);
+    const framesOf = (id: string) => {
+      const clip = projection.config.clips.find(candidate => candidate.id === id)!;
+      return [Math.round(clip.at * 24), Math.round((clip.at + getClipTimelineDuration(clip)) * 24)];
+    };
+    expect(framesOf('u1:alpha-video')).toEqual([0, 72]);
+    expect(framesOf('u2:alpha-video')).toEqual([72, 132]);
+    expect(framesOf('u2:alpha-audio')).toEqual([72, 132]);
+    await env.session.dispose();
+  });
+
+  it('undo after acceptance sends one timeline.inverse naming the occurrence publication', async () => {
+    contractFixture.digest = CURRENT_V2_DIGEST;
+    const env = await occurrenceEnvironment({ accepting: true });
+    await env.handoff.capture(structuredClone(env.source), windowBasis(env, 'u2', 2500));
+    await env.handoff.flush();
+    expect(env.handoff.canUndo()).toBe(true);
+    const sendsBefore = env.send.mock.calls.length;
+    await env.handoff.undo();
+    const undoRequests = env.send.mock.calls.slice(sendsBefore).map(([request]) => request)
+      .filter(request => request.commands.some(command => command.op === 'timeline.inverse'));
+    expect(undoRequests).toHaveLength(1);
+    expect(undoRequests[0].commands).toEqual([
+      expect.objectContaining({ op: 'timeline.inverse', args: { publications: ['p1'] } }),
+    ]);
+    await env.session.dispose();
+  });
+});

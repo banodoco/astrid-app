@@ -140,7 +140,9 @@ it.each([
     expect(screen.getAllByRole('button', { name: /Copy command/ }).length).toBeGreaterThan(0);
     expect(requests.filter((request) => request.url.endsWith('/v1/update') && request.method === 'POST')).toHaveLength(0);
   } else {
-    expect(await screen.findByRole('heading', { name: 'Update Astrid' })).toBeInTheDocument();
+    // Settled card: release 3 is behind served 4 and predates in-page self-update, so the resolver's
+    // too-old notice (command guidance, no Update now) is the heading once the direction is known.
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'An earlier version is ready' })).toBeInTheDocument());
     await waitFor(() => expect(requests.some((request) => request.url.endsWith('/v1/update/status'))).toBe(true));
     expect(screen.queryByRole('button', { name: 'Update now' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Copy instructions for your agent' }).length).toBeGreaterThan(0);

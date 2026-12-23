@@ -3,6 +3,7 @@ import { RUNTIME_CLIENT_SCOPES } from './client.ts';
 import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from './contract-metadata.ts';
 import { RuntimeDataProvider } from './dataProvider.ts';
 import { resolveRuntimeProjectId } from './resolveProjectSelector.ts';
+import { withoutExpectedAuthority } from '@/test/fakeWorkspaceRuntime.ts';
 
 const CANONICAL = '811a657af5fe43e4b2b48a670de1f3e8';
 const SLUG = 'almost-ready';
@@ -13,10 +14,12 @@ const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
 function runtimeTransport() {
   const ok = (body: unknown) => ({ status: 200, headers: {}, body: json(body) });
   return async (method: string, path: string) => {
-    if (path === '/v1/health') return ok({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: 'ri' });
+    // Authority-bound reads carry `expected_authority`; match the path without it.
+    const route = withoutExpectedAuthority(path);
+    if (path === '/v1/health') return ok({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: 'ri', runtime_session_id: 'rs' });
     if (path === '/v1/handshake') return ok({ protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, session_id: 's', actor_id: 'astrid-product-connector', realm_id: 'r', scopes: RUNTIME_CLIENT_SCOPES, capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] });
     if (path === '/v1/realm') return ok({ realm_id: 'r', display_name: 'x', version: 1, created_at: '2026-09-11T00:00:00Z' });
-    const project = /^\/v1\/projects\/([^/]+)$/.exec(path);
+    const project = /^\/v1\/projects\/([^/]+)$/.exec(route);
     if (method === 'GET' && project) {
       const selector = decodeURIComponent(project[1]);
       if (selector !== CANONICAL && selector !== SLUG) {

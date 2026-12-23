@@ -644,6 +644,7 @@ function makeL04Transport() {
           schema_digest: RUNTIME_SCHEMA_DIGEST,
           runtime_epoch: 1,
           runtime_instance_id: "runtime-instance-l04",
+          runtime_session_id: "runtime-session-l04",
         });
       if (path === "/v1/handshake")
         return response({

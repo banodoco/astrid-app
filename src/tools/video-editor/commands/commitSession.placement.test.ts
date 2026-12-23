@@ -14,6 +14,7 @@ import { createCommitOutbox } from './commitOutbox.ts';
 import { createTimelineCommandSession } from './commitSession.ts';
 import { createShotCompositionAdapter } from '../data/shotCompositionAdapter.ts';
 import { projectCanonicalComposition } from '../data/shotCompositionProjection.ts';
+import { withoutExpectedAuthority } from '@/test/fakeWorkspaceRuntime.ts';
 
 vi.mock('@/integrations/runtime/client.ts', async (original) => ({
   ...await original<typeof import('@/integrations/runtime/client.ts')>(),
@@ -88,11 +89,13 @@ function environment() {
   let eventReady: ReturnType<typeof deferred<void>> | undefined;
   const fetchImpl = async (url: RequestInfo | URL, options: RequestInit = {}) => {
     const path = String(url), headers = new Headers(options.headers);
+    // The vendored client binds authority-owned reads with `expected_authority`; compare the path without it.
+    const route = withoutExpectedAuthority(path);
     const body = ArrayBuffer.isView(options.body) ? new TextDecoder().decode(options.body) : typeof options.body === 'string' ? options.body : undefined;
-    calls.push({ path, method: options.method ?? 'GET', body, key: headers.get('Idempotency-Key') });
+    calls.push({ path: route, method: options.method ?? 'GET', body, key: headers.get('Idempotency-Key') });
     if (path === root) return options.method === 'POST'
       ? reply({ schemaVersion: 1, handle: (++handle).toString(16).padStart(64, '0'), identity: launch }, 201) : reply(null, 204);
-    if (path.endsWith('/v1/health')) return reply({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId });
+    if (path.endsWith('/v1/health')) return reply({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId, runtime_session_id: `${launch.runtimeInstanceId}-session` });
     if (path.endsWith('/v1/handshake')) return reply({ protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, actor_id: launch.actorId,
       realm_id: launch.realmId, scopes: RUNTIME_CLIENT_SCOPES, capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] });
     if (path.endsWith('/v1/realm')) return reply({ realm_id: launch.realmId });
@@ -102,7 +105,7 @@ function environment() {
       if (lostAdmission) { lostAdmission = false; throw new Error('Lost admission ACK'); }
       return reply({ data: task, receipt: {} }, 201);
     }
-    if (path.endsWith('/v1/tasks/task')) { await taskRead?.promise; return reply(structuredClone(task)); }
+    if (route.endsWith('/v1/tasks/task')) { await taskRead?.promise; return reply(structuredClone(task)); }
     if (path.includes('/managed-outputs')) return reply({ items: [{ ...output, association_id: 'association', task_id: task.task_id,
       run_id: task.run_id, attempt_id: task.attempt_id, project_id: scope.projectId, object_id: pin.object_id, digest: pin.object_id,
       selector: { group_key: output.group_key, variant_key: output.variant_key }, durability: 'durable', role: 'output', media_type: 'image/png',

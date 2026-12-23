@@ -423,17 +423,27 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     pressTransportKeys(shellRoot);
 
     expect(side.handle.togglePlayPause).toHaveBeenCalledTimes(1);
-    expect(side.handle.toggleFullscreen).toHaveBeenCalledTimes(1);
+    // Plan 24 `R1.8` — `F` is the panel Full Screen, and there is only one: the
+    // hide-every-sibling layout operation, not the player handle's own
+    // browser-fullscreen toggle. The focused panel is the one full-screened and
+    // its live sibling is the one hidden, keeping its instance.
+    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_SIDE);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
+    expect(main.handle.toggleFullscreen).not.toHaveBeenCalled();
     // Exactly one seek per arrow, relative to the SIDE player's own 30s — never
     // the main panel's 5s, and never a second command for one press.
     expect(side.handle.seek.mock.calls).toEqual([[29], [31]]);
     // Panel A is live and reachable, and received nothing.
     expect(main.handle.togglePlayPause).not.toHaveBeenCalled();
-    expect(main.handle.toggleFullscreen).not.toHaveBeenCalled();
     expect(main.handle.seek).not.toHaveBeenCalled();
 
+    // `F` again is the one reverse: the panel leaves Full Screen and the
+    // sibling it hid is shown again, so the inverse half below can focus it.
+    fireEvent.keyDown(shellRoot, { key: 'f' });
+    expect(probe.operations.fullScreenPanelId()).toBeNull();
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+
     side.handle.togglePlayPause.mockClear();
-    side.handle.toggleFullscreen.mockClear();
     side.handle.seek.mockClear();
 
     // …and the inverse: focus moves to panel A through the same real path, so
@@ -444,10 +454,13 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     pressTransportKeys(shellRoot);
 
     expect(main.handle.togglePlayPause).toHaveBeenCalledTimes(1);
-    expect(main.handle.toggleFullscreen).toHaveBeenCalledTimes(1);
+    // …and the same single Full Screen operation takes panel A, hiding its own
+    // sibling's display without unmounting either player.
+    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_MAIN);
+    expect(probe.registry.isHidden(PANEL_SIDE)).toBe(true);
+    expect(side.handle.toggleFullscreen).not.toHaveBeenCalled();
     expect(main.handle.seek.mock.calls).toEqual([[4], [6]]);
     expect(side.handle.togglePlayPause).not.toHaveBeenCalled();
-    expect(side.handle.toggleFullscreen).not.toHaveBeenCalled();
     expect(side.handle.seek).not.toHaveBeenCalled();
   });
 
@@ -552,7 +565,10 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
       pressTransportKeys(shellRoot);
 
       expect(main.handle.togglePlayPause).toHaveBeenCalledTimes(1);
-      expect(main.handle.toggleFullscreen).toHaveBeenCalledTimes(1);
+      // Plan 24 `R1.8` — `F` is the one hide-siblings Full Screen operation,
+      // not a player-imperative toggle.
+      expect(probe.operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_MAIN);
+      expect(main.handle.toggleFullscreen).not.toHaveBeenCalled();
       expect(main.handle.seek).toHaveBeenCalledTimes(2);
     } finally {
       consoleError.mockRestore();

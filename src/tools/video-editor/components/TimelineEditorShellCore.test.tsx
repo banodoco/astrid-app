@@ -681,7 +681,12 @@ describe('TimelineEditorShellCore surface slots', () => {
     fireEvent.keyDown(shell, { key: 'ArrowRight' });
 
     expect(__togglePlayPause).toHaveBeenCalledTimes(1);
-    expect(__toggleFullscreen).toHaveBeenCalledTimes(1);
+    // Plan 24 `R1.8` — `F` is the panel Full Screen, the hide-siblings layout
+    // operation, so the shell's key path no longer commands the player handle's
+    // own browser-fullscreen toggle. The operation's own visible proof (which
+    // siblings it hides and restores) lives in `previewTwoPlayerFocusRouting
+    // .test.tsx` and `PanelFullscreenHideSiblings.test.tsx`.
+    expect(__toggleFullscreen).not.toHaveBeenCalled();
     expect(__seek).toHaveBeenCalledTimes(2);
     expect(__seek).toHaveBeenNthCalledWith(1, 4);
     expect(__seek).toHaveBeenNthCalledWith(2, 6);

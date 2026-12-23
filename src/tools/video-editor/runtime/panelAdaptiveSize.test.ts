@@ -57,6 +57,28 @@ describe('classifyPanelSize', () => {
     }
     expect(PANEL_SIZE_CLASSES).toEqual(['below-minimum', 'compact', 'expanded']);
   });
+
+  it('never promotes a phantom or non-finite allocation (R1.4)', () => {
+    const phantom: PanelSizeBox[] = [
+      box(Number.NaN, 300),
+      box(300, Number.NaN),
+      box(Number.POSITIVE_INFINITY, 300),
+      box(300, Number.POSITIVE_INFINITY),
+      box(Number.NEGATIVE_INFINITY, 300),
+      box(-1, 300),
+      box(300, -1),
+      box(0, 300),
+      box(300, 0),
+    ];
+    for (const candidate of phantom) {
+      // A value the browser did not produce is a safe refusal, not `expanded`.
+      expect(classifyPanelSize(preview, candidate)).toBe('below-minimum');
+    }
+    // A contradictory definition (ideal below minimum) is still total and ordered.
+    const contradictory = { minWidth: 480, minHeight: 270, idealWidth: 160, idealHeight: 90 };
+    expect(classifyPanelSize(contradictory, box(100, 100))).toBe('below-minimum');
+    expect(classifyPanelSize(contradictory, box(480, 270))).toBe('expanded');
+  });
 });
 
 describe('measurePanelBox', () => {

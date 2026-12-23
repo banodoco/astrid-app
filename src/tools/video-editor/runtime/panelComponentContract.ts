@@ -33,6 +33,13 @@ export interface PanelAdaptationConstraints {
   readonly minHeight: number;
   readonly idealWidth: number;
   readonly idealHeight: number;
+  /**
+   * Optional upper bound (R1.4): the largest allocation the definition lays
+   * out for. Omitted means "no declared maximum"; a present bound must not be
+   * below `idealWidth`/`idealHeight`, or the definition contradicts itself.
+   */
+  readonly maxWidth?: number;
+  readonly maxHeight?: number;
 }
 
 /**
@@ -126,6 +133,24 @@ function freezeDefinition(definition: PanelComponentDefinition): PanelComponentD
   });
 }
 
+/**
+ * R1.4 — the adaptation bounds are part of the contract, so they are validated
+ * like every other field: finite and positive, `ideal` at or above `minimum`,
+ * and any declared `maximum` at or above `ideal`. A definition that lies about
+ * its own box is refused here rather than mis-classifying a real container.
+ */
+function hasValidAdaptationConstraints(constraints: PanelAdaptationConstraints | undefined): boolean {
+  if (!constraints) return false;
+  const { minWidth, minHeight, idealWidth, idealHeight, maxWidth, maxHeight } = constraints;
+  const required = [minWidth, minHeight, idealWidth, idealHeight];
+  if (!required.every((value) => Number.isFinite(value) && value > 0)) return false;
+  if (![maxWidth, maxHeight].every((value) => value === undefined || (Number.isFinite(value) && value > 0))) return false;
+  if (idealWidth < minWidth || idealHeight < minHeight) return false;
+  if (maxWidth !== undefined && maxWidth < idealWidth) return false;
+  if (maxHeight !== undefined && maxHeight < idealHeight) return false;
+  return true;
+}
+
 /** Validate a definition, or throw the contract error that names why it is refused. */
 export function validatePanelComponentDefinition(definition: PanelComponentDefinition): void {
   if (definition.contractVersion !== PANEL_COMPONENT_CONTRACT_VERSION) {
@@ -141,11 +166,13 @@ export function validatePanelComponentDefinition(definition: PanelComponentDefin
     && Array.isArray(definition.bindings) && definition.bindings.length > 0
     && definition.bindings.every((binding) => typeof binding === 'string' && binding.length > 0)
     && Array.isArray(definition.capabilities)
-    && Array.isArray(definition.extensionPoints);
+    && Array.isArray(definition.extensionPoints)
+    && hasValidAdaptationConstraints(definition.constraints);
   if (!valid) {
     throw new PanelContractError(
       'invalid-definition',
-      `component ${definition.componentId ?? '<none>'} is missing a required definition field`,
+      `component ${definition.componentId ?? '<none>'} is missing a required definition field `
+        + 'or declares invalid adaptation constraints',
     );
   }
 }

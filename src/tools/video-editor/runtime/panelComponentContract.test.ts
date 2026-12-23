@@ -152,6 +152,29 @@ describe('panelComponentContract', () => {
     })).toThrowError(/already bound to astrid.preview-player@1/);
     expect(catalog.instanceOf('preview:main')).toBe(main);
   });
+
+  it('refuses a definition whose adaptation constraints are invalid (R1.4)', () => {
+    const withConstraints = (constraints: PanelComponentDefinition['constraints']) =>
+      validatePanelComponentDefinition({ ...PREVIEW, constraints });
+    // Non-finite and non-positive bounds are not real allocations.
+    expect(() => withConstraints({ minWidth: Number.NaN, minHeight: 90, idealWidth: 480, idealHeight: 270 }))
+      .toThrowError(/invalid adaptation constraints/);
+    expect(() => withConstraints({ minWidth: 160, minHeight: Number.POSITIVE_INFINITY, idealWidth: 480, idealHeight: 270 }))
+      .toThrowError(/invalid adaptation constraints/);
+    expect(() => withConstraints({ minWidth: 0, minHeight: 90, idealWidth: 480, idealHeight: 270 }))
+      .toThrowError(/invalid adaptation constraints/);
+    expect(() => withConstraints({ minWidth: 160, minHeight: -1, idealWidth: 480, idealHeight: 270 }))
+      .toThrowError(/invalid adaptation constraints/);
+    // A contradictory definition (ideal below minimum) is refused, not mis-classified.
+    expect(() => withConstraints({ minWidth: 480, minHeight: 90, idealWidth: 160, idealHeight: 270 }))
+      .toThrowError(/invalid adaptation constraints/);
+    // A declared maximum below ideal contradicts the definition.
+    expect(() => withConstraints({ minWidth: 160, minHeight: 90, idealWidth: 480, idealHeight: 270, maxWidth: 320, maxHeight: 1080 }))
+      .toThrowError(/invalid adaptation constraints/);
+    // A consistent declared maximum is accepted.
+    expect(() => withConstraints({ minWidth: 160, minHeight: 90, idealWidth: 480, idealHeight: 270, maxWidth: 1920, maxHeight: 1080 }))
+      .not.toThrow();
+  });
 });
 
 describe('RS1.20 — catalog release', () => {

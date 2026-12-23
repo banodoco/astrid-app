@@ -65,6 +65,14 @@ export function classifyPanelSize(
   constraints: PanelAdaptationConstraints,
   box: PanelSizeBox,
 ): PanelSizeClass {
+  // R1.4 — a phantom allocation is never promoted. A non-finite or non-positive
+  // box (NaN, ±Infinity, a zero/negative measurement) is not one the browser
+  // produced, so it reports the conservative class: the panel keeps its instance
+  // and controls and never claims `expanded` from a value with no real width.
+  if (!Number.isFinite(box.width) || !Number.isFinite(box.height)
+    || box.width <= 0 || box.height <= 0) {
+    return 'below-minimum';
+  }
   if (box.width < constraints.minWidth || box.height < constraints.minHeight) {
     return 'below-minimum';
   }

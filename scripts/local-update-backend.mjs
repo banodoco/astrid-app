@@ -41,6 +41,30 @@ export function installedBackend(command) {
   throw Object.assign(new Error('This Astrid runs from source checkouts; update those checkouts and restart Astrid before updating the local App. An installed backend is required for npm run update.'), { step: 'select-backend' });
 }
 
+/**
+ * The release of the selected installed backend under `root`, read without
+ * running it: `current` names `versions/<id>`, whose `version.json` carries the
+ * install identity, or, for an older record without one, whose `manifest.json`
+ * carries the release (the Agent's own `install_identity` reading). Anything
+ * missing, malformed or unreadable is unknown (undefined), never a release.
+ */
+export async function installedBackendRelease(root) {
+  try {
+    const selected = (await readFile(join(root, 'current'), 'utf8')).trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(selected)) return undefined;
+    const versionRoot = join(root, 'versions', selected);
+    const record = JSON.parse(await readFile(join(versionRoot, 'version.json'), 'utf8'));
+    if (!record || typeof record !== 'object' || typeof record.root !== 'string' || resolve(record.root) !== resolve(versionRoot)) return undefined;
+    let release;
+    if ('identity' in record) release = record.identity?.release;
+    else {
+      const manifest = JSON.parse(await readFile(join(versionRoot, 'manifest.json'), 'utf8'));
+      release = manifest && typeof manifest === 'object' && !Array.isArray(manifest) ? manifest.release ?? 0 : undefined;
+    }
+    return Number.isSafeInteger(release) && release >= 0 ? release : undefined;
+  } catch { return undefined; }
+}
+
 /** The Agent's run receipt from a final reply, or undefined for an older Agent that sends none. */
 export function replyReceipt(reply) {
   const outcome = reply?.outcome;

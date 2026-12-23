@@ -142,6 +142,8 @@ it.each(['valid', 'dependent', 'conflict', 'missing', 'copied', 'forged', 'wrong
         if (control !== 'wrong editor') act(() => { registrations.register({ timelineId: scope.timelineId, editorContext: source }, 'attack'); registrations.activate('attack'); });
       }
       fireEvent.change(screen.getByLabelText('Content'), { target: { value: 'After' } });
+      // R1.2/R1.3/R1.4: the panel stages edits and commits only on Accept.
+      fireEvent.click(screen.getByTestId('astrid-element-accept'));
       if (control === 'closed') view.unmount();
       if (control === 'conflict') {
         await waitFor(() => expect(send).toHaveBeenCalledOnce());
@@ -181,6 +183,7 @@ it.each(['valid', 'dependent', 'conflict', 'missing', 'copied', 'forged', 'wrong
               canonicalDocument: finalDocument, graph: {}, receipt: finalResponse.receipt });
           }));
           fireEvent.change(screen.getByLabelText('Content'), { target: { value: 'Final' } });
+          fireEvent.click(screen.getByTestId('astrid-element-accept'));
           await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
           const [chained] = await createCommitOutbox().list(scope);
           expect(chained.intents[0].basis).toEqual({ after: stored.intents[0].id });

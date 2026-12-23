@@ -23,6 +23,25 @@ interface ResizeStartTarget {
   dir: ResizeDir;
 }
 
+/**
+ * The outer end edge of one canonical occurrence group (`ShotGroupOverlay`). It
+ * resizes the occurrence's picture window, never a clip: `clipId` is the member
+ * clip the handle names, sent as the selection the local save checks against
+ * the occurrence.
+ */
+export interface OccurrenceWindowResizeContext {
+  kind: 'occurrence';
+  occurrenceId: string;
+  trackId: string;
+  clipId: string;
+  initialStart: number;
+  initialEnd: number;
+  initialDurationMs: number;
+  fps?: number;
+}
+
+export type ClipEdgeResizeSessionContext = ClipEdgeResizeContext | OccurrenceWindowResizeContext;
+
 export interface ClipEdgeResizeSession {
   pointerId: number;
   rowId: string;
@@ -30,7 +49,7 @@ export interface ClipEdgeResizeSession {
   edge: ResizeDir;
   cursorOffsetPx: number;
   initialBoundaryTime: number;
-  context: ClipEdgeResizeContext;
+  context: ClipEdgeResizeSessionContext;
   siblingTimes: number[];
   retimeMode?: ClipRetimeMode;
 }
@@ -185,6 +204,29 @@ const getUpdateByClipId = (
   clipId: string,
 ): ClipEdgeResizeUpdate | undefined => updates.find((update) => update.clipId === clipId);
 
+const canonicalOccurrenceIdOf = (clip: TimelineData['config']['clips'][number]): unknown => {
+  const app = (clip as { app?: unknown }).app;
+  const canonical = app && typeof app === 'object' ? (app as { canonical?: unknown }).canonical : undefined;
+  return canonical && typeof canonical === 'object' ? (canonical as { occurrenceId?: unknown }).occurrenceId : undefined;
+};
+
+/**
+ * The occurrence window a finished end-edge drag asks for, in whole frames and
+ * whole milliseconds, or null when the drag does not shorten the window to a
+ * length above zero (a widen, an unchanged end, or nothing left).
+ */
+export const occurrenceWindowDurationMs = (
+  context: OccurrenceWindowResizeContext,
+  end: number,
+  fps: number,
+): number | null => {
+  if (!Number.isFinite(end) || !Number.isFinite(fps) || fps <= 0) return null;
+  const frames = Math.round((end - context.initialStart) * fps);
+  if (frames < 1) return null;
+  const durationMs = Math.round((frames * 1000) / fps);
+  return durationMs > 0 && durationMs < context.initialDurationMs ? durationMs : null;
+};
+
 const getResizeOrigin = (
   current: TimelineData,
   resizeStartRef: Record<string, ResizeStartState>,
@@ -253,6 +295,29 @@ export function useClipResize({
     const transactionId = resizeTransactionIdRef.current[session.clipId] ?? crypto.randomUUID();
     if (cancelled) {
       clearResizeTracking(session.clipId);
+      return;
+    }
+
+    if (session.context.kind === 'occurrence') {
+      // The window is the occurrence row's `duration_ms`; no clip changes. Only a
+      // shorter window above zero is asked for, and only when the handle's member
+      // clip really belongs to that occurrence (the handoff checks it again).
+      const { occurrenceId } = session.context;
+      const update = getUpdateByClipId(updates, session.clipId);
+      const durationMs = update ? occurrenceWindowDurationMs(session.context, update.end, current.output.fps) : null;
+      const members = current.config.clips.filter((clip) => clip.id === session.clipId);
+      clearResizeTracking(session.clipId);
+      if (durationMs === null || members.length !== 1 || canonicalOccurrenceIdOf(members[0]) !== occurrenceId) return;
+      applyEdit({
+        type: 'pinnedShotGroups',
+        pinnedShotGroups: current.config.pinnedShotGroups ?? [],
+      }, {
+        transactionId,
+        gestureBasis: structuredClone({
+          kind: 'occurrence-window' as const, occurrenceId, durationMs, clipId: session.clipId,
+          config: current.config, registry: current.registry,
+        }),
+      });
       return;
     }
 

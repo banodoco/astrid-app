@@ -14,8 +14,12 @@ import type { AppHeaderNavigationMode } from '@/shared/components/AppHeader.tsx'
  * placement and its lifecycle, the App owns which view fills it. Declared at
  * module scope so the identity is stable across renders and the shell's panel
  * registry is never rebuilt.
+ *
+ * `hosted` is the App saying which placement this is (R1.24): inside the
+ * editor's panel the gallery fills the box the shell assigns it, while the app
+ * shell's own floating mount (`Layout`) keeps drawing the viewport-fixed pane.
  */
-const renderGallery = () => <GenerationsPane />;
+const renderGallery = () => <GenerationsPane hosted />;
 
 interface AstridVideoEditorShellProps {
   mode: 'full' | 'compact';

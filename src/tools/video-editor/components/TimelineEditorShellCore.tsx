@@ -67,6 +67,7 @@ import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom } from '@/tool
 import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
+import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
 import { TimelineSeekTargetBridge } from '@/tools/video-editor/runtime/TimelineSeekTargetBridge.tsx';
 import { HostContributionErrorBoundary } from '@/tools/video-editor/runtime/ContributionErrorBoundary.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
@@ -763,6 +764,26 @@ function TimelineEditorShellCoreComponent({
   // LW-4 — the gallery panel's mount point, placed with the timeline's in every
   // branch, so the second domain view is hosted by this shell and moves with it.
   const galleryPanel = usePanelSlotFrom(panelRegistry, PANEL_GALLERY);
+  // R1.24 — the gallery's box. Its mount point is a real, positioned box (the
+  // branches below) and the panel is classified from that box against its own
+  // declared constraints, exactly as the players are (RS1.2), so the second
+  // domain view is a component box that adapts instead of a strip hanging off
+  // the viewport bottom with the app pane's global geometry. The box is
+  // hit-transparent, so an empty mount point (a removed or hidden panel) never
+  // swallows a click meant for the timeline behind it; the pane re-enables its
+  // own events (`pointer-events-auto`) inside it.
+  const galleryBoxRef = useRef<HTMLDivElement | null>(null);
+  const gallerySlotRef = galleryPanel?.slotRef;
+  const galleryMountRef = useCallback((node: HTMLDivElement | null) => {
+    galleryBoxRef.current = node;
+    gallerySlotRef?.(node);
+  }, [gallerySlotRef]);
+  const gallerySizeClass = usePanelAdaptiveSize({
+    panelId: PANEL_GALLERY,
+    registry: panelRegistry,
+    containerRef: galleryBoxRef,
+    condensed,
+  });
 
   const {
     compileOnlyExportFormats,
@@ -855,11 +876,15 @@ function TimelineEditorShellCoreComponent({
   // The touch shell carries chat and the gallery in its own bottom bar, so the app's
   // floating pane tabs step aside instead of covering the picture and the timeline.
   useEffect(() => (mobileSinglePane ? acquirePaneControlsHost() : undefined), [mobileSinglePane]);
-  // LW-4 — while this shell is the one hosting the gallery, the app shell's
+  // R1.24 — while this shell's registry holds the gallery panel, the app shell's
   // floating mount steps aside: one gallery, one `panesStore`, whichever
-  // placement the app has mounted. A shell the App gave no gallery panel (the
-  // demo surface, the onboarding tour) leaves the floating mount alone.
-  useEffect(() => (hasGallery ? acquireGalleryPaneHost() : undefined), [hasGallery]);
+  // placement the app has mounted. The takeover lasts exactly as long as the
+  // panel does — `removed` destroys the instance (the panel contract's own
+  // state), and the app's floating mount must come back at that moment rather
+  // than the page being left with no gallery at all. A shell the App gave no
+  // gallery panel (the demo surface, the onboarding tour) leaves it alone.
+  const galleryPanelPresent = panelIds.includes(PANEL_GALLERY);
+  useEffect(() => (galleryPanelPresent ? acquireGalleryPaneHost() : undefined), [galleryPanelPresent]);
   const openAgentComposer = useCallback(() => {
     runtime.agentChat?.activateTimeline?.();
     if (runtime.agentSelectionOwner) activateTimelineClipData(runtime.agentSelectionOwner);
@@ -1329,7 +1354,13 @@ function TimelineEditorShellCoreComponent({
               {/* R1.21 — no gallery panel, no mount point: a shell without
                   `renderGallery` (the demo surface, the tour) must not bring a
                   gallery entry into existence by placing one. */}
-              {hasGallery && <div ref={galleryPanel?.slotRef} className="contents" />}
+              {hasGallery && (
+                <div
+                  ref={galleryMountRef}
+                  data-panel-size-class={gallerySizeClass}
+                  className="pointer-events-none absolute inset-0"
+                />
+              )}
             </div>
 
             {/* The touch shell's way to Astrid and to what goes into the film (gallery
@@ -1391,7 +1422,13 @@ function TimelineEditorShellCoreComponent({
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
               {/* LW-4 — the gallery panel moves with the branch too. */}
-              {hasGallery && <div ref={galleryPanel?.slotRef} className="contents" />}
+              {hasGallery && (
+                <div
+                  ref={galleryMountRef}
+                  data-panel-size-class={gallerySizeClass}
+                  className="pointer-events-none absolute inset-0"
+                />
+              )}
               {timelineFooterSlot}
             </div>
 
@@ -1489,7 +1526,13 @@ function TimelineEditorShellCoreComponent({
                   at shell scope and moves in here. */}
               <div ref={timelinePanel?.slotRef} className="contents" />
               {/* LW-4 — the gallery panel moves with the branch too. */}
-              {hasGallery && <div ref={galleryPanel?.slotRef} className="contents" />}
+              {hasGallery && (
+                <div
+                  ref={galleryMountRef}
+                  data-panel-size-class={gallerySizeClass}
+                  className="pointer-events-none absolute inset-0"
+                />
+              )}
               {timelineFooterSlot}
             </div>
 

@@ -14,9 +14,11 @@ import { useSyncExternalStore } from 'react';
  * `usePaneLockPolicyState`, `LayoutMainContent`).
  *
  * The gallery pane itself is a second, narrower flag on the same machinery
- * (`acquireGalleryPaneHost`, Plan 24 `LW-4`): the video editor hosts the gallery
- * as a panel of its own workspace, so the app shell's floating mount steps
- * aside and the gallery exists once, still driven by the one `panesStore`.
+ * (`acquireGalleryPaneHost`, Plan 24 `LW-4`): while the video editor's registry
+ * holds its gallery panel, the app shell's floating mount steps aside and the
+ * gallery exists once, still driven by the one `panesStore`. The flag lives
+ * exactly as long as that panel does — `removed` releases it, so the app's
+ * floating mount comes back instead of the page being left without a gallery.
  */
 type Listener = () => void;
 

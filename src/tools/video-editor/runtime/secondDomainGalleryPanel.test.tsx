@@ -296,7 +296,7 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', async (im
 import { TimelineEditorShellCore } from '@/tools/video-editor/components/TimelineEditorShellCore.tsx';
 import { AstridVideoEditorShell } from '@/tools/video-editor/components/AstridVideoEditorShell.tsx';
 import { GenerationsPane } from '@/features/gallery/components/GenerationsPane/GenerationsPane.tsx';
-import { createTimelineStore, TimelineStoreProvider } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { createTimelineStore, TimelineStoreProvider, type TimelineStoreApi } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { usePanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { useGalleryPaneHosted } from '@/shared/state/paneControlsHost.ts';
@@ -309,6 +309,7 @@ import {
   PANEL_PREVIEW_STAGE,
   type PanelSlotRegistryApi,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { PANEL_SIZE_CLASSES } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
 import type { LayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
 
 /* ---------------------------------------------------------------------------
@@ -352,6 +353,15 @@ function ShellProbeReader({ onReady }: { onReady: (probe: ShellProbe) => void })
   return null;
 }
 
+/**
+ * The app shell's own read of the gallery-host flag, exactly as `Layout.tsx`
+ * takes it. Rendered in its own root so it survives the editor unmounting.
+ */
+function AppGalleryHostProbe(): ReactNode {
+  const hosted = useGalleryPaneHosted();
+  return <span data-testid="app-gallery-hosted" data-hosted={hosted ? 'true' : 'false'} />;
+}
+
 /** A real timeline store carrying a real document the shell can resolve. */
 function createShellStore() {
   const store = createTimelineStore();
@@ -371,13 +381,22 @@ function createShellStore() {
   return store;
 }
 
-function mountShell() {
-  const store = createShellStore();
-  const probeRef: { current: ShellProbe | null } = { current: null };
-  const view = render(
+type ShellProbeRef = { current: ShellProbe | null };
+
+/**
+ * The shell under test with the App's own gallery composition — `renderGallery`
+ * supplies the hosted view, exactly as `AstridVideoEditorShell` does.
+ */
+function shellElement(
+  store: TimelineStoreApi,
+  probeRef: ShellProbeRef,
+  options: { forceCondensed?: boolean } = {},
+) {
+  return (
     <TimelineStoreProvider store={store}>
       <TimelineEditorShellCore
         timelineId="test-timeline"
+        forceCondensed={options.forceCondensed}
         renderTimeline={() => <div data-testid="timeline-region" />}
         renderPreviewOverlay={() => (
           <ShellProbeReader
@@ -386,13 +405,19 @@ function mountShell() {
             }}
           />
         )}
-        renderGallery={() => <GenerationsPane />}
+        renderGallery={() => <GenerationsPane hosted />}
       />
-    </TimelineStoreProvider>,
+    </TimelineStoreProvider>
   );
+}
+
+function mountShell(options: { forceCondensed?: boolean } = {}) {
+  const store = createShellStore();
+  const probeRef: ShellProbeRef = { current: null };
+  const view = render(shellElement(store, probeRef, options));
 
   if (!probeRef.current) throw new Error('the shell never mounted its panel registry provider');
-  return { store, probe: probeRef.current as ShellProbe, view };
+  return { store, probe: probeRef.current as ShellProbe, view, probeRef };
 }
 
 /** The live gallery surface in the document — the real pane's own frame. */
@@ -467,6 +492,89 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
     const host = frame.closest('div[style*="display: contents"]');
     expect(host).not.toBeNull();
     expect(host?.parentElement).not.toBe(document.body);
+
+    // …and the App composes it as the *hosted* placement: the pane fills the box
+    // the shell assigns it instead of hanging off the viewport bottom with the
+    // app pane's global geometry.
+    expect(frame.className).toContain('absolute');
+    expect(frame.className).toContain('inset-0');
+    expect(frame.className).not.toContain('fixed');
+    expect(frame.className).not.toContain('bottom-0');
+    expect(frame.style.height).toBe('');
+    expect(frame.style.left).toBe('');
+    expect(frame.style.right).toBe('');
+  });
+
+  it('draws the hosted gallery into the box the shell assigns it, not the viewport bottom', () => {
+    const { probe } = mountShell();
+    const frame = galleryFrame();
+    const box = probe.registry.hostNode(PANEL_GALLERY)?.parentElement ?? null;
+
+    // The shell's mount point is a real, positioned box a panel can fill. It
+    // used to be `display: contents`, which contributes no box at all, so the
+    // visible gallery's bounds were whatever the app pane's own fixed geometry
+    // made them regardless of the panel it was placed in.
+    expect(box).not.toBeNull();
+    expect(box?.className).toContain('absolute');
+    expect(box?.className).toContain('inset-0');
+    expect(box?.className).not.toContain('contents');
+
+    // The frame fills that box and carries none of the app pane's geometry: no
+    // viewport-fixed placement, no global pane height, no locked-side-pane
+    // insets, no app z-layer. jsdom has no layout engine, so this reads the box
+    // structure and the inline style rather than `getBoundingClientRect`.
+    expect(box?.contains(frame)).toBe(true);
+    expect(frame.className).toContain('absolute');
+    expect(frame.className).toContain('inset-0');
+    expect(frame.className).not.toContain('fixed');
+    expect(frame.className).not.toContain('bottom-0');
+    expect(frame.style.height).toBe('');
+    expect(frame.style.left).toBe('');
+    expect(frame.style.right).toBe('');
+    expect(frame.style.zIndex).toBe('');
+
+    // RS1.2 — the panel is classified from the box the shell assigned it, against
+    // its own declared constraints, and the box carries the class it resolved to.
+    expect(PANEL_SIZE_CLASSES).toContain(probe.registry.sizeClassOf(PANEL_GALLERY));
+    expect(box?.getAttribute('data-panel-size-class')).toBe(probe.registry.sizeClassOf(PANEL_GALLERY));
+  });
+
+  it('keeps the hosted gallery, its live DOM state and its box through hide/show and a branch change', () => {
+    const { store, probe, probeRef, view } = mountShell();
+    act(() => {
+      usePanesStoreApi().setState({ isGenerationsPaneLocked: true });
+    });
+    const frame = galleryFrame();
+    const box = probe.registry.hostNode(PANEL_GALLERY)?.parentElement ?? null;
+    // Scroll position, focus and selection all live in the node the panel hosts,
+    // so keeping that node is what keeps them.
+    frame.scrollTop = 120;
+    expect(frame.className).toContain('translate-y-0');
+
+    act(() => {
+      probe.registry.setLifecycle(PANEL_GALLERY, 'hidden');
+    });
+    expect(galleryFrame()).toBe(frame);
+    expect(galleryFrame().scrollTop).toBe(120);
+    expect(frame.closest('[hidden]')).not.toBeNull();
+
+    act(() => {
+      probe.registry.show(PANEL_GALLERY);
+    });
+    expect(galleryFrame()).toBe(frame);
+    expect(galleryFrame().scrollTop).toBe(120);
+
+    // A layout-branch change re-parents the same node through the registry's one
+    // movement primitive: a different mount box, the same live gallery inside it.
+    view.rerender(shellElement(store, probeRef, { forceCondensed: true }));
+    expect(galleryFrame()).toBe(frame);
+    expect(galleryFrame().scrollTop).toBe(120);
+    const nextBox = probe.registry.hostNode(PANEL_GALLERY)?.parentElement ?? null;
+    expect(nextBox).not.toBe(box);
+    expect(nextBox?.className).toContain('absolute');
+    expect(nextBox?.className).not.toContain('contents');
+    expect(nextBox?.contains(frame)).toBe(true);
+    expect(frame.className).not.toContain('fixed');
   });
 
   it('keeps the gallery instance and its state across a move', () => {
@@ -500,7 +608,7 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
   });
 
   it('keeps the live instance while hidden and destroys it when removed, then hosts it again', () => {
-    const { probe } = mountShell();
+    const { probe, probeRef } = mountShell();
     const frame = galleryFrame();
     const instance = probe.registry.instanceOf(PANEL_GALLERY);
     const host = probe.registry.hostNode(PANEL_GALLERY);
@@ -548,6 +656,11 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
     expect(probe.registry.instanceOf(PANEL_GALLERY)).toBeNull();
     expect(document.querySelector('[data-testid="generations-pane"]')).toBeNull();
 
+    // …and the app shell's floating mount comes back with it: the takeover lasts
+    // exactly as long as this registry holds the panel, so `Layout` draws exactly
+    // one gallery again instead of the page being left with none.
+    expect(probeRef.current?.galleryPaneHosted).toBe(false);
+
     // Hosting it again is a fresh live panel: the removed instance's host node
     // and DOM subtree are gone, and re-registering under the same id still means
     // the same binding (the panel id is the instance identity).
@@ -559,6 +672,9 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
       });
     });
     expect(probe.registry.has(PANEL_GALLERY)).toBe(true);
+    // Hosting it takes the floating mount over again: one gallery, never two.
+    expect(probeRef.current?.galleryPaneHosted).toBe(true);
+    expect(document.querySelectorAll('[data-testid="generations-pane"]')).toHaveLength(1);
     expect(probe.registry.bindingOf(PANEL_GALLERY)).toBe(PANEL_BINDING_GALLERY);
     expect(probe.registry.hostNode(PANEL_GALLERY)).not.toBe(host);
     expect(galleryFrame()).not.toBe(frame);
@@ -566,13 +682,18 @@ describe('LW-4 §3 — the Generation gallery through the shell panel contract',
   });
 
   it('releases the app shell’s gallery mount when the editor unmounts', () => {
+    // The app shell's own read of the flag, in its own root: it outlives the
+    // editor, exactly as `Layout` does.
+    const appRead = render(<AppGalleryHostProbe />);
     const { probe, view } = mountShell();
     expect(probe.galleryPaneHosted).toBe(true);
+    expect(appRead.getByTestId('app-gallery-hosted').dataset.hosted).toBe('true');
 
     view.unmount();
 
     // The floating placement owns the gallery again: the shell's takeover is
-    // scoped to the shell being on screen.
+    // scoped to the shell being on screen, so the app draws one gallery.
+    expect(appRead.getByTestId('app-gallery-hosted').dataset.hosted).toBe('false');
     expect(document.querySelector('[data-testid="generations-pane"]')).toBeNull();
   });
 });

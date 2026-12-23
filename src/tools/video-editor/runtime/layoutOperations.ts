@@ -125,16 +125,33 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
   // Whether the registry holds a prior-layout snapshot this session recorded and
   // has not yet consumed — the other half of what Esc can reverse.
   let pending = false;
+  // R1.9 — the Full Screen panel the pending baseline was taken with. Recording
+  // it is what lets one Esc put a panel back Full Screen when the arrangement it
+  // reverses *was* a Full Screen (a side-by-side issued from one), and it can
+  // never disagree with the visibility that same restore puts back.
+  let priorFullScreen: string | null = null;
   const savedLayouts = createSavedLayouts(registry);
+
+  /** Record the arrangement in force as the one step Esc reverses. */
+  function captureBaseline(scope?: readonly string[]): void {
+    registry.capturePriorLayout(scope);
+    priorFullScreen = fullScreen;
+    pending = true;
+  }
+
+  /** Consume that baseline: the captured visibility, placement and Full Screen. */
+  function applyBaseline(): void {
+    registry.restorePriorLayout();
+    fullScreen = priorFullScreen;
+    priorFullScreen = null;
+    pending = false;
+  }
 
   function recordPriorLayout(): void {
     // A Full Screen call already owns the pending baseline, so a move or a
     // resize made while a panel is full screen must not overwrite the layout
     // its exit restores: one exit then reverses both, in one step.
-    if (fullScreen === null) {
-      registry.capturePriorLayout();
-      pending = true;
-    }
+    if (fullScreen === null) captureBaseline();
   }
 
   const operations: LayoutOperations = {
@@ -158,10 +175,13 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
     },
 
     showPanels(panelIds) {
-      // "side by side" means a visible sibling, so leaving Full Screen is part
-      // of the command rather than something the caller has to remember.
-      operations.exitFullScreen();
-      recordPriorLayout();
+      // R1.9 — the arrangement in force *before* this command is the one Esc
+      // reverses, and when the artist is in Full Screen that arrangement is the
+      // Full Screen itself. So the baseline is captured first, and leaving Full
+      // Screen then clears only the state: one Esc puts back exactly what was on
+      // screen when the request arrived.
+      captureBaseline();
+      fullScreen = null;
       for (const panelId of panelIds) {
         if (registry.has(panelId)) registry.show(panelId);
       }
@@ -173,22 +193,31 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
       // Entering a second panel leaves the first, so a new call never captures a
       // baseline taken while another panel was already full screen.
       if (fullScreen !== null) operations.exitFullScreen();
-      recordPriorLayout();
+      // R1.9 — the baseline is *operation-owned*: exactly the panels whose
+      // visibility this call changes. A sibling the user had already hidden is
+      // not one of them, and a panel they change while Full Screen runs keeps
+      // that change. The target joins the set only while it was hidden, since
+      // showing it is itself a change this call has to be able to reverse.
+      const hiddenSiblings = registry.panelIds()
+        .filter((id) => id !== panelId && !registry.isHidden(id));
+      captureBaseline(registry.isHidden(panelId) ? [...hiddenSiblings, panelId] : hiddenSiblings);
       for (const id of registry.panelIds()) {
         if (id !== panelId) registry.hide(id);
       }
+      // Amendment 1 — the panel taken Full Screen is shown, including one the
+      // user had hidden first.
+      registry.show(panelId);
       fullScreen = panelId;
       onFocusPanel?.(panelId);
     },
 
     exitFullScreen() {
       if (fullScreen === null) return;
-      fullScreen = null;
-      pending = false;
       // Restores ONLY the siblings this call hid, to their captured visibility,
-      // size and placement (RS1.12). A panel the user had already hidden stays
-      // hidden, and an instance removed during Full Screen is not resurrected.
-      registry.restorePriorLayout();
+      // size and placement (RS1.12, R1.9). A panel the user had already hidden
+      // or changed while Full Screen ran keeps that change, and an instance
+      // removed during Full Screen is not resurrected.
+      applyBaseline();
     },
 
     fullScreenPanelId: () => fullScreen,
@@ -196,12 +225,11 @@ export function createLayoutOperations(registry: PanelSlotRegistryApi, onFocusPa
     hasPendingRestore: () => fullScreen !== null || pending,
 
     restorePriorLayout() {
-      // Esc is App-local and stackless: one step, which also leaves Full Screen.
-      // With no pending snapshot it is inert, so it never re-applies a layout
-      // that is already gone.
-      fullScreen = null;
-      pending = false;
-      registry.restorePriorLayout();
+      // Esc is App-local and stackless: one step. With no pending snapshot it is
+      // inert, so it never re-applies a layout that is already gone — and it
+      // cannot silently drop the Full Screen a previous restore put back.
+      if (!pending) return;
+      applyBaseline();
     },
 
     saveLayout(name) {

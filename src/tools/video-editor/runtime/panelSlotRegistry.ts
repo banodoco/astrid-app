@@ -152,7 +152,14 @@ export interface PanelSlotRegistryApi {
   setLifecycle(panelId: string, lifecycle: PanelLifecycle): void;
   subscribe(listener: () => void): () => void;
   getSnapshot(): { readonly panels: readonly PanelSlotSnapshot[] };
-  capturePriorLayout(): PanelLayoutSnapshot;
+  /**
+   * R1.9 — capture the one-step prior layout. With `panelIds` the snapshot is
+   * *operation-owned*: it covers exactly those live panels, so a Full Screen
+   * exit restores only the siblings that call hid and a panel it never touched
+   * keeps whatever the user did to it meanwhile. With none it captures the whole
+   * arrangement, which is what a move, a resize and a saved layout need.
+   */
+  capturePriorLayout(panelIds?: readonly string[]): PanelLayoutSnapshot;
   restorePriorLayout(): void; // amendment 8: one step, stackless
   dispose(): void;
   /** Declare an App or pack component definition into the registry's catalog. */
@@ -721,10 +728,17 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
 
     getSnapshot: snapshotPanels,
 
-    capturePriorLayout() {
+    capturePriorLayout(panelIds) {
       // Exactly one snapshot, never a stack: a second arrangement overwrites.
+      // R1.9 — a scoped capture is the Full Screen operation's own set: only the
+      // panels it is about to change are recorded, so its exit can restore them
+      // and nothing else.
+      const scoped = panelIds ? new Set(panelIds) : null;
+      const captured = snapshotPanels().panels
+        .map((panel, order) => ({ panel, order }))
+        .filter(({ panel }) => scoped === null || scoped.has(panel.panelId));
       priorLayout = Object.freeze({
-        entries: Object.freeze(snapshotPanels().panels.map((panel, order) => Object.freeze({
+        entries: Object.freeze(captured.map(({ panel }, order) => Object.freeze({
           panelId: panel.panelId,
           lifecycle: panel.lifecycle,
           hidden: panel.hidden,
@@ -732,7 +746,11 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
           sizeClass: panel.sizeClass,
         }))),
       });
-      priorEntries = new Map(entries);
+      priorEntries = new Map();
+      for (const { panel } of captured) {
+        const entry = entries.get(panel.panelId);
+        if (entry) priorEntries.set(panel.panelId, entry);
+      }
       return priorLayout;
     },
 
@@ -754,21 +772,29 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         current.hidden = entry.hidden;
         current.sizeClass = entry.sizeClass;
       }
-      // Placement returns for every panel the snapshot still knows about: they
-      // go back to their captured order, ahead of anything registered since.
-      const ordered: PanelEntry[] = [];
-      const placed = new Set<string>();
+      // Placement returns for the panels the snapshot covers: they go back to
+      // their captured relative order, in the positions they now occupy, so a
+      // panel the snapshot never named keeps its own place. R1.9 — a scoped
+      // Full Screen capture covers only the siblings it hid, and those must not
+      // shuffle past the panels that call never touched.
+      const covered = new Set(target.entries.map((entry) => entry.panelId));
+      const ordered = [...entries.values()];
+      const positions: number[] = [];
+      ordered.forEach((current, index) => {
+        if (covered.has(current.panelId)) positions.push(index);
+      });
+      const restored: PanelEntry[] = [];
       for (const entry of target.entries) {
         const current = entries.get(entry.panelId);
-        if (!current || placed.has(entry.panelId)) continue;
-        placed.add(entry.panelId);
-        ordered.push(current);
+        if (current) restored.push(current);
       }
-      for (const entry of entries.values()) {
-        if (!placed.has(entry.panelId)) ordered.push(entry);
-      }
+      // `positions` and `restored` are the same set — covered ids that are still
+      // live — read from the two sides, so they are the same length.
+      positions.forEach((position, index) => {
+        ordered[position] = restored[index];
+      });
       entries.clear();
-      for (const entry of ordered) entries.set(entry.panelId, entry);
+      for (const current of ordered) entries.set(current.panelId, current);
       notify();
     },
 

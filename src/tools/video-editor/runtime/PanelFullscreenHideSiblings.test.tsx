@@ -179,3 +179,90 @@ describe('the full screen call restores only what it hid, to its prior layout (R
     expect(registry.isHidden(Q)).toBe(true);
   });
 });
+
+/**
+ * R1.9 — the Full Screen call owns exactly the panels whose visibility it
+ * changes: its exit restores those and nothing else, and a conversational
+ * arrangement issued from Full Screen is reversed by one Esc back to the Full
+ * Screen that was in force when the request arrived.
+ */
+describe('the full screen call owns only the panels it changed (R1.9)', () => {
+  /** P, Q visible with their own sizes; R hidden by the user, not by Full Screen. */
+  function sizedRegistry(): PanelSlotRegistryApi {
+    const registry = createPanelSlotRegistry();
+    registry.register(P);
+    registry.register(Q);
+    registry.register(R);
+    registry.setPanelSizeClass(P, 'expanded');
+    registry.setPanelSizeClass(Q, 'compact');
+    registry.setPanelSizeClass(R, 'below-minimum');
+    registry.setLifecycle(R, 'hidden');
+    return registry;
+  }
+
+  it('leaves a sibling the user reveals during Full Screen revealed', () => {
+    const registry = sizedRegistry();
+    const operations = createLayoutOperations(registry);
+
+    operations.enterFullScreen(P);
+    expect(registry.isHidden(Q)).toBe(true);
+    expect(registry.isHidden(R)).toBe(true);
+
+    // A surface Full Screen does not own reveals the sibling it found hidden.
+    registry.show(R);
+
+    operations.exitFullScreen();
+    expect(registry.isHidden(Q)).toBe(false); // the sibling this call hid
+    expect(registry.isHidden(R)).toBe(false); // never one of them: not re-hidden
+    expect(registry.isHidden(P)).toBe(false);
+  });
+
+  it('shows a target the user had hidden first, and hides it again on exit', () => {
+    const registry = sizedRegistry();
+    const operations = createLayoutOperations(registry);
+
+    registry.setLifecycle(P, 'hidden');
+    operations.enterFullScreen(P);
+
+    expect(registry.isHidden(P)).toBe(false); // Full Screen shows the panel it selects
+    expect(registry.isHidden(Q)).toBe(true);
+
+    operations.exitFullScreen();
+    expect(registry.isHidden(P)).toBe(true); // the state the user left it in
+    expect(registry.isHidden(Q)).toBe(false);
+  });
+
+  it('reverses a side-by-side issued from Full Screen in one Esc, back to the Full Screen', () => {
+    const registry = sizedRegistry();
+    const operations = createLayoutOperations(registry);
+
+    operations.enterFullScreen(P);
+    operations.showPanels([P, Q]);
+    expect(operations.fullScreenPanelId()).toBeNull();
+    expect(registry.isHidden(Q)).toBe(false);
+
+    operations.restorePriorLayout(); // one Esc
+    expect(operations.fullScreenPanelId()).toBe(P);
+    expect(registry.isHidden(P)).toBe(false);
+    expect(registry.isHidden(Q)).toBe(true); // the arrangement in force before the command
+    expect(registry.isHidden(R)).toBe(true); // untouched throughout
+  });
+
+  it('keeps the placement of a panel the scoped capture never named', () => {
+    const registry = createPanelSlotRegistry();
+    registry.register(P);
+    registry.register(Q);
+    registry.register(R);
+    // R was hidden before Full Screen, so Full Screen never owns its visibility.
+    registry.setLifecycle(R, 'hidden');
+    const operations = createLayoutOperations(registry);
+    expect(registry.panelIds()).toEqual([P, Q, R]);
+
+    operations.enterFullScreen(P);
+    operations.exitFullScreen();
+
+    // The capture covered Q alone; Q returns to its own position instead of
+    // being moved in front of the panels the capture never named.
+    expect(registry.panelIds()).toEqual([P, Q, R]);
+  });
+});

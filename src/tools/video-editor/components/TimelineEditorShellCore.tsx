@@ -2,7 +2,7 @@ import { useDataLanes } from '@/tools/video-editor/data-kinds/useDataLanes.ts';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors';
 import { useDataKindRegistrySnapshot } from '@/tools/video-editor/data-kinds/DataKindRegistryContext.tsx';
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { CommandPalette } from '@/tools/video-editor/components/CommandPalette/CommandPalette.tsx';
 import { Images, Loader2, Maximize2, Sparkles } from 'lucide-react';
 import { VIDEO_EDITOR_THEME_VARS } from '@/tools/video-editor/lib/themeTokens.ts';
@@ -33,8 +33,8 @@ import {
 import { TimelineEditor } from '@/tools/video-editor/components/TimelineEditor/TimelineEditor.tsx';
 import { CREATE_ANIMATION_PROMPT } from '@/tools/video-editor/components/TimelineEditor/TimelineCreateTools.tsx';
 import { TimelineErrorBoundary } from '@/tools/video-editor/components/TimelineEditor/TimelineErrorBoundary.tsx';
-import {
-  useTimelineChromeContext,
+import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineChromeContext,
   useTimelineEditorData,
   useTimelineEditorOps,
   useTimelinePlaybackSelector,
@@ -63,9 +63,12 @@ import {
   PANEL_TIMELINE,
   createPanelSlotRegistry,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
-import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshotsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, SavedLayoutsControl, useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { browserSavedLayoutStorage } from '@/tools/video-editor/runtime/savedLayouts.ts';
+import { createLayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
+import { measurePanelBox } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
+import type { PanelSizeBox } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
 import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
 import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
@@ -111,6 +114,29 @@ import {
 
 /** The thumb bar's round buttons: 44px, quiet until pressed. */
 const THUMB_BAR_CIRCLE_CLASS = 'h-11 w-11 shrink-0 rounded-full border-border bg-card/95 text-muted-foreground shadow-sm hover:text-foreground';
+
+/**
+ * R1.3 — the desktop preview/timeline grid rows, with each panel's own recorded
+ * box as its real track. `fallbackRows` is the divider's own template (its drag
+ * state, or its maximized form); it stays in force for every panel that has no
+ * recorded box, so a layout nobody resized is byte-for-byte what it was, and a
+ * panel that was resized holds the height it was given instead of only
+ * reporting a size class. The track order is the desktop grid's own: preview,
+ * [activity], divider, timeline.
+ */
+export function panelSplitRows(
+  hasActivityRegion: boolean,
+  fallbackRows: string,
+  previewHeight: number | null,
+  timelineHeight: number | null,
+): string {
+  if (previewHeight === null && timelineHeight === null) return fallbackRows;
+  const tracks = fallbackRows.split(' ').filter((track) => track.length > 0);
+  const timelineIndex = hasActivityRegion ? 3 : 2;
+  if (previewHeight !== null) tracks[0] = `${previewHeight}px`;
+  if (timelineHeight !== null) tracks[timelineIndex] = `${timelineHeight}px`;
+  return tracks.join(' ');
+}
 
 /** Shared copy for the conflict dialog and its inline save bar. */
 const TIMELINE_CONFLICT_SENTENCE = 'Keep your changes, or switch to the latest version.';
@@ -458,7 +484,7 @@ function TimelineEditorShellCoreComponent({
     onDividerPointerUp,
     onDividerPointerCancel,
     onDividerLostPointerCapture,
-    gridTemplateRows,
+    gridTemplateRows: dividerGridTemplateRows,
   } = useTimelineShellDividerDrag(hasActivityRegion);
   const [condensedRightPanel, setCondensedRightPanel] = useState<VideoEditorRightPanelTab>('video');
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -760,6 +786,49 @@ function TimelineEditorShellCoreComponent({
   // Reactive: a panel registered or unregistered later mounts/unmounts its
   // shell-scope host (Plan 24 LW-2 §1.4 finding — the list must subscribe).
   const panelIds = usePanelIdsFrom(panelRegistry);
+  // R1.3 — the shell owns the one operations instance and hands it to the
+  // provider below, because the shell's own resize control commits through the
+  // same vocabulary an agent command runs. `resizePanel` records a real box on
+  // the panel (registry `setPanelSizeBox`), which is what the tracks and boxes
+  // in this layout are derived from: a resize moves the mounted panel instead of
+  // only re-classifying it. The focus seam is the provider's own, unchanged.
+  const timelineStoreApi = useTimelineStoreApiSafe();
+  const layoutOperations = useMemo(
+    () => createLayoutOperations(panelRegistry, (panelId) => {
+      timelineStoreApi?.getState().setFocusedPanelId(panelId);
+    }),
+    [panelRegistry, timelineStoreApi],
+  );
+  // R1.3 — each panel's own recorded box (a resize operation's result), which
+  // the layout below renders as a real dimension: the preview and timeline rows,
+  // the inspector's column and the gallery's box. A panel with no recorded box
+  // is sized by the layout exactly as it was before.
+  const panelSnapshots = usePanelSnapshotsFrom(panelRegistry);
+  const panelSizeBox = useCallback((panelId: string): PanelSizeBox | null => (
+    panelSnapshots.find((panel) => panel.panelId === panelId)?.sizeBox ?? null
+  ), [panelSnapshots]);
+  const previewStageBox = panelSizeBox(PANEL_PREVIEW_STAGE);
+  const timelineBox = panelSizeBox(PANEL_TIMELINE);
+  const inspectorBox = panelSizeBox(PANEL_INSPECTOR);
+  const galleryBox = panelSizeBox(PANEL_GALLERY);
+  // R1.3 — a resized gallery is that box, on its own mount point: the panel is
+  // really that wide and tall instead of only reporting a size class.
+  const galleryBoxStyle = galleryBox
+    ? { width: galleryBox.width, height: galleryBox.height }
+    : undefined;
+  // R1.3 — the desktop grid rows, with a recorded panel box as its real track. A
+  // preview or timeline the artist resized (or an agent command resized) holds
+  // that height, so the mounted panel is really that tall; a panel with no
+  // recorded box keeps the fluid track the divider's own state produced.
+  const shellGridRows = panelSplitRows(
+    hasActivityRegion,
+    dividerGridTemplateRows,
+    // While the timeline is maximized the tracks are the maximized template,
+    // not a recorded box: which arrangement is on screen is the divider's own
+    // state, and a resize must not pin a track that arrangement owns.
+    isTimelineMaximized ? null : previewStageBox?.height ?? null,
+    isTimelineMaximized ? null : timelineBox?.height ?? null,
+  );
   // RS1.6 — a preview host belongs only to a panel bound through the App's
   // `preview` binding. An entry another surface lazily created (the timeline
   // canvas reads its own handles) is not a player panel: hosting it would mount
@@ -872,7 +941,7 @@ function TimelineEditorShellCoreComponent({
     observer?.observe(container);
     observer?.observe(preview);
     return () => observer?.disconnect();
-  }, [condensed, mobileSinglePane, hasCustomRightPanelSlot, containerRef, hasActivityRegion, gridTemplateRows]);
+  }, [condensed, mobileSinglePane, hasCustomRightPanelSlot, containerRef, hasActivityRegion, dividerGridTemplateRows]);
 
   const totalSeconds = useMemo(() => {
     if (!editorData.resolvedConfig) return 1;
@@ -965,6 +1034,26 @@ function TimelineEditorShellCoreComponent({
     </div>
   ) : null;
 
+  /**
+   * R1.3 — the preview/timeline divider is the shared resize control. The drag
+   * itself still animates the track (it is a local, high-frequency gesture);
+   * on release it commits the box the panel really has through the same
+   * `resizePanel` operation an agent command runs, so the panel keeps that
+   * height, the registry records it, and `Esc` reverses it in one step.
+   */
+  const commitDividerResize = useCallback(() => {
+    const box = measurePanelBox(timelineRef.current);
+    if (box) layoutOperations.resizePanel(PANEL_TIMELINE, box);
+  }, [layoutOperations, timelineRef]);
+  const onPanelDividerPointerUp = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    onDividerPointerUp(event);
+    commitDividerResize();
+  }, [commitDividerResize, onDividerPointerUp]);
+  const onPanelDividerPointerCancel = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    onDividerPointerCancel(event);
+    commitDividerResize();
+  }, [commitDividerResize, onDividerPointerCancel]);
+
   const toolbar = (
     <TimelineEditorShellToolbar
       timelineLoaded={Boolean(editorData.data)}
@@ -977,8 +1066,8 @@ function TimelineEditorShellCoreComponent({
       trailing={mobileSinglePane ? renderControls : undefined}
       onDividerPointerDown={onDividerPointerDown}
       onDividerPointerMove={onDividerPointerMove}
-      onDividerPointerUp={onDividerPointerUp}
-      onDividerPointerCancel={onDividerPointerCancel}
+      onDividerPointerUp={onPanelDividerPointerUp}
+      onDividerPointerCancel={onPanelDividerPointerCancel}
       onDividerLostPointerCapture={onDividerLostPointerCapture}
       isTimelineMaximized={isTimelineMaximized}
       setIsTimelineMaximized={setIsTimelineMaximized}
@@ -1263,6 +1352,7 @@ function TimelineEditorShellCoreComponent({
     <PanelRegistryProvider registry={panelRegistry}>
     <LayoutOperationsProvider
       registry={panelRegistry}
+      operations={layoutOperations}
       savedLayoutsStorage={savedLayoutsStorage}
       savedLayoutsScope={timelineId}
     >
@@ -1394,7 +1484,9 @@ function TimelineEditorShellCoreComponent({
                 <div
                   ref={galleryMountRef}
                   data-panel-size-class={gallerySizeClass}
+                  data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
                   className="pointer-events-none absolute inset-0"
+                  style={galleryBoxStyle}
                 />
               )}
             </div>
@@ -1462,7 +1554,9 @@ function TimelineEditorShellCoreComponent({
                 <div
                   ref={galleryMountRef}
                   data-panel-size-class={gallerySizeClass}
+                  data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
                   className="pointer-events-none absolute inset-0"
+                  style={galleryBoxStyle}
                 />
               )}
               {timelineFooterSlot}
@@ -1509,12 +1603,14 @@ function TimelineEditorShellCoreComponent({
             ref={containerRef}
             className={`video-editor-panel-grid relative grid h-full min-h-0 flex-1 ${shellEntrance} motion-reduce:animate-none motion-reduce:transition-none gap-3 p-3 transition-[grid-template-columns,grid-template-rows] duration-200 ease-out`}
             style={{
-              gridTemplateRows,
+              gridTemplateRows: shellGridRows,
               gridTemplateColumns: hasCustomRightPanelSlot
                 ? (leftPanelSlot ? 'auto minmax(0,1fr) 360px' : 'minmax(0,1fr) 360px')
-                : `${leftPanelSlot ? 'auto ' : ''}minmax(0,1fr) ${showFullHeightHostDock || showCompactHostDock
-                  ? 'minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))'
-                  : 'minmax(0, 0px)'}`,
+                : `${leftPanelSlot ? 'auto ' : ''}minmax(0,1fr) ${inspectorBox
+                  ? `${inspectorBox.width}px`
+                  : showFullHeightHostDock || showCompactHostDock
+                    ? 'minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))'
+                    : 'minmax(0, 0px)'}`,
               // Keep the trailing track in both states so CSS can interpolate
               // its width. Its 12px gutter is inside the track, not a phantom
               // column gap left behind when the track reaches zero.
@@ -1566,7 +1662,9 @@ function TimelineEditorShellCoreComponent({
                 <div
                   ref={galleryMountRef}
                   data-panel-size-class={gallerySizeClass}
+                  data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
                   className="pointer-events-none absolute inset-0"
+                  style={galleryBoxStyle}
                 />
               )}
               {timelineFooterSlot}

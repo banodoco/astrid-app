@@ -101,7 +101,11 @@ export interface LayoutOperations {
   readonly operationNames: readonly LayoutOperationName[];
   /** Re-order a live panel, optionally re-parenting it, keeping its instance. */
   movePanel(panelId: string, target?: PanelMoveTarget): void;
-  /** Re-classify a live panel from its own container box; keeps its instance. */
+  /**
+   * Resize a live panel to `box`: the panel's own box becomes that real
+   * dimension, and its adaptive size class is re-derived from it (RS1.2). The
+   * instance, its host node and its local state are untouched.
+   */
   resizePanel(panelId: string, box: PanelSizeBox): void;
   /** "put takes A and B side by side": leave Full Screen, then show them. */
   showPanels(panelIds: readonly string[]): void;
@@ -199,9 +203,13 @@ export function createLayoutOperations(
     resizePanel(panelId, box) {
       if (!registry.has(panelId)) return;
       recordPriorLayout();
-      // The panel's own definition classifies the box (RS1.2), exactly as a
-      // resize observed by the panel's ResizeObserver does.
-      registry.measurePanelSize(panelId, box);
+      // R1.3 — the box is a real dimension, not only a classification: the
+      // registry records it as the panel's own box (and re-classifies the panel
+      // from it, RS1.2), and the layout renders it as the panel's track or box.
+      // One vocabulary, so the agent's "make the timeline taller" and a drag on
+      // the panel's own edge are the same operation — and `restorePriorLayout`
+      // puts back the box, not just its class.
+      registry.setPanelSizeBox(panelId, box);
     },
 
     showPanels(panelIds) {

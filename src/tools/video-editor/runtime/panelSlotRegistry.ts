@@ -73,6 +73,14 @@ export interface PanelSlotSnapshot {
    * here instead of re-deriving it from a shell-wide flag.
    */
   readonly sizeClass: PanelSizeClass;
+  /**
+   * LW-3 — the panel's own box in force, in CSS pixels, as a resize operation
+   * recorded it (R1.3). The size class alone cannot tell two widths in one
+   * class apart, so this is what a layout renders and what
+   * `capturePriorLayout`/`restorePriorLayout` round-trips; `null` means the
+   * panel has no recorded box and the layout sizes it itself.
+   */
+  readonly sizeBox: PanelSizeBox | null;
 }
 
 /**
@@ -88,6 +96,12 @@ export interface PanelLayoutSnapshot {
     hidden: boolean;
     order: number;
     sizeClass: PanelSizeClass;
+    /**
+     * LW-3 — the pixel box in force at capture (R1.3). Two widths inside one
+     * size class stay distinct here, so restoring the snapshot puts back the
+     * width the artist had, not merely its class.
+     */
+    sizeBox: PanelSizeBox | null;
   }[];
 }
 
@@ -189,6 +203,24 @@ export interface PanelSlotRegistryApi {
   measurePanelSize(panelId: string, box: PanelSizeBox | null): PanelSizeClass;
   /** RS1.2 — record a class the caller already classified (a shell hint). */
   setPanelSizeClass(panelId: string, sizeClass: PanelSizeClass): PanelSizeClass;
+  /**
+   * LW-3 — the panel's own box in force (R1.3), or `null` while the panel has
+   * no recorded box and the layout sizes it itself.
+   */
+  sizeBoxOf(panelId: string): PanelSizeBox | null;
+  /**
+   * LW-3 — set the panel's own box: the real dimension a resize lands on
+   * (R1.3). The panel is re-classified from that box (RS1.2), so a resize is
+   * one operation — an agent command and a human drag both arrive here — and
+   * the box, not only its class, is what `capturePriorLayout` records and
+   * `restorePriorLayout` puts back. `null` clears it, so a panel that had no
+   * recorded box is sized by the layout again.
+   *
+   * A box the browser could not have produced (non-finite or non-positive on
+   * either axis, R1.4) is refused: the panel keeps the box it had rather than
+   * being clamped to a phantom size.
+   */
+  setPanelSizeBox(panelId: string, box: PanelSizeBox | null): PanelSizeClass;
 }
 
 /** The main preview player's panel id. */
@@ -328,6 +360,8 @@ interface PanelEntry {
   instance: PanelInstance | null;
   hidden: boolean;
   sizeClass: PanelSizeClass;
+  /** LW-3 — the panel's own recorded box, or null while the layout sizes it. */
+  sizeBox: PanelSizeBox | null;
   hostNode: HTMLDivElement | null;
   slotNode: HTMLDivElement | null;
 }
@@ -345,6 +379,24 @@ interface PanelHandles {
   slotRef: RefCallback<HTMLDivElement>;
 }
 
+
+/**
+ * LW-3 — the box a resize may record, or `null` when the value is not one the
+ * browser could have produced (R1.4): a non-finite or non-positive axis is not
+ * a size, so it never becomes the dimension a layout renders.
+ */
+function recordableSizeBox(box: PanelSizeBox | null): PanelSizeBox | null {
+  if (!box) return null;
+  if (!Number.isFinite(box.width) || !Number.isFinite(box.height)) return null;
+  if (box.width <= 0 || box.height <= 0) return null;
+  return Object.freeze({ width: box.width, height: box.height });
+}
+
+function sameSizeBox(a: PanelSizeBox | null, b: PanelSizeBox | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.width === b.width && a.height === b.height;
+}
 
 function createHostNode(): HTMLDivElement | null {
   if (typeof document === 'undefined') {
@@ -502,6 +554,9 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         // RS1.2 — until this panel's own container is measured it reports the
         // conservative middle class; the first measurement always replaces it.
         sizeClass: DEFAULT_PANEL_SIZE_CLASS,
+        // LW-3 — and until a resize records one, the panel has no box of its
+        // own: the layout keeps sizing it, exactly as before R1.3.
+        sizeBox: null,
         hostNode: null,
         slotNode: null,
       };
@@ -561,6 +616,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         lifecycle: entry.hidden ? 'hidden' : 'visible',
         hidden: entry.hidden,
         sizeClass: entry.sizeClass,
+        sizeBox: entry.sizeBox,
         hostNode: entry.hostNode,
         slotNode: entry.slotNode,
         // R1.22 — `mounted` is truthful only while the panel really lives in
@@ -744,6 +800,7 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
           hidden: panel.hidden,
           order,
           sizeClass: panel.sizeClass,
+          sizeBox: panel.sizeBox,
         }))),
       });
       priorEntries = new Map();
@@ -771,6 +828,9 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         if (!current || originals.get(entry.panelId) !== current) continue;
         current.hidden = entry.hidden;
         current.sizeClass = entry.sizeClass;
+        // R1.3 — the box comes back with the class: a resize that moved the
+        // panel is reversed in the same one step, at the width it had.
+        current.sizeBox = entry.sizeBox;
       }
       // Placement returns for the panels the snapshot covers: they go back to
       // their captured relative order, in the positions they now occupy, so a
@@ -831,6 +891,28 @@ export function createPanelSlotRegistry(): PanelSlotRegistryApi {
         notify();
       }
       return sizeClass;
+    },
+
+    sizeBoxOf: (panelId) => entries.get(panelId)?.sizeBox ?? null,
+
+    setPanelSizeBox(panelId, box) {
+      // A read on an id with no live entry is inert, exactly as a measurement
+      // is: a resize never brings a panel into existence.
+      const entry = entries.get(panelId);
+      if (!entry) return DEFAULT_PANEL_SIZE_CLASS;
+      const next = box === null ? null : recordableSizeBox(box);
+      // A box the browser could not have produced is a refusal (R1.4), not a
+      // zero-sized panel: the panel keeps the box it already had.
+      if (box !== null && next === null) return entry.sizeClass;
+      if (!sameSizeBox(entry.sizeBox, next)) {
+        entry.sizeBox = next;
+        // RS1.2 — the class follows the box the panel was just given, so a
+        // resize never records a box and a class that disagree.
+        const constraints = entry.instance?.definition.constraints;
+        if (next && constraints) entry.sizeClass = classifyPanelSize(constraints, next);
+        notify();
+      }
+      return entry.sizeClass;
     },
 
     dispose() {

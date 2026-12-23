@@ -27,7 +27,12 @@
  * mounted slots).
  */
 
-import { DEFAULT_PANEL_SIZE_CLASS, PANEL_SIZE_CLASSES, type PanelSizeClass } from './panelAdaptiveSize.ts';
+import {
+  DEFAULT_PANEL_SIZE_CLASS,
+  PANEL_SIZE_CLASSES,
+  type PanelSizeBox,
+  type PanelSizeClass,
+} from './panelAdaptiveSize.ts';
 import type {
   PanelLayoutSnapshot,
   PanelSlotRegistryApi,
@@ -74,6 +79,12 @@ export interface SavedLayoutPanelRecord {
   readonly hidden: boolean;
   readonly order: number;
   readonly sizeClass: PanelSizeClass;
+  /**
+   * R1.3 — the panel's own box as saved, or null for a panel the layout sized
+   * itself. A class alone cannot tell two widths in one class apart, so this is
+   * what makes a reopened named layout put back the width the artist had.
+   */
+  readonly sizeBox: PanelSizeBox | null;
   /**
    * RS1.1 — the definition the panel was bound to when the layout was saved
    * (`null` for a panel that was live but unbound). Applying checks these against
@@ -146,6 +157,22 @@ function isPanelSizeClass(value: unknown): value is PanelSizeClass {
 }
 
 /**
+ * R1.3 — read a persisted panel box. A record this build wrote carries the two
+ * numbers it measured; anything else (a record from before the box was saved, a
+ * value a creator edited by hand) is "no box", so the layout sizes that panel
+ * itself rather than being clamped to a phantom dimension.
+ */
+function readSizeBox(raw: unknown): PanelSizeBox | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  const { width, height } = value;
+  if (typeof width !== 'number' || typeof height !== 'number') return null;
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  if (width <= 0 || height <= 0) return null;
+  return { width, height };
+}
+
+/**
  * Read the persisted panel records. Storage is App-local and a creator can edit
  * it by hand, so an entry that is not a panel record is skipped rather than
  * trusted; everything a live reader needs from a record this build wrote is
@@ -163,6 +190,7 @@ function readPanelRecords(raw: unknown): readonly SavedLayoutPanelRecord[] {
       hidden: value.hidden === true,
       order: typeof value.order === 'number' ? value.order : order,
       sizeClass: isPanelSizeClass(value.sizeClass) ? value.sizeClass : DEFAULT_PANEL_SIZE_CLASS,
+      sizeBox: readSizeBox(value.sizeBox),
       componentId: typeof value.componentId === 'string' ? value.componentId : null,
       definitionVersion: typeof value.definitionVersion === 'number' ? value.definitionVersion : null,
       binding: typeof value.binding === 'string' ? value.binding : null,
@@ -243,6 +271,9 @@ export function createSavedLayouts(registry: PanelSlotRegistryApi, options?: Sav
           hidden: panel.hidden,
           order,
           sizeClass: panel.sizeClass,
+          // R1.3 — the box travels with the class, so applying a saved layout
+          // restores the width and not only the class it happened to share.
+          sizeBox: panel.sizeBox,
           componentId: definition?.componentId ?? null,
           definitionVersion: definition?.version ?? null,
           binding: registry.bindingOf(panel.panelId),
@@ -260,6 +291,7 @@ export function createSavedLayouts(registry: PanelSlotRegistryApi, options?: Sav
         hidden: panel.hidden,
         order: panel.order ?? order,
         sizeClass: panel.sizeClass,
+        sizeBox: panel.sizeBox,
       }))),
     });
   }
@@ -332,7 +364,10 @@ export function createSavedLayouts(registry: PanelSlotRegistryApi, options?: Sav
       if (!isOriginal(entry.panelId)) continue;
       if (entry.hidden) registry.hide(entry.panelId);
       else registry.show(entry.panelId);
-      registry.setPanelSizeClass(entry.panelId, entry.sizeClass);
+      // R1.3 — a saved box is re-applied as the panel's own box (which
+      // re-classifies it); a panel saved without one takes the captured class.
+      if (entry.sizeBox) registry.setPanelSizeBox(entry.panelId, entry.sizeBox);
+      else registry.setPanelSizeClass(entry.panelId, entry.sizeClass);
     }
     // Placement restores the captured order ahead of anything registered since,
     // exactly as `restorePriorLayout` does. The old loop moved each panel while

@@ -1074,7 +1074,8 @@ function RuntimeEffectRegistryLifecycle({
   // Expose the effect registry to the outer synchronize effect via ref.
   // Set during render so the parent's useEffect can read it after commit.
   effectRegistryRef.current = effectRegistry;
-  const diagnosticCollection = useVideoEditorRuntime().diagnosticCollection;
+  const draftRuntime = useVideoEditorRuntime();
+  const diagnosticCollection = draftRuntime.diagnosticCollection;
 
   useEffectRegistry(
     effectsQueryData?.map((effect) => ({
@@ -1082,6 +1083,7 @@ function RuntimeEffectRegistryLifecycle({
       code: effect.code,
     })),
     effectResources,
+    { projectId: draftRuntime.project.projectId, provider: draftRuntime.provider },
   );
 
   useEffect(() => {

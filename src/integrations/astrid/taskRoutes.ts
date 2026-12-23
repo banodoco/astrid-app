@@ -102,6 +102,7 @@ export class AstridLocalTaskRoutes {
         family: parsed.spec.family,
         params: parsed.spec.params,
         output_policy: parsed.spec.output_policy,
+        ...(parsed.spec.producer_origin === undefined ? {} : { producer_origin: parsed.spec.producer_origin }),
       },
       storage_estimate: {
         scratch_bytes: parsed.storage_estimate.scratch_bytes,

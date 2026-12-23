@@ -59,7 +59,7 @@ const workspaceRoutes: readonly RouteEntry[] = [
   entry('GET', '/v1/realm'),
   entry('GET,PUT', '/v1/app-state/user/:'),
   entry('GET,POST', '/v1/projects'),
-  entry('PUT', '/v1/projects/selection'),
+  entry('GET,PUT,DELETE', '/v1/projects/selection'),
   entry('GET,PATCH', '/v1/projects/:'),
   entry('GET', '/v1/projects/:/timelines'),
   entry('GET,PATCH', '/v1/projects/:/timelines/:'),

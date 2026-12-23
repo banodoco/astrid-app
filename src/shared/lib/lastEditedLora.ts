@@ -1,7 +1,7 @@
 import type { ActiveLora } from '@/domains/lora/types/lora';
 import { normalizeAndPresentError } from '@/shared/lib/errorHandling/runtimeError';
-import { STORAGE_KEYS } from '@/shared/lib/storage/storageKeys';
-import { readLocalStorageItem, writeLocalStorageItem } from '@/shared/lib/storage/localStorageSafe';
+import { getSettingsStore } from '@/shared/settings/instance';
+import type { SettingRef } from '@/shared/settings/settingsStore';
 import { toObjectRecord } from '@/shared/lib/jsonRecord';
 
 export type LastEditedLoraValue = ActiveLora | null | undefined;
@@ -48,6 +48,11 @@ function normalizeLastEditedLora(value: unknown): LastEditedLoraValue {
   };
 }
 
+export function lastEditedLoraRef(projectId: string): SettingRef<LastEditedLoraValue> {
+  return { group: `preferences:${JSON.stringify(['last-edited-lora', projectId])}`, field: 'lora',
+    default: undefined, ownerBound: true, validate: value => normalizeLastEditedLora(value) !== undefined };
+}
+
 export function writeLastEditedLora(
   projectId: string | null | undefined,
   lora: ActiveLora | null,
@@ -56,13 +61,14 @@ export function writeLastEditedLora(
     return;
   }
 
-  writeLocalStorageItem(
-    STORAGE_KEYS.LAST_EDITED_LORA(projectId),
-    JSON.stringify(lora),
-    { context: 'lastEditedLora.writeLocalStorage', fallback: undefined },
-  );
+  const store = getSettingsStore();
+  const ref = lastEditedLoraRef(projectId);
+  const owner = store.getAuthority();
+  if (!owner) return; // A choice made without a verified owner cannot be assigned to a later actor.
+  store.setForAuthority(ref, lora, owner);
 }
 
+/** Compatibility name for existing callers; the value now comes only from the settings store. */
 export function readLastEditedLoraFromLocalStorage(
   projectId: string | null | undefined,
 ): LastEditedLoraValue {
@@ -70,22 +76,15 @@ export function readLastEditedLoraFromLocalStorage(
     return undefined;
   }
 
-  const rawValue = readLocalStorageItem(
-    STORAGE_KEYS.LAST_EDITED_LORA(projectId),
-    { context: 'lastEditedLora.readLocalStorage', fallback: null },
-  );
-  if (rawValue === null) {
-    return undefined;
-  }
+  return normalizeLastEditedLora(getSettingsStore().get(lastEditedLoraRef(projectId)));
+}
 
+export async function readLastEditedLora(projectId: string): Promise<LastEditedLoraValue> {
   try {
-    return normalizeLastEditedLora(JSON.parse(rawValue));
+    const saved = await getSettingsStore().loadSetting(lastEditedLoraRef(projectId));
+    return saved.status === 'ready' ? normalizeLastEditedLora(saved.value) : undefined;
   } catch (error) {
-    normalizeAndPresentError(error, {
-      context: 'lastEditedLora.parseLocalStorage',
-      showToast: false,
-      logData: { projectId },
-    });
+    normalizeAndPresentError(error, { context: 'lastEditedLora.readSettings', showToast: false });
     return undefined;
   }
 }

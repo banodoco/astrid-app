@@ -3,8 +3,6 @@
  *
  * This replaces ad-hoc window globals with an explicit typed access layer.
  */
-const PROJECT_SELECTION_STORAGE_KEY = 'lastSelectedProjectId';
-
 function readProjectFromUrl(): string | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
@@ -24,19 +22,6 @@ interface ProjectSelectionSnapshot {
 
 type ProjectSelectionListener = (snapshot: ProjectSelectionSnapshot) => void;
 
-function readPersistedProjectSelection(): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  try {
-    const persisted = window.localStorage.getItem(PROJECT_SELECTION_STORAGE_KEY);
-    return persisted && persisted.trim().length > 0 ? persisted : null;
-  } catch {
-    return null;
-  }
-}
-
 function normalizeSelectedProjectId(selectedProjectId: string | null | undefined): string | null {
   return selectedProjectId && selectedProjectId.trim().length > 0 ? selectedProjectId : null;
 }
@@ -46,9 +31,9 @@ let initialized = false;
 const listeners = new Set<ProjectSelectionListener>();
 
 export function initializeProjectSelectionStore(
-  initialSelectedProjectId: string | null = hasExplicitDocumentInUrl()
-    ? readProjectFromUrl()
-    : readPersistedProjectSelection(),
+  // The hook publishes the validated Runtime choice after restore. Until then,
+  // only an explicit document URL can supply project identity.
+  initialSelectedProjectId: string | null = readProjectFromUrl(),
 ): ProjectSelectionSnapshot {
   const normalized: ProjectSelectionSnapshot = {
     selectedProjectId: normalizeSelectedProjectId(initialSelectedProjectId),

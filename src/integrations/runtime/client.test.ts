@@ -22,6 +22,12 @@ const EXPECTED_IDENTITY = {
   realmId: 'realm-r2',
   runtimeInstanceId: 'runtime-instance-r2',
 };
+const EXPECTED_HISTORY_AUTHORITY_QUERY = encodeURIComponent(JSON.stringify({
+  actor_id: EXPECTED_IDENTITY.actorId,
+  realm_id: EXPECTED_IDENTITY.realmId,
+  runtime_instance_id: EXPECTED_IDENTITY.runtimeInstanceId,
+  runtime_session_id: 'session-r2-r3',
+}));
 
 const exactGenTaskInput = {
   project: PROJECT_ID,
@@ -135,7 +141,7 @@ function createTransport(options: {
     requests.push({ method, path, headers, ...(parsedBody ? { body: parsedBody } : {}) });
 
     if (path === '/v1/health') {
-      return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: schemaDigest, runtime_epoch: 7, runtime_instance_id: options.runtimeInstanceId ?? EXPECTED_IDENTITY.runtimeInstanceId }) };
+      return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: schemaDigest, runtime_epoch: 7, runtime_session_id: 'session-r2-r3', runtime_instance_id: options.runtimeInstanceId ?? EXPECTED_IDENTITY.runtimeInstanceId }) };
     }
     if (path === '/v1/handshake') {
       return { status: 200, headers: {}, body: json({ protocol: 'workspace.v1', schema_digest: schemaDigest, session_id: 'session-r2-r3', actor_id: options.actorId ?? EXPECTED_IDENTITY.actorId, realm_id: options.realmId ?? EXPECTED_IDENTITY.realmId, scopes: options.scopes ?? ['handshake', 'projects:read', 'projects:write', 'objects:read', 'objects:write', 'tasks:read', 'tasks:write'], capabilities }) };
@@ -160,10 +166,10 @@ function createTransport(options: {
         }),
       };
     }
-    if (path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/generations?limit=2&cursor=generations-7`) {
+    if (path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/generations?limit=2&cursor=generations-7&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json({ items: [generation], next_cursor: 'generations-8' }) };
     }
-    if (path === `/v1/generations/${generation.generation_id}/variants?limit=2&cursor=variants-3`) {
+    if (path === `/v1/generations/${generation.generation_id}/variants?limit=2&cursor=variants-3&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json({ items: [variant], next_cursor: 'variants-4' }) };
     }
     if (path === `/v1/objects/${MEDIA_OBJECT_ID}` && (method === 'GET' || method === 'HEAD')) {
@@ -186,7 +192,7 @@ function createTransport(options: {
       expect(parsedBody).toEqual(exactGenTaskInput);
       return { status: 201, headers: {}, body: json({ data: task, receipt: receipt('task.create', 'astrid.admit:r3') }) };
     }
-    if (method === 'GET' && path === '/v1/tasks/task-r3') {
+    if (method === 'GET' && path === `/v1/tasks/task-r3?expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json(task) };
     }
     if (method === 'GET' && path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/tasks?limit=1&cursor=tasks-2`) {
@@ -275,6 +281,101 @@ function clientFor(fixture: ReturnType<typeof createTransport>, options: { token
     transport: fixture.transport,
   });
 }
+
+describe('AstridRuntimeClient durable project selection', () => {
+  const selection = {
+    actor_id: EXPECTED_IDENTITY.actorId,
+    scope: 'workspace',
+    project: {
+      project_id: PROJECT_ID, realm_id: EXPECTED_IDENTITY.realmId,
+      slug: 'selected-project', name: 'Selected project', metadata: {}, version: 1,
+      created_at: '2026-09-11T00:00:00Z', updated_at: '2026-09-11T00:00:00Z', archived: false,
+    },
+    updated_at: '2026-09-11T00:00:00Z',
+  };
+
+  function selectionClient(reply: Transport, options: Parameters<typeof createTransport>[0] = {}) {
+    const fixture = createTransport(options);
+    const calls: Array<Parameters<Transport>> = [];
+    const transport: Transport = async (...args) => {
+      if (args[1] === '/v1/projects/selection') {
+        calls.push(args);
+        return reply(...args);
+      }
+      return fixture.transport(...args);
+    };
+    const client = new AstridRuntimeClient({
+      baseUrl: 'http://runtime.test', token: 'test-product-token', expectedIdentity: EXPECTED_IDENTITY, transport,
+    });
+    return { client, fixture, calls };
+  }
+
+  it('reads the authenticated current selection after session negotiation', async () => {
+    const { client, fixture, calls } = selectionClient(async () => ({ status: 200, headers: {}, body: json(selection) }));
+    await expect(client.currentProject()).resolves.toEqual(selection);
+    expect(fixture.requests.some(request => request.path === '/v1/handshake')).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual(['GET', '/v1/projects/selection', expect.objectContaining({ Authorization: 'Bearer test-product-token' }), undefined]);
+  });
+
+  it('preserves the no-selection 404 instead of converting other failures to an empty choice', async () => {
+    const { client } = selectionClient(async () => ({
+      status: 404, headers: {}, body: json({ code: 'not_found', message: 'No project selected', details: { next_action: 'astrid projects select <project>' } }),
+    }));
+    await expect(client.currentProject()).rejects.toMatchObject({ status: 404, code: 'not_found' });
+  });
+
+  it('refuses a selection read before the endpoint when the Runtime is incompatible', async () => {
+    const { client, calls } = selectionClient(async () => ({ status: 200, headers: {}, body: json(selection) }), { schemaDigest: 'unsupported' });
+    await expect(client.currentProject()).rejects.toBeInstanceOf(RuntimeCompatibilityError);
+    expect(calls).toEqual([]);
+  });
+
+  it('clears with the caller key, no body or query, and accepts an empty 204', async () => {
+    const { client, fixture, calls } = selectionClient(async () => ({ status: 204, headers: {}, body: new Uint8Array() }));
+    await expect(client.clearProjectSelection('logical-reset-1')).resolves.toBeUndefined();
+    expect(calls).toEqual([['DELETE', '/v1/projects/selection', expect.objectContaining({
+      Authorization: 'Bearer test-product-token', 'Idempotency-Key': 'logical-reset-1',
+    }), undefined]]);
+    expect(fixture.requests.filter(request => request.path === '/v1/health')).toHaveLength(2);
+  });
+
+  it('carries the same reset key on a caller retry after an uncertain response', async () => {
+    let attempts = 0;
+    const { client, calls } = selectionClient(async () => {
+      if (++attempts === 1) throw new TypeError('Response lost after the clear');
+      return { status: 204, headers: {}, body: new Uint8Array() };
+    });
+    await expect(client.clearProjectSelection('logical-reset-1')).rejects.toThrow('Response lost');
+    await expect(client.clearProjectSelection('logical-reset-1')).resolves.toBeUndefined();
+    expect(calls.map(call => call[2]['Idempotency-Key'])).toEqual(['logical-reset-1', 'logical-reset-1']);
+  });
+
+  it('propagates expired-key refusal without replacing the key or reexecuting clear', async () => {
+    const { client, calls } = selectionClient(async () => ({
+      status: 409, headers: {}, body: json({ code: 'idempotency_window_expired', message: 'Replay window expired' }),
+    }));
+    await expect(client.clearProjectSelection('expired-reset')).rejects.toMatchObject({ status: 409, code: 'idempotency_window_expired' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0][2]['Idempotency-Key']).toBe('expired-reset');
+  });
+
+  it('refuses clear from a read-only discovery client before any request', async () => {
+    const fixture = createTransport();
+    const client = new AstridRuntimeClient({ baseUrl: 'http://runtime.test', readOnly: true, transport: fixture.transport });
+    await expect(client.clearProjectSelection('reset')).rejects.toThrow('read-only');
+    expect(fixture.requests).toEqual([]);
+  });
+
+  it('fences clear when the Runtime changes after connection', async () => {
+    const options = { runtimeInstanceId: EXPECTED_IDENTITY.runtimeInstanceId };
+    const { client, calls } = selectionClient(async () => ({ status: 204, headers: {}, body: new Uint8Array() }), options);
+    await client.ensureSession();
+    options.runtimeInstanceId = 'replacement-runtime';
+    await expect(client.clearProjectSelection('reset')).rejects.toThrow('Runtime restarted');
+    expect(calls).toEqual([]);
+  });
+});
 
 describe('AstridRuntimeClient project creation', () => {
   it('selects the project through the workspace mutation route with the requested scope', async () => {
@@ -561,8 +662,10 @@ describe('AstridRuntimeClient canonical Runtime reads and browser task seam', ()
       'GET /v1/health',
       'POST /v1/handshake',
       'GET /v1/realm',
-      'GET /v1/projects/project%2Fr2/generations?limit=2&cursor=generations-7',
-      'GET /v1/generations/generation-r2/variants?limit=2&cursor=variants-3',
+      'GET /v1/health',
+      `GET /v1/projects/project%2Fr2/generations?limit=2&cursor=generations-7&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`,
+      'GET /v1/health',
+      `GET /v1/generations/generation-r2/variants?limit=2&cursor=variants-3&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`,
     ]);
   });
 
@@ -742,5 +845,97 @@ describe('isRuntimeCanonicalPayloadConflict classification', () => {
   it('does not match on message text alone or on a stale head', () => {
     expect(isRuntimeCanonicalPayloadConflict(fromBody({ ...BODY, details: {} }))).toBe(false);
     expect(isRuntimeCanonicalPayloadConflict(fromBody({ ...BODY, message: 'parent composition head is stale', details: { reason: 'stale_head' } }))).toBe(false);
+  });
+});
+
+describe('AstridRuntimeClient conditional extension app-state writes', () => {
+  const verifiedAuthority = {
+    actor_id: EXPECTED_IDENTITY.actorId,
+    realm_id: EXPECTED_IDENTITY.realmId,
+    runtime_instance_id: EXPECTED_IDENTITY.runtimeInstanceId,
+    runtime_session_id: 'session-r2-r3',
+  };
+
+  function appStateClient(options: { mismatch?: boolean; healthGate?: Promise<void> } = {}) {
+    const fixture = createTransport();
+    const puts: Array<{ path: string; headers: Record<string, string>; body: unknown }> = [];
+    const transport: Transport = async (method, path, headers, body) => {
+      if (path === '/v1/health' && options.healthGate) await options.healthGate;
+      if (method === 'PUT' && path.startsWith('/v1/app-state/user/')) {
+        const payload = JSON.parse(new TextDecoder().decode(body as Uint8Array));
+        puts.push({ path, headers, body: payload });
+        if (options.mismatch) {
+          return { status: 409, headers: {}, body: json({
+            code: 'conflict', message: 'Authority changed', request_id: 'app-state-mismatch',
+            details: { reason: 'app_state_authority_mismatch' },
+          }) };
+        }
+        return { status: 200, headers: {}, body: json({
+          data: { scope: 'user', actor_id: EXPECTED_IDENTITY.actorId,
+            key: decodeURIComponent(path.slice('/v1/app-state/user/'.length)),
+            content: payload.content, version: payload.expected_version + 1,
+            created_at: '2026-09-11T00:00:00Z', updated_at: '2026-09-11T00:00:00Z' },
+          receipt: null,
+        }) };
+      }
+      return fixture.transport(method, path, headers, body);
+    };
+    return { client: new AstridRuntimeClient({
+      baseUrl: 'http://runtime.test', expectedIdentity: EXPECTED_IDENTITY, transport,
+    }), puts, requests: fixture.requests };
+  }
+
+  it('sends the original verified tuple even when the caller changes it during negotiation', async () => {
+    let release!: () => void;
+    const healthGate = new Promise<void>(resolve => { release = resolve; });
+    const { client, puts } = appStateClient({ healthGate });
+    // Deliberately use a caller session distinct from the negotiated session.
+    // This is an explicit wire condition, not authority manufactured by the client.
+    const authority = { ...verifiedAuthority, runtime_session_id: 'verified-earlier-session' };
+    const original = { ...authority };
+    const pending = client.updateUserAppState('ext.demo', { enabled: true }, 7, authority);
+    Object.assign(authority, {
+      actor_id: 'replacement-actor', realm_id: 'replacement-realm',
+      runtime_instance_id: 'replacement-instance', runtime_session_id: 'replacement-session',
+    });
+    release();
+    await expect(pending).resolves.toMatchObject({ version: 8, content: { enabled: true } });
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual({
+      path: '/v1/app-state/user/ext.demo',
+      headers: expect.objectContaining({ 'Content-Type': 'application/json', 'Idempotency-Key': expect.any(String) }),
+      body: { content: { enabled: true }, expected_version: 7, expected_authority: original },
+    });
+    expect(puts[0].headers['Idempotency-Key']).toBeTruthy();
+  });
+
+  it('refuses missing and malformed conditions before transport, and forwards a valid non-extension condition', async () => {
+    const { client, puts, requests } = appStateClient();
+    await expect(client.updateUserAppState('ext.demo', {}, 0)).rejects.toThrow('expected_authority');
+    await expect(client.updateUserAppState('ext.demo', {}, 0, { ...verifiedAuthority, runtime_session_id: '' })).rejects.toThrow('expected_authority');
+    expect(puts).toEqual([]);
+    expect(requests).toEqual([]);
+    await expect(client.updateUserAppState('ui.panes', {}, 0, verifiedAuthority)).resolves.toMatchObject({ version: 1 });
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ content: {}, expected_version: 0, expected_authority: verifiedAuthority });
+  });
+
+  it('preserves ordinary non-extension PUT serialization and idempotency', async () => {
+    const { client, puts } = appStateClient();
+    await expect(client.updateUserAppState('ui.panes', { open: true }, 2)).resolves.toMatchObject({ version: 3 });
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body).toEqual({ content: { open: true }, expected_version: 2 });
+    expect(puts[0].headers['Idempotency-Key']).toBeTruthy();
+  });
+
+  it('surfaces the typed authority mismatch without rebasing or retrying', async () => {
+    const { client, puts, requests } = appStateClient({ mismatch: true });
+    const error = await client.updateUserAppState('ext.demo', {}, 2, verifiedAuthority).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 409, request_id: 'app-state-mismatch', details: { reason: 'app_state_authority_mismatch' },
+    });
+    expect(puts).toHaveLength(1);
+    expect(requests.filter(request => request.path.startsWith('/v1/app-state/user/'))).toEqual([]);
   });
 });

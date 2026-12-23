@@ -1,6 +1,6 @@
 import type { SettingRef } from './settingsStore';
 
-export type SettingScope = 'user' | 'timeline' | 'device';
+export type SettingScope = 'user' | 'timeline' | 'device' | 'project' | 'draft' | 'boot';
 
 export interface SettingDefinition<T> {
   /**
@@ -26,6 +26,8 @@ export interface SettingDefinition<T> {
   /** For defaults whose type cannot say what is valid (a `null` default). */
   validate?: (value: unknown) => boolean;
   debounceMs?: number;
+  /** Require a verified actor/realm/session for a private user choice. */
+  ownerBound?: boolean;
 }
 
 export interface SettingDeclaration<T> {
@@ -75,7 +77,17 @@ export function defineSetting<T>(definition: SettingDefinition<T>): SettingDecla
       legacyParse: definition.legacyParse,
       mirrorKey: definition.mirrorKey,
       debounceMs: definition.debounceMs,
+      ...(definition.ownerBound ? { ownerBound: true } : {}),
     };
+    if (definition.scope === 'project' || definition.scope === 'draft') {
+      if (!scopeId) throw new Error(`${definition.scope} settings require a scope id`);
+      return { ...common, group: definition.scope === 'draft' ? `draft:${JSON.stringify([scopeId, definition.id])}` : `project:${scopeId}`, field: definition.id,
+        scope: definition.scope, scopeId, ownerBound: true };
+    }
+    if (definition.scope === 'boot') {
+      return { ...common, group: 'boot', scope: 'boot',
+        field: definition.deviceKey ?? definition.mirrorKey ?? legacy ?? `astrid.boot.${definition.id}` };
+    }
     if (definition.scope === 'device') {
       return { ...common, group: 'device', field: definition.deviceKey ?? (legacy as string | undefined) ?? `astrid.setting.${definition.id}`, device: true };
     }

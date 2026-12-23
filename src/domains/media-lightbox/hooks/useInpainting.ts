@@ -43,6 +43,7 @@ export const useInpainting = ({
   selectedProjectId,
   shotId,
   toolTypeOverride,
+  producerOrigin,
   isVideo,
   imageDimensions,
   handleExitInpaintMode,
@@ -90,6 +91,7 @@ export const useInpainting = ({
     setBrushSize,
   } = useStrokePersistence({
     media,
+    selectedProjectId,
     activeVariantId,
     isInpaintMode,
   });
@@ -202,6 +204,7 @@ export const useInpainting = ({
     selectedProjectId,
     shotId,
     toolTypeOverride,
+    ...(producerOrigin === undefined ? {} : { producerOrigin }),
     isVideo,
     loras,
     activeVariantId,

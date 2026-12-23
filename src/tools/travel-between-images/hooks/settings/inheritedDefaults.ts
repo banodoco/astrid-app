@@ -1,5 +1,9 @@
 import { useMemo, useRef } from 'react';
 import { normalizeAndPresentError } from '@/shared/lib/errorHandling/runtimeError';
+import {
+  readSessionStorageItem,
+  removeSessionStorageItem,
+} from '@/shared/lib/storage/localStorageSafe';
 
 interface UseInheritedDefaultsOptions<T> {
   shotId: string | null | undefined;
@@ -26,7 +30,7 @@ export function useSessionInheritedDefaults<T>({
     if (appliedShotRef.current === shotId) return cachedValueRef.current;
 
     const storageKey = storageKeyForShot(shotId);
-    const rawDefaults = sessionStorage.getItem(storageKey);
+    const rawDefaults = readSessionStorageItem(storageKey, { context, fallback: null });
     if (!rawDefaults) {
       appliedShotRef.current = shotId;
       cachedValueRef.current = null;
@@ -35,14 +39,14 @@ export function useSessionInheritedDefaults<T>({
 
     try {
       const parsedDefaults = JSON.parse(rawDefaults) as Record<string, unknown>;
-      sessionStorage.removeItem(storageKey);
+      removeSessionStorageItem(storageKey, { context, fallback: undefined });
       appliedShotRef.current = shotId;
       const merged = mergeDefaults(parsedDefaults);
       cachedValueRef.current = merged;
       return merged;
     } catch (error) {
       normalizeAndPresentError(error, { context, showToast: false });
-      sessionStorage.removeItem(storageKey);
+      removeSessionStorageItem(storageKey, { context, fallback: undefined });
       appliedShotRef.current = shotId;
       cachedValueRef.current = null;
       return null;

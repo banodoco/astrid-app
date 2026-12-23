@@ -4,8 +4,10 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 import { dialogEarlyReturnRestrictedSyntax } from "./eslint-rules/dialogEarlyReturnRule.js";
+import { browserStorageRestrictedSyntax } from "./eslint-rules/browserStorageRule.js";
 import { strictLintDebtFiles } from "./eslint.strict-debt.js";
 import { sharedLayerAllowlist, sharedLayerEnforcedFiles } from "./eslint.shared-layer-allowlist.js";
+import { browserStorageExemptFiles } from "./eslint.browser-storage-debt.js";
 
 // Plan A (F1): the Runtime's path prefixes come from src/integrations/runtime/connection.ts, which
 // picks the same-origin base or the loopback gateway's. A literal elsewhere would bypass that choice
@@ -81,6 +83,14 @@ export default tseslint.config(
       "no-restricted-syntax": ["error", dialogEarlyReturnRestrictedSyntax],
     },
   },
+  // S35-2dL browser-storage rule: new code must persist user choices through the Runtime
+  // app-state seam; the rule module and its fixtures are wired here.
+  {
+    files: ["eslint-rules/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": ["error", dialogEarlyReturnRestrictedSyntax, browserStorageRestrictedSyntax],
+    },
+  },
   {
     files: strictRefreshFiles,
     rules: {
@@ -104,6 +114,16 @@ export default tseslint.config(
       "src/**/__tests__/**/*.{ts,tsx}",
       "src/**/dev/**",
     ],
+    rules: {
+      "no-restricted-syntax": ["error", dialogEarlyReturnRestrictedSyntax, runtimePathRestrictedSyntax, browserStorageRestrictedSyntax],
+    },
+  },
+  // S35-2dL browser-storage rule: the sanctioned wrapper and the recorded existing-debt files
+  // are exempt. Repeats the dialog and runtime-path selectors, since a block that sets
+  // no-restricted-syntax replaces it for its files. Keep the debt list in
+  // eslint.browser-storage-debt.js shrinking; new code must not be added to it.
+  {
+    files: browserStorageExemptFiles,
     rules: {
       "no-restricted-syntax": ["error", dialogEarlyReturnRestrictedSyntax, runtimePathRestrictedSyntax],
     },

@@ -3,6 +3,7 @@ import type { StrokeOverlayHandle } from '../../components/StrokeOverlay';
 import type { EditAdvancedSettings, QwenEditModel } from './types';
 import { getGenerationId } from '@/shared/lib/media/mediaTypeHelpers';
 import { createImageInpaintTask } from '@/shared/lib/tasks/imageEditing/imageInpaint';
+import type { RuntimeTaskSpec } from '@/shared/lib/taskCreation/types';
 import { buildMaskedEditTaskParams } from '@/shared/lib/tasks/imageEditing/buildMaskedEditTaskParams';
 
 type TaskType = 'inpaint' | 'annotate';
@@ -13,6 +14,7 @@ interface CreateInpaintingTaskWorkflowParams {
   selectedProjectId: string;
   shotId?: string;
   toolTypeOverride?: string;
+  producerOrigin?: RuntimeTaskSpec['producer_origin'];
   loras?: Array<{ url: string; strength: number }>;
   activeVariantId?: string | null;
   activeVariantLocation?: string | null;
@@ -31,6 +33,7 @@ export async function createInpaintingTaskWorkflow({
   selectedProjectId,
   shotId,
   toolTypeOverride,
+  producerOrigin,
   loras,
   activeVariantId,
   activeVariantLocation,
@@ -67,20 +70,22 @@ export async function createInpaintingTaskWorkflow({
     throw new Error('Missing generation id for masked edit lineage');
   }
 
-  return createImageInpaintTask(
-    buildMaskedEditTaskParams({
-      projectId: selectedProjectId,
-      imageUrl: sourceUrl,
-      maskUrl,
-      prompt: inpaintPrompt.trim(),
-      numGenerations: inpaintNumGenerations,
-      generationId: actualId,
-      shotId,
-      toolType: toolTypeOverride,
-      sourceVariantId: activeVariantId || undefined,
-      createAsGeneration: false,
-      editKind: taskType === 'annotate' ? 'annotated_edit' : 'inpaint',
-      qwenEditModel,
-    }),
-  ).then(result => result.task_id);
+  const params = buildMaskedEditTaskParams({
+    projectId: selectedProjectId,
+    imageUrl: sourceUrl,
+    maskUrl,
+    prompt: inpaintPrompt.trim(),
+    numGenerations: inpaintNumGenerations,
+    generationId: actualId,
+    shotId,
+    toolType: toolTypeOverride,
+    sourceVariantId: activeVariantId || undefined,
+    createAsGeneration: false,
+    editKind: taskType === 'annotate' ? 'annotated_edit' : 'inpaint',
+    qwenEditModel,
+  });
+  const result = await (producerOrigin === undefined
+    ? createImageInpaintTask(params)
+    : createImageInpaintTask(params, { producerOrigin }));
+  return result.task_id;
 }

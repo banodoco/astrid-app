@@ -1,5 +1,8 @@
 import { setSettingsStoreForTests } from '@/shared/settings/instance';
 import { SettingsStore, type AppStateApi, type AppStateRecord } from '@/shared/settings/settingsStore';
+import { sameSettingsAuthority, type SettingRef } from '@/shared/settings/settingsStore';
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
+import type { PublishedGenerationHistory } from '@/integrations/runtime/client';
 
 /** An in-memory stand-in for the Runtime's per-user app-state, with the real version and 409 rules. */
 export function createFakeAppStateApi() {
@@ -47,4 +50,77 @@ export function installTestSettingsStore(fake: FakeAppStateApi = createFakeAppSt
   const store = new SettingsStore({ api: fake.api, storage: window.localStorage });
   setSettingsStoreForTests(store);
   return { store, fake };
+}
+
+/** Conditional receiver for the migrated settings consumers; an omitted condition is deliberately refused. */
+export function createOwnedSettingsHarness() {
+  let owner: AppStateAuthority = { actor_id: 'actor-a', realm_id: 'realm-a', runtime_instance_id: 'runtime-a', runtime_session_id: 'boot-a' };
+  let unreachable = false;
+  let historyUnavailable = false;
+  const records = new Map<string, AppStateRecord>();
+  const histories = new Map<string, PublishedGenerationHistory['entries']>();
+  const calls: Array<{ op: string; key: string; authority: AppStateAuthority; content?: Record<string, unknown> }> = [];
+  const ownerKey = (key: string) => JSON.stringify([owner.realm_id, owner.actor_id, key]);
+  const projectKey = (id: string) => JSON.stringify([owner.realm_id, 'project', id]);
+  const check = (authority?: AppStateAuthority) => {
+    if (!sameSettingsAuthority(owner, authority ?? null)) throw Object.assign(new Error('Settings authority mismatch'), {
+      status: 409, details: { reason: 'app_state_authority_mismatch' },
+    });
+  };
+  const get = (key: string) => structuredClone(records.get(key) ?? { version: 0, content: null });
+  const put = (key: string, content: Record<string, unknown>, version: number) => {
+    const previous = get(key);
+    if (previous.version !== version) throw Object.assign(new Error('Version conflict'), { status: 409 });
+    const next = { version: version + 1, content: structuredClone(content) };
+    records.set(key, next);
+    return structuredClone(next);
+  };
+  const api: AppStateApi = {
+    authority: async () => ({ ...owner }),
+    async get(key, authority) {
+      check(authority);
+      calls.push({ op: 'get', key, authority: { ...authority! } });
+      if (unreachable) throw new Error('Settings unavailable');
+      return get(ownerKey(key));
+    },
+    async put(key, content, version, authority) {
+      check(authority);
+      calls.push({ op: 'put', key, authority: { ...authority! }, content: structuredClone(content) });
+      if (unreachable) throw new Error('Settings unavailable');
+      return put(ownerKey(key), content, version);
+    },
+    async getProjectSettings(projectId, authority) {
+      check(authority);
+      calls.push({ op: 'get-project', key: projectId, authority: { ...authority } });
+      if (unreachable) throw new Error('Project settings unavailable');
+      return get(projectKey(projectId));
+    },
+    async putProjectSettings(projectId, content, version, authority) {
+      check(authority);
+      calls.push({ op: 'put-project', key: projectId, authority: { ...authority }, content: structuredClone(content) });
+      return put(projectKey(projectId), content, version);
+    },
+    async history(projectId, authority) {
+      check(authority);
+      calls.push({ op: 'history', key: projectId, authority: { ...authority } });
+      if (historyUnavailable) throw new Error('History unavailable');
+      return { authority: { ...authority }, project: { project_id: projectId, realm_id: owner.realm_id,
+        slug: projectId, name: projectId, metadata: {}, version: 1, created_at: '', updated_at: '' },
+      entries: structuredClone(histories.get(projectId) ?? []) };
+    },
+  };
+  return {
+    api, calls,
+    owner: () => ({ ...owner }),
+    setOwner: (next: AppStateAuthority) => { owner = { ...next }; },
+    setUnreachable: (next: boolean) => { unreachable = next; },
+    setHistoryUnavailable: (next: boolean) => { historyUnavailable = next; },
+    setHistory: (projectId: string, entries: PublishedGenerationHistory['entries']) => { histories.set(projectId, entries); },
+    seed<T>(ref: SettingRef<T>, value: T) {
+      const key = ref.scope === 'project' ? projectKey(ref.scopeId!) : ownerKey(ref.group);
+      const previous = get(key);
+      records.set(key, { version: previous.version + 1, content: { ...previous.content, [ref.field]: structuredClone(value) } });
+    },
+    record(ref: SettingRef) { return get(ref.scope === 'project' ? projectKey(ref.scopeId!) : ownerKey(ref.group)); },
+  };
 }

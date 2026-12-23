@@ -48,6 +48,9 @@ describe('useExtensionLoaderWiring repository hydration', () => {
 // Repository, module import, SDK, React, hook, effect service and lifecycle host
 // are the production implementations.
 import { createHash } from 'node:crypto';
+import { RUNTIME_CLIENT_SCOPES } from '@/integrations/runtime/client';
+import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from '@/integrations/runtime/contract-metadata';
+
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -55,6 +58,52 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chromium } from '@playwright/test';
+
+const AUTHORITY = {
+  actor_id: 'fixture-actor', realm_id: 'fixture-realm',
+  runtime_instance_id: 'fixture-instance', runtime_session_id: 'fixture-session',
+};
+const FIXTURE_TIME = '2026-11-02T00:00:00.000Z';
+const APP_STATE = '/api/runtime/v1/app-state/user/';
+function sessionReply(url: string, method: string): unknown | undefined {
+  if (method === 'GET' && url === '/api/runtime/v1/health') {
+    return { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST,
+      runtime_epoch: 1, runtime_instance_id: AUTHORITY.runtime_instance_id,
+      runtime_session_id: AUTHORITY.runtime_session_id, identity: null };
+  }
+  if (method === 'POST' && url === '/api/runtime/v1/handshake') {
+    return { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST,
+      actor_id: AUTHORITY.actor_id, realm_id: AUTHORITY.realm_id,
+      session_id: AUTHORITY.runtime_session_id, scopes: RUNTIME_CLIENT_SCOPES,
+      capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] };
+  }
+  if (method === 'GET' && url === '/api/runtime/v1/realm') {
+    return { realm_id: AUTHORITY.realm_id, display_name: 'Fixture', version: 1, created_at: FIXTURE_TIME };
+  }
+}
+function appStateFixture() {
+  const records = new Map<string, { version: number; content: Record<string, unknown> }>();
+  return (key: string, method: string, body?: any) => {
+    const current = records.get(key);
+    const resource = (record = current) => ({
+      scope: 'user', actor_id: AUTHORITY.actor_id, key,
+      version: record?.version ?? 0, content: record?.content ?? null,
+      created_at: record ? FIXTURE_TIME : null, updated_at: record ? FIXTURE_TIME : null,
+    });
+    if (method === 'GET') return { status: 200, body: resource() };
+    if (method !== 'PUT' || !key.startsWith('ext.')) return { status: 405, body: { error: 'unexpected mutation' } };
+    const expected = body?.expected_authority;
+    if (!expected || Object.keys(expected).length !== 4
+        || Object.entries(AUTHORITY).some(([field, value]) => expected[field] !== value)
+        || body.expected_version !== (current?.version ?? 0)
+        || !body.content || typeof body.content !== 'object' || Array.isArray(body.content)) {
+      return { status: 409, body: { error: { code: 'conflict', message: 'invalid conditional app-state fixture write' } } };
+    }
+    const next = { version: (current?.version ?? 0) + 1, content: body.content };
+    records.set(key, next);
+    return { status: 200, body: { data: resource(next), receipt: null } };
+  };
+}
 
 function canonicalArtifact(value: any): string {
   if (Array.isArray(value)) return `[${value.map(canonicalArtifact).join(',')}]`;
@@ -181,9 +230,23 @@ describe('useExtensionLoaderWiring native module composition', () => {
       const entryUrl = `/api/runtime/packs/assets/native_effect/${digest}/index.js`;
       const chunkUrl = entryUrl.replace('index.js', 'chunks/effect.js');
       const requested: string[] = [];
+      const appState = appStateFixture();
+      const stateWrites: string[] = [];
       server = createServer(async (request, response) => {
         const url = request.url ?? '/'; requested.push(url);
-        const json = (body: unknown) => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+        const json = (body: unknown, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+        const method = request.method ?? 'GET';
+        const session = sessionReply(url, method);
+        if (session !== undefined) { json(session); return; }
+        if (url.startsWith(APP_STATE)) {
+          const key = decodeURIComponent(url.slice(APP_STATE.length));
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(Buffer.from(chunk));
+          const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
+          const reply = appState(key, method, body);
+          if (method === 'PUT' && reply.status === 200) stateWrites.push(key);
+          json(reply.body, reply.status); return;
+        }
         if (url.startsWith('/api/runtime/packs/leases/')) {
           json({ version: 1, lease: 'e'.repeat(64), released: true }); return;
         }
@@ -220,6 +283,7 @@ describe('useExtensionLoaderWiring native module composition', () => {
         activations: (window as any).activations }))).toEqual({ singletons: true, topLevel: false, beforeActivation: false, activations: 1 });
       await page.evaluate(() => (window as any).synchronize());
       expect(await page.evaluate(() => (window as any).activations)).toBe(1);
+      expect(stateWrites).toContain('ext.state.packs');
       expect(requested).toContain(entryUrl);
       expect(requested).toContain(chunkUrl);
       expect(errors).toEqual([]);

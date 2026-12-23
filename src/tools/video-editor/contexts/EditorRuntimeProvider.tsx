@@ -26,6 +26,7 @@ import { type VideoEditorSequenceComponentCatalog } from '@/tools/video-editor/h
 import type { DataProvider, ExtensionPersistenceService } from '@/tools/video-editor/data/DataProvider.ts';
 import {
   VideoEditorRuntimeProvider,
+  useVideoEditorRuntime,
   type VideoEditorRuntimeContextValue,
 } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import {
@@ -153,6 +154,7 @@ function EditorRuntimeProviderInner({
     },
   });
 
+  const draftRuntime = useVideoEditorRuntime();
   // Pre-existing embed-host behavior (suspected redundant, preserved as-is):
   // a second useEffectRegistry call outside the EffectRegistryProvider, which
   // registers into a standalone throwaway registry. The scaffold's effect
@@ -163,6 +165,7 @@ function EditorRuntimeProviderInner({
       code: effect.code,
     })),
     sync.effectResources.effects,
+    { projectId: draftRuntime.project.projectId, provider: draftRuntime.provider },
   );
 
   useLayoutEffect(() => {

@@ -209,9 +209,16 @@ function validateNoReferenceTransition(row: ScalarValue, transition: ScalarValue
   }
 }
 
+const TRANSITION_FIELDS = ['type', 'duration', 'revision', 'params'];
+
 function transitionWithRawParams(row: ScalarValue, transition: ScalarValue): ScalarValue {
   const existing = raw(row, 'transition');
-  const next = object(existing) ? copy(existing) : {};
+  const next: ScalarValue = {};
+  if (object(existing)) {
+    for (const key of TRANSITION_FIELDS) {
+      if (has(existing, key)) next[key] = copy(existing[key]);
+    }
+  }
   for (const key of Object.keys(transition)) next[key] = transition[key];
 
   const existingParams = object(existing) ? raw(existing, 'params') : MISSING;

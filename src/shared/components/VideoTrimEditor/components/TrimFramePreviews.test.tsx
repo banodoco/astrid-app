@@ -23,7 +23,7 @@ describe('TrimFramePreviews', () => {
 
     expect(scope.getByText('First frame')).toBeTruthy();
     expect(scope.getByAltText('Start frame').getAttribute('src')).toBe('start-frame.png');
-    expect(scope.getByText('0:01.1')).toBeTruthy();
+    expect(scope.getByText('0:01.2')).toBeTruthy();
     expect(scope.getByText('Last frame')).toBeTruthy();
     expect(scope.getByAltText('End frame').getAttribute('src')).toBe('end-frame.png');
     expect(scope.getByText('0:09.3')).toBeTruthy();

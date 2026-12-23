@@ -157,6 +157,7 @@ const state = vi.hoisted(() => ({
       name: string;
       is_default?: boolean;
       is_shot?: boolean;
+      archived?: boolean;
     }[],
     timelineProjectId: null as string | null,
   },
@@ -1699,6 +1700,31 @@ describe("VideoEditorPage", () => {
     expect(screen.getByRole('option', { name: /Selected shot/ })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /Other shot/ })).toBeNull();
     expect(screen.getByRole('option', { name: /Intro Cut/ })).toBeInTheDocument();
+  });
+
+  it('hides archived timelines from the picker but keeps active ones', async () => {
+    state.discovery.timelines.push(
+      { timeline_id: 'archived-cut', name: 'Archived Cut', archived: true },
+      { timeline_id: 'active-cut', name: 'Active Cut', archived: false },
+    );
+    renderPage('/tools/video-editor?project=project-r&timeline=11111111-1111-1111-1111-111111111111');
+    await screen.findByTestId('video-editor-provider');
+    await userEvent.setup().click(screen.getByRole('combobox', { name: 'Select timeline' }));
+
+    expect(screen.queryByRole('option', { name: /Archived Cut/ })).toBeNull();
+    expect(screen.getByRole('option', { name: /Active Cut/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Intro Cut/ })).toBeInTheDocument();
+  });
+
+  it('keeps the currently open archived timeline visible in the picker', async () => {
+    state.discovery.timelines.push(
+      { timeline_id: 'open-archived', name: 'Open Archived', archived: true },
+    );
+    renderPage('/tools/video-editor?project=project-r&timeline=open-archived');
+    await screen.findByTestId('video-editor-provider');
+    await userEvent.setup().click(screen.getByRole('combobox', { name: 'Select timeline' }));
+
+    expect(screen.getByRole('option', { name: /Open Archived/ })).toBeInTheDocument();
   });
 
 

@@ -34,6 +34,7 @@ import {
 } from '@/tools/video-editor/lib/generated-lanes.ts';
 import { materializeResolvedSequenceConfig } from '@/tools/video-editor/sequences/materialize.ts';
 import {
+  DEFAULT_THEME,
   ThemeProvider,
   useTheme,
   type RuntimeTheme,
@@ -1778,7 +1779,7 @@ const TimelineRendererBody: FC<{ config: ResolvedTimelineConfig }> = memo(({ con
       enabled={needsAudioAnalysis}
     >
       <LocalFontFaces />
-      <AbsoluteFill style={{ backgroundColor: 'black', overflow: 'hidden' }}>
+      <AbsoluteFill style={{ backgroundColor: theme.visual.color.bg ?? DEFAULT_THEME.visual.color.bg, overflow: 'hidden' }}>
         <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center' }}>
           <AbsoluteFill style={{ position: 'relative', overflow: 'hidden' }}>
             {visualContent}

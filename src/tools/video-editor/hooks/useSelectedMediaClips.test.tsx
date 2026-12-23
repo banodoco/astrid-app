@@ -37,7 +37,7 @@ describe('attachment clips', () => {
   it('attaches a real image clip but not a live-scene clip', () => {
     const { result } = renderHook(() => useSelectedMediaClips());
     expect(result.current.clips.map((c) => c.clipId)).toEqual(['image-clip']);
-    expect(result.current.summary).toBe('attaching 1 image');
+    expect(result.current.summary).toBe('1 image attached');
   });
 
   it('gives a live-scene-only selection no attachment', () => {

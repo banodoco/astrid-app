@@ -354,6 +354,54 @@ describe('useTimelineHistory', () => {
     expect(harness.commitData).not.toHaveBeenCalled();
   });
 
+  it.each(['undo', 'redo'] as const)('forwards a second %s pressed while the first durable action is in flight', async action => {
+    let remaining = 2;
+    let inFlight = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const run = vi.fn(async () => { inFlight = true; await gate; remaining--; inFlight = false; });
+    const remoteHistory = {
+      remoteHistoryAvailable: () => !inFlight,
+      canRequestHistory: () => false,
+      refreshHistory: vi.fn(async () => {}),
+      canUndo: () => remaining > 0,
+      canRedo: () => remaining > 0,
+      undo: run,
+      redo: run,
+    };
+    const harness = setup({ remoteHistory });
+    expect(harness.result.current[action === 'undo' ? 'canUndo' : 'canRedo']).toBe(true);
+    act(() => harness.result.current[action]());
+    act(() => harness.result.current[action]());
+    expect(remoteHistory[action]).toHaveBeenCalledTimes(2);
+    await act(async () => { release(); await Promise.resolve(); await Promise.resolve(); });
+    expect(harness.toast.error).not.toHaveBeenCalled();
+  });
+
+  it('forwards a redo pressed while an undo is in flight', async () => {
+    let undoInFlight = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    // The in-flight undo creates the redo target, so the handoff reports
+    // Redo as queueable during the flight even though none existed before.
+    const remoteHistory = {
+      remoteHistoryAvailable: () => !undoInFlight,
+      canRequestHistory: () => false,
+      refreshHistory: vi.fn(async () => {}),
+      canUndo: () => true,
+      canRedo: () => undoInFlight,
+      undo: vi.fn(async () => { undoInFlight = true; await gate; undoInFlight = false; }),
+      redo: vi.fn(async () => {}),
+    };
+    const harness = setup({ remoteHistory });
+    act(() => harness.result.current.undo());
+    act(() => harness.result.current.redo());
+    expect(remoteHistory.undo).toHaveBeenCalledTimes(1);
+    expect(remoteHistory.redo).toHaveBeenCalledTimes(1);
+    await act(async () => { release(); await Promise.resolve(); await Promise.resolve(); });
+    expect(harness.toast.error).not.toHaveBeenCalled();
+  });
+
   it('keeps snapshot history behind the durable boundary while saves are unsettled', () => {
     const remoteHistory = { remoteHistoryAvailable: () => false, canUndo: () => false, canRedo: () => false,
       undo: vi.fn(async () => {}), redo: vi.fn(async () => {}) };

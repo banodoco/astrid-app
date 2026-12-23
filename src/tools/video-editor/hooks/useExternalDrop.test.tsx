@@ -138,6 +138,51 @@ function createFileDropEvent(files: File[]) {
   } as unknown as React.DragEvent<HTMLDivElement>;
 }
 
+function folderFileEntry(fullPath: string, file: File): FileSystemEntry {
+  return {
+    name: file.name,
+    fullPath,
+    isFile: true,
+    isDirectory: false,
+    file: (onSuccess: (file: File) => void) => onSuccess(file),
+  } as unknown as FileSystemEntry;
+}
+
+function folderEntry(name: string, children: FileSystemEntry[]): FileSystemDirectoryEntry {
+  return {
+    name,
+    fullPath: `/${name}`,
+    isFile: false,
+    isDirectory: true,
+    createReader: () => {
+      let read = false;
+      return {
+        readEntries: (onSuccess: (entries: FileSystemEntry[]) => void) => {
+          onSuccess(read ? [] : children);
+          read = true;
+        },
+      };
+    },
+  } as unknown as FileSystemDirectoryEntry;
+}
+
+function createFolderDropEvent(entries: FileSystemEntry[]) {
+  return {
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+    clientX: 120,
+    clientY: 48,
+    currentTarget: { dataset: {} as Record<string, string> },
+    dataTransfer: {
+      types: ['Files'],
+      files: Object.assign({ length: 0, item: () => null }) as unknown as FileList,
+      items: entries.map((entry) => ({ webkitGetAsEntry: () => entry })),
+      getData: vi.fn(() => ''),
+      setData: vi.fn(),
+    },
+  } as unknown as React.DragEvent<HTMLDivElement>;
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -1544,6 +1589,89 @@ describe('useExternalDrop', () => {
     // Then the async generation upload fires
     expect(uploadVideoGeneration).toHaveBeenCalledTimes(1);
     expect(uploadVideoGeneration).toHaveBeenCalledWith(expect.objectContaining({ name: 'clip.mp4' }));
+  });
+
+  it('places the media files of a dropped folder in name order and skips non-media files', async () => {
+    mockRuntime.provider = { persistenceEnabled: true };
+
+    const dataRef = {
+      current: makeDropTestData({
+        tracks: [{ id: 'V1', kind: 'visual', label: 'V1' }],
+        rows: [{ id: 'V1', actions: [] }],
+        clipOrder: { V1: [] },
+        registry: { assets: {} },
+      }),
+    } as React.MutableRefObject<DropTestData>;
+    const pendingOpsRef = { current: 0 } as React.MutableRefObject<number>;
+    const applyEdit = vi.fn();
+    const uploadVideoGeneration = vi.fn(async (file: File) => ({
+      generationId: `gen-${file.name}`,
+      variantType: 'video' as const,
+      imageUrl: `https://cdn.example/${file.name}`,
+      thumbUrl: `https://cdn.example/${file.name}.jpg`,
+      metadata: { content_type: 'video/mp4', original_filename: file.name },
+    }));
+
+    const coordinator = {
+      update: vi.fn(),
+      showSecondaryGhosts: vi.fn(),
+      end: vi.fn(),
+      lastPosition: {
+        time: 12,
+        rowIndex: 0,
+        trackId: 'V1',
+        trackKind: 'visual',
+        trackName: 'V1',
+        isNewTrack: false,
+        isNewTrackTop: false,
+        isReject: false,
+        newTrackKind: null,
+        screenCoords: { rowTop: 0, rowLeft: 0, rowWidth: 0, rowHeight: 0, clipLeft: 0, clipWidth: 0, ghostCenter: 0 },
+      },
+      editAreaRef: { current: null },
+    };
+
+    const { result } = renderHook(() => useExternalDrop({
+      dataRef,
+      pendingOpsRef,
+      scale: 1,
+      scaleWidth: 1,
+      selectedTrackId: null,
+      applyEdit,
+      patchRegistry: vi.fn(),
+      uploadAsset: vi.fn(),
+      invalidateAssetRegistry: vi.fn(),
+      resolveAssetUrl: vi.fn(),
+      coordinator,
+      registerGenerationAsset: vi.fn((gen: { generationId: string }) => `asset-${gen.generationId}`),
+      uploadImageGeneration: vi.fn(),
+      uploadVideoGeneration,
+      handleAssetDrop: vi.fn(),
+      shots: mockUseShots().shots,
+      finalVideoMap: mockUseFinalVideoAvailable().finalVideoMap,
+    }));
+
+    const zulu = new File(['z'], 'zulu.mp4', { type: 'video/mp4' });
+    const alpha = new File(['a'], 'alpha.mp4', { type: 'video/mp4' });
+    const mike = new File(['m'], 'mike.mp4', { type: 'video/mp4' });
+    const notes = new File(['n'], 'notes.txt', { type: 'text/plain' });
+    const folder = folderEntry('clips', [
+      folderFileEntry('/clips/zulu.mp4', zulu),
+      folderFileEntry('/clips/notes.txt', notes),
+      folderFileEntry('/clips/alpha.mp4', alpha),
+      folderFileEntry('/clips/mike.mp4', mike),
+    ]);
+
+    await act(async () => {
+      await result.current.onTimelineDrop(createFolderDropEvent([folder]));
+    });
+
+    expect(uploadVideoGeneration.mock.calls.map(([file]) => file.name)).toEqual([
+      'alpha.mp4',
+      'mike.mp4',
+      'zulu.mp4',
+    ]);
+    expect(uploadVideoGeneration).not.toHaveBeenCalledWith(notes);
   });
 
   it('does not create a new track or patch assets when final video registration planning fails', async () => {

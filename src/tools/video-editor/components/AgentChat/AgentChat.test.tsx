@@ -1549,6 +1549,73 @@ describe('AgentChat', () => {
     }
   });
 
+  function composerFolderFileEntry(fullPath: string, file: File): FileSystemEntry {
+    return {
+      name: file.name,
+      fullPath,
+      isFile: true,
+      isDirectory: false,
+      file: (onSuccess: (file: File) => void) => onSuccess(file),
+    } as unknown as FileSystemEntry;
+  }
+
+  function composerFolderEntry(name: string, children: FileSystemEntry[]): FileSystemDirectoryEntry {
+    return {
+      name,
+      fullPath: `/${name}`,
+      isFile: false,
+      isDirectory: true,
+      createReader: () => {
+        let read = false;
+        return {
+          readEntries: (onSuccess: (entries: FileSystemEntry[]) => void) => {
+            onSuccess(read ? [] : children);
+            read = true;
+          },
+        };
+      },
+    } as unknown as FileSystemDirectoryEntry;
+  }
+
+  function folderDataTransfer(entries: FileSystemEntry[]) {
+    return {
+      types: ['Files'],
+      files: Object.assign({ length: 0, item: () => null }) as unknown as FileList,
+      items: entries.map((entry) => ({ webkitGetAsEntry: () => entry })),
+      getData: vi.fn(() => ''),
+      setData: vi.fn(),
+    };
+  }
+
+  it('starts one import per media file of a folder dropped on the composer and skips non-media files', async () => {
+    const image = new File(['one'], 'one.png', { type: 'image/png' });
+    const video = new File(['two'], 'two.mp4', { type: 'video/mp4' });
+    const notes = new File(['t'], 'notes.txt', { type: 'text/plain' });
+    const prepare = vi.spyOn(RuntimeDataProvider.prototype, 'prepareMediaImport')
+      .mockImplementation(async (file) => uploadReceipt(file));
+    __resetSelectionStoreForTests();
+    const state = createState();
+    const cleanup = await mountUploadChat(state);
+    try {
+      const textbox = await getInput();
+      const folder = composerFolderEntry('bundle', [
+        composerFolderFileEntry('/bundle/one.png', image),
+        composerFolderFileEntry('/bundle/notes.txt', notes),
+        composerFolderFileEntry('/bundle/two.mp4', video),
+      ]);
+      fireEvent.drop(textbox, { dataTransfer: folderDataTransfer([folder]) });
+
+      await screen.findByText('one.png — Done');
+      await screen.findByText('two.mp4 — Done');
+      expect(prepare).toHaveBeenCalledTimes(2);
+      expect(prepare.mock.calls.map(([file]) => (file as File).name)).toEqual(['one.png', 'two.mp4']);
+      expect(screen.queryByText(/notes\.txt/)).toBeNull();
+    } finally {
+      cleanup();
+      prepare.mockRestore();
+    }
+  });
+
   it('refuses unsupported files, shows a removable failed import, and sends the successful sibling despite an outstanding failure row', async () => {
     const files = [
       new File(['ok'], 'ok.png', { type: 'image/png' }),

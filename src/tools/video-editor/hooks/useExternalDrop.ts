@@ -6,6 +6,7 @@ import {
   getDragType,
 } from '@/shared/lib/dnd/dragDrop.ts';
 import { getMediaUrl, getThumbnailUrl } from '@/shared/lib/media/mediaTypeHelpers.ts';
+import { collectDroppedMedia } from '@/shared/lib/media/collectDroppedMedia.ts';
 import { isInvalidTimelineRowTarget, inferDragKind } from '@/tools/video-editor/lib/drop-position.ts';
 import { resolveFinalVideoDurationSeconds } from '@/tools/video-editor/lib/finalVideoAssets.ts';
 import {
@@ -68,6 +69,7 @@ async function resolveFinalVideoDurationSecondsWithRetry(
 
 async function dispatchTimelineDrop({
   event,
+  files,
   dataRef,
   pendingOpsRef,
   dropPosition,
@@ -92,6 +94,7 @@ async function dispatchTimelineDrop({
   onPanelClipDrop,
 }: {
   event: React.DragEvent<HTMLDivElement>;
+  files: File[];
   dataRef: React.MutableRefObject<TimelineData | null>;
   pendingOpsRef: React.MutableRefObject<number>;
   dropPosition: TimelineDropPosition;
@@ -128,7 +131,7 @@ async function dispatchTimelineDrop({
   }
 
   if (await handleFileDrop({
-    files: Array.from(event.dataTransfer.files),
+    files,
     dataRef,
     pendingOpsRef,
     dropPosition,
@@ -690,7 +693,12 @@ export function useExternalDrop({
       clearExternalDragState();
       return;
     }
-    // Read before anything awaits: a DataTransfer is only readable during the event.
+    // Read before anything awaits: a DataTransfer is only readable during the event, and
+    // `webkitGetAsEntry` must be called for every item here, inside the drop, before the
+    // first await — the item list is gone once the handler yields.
+    const dropHadItems = (event.dataTransfer.items?.length ?? 0) > 0;
+    const plainDropFiles = Array.from(event.dataTransfer.files);
+    const collectedDrop = dropHadItems ? collectDroppedMedia(event.dataTransfer) : null;
     const panelClip = isPanelClipDrag(event.dataTransfer.types) ? readPanelClipDrag(event.dataTransfer) : null;
     const dropPosition = finalizeExternalDrop({
       event,
@@ -702,8 +710,14 @@ export function useExternalDrop({
       managedImage: isManagedImageFileDrag(event),
     });
     if (isInvalidTimelineRowTarget(dropPosition.plan?.rejectReason)) return;
+    // A folder drop places its media files in name order (and nothing at all when it holds
+    // no media); a plain file drop is unchanged.
+    const droppedFiles = collectedDrop
+      ? (await collectedDrop).files.sort((a, b) => a.name.localeCompare(b.name))
+      : plainDropFiles;
     await dispatchTimelineDrop({
       event,
+      files: droppedFiles,
       dataRef: getDataRef(),
       pendingOpsRef: getPendingOpsRef(),
       dropPosition,

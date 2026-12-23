@@ -1,6 +1,7 @@
 import { useRef, type KeyboardEvent, type Ref } from 'react';
 import { Mic, Paperclip, Send, Square, X } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button.tsx';
+import { collectDroppedMedia } from '@/shared/lib/media/collectDroppedMedia.ts';
 import { CHAT_VOICE_ENABLED } from '@/tools/video-editor/hooks/chatVoice.ts';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors.ts';
 
@@ -64,11 +65,22 @@ export function AgentChatComposer({
         event.dataTransfer.dropEffect = attachDisabled ? 'none' : 'copy';
       } : undefined}
       onDrop={onAttachFiles ? (event) => {
-        const files = Array.from(event.dataTransfer.files);
-        if (!files.length) return;
+        const itemCount = event.dataTransfer.items?.length ?? 0;
+        const droppedFiles = Array.from(event.dataTransfer.files);
+        if (!itemCount && !droppedFiles.length) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!attachDisabled) onAttachFiles(files);
+        if (attachDisabled) return;
+        // A plain file list (no items) is handled as before, synchronously. Folder contents
+        // arrive as entries instead: collection reads every item's entry synchronously, before
+        // this handler's first await, and attaches only the media files it finds.
+        if (!itemCount) {
+          if (droppedFiles.length) onAttachFiles(droppedFiles);
+          return;
+        }
+        void collectDroppedMedia(event.dataTransfer).then(({ files }) => {
+          if (files.length) onAttachFiles(files);
+        });
       } : undefined}
     >
       <div className="relative flex-1" {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.chatComposer }}>

@@ -92,7 +92,7 @@ function environment() {
     calls.push({ path, method: options.method ?? 'GET', body, key: headers.get('Idempotency-Key') });
     if (path === root) return options.method === 'POST'
       ? reply({ schemaVersion: 1, handle: (++handle).toString(16).padStart(64, '0'), identity: launch }, 201) : reply(null, 204);
-    if (path.endsWith('/v1/health')) return reply({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId });
+    if (path.endsWith('/v1/health')) return reply({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId, runtime_session_id: `${launch.runtimeInstanceId}-session` });
     if (path.endsWith('/v1/handshake')) return reply({ protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, actor_id: launch.actorId,
       realm_id: launch.realmId, scopes: RUNTIME_CLIENT_SCOPES, capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] });
     if (path.endsWith('/v1/realm')) return reply({ realm_id: launch.realmId });

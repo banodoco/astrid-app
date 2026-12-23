@@ -771,7 +771,7 @@ describe('RuntimeDataProvider', () => {
     const transport = async (method: string, path: string) => {
       requests.push(`${method} ${path}`);
       if (path === '/v1/health') {
-        return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: 'runtime-instance-lightbox' }) };
+        return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: 'runtime-instance-lightbox', runtime_session_id: 'runtime-session-lightbox' }) };
       }
       if (path === '/v1/handshake') {
         return { status: 200, headers: {}, body: json({ protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, session_id: 'session-lightbox', actor_id: 'astrid-product-connector', realm_id: 'realm-r1', scopes: RUNTIME_CLIENT_SCOPES, capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }) };

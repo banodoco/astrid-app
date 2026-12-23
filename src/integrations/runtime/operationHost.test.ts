@@ -30,7 +30,7 @@ function reply(value: unknown, status = 200): Response {
 }
 function fixture() {
   let nextHandle = 0;
-  const health: Record<string, unknown> = { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId };
+  const health: Record<string, unknown> = { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: launch.runtimeInstanceId, runtime_session_id: `${launch.runtimeInstanceId}-session` };
   const handshake: Record<string, unknown> = { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST,
     actor_id: launch.actorId, realm_id: launch.realmId, scopes: [...RUNTIME_CLIENT_SCOPES], capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] };
   const calls: { path: string; options: RequestInit }[] = [];

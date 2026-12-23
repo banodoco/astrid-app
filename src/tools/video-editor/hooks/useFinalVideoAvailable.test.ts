@@ -102,7 +102,7 @@ describe('Runtime final-video hydration boundary', () => {
     const transport: Transport = async (method, path) => {
       requests.push(`${method} ${path}`);
       if (path === '/v1/health') {
-        return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 4, runtime_instance_id: 'runtime-instance-retained-output' }) };
+        return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 4, runtime_instance_id: 'runtime-instance-retained-output', runtime_session_id: 'runtime-session-retained-output' }) };
       }
       if (path === '/v1/handshake') {
         return { status: 200, headers: {}, body: json({ protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, session_id: 'session-retained-output', actor_id: 'astrid-product-connector', realm_id: 'realm-retained-output', scopes: [...RUNTIME_CLIENT_SCOPES], capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }) };

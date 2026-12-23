@@ -16,6 +16,7 @@ import {
   FAKE_RUNTIME_ACTOR_ID,
   FAKE_RUNTIME_INSTANCE_ID,
   FAKE_RUNTIME_REALM_ID,
+  FAKE_RUNTIME_SESSION_ID,
 } from './fakeRuntimeIdentity.mjs';
 
 export { sha256Digest };
@@ -220,7 +221,7 @@ export function runtimeFixture(options: RuntimeFixtureOptions = {}) {
     }
 
     if (path === '/v1/health') {
-      return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: options.runtimeInstanceId ?? FAKE_RUNTIME_INSTANCE_ID }) };
+      return { status: 200, headers: {}, body: json({ status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: options.runtimeInstanceId ?? FAKE_RUNTIME_INSTANCE_ID, runtime_session_id: FAKE_RUNTIME_SESSION_ID }) };
     }
     if (path === '/v1/handshake') {
       return { status: 200, headers: {}, body: json({ protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, session_id: 'session-r1', actor_id: FAKE_RUNTIME_ACTOR_ID, realm_id: FAKE_RUNTIME_REALM_ID, scopes: RUNTIME_CLIENT_SCOPES, capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }) };

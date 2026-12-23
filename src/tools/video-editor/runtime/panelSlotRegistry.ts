@@ -225,6 +225,29 @@ export interface PanelSlotRegistryApi {
 
 /** The main preview player's panel id. */
 export const PANEL_PREVIEW_MAIN = 'preview:main';
+/**
+ * Plan 24 `LW-2`/`LW-4` — the App's *second* preview player.
+ *
+ * The default arrangement mounts one player. A layout request in the App's own
+ * take vocabulary (*"put takes A and B side by side"*) mounts this one beside
+ * it, through the same panel contract as the first (same definition, same
+ * `preview` binding, its own instance and player handles), so side by side
+ * means two live players rather than the main preview plus whichever panel
+ * happens to sit first in the registry. It is created on demand, so an editor
+ * that is never asked for two players shows exactly one.
+ */
+export const PANEL_PREVIEW_SIDE = 'preview:side';
+/**
+ * Plan 24 `LW-2`/`LW-4` — the preview players the App declares, in the order it
+ * labels them (*"take A"*, *"take B"*). This is the editor's *vocabulary* of
+ * players, not a list of live panels: the second one is mounted on demand, so a
+ * request that names the App's takes resolves to both players whether or not
+ * the second has been mounted yet.
+ */
+export const APP_PREVIEW_PANEL_IDS: readonly string[] = Object.freeze([
+  PANEL_PREVIEW_MAIN,
+  PANEL_PREVIEW_SIDE,
+]);
 /** The main timeline surface's panel id. */
 export const PANEL_TIMELINE = 'timeline:main';
 /** RS1.9 — the complete preview panel: frame, status strip and overlay editor. */

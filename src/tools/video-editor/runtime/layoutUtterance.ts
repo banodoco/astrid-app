@@ -56,6 +56,15 @@ export interface LayoutUtteranceContext {
   readonly focusedPanelId: string | null;
   /** Every live panel id, in placement order. */
   readonly panelIds: readonly string[];
+  /**
+   * LW-2/LW-4 — the preview players the App declares, in the order it labels
+   * them (*"take A"*, *"take B"*), whether or not the editor has mounted the
+   * second one yet. A request in the App's take vocabulary names these players:
+   * the editor mounts the second on demand, so resolving from the *live* ids
+   * alone would put the main preview beside whichever panel happens to sit
+   * first in the registry instead of beside its own second player.
+   */
+  readonly takePanelIds?: readonly string[];
 }
 
 /** Everyday words a creator uses for the App's own panels. */
@@ -83,6 +92,8 @@ const FULL_SCREEN = /\bfull\s*-?\s*screen\b|\bfullscreen\b/;
 const EXIT_FULL_SCREEN = /\b(?:exit|leave|stop|end|close|un-?)\s*(?:the\s*)?full\s*-?\s*screen\b|\bnot\s+full\s*-?\s*screen\b/;
 const RESTORE_LAYOUT = /\b(?:prior|previous|last|original)\s+layout\b|\b(?:restore|revert|undo|reset|put)\b[^.]*\blayout\b|\blayout\b[^.]*\bback\b/;
 const SIDE_BY_SIDE = /\bside\s*-?\s*by\s*-?\s*side\b|\bbeside\b|\bnext\s+to\b/;
+/** The App's own word for its preview players: *"take A"*, *"takes A and B"*. */
+const TAKES = /\btakes?\b/;
 
 function resolvePanel(word: string, ctx: LayoutUtteranceContext): string | null {
   const token = word.replace(/^["'`]+|["'`]+$/g, '').toLowerCase();
@@ -164,16 +175,23 @@ export function parseLayoutUtterance(
 
   if (SIDE_BY_SIDE.test(normalized)) {
     // Both sides must be named: an explicit panel alias/id, or *"that"* / *"this"*
-    // resolving to a live focused panel. A request that names fewer than two live
-    // panels is left to the caller rather than guessed from registry order — the
-    // vocabulary never invents a panel the creator did not ask for.
+    // resolving to a live focused panel, or the App's own take vocabulary. A
+    // request that names fewer than two panels is left to the caller rather than
+    // guessed from registry order — the vocabulary never invents a panel the
+    // creator did not ask for.
     const named = mentionedPanels(normalized, ctx);
+    // LW-2/LW-4 — *"put takes A and B side by side"* names the App's two preview
+    // players, in the App's own order. They are resolved from the declared takes,
+    // not from whichever ids are live, because the editor mounts the second
+    // player on demand: from the live ids alone this request would land on the
+    // main preview beside the panel that happens to sit first in the registry.
+    const takes = TAKES.test(normalized) ? ctx.takePanelIds ?? [] : [];
     const focused = DEICTIC.test(normalized)
       && ctx.focusedPanelId !== null
       && ctx.panelIds.includes(ctx.focusedPanelId)
       ? ctx.focusedPanelId
       : null;
-    const panelIds = [...new Set([...named, ...(focused ? [focused] : [])])];
+    const panelIds = [...new Set([...named, ...takes, ...(focused ? [focused] : [])])];
     return panelIds.length >= 2 ? { kind: 'side-by-side', panelIds: panelIds.slice(0, 2) } : null;
   }
 

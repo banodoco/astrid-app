@@ -35,6 +35,15 @@ import { PREVIEW_FULLSCREEN_ATTRIBUTE } from '@/tools/video-editor/components/Pr
 
 const LayoutOperationsContext = createContext<LayoutOperations | null>(null);
 const LayoutUtteranceToolContext = createContext<LayoutUtteranceToolRegistry | null>(null);
+/**
+ * LW-2/LW-4 — the preview players the shell hosts, in the App's own order
+ * (*"take A"*, *"take B"*). The default arrangement mounts one; the second is
+ * mounted on demand by the same panel factory the layout operations use, so the
+ * conversational driver resolves a takes request against this declaration rather
+ * than against the panels that happen to be live already.
+ */
+const EMPTY_TAKE_PANEL_IDS: readonly string[] = Object.freeze([]);
+const LayoutTakePanelIdsContext = createContext<readonly string[]>(EMPTY_TAKE_PANEL_IDS);
 
 /**
  * R1.23 — the SDK timeline view's ONE focus authority.
@@ -55,10 +64,18 @@ function useTimelineViewFocusMirror(): void {
   }, [viewStore, focusedPanelId]);
 }
 
-export function LayoutOperationsProvider({ registry, operations: provided, savedLayoutsStorage, savedLayoutsScope, children }: {
+export function LayoutOperationsProvider({ registry, operations: provided, savedLayoutsStorage, savedLayoutsScope, takePanelIds = EMPTY_TAKE_PANEL_IDS, children }: {
   registry: PanelSlotRegistryApi;
   /** A caller that already owns the instance (the shell) may hand it in. */
   operations?: LayoutOperations;
+  /**
+   * LW-2/LW-4 — the preview players this editor hosts, in the App's order. The
+   * shell that declares a second player passes it here, so *"put takes A and B
+   * side by side"* reaches both players (mounting the second through the panel
+   * factory) instead of only the ones already live. Omitted, the editor has no
+   * take vocabulary and such a request stays unclaimed.
+   */
+  takePanelIds?: readonly string[];
   /**
    * R1.5 — the durable App-local store the named layouts this provider's
    * operations save are written to, and read back from on mount, so a shell
@@ -89,7 +106,9 @@ export function LayoutOperationsProvider({ registry, operations: provided, saved
   const utteranceTool = useMemo(() => createLayoutUtteranceToolRegistry(), []);
   return (
     <LayoutOperationsContext.Provider value={operations}>
-      <LayoutUtteranceToolContext.Provider value={utteranceTool}>{children}</LayoutUtteranceToolContext.Provider>
+      <LayoutTakePanelIdsContext.Provider value={takePanelIds}>
+        <LayoutUtteranceToolContext.Provider value={utteranceTool}>{children}</LayoutUtteranceToolContext.Provider>
+      </LayoutTakePanelIdsContext.Provider>
     </LayoutOperationsContext.Provider>
   );
 }
@@ -294,6 +313,7 @@ export function LayoutUtteranceToolBinding(): null {
 export function useLayoutUtteranceDispatch(): (text: string) => boolean {
   const operations = useLayoutOperations();
   const panelIds = usePanelIds();
+  const takePanelIds = useContext(LayoutTakePanelIdsContext);
   const store = useTimelineStoreApiSafe();
 
   return useCallback((text: string) => {
@@ -303,12 +323,19 @@ export function useLayoutUtteranceDispatch(): (text: string) => boolean {
     // declined and the layout left untouched.
     if ((store?.getState().data?.gestureOwner ?? 'none') !== 'none') return false;
     const focusedPanelId = store?.getState().focusedPanelId ?? null;
-    const command = parseLayoutUtterance(text, { focusedPanelId, panelIds });
+    const command = parseLayoutUtterance(text, { focusedPanelId, panelIds, takePanelIds });
     if (!command) return false;
-    // Only an eligible command runs: a target must name live panels and a
-    // reverse must have one pending (R1.11), so an utterance over a missing take
-    // or a stale layout reports "unhandled" instead of a false success.
-    if (!isEligibleLayoutCommand(command, panelIds, () => operations.hasPendingRestore())) return false;
+    // Only an eligible command runs: a target must name panels this editor can
+    // show and a reverse must have one pending (R1.11), so an utterance over a
+    // missing take or a stale layout reports "unhandled" instead of a false
+    // success. LW-2/LW-4 — the App's declared takes count as showable even
+    // before they are mounted: the command mounts the second player itself
+    // through the same panel factory, so eligibility is read from the ids the
+    // editor can show, not only from the ones it holds already.
+    const showableIds = takePanelIds.length === 0
+      ? panelIds
+      : [...panelIds, ...takePanelIds.filter((id) => !panelIds.includes(id))];
+    if (!isEligibleLayoutCommand(command, showableIds, () => operations.hasPendingRestore())) return false;
     operations.run(command);
     return true;
   }, [operations, panelIds, store]);

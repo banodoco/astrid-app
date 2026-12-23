@@ -43,6 +43,16 @@ import {
 export interface LayoutOperationsOptions {
   readonly savedLayoutsStorage?: SavedLayoutStorage | null;
   readonly savedLayoutsScope?: string | null;
+  /**
+   * LW-2/LW-4 — the App's own panel factory. A layout operation that names a
+   * panel the editor does not hold yet — the second preview player of *"put
+   * takes A and B side by side"* — asks here, and the shell mounts it through
+   * the registry (created hidden), so the operation really places two live
+   * players instead of only showing the ids it already had. Returns whether the
+   * editor can now show that panel. A shell with no second player simply omits
+   * it, and the operation stays what it was: show the panels that exist.
+   */
+  readonly ensurePanel?: (panelId: string) => boolean;
 }
 
 /**
@@ -213,6 +223,15 @@ export function createLayoutOperations(
     },
 
     showPanels(panelIds) {
+      // LW-2/LW-4 — a request may name the App's second player before the
+      // default arrangement has mounted it. The shell's own factory creates it
+      // here, and it is created *hidden*, so this happens before the baseline is
+      // taken: the one step `Esc` reverses covers the created panel, and the
+      // creator's prior arrangement is what comes back. Showing then places the
+      // two players the request named.
+      for (const panelId of panelIds) {
+        if (!registry.has(panelId)) options?.ensurePanel?.(panelId);
+      }
       // R1.9 — the arrangement in force *before* this command is the one Esc
       // reverses, and when the artist is in Full Screen that arrangement is the
       // Full Screen itself. So the baseline is captured first, and leaving Full

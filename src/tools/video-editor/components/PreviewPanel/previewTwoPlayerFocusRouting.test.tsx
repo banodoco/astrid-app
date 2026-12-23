@@ -14,6 +14,13 @@
  *    (RS1.5) also reads;
  *  - `PreviewPanelHost` mounts each preview panel's player into its own
  *    registry ref, so two live players in one shell is the normal case.
+ *  - the *second* player is the shell's own: the arrangement is requested in the
+ *    App's take vocabulary through the production conversational driver
+ *    (`useLayoutUtteranceTool().dispatch('put takes A and B side by side')`),
+ *    which maps to the layout operation, mounts the second preview panel through
+ *    the shell's own factory and places its card beside the first. This file
+ *    injects no registration, no slot and no player — only a probe that reports
+ *    the shell's own registry and tool so the request can be made and read.
  *
  * What is *not* mocked, on purpose: the shell, the store (`createTimelineStore`
  * + `TimelineStoreProvider`), the panel registry/provider, the layout
@@ -37,8 +44,6 @@ import { useEffect, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
-
-const PANEL_SIDE = 'preview:side';
 
 /** One mounted leaf player, as its panel's own registry ref sees it. */
 interface PlayerMount {
@@ -227,18 +232,18 @@ vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', async (im
 
 // Imported after the mocks so the production modules pick them up.
 import { TimelineEditorShellCore } from '@/tools/video-editor/components/TimelineEditorShellCore.tsx';
-import { PreviewPanel } from '@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx';
-import { usePreviewPanelMetadata } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
 import { createTimelineStore, TimelineStoreProvider } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { usePanelRegistry } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
-import { useLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { useLayoutOperations, useLayoutUtteranceTool } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import {
   ASTRID_PREVIEW_PLAYER,
   PANEL_BINDING_PREVIEW,
   PANEL_PREVIEW_MAIN,
+  PANEL_PREVIEW_SIDE,
   type PanelSlotRegistryApi,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import type { LayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
+import type { LayoutUtteranceToolRegistry } from '@/tools/video-editor/runtime/layoutUtteranceTool.ts';
 
 /* ---------------------------------------------------------------------------
  * Fixtures: a real document, so the real surface resolves a real player.
@@ -263,43 +268,35 @@ const resolvedConfig = {
 interface ShellProbe {
   registry: PanelSlotRegistryApi;
   operations: LayoutOperations;
+  /** The agent chat's own layout tool — the conversational driver. */
+  tool: LayoutUtteranceToolRegistry;
 }
 
 /**
- * The second preview panel, placed through the shell's own overlay seam.
+ * The observability seam: it reports the shell's *own* registry, layout
+ * operations and conversational tool, and renders nothing else.
  *
- * The shell hosts one player per panel bound through the App's `preview`
- * binding — `previewPanelIds.map(<PreviewPanelHost>)` — so registering the id
- * through the real registry is what makes a second live player appear, and the
- * real `PreviewPanel` is what gives it a surface to mount into. No test-local
- * registry, no store stand-in: both come from the shell's own providers.
+ * It is deliberately not a panel source. Two live players come from the
+ * production arrangement alone — the shell's panel factory mounting the App's
+ * second preview panel, and `previewPanelIds.map(<PreviewPanelHost>)` hosting
+ * its player — so if the production wiring were wrong there would be no second
+ * player to find, however this probe is written.
  */
-function SidePreviewPane({
-  onReady,
-  throwOnThisPanel,
-}: {
-  onReady: (probe: ShellProbe) => void;
-  throwOnThisPanel: boolean;
-}) {
+function LayoutSeamProbe({ onReady }: { onReady: (probe: ShellProbe) => void }) {
   const registry = usePanelRegistry();
   const operations = useLayoutOperations();
-  const surface = usePreviewPanelMetadata({ panelId: PANEL_SIDE, registry });
+  const tool = useLayoutUtteranceTool();
 
   useEffect(() => {
-    onReady({ registry, operations });
-    if (throwOnThisPanel) player.throwFor = registry.playerContainerRef(PANEL_SIDE);
-    registry.register(PANEL_SIDE, {
-      componentId: ASTRID_PREVIEW_PLAYER.componentId,
-      version: ASTRID_PREVIEW_PLAYER.version,
-      binding: PANEL_BINDING_PREVIEW,
-    });
-    return () => {
-      player.throwFor = null;
-    };
-  }, [onReady, operations, registry, throwOnThisPanel]);
+    if (!tool) throw new Error('the shell mounted no conversational layout tool');
+    onReady({ registry, operations, tool });
+  }, [onReady, operations, registry, tool]);
 
-  return <PreviewPanel surface={surface} />;
+  return null;
 }
+
+/** The request the creator makes, in the App's own take vocabulary (`LW-3`). */
+const TWO_PLAYER_REQUEST = 'put takes A and B side by side';
 
 function mountShell({ sidePanelThrows = false }: { sidePanelThrows?: boolean } = {}) {
   const store = createTimelineStore();
@@ -327,8 +324,7 @@ function mountShell({ sidePanelThrows = false }: { sidePanelThrows?: boolean } =
         timelineId="test-timeline"
         renderTimeline={() => <div data-testid="timeline-region" />}
         renderPreviewOverlay={() => (
-          <SidePreviewPane
-            throwOnThisPanel={sidePanelThrows}
+          <LayoutSeamProbe
             onReady={(probe) => {
               probeRef.current = probe;
             }}
@@ -338,10 +334,31 @@ function mountShell({ sidePanelThrows = false }: { sidePanelThrows?: boolean } =
     </TimelineStoreProvider>,
   );
 
-  if (!probeRef.current) throw new Error('the shell never mounted its panel registry provider');
+  const probe = probeRef.current;
+  if (!probe) throw new Error('the shell never mounted its panel registry provider');
   const shellRoot = view.container.querySelector('[data-video-editor-instance]');
   if (!(shellRoot instanceof HTMLElement)) throw new Error('the shell root was not rendered');
-  return { store, probe: probeRef.current as ShellProbe, view, shellRoot };
+
+  // The default arrangement is one player: nothing the shell mounted on its own
+  // is the App's second preview panel.
+  if (probe.registry.has(PANEL_PREVIEW_SIDE)) {
+    throw new Error('the default arrangement must not mount the second preview player');
+  }
+  // A player that must fail is pinned to its panel's own persistent ref BEFORE
+  // the panel exists, so the failure belongs to the production mount.
+  if (sidePanelThrows) player.throwFor = probe.registry.playerContainerRef(PANEL_PREVIEW_SIDE);
+
+  // The creator asks for both takes side by side. Production does the rest: the
+  // conversational driver maps the request, the layout operation mounts the
+  // second preview panel through the shell's own factory, and the shell places
+  // its card beside the first. Nothing here registers, places or mounts a panel.
+  let claimed = false;
+  act(() => {
+    claimed = probe.tool.dispatch(TWO_PLAYER_REQUEST);
+  });
+  if (!claimed) throw new Error('the shell claimed no layout request for the App\'s two takes');
+
+  return { store, probe, view, shellRoot };
 }
 
 /** The live mount behind a panel's own registry ref — the identity the shell resolves. */
@@ -388,25 +405,84 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     const { store, probe } = mountShell();
 
     const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
-    const side = mountFor(probe.registry, PANEL_SIDE);
+    const side = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
     expect(main.panel).toBe(PANEL_PREVIEW_MAIN);
-    expect(side.panel).toBe(PANEL_SIDE);
+    expect(side.panel).toBe(PANEL_PREVIEW_SIDE);
     expect(main.node).not.toBe(side.node);
     expect(main.handle).not.toBe(side.handle);
     // Each panel's live player resolves through that panel's own ref — the
     // identity the shell's transport keys will command.
     expect(probe.registry.previewRef(PANEL_PREVIEW_MAIN).current).toBe(main.handle);
-    expect(probe.registry.previewRef(PANEL_SIDE).current).toBe(side.handle);
+    expect(probe.registry.previewRef(PANEL_PREVIEW_SIDE).current).toBe(side.handle);
+    // Two live players, not one player and a panel beside it: each mount is its
+    // own player, into its own container ref, and neither is a copy of the other.
+    expect(main.containerRef).not.toBe(side.containerRef);
+    expect(main.containerRef).toBe(probe.registry.playerContainerRef(PANEL_PREVIEW_MAIN));
+    expect(side.containerRef).toBe(probe.registry.playerContainerRef(PANEL_PREVIEW_SIDE));
+
+    // The App's second player is a real panel of the same declared definition,
+    // bound through the `preview` binding — never a panel of another kind.
+    const sideDefinition = probe.registry.definitionFor(PANEL_PREVIEW_SIDE);
+    expect(sideDefinition?.componentId).toBe(ASTRID_PREVIEW_PLAYER.componentId);
+    expect(probe.registry.bindingOf(PANEL_PREVIEW_SIDE)).toBe(PANEL_BINDING_PREVIEW);
+    expect(probe.registry.instanceOf(PANEL_PREVIEW_SIDE))
+      .not.toBe(probe.registry.instanceOf(PANEL_PREVIEW_MAIN));
+
+    // The shell placed both cards itself, side by side in one container in its
+    // own preview area — production DOM, with the timeline beside it.
+    const mainCard = document.querySelector(`[data-panel-drop-id="${PANEL_PREVIEW_MAIN}"]`)
+      ?.closest('[role="region"]');
+    const sideCard = document.querySelector(`[data-panel-drop-id="${PANEL_PREVIEW_SIDE}"]`)
+      ?.closest('[role="region"]');
+    expect(mainCard).toBeTruthy();
+    expect(sideCard).toBeTruthy();
+    expect(mainCard).not.toBe(sideCard);
+    expect(mainCard?.parentElement).toBe(sideCard?.parentElement);
+    expect(mainCard?.parentElement?.className).toContain('flex');
+    expect(screen.getAllByTestId('preview-player')).toHaveLength(2);
+    expect(screen.getByTestId('timeline-region')).toBeTruthy();
 
     // Nobody has worked in a panel yet, so nothing is focused: there is no
     // mount-order default for whole-player commands to fall back on.
     expect(store.getState().focusedPanelId).toBeNull();
   });
 
+  it('reverses the App\'s two-player arrangement in one step, keeping both players mounted', () => {
+    const { store, probe } = mountShell();
+    const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
+    const side = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
+    const projectData = store.getState().data;
+    const projectResolvedConfig = store.getState().resolvedConfig;
+
+    // The production request displayed both players…
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_SIDE)).toBe(false);
+    expect(document.querySelector(`[data-panel-drop-id="${PANEL_PREVIEW_SIDE}"]`)?.hasAttribute('hidden')).toBe(false);
+
+    act(() => {
+      probe.operations.run({ kind: 'restore-prior-layout' });
+    });
+
+    // …and one step puts the creator's own arrangement back: one displayed
+    // player, the second no longer shown, and neither instance replaced — a
+    // layout reverse is never an unmount.
+    expect(probe.registry.isHidden(PANEL_PREVIEW_SIDE)).toBe(true);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(document.querySelector(`[data-panel-drop-id="${PANEL_PREVIEW_SIDE}"]`)?.hasAttribute('hidden')).toBe(true);
+    expect(mountFor(probe.registry, PANEL_PREVIEW_MAIN).handle).toBe(main.handle);
+    expect(mountFor(probe.registry, PANEL_PREVIEW_SIDE).handle).toBe(side.handle);
+    expect(player.removed).toHaveLength(0);
+
+    // The project being edited is the same one throughout: a layout change moves
+    // the arrangement, and never the document or the edit identity behind it.
+    expect(store.getState().data).toBe(projectData);
+    expect(store.getState().resolvedConfig).toBe(projectResolvedConfig);
+  });
+
   it('routes Space, F and both relative seeks only to the focused panel', () => {
     const { store, probe, shellRoot } = mountShell();
     const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
-    const side = mountFor(probe.registry, PANEL_SIDE);
+    const side = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
 
     // Each player holds its own paused position (Plan 24 R1.17): the side panel
     // sits at 30s, the main panel at 5s. The shared timeline clock never moves
@@ -418,7 +494,7 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     // A real pointer-down inside panel B's own player: the production focus
     // writer (`useVideoEditorPreviewSurface`, RS1.7) decides the target.
     fireEvent.pointerDown(side.node);
-    expect(store.getState().focusedPanelId).toBe(PANEL_SIDE);
+    expect(store.getState().focusedPanelId).toBe(PANEL_PREVIEW_SIDE);
 
     pressTransportKeys(shellRoot);
 
@@ -427,7 +503,7 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     // hide-every-sibling layout operation, not the player handle's own
     // browser-fullscreen toggle. The focused panel is the one full-screened and
     // its live sibling is the one hidden, keeping its instance.
-    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_SIDE);
+    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_SIDE);
     expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
     expect(main.handle.toggleFullscreen).not.toHaveBeenCalled();
     // Exactly one seek per arrow, relative to the SIDE player's own 30s — never
@@ -457,7 +533,7 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     // …and the same single Full Screen operation takes panel A, hiding its own
     // sibling's display without unmounting either player.
     expect(probe.operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_MAIN);
-    expect(probe.registry.isHidden(PANEL_SIDE)).toBe(true);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_SIDE)).toBe(true);
     expect(side.handle.toggleFullscreen).not.toHaveBeenCalled();
     expect(main.handle.seek.mock.calls).toEqual([[4], [6]]);
     expect(side.handle.togglePlayPause).not.toHaveBeenCalled();
@@ -466,55 +542,55 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
 
   it('clamps a panel to its declared floor across the minimum/compact/expanded boundaries', () => {
     const { probe } = mountShell();
-    const side = mountFor(probe.registry, PANEL_SIDE);
-    const definition = probe.registry.definitionFor(PANEL_SIDE);
-    const instance = probe.registry.instanceOf(PANEL_SIDE);
+    const side = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
+    const definition = probe.registry.definitionFor(PANEL_PREVIEW_SIDE);
+    const instance = probe.registry.instanceOf(PANEL_PREVIEW_SIDE);
 
     // The numbers are the definition's own declared bounds (RS1.1/RS1.2).
     expect(definition?.constraints).toEqual({ minWidth: 160, minHeight: 90, idealWidth: 480, idealHeight: 270 });
 
     const resize = (width: number, height: number) => {
       act(() => {
-        probe.operations.run({ kind: 'resize', panelId: PANEL_SIDE, box: { width, height } });
+        probe.operations.run({ kind: 'resize', panelId: PANEL_PREVIEW_SIDE, box: { width, height } });
       });
     };
     /** The panel's rendered floor: never below the definition's declared minimum. */
-    const floorPx = () => mountFor(probe.registry, PANEL_SIDE).node.style.minHeight;
+    const floorPx = () => mountFor(probe.registry, PANEL_PREVIEW_SIDE).node.style.minHeight;
 
     // Below the declared minimum on both axes, then on one axis only, through
     // the boundary, at the minimum, and at/past the ideal.
     resize(40, 20);
-    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('below-minimum');
+    expect(probe.registry.sizeClassOf(PANEL_PREVIEW_SIDE)).toBe('below-minimum');
     expect(floorPx()).toBe('90px');
 
     resize(400, 80);
-    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('below-minimum');
+    expect(probe.registry.sizeClassOf(PANEL_PREVIEW_SIDE)).toBe('below-minimum');
     expect(floorPx()).toBe('90px');
 
     resize(160, 90);
-    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('compact');
+    expect(probe.registry.sizeClassOf(PANEL_PREVIEW_SIDE)).toBe('compact');
     expect(floorPx()).toBe('90px');
 
     resize(240, 135);
-    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('compact');
+    expect(probe.registry.sizeClassOf(PANEL_PREVIEW_SIDE)).toBe('compact');
     expect(floorPx()).toBe('90px');
 
     resize(479, 269);
-    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('compact');
+    expect(probe.registry.sizeClassOf(PANEL_PREVIEW_SIDE)).toBe('compact');
     expect(floorPx()).toBe('90px');
 
     resize(480, 270);
-    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('expanded');
+    expect(probe.registry.sizeClassOf(PANEL_PREVIEW_SIDE)).toBe('expanded');
     expect(floorPx()).toBe('90px');
 
     resize(4000, 3000);
-    expect(probe.registry.sizeClassOf(PANEL_SIDE)).toBe('expanded');
+    expect(probe.registry.sizeClassOf(PANEL_PREVIEW_SIDE)).toBe('expanded');
     expect(floorPx()).toBe('90px');
 
     // No box ever produced a size below the minimum: the panel kept its
     // instance, its own player and its one mount through the whole sweep.
-    expect(probe.registry.instanceOf(PANEL_SIDE)).toBe(instance);
-    expect(player.mounts.filter((mount) => mount.panel === PANEL_SIDE)).toHaveLength(1);
+    expect(probe.registry.instanceOf(PANEL_PREVIEW_SIDE)).toBe(instance);
+    expect(player.mounts.filter((mount) => mount.panel === PANEL_PREVIEW_SIDE)).toHaveLength(1);
     expect(player.removed).toHaveLength(0);
   });
 
@@ -526,18 +602,18 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
       // The failing panel's own fallback is what rendered…
       const fallback = document.querySelector('[data-video-editor-contribution-error="true"]');
       expect(fallback?.getAttribute('data-video-editor-contribution-kind')).toBe('panel');
-      expect(fallback?.textContent).toContain(PANEL_SIDE);
+      expect(fallback?.textContent).toContain(PANEL_PREVIEW_SIDE);
       // …the panel never mounted a player at all…
-      expect(player.mounts.filter((mount) => mount.panel === PANEL_SIDE)).toHaveLength(0);
+      expect(player.mounts.filter((mount) => mount.panel === PANEL_PREVIEW_SIDE)).toHaveLength(0);
 
       // R1.25 — and it is contained in the FAILED PANEL'S OWN BOX, not at the
       // shell scope: the fallback is a child of that panel's drop box, so the
       // creator sees the failure where the panel was, and the panel is still a
       // live (hidden = false, not removed) member of the arrangement.
-      const sideBox = document.querySelector(`[data-panel-drop-id="${PANEL_SIDE}"]`);
+      const sideBox = document.querySelector(`[data-panel-drop-id="${PANEL_PREVIEW_SIDE}"]`);
       expect(sideBox).toBeTruthy();
       expect(sideBox?.contains(fallback as Node)).toBe(true);
-      expect(probe.registry.isHidden(PANEL_SIDE)).toBe(false);
+      expect(probe.registry.isHidden(PANEL_PREVIEW_SIDE)).toBe(false);
 
       // A built-in preview panel owns no extension, so the HOST owns the
       // recovery action: the fallback carries an enabled, bounded retry.
@@ -551,7 +627,7 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
       // reporting the stale failure (R1.23's mount truth is not left untrue).
       player.throwFor = null;
       fireEvent.click(retry);
-      const recovered = mountFor(probe.registry, PANEL_SIDE);
+      const recovered = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
       expect(sideBox?.contains(recovered.node)).toBe(true);
       expect(document.querySelector('[data-video-editor-contribution-error="true"]')).toBeNull();
 
@@ -578,23 +654,23 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
   it('restores the siblings Full Screen hid, leaving the full-screened panel’s player instance intact', () => {
     const { store, probe, shellRoot } = mountShell();
     const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
-    const side = mountFor(probe.registry, PANEL_SIDE);
+    const side = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
 
     fireEvent.pointerDown(side.node);
-    expect(store.getState().focusedPanelId).toBe(PANEL_SIDE);
+    expect(store.getState().focusedPanelId).toBe(PANEL_PREVIEW_SIDE);
 
     act(() => {
-      probe.operations.run({ kind: 'full-screen', panelId: PANEL_SIDE });
+      probe.operations.run({ kind: 'full-screen', panelId: PANEL_PREVIEW_SIDE });
     });
 
     // Full Screen hides the siblings, keeps the panel it shows focused, and
     // hides them through the registry's one visibility fact (RS1.10/RS1.12).
-    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_SIDE);
+    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_SIDE);
     expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
-    expect(probe.registry.isHidden(PANEL_SIDE)).toBe(false);
-    expect(store.getState().focusedPanelId).toBe(PANEL_SIDE);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_SIDE)).toBe(false);
+    expect(store.getState().focusedPanelId).toBe(PANEL_PREVIEW_SIDE);
     expect(document.querySelector('[data-panel-drop-id="preview:main"]')?.hasAttribute('hidden')).toBe(true);
-    expect(mountFor(probe.registry, PANEL_SIDE).node).toBe(side.node);
+    expect(mountFor(probe.registry, PANEL_PREVIEW_SIDE).node).toBe(side.node);
 
     act(() => {
       probe.operations.run({ kind: 'exit-full-screen' });
@@ -606,10 +682,10 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     // flipped the `audible` prop.
     expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
     expect(document.querySelector('[data-panel-drop-id="preview:main"]')?.hasAttribute('hidden')).toBe(false);
-    const sideAfter = mountFor(probe.registry, PANEL_SIDE);
+    const sideAfter = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
     expect(sideAfter.node).toBe(side.node);
     expect(sideAfter.handle).toBe(side.handle);
-    expect(player.mounts.map((mount) => mount.panel).sort()).toEqual([PANEL_PREVIEW_MAIN, PANEL_SIDE]);
+    expect(player.mounts.map((mount) => mount.panel).sort()).toEqual([PANEL_PREVIEW_MAIN, PANEL_PREVIEW_SIDE]);
     expect(player.removed).toHaveLength(0);
     expect(main.audible).toBe(false);
     expect(sideAfter.audible).toBe(true);

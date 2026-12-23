@@ -43,6 +43,7 @@ import { useTimelineChromeContext,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import {
+  APP_PREVIEW_PANEL_IDS,
   ASTRID_GALLERY,
   ASTRID_INSPECTOR,
   ASTRID_PREVIEW_OVERLAY,
@@ -59,6 +60,7 @@ import {
   PANEL_INSPECTOR,
   PANEL_PREVIEW_MAIN,
   PANEL_PREVIEW_OVERLAY,
+  PANEL_PREVIEW_SIDE,
   PANEL_PREVIEW_STAGE,
   PANEL_TIMELINE,
   createPanelSlotRegistry,
@@ -793,11 +795,31 @@ function TimelineEditorShellCoreComponent({
   // in this layout are derived from: a resize moves the mounted panel instead of
   // only re-classifying it. The focus seam is the provider's own, unchanged.
   const timelineStoreApi = useTimelineStoreApiSafe();
+  // LW-2/LW-4 — the App's *second* preview player is mounted on demand, by the
+  // shell's own arrangement code rather than by a test: the default arrangement
+  // is one player, and a layout request in the App's take vocabulary (*"put
+  // takes A and B side by side"*) creates the second one here, through the same
+  // panel contract as the first (same definition, same `preview` binding, its own
+  // instance and player handles). It is created hidden, so the request is what
+  // displays it and the one step `Esc` reverses is the arrangement the creator
+  // already had.
+  const ensurePreviewPanel = useCallback((panelId: string): boolean => {
+    if (!APP_PREVIEW_PANEL_IDS.includes(panelId)) return false;
+    if (!panelRegistry.has(panelId)) {
+      panelRegistry.register(panelId, {
+        componentId: ASTRID_PREVIEW_PLAYER.componentId,
+        version: ASTRID_PREVIEW_PLAYER.version,
+        binding: PANEL_BINDING_PREVIEW,
+      });
+      panelRegistry.setLifecycle(panelId, 'hidden');
+    }
+    return panelRegistry.has(panelId);
+  }, [panelRegistry]);
   const layoutOperations = useMemo(
     () => createLayoutOperations(panelRegistry, (panelId) => {
       timelineStoreApi?.getState().setFocusedPanelId(panelId);
-    }),
-    [panelRegistry, timelineStoreApi],
+    }, { ensurePanel: ensurePreviewPanel }),
+    [panelRegistry, timelineStoreApi, ensurePreviewPanel],
   );
   // R1.3 — each panel's own recorded box (a resize operation's result), which
   // the layout below renders as a real dimension: the preview and timeline rows,
@@ -842,6 +864,15 @@ function TimelineEditorShellCoreComponent({
   // `currentTime` a second time just to discard the portal.
   const previewSurface = usePreviewPanelMetadata({
     panelId: PANEL_PREVIEW_MAIN,
+    registry: panelRegistry,
+  });
+  // LW-2/LW-4 — the App's second player, when the arrangement has mounted it.
+  // Its card is placed beside the first one below; its portal is owned by the
+  // shell-scope `PreviewPanelHost` this panel id already gets from
+  // `previewPanelIds`, so no test has to supply a host, a slot or a player.
+  const sidePreviewLive = panelIds.includes(PANEL_PREVIEW_SIDE);
+  const sidePreviewSurface = usePreviewPanelMetadata({
+    panelId: PANEL_PREVIEW_SIDE,
     registry: panelRegistry,
   });
   // RS1.9 — the other three panels' mount points, one per layout branch. Each
@@ -1181,12 +1212,31 @@ function TimelineEditorShellCoreComponent({
    *  `RemotionPreview`, portalled by `PreviewPanelHost` into the preview's own
    *  slot, never a second instance. */
   const stagePanelChrome = mobileSinglePane || condensed;
+  // LW-2/LW-4 — one player is the default arrangement, and the wrapper is
+  // `display: contents` for it, so the single-player DOM is exactly what it was.
+  // When the App's second player is mounted the two cards sit side by side in the
+  // preview area, beside the timeline and the inspector.
   const previewStagePanel = (
-    <PreviewPanel
-      surface={previewSurface}
-      panelClassName={stagePanelChrome ? 'rounded-none border-0 bg-transparent' : undefined}
-      surfaceClassName={stagePanelChrome ? 'bg-[var(--video-editor-stage-bg)]' : undefined}
-    />
+    <div className={sidePreviewLive ? 'flex h-full min-h-0 w-full min-w-0 gap-3' : 'contents'}>
+      <PreviewPanel
+        surface={previewSurface}
+        panelClassName={cn(
+          sidePreviewLive && 'min-w-0 flex-1',
+          stagePanelChrome ? 'rounded-none border-0 bg-transparent' : undefined,
+        )}
+        surfaceClassName={stagePanelChrome ? 'bg-[var(--video-editor-stage-bg)]' : undefined}
+      />
+      {sidePreviewLive && (
+        <PreviewPanel
+          surface={sidePreviewSurface}
+          panelClassName={cn(
+            'min-w-0 flex-1',
+            stagePanelChrome ? 'rounded-none border-0 bg-transparent' : undefined,
+          )}
+          surfaceClassName={stagePanelChrome ? 'bg-[var(--video-editor-stage-bg)]' : undefined}
+        />
+      )}
+    </div>
   );
   const previewOverlayPanel = renderPreviewOverlay ? renderPreviewOverlay() : previewOverlayRow;
   /* R1.19 — the shell hosts the inspector panel, so it (not the dock) must tell
@@ -1353,6 +1403,7 @@ function TimelineEditorShellCoreComponent({
     <LayoutOperationsProvider
       registry={panelRegistry}
       operations={layoutOperations}
+      takePanelIds={APP_PREVIEW_PANEL_IDS}
       savedLayoutsStorage={savedLayoutsStorage}
       savedLayoutsScope={timelineId}
     >

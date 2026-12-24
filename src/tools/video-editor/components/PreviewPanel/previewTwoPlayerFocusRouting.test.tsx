@@ -753,7 +753,10 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
       expect({ id, hidden: probe.registry.isHidden(id) }).toEqual({ id, hidden: true });
     }
     // The stage is not "another panel": it is the box the full-screened player
-    // is drawn in, and it is the one panel the surface could not lose.
+    // is drawn in, and it is the one panel the surface could not lose — the
+    // claim the defect broke, stated on the registry as well as on the DOM.
+    expect(probe.registry.isHidden(PANEL_PREVIEW_SIDE)).toBe(false);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_STAGE)).toBe(false);
     expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
     expect(probe.registry.isHidden(PANEL_TIMELINE)).toBe(true);
     expect(probe.registry.isHidden(PANEL_PREVIEW_OVERLAY)).toBe(true);

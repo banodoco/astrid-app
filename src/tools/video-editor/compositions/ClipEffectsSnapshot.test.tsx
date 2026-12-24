@@ -4,9 +4,7 @@ import type { FC, PropsWithChildren } from 'react';
 import { useEffect } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DynamicEffectRegistry } from '@/tools/video-editor/effects/DynamicEffectRegistry.ts';
 import type { EffectComponentProps } from '@/tools/video-editor/effects/entrances.tsx';
-import { replaceEffectRegistry } from '@/tools/video-editor/effects/index.tsx';
 import {
   createEffectRegistry,
   EffectRegistryProvider,
@@ -161,7 +159,6 @@ function visualClip(effectType: string): ResolvedTimelineClip {
 describe('clip composition effect snapshot resolution', () => {
   afterEach(() => {
     currentFrame = 0;
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
     vi.restoreAllMocks();
   });
 
@@ -182,9 +179,7 @@ describe('clip composition effect snapshot resolution', () => {
     expect(screen.getByTestId('provider-fade')).toHaveAttribute('data-amount', '9');
   });
 
-  it('VisualClip uses explicit snapshots and does not leak to the legacy singleton for same IDs', () => {
-    const LegacyShared = makeEffect('legacy-shared');
-    replaceEffectRegistry(new DynamicEffectRegistry({ shared: LegacyShared }));
+  it('VisualClip resolves the same ID from its explicit snapshot', () => {
     const ProviderShared = makeEffect('provider-shared');
     const snapshot = snapshotWith([record('shared', ProviderShared, { schema })]);
 
@@ -199,11 +194,9 @@ describe('clip composition effect snapshot resolution', () => {
 
     expect(screen.getByTestId('provider-shared')).toBeInTheDocument();
     expect(screen.getByTestId('provider-shared')).toHaveAttribute('data-amount', '9');
-    expect(screen.queryByTestId('legacy-shared')).not.toBeInTheDocument();
   });
 
   it('VisualClip passes content through when a provided snapshot lacks the effect', () => {
-    replaceEffectRegistry(new DynamicEffectRegistry({ shared: makeEffect('legacy-shared') }));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     render(
@@ -216,7 +209,6 @@ describe('clip composition effect snapshot resolution', () => {
     );
 
     expect(screen.getByTestId('image-asset')).toBeInTheDocument();
-    expect(screen.queryByTestId('legacy-shared')).not.toBeInTheDocument();
     expect(warn).toHaveBeenCalledWith('[EffectWrap] continuous effect NOT FOUND for clip=%s type=%s', 'visual-shared', 'shared');
   });
 });

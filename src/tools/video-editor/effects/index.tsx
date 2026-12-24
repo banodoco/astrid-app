@@ -9,7 +9,6 @@ import {
 } from '@banodoco/timeline-composition/theme-api';
 import { clipOpacity } from '@banodoco/timeline-composition/evaluation';
 import { getEffectValue, secondsToFrames } from '@/tools/video-editor/lib/config-utils.ts';
-import { DynamicEffectRegistry } from '@/tools/video-editor/effects/DynamicEffectRegistry.ts';
 import { EffectErrorBoundary } from '@/tools/video-editor/effects/EffectErrorBoundary.tsx';
 import {
   normalizeEffectRegistryId,
@@ -84,52 +83,20 @@ export const entranceEffectTypes = Object.keys(entranceEffects);
 export const exitEffectTypes = Object.keys(exitEffects);
 export const continuousEffectTypes = Object.keys(continuousEffects);
 
-const allBuiltInEffects: Record<string, ClipEffectComponent> = {
-  ...entranceEffects,
-  ...exitEffects,
-  ...continuousEffects,
-};
-
-let effectRegistry: DynamicEffectRegistry | null = null;
-
-/**
- * @deprecated Legacy compatibility bridge for provider-unaware renderers and
- * tests. New extension loading must use provider-scoped EffectRegistry instances
- * from `effects/registry` instead of the module singleton.
- */
-export function getEffectRegistry(): DynamicEffectRegistry {
-  if (!effectRegistry) {
-    effectRegistry = new DynamicEffectRegistry(allBuiltInEffects);
-  }
-
-  return effectRegistry;
-}
-
-/**
- * @deprecated Legacy compatibility bridge for intentionally seeding the module
- * singleton in standalone tests. Provider-mounted code must not call this.
- */
-export function replaceEffectRegistry(registry: DynamicEffectRegistry): DynamicEffectRegistry {
-  effectRegistry = registry;
-  return effectRegistry;
-}
-
 const resolveEffectName = (type: string): string => {
   return type.startsWith('custom:') ? type.slice(7) : type;
 };
 
+/**
+ * Resolve a packaged effect component by clip type. Built-ins win; contributed
+ * effects reach the render tree through a provider-scoped
+ * {@link EffectRegistrySnapshot} (`resolveSnapshotEffect`), never a module
+ * singleton.
+ */
 export const lookupEffect = (
   builtInMap: Record<string, ClipEffectComponent>,
   type: string,
-): ClipEffectComponent | null => {
-  const name = resolveEffectName(type);
-  if (builtInMap[name]) {
-    return builtInMap[name];
-  }
-
-  const registry = getEffectRegistry();
-  return registry.get(name) ?? null;
-};
+): ClipEffectComponent | null => builtInMap[resolveEffectName(type)] ?? null;
 
 /**
  * Resolve an effect from a provider-scoped {@link EffectRegistrySnapshot} by
@@ -261,7 +228,6 @@ export const wrapWithClipEffects = (
   effectRegistrySnapshot?: EffectRegistrySnapshot,
 ): ReactNode => {
   let wrapped = content;
-  const legacyRegistry = effectRegistrySnapshot ? null : getEffectRegistry();
 
   const continuousEffect = clip.continuous;
   const continuousRecord = continuousEffect && effectRegistrySnapshot
@@ -269,7 +235,7 @@ export const wrapWithClipEffects = (
     : undefined;
   const continuous = continuousEffect
     ? continuousRecord?.component
-      ?? (legacyRegistry ? lookupEffect(continuousEffects, continuousEffect.type) : null)
+      ?? (effectRegistrySnapshot ? null : lookupEffect(continuousEffects, continuousEffect.type))
     : null;
   if (continuousEffect && !continuous) {
     console.warn('[EffectWrap] continuous effect NOT FOUND for clip=%s type=%s', clip.id, continuousEffect.type);
@@ -281,7 +247,7 @@ export const wrapWithClipEffects = (
       effectFrames: durationInFrames,
       intensity: continuousEffect!.intensity ?? 0.5,
       params: continuousEffect!.params,
-      schema: continuousRecord?.schema ?? legacyRegistry?.getSchema(continuousEffect!.type),
+      schema: continuousRecord?.schema,
     });
   }
 
@@ -297,7 +263,7 @@ export const wrapWithClipEffects = (
     : 'unknown';
   const entrance = packageEntrance === 'unknown' && entranceEffect
     ? entranceRecord?.component
-      ?? (legacyRegistry && entranceType ? lookupEffect(entranceEffects, entranceType) : null)
+      ?? (!effectRegistrySnapshot && entranceType ? lookupEffect(entranceEffects, entranceType) : null)
     : null;
   if (entranceAnimation && packageEntrance === 'supported' && entranceType !== 'type-on') {
     wrapped = <PackageAnimation
@@ -316,7 +282,7 @@ export const wrapWithClipEffects = (
         ?? secondsToFrames(entranceAnimation?.duration ?? 0.4, fps),
       intensity: entranceEffect!.intensity,
       params: entranceEffect!.params,
-      schema: entranceRecord?.schema ?? legacyRegistry?.getSchema(entranceType ?? ''),
+      schema: entranceRecord?.schema,
     });
   }
 
@@ -332,7 +298,7 @@ export const wrapWithClipEffects = (
     : 'unknown';
   const exit = packageExit === 'unknown' && exitEffect
     ? exitRecord?.component
-      ?? (legacyRegistry && exitType ? lookupEffect(exitEffects, exitType) : null)
+      ?? (!effectRegistrySnapshot && exitType ? lookupEffect(exitEffects, exitType) : null)
     : null;
   if (exitAnimation && packageExit === 'supported' && exitType !== 'type-on') {
     wrapped = <PackageAnimation
@@ -351,7 +317,7 @@ export const wrapWithClipEffects = (
         ?? secondsToFrames(exitAnimation?.duration ?? 0.4, fps),
       intensity: exitEffect!.intensity,
       params: exitEffect!.params,
-      schema: exitRecord?.schema ?? legacyRegistry?.getSchema(exitType ?? ''),
+      schema: exitRecord?.schema,
     });
   }
 

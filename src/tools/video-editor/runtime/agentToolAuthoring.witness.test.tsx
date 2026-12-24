@@ -397,17 +397,26 @@ describe('Plan 41 · 41-5 — agent-authored tool witness on the trusted-local P
     expect(await screen.findByTestId('tool-r1')).toBeInTheDocument();
 
     // A later revision throws while rendering; the host contains it and one click restores r1.
-    served = [admit(R2, crashing())];
+    const threw = admit(R2, crashing());
+    served = [threw];
     await applyRef(R2);
     await waitFor(() => expect(toolError()).not.toBeNull());
     await act(async () => { fireEvent.click(revertButton()!); });
     expect(await screen.findByTestId('tool-r1')).toBeInTheDocument();
     expect(restoredNotice()).not.toBeNull();
 
-    // The agent then admits a newer revision of the same tool. The restored latch must clear so the new build mounts —
-    // the tool is not frozen on the restored revision for the life of the editor mount (owner amendment 1).
-    served = [admit(R3, build('tool-r3'))];
-    await applyRef(R3);
+    // The agent then admits a newer revision of the same tool. The host admits it into the same scope the restored
+    // revision is pinned under — both revisions' descriptors stay resolved across the swap — so the containing
+    // boundary is *updated*, not unmounted and remounted: only `componentDidUpdate` clearing the restored latch can
+    // mount the new build. The tool is not frozen on the restored revision for the life of the editor mount
+    // (owner amendment 1).
+    const newer = admit(R3, build('tool-r3'));
+    await act(async () => {
+      served = [threw, newer];
+      host.setAdmittedElementScope(PROJECT, [R2, R3]);
+      await host.refreshAdmittedElements();
+    });
+    await act(async () => { repin(R3); });
 
     expect(await screen.findByTestId('tool-r3')).toBeInTheDocument();
     expect(screen.queryByTestId('tool-r1')).toBeNull();

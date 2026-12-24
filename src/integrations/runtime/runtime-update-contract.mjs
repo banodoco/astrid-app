@@ -21,6 +21,8 @@ export const LEGACY_RUNTIME_SCHEMA_DIGESTS = Object.freeze([
   'sha256:a36913ece941dce500344487aec682ce692411a4922c0382afc380b6caa959e0',
   // Release 16 Runtime 1c90c743 / d4274c6b: the contract before Release 17's additive health loaded_manifest.
   'sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61',
+  // Release 17 Runtime 35a1cda7: accepted during the R17 -> R18 update/rollback handshake.
+  'sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22',
 ]);
 
 /** A1's resolver action for a schema mismatch on a source checkout. */

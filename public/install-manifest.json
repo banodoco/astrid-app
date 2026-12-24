@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "release": 17,
+  "release": 18,
   "agent": {
-    "sha": "4bb39aa88ff51e25ed661cd4f963d134e6874b79"
+    "sha": "db6f9b3532d120a35468609df3f115cf074de4bb"
   },
   "runtime": {
-    "sha": "759fa41ed83e8004abd610966379a6e942902c29",
-    "schema_digest": "sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22"
+    "sha": "ee56b544d1cee829fd08758c72971372826c29fa",
+    "schema_digest": "sha256:d21fd2df12ae5dfee1c53095c22f882e51594ed2dc8720aac6b2df55d8c5f520"
   },
   "packs": {
     "astrid_motion": {
@@ -128,18 +128,18 @@
     }
   },
   "vibecomfy": {
-    "sha": "ebce92abb03a5f669ccbaf33cb96c39528bd800d"
+    "sha": "d9cdf4dd753df61619ce420feb77793715e5018b"
   },
   "lifecycle": {
     "repo": "https://github.com/banodoco/runpod-lifecycle.git",
-    "sha": "9f88ef7640bc664f697112d966ecefa123d44340",
+    "sha": "f96b87bf6f685acba8b2874c79c24f6f80afb066",
     "version": "0.3.1.dev0"
   },
   "required": {
     "release": 15,
     "reason": "This update fixes renders that could fail on a fresh install, keeps large projects saving reliably, and makes updates and rollbacks safer."
   },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "versions": {
     "1": "0.0.1",
     "2": "0.0.2",
@@ -157,7 +157,8 @@
     "14": "0.0.14",
     "15": "0.0.15",
     "16": "0.1.0",
-    "17": "0.1.1"
+    "17": "0.1.1",
+    "18": "0.1.2"
   },
   "app": {
     "sha": "b46360c7332311cb0f8b8690f78ba9b9e435147b"

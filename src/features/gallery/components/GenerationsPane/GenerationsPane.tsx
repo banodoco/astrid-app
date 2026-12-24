@@ -14,6 +14,16 @@ import { usePaneControlsHosted } from '@/shared/state/paneControlsHost';
 
 type GenerationsPaneController = ReturnType<typeof useGenerationsPaneController>;
 
+interface GenerationsPaneProps {
+  /**
+   * Hosted as a panel of a workspace that assigns this pane its own box (the
+   * video editor shell, Plan 24 `LW-4`). The pane surface then fills that box
+   * instead of floating at the viewport's bottom edge. The app shell's own
+   * floating placement leaves this off.
+   */
+  hosted?: boolean;
+}
+
 function GenerationsPaneBackdrop({ controller }: { controller: GenerationsPaneController }) {
   const { pane } = controller;
 
@@ -90,7 +100,7 @@ function GenerationsPaneTab({ controller }: { controller: GenerationsPaneControl
   );
 }
 
-function GenerationsPaneSurface({ controller }: { controller: GenerationsPaneController }) {
+function GenerationsPaneSurface({ controller, hosted }: { controller: GenerationsPaneController; hosted: boolean }) {
   const { pane, filters, gallery, layout, navigation } = controller;
   const effectiveGenerationsPaneHeight = usePanesStore((state) => state.effectiveGenerationsPaneHeight);
   // Opened from a page that hosts it (the touch editor), the gallery is a temporary sheet over
@@ -111,6 +121,7 @@ function GenerationsPaneSurface({ controller }: { controller: GenerationsPaneCon
   return (
     <GenerationsPaneFrame
       {...pane.paneProps}
+      hosted={hosted}
       data-testid="generations-pane"
       height={effectiveGenerationsPaneHeight}
       left={pane.isShotsPaneLocked ? pane.shotsPaneWidth : 0}
@@ -198,7 +209,7 @@ function GenerationsPaneSurface({ controller }: { controller: GenerationsPaneCon
   );
 }
 
-const GenerationsPaneComponent: React.FC = () => {
+const GenerationsPaneComponent: React.FC<GenerationsPaneProps> = ({ hosted = false }) => {
   const controller = useGenerationsPaneController();
 
   return (
@@ -206,7 +217,7 @@ const GenerationsPaneComponent: React.FC = () => {
       <GenerationsPaneBackdrop controller={controller} />
       <GenerationsDropChip controller={controller} />
       <GenerationsPaneTab controller={controller} />
-      <GenerationsPaneSurface controller={controller} />
+      <GenerationsPaneSurface controller={controller} hosted={hosted} />
 
       <ImageGenerationModal
         isOpen={controller.modal.isGenerationModalOpen}

@@ -23,6 +23,7 @@ import type {
   TimelineEditorOpsContextValue,
   TimelinePlaybackContextValue,
 } from '@/tools/video-editor/hooks/useTimelineState.types.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { createInteractionState } from '@/tools/video-editor/lib/interaction-state.ts';
 import {
   createMobileInteractionPolicy,
@@ -30,13 +31,13 @@ import {
 } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
 import type { DropPosition } from '@/tools/video-editor/lib/drop-position.ts';
 import type { TimelineCanvasHandle } from '@/tools/video-editor/types/timeline-canvas.ts';
-import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { TimelineOps } from '@/sdk/index';
 import type { TimelineReader } from '@/sdk/video/timeline/reader.ts';
 import type { DataKindItemsHost } from '@/tools/video-editor/data-kinds/dataKindItems.ts';
 import type { PendingWorkRegistry } from '@/tools/video-editor/runtime/pendingWorkRegistry.ts';
 import type { ManagedObjectGuard } from '@/tools/video-editor/lib/managed-object-guard';
 import type { ProposalRuntime, ProposalImportDiagnostic } from '@/sdk/index';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 
 export interface TimelineAvailabilityState {
   mounted: boolean;
@@ -73,8 +74,6 @@ export interface TimelineMutableAdapters {
   additiveSelectionRef: TimelineEditorDataContextValue['additiveSelectionRef'];
   timelineRef: TimelineEditorDataContextValue['timelineRef'];
   timelineWrapperRef: TimelineEditorDataContextValue['timelineWrapperRef'];
-  previewRef: TimelinePlaybackContextValue['previewRef'];
-  playerContainerRef: TimelinePlaybackContextValue['playerContainerRef'];
   ops: TimelineEditorOpsContextValue;
 }
 
@@ -106,6 +105,43 @@ export interface TimelineStoreState extends TimelineStoreBootstrap {
   proposalRuntime: ProposalRuntime | null;
   managedObjectGuard: ManagedObjectGuard | null;
   proposalImportDiagnostics: ProposalImportDiagnosticsState | null;
+  /**
+   * Plan 24 `RS1.5` — resolves the focused panel's live player handle.
+   *
+   * The playback synchroniser runs above the shell-owned panel registry, so it
+   * cannot read the registry through React context. The surface that owns the
+   * focused player publishes its resolver here and every cursor drag or
+   * time-area click resolves the target at call time. `null` means no mounted
+   * player, and the seek is a no-op rather than an error.
+   */
+  focusedPreviewResolver: (() => PreviewHandle | null) | null;
+  setFocusedPreviewResolver: (resolve: (() => PreviewHandle | null) | null) => void;
+
+  /**
+   * Plan 24 `RS1.7` — the panel the artist is working in. This is the ONLY
+   * focus source: a real pointer-down or focus inside a panel surface writes it
+   * through `setFocusedPanelId`, and it is cleared when that panel is removed.
+   * `playback.focusedPanelId` mirrors it and never substitutes a default, so
+   * agent context reports demonstrated focus rather than `preview:main`.
+   */
+  focusedPanelId: string | null;
+  setFocusedPanelId: (panelId: string | null) => void;
+
+  /**
+   * Plan 24 `R1.13` — the shell's declared initial playable target.
+   *
+   * `focusedPanelId` records only demonstrated interaction, so a freshly
+   * mounted editor has none and the seek resolver used to answer `null` until
+   * the artist clicked a panel; timeline scrubbing, the transport, the demo
+   * controller and the tour were silent no-ops on a real single-player editor.
+   * The shell writes its own preview panel here while that panel is
+   * registered; the effective playback target is
+   * `focusedPanelId ?? playablePanelId`. Agent context keeps reading
+   * `focusedPanelId`, so it still reports demonstrated focus rather than a
+   * substituted `preview:main`.
+   */
+  playablePanelId: string | null;
+  setPlayablePanelId: (panelId: string | null) => void;
   setMounted: (mounted: boolean) => void;
   setConfigVersion: (version: number) => void;
   syncDataSlice: (data: TimelineEditorDataContextValue) => void;
@@ -425,8 +461,7 @@ function createInitialChromeSlice(): TimelineChromeContextValue {
 function createInitialPlaybackSlice(): TimelinePlaybackContextValue {
   return {
     currentTime: 0,
-    previewRef: createNullableRef<PreviewHandle>(),
-    playerContainerRef: createNullableRef<HTMLDivElement>(),
+    focusedPanelId: PANEL_PREVIEW_MAIN,
     onPreviewTimeUpdate: noop,
     formatTime: (time) => `${time}`,
   };
@@ -465,6 +500,20 @@ export function createTimelineStore(bootstrap?: Partial<TimelineStoreBootstrap>)
     timelineReader: null,
     configVersion: 0,
     proposalImportDiagnostics: null,
+    focusedPreviewResolver: null,
+    setFocusedPreviewResolver: (resolve) => {
+      set((state) => (
+        state.focusedPreviewResolver === resolve ? state : { focusedPreviewResolver: resolve }
+      ));
+    },
+    focusedPanelId: null,
+    setFocusedPanelId: (panelId) => {
+      set((state) => (state.focusedPanelId === panelId ? state : { focusedPanelId: panelId }));
+    },
+    playablePanelId: null,
+    setPlayablePanelId: (panelId) => {
+      set((state) => (state.playablePanelId === panelId ? state : { playablePanelId: panelId }));
+    },
     setMounted: (mounted) => {
       set((state) => (
         state.availability.mounted === mounted
@@ -568,9 +617,25 @@ export function createTimelineStore(bootstrap?: Partial<TimelineStoreBootstrap>)
         ...createInitialSlices(),
         configVersion: 0,
         proposalImportDiagnostics: null,
+        focusedPanelId: null,
+        playablePanelId: null,
       }));
     },
   }));
+}
+
+/**
+ * Plan 24 `R1.13` — the panel the shell's playback, seek and tour address.
+ *
+ * Demonstrated focus wins when it exists; otherwise the shell's declared
+ * playable panel is the target, so a freshly mounted editor is controllable
+ * before the artist has clicked anything. `null` means no target is registered
+ * and a seek stays a no-op.
+ */
+export function resolvePlayablePanelId(
+  state: Pick<TimelineStoreState, 'focusedPanelId' | 'playablePanelId'>,
+): string | null {
+  return state.focusedPanelId ?? state.playablePanelId;
 }
 
 export function seedTimelineStoreBeforeRender(
@@ -626,7 +691,7 @@ function useBoundTimelineStore<T>(
   return useStoreWithEqualityFn(useTimelineStoreApi(), selector, equalityFn);
 }
 
-function useSafeTimelineStoreValue<T>(
+export function useSafeTimelineStoreValue<T>(
   selector: (state: TimelineStoreState) => T,
   equalityFn?: (left: T, right: T) => boolean,
 ): T | null {
@@ -794,8 +859,6 @@ export function useTimelineMutableAdapters() {
     additiveSelectionRef: state.data.additiveSelectionRef,
     timelineRef: state.data.timelineRef,
     timelineWrapperRef: state.data.timelineWrapperRef,
-    previewRef: state.playback.previewRef,
-    playerContainerRef: state.playback.playerContainerRef,
     ops: state.ops,
   }), shallow);
 }
@@ -810,8 +873,6 @@ export function useTimelineMutableAdaptersSafe() {
     additiveSelectionRef: state.data.additiveSelectionRef,
     timelineRef: state.data.timelineRef,
     timelineWrapperRef: state.data.timelineWrapperRef,
-    previewRef: state.playback.previewRef,
-    playerContainerRef: state.playback.playerContainerRef,
     ops: state.ops,
   }), shallow);
 }

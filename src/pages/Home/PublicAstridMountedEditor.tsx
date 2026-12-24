@@ -1,4 +1,5 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useState, type ReactNode, type RefCallback } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type RefCallback } from 'react';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
   PublicAstridInitialSelection,
@@ -110,11 +111,16 @@ export function PublicAstridMountedEditor({
     transportRef(element);
     onTransportOutletChange(element);
   }, [onTransportOutletChange, transportRef]);
+  // One player for the public surface: the mount point owns its handles and hands the
+  // same refs to the preview and to the activity policy, which used to share them
+  // through the editor store.
+  const previewRef = useRef<PreviewHandle>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
 
   return (
     <PublicAstridEditorProvider example={example} previewFailureEnabled={active && appView}>
       <PublicAstridInitialSelection />
-      <PublicAstridPlaybackCoordinator audience={audience} active={active} />
+      <PublicAstridPlaybackCoordinator audience={audience} active={active} previewRef={previewRef} />
       <div className="astrid-editor-tilt">
         <div className="astrid-editor-surfaces" data-astrid-editor-root>
           <section
@@ -124,7 +130,7 @@ export function PublicAstridMountedEditor({
             aria-hidden={!appView}
             data-astrid-player-state={appView ? 'active' : 'background'}
           >
-            <PublicAstridPreview transportOutlet={transportOutlet} />
+            <PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />
           </section>
           <aside
             className="astrid-surface astrid-inspector-surface"

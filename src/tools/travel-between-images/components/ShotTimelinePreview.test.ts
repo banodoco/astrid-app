@@ -103,8 +103,19 @@ const previewProps = vi.hoisted(() => ({
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
   const ReactModule = await import('react');
   const context = ReactModule.createContext<Record<string, unknown>>({});
+  // Plan 24 RS1.5 — a stand-in App-local store, so the standalone surface's
+  // seek resolver has somewhere to publish. Tests read it back through
+  // `__shotTimelineTestStore`.
+  const storeState: Record<string, unknown> = { focusedPreviewResolver: null, focusedPanelId: null };
+  storeState.setFocusedPreviewResolver = (resolve: unknown) => { storeState.focusedPreviewResolver = resolve; };
+  // Plan 24 RS1.7 — the standalone surface declares its single player as the
+  // focused panel; the real store exposes `focusedPanelId`/`setFocusedPanelId`.
+  storeState.setFocusedPanelId = (panelId: unknown) => { storeState.focusedPanelId = panelId; };
+  const storeApi = { getState: () => storeState };
   return {
     __shotTimelineTestContext: context,
+    __shotTimelineTestStore: storeApi,
+    useTimelineStoreApiSafe: () => storeApi,
     useTimelinePlaybackContext: () => ReactModule.useContext(context),
     useTimelineEditorData: () => ReactModule.useContext(context),
     useTimelineEditorOps: () => ({
@@ -290,6 +301,23 @@ describe('shot timeline popup persistence', () => {
 
     await waitFor(() => expect(screen.getByTestId('preview')).toBeTruthy());
     expect(previewProps.currentTime).toBeUndefined();
+  });
+  // Plan 24 RS1.5 — the standalone shot surface owns its own player ref, so it
+  // publishes the timeline seek target itself; a ruler click in the embedded
+  // core must reach this surface's mounted player, not an empty outer ref.
+  it('publishes its mounted player as the timeline seek target and clears it on unmount', async () => {
+    const composition = createShotCompositionAdapter({ load: vi.fn(), publish: vi.fn() }).prepare(fixture);
+    const shotStore = await import('@/tools/video-editor/hooks/timelineStore.ts') as unknown as {
+      __shotTimelineTestStore: { getState: () => { focusedPreviewResolver: (() => unknown) | null } };
+    };
+
+    const view = render(React.createElement(ShotTimelinePreview, { composition, occurrenceId: 'occ-1' }));
+    await waitFor(() => expect(screen.getByTestId('preview')).toBeTruthy());
+
+    expect(typeof shotStore.__shotTimelineTestStore.getState().focusedPreviewResolver).toBe('function');
+
+    view.unmount();
+    expect(shotStore.__shotTimelineTestStore.getState().focusedPreviewResolver).toBeNull();
   });
 
   it('passes film effects and child Source visuals to the mounted preview after loading authored data', async () => {

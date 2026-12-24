@@ -390,6 +390,33 @@ describe('Plan 41 · 41-5 — agent-authored tool witness on the trusted-local P
     expect(mounts.app).toBe(1);
   });
 
+  it('mounts a newer admitted revision after a one-click restore, clearing the restored latch with no App restart', async () => {
+    served = [admit(R1, build('tool-r1'))];
+    host.setAdmittedElementScope(PROJECT, [R1]);
+    await mountApp(R1);
+    expect(await screen.findByTestId('tool-r1')).toBeInTheDocument();
+
+    // A later revision throws while rendering; the host contains it and one click restores r1.
+    served = [admit(R2, crashing())];
+    await applyRef(R2);
+    await waitFor(() => expect(toolError()).not.toBeNull());
+    await act(async () => { fireEvent.click(revertButton()!); });
+    expect(await screen.findByTestId('tool-r1')).toBeInTheDocument();
+    expect(restoredNotice()).not.toBeNull();
+
+    // The agent then admits a newer revision of the same tool. The restored latch must clear so the new build mounts —
+    // the tool is not frozen on the restored revision for the life of the editor mount (owner amendment 1).
+    served = [admit(R3, build('tool-r3'))];
+    await applyRef(R3);
+
+    expect(await screen.findByTestId('tool-r3')).toBeInTheDocument();
+    expect(screen.queryByTestId('tool-r1')).toBeNull();
+    expect(restoredNotice()).toBeNull();
+    expect(toolError()).toBeNull();
+    expect(screen.getByTestId('witness-sibling')).toHaveTextContent('kept');
+    expect(mounts.app).toBe(1);
+  });
+
   it('offers no revert when the very first build is the one that throws', async () => {
     served = [admit(R1, crashing())];
     host.setAdmittedElementScope(PROJECT, [R1]);

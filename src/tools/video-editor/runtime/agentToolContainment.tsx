@@ -46,6 +46,24 @@ export function clearAgentToolContainment(): void {
   lastWorkingByTool.clear();
 }
 
+// The crashes the current client-render pass contained, or null when no pass is active. A preview mount contains a
+// crash silently (the rest of the timeline keeps rendering); an export must not, because a contained crash bakes the
+// fallback card into the frames. The render path opens a pass around `renderMediaOnWeb` and fails the export when the
+// pass collected a crash.
+let activeRenderPass: AgentToolCrash[] | null = null;
+
+/** Open a client-render pass. Any tool crash the boundary contains until the pass ends is collected for that export. */
+export function beginAgentToolRenderPass(): void {
+  activeRenderPass = [];
+}
+
+/** Close the pass, returning the crashes it contained. A non-empty result means the export is not truthful. */
+export function endAgentToolRenderPass(): AgentToolCrash[] {
+  const crashes = activeRenderPass ?? [];
+  activeRenderPass = null;
+  return crashes;
+}
+
 export interface AgentToolBoundaryProps {
   /** The tool's stable identity; only this tool is swapped and reverted. */
   toolRef: AgentToolRef;
@@ -87,17 +105,27 @@ export class AgentToolBoundary extends Component<AgentToolBoundaryProps, AgentTo
 
   override componentDidCatch(error: Error): void {
     this.crashed = this.props.Component;
+    const crash = { toolRef: this.props.toolRef, failedRevision: this.props.revision, error };
     console.error(`[AgentToolBoundary] "${this.props.label ?? this.props.toolRef.id}" revision ${this.props.revision} stopped responding: ${error.message}`);
-    this.props.onContained?.({ toolRef: this.props.toolRef, failedRevision: this.props.revision, error });
+    activeRenderPass?.push(crash);
+    this.props.onContained?.(crash);
   }
 
   override componentDidUpdate(prevProps: AgentToolBoundaryProps): void {
+    const admittedNewerBuild = prevProps.Component !== this.props.Component;
     if (this.state.error) {
       // The host admitted a different build: retry it. The build that crashed is never retried by itself.
-      if (prevProps.Component !== this.props.Component && this.props.Component !== this.crashed) {
+      if (admittedNewerBuild && this.props.Component !== this.crashed) {
         this.crashed = null;
         this.setState({ error: null, restored: null });
       }
+      return;
+    }
+    if (this.state.restored && admittedNewerBuild) {
+      // A newer build of the same tool was admitted after a one-click revert. Clear the restore latch so the new
+      // revision mounts; the follow-up commit records it as the tool's last working build. Without this the tool stays
+      // frozen on the restored build until the editor remounts.
+      this.setState({ restored: null });
       return;
     }
     this.record();

@@ -269,11 +269,9 @@ export const describeClipCapability = (
 // ─── Dynamic (DB-stored sequence component) resolvers ────────────────
 //
 // MVP scope notes (FLAG-001/002 wiring + capabilityManifest scope):
-// - DB-stored sequences are stored in the dynamic registry under their
-//   plain clipType (e.g. `my-pulse`); referenced from timeline JSON as
-//   `custom:my-pulse`. The dynamic-aware resolvers below strip the
-//   `custom:` prefix on lookup, mirroring DynamicComponentRegistry's
-//   default normalizeName.
+// - DB-stored sequences are stored under their plain clipType (e.g.
+//   `my-pulse`); referenced from timeline JSON as `custom:my-pulse`. The
+//   dynamic-aware resolvers below strip the `custom:` prefix on lookup.
 // - DB entries always emit `{ preview: 'browser', browserRender: true,
 //   workerRender: false, externalRender: false }` because the worker
 //   cannot compile arbitrary user-authored TSX yet (see Section 4 of
@@ -284,10 +282,9 @@ export const describeClipCapability = (
 //   React-hosted code paths only. If a non-React caller ever needs to
 //   resolve a DB-stored clipType, plumb the dynamic registry through
 //   explicitly rather than mutating the static manifest.
-// - FLAG-003 divergence (intentional): the effects side uses a module-
-//   level singleton + `lookupEffect()` (effects/index.tsx:80-110) but
-//   sequences use a React context with `useSyncExternalStore`. Do NOT
-//   rewrite the effects side to match — keep them divergent for MVP.
+// - Persisted DB source is severed at the provider
+//   (`sequences/SequenceComponentRegistryContext.tsx`): it publishes an empty
+//   projection, so these resolvers only ever see the empty list today.
 
 import type { FC } from 'react';
 

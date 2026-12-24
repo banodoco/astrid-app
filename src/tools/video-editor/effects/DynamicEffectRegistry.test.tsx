@@ -1,5 +1,5 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
-import { useSyncExternalStore, type FC } from 'react';
+import { render, screen, waitFor } from '@testing-library/react';
+import type { FC } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const remotionState = vi.hoisted(() => ({
@@ -17,18 +17,15 @@ vi.mock('remotion', async (importOriginal) => {
 });
 
 import * as compileEffectModule from '@/tools/video-editor/effects/compileEffect';
-import * as effectsModule from '@/tools/video-editor/effects';
 import {
   entranceEffects,
-  getEffectRegistry,
+  lookupEffect,
   resolvePreviewAnimationReference,
-  replaceEffectRegistry,
   wrapWithClipEffects,
   wrapWithEffect,
 } from '@/tools/video-editor/effects';
 import { composeClipAnimationPhase, resolveAnimationReferences, useTheme } from '@banodoco/timeline-composition/theme-api';
 import type { EffectComponentProps } from '@/tools/video-editor/effects/entrances';
-import { DynamicEffectRegistry } from '@/tools/video-editor/effects/DynamicEffectRegistry';
 import { EffectErrorBoundary } from '@/tools/video-editor/effects/EffectErrorBoundary';
 import {
   EffectRegistryProvider,
@@ -64,7 +61,7 @@ function makeResourceEffect(id: string, code: string, parameterSchema?: Paramete
   };
 }
 
-describe('DynamicEffectRegistry', () => {
+describe('effect resolution and provider registry', () => {
   beforeAll(async () => {
     await compileEffectModule.preloadSucrase();
   });
@@ -72,21 +69,15 @@ describe('DynamicEffectRegistry', () => {
   afterEach(() => {
     remotionState.frame = 0;
     localStorage.clear();
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
     vi.restoreAllMocks();
   });
 
-  it('prefers built-in effects over dynamic name collisions and resolves custom prefix lookups', async () => {
-    const registry = new DynamicEffectRegistry({ fade: BuiltInFade });
-    registry.register('fade', 'export default function Effect(){ return <div data-testid="dynamic-fade" />; }');
-    await registry.registerAsync('test', 'export default function Effect(){ return <div data-testid="custom-test" />; }');
+  it('resolves built-in effects by clip type, including the custom: prefix lookup', () => {
+    const builtIn = { fade: BuiltInFade };
 
-    const FadeComponent = registry.get('fade');
-    const CustomComponent = registry.get('custom:test');
-
-    expect(FadeComponent).toBe(BuiltInFade);
-    expect(CustomComponent).toBeDefined();
-    expect(registry.getCode('custom:test')).toContain('custom-test');
+    expect(lookupEffect(builtIn, 'fade')).toBe(BuiltInFade);
+    expect(lookupEffect(builtIn, 'custom:fade')).toBe(BuiltInFade);
+    expect(lookupEffect(builtIn, 'not-built-in')).toBeNull();
   });
 
   it.each([
@@ -204,12 +195,6 @@ describe('DynamicEffectRegistry', () => {
     expect(opacityAt(54)).toBe('0.4');
   });
 
-  it('returns a compile error overlay instead of throwing for invalid custom code', async () => {
-    const registry = new DynamicEffectRegistry({});
-    expect(() => registry.register('broken', 'export default function Effect( {')).not.toThrow();
-    expect(registry.get('broken')).toBeDefined();
-  });
-
   it('compiles and renders an effect that calls useAudioReactive without a provider', async () => {
     const result = await compileEffectModule.tryCompileEffectAsync(`
       function AudioReactiveEffect() {
@@ -253,54 +238,6 @@ describe('DynamicEffectRegistry', () => {
     );
 
     expect(screen.getByTestId('audio-param-effect').textContent).toBe('2');
-  });
-
-  it('tracks subscriptions, deduplicates unchanged registrations, batches notifications, and stores schemas', async () => {
-    const schema: ParameterSchema = [
-      { name: 'amount', label: 'Amount', description: 'Adjust amount', type: 'number', default: 2, min: 0, max: 5 },
-    ];
-    const sameSchema: ParameterSchema = [
-      { name: 'amount', label: 'Amount', description: 'Adjust amount', type: 'number', default: 2, min: 0, max: 5 },
-    ];
-    const changedSchema: ParameterSchema = [
-      { name: 'amount', label: 'Amount', description: 'Adjust amount', type: 'number', default: 3, min: 0, max: 5 },
-    ];
-    const registry = new DynamicEffectRegistry({});
-    const listener = vi.fn();
-    const unsubscribe = registry.subscribe(listener);
-
-    expect(registry.getSnapshot()).toBe(0);
-
-    registry.register('alpha', EFFECT_CODE);
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(registry.getSnapshot()).toBe(1);
-
-    registry.register('alpha', EFFECT_CODE);
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(registry.getSnapshot()).toBe(1);
-
-    registry.register('schema-effect', EFFECT_CODE, schema);
-    expect(listener).toHaveBeenCalledTimes(2);
-    expect(registry.getSnapshot()).toBe(2);
-
-    registry.register('schema-effect', EFFECT_CODE, sameSchema);
-    expect(listener).toHaveBeenCalledTimes(2);
-    expect(registry.getSnapshot()).toBe(2);
-
-    registry.register('schema-effect', EFFECT_CODE, changedSchema);
-    expect(listener).toHaveBeenCalledTimes(3);
-    expect(registry.getSnapshot()).toBe(3);
-
-    await registry.batch(async () => {
-      registry.register('beta', EFFECT_CODE.replace('dynamic-effect', 'beta-effect'));
-      registry.register('gamma', EFFECT_CODE.replace('dynamic-effect', 'gamma-effect'), schema);
-    });
-
-    unsubscribe();
-
-    expect(listener).toHaveBeenCalledTimes(4);
-    expect(registry.getSnapshot()).toBe(4);
-    expect(registry.getSchema('custom:gamma')).toEqual(schema);
   });
 
   it('renders the fallback when an effect throws inside the boundary', () => {
@@ -373,104 +310,8 @@ describe('DynamicEffectRegistry', () => {
     expect(errorSpy).toHaveBeenCalledWith('[EffectErrorBoundary] "wrap-failure" runtime error: wrap failure');
   });
 
-  it('keeps the deprecated singleton bridge seedable without mutating built-in exports or wrappers', () => {
-    const originalFade = entranceEffects.fade;
-    const LegacyBridgeEffect = ({ children }: EffectComponentProps) => (
-      <div data-testid="legacy-bridge-effect">{children}</div>
-    );
-    const DirectEffect = ({ children }: EffectComponentProps) => (
-      <div data-testid="direct-wrapped-effect">{children}</div>
-    );
-    const seededRegistry = new DynamicEffectRegistry({
-      'legacy-bridge': LegacyBridgeEffect,
-    });
-
-    expect(replaceEffectRegistry(seededRegistry)).toBe(seededRegistry);
-    expect(getEffectRegistry()).toBe(seededRegistry);
-    expect(getEffectRegistry().get('custom:legacy-bridge')).toBe(LegacyBridgeEffect);
-
-    render(
-      <>
-        {wrapWithEffect(<div data-testid="direct-child" />, DirectEffect, {
-          effectName: 'direct',
-          durationInFrames: 10,
-        })}
-      </>,
-    );
-
-    expect(entranceEffects.fade).toBe(originalFade);
-    expect(getEffectRegistry()).toBe(seededRegistry);
-    expect(screen.getByTestId('direct-wrapped-effect')).toContainElement(screen.getByTestId('direct-child'));
-  });
-
-  it('re-renders subscribed components when async registration completes', async () => {
-    const registry = new DynamicEffectRegistry({});
-
-    function RegistryConsumer() {
-      const version = useSyncExternalStore(registry.subscribe, registry.getSnapshot);
-      const effect = registry.get('async-test');
-      return (
-        <div data-testid="consumer">
-          v{version}:{effect ? 'found' : 'missing'}
-        </div>
-      );
-    }
-
-    render(<RegistryConsumer />);
-    expect(screen.getByTestId('consumer').textContent).toBe('v0:missing');
-
-    await act(async () => {
-      await registry.registerAsync('async-test', EFFECT_CODE);
-    });
-
-    expect(screen.getByTestId('consumer').textContent).toBe('v1:found');
-  });
-
-  it('does not let a slower async registration overwrite newer code', async () => {
-    const registry = new DynamicEffectRegistry({});
-    const pending = new Map<string, (component: FC<EffectComponentProps>) => void>();
-    const makeEffect = (testId: string): FC<EffectComponentProps> => {
-      return function MockEffect({ children }) {
-        return <div data-testid={testId}>{children}</div>;
-      };
-    };
-    vi.spyOn(compileEffectModule, 'compileEffectAsync').mockImplementation((code: string) => {
-      return new Promise<FC<EffectComponentProps>>((resolve) => {
-        pending.set(code, resolve);
-      });
-    });
-
-    registry.register('race', EFFECT_CODE.replace('dynamic-effect', 'race-v1'));
-
-    const staleRegistration = registry.registerAsync('race', 'v1-old');
-    const newestRegistration = registry.registerAsync('race', 'v2');
-
-    pending.get('v2')?.(makeEffect('race-v2'));
-    await newestRegistration;
-
-    pending.get('v1-old')?.(makeEffect('race-v1-old'));
-    await staleRegistration;
-
-    expect(registry.getCode('race')).toBe('v2');
-
-    const RegisteredEffect = registry.get('race');
-    expect(RegisteredEffect).toBeDefined();
-
-    render(
-      RegisteredEffect ? (
-        <RegisteredEffect durationInFrames={1}>
-          <div data-testid="race-child" />
-        </RegisteredEffect>
-      ) : null,
-    );
-
-    expect(screen.getByTestId('race-v2')).toBeInTheDocument();
-    expect(screen.queryByTestId('race-v1-old')).not.toBeInTheDocument();
-  });
-
-  it('loads effects into the provider registry without mutating the legacy singleton', async () => {
+  it('loads effects into the provider registry', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const replaceSpy = vi.spyOn(effectsModule, 'replaceEffectRegistry');
 
     const resourceEffects: EffectResource[] = [
       makeResourceEffect('resource-effect', EFFECT_CODE),
@@ -487,22 +328,15 @@ describe('DynamicEffectRegistry', () => {
       );
     }
 
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
-    replaceSpy.mockClear();
     render(
       <EffectRegistryProvider>
         <RegistryHost />
       </EffectRegistryProvider>,
     );
 
-    expect(replaceSpy).toHaveBeenCalledTimes(0);
-    expect(getEffectRegistry().get('custom:resource-effect')).toBeUndefined();
-
     await waitFor(() => {
       expect(screen.getByTestId('registry-state').textContent).toBe('same:found');
     });
-    expect(replaceSpy).toHaveBeenCalledTimes(0);
-    expect(getEffectRegistry().get('custom:resource-effect')).toBeUndefined();
   });
 
   it('resolves built-ins and keeps resource-backed custom effects inactive, blocked, and unrendered in provider snapshots', async () => {
@@ -558,7 +392,6 @@ describe('DynamicEffectRegistry', () => {
       );
     }
 
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
     render(
       <EffectRegistryProvider>
         <ProviderSnapshotHost />
@@ -585,7 +418,6 @@ describe('DynamicEffectRegistry', () => {
     expect(compileSpy).not.toHaveBeenCalled();
     expect(screen.queryByTestId('provider-provider-custom-code')).not.toBeInTheDocument();
     expect(receivedProps).toBeNull();
-    expect(getEffectRegistry().get('custom:provider-custom')).toBeUndefined();
   });
 
   it('isolates same effect IDs across provider registries as inactive, unrendered records without compiling or leaking state', async () => {
@@ -621,7 +453,6 @@ describe('DynamicEffectRegistry', () => {
       );
     }
 
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
     render(
       <>
         <EffectRegistryProvider>
@@ -657,13 +488,12 @@ describe('DynamicEffectRegistry', () => {
     expect(observed['provider-a']).not.toBe(observed['provider-b']);
 
     // Neither provider compiles or renders its custom component, so no marker
-    // or child element appears and the singleton stays untouched.
+    // or child element appears and no state leaks between the two providers.
     expect(compileSpy).not.toHaveBeenCalled();
     expect(screen.queryByTestId('compiled-provider-a')).not.toBeInTheDocument();
     expect(screen.queryByTestId('compiled-provider-b')).not.toBeInTheDocument();
     expect(screen.queryByTestId('provider-a-child')).not.toBeInTheDocument();
     expect(screen.queryByTestId('provider-b-child')).not.toBeInTheDocument();
-    expect(getEffectRegistry().get('custom:shared-effect')).toBeUndefined();
   });
 
   it('uses a memoized standalone fallback registry outside a provider', async () => {
@@ -681,15 +511,11 @@ describe('DynamicEffectRegistry', () => {
       );
     }
 
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
     render(<RegistryHost />);
-
-    expect(getEffectRegistry().get('custom:standalone-resource-effect')).toBeUndefined();
 
     await waitFor(() => {
       expect(screen.getByTestId('standalone-registry-state').textContent).toMatch(/^found:/);
     });
-    expect(getEffectRegistry().get('custom:standalone-resource-effect')).toBeUndefined();
   });
 
   it('seeds provider-unaware fallback registries locally as inactive, unrendered records without compiling or leaking same effect IDs', async () => {
@@ -723,7 +549,6 @@ describe('DynamicEffectRegistry', () => {
       );
     }
 
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
     render(
       <>
         <StandaloneRegistryHost
@@ -754,34 +579,22 @@ describe('DynamicEffectRegistry', () => {
     }
     expect(observed['fallback-a']).not.toBe(observed['fallback-b']);
 
-    // Neither fallback compiles or renders its custom component, and the singleton stays untouched.
+    // Neither fallback compiles or renders its custom component, and no state leaks between them.
     expect(compileSpy).not.toHaveBeenCalled();
     expect(screen.queryByTestId('standalone-fallback-a')).not.toBeInTheDocument();
     expect(screen.queryByTestId('standalone-fallback-b')).not.toBeInTheDocument();
     expect(screen.queryByTestId('fallback-a-fallback-child')).not.toBeInTheDocument();
     expect(screen.queryByTestId('fallback-b-fallback-child')).not.toBeInTheDocument();
-    expect(getEffectRegistry().get('custom:fallback-shared-effect')).toBeUndefined();
   });
 
-  it('wrapWithClipEffects prefers provider record component and schema over legacy singleton for same effect ID', () => {
-    const LegacyComponent = ({ children }: EffectComponentProps) => (
-      <div data-testid="legacy-override-component">{children}</div>
-    );
+  it('wrapWithClipEffects resolves the provider record component and schema for an effect ID', () => {
     const ProviderComponent = ({ children, params }: EffectComponentProps) => (
       <div data-testid="provider-override-component" data-amount={String(params?.amount ?? '')}>{children}</div>
     );
     const providerSchema: ParameterSchema = [
       { name: 'amount', label: 'Amount', type: 'number', default: 42, min: 0, max: 100 },
     ];
-    const legacySchema: ParameterSchema = [
-      { name: 'amount', label: 'Amount', type: 'number', default: 1, min: 0, max: 10 },
-    ];
 
-    // Seed the legacy singleton with one component and schema
-    replaceEffectRegistry(new DynamicEffectRegistry({ 'override-effect': LegacyComponent }));
-    getEffectRegistry().register('override-effect', 'export default function Effect(){}', legacySchema);
-
-    // Build a provider snapshot with a different component and schema for the same ID
     const providerRecord: EffectRegistryRecord = {
       effectId: 'override-effect',
       contributionId: 'test:override-effect',
@@ -826,13 +639,9 @@ describe('DynamicEffectRegistry', () => {
       </>,
     );
 
-    // Provider component renders, not legacy
     expect(screen.getByTestId('provider-override-component')).toBeInTheDocument();
-    expect(screen.queryByTestId('legacy-override-component')).not.toBeInTheDocument();
-    // Provider schema default (42) used, not legacy default (1)
+    // The provider schema default (42) is applied to the rendered effect.
     expect(screen.getByTestId('provider-override-component')).toHaveAttribute('data-amount', '42');
-    // Legacy singleton is unchanged
-    expect(getEffectRegistry().get('custom:override-effect')).toBe(LegacyComponent);
   });
 
   it('validates and coerces effect params from schema defaults', () => {

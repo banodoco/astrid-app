@@ -5,6 +5,7 @@ import { TimelineRenderer } from '@/tools/video-editor/compositions/TimelineRend
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import type { AstridElementHost } from '@/tools/video-editor/runtime/astrid-element-host.ts';
+import { beginAgentToolRenderPass, endAgentToolRenderPass, type AgentToolCrash } from '@/tools/video-editor/runtime/agentToolContainment.tsx';
 
 type RenderStatus = 'idle' | 'rendering' | 'done' | 'error';
 type RenderProgress = { current: number; total: number; percent: number; phase: string } | null;
@@ -266,20 +267,38 @@ export function useClientRender({
         durationInFrames: metadata.durationInFrames,
       };
 
-      const renderResult = await renderMediaOnWeb({
-        composition,
-        inputProps: { config: resolvedConfig, astridElementHost: runtime?.astridElementHost },
-        licenseKey: FREE_LICENSE_KEY,
-        videoCodec: resolvedVideoCodec,
-        audioCodec: resolvedAudioCodec,
-        // Keep host exports aligned with Astrid's canonical 44.1 kHz stereo
-        // audio fixtures instead of relying on the Web Renderer default of
-        // 48 kHz. The browser encoder still determines the codec profile.
-        sampleRate: 44_100,
-        onProgress: (progress: unknown) => {
-          setRenderProgress(getProgressUpdate(progress, metadata.durationInFrames));
-        },
-      } satisfies Record<string, unknown>);
+      // A contained agent-tool crash during the render pass would bake the boundary's fallback card into the frames
+      // while this path still reported success. Collect the pass's contained crashes and fail the export truthfully.
+      let containedToolCrashes: AgentToolCrash[] = [];
+      let renderResult: unknown;
+      beginAgentToolRenderPass();
+      try {
+        renderResult = await renderMediaOnWeb({
+          composition,
+          inputProps: { config: resolvedConfig, astridElementHost: runtime?.astridElementHost },
+          licenseKey: FREE_LICENSE_KEY,
+          videoCodec: resolvedVideoCodec,
+          audioCodec: resolvedAudioCodec,
+          // Keep host exports aligned with Astrid's canonical 44.1 kHz stereo
+          // audio fixtures instead of relying on the Web Renderer default of
+          // 48 kHz. The browser encoder still determines the codec profile.
+          sampleRate: 44_100,
+          onProgress: (progress: unknown) => {
+            setRenderProgress(getProgressUpdate(progress, metadata.durationInFrames));
+          },
+        } satisfies Record<string, unknown>);
+      } finally {
+        containedToolCrashes = endAgentToolRenderPass();
+      }
+
+      if (containedToolCrashes.length > 0) {
+        const crashed = containedToolCrashes
+          .map((crash) => `${crash.toolRef.id}@${crash.failedRevision}`)
+          .join(', ');
+        throw new Error(
+          `Export stopped: ${crashed} crashed while rendering, so the frames would show a fallback card instead of the tool. Revert to the last working revision and render again.`,
+        );
+      }
 
       const blob = await getBlobFromResult(renderResult, extension);
       if (!blob) {

@@ -64,12 +64,13 @@ import {
   PANEL_PREVIEW_STAGE,
   PANEL_TIMELINE,
   createPanelSlotRegistry,
+  type PanelSlotRegistryApi,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshotsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, SavedLayoutsControl, useLayoutOperations, useOptionalLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
 import { usePanelChromeDrag } from '@/tools/video-editor/runtime/panelDragOperations.ts';
 import { browserSavedLayoutStorage } from '@/tools/video-editor/runtime/savedLayouts.ts';
-import { createLayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
+import { createLayoutOperations, useFullScreenPanelId } from '@/tools/video-editor/runtime/layoutOperations.ts';
 import { measurePanelBox } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
 import type { PanelSizeBox } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
 import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
@@ -90,7 +91,7 @@ import {
   type TimelineInspectorTarget,
 } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
 import { bootDiagnostics, MemoryPressureDetector } from '@/tools/video-editor/lib/perf-diagnostics.ts';
-import { CLIP_ACTION_CLASS, CLIP_SELECTED_ATTR, TRACK_LABEL_ATTR, shellRegionAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
+import { CLIP_ACTION_CLASS, CLIP_SELECTED_ATTR, SHELL_REGION_ATTR, TRACK_LABEL_ATTR, shellRegionAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
 import { useElementWidth } from '@/shared/hooks/layout/useElementWidth.ts';
 import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection.ts';
@@ -140,6 +141,36 @@ export function panelSplitRows(
   if (topHeight !== null) tracks[0] = `${topHeight}px`;
   if (bottomHeight !== null) tracks[bottomIndex] = `${bottomHeight}px`;
   return tracks.join(' ');
+}
+
+/**
+ * R2.1 — the workspace regions the Full Screen surface actually lives in, read
+ * from the panel's own host node rather than from a second table of where a
+ * panel "should" be: its own region and every region above it. A nested surface
+ * (the overlay row inside the stage, the gallery inside the timeline) therefore
+ * keeps its region and that region's own frame displayed, and a panel an artist
+ * dragged into another region is read from where it really is.
+ *
+ * `null` means "no Full Screen — or one whose surface could not be located": the
+ * workspace then keeps the arrangement it has, because an arrangement nobody can
+ * place must never blank the editor.
+ */
+function useFullScreenRegions(registry: PanelSlotRegistryApi, panelId: string | null): readonly string[] | null {
+  const [regions, setRegions] = useState<readonly string[] | null>(null);
+  useLayoutEffect(() => {
+    const host = panelId === null
+      ? null
+      : registry.getSnapshot().panels.find((panel) => panel.panelId === panelId)?.hostNode ?? null;
+    const names: string[] = [];
+    for (let node: HTMLElement | null = host?.parentElement ?? null; node; node = node.parentElement) {
+      // A region names itself either way: the drop-target regions carry
+      // `data-panel-region`, the shell's own bands carry `shellRegionAttrs`.
+      const name = node.getAttribute('data-panel-region') ?? node.getAttribute(SHELL_REGION_ATTR);
+      if (name && !names.includes(name)) names.push(name);
+    }
+    setRegions(names.length > 0 ? names : null);
+  }, [panelId, registry]);
+  return regions;
 }
 
 /**
@@ -1010,6 +1041,46 @@ function TimelineEditorShellCoreComponent({
   const hostPanelInset = showFullHeightHostDock
     ? 'calc(min(360px, 32vw, calc(100vw - 24px)) + 12px)'
     : '0px';
+  // R2.1 — the Full Screen arrangement, as the workspace renders it: the panel
+  // the artist took Full Screen, and the regions that really hold its surface.
+  // The workspace then draws one track and only those regions, so the surface
+  // fills it instead of sharing it with the tracks of the panels that went out
+  // of view — a panel that stops being displayed keeps its instance, host node,
+  // frame and drafts, and simply stops being arranged.
+  const fullScreenPanelId = useFullScreenPanelId(layoutOperations);
+  const fullScreenRegions = useFullScreenRegions(panelRegistry, fullScreenPanelId);
+  const fullScreen = fullScreenPanelId !== null && fullScreenRegions !== null
+    ? { panelId: fullScreenPanelId, regions: fullScreenRegions }
+    : null;
+  /**
+   * One workspace region's placement: off Full Screen exactly the placement its
+   * branch always drew, on it the whole workspace (`gridRow`/`gridColumn` 1 of
+   * the single track) for the region that holds the surface, and `display:none`
+   * for a region that does not hold it. A region taken out this way keeps its
+   * children mounted — the panel instance, its host node, its frame, its
+   * gestures and its drafts — and simply stops being displayed, exactly as
+   * `hidden` means for one panel (RS1.10).
+   */
+  const regionStyle = (name: string, placement: CSSProperties): CSSProperties => {
+    if (fullScreen === null) return placement;
+    return fullScreen.regions.includes(name)
+      ? { ...placement, gridRow: 1, gridColumn: 1 }
+      : { ...placement, display: 'none' };
+  };
+  /**
+   * R2.1 — the column the right-panel dock claims for itself (`gridColumn` 2, or
+   * 3 beside a left panel — see `VideoEditorRightPanelDock`), or null while the
+   * surface is not inside it. The dock places itself instead of taking a
+   * placement from the shell, so a surface inside it takes the workspace by
+   * keeping that column and emptying the tracks in front of it.
+   */
+  const fullScreenDockColumn = fullScreen !== null && !hasCustomRightPanelSlot && fullScreen.regions.includes('rightPanel')
+    ? (leftPanelSlot ? 3 : 2)
+    : null;
+  /** The workspace's own columns in Full Screen: the surface's, and nothing else. */
+  const fullScreenColumns = fullScreenDockColumn === null
+    ? 'minmax(0,1fr)'
+    : `${'0px '.repeat(fullScreenDockColumn - 1)}minmax(0,1fr)`;
   const previewAreaRef = useRef<HTMLDivElement>(null);
   const layoutSettling = useLayoutSettlingUntilInput();
   const [revealedByBoot] = useState(isBootLayerUp);
@@ -1572,15 +1643,21 @@ function TimelineEditorShellCoreComponent({
               shellEntrance,
               hasActivityRegion ? TOUCH_GRID_WITH_ACTIVITY : TOUCH_GRID,
             )}
+            /* R2.1 — Full Screen draws one track here too, so the surface takes
+               the workspace instead of the leftover of the panels that went out
+               of view. */
+            style={fullScreen ? { gridTemplateRows: 'minmax(0,1fr)', gridTemplateColumns: 'minmax(0,1fr)', rowGap: 0, columnGap: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 } : undefined}
           >
-            <div className="min-w-0 [grid-area:toolbar]">
+            <div className="min-w-0 [grid-area:toolbar]" style={regionStyle('toolbar', {})}>
               {toolbarRow}
             </div>
 
             {/* Extension activity region — only mounted when it has content. */}
-            {hasActivityRegion && <div className="min-w-0 [grid-area:activity]">{activityRegion}</div>}
+            {hasActivityRegion && (
+              <div className="min-w-0 [grid-area:activity]" data-panel-region="activity" style={regionStyle('activity', {})}>{activityRegion}</div>
+            )}
 
-            <div className="flex min-h-0 min-w-0 flex-col gap-2 [grid-area:preview]">
+            <div className="flex min-h-0 min-w-0 flex-col gap-2 [grid-area:preview]" data-panel-region="previewArea" style={regionStyle('previewArea', {})}>
               {/* The shared Video | Inspector | Extensions surface occupies the picture area.
                   Its retained Video slot keeps the portalled player mounted. Stacked: the tab
                   row sits above a box in the film's own shape (see the dock's `touch`), as wide
@@ -1632,7 +1709,7 @@ function TimelineEditorShellCoreComponent({
               </div>
             </div>
 
-            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]" data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE}>
+            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]" style={regionStyle('timeline', {})} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE}>
               <PanelRegionGrip panelId={PANEL_TIMELINE} />
               {/* The timeline panel's mount point. The panel itself is hosted at
                   shell scope (RS1.9); this branch only places it. */}
@@ -1648,7 +1725,7 @@ function TimelineEditorShellCoreComponent({
             {/* The touch shell's way to Astrid and to what goes into the film (gallery
                 media): a bar at the thumb, in place of the app's floating pane tabs
                 (see paneControlsHost). While Astrid answers, the bar says so. */}
-            <div className="flex min-w-0 items-center gap-2 [grid-area:agent]" data-testid="touch-agent-bar">
+            <div className="flex min-w-0 items-center gap-2 [grid-area:agent]" data-testid="touch-agent-bar" style={regionStyle('agent', {})}>
               <Button
                 type="button"
                 variant="outline"
@@ -1689,17 +1766,26 @@ function TimelineEditorShellCoreComponent({
             )}
             style={{
               ...mainPadding,
-              gridTemplateColumns: 'minmax(0,1fr) minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))',
+              // R2.1 — Full Screen here too: the surface's own column takes the
+              // workspace and the tracks the panels that went out of view held
+              // are emptied rather than kept.
+              gridTemplateRows: fullScreen ? 'minmax(0,1fr)' : undefined,
+              gridTemplateColumns: fullScreen
+                ? fullScreenColumns
+                : 'minmax(0,1fr) minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))',
+              ...(fullScreen ? { rowGap: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 } : undefined),
             }}
           >
-            <div style={{ gridColumn: 1, gridRow: 1 }}>
+            <div style={regionStyle('toolbar', { gridColumn: 1, gridRow: 1 })}>
               {toolbarSlot ?? toolbar}
             </div>
 
             {/* Extension activity region — only mounted when it has content. */}
-            {hasActivityRegion && <div style={{ gridColumn: 1, gridRow: 2 }}>{activityRegion}</div>}
+            {hasActivityRegion && (
+              <div data-panel-region="activity" style={regionStyle('activity', { gridColumn: 1, gridRow: 2 })}>{activityRegion}</div>
+            )}
 
-            <div className="relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={{ gridColumn: 1, gridRow: hasActivityRegion ? 3 : 2 }}>
+            <div className="relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={regionStyle('timeline', { gridColumn: 1, gridRow: hasActivityRegion ? 3 : 2 })}>
               <PanelRegionGrip panelId={PANEL_TIMELINE} />
               {/* The timeline panel's mount point (RS1.9): the panel is hosted
                   at shell scope and moves in here. */}
@@ -1709,8 +1795,15 @@ function TimelineEditorShellCoreComponent({
               {timelineFooterSlot}
             </div>
 
+            {/* The dock claims its own placement in the workspace (`gridColumn`,
+                full row span, its own 12px gutter). This wrapper only decides
+                whether that region is displayed at all, and is transparent
+                (`display: contents`) whenever it is. It carries the dock's own
+                key: the dock is reconciled by that key across layout branches,
+                so its state (a selected extension, a draft) survives leaving
+                one for another. */}
+            <div key="video-editor-right-panel-dock" style={regionStyle('rightPanel', { display: 'contents' })} {...shellRegionAttrs('rightPanel')}>
             <VideoEditorRightPanelDock
-              key="video-editor-right-panel-dock"
               leftPanelPresent={false}
               /* RS1.9 — the inspector panel is hosted at shell scope; the dock
                  only places its mount point, so a branch switch never discards
@@ -1743,6 +1836,7 @@ function TimelineEditorShellCoreComponent({
               onOpenExtensionManager={openExtensionManager}
               extensionManagerOpen={isExtensionManagerOpen}
             />
+            </div>
 
           </main>
         ) : (
@@ -1751,33 +1845,44 @@ function TimelineEditorShellCoreComponent({
             ref={containerRef}
             className={`video-editor-panel-grid relative grid h-full min-h-0 flex-1 ${shellEntrance} motion-reduce:animate-none motion-reduce:transition-none gap-3 p-3 transition-[grid-template-columns,grid-template-rows] duration-200 ease-out`}
             style={{
-              gridTemplateRows: shellGridRows,
-              gridTemplateColumns: hasCustomRightPanelSlot
-                ? (leftPanelSlot ? 'auto minmax(0,1fr) 360px' : 'minmax(0,1fr) 360px')
-                : `${leftPanelSlot ? 'auto ' : ''}minmax(0,1fr) ${inspectorBox
-                  ? `${inspectorBox.width}px`
-                  : showFullHeightHostDock || showCompactHostDock
-                    ? 'minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))'
-                    : 'minmax(0, 0px)'}`,
+              // R2.1 — Full Screen draws one track, with no gap or padding of
+              // its own, and the surface's own region takes it: the panel the
+              // artist asked for is the whole workspace, not the leftover of the
+              // tracks the panels that went out of view used to hold.
+              gridTemplateRows: fullScreen ? 'minmax(0,1fr)' : shellGridRows,
+              gridTemplateColumns: fullScreen
+                ? fullScreenColumns
+                : hasCustomRightPanelSlot
+                  ? (leftPanelSlot ? 'auto minmax(0,1fr) 360px' : 'minmax(0,1fr) 360px')
+                  : `${leftPanelSlot ? 'auto ' : ''}minmax(0,1fr) ${inspectorBox
+                    ? `${inspectorBox.width}px`
+                    : showFullHeightHostDock || showCompactHostDock
+                      ? 'minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))'
+                      : 'minmax(0, 0px)'}`,
               // Keep the trailing track in both states so CSS can interpolate
               // its width. Its 12px gutter is inside the track, not a phantom
               // column gap left behind when the track reaches zero.
-              columnGap: hasCustomRightPanelSlot ? undefined : 0,
+              columnGap: fullScreen ? 0 : (hasCustomRightPanelSlot ? undefined : 0),
               ...mainPadding,
+              // Spelled as longhands: React warns when a shorthand and one of
+              // its longhands (`mainPadding`'s `paddingBottom`) meet in one style
+              // object, and the gutter classes (`gap-3 p-3`) are what these 0s
+              // override.
+              ...(fullScreen ? { rowGap: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 } : undefined),
             }}
           >
             {/* Left panel surface slot — host-owned placement */}
             {leftPanelSlot && (
               <div
                 className="row-span-2 min-h-0 w-14 overflow-hidden"
-                style={{ marginInlineEnd: hasCustomRightPanelSlot ? undefined : 12 }}
+                style={regionStyle('leftPanel', { marginInlineEnd: hasCustomRightPanelSlot ? undefined : 12 })}
                 {...shellRegionAttrs('leftPanel')}
               >
                 {leftPanelSlot}
               </div>
             )}
 
-            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: `${stackRowFor(PANEL_PREVIEW_STAGE, 1)}` }}>
+            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} style={regionStyle('stage', { gridColumn: leftPanelSlot ? '2' : '1', gridRow: `${stackRowFor(PANEL_PREVIEW_STAGE, 1)}` })}>
               <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
               {/* RS1.9 — the preview overlay row and the preview panel are
                   hosted at shell scope; this branch only places them. */}
@@ -1786,23 +1891,25 @@ function TimelineEditorShellCoreComponent({
             </div>
 
             {hasCustomRightPanelSlot && (
-              <div className="row-span-2 min-h-0 overflow-hidden" {...shellRegionAttrs('rightPanel')}>
+              <div className="row-span-2 min-h-0 overflow-hidden" style={regionStyle('rightPanel', {})} {...shellRegionAttrs('rightPanel')}>
                 {rightPanelSlot ?? inspectorPanelSlot ?? inspectorSlotNode}
               </div>
             )}
 
-            <div ref={dividerRef} className="video-editor-panel-work-area min-w-0" style={{ gridRow: 2, gridColumn: hasCustomRightPanelSlot ? (leftPanelSlot ? '2' : '1') : workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
+            {/* `toolbar` and `activity` are workspace regions no panel is placed
+                in by name, so Full Screen only ever takes them out. */}
+            <div ref={dividerRef} className="video-editor-panel-work-area min-w-0" style={regionStyle('toolbar', { gridRow: 2, gridColumn: hasCustomRightPanelSlot ? (leftPanelSlot ? '2' : '1') : workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset })}>
               {toolbarRow}
             </div>
 
             {/* Extension activity region — between toolbar and timeline */}
               {hasActivityRegion && (
-              <div className="video-editor-panel-work-area min-w-0" style={{ gridRow: 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
+              <div className="video-editor-panel-work-area min-w-0" data-panel-region="activity" style={regionStyle('activity', { gridRow: 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset })}>
                 {activityRegion}
               </div>
             )}
 
-            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={{ gridRow: `${stackRowFor(PANEL_TIMELINE, hasActivityRegion ? 4 : 3)}`, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
+            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={regionStyle('timeline', { gridRow: `${stackRowFor(PANEL_TIMELINE, hasActivityRegion ? 4 : 3)}`, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset })}>
               <PanelRegionGrip panelId={PANEL_TIMELINE} />
               {/* The timeline panel's mount point (RS1.9): the panel is hosted
                   at shell scope and moves in here. */}
@@ -1812,8 +1919,15 @@ function TimelineEditorShellCoreComponent({
               {timelineFooterSlot}
             </div>
 
+            {/* The dock claims its own placement in the workspace (`gridColumn`,
+                full row span, its own 12px gutter). This wrapper only decides
+                whether that region is displayed at all, and is transparent
+                (`display: contents`) whenever it is. It carries the dock's own
+                key: the dock is reconciled by that key across layout branches,
+                so its state (a selected extension, a draft) survives leaving
+                one for another. */}
+            <div key="video-editor-right-panel-dock" style={regionStyle('rightPanel', { display: 'contents' })} {...shellRegionAttrs('rightPanel')}>
             <VideoEditorRightPanelDock
-              key="video-editor-right-panel-dock"
               leftPanelPresent={Boolean(leftPanelSlot)}
               enabled={!hasCustomRightPanelSlot}
               /* RS1.9 — the inspector panel is hosted at shell scope (see the
@@ -1826,6 +1940,7 @@ function TimelineEditorShellCoreComponent({
               onOpenExtensionManager={openExtensionManager}
               extensionManagerOpen={isExtensionManagerOpen}
             />
+            </div>
 
           </main>
         )}

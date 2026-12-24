@@ -239,7 +239,10 @@ import {
   ASTRID_PREVIEW_PLAYER,
   PANEL_BINDING_PREVIEW,
   PANEL_PREVIEW_MAIN,
+  PANEL_PREVIEW_OVERLAY,
   PANEL_PREVIEW_SIDE,
+  PANEL_PREVIEW_STAGE,
+  PANEL_TIMELINE,
   type PanelSlotRegistryApi,
 } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import type { LayoutOperations } from '@/tools/video-editor/runtime/layoutOperations.ts';
@@ -380,6 +383,19 @@ function pressTransportKeys(shellRoot: HTMLElement): void {
   fireEvent.keyDown(shellRoot, { key: 'f' });
   fireEvent.keyDown(shellRoot, { key: 'ArrowLeft' });
   fireEvent.keyDown(shellRoot, { key: 'ArrowRight' });
+}
+
+/**
+ * Whether the node, or any ancestor of it, is not displayed. "Non-displayed" is
+ * said in three places — a panel's host node (`PanelSlotHost`), a panel's own
+ * card and a workspace region — so the one assertion the artist's screen makes
+ * is a walk, not a single property (`R2.1`).
+ */
+function isNonDisplayed(node: Element): boolean {
+  for (let el: Element | null = node; el; el = el.parentElement) {
+    if (el instanceof HTMLElement && el.style.display === 'none') return true;
+  }
+  return false;
 }
 
 beforeEach(() => {
@@ -695,6 +711,108 @@ describe('LW-4 §2 — two live preview panels through the real shell', () => {
     pressTransportKeys(shellRoot);
     expect(side.handle.togglePlayPause).toHaveBeenCalledTimes(1);
     expect(main.handle.togglePlayPause).not.toHaveBeenCalled();
+  });
+
+  // R2.1 — Full Screen showed the panels *behind* the surface it was given:
+  // `enterFullScreen` hid every other registry id, and the shell draws both
+  // players inside `stage:main`, so the focused player's own frame went with
+  // them and the artist's picture area went blank while the reported Full Screen
+  // and the transport keys still pointed at the player.
+  it('draws the full-screened player, not the panels behind it, and gives it the workspace', () => {
+    const { probe, shellRoot } = mountShell();
+    const side = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
+
+    fireEvent.pointerDown(side.node);
+    fireEvent.keyDown(shellRoot, { key: 'f' });
+    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_SIDE);
+
+    // The surface the artist asked for is what is drawn: the player's own node
+    // is in the document and no ancestor of it stopped being displayed. Its
+    // frame is the stage both players are drawn inside — the nesting, not a
+    // sibling list, is what says the surface is still there.
+    const stageRegion = document.querySelector<HTMLElement>('[data-panel-region="stage"]');
+    const sideCard = document.querySelector<HTMLElement>(`[data-panel-drop-id="${PANEL_PREVIEW_SIDE}"]`);
+    expect(sideCard).toBeTruthy();
+    expect(side.node.isConnected).toBe(true);
+    expect(isNonDisplayed(side.node)).toBe(false);
+    expect(sideCard?.contains(side.node)).toBe(true);
+    expect(stageRegion?.contains(side.node)).toBe(true);
+    expect(isNonDisplayed(stageRegion as Element)).toBe(false);
+
+    // Every other panel is non-displayed: the sibling player that shares the
+    // stage, and each panel that used to hold its own region of the workspace.
+    const mainCard = document.querySelector<HTMLElement>(`[data-panel-drop-id="${PANEL_PREVIEW_MAIN}"]`);
+    const timelineRegion = document.querySelector<HTMLElement>('[data-panel-region="timeline"]');
+    expect(mainCard).toBeTruthy();
+    expect(timelineRegion).toBeTruthy();
+    for (const [name, node] of Object.entries({ mainCard, timelineRegion })) {
+      expect({ name, nonDisplayed: isNonDisplayed(node as Element) }).toEqual({ name, nonDisplayed: true });
+    }
+    for (const id of probe.registry.panelIds()) {
+      if (id === PANEL_PREVIEW_SIDE || id === PANEL_PREVIEW_STAGE) continue;
+      expect({ id, hidden: probe.registry.isHidden(id) }).toEqual({ id, hidden: true });
+    }
+    // The stage is not "another panel": it is the box the full-screened player
+    // is drawn in, and it is the one panel the surface could not lose.
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
+    expect(probe.registry.isHidden(PANEL_TIMELINE)).toBe(true);
+    expect(probe.registry.isHidden(PANEL_PREVIEW_OVERLAY)).toBe(true);
+
+    // …and the workspace is the surface's: one track, no gutter of its own, and
+    // the region holding the player placed in it. That is what makes the
+    // player's own box the workspace box instead of the sliver it becomes while
+    // the tracks of the panels that went out of view keep their space.
+    const workspace = shellRoot.querySelector<HTMLElement>('main.video-editor-panel-grid');
+    expect(workspace?.style.gridTemplateRows).toBe('minmax(0,1fr)');
+    expect(workspace?.style.gridTemplateColumns).toBe('minmax(0,1fr)');
+    expect(stageRegion?.style.gridRow).toBe('1');
+    expect(stageRegion?.style.gridColumn).toBe('1');
+
+    // The player's own card is displayed inside that region — never a displayed
+    // region whose content is gone, which is what a blank workspace looks like.
+    const sideCardBox = sideCard?.closest<HTMLElement>('[role="region"]');
+    expect(sideCardBox).toBeTruthy();
+    expect(isNonDisplayed(sideCardBox as Element)).toBe(false);
+  });
+
+  it('gives the workspace back on Esc, with the arrangement the artist had — including a panel hidden before it', () => {
+    const { probe, shellRoot } = mountShell();
+    const side = mountFor(probe.registry, PANEL_PREVIEW_SIDE);
+    const main = mountFor(probe.registry, PANEL_PREVIEW_MAIN);
+    // The artist had already put the timeline away. That hide is theirs, not the
+    // Full Screen's, so the reverse must leave it exactly as they left it.
+    act(() => {
+      probe.registry.hide(PANEL_TIMELINE);
+    });
+    const workspace = shellRoot.querySelector<HTMLElement>('main.video-editor-panel-grid');
+    const rowsBefore = workspace?.style.gridTemplateRows;
+    expect(rowsBefore).toBeTruthy();
+
+    fireEvent.pointerDown(side.node);
+    fireEvent.keyDown(shellRoot, { key: 'f' });
+    expect(probe.operations.fullScreenPanelId()).toBe(PANEL_PREVIEW_SIDE);
+    expect(document.querySelector<HTMLElement>('[data-panel-region="timeline"]')?.style.display).toBe('none');
+
+    // Esc is the one reverse, and it redraws the workspace in the same step it
+    // reports: the Full Screen it reports and the arrangement on screen agree.
+    fireEvent.keyDown(shellRoot, { key: 'Escape' });
+    expect(probe.operations.fullScreenPanelId()).toBeNull();
+    expect(probe.operations.hasPendingRestore()).toBe(false);
+    const workspaceAfter = shellRoot.querySelector<HTMLElement>('main.video-editor-panel-grid');
+    expect(workspaceAfter?.style.gridTemplateRows).toBe(rowsBefore);
+    expect(workspaceAfter?.style.gridTemplateRows).not.toBe('minmax(0,1fr)');
+    // The region draws again; the panel the artist had hidden does not.
+    const timelineRegionAfter = document.querySelector<HTMLElement>('[data-panel-region="timeline"]');
+    expect(timelineRegionAfter?.style.display).not.toBe('none');
+    expect(probe.registry.isHidden(PANEL_TIMELINE)).toBe(true);
+
+    // Both players are displayed as before, and neither instance was replaced:
+    // a Full Screen and its reverse are never an unmount.
+    expect(probe.registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+    expect(isNonDisplayed(side.node)).toBe(false);
+    expect(mountFor(probe.registry, PANEL_PREVIEW_SIDE).node).toBe(side.node);
+    expect(mountFor(probe.registry, PANEL_PREVIEW_MAIN).node).toBe(main.node);
+    expect(player.removed).toHaveLength(0);
   });
 });
 

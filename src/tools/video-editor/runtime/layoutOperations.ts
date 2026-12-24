@@ -26,6 +26,7 @@
  * which keeps every instance, host node, frame and local draft.
  */
 
+import { useSyncExternalStore } from 'react';
 import type { PanelSizeBox } from './panelAdaptiveSize.ts';
 import type { PanelSlotRegistryApi } from './panelSlotRegistry.ts';
 import {
@@ -125,6 +126,15 @@ export interface LayoutOperations {
   /** The panel currently shown Full Screen, or null when none is. */
   fullScreenPanelId(): string | null;
   /**
+   * R2.1 — subscribe to that fact changing. A surface that renders *from* the
+   * answer — the shell's workspace, the full-screened panel's own card — reads
+   * it here instead of inferring it from the panels' visibility, so what it
+   * draws and what `fullScreenPanelId()` reports are one fact and cannot
+   * disagree. The listener runs on the change itself, including the one
+   * `restorePriorLayout` and an applied named layout make.
+   */
+  subscribeFullScreen(listener: () => void): () => void;
+  /**
    * True while there is an arrangement `restorePriorLayout` can still reverse —
    * a panel in Full Screen, or an un-consumed prior-layout snapshot. Surfaces
    * bind Esc to it so the one-step reverse runs only when it would do something.
@@ -151,6 +161,44 @@ export interface LayoutOperations {
 }
 
 /**
+ * R2.1 — the surface a Full Screen of `panelId` shows, read from the registry's
+ * own placement: the target, the live panels whose own node *contains* the
+ * target (the preview stage framing both players, the dock framing the
+ * inspector) and the live panels the target contains (the players framed by a
+ * stage the artist took Full Screen). Hiding either side is what blanked the
+ * workspace: the target's frame went out of view with the "siblings", and so did
+ * a stage's own content.
+ *
+ * Nesting is a DOM fact — precisely the question "would hiding this blank the
+ * target?" — so a panel moved into another region is read from where it really
+ * is, and a panel with no node (a registry that never placed one) is neither
+ * anyone's frame nor anyone's content, which keeps a DOM-less registry on the
+ * original hide-every-other-panel behaviour.
+ */
+function fullScreenSurface(registry: PanelSlotRegistryApi, panelId: string): {
+  /** Everything the surface shows: the panels outside it are the hidden ones. */
+  readonly panels: ReadonlySet<string>;
+  /** The target and the panels framing it: showing a surface shows its frames. */
+  readonly frames: ReadonlySet<string>;
+} {
+  const panels = registry.getSnapshot().panels;
+  const target = panels.find((panel) => panel.panelId === panelId)?.hostNode ?? null;
+  const surface = new Set<string>([panelId]);
+  const frames = new Set<string>([panelId]);
+  if (!target) return { panels: surface, frames };
+  for (const panel of panels) {
+    if (panel.panelId === panelId || !panel.hostNode) continue;
+    if (panel.hostNode.contains(target)) {
+      surface.add(panel.panelId);
+      frames.add(panel.panelId);
+    } else if (target.contains(panel.hostNode)) {
+      surface.add(panel.panelId);
+    }
+  }
+  return { panels: surface, frames };
+}
+
+/**
  * `onFocusPanel` (Plan 24 `LW-4`) is notified when a panel is taken Full Screen:
  * the panel the artist is now working in becomes the focused panel, so a
  * full-screened player stays audible and keeps the editor's whole-player keys.
@@ -163,6 +211,9 @@ export function createLayoutOperations(
   // Full Screen is App-local state about the arrangement, not a panel-local
   // flag: `hidden` stays the only per-panel visibility fact (RS1.10).
   let fullScreen: string | null = null;
+  // R2.1 — the surfaces that render *from* the Full Screen fact re-read it here
+  // rather than inferring it from panel visibility.
+  const fullScreenListeners = new Set<() => void>();
   // Whether the registry holds a prior-layout snapshot this session recorded and
   // has not yet consumed — the other half of what Esc can reverse.
   let pending = false;
@@ -183,10 +234,17 @@ export function createLayoutOperations(
     pending = true;
   }
 
+  /** Say the Full Screen fact once: one write, one notification per change. */
+  function setFullScreen(next: string | null): void {
+    if (fullScreen === next) return;
+    fullScreen = next;
+    for (const listener of fullScreenListeners) listener();
+  }
+
   /** Consume that baseline: the captured visibility, placement and Full Screen. */
   function applyBaseline(): void {
     registry.restorePriorLayout();
-    fullScreen = priorFullScreen;
+    setFullScreen(priorFullScreen);
     priorFullScreen = null;
     pending = false;
   }
@@ -200,6 +258,13 @@ export function createLayoutOperations(
 
   const operations: LayoutOperations = {
     operationNames: LAYOUT_OPERATION_NAMES,
+
+    subscribeFullScreen(listener) {
+      fullScreenListeners.add(listener);
+      return () => {
+        fullScreenListeners.delete(listener);
+      };
+    },
 
     movePanel(panelId, target) {
       // A move never resurrects: an id with no live panel is left alone.
@@ -238,7 +303,7 @@ export function createLayoutOperations(
       // Screen then clears only the state: one Esc puts back exactly what was on
       // screen when the request arrived.
       captureBaseline();
-      fullScreen = null;
+      setFullScreen(null);
       for (const panelId of panelIds) {
         if (registry.has(panelId)) registry.show(panelId);
       }
@@ -250,21 +315,35 @@ export function createLayoutOperations(
       // Entering a second panel leaves the first, so a new call never captures a
       // baseline taken while another panel was already full screen.
       if (fullScreen !== null) operations.exitFullScreen();
+      // R2.1 — the surface is the target *with* its own frame and its own
+      // content, not the target id alone. The preview stage that hosts both
+      // players is not a sibling of the player the artist took Full Screen, and
+      // a player a Full Screened stage contains is not one either: hiding
+      // either one took the artist's surface off the screen while
+      // `fullScreenPanelId()` kept reporting it and the transport keys kept
+      // reaching it.
+      const surface = fullScreenSurface(registry, panelId);
       // R1.9 — the baseline is *operation-owned*: exactly the panels whose
       // visibility this call changes. A sibling the user had already hidden is
       // not one of them, and a panel they change while Full Screen runs keeps
-      // that change. The target joins the set only while it was hidden, since
-      // showing it is itself a change this call has to be able to reverse.
-      const hiddenSiblings = registry.panelIds()
-        .filter((id) => id !== panelId && !registry.isHidden(id));
-      captureBaseline(registry.isHidden(panelId) ? [...hiddenSiblings, panelId] : hiddenSiblings);
+      // that change. A frame of the surface joins the set only while it was
+      // hidden, since showing it is itself a change this call has to reverse.
+      const changed = registry.panelIds().filter((id) => (
+        surface.panels.has(id)
+          ? surface.frames.has(id) && registry.isHidden(id)
+          : !registry.isHidden(id)
+      ));
+      captureBaseline(changed);
       for (const id of registry.panelIds()) {
-        if (id !== panelId) registry.hide(id);
+        if (!surface.panels.has(id)) registry.hide(id);
       }
       // Amendment 1 — the panel taken Full Screen is shown, including one the
-      // user had hidden first.
-      registry.show(panelId);
-      fullScreen = panelId;
+      // user had hidden first, and so is the frame around it: a surface inside a
+      // hidden stage is not shown at all. A panel *inside* the target keeps the
+      // visibility the artist gave it — Full Screen is not a request to reveal
+      // what they had put away.
+      for (const id of surface.frames) registry.show(id);
+      setFullScreen(panelId);
       onFocusPanel?.(panelId);
     },
 
@@ -306,7 +385,7 @@ export function createLayoutOperations(
       // full-screen panel whose siblings the saved visibility just contradicted.
       // The arrangement in force before the apply is the one step `Esc`
       // reverses, so the apply stays reversible in one step.
-      fullScreen = null;
+      setFullScreen(null);
       pending = false;
       recordPriorLayout();
       return savedLayouts.apply(name);
@@ -347,4 +426,27 @@ export function createLayoutOperations(
   };
 
   return operations;
+}
+
+/**
+ * R2.1 — what a surface with no operations above it renders from: a standalone
+ * reading surface is never Full Screen. One frozen pair, so the subscription
+ * `useSyncExternalStore` holds keeps its identity across renders.
+ */
+const NO_FULL_SCREEN_OPERATIONS = Object.freeze({
+  subscribeFullScreen: () => () => {},
+  fullScreenPanelId: (): string | null => null,
+});
+
+/**
+ * R2.1 — the Full Screen fact as a React surface reads it: the panel currently
+ * Full Screen, or null, re-rendering whenever it changes. The shell's workspace
+ * and the full-screened panel's own card both render from this one answer, so
+ * the arrangement on screen and `fullScreenPanelId()` cannot disagree, and an
+ * operation that leaves Full Screen (Esc, a side-by-side request, an applied
+ * named layout) redraws the workspace in the same commit that reports it.
+ */
+export function useFullScreenPanelId(operations: LayoutOperations | null): string | null {
+  const { subscribeFullScreen, fullScreenPanelId } = operations ?? NO_FULL_SCREEN_OPERATIONS;
+  return useSyncExternalStore(subscribeFullScreen, fullScreenPanelId, fullScreenPanelId);
 }

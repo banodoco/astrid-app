@@ -68,4 +68,15 @@ describe('StarterProjectHandoff', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open editor' })).toBeInTheDocument();
   });
+
+  it('opens the project the Runtime has open rather than a retired browser preference', async () => {
+    // The retired browser copy is ignored: the Runtime selection is the only resume preference.
+    localStorage.setItem('astrid:lastOpenedLocalProjectSlug', 'browser-remembered-project');
+    vi.mocked(prepareStarterProject).mockResolvedValue(selection);
+    const ready = vi.fn();
+    render(<StarterProjectHandoff onReady={ready} />);
+
+    await waitFor(() => expect(ready).toHaveBeenCalledWith(selection));
+    expect(prepareStarterProject).toHaveBeenCalledWith({ intentId: expect.any(String), signal: expect.any(AbortSignal) });
+  });
 });

@@ -157,8 +157,8 @@ export function parsePublicVisionContent(value: unknown): PublicVisionContent {
     ...principles.map(principle => 'principle:' + principle.id),
   ]);
   if (!unique(pillars) || !unique(principles) || !unique(gaps) || !unique(projects) ||
-      !gaps.every(gap => gap.appliesTo.every(ref => subjects.has(ref))) ||
-      !projects.every(project => project.gapIds.every(id => ids.has(id)))) {
+      !gaps.every(gap => gap.appliesTo.every((ref: string) => subjects.has(ref))) ||
+      !projects.every(project => project.gapIds.every((id: string) => ids.has(id)))) {
     throw new Error('Unresolved or duplicate public vision relationships');
   }
   const aspirationRefs = new Set([

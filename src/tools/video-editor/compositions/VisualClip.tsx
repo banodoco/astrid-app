@@ -304,7 +304,7 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
       />
     );
   }
-  const currentProbe = probeResult?.source === source && probeResult.type === (type ?? '') ? probeResult : null;
+  const currentProbe = probeResult?.source === source && probeResult?.type === (type ?? '') ? probeResult : null;
   const size = Number.isFinite(declaredSize.width) && Number.isFinite(declaredSize.height) ? declaredSize : currentProbe?.size;
   const delayProbe = isRendering && needsProbe && source && supportedType && type
     ? <IntrinsicSizeDelay source={source} mediaType={type} result={probeResult} />

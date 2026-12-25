@@ -60,7 +60,6 @@ function planFinalVideoAssetRegistration(
     const assetKey = generateUUID();
     const plan = planFinalVideoGenerationAssetRegistration({
       assetId: assetKey,
-      generationId: finalVideo.id,
       imageUrl: finalVideo.location,
       thumbUrl: finalVideo.thumbnailUrl ?? finalVideo.location,
       assetDurationSeconds: durationContract.assetDurationSeconds,

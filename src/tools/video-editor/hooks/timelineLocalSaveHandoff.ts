@@ -688,10 +688,10 @@ export function createTimelineLocalSaveHandoff(options: {
           }
         }
         if (gestureBasis?.kind === 'track-label') {
-          const matches = authoringSource.config.tracks.filter(track => track.id === gestureBasis.trackId);
+          const matches = (authoringSource.config.tracks ?? []).filter(track => track.id === gestureBasis.trackId);
           if (matches.length !== 1 || typeof gestureBasis.label !== 'string') refuse('track label binds no unique authored track', 'track-label-ambiguous');
           const expected = structuredClone(authoringSource);
-          expected.config.tracks.find(track => track.id === gestureBasis.trackId)!.label = gestureBasis.label;
+          (expected.config.tracks ?? []).find(track => track.id === gestureBasis.trackId)!.label = gestureBasis.label;
           if (!sameConfig(expected.config, next.config)
             || !same(authoredJson(expected.registry), authoredJson(next.registry))
             || !same(expected.bundle, next.bundle)) refuseEdit('Renaming this track would change more than its name. Try it again.');

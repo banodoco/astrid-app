@@ -18,6 +18,10 @@ export interface VideoEditorPreviewSurface {
   panelId?: string;
   slotRef: RefCallback<HTMLDivElement>;
   portal: ReactPortal | null;
+  /** The portal's container — the panel's own host node — so a host can render
+   *  a boundary fallback into the panel's box without reading React's unttyped
+   *  portal fields. */
+  container?: Element | null;
   hasConfig: boolean;
   /** `hidden` keeps the instance mounted; `removed` is the only unmount. */
   lifecycle?: PanelLifecycle;
@@ -211,6 +215,7 @@ export function useVideoEditorPreviewSurface({
     panelId,
     slotRef,
     portal,
+    container: hostNode,
     hasConfig: Boolean(previewConfig),
     lifecycle,
     hidden,
@@ -218,7 +223,7 @@ export function useVideoEditorPreviewSurface({
     playerContainerRef,
     setLifecycle: (next: PanelLifecycle) => activeRegistry?.setLifecycle(panelId, next),
     placementFindings: compositionResolution.placementFindings,
-  }), [activeRegistry, panelId, portal, previewConfig, slotRef, lifecycle, hidden, previewRef, playerContainerRef,
+  }), [activeRegistry, panelId, portal, hostNode, previewConfig, slotRef, lifecycle, hidden, previewRef, playerContainerRef,
     compositionResolution.placementFindings]);
 }
 

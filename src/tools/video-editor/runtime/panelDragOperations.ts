@@ -44,7 +44,7 @@ export interface PanelDropRect {
    * dragged panel here", so the driver hands this node to `movePanel` as the
    * destination mount point rather than only a place in the order.
    */
-  readonly node: HTMLElement;
+  readonly node: HTMLDivElement;
   readonly top: number;
   readonly left: number;
   readonly width: number;
@@ -113,7 +113,7 @@ export function resolvePanelDropTarget(
  * not skew the axis or the insertion point the drag reads.
  */
 export function measurePanelDropRects(root: ParentNode = document): readonly PanelDropRect[] {
-  return Array.from(root.querySelectorAll<HTMLElement>('[data-panel-drop-id]'))
+  return Array.from(root.querySelectorAll<HTMLDivElement>('[data-panel-drop-id]'))
     .filter((node) => node.closest('[hidden]') === null)
     .map((node) => {
       const rect = node.getBoundingClientRect();
@@ -183,6 +183,7 @@ export function usePanelChromeDrag(
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (!operations || event.button !== 0) return;
+    const ops = operations;
     event.preventDefault();
     event.stopPropagation();
 
@@ -217,7 +218,7 @@ export function usePanelChromeDrag(
         // leaves its own box for the target's (`movePanel` re-parents the live
         // host there) and a later `restorePriorLayout` puts it back in one step.
         const slot = resolvePanelDropSlot(panelId, rects, pointer);
-        operations.movePanel(panelId, { before: target.before, slot: slot?.node ?? null });
+        ops.movePanel(panelId, { before: target.before, slot: slot?.node ?? null });
       }
     }
     function onCancel(cancelEvent: PointerEvent) {

@@ -32,6 +32,7 @@ const SAVE_REJECTION_CODES = [
   'trim-operands-unavailable', 'capture-owner-unavailable', 'capture-owner-replaced',
   'owner-original-read-invalidated', 'owner-identity-invalidated', 'owner-retirement-invalidated',
   'owner-claim-invalidated', 'owner-recovery-ambiguous', 'owner-history-invalidated',
+  'track-label-ambiguous',
 ] as const;
 export type TimelineSaveRejectionCode = typeof SAVE_REJECTION_CODES[number];
 type SaveRejectionClass = 'TimelineVersionConflictError' | 'TimelineSaveError' | 'Error';

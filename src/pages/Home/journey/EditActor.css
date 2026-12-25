@@ -1,0 +1,409 @@
+.j-edit-actors {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --drag: 520ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  --pixel: var(--edit-unit);
+  --perch: calc(var(--edit-middle) - 12 * var(--pixel));
+}
+.j-edit-actors:not([data-ready]) {
+  visibility: hidden;
+}
+.j-edit-actors[data-paused='true'] * {
+  animation-play-state: paused !important;
+}
+.j-hand {
+  position: absolute;
+  left: var(--edit-first);
+  top: calc(var(--edit-rail) + var(--edit-depth) * 0.5);
+  transition:
+    left var(--drag),
+    top var(--drag),
+    opacity 0.24s;
+}
+.j-edit-actors:is([data-cue='1'], [data-cue='6']) .j-hand {
+  transition: opacity 0.24s;
+}
+.j-pointer {
+  position: absolute;
+  left: -2px;
+  top: -2px;
+  transform-origin: 2px 2px;
+  filter: drop-shadow(0 2px 3px #24120442);
+  animation:
+    j-press 0.72s both,
+    j-quiet 0.3s 1.5s forwards;
+}
+.j-pointer span {
+  position: absolute;
+  left: 18px;
+  top: 19px;
+  padding: 3px 9px;
+  background: var(--j-orange);
+  color: #271810;
+  border-radius: 3px 12px 12px;
+  font:
+    600 12px/1.2 system-ui,
+    sans-serif;
+}
+[data-cue='0'] .j-pointer {
+  animation: j-approach 0.72s var(--j-ease) 0.8s both;
+}
+[data-cue='4'] .j-hand {
+  left: var(--edit-music);
+  top: var(--edit-level);
+}
+[data-cue='4'] .j-pointer {
+  animation:
+    j-lower 0.52s var(--j-ease) both,
+    j-quiet 0.3s 1.5s forwards;
+}
+[data-cue='2'] .j-hand,
+[data-cue='3'] .j-hand,
+[data-cue='5'] .j-hand {
+  opacity: 0;
+}
+.j-edit-actors:is([data-cue='5'], [data-cue='6']) .j-hand {
+  left: var(--edit-last);
+  top: var(--edit-rail);
+}
+[data-cue='6'] .j-pointer span {
+  left: auto;
+  right: 26px;
+  top: -21px;
+  border-radius: 12px 12px 3px 12px;
+}
+.j-edit-actors:is([data-cue='7'], [data-cue='8'], [data-cue='9']) .j-hand {
+  opacity: 0;
+  left: var(--edit-last);
+}
+@keyframes j-approach {
+  from {
+    translate: 40vw -38px;
+    opacity: 0;
+  }
+}
+@keyframes j-press {
+  11%,
+  72% {
+    scale: 0.9;
+  }
+}
+@keyframes j-quiet {
+  to {
+    opacity: 0.55;
+  }
+}
+@keyframes j-lower {
+  from {
+    translate: 0 -18px;
+    scale: 0.9;
+  }
+}
+
+.j-mink-anchor {
+  position: absolute;
+  left: var(--perch);
+  top: var(--edit-rail);
+  font-size: var(--pixel);
+}
+.j-mink-sit,
+.j-mink-dash,
+.j-notice,
+.j-snip {
+  position: absolute;
+  image-rendering: pixelated;
+}
+.j-mink-sit {
+  width: 32em;
+  height: 32em;
+  left: -16em;
+  bottom: -7em;
+  background: url(/astrid-mink-front.png) center / contain no-repeat;
+}
+.j-notice {
+  left: 25em;
+  top: 3em;
+  width: 3em;
+  height: 10em;
+  background: linear-gradient(var(--j-orange) 70%, transparent 70% 80%, var(--j-orange) 80%);
+  animation: j-notice 0.7s steps(3) both;
+}
+@keyframes j-notice {
+  from {
+    translate: 0 4em;
+  }
+  30%,
+  99% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.j-mink-dash {
+  width: 81em;
+  height: 44em;
+  right: -5em;
+  bottom: -1em;
+  background: url('../../../shared/components/MinkRunner/astrid-mink-run.png') 0 0 / 1100% 100% no-repeat;
+  animation:
+    j-stride 0.77s steps(11) infinite,
+    j-hide 0.52s steps(1) forwards;
+}
+@keyframes j-stride {
+  to {
+    background-position-x: -891em;
+  }
+}
+@keyframes j-hide {
+  to {
+    opacity: 0;
+  }
+}
+.j-edit-actors:is([data-cue='0'], [data-cue='1']) {
+  --perch: var(--edit-watch);
+}
+.j-edit-actors:is([data-cue='0'], [data-cue='1'], [data-cue='6'], [data-ambient='true']) .j-mink-anchor {
+  top: var(--edit-source);
+}
+.j-edit-actors:is([data-cue='0'], [data-cue='6']) .j-mink-anchor {
+  animation: j-arrive-on-source 0.35s steps(4) both;
+}
+@keyframes j-arrive-on-source {
+  from {
+    translate: 0 -8em;
+    opacity: 0;
+  }
+}
+[data-cue='2'] .j-mink-anchor {
+  left: var(--edit-carry);
+  animation: j-carry var(--drag);
+}
+[data-cue='2'] .j-mink-dash {
+  scale: -1 1;
+  right: auto;
+  left: -5em;
+}
+.j-edit-actors:is([data-cue='2'], [data-cue='5']) .j-mink-sit {
+  animation: j-arrive 0.52s steps(1);
+}
+[data-cue='5'] .j-mink-anchor {
+  left: var(--edit-middle);
+  animation: j-push var(--drag);
+}
+@keyframes j-arrive {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes j-carry {
+  from {
+    left: calc(var(--edit-carry) + (var(--edit-middle) - var(--edit-first)) / 6);
+  }
+}
+@keyframes j-push {
+  from {
+    left: calc(var(--edit-middle) - (var(--edit-middle) - var(--edit-first)) / 5);
+  }
+}
+
+/* 280 ms on the cut, then 220 ms in a bound to the next edge. */
+[data-cue='3'] .j-mink-anchor {
+  left: var(--edit-last);
+  animation: j-bounds 1.5s var(--j-ease) 0.52s both;
+}
+[data-cue='3'] .j-mink-sit {
+  left: -26em;
+  animation: j-cut-pose 0.5s steps(1) 0.52s 2;
+}
+[data-cue='3'] .j-mink-dash {
+  opacity: 0;
+  animation:
+    j-stride 0.77s steps(11) infinite,
+    j-bound 0.5s steps(1) 0.52s 2;
+}
+.j-snip {
+  width: 5em;
+  height: 7em;
+  left: 24em;
+  top: 15em;
+  opacity: 0;
+  animation: j-flash 0.5s steps(1) 0.52s 3;
+}
+.j-blade {
+  position: absolute;
+  top: var(--edit-rail);
+  height: var(--edit-depth);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--j-orange);
+  box-shadow: 0 0 0 1px #311b0c55;
+  transform-origin: top;
+  opacity: 0;
+  animation: j-slice 0.38s ease-out;
+}
+.j-blade-first {
+  left: var(--edit-first);
+  animation-delay: 0.52s;
+}
+.j-blade-middle {
+  left: var(--edit-middle);
+  animation-delay: 1.02s;
+}
+.j-blade-last {
+  left: var(--edit-last);
+  animation-delay: 1.52s;
+}
+@keyframes j-slice {
+  from {
+    scale: 1 0;
+    opacity: 1;
+  }
+  40% {
+    scale: 1 1;
+    opacity: 1;
+  }
+}
+@keyframes j-flash {
+  0%,
+  42% {
+    opacity: 1;
+  }
+  56% {
+    opacity: 0;
+  }
+}
+@keyframes j-cut-pose {
+  56% {
+    opacity: 0;
+  }
+}
+@keyframes j-bound {
+  56% {
+    opacity: 1;
+  }
+}
+@keyframes j-bounds {
+  0%,
+  18.666% {
+    left: var(--edit-first);
+  }
+  33.333%,
+  52% {
+    left: var(--edit-middle);
+  }
+  66.667%,
+  100% {
+    left: var(--edit-last);
+  }
+}
+.j-edit-actors[data-reduced='true'] * {
+  animation: none !important;
+  transition: none !important;
+}
+.j-edit-actors[data-reduced='false'] .j-mink-sit::after {
+  content: '';
+  position: absolute;
+  left: 13em;
+  top: 12em;
+  width: 2em;
+  height: 1em;
+  background: #ff7a2e;
+  box-shadow: 5em 0 #ff7a2e;
+  opacity: 0;
+  animation: j-blink 4s steps(1) infinite;
+}
+.j-edit-actors[data-paused='true'] .j-mink-sit::after {
+  animation-play-state: paused;
+}
+@keyframes j-blink {
+  90% {
+    opacity: 1;
+  }
+  93.5% {
+    opacity: 0;
+  }
+}
+
+.j-edit-actors[data-cue='6'] .j-pointer svg {
+  transform: scaleX(-1);
+  transform-origin: 2px 2px;
+}
+.j-edit-actors[data-cue='3'] .j-blade {
+  animation-name: j-guide;
+  animation-fill-mode: forwards;
+}
+@keyframes j-guide {
+  from {
+    scale: 1 0;
+    opacity: 1;
+  }
+  40%,
+  100% {
+    opacity: 0.85;
+  }
+}
+
+/* These guides line up with the live action boxes, including on resize. */
+.j-stretch {
+  position: absolute;
+  top: calc(var(--edit-rail) - 7px);
+  left: calc(var(--edit-first) + 4px);
+  width: calc(var(--edit-middle) - var(--edit-first) - 8px);
+  height: 6px;
+  border: 1.5px solid var(--j-orange);
+  border-bottom: 0;
+  color: var(--j-receipt);
+  transition: width var(--drag);
+}
+.j-stretch span {
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  translate: -50% -50%;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--astrid-panel);
+  font: 12px var(--j-mono);
+}
+.j-crossfade {
+  position: absolute;
+  height: var(--edit-depth);
+  width: var(--edit-fade);
+  left: calc(var(--edit-middle) - var(--edit-fade));
+  top: var(--edit-rail);
+  border: 1px dashed var(--j-orange);
+  background: linear-gradient(to bottom right, #ff7a2e66 48%, var(--j-orange) 49% 51%, #ff7a2e18 52%);
+  transition:
+    left var(--drag),
+    width var(--drag);
+}
+[data-cue='5'] :is(.j-stretch, .j-crossfade) {
+  animation: j-rise 0.56s var(--j-rise) 0.24s both;
+}
+.j-edit-actors[data-ambient='true'] .j-hand {
+  opacity: 0;
+}
+@media (max-width: 1099px) {
+  [data-cue='6'] .j-pointer span {
+    top: -17px;
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+  .j-stretch {
+    top: calc(var(--edit-rail) - 3px);
+    height: 4px;
+  }
+  .j-stretch span {
+    font: 600 10px system-ui;
+  }
+  .j-crossfade {
+    border-style: solid;
+  }
+}
+@media (max-height: 500px) {
+  .j-stretch span {
+    display: none;
+  }
+}

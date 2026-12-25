@@ -1,0 +1,317 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import type { PublicAstridSkySession } from '../publicAstridSkySession';
+import type { Chapter, Section } from './JourneyContext';
+import {
+  chapterIds,
+  delayFor,
+  lastStep,
+  nextStep,
+  sectionAt,
+  settleDelay,
+  slideshowDelay,
+} from './journeyMotion';
+import { setJourneySky } from './journeySky';
+
+function revealControl(target: HTMLElement) {
+  const rect = target.getBoundingClientRect();
+  const top = window.innerWidth < 1100 ? Math.min(440, innerHeight * 0.43) + 32 : 12;
+  if (rect.top < top || rect.bottom > innerHeight - 8) {
+    window.scrollBy({ top: rect.top - (top + innerHeight - rect.height) / 2, behavior: 'instant' });
+  }
+}
+
+export function useJourneyDirector(
+  root: RefObject<HTMLElement | null>,
+  session: PublicAstridSkySession,
+  active: boolean,
+  reduced: boolean,
+  ready: boolean,
+) {
+  const [section, setSection] = useState<Section>(1);
+  const [step, setStep] = useState(0);
+  const [paused, pause] = useState(false);
+  const [playing, play] = useState(false);
+  const [settled, settle] = useState(false);
+  const [take, setTake] = useState(0);
+  const current = useRef<Section>(1);
+  const furthest = useRef<Section>(1);
+  const initial = useRef(true);
+  const focused = useRef<HTMLElement | null>(null);
+  const countdown = useRef<{ key: string; remaining: number } | null>(null);
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+
+  useLayoutEffect(() => {
+    if (!active || !root.current) return;
+    const sections = chapterIds.map((id) => root.current!.querySelector<HTMLElement>('#' + id)!);
+    let frame = 0;
+    let tops: number[] = [];
+    let heroOverflow = 0;
+    let width = 0;
+    let height = 0;
+    let lastY = 0;
+    let dirty = false;
+    let resizing = false;
+    const grid = root.current.querySelector<HTMLElement>('.astrid-landing-grid');
+    function read() {
+      frame = 0;
+      if (!tops.length && current.current === 1 && !location.hash && !window.scrollY) return;
+      const resized = tops.length > 0 && (width !== window.innerWidth || height !== window.innerHeight);
+      // WebKit can report the new innerHeight one frame before it updates
+      // svh. Never choose a chapter against that intermediate layout.
+      if (resized && current.current > 1 && !resizing) {
+        resizing = true;
+        queue();
+        return;
+      }
+      resizing = false;
+      if (dirty || !tops.length || resized) readBounds();
+      const y = window.scrollY;
+      lastY = y;
+      const phone = window.innerWidth < 1100;
+      const next = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow);
+      const progress = Math.max(0, Math.min(1, (y - tops[0]) / Math.max(1, tops[3] - tops[0])));
+      const boundary = Math.max(0, next - 2) / 3;
+      const sky = phone || reduced ? boundary : progress;
+      if (next === current.current) {
+        setJourneySky(session, sky, boundary);
+        return;
+      }
+
+      const betweenChapters = current.current > 1 && next > 1;
+      const revisit = next <= furthest.current;
+      current.current = next;
+      // A tentative tug on the hero should not consume the first demo.
+      if (next > 2) furthest.current = Math.max(next, furthest.current) as Section;
+      function enter() {
+        setSection(next);
+        setStep(revisit || reduced || pausedRef.current ? lastStep[next] : 0);
+        settle(false);
+        play(!revisit && !reduced && !pausedRef.current);
+        setJourneySky(session, sky, boundary);
+      }
+      // The sky writes its palette directly. Start the new pose in the same
+      // frame, or the browser can repaint the old editor in the new colors.
+      // Keep ordinary scrolling and initial editor loading asynchronous.
+      if (betweenChapters) flushSync(enter);
+      else enter();
+    }
+    function queue() {
+      if (!frame) frame = requestAnimationFrame(read);
+    }
+    function syncPinnedEdge() {
+      const gridHeight = grid?.offsetHeight ?? 0;
+      heroOverflow = Math.max(0, gridHeight - window.innerHeight);
+      // Use the visible height for the scroll threshold, but keep the pinned
+      // panels on the same small viewport as the stage when the toolbar moves.
+      const offset = heroOverflow ? `max(0px, ${gridHeight}px - 100svh)` : '';
+      const style = root.current?.style;
+      if (style && style.getPropertyValue('--j-hero-overflow') !== offset)
+        style.setProperty('--j-hero-overflow', offset);
+    }
+    function readBounds() {
+      dirty = false;
+      // On rotation, browsers anchor to a point on the *old* page. Preserve
+      // where the visitor was in the chapter before its sticky layout reflows.
+      // Let a moving address bar scroll freely unless at a chapter anchor.
+      const index = current.current - 2;
+      const start = tops[index];
+      const wasWide = width > height;
+      const isWide = window.innerWidth > window.innerHeight;
+      const rotated =
+        width !== window.innerWidth && wasWide !== isWide && Math.min(width, window.innerWidth) < 1100;
+      const anchored = height !== window.innerHeight && Math.abs(lastY - start) < 2;
+      const track = (i: number) => Math.max(0, (tops[i + 1] ?? tops[i]) - tops[i] - height * 0.8);
+      const progress =
+        start !== undefined && (rotated || anchored)
+          ? Math.min(1, Math.max(0, (lastY - start) / Math.max(1, track(index))))
+          : null;
+      width = window.innerWidth;
+      height = window.innerHeight;
+      syncPinnedEdge();
+      tops = sections.map((el) => el.getBoundingClientRect().top + window.scrollY);
+      if (progress !== null) {
+        window.scrollTo({ top: tops[index] + progress * track(index), behavior: 'instant' });
+      }
+    }
+    function measure() {
+      dirty = true;
+      // Chapter selection can wait for the viewport to settle. The panels
+      // need the new origin in this layout pass. Changing the stage's top
+      // later wouldn't trigger another ResizeObserver callback.
+      syncPinnedEdge();
+      if (window.scrollY || current.current !== 1 || heroOverflow) queue();
+    }
+    function navigate(event?: HashChangeEvent) {
+      if (event?.oldURL && new URL(event.oldURL).pathname === '/vision') return;
+      if (!location.hash) {
+        if (event) window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
+      sections.find((el) => '#' + el.id === location.hash)?.scrollIntoView?.({ behavior: 'instant' });
+      queue();
+    }
+    // Even reading the viewport can force layout during the hero's first
+    // commit. Check for a restored scroll in the first frame instead.
+    // An explicit chapter or a return from Vision needs its bounds now.
+    if (location.hash || current.current !== 1) readBounds();
+    queue();
+    if (initial.current) {
+      initial.current = false;
+      navigate();
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(root.current);
+    if (grid) observer.observe(grid);
+    sections.forEach((section) => observer.observe(section));
+    window.addEventListener('scroll', queue, { passive: true });
+    window.addEventListener('resize', measure);
+    window.addEventListener('hashchange', navigate);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', queue);
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('hashchange', navigate);
+      cancelAnimationFrame(frame);
+      setJourneySky(session, 0);
+    };
+  }, [root, session, active, reduced]);
+
+  useLayoutEffect(() => {
+    if (reduced) {
+      play(false);
+      setStep(lastStep[current.current]);
+    }
+  }, [reduced]);
+
+  useEffect(() => {
+    if (!active || !ready || section === 1 || section === 5 || settled) return;
+    const timer = window.setTimeout(
+      () => {
+        if (current.current !== section) return;
+        if (section === 2 && furthest.current === 1) furthest.current = 2;
+        settle(true);
+      },
+      reduced ? 0 : settleDelay,
+    );
+    return () => clearTimeout(timer);
+  }, [section, active, ready, reduced, settled]);
+
+  const stopped = paused || !active;
+  useLayoutEffect(() => {
+    // Freeze existing animations exactly where visitors stopped them. A new
+    // chapter reached while paused presents its complete, readable frame.
+    if (!stopped || current.current === 1 || !root.current?.getAnimations) return;
+    const animations = root.current.getAnimations({ subtree: true }).filter((animation) => {
+      // The reading palette must stay with the sky even when a visitor
+      // presses Pause during the transition between day and night.
+      if ('transitionProperty' in animation && animation.transitionProperty === 'color') return false;
+      const target = (animation.effect as KeyframeEffect | null)?.target;
+      // The clip boxes live in the original editor, outside the illustration.
+      // Freeze the trim and the pointer together.
+      return (
+        target instanceof Element &&
+        target.closest('.j-stage, .j-story, .astrid-timeline-surface [data-action-id]') &&
+        animation.playState === 'running'
+      );
+    });
+    animations.forEach((animation) => animation.pause());
+    return () =>
+      animations.forEach((animation) => {
+        if (animation.playState === 'paused') animation.play();
+      });
+  }, [root, stopped]);
+  useEffect(() => {
+    if (!settled || !playing || section === 1 || section === 5) {
+      countdown.current = null;
+      return;
+    }
+    if (stopped) return;
+    if ((reduced || section === 3) && step >= lastStep[section]) {
+      play(false);
+      return;
+    }
+    // Keep progress in sync with the paused CSS animation. Hidden time
+    // should neither skip a scene nor force a full-length replay of it.
+    const key = [section, step, take, reduced].join('/');
+    const duration =
+      countdown.current?.key === key
+        ? countdown.current.remaining
+        : reduced
+          ? slideshowDelay
+          : delayFor(section, step);
+    const end = performance.now() + duration;
+    const timer = window.setTimeout(() => {
+      if (current.current === section) setStep(nextStep(section, step));
+    }, duration);
+    return () => {
+      clearTimeout(timer);
+      countdown.current = { key, remaining: Math.max(0, end - performance.now()) };
+    };
+  }, [section, step, stopped, playing, settled, reduced, take]);
+
+  useLayoutEffect(() => {
+    const target = focused.current;
+    focused.current = null;
+    if (active && target && document.activeElement === target) revealControl(target);
+  }, [active, section, step, playing]);
+
+  // Hero readiness and playback updates do not change the story. Keep its
+  // context stable so those updates leave the editor and transcripts alone.
+  return useMemo(() => {
+    function focusChapter(chapter: Chapter, target: HTMLElement) {
+      if (current.current !== chapter) {
+        if (current.current === 1 && chapter === 2) {
+          root.current?.querySelector('#extend')?.scrollIntoView?.({ behavior: 'instant' });
+        }
+        focused.current = target;
+        current.current = chapter;
+        setSection(chapter);
+        setStep(lastStep[chapter]);
+        play(false);
+        settle(false);
+      }
+      revealControl(target);
+    }
+
+    function replay(chapter: Chapter) {
+      if (current.current !== chapter) {
+        current.current = chapter;
+        setSection(chapter);
+        settle(false);
+        root.current?.querySelector('#' + chapterIds[chapter - 2])?.scrollIntoView();
+      }
+      setTake((t) => t + 1);
+      setStep(0);
+      pause(false);
+      play(true);
+    }
+    function select(index: number) {
+      if (current.current !== 2) {
+        current.current = 2;
+        setSection(2);
+        settle(false);
+        root.current?.querySelector('#extend')?.scrollIntoView?.({ behavior: 'instant' });
+      }
+      play(false);
+      setStep(index);
+    }
+    return {
+      focusChapter,
+      active,
+      section,
+      step,
+      paused: stopped,
+      pause,
+      playing,
+      settled,
+      reduced,
+      take,
+      replay,
+      select,
+    };
+  }, [root, active, section, step, stopped, playing, settled, reduced, take]);
+}
+
+export type Director = ReturnType<typeof useJourneyDirector>;

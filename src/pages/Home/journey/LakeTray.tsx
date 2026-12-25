@@ -1,0 +1,201 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Check, Cloud, Monitor } from 'lucide-react';
+import { LakeDelivery } from './LakeDelivery';
+import type { Director } from './useJourneyDirector';
+
+// On WebKit a new media element can download the whole movie on every
+// rotation, even with immutable response headers. Fetch just the active
+// shot, and keep up to five short clips (1.44 MB) while this tray rolls.
+function lakePlaylist() {
+  const controller = new AbortController();
+  const pending = new Map<number, Promise<string>>();
+  const urls: string[] = [];
+
+  async function load(clip: number) {
+    const { signal } = controller;
+    const response = await fetch('/astrid/journey/lake-0' + (clip + 1) + '.mp4', { signal });
+    if (!response.ok) throw new Error('Lake preview unavailable');
+    const blob = await response.blob();
+    if (signal.aborted) throw signal.reason;
+    const url = URL.createObjectURL(blob);
+    urls.push(url);
+    return url;
+  }
+
+  return {
+    get(clip: number) {
+      const source = pending.get(clip) ?? load(clip);
+      pending.set(clip, source);
+      return source;
+    },
+    dispose() {
+      controller.abort();
+      for (const url of urls) URL.revokeObjectURL(url);
+    },
+  };
+}
+
+export function Stamp({ verb = 'built' }: { verb?: string }) {
+  return (
+    <span className="j-stamp">
+      <Check size={14} />
+      {verb} by your agent
+    </span>
+  );
+}
+
+export function Readouts({ step }: { step: number }) {
+  return (
+    <div className="j-readouts">
+      <div>
+        <strong>
+          <Monitor size={16} />
+          Your machine
+        </strong>
+        <Stamp verb="set up" />
+        <code>
+          ✓ Flux.1 dev via ComfyUI
+          {step > 0 && (
+            <>
+              <br />✓ 9:16 · Flux Fill
+            </>
+          )}
+        </code>
+      </div>
+      {step >= 2 && (
+        <div>
+          <strong>
+            <Cloud size={16} />
+            Cloud
+          </strong>
+          <Stamp verb="set up" />
+          <code>
+            Wan 2.2 via Wan2GP
+            <br />
+            {step < 7 ? 'Animating · ' + (step - 2) + ' of 5 ready' : '✓ 5 clips · 5 s each'}
+          </code>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LakeTray({ d }: { d: Director }) {
+  const [ambientClip, setClip] = useState(4);
+  const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
+  const video = useRef<HTMLVideoElement>(null);
+  const rolling = d.step >= 2 && !d.reduced && d.settled;
+  const playlist = useRef<ReturnType<typeof lakePlaylist> | null>(null);
+  const [failed, setFailed] = useState<number[]>([]);
+  useEffect(() => {
+    if (!rolling) return;
+    const sources = lakePlaylist();
+    playlist.current = sources;
+    return () => {
+      playlist.current = null;
+      sources.dispose();
+    };
+  }, [rolling]);
+  useEffect(() => {
+    if (!rolling || d.paused || d.step < 7 || failed.length === 5) return;
+    // WebKit can stop a nanosecond before the last frame without emitting
+    // ended. Give the native event priority, then move on at media time.
+    const player = video.current;
+    const next = () => setClip((clip + 1) % 5);
+    let timeout = window.setTimeout(next, failed.includes(clip) ? 1500 : 8000);
+    function playing() {
+      if (!player || !Number.isFinite(player.duration)) return;
+      clearTimeout(timeout);
+      timeout = window.setTimeout(next, (player.duration - player.currentTime) * 1000 + 150);
+    }
+    if (player && !player.paused) playing();
+    player?.addEventListener('playing', playing);
+    player?.addEventListener('ended', next);
+    return () => {
+      clearTimeout(timeout);
+      player?.removeEventListener('playing', playing);
+      player?.removeEventListener('ended', next);
+    };
+  }, [clip, failed, rolling, d.paused, d.step]);
+  useEffect(() => {
+    const player = video.current;
+    const sources = playlist.current;
+    if (!player || !sources || !rolling || d.paused) return;
+    let active = true;
+    void sources.get(clip).then(
+      (url) => {
+        if (!active) return;
+        if (player.src !== url) player.src = url;
+        void player.play().catch(() => {});
+      },
+      () => {
+        if (active) setFailed((list) => [...new Set([...list, clip])]);
+      },
+    );
+    return () => {
+      active = false;
+      player.pause();
+    };
+  }, [rolling, clip, d.paused]);
+  return (
+    <div className="j-tray" data-portrait={d.step > 0} data-framing={d.step === 1}>
+      <Readouts step={d.step} />
+      <div className="j-lakes">
+        <div className="j-route">
+          <span>
+            <Monitor size={15} />
+            Local · Flux · ComfyUI
+          </span>
+          {d.step >= 2 && (
+            <>
+              <i />
+              <span>
+                <Cloud size={16} />
+                Cloud · Wan · Wan2GP
+              </span>
+            </>
+          )}
+        </div>
+        <div className="j-film">
+          {[0, 1, 2, 3, 4].map((i) => {
+            const id = 'lake-0' + (i + 1),
+              path = '/astrid/journey/' + id;
+            return (
+              <div
+                key={id}
+                className="j-shot"
+                data-shot={i + 1}
+                data-landed={i + 3 <= d.step}
+                style={{ '--i': i } as CSSProperties}
+              >
+                <div className="j-frame">
+                  <div className="j-image">
+                    <img src={path + '-wide.webp'} alt="" />
+                    <img src={path + '.webp'} alt="" />
+                    {rolling && clip === i && !failed.includes(i) && (
+                      <video
+                        ref={video}
+                        muted
+                        playsInline
+                        poster={path + '.webp'}
+                        onError={() => setFailed((list) => [...new Set([...list, i])])}
+                      />
+                    )}
+                    {d.step > 0 && clip === i && (
+                      <img className="j-shot-mink" src="/astrid-mink-provisional.webp" alt="" />
+                    )}
+                  </div>
+                </div>
+                <span>
+                  {id} {i + 3 <= d.step && '✓'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <LakeDelivery landed={Math.max(0, d.step - 2)} reduced={d.reduced} />
+      {d.step === 0 && <img className="j-lake-mink" src="/astrid-mink-provisional.webp" alt="" />}
+    </div>
+  );
+}

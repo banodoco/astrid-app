@@ -7,6 +7,10 @@ import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
 import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
 import { MinkCircle } from './components/MinkCircle/MinkCircle';
 import './PublicAstridShell.css';
+import { JourneyContext } from './journey/JourneyContext';
+import { useJourneyDirector } from './journey/useJourneyDirector';
+import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
+import { useJourneyPose } from './journey/useJourneyPose';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { usePublicAstridLayoutGlide } from './usePublicAstridLayoutGlide';
 import { usePublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
@@ -34,6 +38,7 @@ import { preloadPublicVisionContent } from './publicVisionContent';
 const EDITOR_RELOAD_PENDING_KEY = 'astrid-public-editor-reload-pending';
 /** The editor stays hidden until its first frame and side panel are ready, so it assembles in one piece. */
 const EDITOR_REVEAL_TIMEOUT_MS = 2_500;
+const PREVIEW_DELAY_NOTICE_MS = 12_000;
 const EDITOR_LOADER_RETIRE_TIMEOUT_MS = 850;
 
 async function loadPublicAstridMountedEditor() {
@@ -180,12 +185,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   // The rendered intro guard must also match the current audience: callout
   // componentDidUpdate reads layout before our effects can retire this state.
   const [directEntryAudience, setDirectEntryAudience] = useState<ExperienceState['audience'] | null>(() => state.audience);
-  const previousAudienceRef = useRef(state.audience);
-  useLayoutEffect(() => {
-    if (state.audience === previousAudienceRef.current) return;
-    previousAudienceRef.current = state.audience;
-    setDirectEntryAudience(null);
-  }, [state.audience]);
   const [hasViewedAgent, setHasViewedAgent] = useState(() => state.audience === 'agent');
   useEffect(() => {
     if (state.audience === 'agent') setHasViewedAgent(true);
@@ -206,6 +205,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   );
   const [conversationReady, setConversationReady] = useState(false);
   const [editorRevealed, setEditorRevealed] = useState(false);
+  const [delayedAttempt, setDelayedAttempt] = useState<number | null>(null);
   // The loading runner unmounts once the editor has faded in, so nothing keeps animating unseen.
   const [loaderRetired, setLoaderRetired] = useState(false);
   const initialReadiness = useRef(createPublicAstridReadiness(0)).current;
@@ -261,7 +261,33 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const motionClockRef = useRef<PublicAstridMotionClock>(null);
   const reducedMotionRef = useRef(prefersReducedMotion);
   const landingGridRef = useRef<HTMLElement>(null);
-  usePublicAstridLayoutGlide(landingGridRef, prefersReducedMotion, visualActive);
+  const heroCopyRef = useRef<HTMLDivElement>(null);
+  // The timeline and inspector can tell the story while the first video frame
+  // is still decoding. Only genuine playback readiness may unlock the hero.
+  const journeyReady = readiness.moduleReady && readiness.timelineReady && readiness.inspectorReady;
+  const previewDelayed = !readiness.mediaReady && delayedAttempt === editorAttempt && editorLoadStatus === 'ready';
+  const journey = useJourneyDirector(mainRef, skySession, visualActive, prefersReducedMotion, journeyReady);
+  const atHero = journey.section === 1;
+  useEffect(() => {
+    if (!editorRevealed || !window.location.hash) return;
+    // WebKit can keep restoring an opening fragment as the editor loads,
+    // swallowing the first Page Down. Confirm the current position once,
+    // only if the reader is still exactly at the original chapter.
+    const target = mainRef.current?.querySelector('.j-chapter:target, .j-finale:target');
+    if (target && Math.abs(target.getBoundingClientRect().top) < 1) {
+      window.scrollTo({ top: window.scrollY, behavior: 'instant' });
+    }
+  }, [editorRevealed]);
+  // The hero entrance gets one turn. Reapplying it on the return trip
+  // hides the travelling panels and snaps them back to their home boxes.
+  const directEntry = atHero && directEntryAudience === state.audience;
+  useLayoutEffect(() => {
+    if (!directEntry) setDirectEntryAudience(null);
+  }, [directEntry]);
+  // The page heading still names every chapter. Only retire the offscreen controls.
+  const heroControls = atHero ? {} : { inert: '' };
+  useJourneyPose(landingGridRef, journey.section, visualActive && journeyReady);
+  usePublicAstridLayoutGlide(landingGridRef, prefersReducedMotion, visualActive && atHero);
   const routeAnnouncementGenerationRef = useRef(0);
   const pendingRouteAnnouncementRef = useRef<{ generation: number; state: ExperienceState } | null>(null);
   const lastAnnouncedExperienceRef = useRef<ExperienceState | null>(null);
@@ -485,6 +511,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return undefined;
   }, [applyReadinessEvent, readiness.attempt, readiness.phase, visualActive, state.audience, conversationReady]);
 
+  useEffect(() => {
+    if (!visualActive || !journeyReady || readiness.mediaReady) return;
+    const timeout = window.setTimeout(() => setDelayedAttempt(editorAttempt), PREVIEW_DELAY_NOTICE_MS);
+    return () => window.clearTimeout(timeout);
+  }, [editorAttempt, visualActive, journeyReady, readiness.mediaReady]);
+
   const retireEditorLoader = useCallback((attempt: number) => {
     if (!visualActiveRef.current || editorAttemptRef.current !== attempt || readinessRef.current.phase !== 'presenting') return;
     setLoaderRetired(true);
@@ -624,11 +656,15 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const updateState = (next: Partial<ExperienceState>) => {
     if (!visualActiveRef.current || window.location.pathname === VISION_PATH) return;
     const nextState = { ...stateRef.current, ...next };
+    const current = readPublicAstridExperience();
+    // A transition over an unchanged hero still intercepts the next click.
+    // An in-flight switch updates the URL first, so a quick reversal must
+    // remain possible even when the previous audience is still on screen.
+    if (sameExperience(nextState, stateRef.current) && sameExperience(nextState, current)) return;
     if (navigation) {
       navigation.onExperienceChange(nextState);
       return;
     }
-    const current = readPublicAstridExperience();
     const now = Date.now();
     const coalesce = now - lastHistoryChangeRef.current < 350;
     if (!sameExperience(current, nextState)) {
@@ -643,7 +679,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   // Anywhere on the stage switches back, the receded panels included, except the conversation and the
   // labels. Labels ignore the pointer (clicks fall through to the stage), so test where they are drawn.
   const returnToAppFromStage = (x: number, y: number, target: Element, stage: HTMLElement) => {
-    if (stateRef.current.audience !== 'agent') return;
+    if (!atHero || stateRef.current.audience !== 'agent') return;
     if (target.closest('.astrid-chat-surface, .astrid-editor-load-failure, button, a')) return;
     if ([...stage.querySelectorAll('.astrid-callout')].some((label) => drawnAt(label, x, y))) return;
     updateState({ audience: 'app' });
@@ -678,11 +714,15 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     <main
       ref={mainRef}
       className="astrid-public-site"
+      data-journey={journey.section}
+      data-journey-step={journey.step}
+      data-journey-paused={journey.paused}
+      data-journey-settled={journey.settled}
       tabIndex={-1}
       data-astrid-lifecycle={lifecycle}
       data-astrid-visual-active={visualActive}
       data-astrid-public-entry="astrid-public-v1"
-      data-astrid-direct-entry={directEntryAudience === state.audience ? directEntryAudience : undefined}
+      data-astrid-direct-entry={directEntry ? directEntryAudience : undefined}
       data-audience={state.audience}
       data-theme={theme}
       data-dusk
@@ -715,17 +755,11 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       >
         {routeStatusMessage}
       </div>
-      {visualActive && <PublicAstridSky
-        session={skySession}
-        active={visualActive}
-        geometryRoot={mainRef}
-        geometryOwner="home"
-        reducedMotion={prefersReducedMotion}
-        quietBehind=".astrid-hero-copy h1, .astrid-hero-subtitle"
-      />}
+      <JourneyContext.Provider value={journey}>
+      <div className="j-track">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">
-        <div className="astrid-hero-copy">
-          <div className="astrid-brand">
+        <div className="astrid-hero-copy" ref={heroCopyRef}>
+          <div className="astrid-brand" {...heroControls}>
             <button
               type="button"
               className="astrid-brand-mink-button"
@@ -751,7 +785,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               </span>
             </a>
           </div>
-          <nav className="astrid-audience-switch" aria-label="Explore Astrid">
+          <nav className="astrid-audience-switch" aria-label="Explore Astrid" {...heroControls}>
             <button type="button" data-audience="app" aria-pressed={state.audience === 'app'} onClick={() => updateState({ audience: 'app' })}>
               App
             </button>
@@ -760,18 +794,18 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             </button>
           </nav>
           <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
-          <div className="astrid-hero-detail">
+          <div className="astrid-hero-detail" {...heroControls}>
             <HeroSubtitle audience={state.audience} phone={environment.phone} onSwitch={(audience) => updateState({ audience })} />
             <div className="astrid-hero-actions">
               <PublicAstridHeroCta active={visualActive} />
             </div>
           </div>
-          <div className="astrid-hero-note">
+          <div className="astrid-hero-note" {...heroControls}>
             <PublicAstridSocialLinks />
           </div>
         </div>
 
-        <section className="astrid-showcase" aria-label={state.audience === 'app' ? 'App' : 'Agent'}>
+        <section className="astrid-showcase" {...heroControls} aria-hidden={!atHero} aria-label={state.audience === 'app' ? 'App' : 'Agent'}>
           <div
             className="astrid-editor-stage"
             ref={editorStageRef}
@@ -783,6 +817,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             data-astrid-inspector-ready={readiness.inspectorReady}
             data-astrid-timeline-ready={readiness.timelineReady}
             data-revealed={editorRevealed}
+            data-journey-ready={journeyReady}
             data-audience={state.audience}
             role="group"
             aria-label={`${ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.title} editor preview`}
@@ -793,15 +828,15 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               className="astrid-editor-loading"
               data-audience={state.audience}
               role="status"
-              aria-hidden={editorRevealed}
-              data-hidden={editorRevealed || editorLoadStatus === 'failed' || editorLoadStatus === 'loading'}
+              aria-hidden={editorRevealed || previewDelayed}
+              data-hidden={editorRevealed || previewDelayed || editorLoadStatus === 'failed' || editorLoadStatus === 'loading'}
               onTransitionEnd={(event) => {
                 if (event.target === event.currentTarget && event.propertyName === 'opacity') {
                   retireEditorLoader(editorAttempt);
                 }
               }}
             >
-              {!loaderRetired && visualActive && (
+              {!loaderRetired && visualActive && atHero && !previewDelayed && (
                 <MinkCircle reducedMotion={prefersReducedMotion} />
               )}
               <span className="astrid-visually-hidden">Loading the shared editor, preview and timeline…</span>
@@ -814,6 +849,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               <Suspense fallback={null}>
                 <LazyPublicAstridMountedEditor
                   audience={state.audience}
+                  timelineRowHeight={journey.section >= 4 && !environment.phone ? 68 : 52}
                   attempt={editorAttempt}
                   active={visualActive}
                   transportOutlet={transportOutlet}
@@ -828,17 +864,17 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                   onTimelineReady={onEditorTimelineReady}
                   onOpenVerifiedResult={openVerifiedResult}
                   preloadConversation={editorRevealed}
-                  conversationActive={visualActive && agentView && editorRevealed}
+                  conversationActive={visualActive && atHero && agentView && editorRevealed}
                 />
                 <EditorChunkReady attempt={editorAttempt} active={visualActive} onReady={onEditorChunkReady} />
               </Suspense>
             </EditorChunkBoundary>
 
-            {(editorLoadStatus === 'loading' || editorLoadStatus === 'failed') && (
+            {(previewDelayed || editorLoadStatus === 'loading' || editorLoadStatus === 'failed') && (
               <div
                 className="astrid-editor-load-failure"
                 ref={editorFailurePanelRef}
-                data-load-state={editorLoadStatus}
+                data-load-state={previewDelayed ? 'delayed' : editorLoadStatus}
                 role="status"
                 aria-live="polite"
                 aria-atomic="true"
@@ -846,10 +882,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 <img className="astrid-editor-load-failure-poster" src={ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.posterUrl} alt="" />
                 <div className="astrid-editor-load-failure-card">
                   <strong>
-                    {editorLoadStatus === 'loading' ? 'Loading editor…' : 'Editor preview couldn’t load'}
+                    {previewDelayed ? 'Still loading the video…' : editorLoadStatus === 'loading' ? 'Loading editor…' : 'Editor preview couldn’t load'}
                   </strong>
                   <span>
-                    {editorLoadStatus === 'loading'
+                    {previewDelayed
+                      ? 'You can explore the editor below while the video loads.'
+                      : editorLoadStatus === 'loading'
                       ? 'The page is still available while the editor reloads.'
                       : editorReloadFollowup
                         ? 'The editor is still unavailable. Please try again later.'
@@ -861,8 +899,9 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                     aria-disabled={editorLoadStatus === 'loading'}
                     onClick={retryEditorChunk}
                   >
-                    Retry editor
+                    {previewDelayed ? 'Retry video' : 'Retry editor'}
                   </button>
+                  {previewDelayed && <a href="#extend">Explore the editor ↓</a>}
                   {editorLoadStatus === 'failed' && editorRetryCount > 0 && (
                     <button
                       className="astrid-editor-load-reload"
@@ -897,12 +936,29 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 stageRef={editorStageRef}
                 audience={state.audience}
                 reducedMotion={prefersReducedMotion}
-                active={visualActive}
+                active={visualActive && atHero}
               />
             )}
           </div>
+          <JourneyStage director={journey} />
         </section>
+        {atHero && <a className="j-discover" href="#extend">Explore the editor <span aria-hidden="true">↓</span></a>}
       </section>
+      <JourneyStory director={journey} retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined} />
+      </div>
+      <JourneyFinale onOpenVision={onOpenVision} />
+      </JourneyContext.Provider>
+      {/* Mount after the copy so its ref exists when the sky registers
+          the reading mask. Editor mutations don't affect this geometry. */}
+      {visualActive && <PublicAstridSky
+        session={skySession}
+        active={visualActive}
+        geometryRoot={heroCopyRef}
+        geometryOwner="home"
+        offloadRaster={!prefersReducedMotion}
+        reducedMotion={prefersReducedMotion}
+        quietBehind={atHero ? "h1, .astrid-hero-subtitle" : undefined}
+      />}
     </main>
   );
 }

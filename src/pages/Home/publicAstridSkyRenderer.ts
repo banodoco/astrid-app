@@ -5,6 +5,13 @@ export type PublicAstridSkyLayer = typeof PUBLIC_ASTRID_SKY_LAYERS[number];
 export type PublicAstridSkyCanvases = Record<PublicAstridSkyLayer, HTMLCanvasElement | null>;
 type FrameInput = Omit<PublicAstridSkyRenderInput, 'layer'>;
 
+// Both painters upload complete, low-resolution CPU rasters. Prefer software
+// storage on the first context request. After a resize WebKit can otherwise
+// show a film thumbnail in place of the newly uploaded sky.
+export function publicAstridSkyContext(canvas: HTMLCanvasElement | null) {
+  return canvas?.getContext('2d', { willReadFrequently: true });
+}
+
 /** Dependencies follow the painter: ambient strength/occlusion also depends on the disc's footprint. */
 export function publicAstridSkyLayerKey(input: FrameInput, layer: PublicAstridSkyLayer): string {
   const { state } = input;
@@ -36,7 +43,7 @@ export function createPublicAstridSkyRenderer() {
       // Read contexts/dimensions first, compute all dirty images, then publish canvas writes together.
       const targets = PUBLIC_ASTRID_SKY_LAYERS.flatMap((layer) => {
         const canvas = canvases[layer];
-        const context = canvas?.getContext('2d');
+        const context = publicAstridSkyContext(canvas);
         if (!canvas || !context) return [];
         return [{ layer, canvas, context, resizeWidth: canvas.width !== input.columns, resizeHeight: canvas.height !== input.rows }];
       });

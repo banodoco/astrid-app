@@ -826,7 +826,9 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
   const tick = input.tick ?? 0;
   const out = output?.length === columns * rows * 4 ? output : new Uint8ClampedArray(columns * rows * 4);
   out.fill(0);
-  if (intensity <= 0) return out;
+  // The opening frame is transparent. Avoid generating an invisible moon
+  // texture and cloud masks before the first visible frame of the reveal.
+  if (intensity <= 0 || reveal === 0) return out;
 
   const palette = blendPalette(state.night);
   const arc = input.path === 'arc';

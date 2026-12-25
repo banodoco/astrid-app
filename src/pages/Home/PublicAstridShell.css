@@ -1725,9 +1725,9 @@
   .astrid-hero-copy h1 { grid-row: 3 / 5; align-self: center; }
 }
 
-/* Phone (≤640px): the whole page is one screen, never scrolled. A slim header (brand and App/Agent),
-   the demo filling whatever height is left, and a footer pinned to the bottom with the headline, the
-   call to action and the social links. The labels are one-line chips inside the demo's frame, above and
+/* Phone (≤640px): the hero occupies the first screen. A slim header holds the brand and social links.
+   The demo fills the space above the headline, App/Agent switch and call to action.
+   The labels are one-line chips inside the demo's frame, above and
    below the composition; tapping one unfolds its body over the nearest panel, and each keeps its
    connector. Short screens tighten the footer and the demo rather than scrolling. */
 @media (max-width: 640px) {
@@ -1787,7 +1787,11 @@
     max-width: none;
     margin: 0;
     padding-top: 12px;
-    font-size: clamp(24px, 7.2vw, 30px);
+    /* Leave room for both side gutters, the switch and its gap. Keep "its"
+       on the first line across the serif fallbacks on narrow phones. */
+    --astrid-phone-title-fit: max(20px, (100vw - 175px) / 7.25);
+    font-size: min(clamp(24px, 7.2vw, 30px), var(--astrid-phone-title-fit));
+    text-wrap: balance;
     letter-spacing: -.05em;
     line-height: 1.04;
   }
@@ -1850,25 +1854,25 @@
        controls. Panel heights below are in the miniature's own, unscaled pixels. */
     --astrid-phone-scale: .78;
     --astrid-phone-chat-scale: .94;
-    --astrid-phone-inset: 7%;
+    --astrid-phone-inset-ratio: .07;
     --astrid-phone-inspector: 46px;
     --astrid-phone-timeline: 104px;
     width: 100%; min-width: 0; min-height: 0; height: auto; aspect-ratio: auto;
     border-radius: 16px;
   }
-  /* App: inspector strip, a 16:9 player and one timeline row. On short screens the player gives up
-     height first and letterboxes its frame, as a preview monitor does. */
-  .astrid-editor-stage[data-audience="app"] {
-    flex: 0 1 calc(var(--astrid-phone-rail) * 2 + (var(--astrid-phone-inspector) + var(--astrid-phone-timeline) + 12px) * var(--astrid-phone-scale) + (100vw - 26px) * (1 - 2 * var(--astrid-phone-inset) / 100%) * .5625 + 2px);
-  }
-  /* Agent: the conversation is the demo, at the height the finished exchange needs. */
+  /* Both audiences keep the same frame. Use a ratio here and convert it to a
+     percentage only at the inset. Dividing two percentages makes flex-basis
+     invalid in Firefox and can collapse the editor to its two border pixels. */
+  .astrid-editor-stage[data-audience="app"],
   .astrid-editor-stage[data-audience="agent"] {
-    /* Its connectors run on into the conversation, so the chips can sit closer to it. */
-    /* The same frame as App, so switching sides never moves it; the conversation is centred inside. */
-    flex: 0 1 calc(var(--astrid-phone-rail) * 2 + (var(--astrid-phone-inspector) + var(--astrid-phone-timeline) + 12px) * var(--astrid-phone-scale) + (100vw - 26px) * (1 - 2 * var(--astrid-phone-inset) / 100%) * .5625 + 2px);
+    flex: 0 1 calc(var(--astrid-phone-rail) * 2
+      + (var(--astrid-phone-inspector) + var(--astrid-phone-timeline) + 12px) * var(--astrid-phone-scale)
+      + (100vw - 26px) * (1 - 2 * var(--astrid-phone-inset-ratio)) * .5625 + 2px);
+  }
+  .astrid-editor-stage[data-audience="agent"] {
     cursor: auto;
   }
-  .astrid-editor-tilt { inset: var(--astrid-phone-rail) var(--astrid-phone-inset); }
+  .astrid-editor-tilt { inset: var(--astrid-phone-rail) calc(100% * var(--astrid-phone-inset-ratio)); }
 
   /* Render the foreground at its actual CSS size: perspective and nested downscaling soften
      small text on phones. Overlap and shadows retain depth; only the Agent backdrop tilts. */
@@ -2080,11 +2084,11 @@
   .astrid-brand { min-height: 36px; }
   .astrid-audience-switch button { min-height: 30px; }
   .astrid-showcase { padding: 4px 0 6px; }
-  .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 13px; --astrid-phone-chat-scale: .84; --astrid-phone-scale: .68; --astrid-phone-inset: 11%; }
+  .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 13px; --astrid-phone-chat-scale: .84; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
 }
 /* Tall screens have room to spare: give it to the headline, the chips and the panels. */
 @media (max-width: 640px) and (min-height: 780px) {
-  .astrid-hero-copy h1 { padding-top: 16px; font-size: clamp(28px, 8.4vw, 36px); }
+  .astrid-hero-copy h1 { padding-top: 16px; font-size: min(clamp(28px, 8.4vw, 36px), var(--astrid-phone-title-fit)); }
   .astrid-hero-copy .astrid-audience-switch { margin-top: 16px; }
   .astrid-hero-subtitle { font-size: 15.5px; }
   .astrid-mobile-hero-subtitles { margin: 10px 0 16px; }
@@ -2093,7 +2097,7 @@
   .astrid-landing-grid::after { margin-bottom: calc(-1 * max(16px, env(safe-area-inset-bottom))); }
   .astrid-brand { min-height: 44px; }
   .astrid-audience-switch button { min-height: 38px; }
-  .astrid-editor-stage { --astrid-phone-chip: 42px; --astrid-phone-gap: 24px; --astrid-phone-scale: .86; --astrid-phone-inset: 5%; }
+  .astrid-editor-stage { --astrid-phone-chip: 42px; --astrid-phone-gap: 24px; --astrid-phone-scale: .86; --astrid-phone-inset-ratio: .05; }
 
   .astrid-callout h2 { font-size: 13.5px; }
 }
@@ -2171,6 +2175,9 @@
 }
 
 @media (max-width: 640px) and (prefers-reduced-motion: reduce) {
+  /* The phone layout divides panel dimensions by this static scale.
+     Removing it along with the animation crops the right edge on return. */
+  .astrid-public-site[data-journey="1"] .astrid-editor-surfaces { transform: scale(var(--astrid-phone-scale)) !important; }
   .astrid-public-site[data-audience="agent"] .astrid-chat-surface { transform: none !important; }
 }
 

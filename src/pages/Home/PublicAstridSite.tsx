@@ -11,17 +11,33 @@ import type { PublicAstridExperience } from './publicAstridMotion';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
 import { PublicAstridSkyPreview } from './PublicAstridSkyPreview.tsx';
 import { parsePublicAstridSkyPreview } from './publicAstridSkyPreviewParam';
+import { chapterIds, sectionAt } from './journey/journeyMotion';
+import type { Section } from './journey/JourneyContext';
 import './PublicAstridSite.css';
 
 type PublicAstridPage = 'home' | 'vision';
 
-// CSS owns which layouts fit one screen. Never carry a toolbar/overscroll
-// offset into those layouts, including after an orientation change in Vision.
-// Larger or short stacked layouts still restore their meaningful Home scroll.
-function homeScrollTarget(saved: number): number {
-  const home = document.querySelector<HTMLElement>('.astrid-public-site');
-  return home && getComputedStyle(home).getPropertyValue('--astrid-home-single-screen').trim() === '1'
-    ? 0 : saved;
+function chapterTops() {
+  return chapterIds.map(id => (document.getElementById(id)?.getBoundingClientRect().top ?? 0) + window.scrollY);
+}
+
+// The URL fragment may be several chapters behind the visitor. Remember the
+// visible chapter and its position in the viewport before Home is set aside.
+function saveHomeScroll(y: number) {
+  const section = Number(document.querySelector<HTMLElement>('.astrid-public-site')?.dataset.journey ?? 1) as Section;
+  const top = section === 1 ? 0 : chapterTops()[section - 2];
+  return { y, section, offset: (y - top) / window.innerHeight };
+}
+
+function homeScrollTarget(saved: ReturnType<typeof saveHomeScroll> | null) {
+  if (!saved) return 0;
+  if (saved.section === 1) return saved.y;
+  const tops = chapterTops();
+  const top = tops[saved.section - 2];
+  const y = top + saved.offset * window.innerHeight;
+  // A narrower layout can change the chapter's height and activation line.
+  return sectionAt(tops, y, window.innerHeight, window.innerWidth < 1100, saved.section) === saved.section
+    ? y : top;
 }
 
 function pageAtLocation(): PublicAstridPage {
@@ -53,7 +69,8 @@ export function PublicAstridSite() {
   const pendingBackRef = useRef(false);
   const lastHistoryChangeRef = useRef(0);
   const homeUrlRef = useRef(page === 'home' ? window.location.href : '/');
-  const homeScrollRef = useRef(0);
+  const homeScrollRef = useRef<ReturnType<typeof saveHomeScroll> | null>(null);
+  const locationRef = useRef(new URL(window.location.href));
 
   // This room switch owns its scroll targets. Native history restoration
   // must not move the outgoing page before its transition snapshot.
@@ -69,7 +86,7 @@ export function PublicAstridSite() {
   const show = useCallback((next: PublicAstridPage) => {
     const nextExperience = next === 'home' ? readPublicAstridExperience() : null;
     const outgoingScroll = window.scrollY;
-    const incomingScroll = next === 'vision' ? 0 : homeScrollTarget(homeScrollRef.current);
+    const incomingScroll = next === 'vision' ? 0 : homeScrollRef.current?.y ?? 0;
     // A scrolled Vision header is still a visible brand anchor. On desktop,
     // glide that mink home while the off-screen document content crossfades.
     // Do not restore off-screen hero/label morphs or change scroll ownership.
@@ -78,7 +95,7 @@ export function PublicAstridSite() {
       : next === 'home' && incomingScroll <= 72 && !environment.phone ? 'brand' : 'crossfade';
     const commit = () => {
       const previous = pageRef.current;
-      if (previous === 'home' && next === 'vision') homeScrollRef.current = homeScrollTarget(outgoingScroll);
+      if (previous === 'home' && next === 'vision') homeScrollRef.current = saveHomeScroll(outgoingScroll);
       pageRef.current = next;
       document.title = PUBLIC_ASTRID_SHARE_PAGES[next].title;
       setPage(next);
@@ -110,6 +127,11 @@ export function PublicAstridSite() {
     const onPopState = () => {
       pendingBackRef.current = false;
       lastHistoryChangeRef.current = 0;
+      const previous = locationRef.current;
+      const next = new URL(window.location.href);
+      locationRef.current = next;
+      // The journey director handles fragment changes without a room transition.
+      if (previous.pathname === next.pathname && previous.search === next.search && previous.hash !== next.hash) return;
       show(pageAtLocation());
     };
     window.addEventListener('popstate', onPopState);
@@ -120,6 +142,7 @@ export function PublicAstridSite() {
     if (pageAtLocation() === 'vision' || pendingBackRef.current) return;
     homeUrlRef.current = window.location.href;
     window.history.pushState({ astridPage: 'vision' }, '', VISION_PATH);
+    locationRef.current = new URL(window.location.href);
     show('vision');
   }, [show]);
 
@@ -134,6 +157,7 @@ export function PublicAstridSite() {
       return;
     }
     window.history.pushState(null, '', homeUrlRef.current);
+    locationRef.current = new URL(window.location.href);
     show('home');
   }, [invalidate, show]);
 
@@ -143,6 +167,7 @@ export function PublicAstridSite() {
     if (current.audience !== next.audience) {
       const now = Date.now();
       writePublicAstridExperience(next, now - lastHistoryChangeRef.current < 350);
+      locationRef.current = new URL(window.location.href);
       lastHistoryChangeRef.current = now;
     }
     run(() => setExperience(next));

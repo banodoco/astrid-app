@@ -26,6 +26,28 @@ function canvases(events: string[] = []) {
 }
 
 describe('bounded sky raster passes', () => {
+  it('clears the first transparent frame without building a moon, cloud mask or star field', () => {
+    const cache = createPublicAstridSkyRasterCache();
+    const pixels = new Uint8ClampedArray(input.columns * input.rows * 4);
+    for (const layer of PUBLIC_ASTRID_SKY_LAYERS) {
+      pixels.fill(255);
+      renderPublicAstridSky({ ...input, layer, reveal: 0 }, pixels, cache);
+      expect(pixels.every(value => value === 0)).toBe(true);
+    }
+    expect(cache).toMatchObject({ moon: null, stars: null, mask: null });
+    const partial = { ...input, reveal: 0.1 };
+    expect(renderPublicAstridSky(partial, pixels, cache)).toEqual(renderPublicAstridSky(partial));
+  });
+
+  it('requests a CPU-backed canvas before the first upload on each layer', () => {
+    const targets = canvases();
+    const contexts = PUBLIC_ASTRID_SKY_LAYERS.map((layer) => vi.spyOn(targets[layer]!, 'getContext'));
+    createPublicAstridSkyRenderer().paint(input, targets);
+    for (const context of contexts) {
+      expect(context).toHaveBeenNthCalledWith(1, '2d', { willReadFrequently: true });
+    }
+  });
+
   it('maps twinkle, phase, clouds and disc occlusion to only their dependent layers', () => {
     const dirty = (next: PublicAstridSkyRenderInput) => PUBLIC_ASTRID_SKY_LAYERS.filter((layer) => publicAstridSkyLayerKey(input, layer) !== publicAstridSkyLayerKey(next, layer));
     expect(dirty({ ...input, tick: 1 })).toEqual(['stars']);

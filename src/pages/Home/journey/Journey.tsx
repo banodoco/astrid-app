@@ -1,0 +1,226 @@
+import { memo, useRef, useState, type CSSProperties } from 'react';
+import { Pause, Play, RotateCcw } from 'lucide-react';
+import { followInPage, VISION_PATH } from '../publicAstridLinks';
+import { chapterIds, exampleDelay, lastStep } from './journeyMotion';
+import type { Chapter } from './JourneyContext';
+import type { Director } from './useJourneyDirector';
+import { chapters, examples, icons, conversations, historyRows, exchangeAt } from './journeyScript';
+import { Readouts } from './LakeTray';
+import { Soundtrack } from './Soundtrack';
+import './Journey.css';
+import './JourneyStage.css';
+import './ExtensionRoute.css';
+import './JourneyLayout.css';
+import './JourneyMotion.css';
+
+export { JourneyStage } from './JourneyStage';
+
+function ExampleTabs({ d }: { d: Director }) {
+  const tabs = useRef<HTMLDivElement>(null);
+  const selected = d.section === 2 ? d.step : d.section > 2 ? 2 : 0;
+  const automatic = d.section === 2 && d.settled && d.playing && !d.reduced;
+  return (
+    <div
+      ref={tabs}
+      className="j-tabs"
+      role="tablist"
+      aria-label="Extension examples"
+      style={{ '--chosen': selected, '--dwell': exampleDelay + 'ms' } as CSSProperties}
+    >
+      {examples.map((name, i) => {
+        const Icon = icons[i];
+        return (
+          <button
+            key={name}
+            role="tab"
+            id={'example-' + i}
+            aria-selected={selected === i}
+            aria-controls="j-response"
+            tabIndex={selected === i ? 0 : -1}
+            onFocus={() => d.select(i)}
+            onClick={() => d.select(i)}
+            onKeyDown={(e) => {
+              const index = (
+                { ArrowRight: (i + 1) % 3, ArrowLeft: (i + 2) % 3, Home: 0, End: 2 } as Record<string, number>
+              )[e.key];
+              if (index === undefined) return;
+              e.preventDefault();
+              tabs.current?.querySelectorAll('button')[index].focus();
+            }}
+          >
+            <Icon size={15} />
+            {name}
+            {automatic && selected === i && <span key={d.take} className="j-progress" aria-hidden="true" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Director }) {
+  const index = exchangeAt(chapter, step);
+  const [request, reply, chip] = conversations[chapter][index];
+  const waiting = (chapter === 4 && step < 2) || (chapter === 3 && step >= 2 && step < 7);
+  const live = d.section === chapter && d.playing && !d.reduced;
+  return (
+    <div
+      data-speaking={live}
+      className="j-dialog"
+      data-beat={chapter === 4 && step === 3}
+      id={chapter === 2 ? 'j-response' : undefined}
+      role={chapter === 2 ? 'tabpanel' : undefined}
+      aria-labelledby={chapter === 2 ? 'example-' + index : undefined}
+    >
+      <div key={index + '-' + d.take} className="j-turn">
+        <p className="j-request">
+          <span className="astrid-visually-hidden">You · </span>
+          {request}
+        </p>
+        <div className="j-answer">
+          {live && !waiting && (
+            <span className="j-thinking" aria-hidden="true">
+              Thinking<span>···</span>
+            </span>
+          )}
+          <div className="j-reply" data-wait={waiting}>
+            <strong>
+              <img alt="" src="/astrid-mink-provisional.webp" />
+              Astrid
+            </strong>
+            <p key={String(waiting)}>
+              {waiting ? (chapter === 4 ? 'Waiting for your trim…' : 'Animating the five shots…') : reply}
+            </p>
+            {!waiting && (
+              <span className="j-chip" data-highlight={chapter === 4 && index === 1}>
+                {chip}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
+  const [open, setOpen] = useState(false);
+  const showPause = !d.reduced || (d.section === chapter && d.playing);
+  return (
+    <div className="j-controls">
+      <button
+        onClick={() => d.replay(chapter)}
+        aria-label={(d.reduced ? 'Show the steps' : 'Replay') + ' · ' + chapters[chapter - 2][0]}
+      >
+        <RotateCcw size={14} />
+        {d.reduced ? 'Show the steps' : 'Replay'}
+      </button>
+      {showPause && (
+        <button onClick={() => d.pause(!d.paused)}>
+          {d.paused ? <Play size={14} /> : <Pause size={14} />}
+          {d.paused ? 'Resume' : 'Pause'}
+        </button>
+      )}
+      <details
+        onToggle={(e) => {
+          setOpen(e.currentTarget.open);
+          if (e.currentTarget.open) d.pause(true);
+        }}
+      >
+        <summary>Transcript</summary>
+        {open && chapter === 4 && (
+          <Soundtrack active={d.active && chapter === d.section} onPlay={() => d.pause(true)} />
+        )}
+        {conversations[chapter].map(([q, a, c]) => (
+          <p key={q}>
+            <b>You</b> {q}
+            <br />
+            <b>Astrid</b> {a} ({c})
+          </p>
+        ))}
+        {chapter === 4 && <p>{historyRows.join('. ')}. The lake sources stay unchanged.</p>}
+      </details>
+    </div>
+  );
+}
+
+export const JourneyStory = memo(function JourneyStory({
+  director: d,
+  retry,
+}: {
+  director: Director;
+  retry?: () => void;
+}) {
+  return (
+    <div className="j-story">
+      <a
+        tabIndex={d.section === 1 ? -1 : 0}
+        className="j-home-link"
+        href="#astrid-hero-title"
+        onClick={(event) => {
+          event.preventDefault();
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          document.querySelector<HTMLElement>('.astrid-public-site')?.focus({ preventScroll: true });
+        }}
+      >
+        Back to Astrid
+      </a>
+      {([2, 3, 4] as const).map((chapter) => {
+        const [tag, title, description] = chapters[chapter - 2];
+        const id = chapterIds[chapter - 2];
+        const active = d.section === chapter;
+        const step = active ? d.step : d.section > chapter ? lastStep[chapter] : 0;
+        return (
+          <section
+            className="j-chapter"
+            onFocusCapture={(event) => {
+              if (event.target.matches(':focus-visible'))
+                d.focusChapter(chapter, event.target as HTMLElement);
+            }}
+            key={id}
+            id={id}
+            aria-labelledby={id + '-title'}
+          >
+            <div className="j-copy">
+              <div className="j-eyebrow">
+                0{chapter} / {tag}
+              </div>
+              <h2 id={id + '-title'}>{title}</h2>
+              <p className="j-deck">{description}</p>
+              {active && retry && (
+                <button className="j-retry" onClick={retry}>
+                  Editor unavailable · Retry editor
+                </button>
+              )}
+              <div className="j-example">Scripted demo · Simulated results</div>
+              {chapter === 2 && <ExampleTabs d={d} />}
+              <Exchange chapter={chapter} step={step} d={d} />
+              {chapter === 3 && (
+                <div className="j-mobile-readouts">
+                  <Readouts step={step} />
+                </div>
+              )}
+              <Controls chapter={chapter} d={d} />
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+});
+
+export const JourneyFinale = memo(function JourneyFinale({ onOpenVision }: { onOpenVision?: () => void }) {
+  return (
+    <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
+      <div>
+        <div className="j-eyebrow">The vision</div>
+        <h2 id="j-vision-title">Unlocking the creative potential of the open‑source ecosystem.</h2>
+        <p>Everyone, with local models and agents, pushing the open-source movement forward together.</p>
+        <a href={VISION_PATH} onClick={(event) => followInPage(event, onOpenVision)}>
+          Read the full vision <span aria-hidden="true">→</span>
+        </a>
+      </div>
+      <div className="j-lookup" aria-hidden="true" />
+    </section>
+  );
+});

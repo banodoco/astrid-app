@@ -1,0 +1,727 @@
+/* Wide screens */
+@media (min-width: 1100px) {
+  .j-label {
+    z-index: 3;
+    right: 92%;
+    font-size: 11px;
+  }
+  .j-lakes {
+    padding: 10px 12px;
+  }
+  .j-film {
+    gap: 6px;
+  }
+}
+@media (min-width: 1100px) and (max-height: 740px) {
+  .j-copy {
+    top: 0;
+    padding: 16px 0;
+  }
+  .j-deck {
+    margin-top: 12px;
+    font-size: 16px;
+  }
+  .j-copy h2 {
+    font-size: 42px;
+  }
+  .j-dialog {
+    min-height: 180px;
+  }
+  .j-example {
+    margin: 16px 0 8px;
+  }
+  .j-turn {
+    font-size: 14px;
+  }
+  .j-readouts > div {
+    padding: 8px 14px;
+  }
+  .j-rhythm,
+  .j-history {
+    padding: 12px;
+  }
+  .j-finale {
+    padding: 28px 0 18svh;
+  }
+  .j-finale h2 {
+    font-size: min(6.6vw, 11.5svh);
+  }
+  .j-finale p {
+    margin: 14px auto 8px;
+  }
+  .j-lookup {
+    height: 18svh;
+    width: auto;
+    aspect-ratio: 94/154;
+  }
+}
+/* Fit the editor to the visible area of a shallow desktop window. The
+   original hero can be taller than this, so retain its actual layout and
+   measure all illustrated positions from the pinned part of that grid. */
+@media (min-width: 1100px) and (max-height: 639px) {
+  .j-stage {
+    inset: var(--j-hero-overflow, 0px) 0 auto;
+    height: calc(100svh - 40px);
+    width: clamp(630px, 190svh, 100%);
+    margin-inline: auto;
+  }
+  .j-rhythm .j-wave {
+    display: block;
+    margin: 4px 0;
+    max-height: 15svh;
+  }
+  .j-history p {
+    line-height: 1.45;
+  }
+  .j-stack .j-worker {
+    width: 60px;
+    bottom: -54px;
+  }
+  .j-stage .j-code {
+    padding: 8px;
+    margin-bottom: 8px;
+  }
+  .j-view {
+    aspect-ratio: auto;
+    height: clamp(90px, 31svh, 205px);
+  }
+  .j-stack .j-window {
+    padding: 10px;
+  }
+  .j-readouts code {
+    line-height: 1.32;
+  }
+  .j-readouts > div {
+    padding-block: 6px;
+  }
+  .j-lakes {
+    padding-block: 6px;
+    row-gap: 6px;
+  }
+}
+@media (min-width: 1100px) and (max-height: 530px) {
+  .j-code {
+    display: none;
+  }
+  .j-stack[data-example] .j-work {
+    top: auto;
+    bottom: 17%;
+  }
+  .j-window .j-wave {
+    display: block;
+    margin: 5px 0;
+  }
+  .j-stage code {
+    line-height: 1.3;
+  }
+  .j-tray > .j-readouts {
+    bottom: 76%;
+  }
+  .j-lakes {
+    top: 26%;
+  }
+  .j-history,
+  .j-rhythm {
+    padding: 8px 12px;
+  }
+  .j-history p {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+  .j-history strong {
+    margin-bottom: 4px;
+  }
+  .j-rhythm .j-wave {
+    max-height: 12svh;
+  }
+}
+@media (min-width: 1100px) and (max-height: 430px) {
+  .j-finale {
+    padding-top: 16px;
+  }
+  .j-finale .j-eyebrow {
+    margin-bottom: 8px;
+  }
+  .j-finale h2 {
+    max-width: 32ch;
+  }
+  .j-tray .j-readouts > div {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: center;
+    gap: 4px 10px;
+  }
+  .j-readouts .j-stamp,
+  .j-readouts code {
+    margin: 0;
+  }
+  .j-readouts code {
+    grid-column: 1/-1;
+  }
+}
+@media (min-width: 1100px) and (max-height: 340px) {
+  .j-window small,
+  .j-rhythm small,
+  .j-history strong {
+    display: none;
+  }
+  .j-stack .j-worker {
+    width: 44px;
+    bottom: -38px;
+  }
+  .j-finale p {
+    max-width: 80ch;
+    margin: 10px auto 4px;
+    font-size: 16px;
+  }
+  .j-readouts > div {
+    padding: 3px 10px;
+  }
+  .j-lakes {
+    padding-block: 4px;
+    row-gap: 3px;
+  }
+}
+/* Resize the panel, clip boxes and their annotations as a single frame. */
+.astrid-public-site[data-journey] .astrid-landing-grid[data-journey-refit],
+.astrid-public-site[data-journey]
+  [data-journey-refit]
+  :is(.astrid-surface, .astrid-editor-surfaces, [data-action-id], .j-edit-actors *) {
+  transition: none !important;
+}
+/* Stacked layouts */
+@media (max-width: 1099px) {
+  .astrid-public-site[data-journey] {
+    --j-height: clamp(215px, 43svh, 440px);
+  }
+  .astrid-public-site[data-journey] .astrid-landing-grid {
+    height: 100dvh;
+    z-index: 4;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid {
+    clip-path: inset(0 -48px calc(100% - var(--j-hero-overflow, 0px) - var(--j-height) - 32px));
+    background: none;
+    height: 100svh;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:after {
+    opacity: 0;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy > * {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-showcase {
+    position: static;
+    perspective: none;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-stage {
+    overflow: visible;
+  }
+  .j-stage {
+    inset: calc(var(--j-hero-overflow, 0px) + 8px) 0 auto;
+    height: calc(var(--j-height) - 10px);
+    width: min(100%, 670px);
+    margin: auto;
+  }
+  .j-chapter {
+    width: min(100%, 540px);
+    margin: auto;
+    padding: calc(var(--j-height) + 35px) 8px 35dvh;
+    min-height: 135svh;
+  }
+  .j-copy {
+    top: calc(var(--j-height) + 26px);
+    padding: 0 0 16px;
+    padding-bottom: 18px;
+  }
+  .j-copy h2 {
+    font-size: clamp(33px, 8.5vw, 46px);
+    line-height: 1.02;
+  }
+  .j-deck {
+    font-size: 16px;
+    margin-top: 12px;
+  }
+  .j-eyebrow {
+    font-size: 12px;
+    margin-bottom: 10px;
+  }
+  .j-example {
+    margin: 18px 0 8px;
+  }
+  .j-turn {
+    font-size: 14px;
+  }
+  .j-dialog {
+    min-height: 0;
+  }
+  .j-tray > .j-readouts,
+  .j-wires,
+  .j-worker,
+  .j-rhythm {
+    display: none;
+  }
+  .j-mobile-readouts {
+    display: block;
+    margin-top: 14px;
+  }
+  .j-mobile-readouts .j-readouts {
+    gap: 6px;
+    justify-content: start;
+    flex-wrap: wrap;
+  }
+  .j-readouts > div {
+    flex: 1;
+    min-width: 132px;
+    padding: 10px;
+  }
+  .j-readouts code {
+    font-size: 11px;
+  }
+  .j-readouts strong {
+    font-size: 13px;
+  }
+  .j-label {
+    font: 10px/1.2 system-ui;
+    gap: 3px;
+    top: calc(7% + var(--i) * 10%);
+    font-size: 11px;
+    right: 84%;
+  }
+  .j-label:after {
+    width: 4px;
+    height: 4px;
+  }
+  .j-agent,
+  .j-runtime {
+    transform: skewX(-18deg);
+    width: 73%;
+    left: 17%;
+    top: 40%;
+    height: 8%;
+    font-size: 10px;
+    padding: 2px;
+    box-shadow:
+      0 3px 0 var(--astrid-line),
+      0 6px 12px #160a0033;
+  }
+  .j-runtime {
+    top: 50%;
+    width: 75%;
+    left: 18%;
+    white-space: nowrap;
+  }
+  .j-agent span,
+  .j-runtime span,
+  .j-runtime b {
+    padding: 1px 3px;
+    font-size: 10px;
+  }
+  .j-runtime svg,
+  .j-agent img {
+    width: 14px;
+    height: 14px;
+  }
+  .j-stack[data-example] .j-work {
+    inset: 62% 0 0;
+    width: 100%;
+  }
+  .j-window {
+    height: 100%;
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+    padding: 8px 12px;
+    align-items: center;
+    gap: 5px;
+    grid-template-columns: 45% 53%;
+  }
+  .j-window .j-view,
+  .j-window .j-wave,
+  .j-window code {
+    grid-column: 2;
+    grid-row: 1/3;
+    aspect-ratio: auto;
+    margin: 0;
+    height: 100%;
+  }
+  .j-window strong {
+    font-size: 12px;
+  }
+  .j-window .j-stamp {
+    justify-self: start;
+    margin: 0;
+    font-size: 10px;
+    padding: 2px 3px;
+    display: inline-flex;
+    font: 11px/1.2 system-ui;
+  }
+  .j-window small,
+  [data-example='1'] code {
+    display: none;
+  }
+  .j-window code {
+    font: 11px/1.5 system-ui;
+    align-content: center;
+  }
+  .j-lakes {
+    inset: 10% 0 48%;
+    padding: 8px;
+    gap: 6px;
+  }
+  .j-lake-mink {
+    width: 36px;
+    bottom: 89%;
+  }
+  .j-film {
+    gap: 4px;
+  }
+  .j-route {
+    font: 11px system-ui;
+    gap: 5px;
+  }
+  .j-route span {
+    gap: 3px;
+  }
+  .j-shot span {
+    font: 10px system-ui;
+  }
+  .j-history {
+    left: 0;
+    right: 0;
+    width: 100%;
+    bottom: auto;
+    top: 0;
+    padding: 6px 10px;
+  }
+  .j-history strong {
+    font-size: 13px;
+    margin: 0;
+  }
+  .j-history p {
+    display: none;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .j-history p:nth-last-child(-n + 2) {
+    display: block;
+  }
+  .j-caption {
+    font: 11px system-ui;
+  }
+  .j-finale h2 {
+    font-size: clamp(36px, 9vw, 66px);
+  }
+  .j-finale p {
+    font-size: 16px;
+  }
+  .j-lookup {
+    width: 65px;
+    height: 106px;
+  }
+  .j-code {
+    display: none;
+  }
+  .j-agent {
+    width: 73%;
+    left: 17%;
+  }
+  .j-readouts .j-stamp {
+    font: 11px system-ui;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:before {
+    content: '';
+    position: absolute;
+    inset: var(--j-hero-overflow, 0px) -48px auto;
+    height: calc(var(--j-height) + 32px);
+    background: var(--astrid-paper);
+    mask-image: linear-gradient(to bottom, black, rgb(0 0 0 / 94%) var(--j-height), transparent);
+    z-index: -1;
+  }
+  .j-tabs button {
+    min-height: 44px;
+  }
+  .j-home-link {
+    top: calc(var(--j-height) + 32px);
+  }
+  .j-copy :is(summary, button) {
+    scroll-margin-top: calc(var(--j-height) + 40px);
+  }
+  .j-window .j-stamp svg {
+    flex-shrink: 0;
+  }
+  .j-image img.j-shot-mink {
+    width: 20px;
+    bottom: 1px;
+    left: 1px;
+  }
+  .j-stack[data-example='2'] .j-window {
+    grid-template-columns: 40% 58%;
+    grid-template-rows: minmax(0, 1fr) 18px;
+    gap: 2px 6px;
+  }
+  .j-stack[data-example='2'] code {
+    grid-row: 1;
+    line-height: 1.28;
+  }
+  .j-stack[data-example='2'] .j-stamp {
+    grid-column: 1/-1;
+    justify-self: center;
+    white-space: nowrap;
+    margin-top: 3px;
+  }
+  .j-story {
+    margin-top: -78svh;
+  }
+}
+@media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
+  /* Follow the editor up instead of chopping off the bottom row at the
+     trigger. The grid already owns its own stacking context. */
+  .astrid-public-site[data-journey] .astrid-landing-grid {
+    clip-path: inset(0 -48px 0);
+    transition: clip-path 780ms var(--j-ease);
+  }
+  .astrid-public-site[data-journey] .astrid-landing-grid:before {
+    --j-paper: var(--astrid-paper);
+    transition: --j-paper var(--j-twilight);
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:before {
+    background-color: var(--j-paper);
+  }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey][data-audience] .astrid-editor-surfaces {
+    transition: transform 840ms var(--j-ease);
+  }
+  /* Leaving the hero retires its arrival guard. Don't play the mobile
+     audience-switch fade in the middle of the pull. */
+  .astrid-public-site[data-journey]:not([data-journey='1'])[data-audience] .astrid-editor-surfaces {
+    animation-duration: 0ms;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy > * {
+    transition: opacity 220ms ease-out;
+  }
+  .astrid-public-site[data-journey='2'] .j-chapter:first-of-type .j-copy {
+    transition-delay: 510ms, 320ms;
+  }
+  .astrid-public-site[data-journey='2'][data-journey-step='0'][data-journey-settled='false']
+    .astrid-surface.astrid-timeline-surface {
+    animation: j-reveal-lanes 580ms var(--j-ease) backwards !important;
+  }
+  .astrid-public-site[data-journey='1'][data-audience] .astrid-surface {
+    transition:
+      transform 900ms var(--j-ease),
+      scale 840ms var(--j-ease);
+  }
+  .astrid-public-site[data-journey='1'][data-audience='agent'] .astrid-chat-surface > * {
+    transition: opacity 240ms ease 360ms;
+  }
+}
+@keyframes j-reveal-lanes {
+  from {
+    clip-path: inset(0 0 calc(100% - var(--astrid-phone-timeline)) round 10px);
+  }
+  to {
+    clip-path: inset(-60px round 10px);
+  }
+}
+@media (max-width: 640px) {
+  /* Match the phone timeline's top-edge pivot in useJourneyPose. */
+  .astrid-public-site[data-journey][data-audience] .astrid-surface.astrid-timeline-surface {
+    top: calc(100% - var(--astrid-phone-timeline));
+    bottom: auto;
+    transform-origin: center top;
+  }
+}
+@media (max-height: 730px), (max-width: 640px) {
+  .j-copy {
+    position: relative;
+    top: auto;
+  }
+}
+@media (max-width: 359px) {
+  .j-runtime svg {
+    display: none;
+  }
+  .j-runtime span,
+  .j-runtime b {
+    padding-inline: 2px;
+  }
+  .j-mobile-readouts .j-readouts {
+    display: grid;
+    grid-template-columns: 100%;
+  }
+  .j-readouts code {
+    font-size: 12px;
+  }
+  .j-tabs button {
+    font-size: 11px;
+    gap: 4px;
+    padding: 0 3px;
+  }
+  .j-tabs svg {
+    width: 12px;
+  }
+  .j-label {
+    font-size: 10px;
+  }
+  .j-window {
+    padding: 6px;
+    grid-template-columns: 44% 54%;
+  }
+  .j-window strong {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .j-window strong svg {
+    display: none;
+  }
+  .j-window .j-stamp {
+    border: none;
+    padding: 0;
+  }
+  .j-window code {
+    font-size: 10px;
+  }
+  .j-route {
+    font-size: 10px;
+    gap: 2px;
+  }
+}
+/* A compact end frame when there is no vertical room for the full illustration. */
+@media (max-height: 500px) and (max-width: 1099px) {
+  .astrid-public-site[data-journey] {
+    --j-height: max(47svh, 132px);
+  }
+  .j-stack[data-example] .j-work {
+    top: 60%;
+  }
+  .j-stack[data-example='2'] code {
+    font-size: 10px;
+    line-height: 1.08;
+  }
+  .j-stack[data-example='2'] .j-window {
+    padding: 3px 8px;
+    grid-template-rows: minmax(0, 1fr) 14px;
+  }
+  .j-stack[data-example='2'] .j-stamp {
+    border: none;
+  }
+  .j-history p:nth-last-child(2) {
+    display: none;
+  }
+  .j-history strong {
+    display: none;
+  }
+  .j-lakes {
+    inset: 2% 0 48%;
+    gap: 2px;
+    padding: 4px;
+  }
+  .j-lake-mink {
+    display: none;
+  }
+  .j-stage {
+    max-width: 460px;
+  }
+  .j-finale {
+    padding: 18px 0 74px;
+  }
+  .j-finale .j-eyebrow {
+    margin-bottom: 8px;
+  }
+  .j-finale h2 {
+    max-width: 32ch;
+    font-size: clamp(30px, min(5.5vw, 11svh), 48px);
+  }
+  .j-finale p {
+    margin: 14px auto 4px;
+  }
+  .j-lookup {
+    width: 42px;
+    height: 69px;
+  }
+}
+/* In a very short stage, keep the installation result and the pictures.
+   The transcript and the timeline still carry the details. */
+@media (max-width: 1099px) and (max-height: 399px) {
+  .j-window {
+    padding-block: 4px;
+    row-gap: 2px;
+  }
+  .j-stack[data-example='2'] .j-window {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    gap: 6px;
+  }
+  .j-stack[data-example='2'] code {
+    display: none;
+  }
+  .j-stack[data-example='2'] .j-stamp {
+    margin-top: 0;
+  }
+  .j-image {
+    border-radius: 4px;
+  }
+  .j-image img.j-shot-mink {
+    width: 14px;
+  }
+}
+@media (max-width: 1099px) and (max-height: 399px), (max-height: 340px) {
+  .j-shot > span {
+    display: none;
+  }
+  .j-shot {
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+@media (max-width: 1099px), (max-height: 800px) {
+  .j-discover {
+    display: none;
+  }
+}
+/* Give the phone enough room to show a film and its controls. Let the
+   larger landscape layout stack the original editor below its title. */
+@media (max-width: 640px) and (max-height: 519px) {
+  .astrid-public-site[data-journey][data-audience] .astrid-landing-grid {
+    height: 520px;
+  }
+}
+@media (min-width: 641px) and (max-width: 1099px) and (max-height: 599px) {
+  .astrid-public-site[data-journey][data-audience] .astrid-landing-grid {
+    height: auto;
+  }
+}
+@media (max-width: 1099px) {
+  .j-history p :is(svg, img) {
+    width: 13px;
+    height: 13px;
+    margin-right: 5px;
+  }
+}
+
+/* System contrast palettes replace the orange fill and can also make the
+   transparent stage border visible over the unfolded panels. */
+@media (forced-colors: active) {
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-sky {
+    visibility: hidden;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-stage {
+    border-style: none;
+  }
+  .j-tabs::before {
+    content: none;
+  }
+  .j-tabs button[aria-selected='true'] {
+    text-decoration: underline 2px;
+    text-underline-offset: 0.25em;
+  }
+  .j-request {
+    outline: 1px solid CanvasText;
+  }
+  .j-copy :is(button, summary):focus-visible,
+  .j-finale a:focus-visible {
+    outline: 3px solid Highlight;
+  }
+}

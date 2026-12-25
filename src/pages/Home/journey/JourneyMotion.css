@@ -1,0 +1,116 @@
+/* The journey uses the hero easing curves. Reduced motion is handled last. */
+@keyframes j-look {
+  to {
+    background-position: 100% 0;
+  }
+}
+@keyframes j-rise {
+  from {
+    opacity: 0;
+    translate: 0 15px;
+  }
+}
+@keyframes j-beat {
+  50% {
+    opacity: 0.42;
+  }
+}
+@keyframes j-wire {
+  from {
+    stroke-dashoffset: 30;
+  }
+}
+@keyframes j-land {
+  50% {
+    translate: 0 10px;
+  }
+}
+@keyframes j-stamp {
+  from {
+    opacity: 0;
+    scale: 0.76;
+    rotate: -6deg;
+  }
+}
+@keyframes j-think {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  20%,
+  85% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-tabs::before {
+    transition: transform 360ms var(--j-ease);
+  }
+  .j-tabs button {
+    transition:
+      color 160ms ease,
+      scale 160ms ease;
+  }
+  .j-tabs button svg {
+    transition: translate 120ms ease;
+  }
+  .j-tabs button:active {
+    scale: 0.97;
+  }
+  .j-tabs button:hover svg {
+    translate: 0 -1px;
+  }
+  .j-progress {
+    position: absolute;
+    inset: auto 18% 4px;
+    border-radius: 2px;
+    height: 2px;
+    background: #542309ae;
+    transform-origin: left;
+    animation: j-progress var(--dwell) linear both;
+  }
+  .j-illustration[data-live='true'] .j-history p:last-child {
+    animation:
+      j-rise 0.36s var(--j-rise),
+      j-tint 1.2s linear;
+    border-radius: 4px;
+  }
+  .j-controls > button:first-child svg {
+    transition: rotate 0.52s var(--j-ease);
+  }
+  .j-controls > button:first-child:hover svg {
+    rotate: -180deg;
+  }
+  .j-dialog[data-beat='true'][data-speaking='true'] .j-reply {
+    animation-delay: 2s;
+  }
+  .j-dialog[data-beat='true'][data-speaking='true'] .j-thinking {
+    animation-duration: 2s;
+  }
+  .j-illustration[data-live='true'] [data-edit='3'] .j-history p:last-child {
+    animation-delay: 2s;
+    animation-fill-mode: both;
+  }
+}
+@keyframes j-progress {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes j-tint {
+  from {
+    background-color: #ff7a2e1a;
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .astrid-public-site[data-journey] :is(.j-stage, .j-story, .j-finale, .astrid-hero-copy, .astrid-showcase),
+  .astrid-public-site[data-journey] :is(.j-stage, .j-story, .j-finale) *,
+  .astrid-public-site[data-journey] .j-stage *::after,
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface {
+    animation: none !important;
+    transition: none !important;
+  }
+}

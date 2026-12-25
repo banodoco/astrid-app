@@ -1,0 +1,125 @@
+/* A single return path connects the installed model to a selectable option
+   on the inspector. Its two endpoints follow the desktop and phone poses. */
+.j-model-route {
+  position: absolute;
+  pointer-events: none;
+  left: 57%;
+  width: 12%;
+  top: 37%;
+  height: 42%;
+  z-index: 1;
+}
+.j-model-route svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--j-orange);
+  stroke-width: 1.75px;
+}
+.j-model-route span {
+  position: absolute;
+  right: 44%;
+  top: 0;
+  translate: 0 -50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  color: #291807;
+  background: var(--j-orange);
+  box-shadow: 0 2px 6px #1c100622;
+  border-radius: 6px;
+  white-space: nowrap;
+  font: 12px var(--j-mono);
+}
+.j-model-route span::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  rotate: 45deg;
+  margin-bottom: 2px;
+}
+.j-runtime b {
+  color: var(--j-receipt);
+  border-color: currentColor;
+}
+@media (min-width: 1100px) {
+  [data-example='2'] .j-worker {
+    right: 17%;
+    bottom: -76px;
+  }
+  [data-example='1'] .j-worker {
+    right: 54%;
+    bottom: -72px;
+  }
+}
+@media (max-width: 1099px) {
+  .j-model-route {
+    left: 89%;
+    width: 5%;
+    height: 31%;
+    top: 23%;
+  }
+  .j-model-route span {
+    right: 45%;
+    font: 600 10px/1.1 system-ui;
+    padding: 3px 4px;
+    gap: 4px;
+  }
+}
+@media (max-height: 500px) and (max-width: 1099px) {
+  .j-model-route span {
+    font-size: 9px;
+    padding-block: 2px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-runtime b {
+    animation: j-seat 0.68s var(--j-ease) 0.62s both;
+  }
+  [data-live='true'] .j-model-route path {
+    stroke-dasharray: 1;
+    animation: j-connect 0.72s var(--j-ease) 1.18s both;
+  }
+  [data-live='true'] .j-model-route span {
+    animation: j-stamp 0.36s var(--j-rise) 1.82s both;
+  }
+  [data-live='true'] .j-model-route span::after {
+    content: '';
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    top: -12px;
+    right: -8px;
+    image-rendering: pixelated;
+    background: center / contain no-repeat;
+    opacity: 0;
+    animation: j-model-spark 0.32s steps(1) 2.08s;
+  }
+}
+@keyframes j-seat {
+  from {
+    translate: 24px 0;
+    opacity: 0;
+  }
+}
+@keyframes j-connect {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes j-model-spark {
+  0% {
+    opacity: 1;
+    background-image: url('/astrid-north-star-knowledge-spark0.png');
+  }
+  33% {
+    background-image: url('/astrid-north-star-knowledge-spark1.png');
+  }
+  66% {
+    background-image: url('/astrid-north-star-knowledge-spark2.png');
+  }
+}

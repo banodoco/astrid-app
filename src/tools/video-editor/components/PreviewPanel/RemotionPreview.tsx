@@ -146,6 +146,8 @@ interface RemotionPreviewProps {
   currentTime?: number;
   /** Optional host-owned outlet for transport controls (e.g. public shells). */
   transportOutlet?: HTMLElement | null;
+  /** Skip the audio clock for verified silent examples, without changing viewer preferences. */
+  silentPreview?: boolean;
   /** Provenance of the config that is allowed to reach the Player. */
   previewRevision?: PreviewRevision;
   /** Volume, speed and fullscreen beside the transport (default). A staged shell that
@@ -160,7 +162,7 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, silentPreview = false },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
@@ -485,22 +487,20 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   // Listening and watching preferences belong to the viewer, not the timeline: they reach only
   // this Player (which scales every clip's own level), never the timeline's levels or an export.
   const playback = usePreviewPlaybackPreferences();
-  const [initialAudio] = useState(() => {
-    const { volume, muted } = getPreviewPlaybackPreferences();
-    return { volume, muted };
-  });
+  const muted = silentPreview || playback.muted;
+  const [initialAudio] = useState(() => ({ volume: playback.volume, muted }));
   const appliedAudioRef = useRef(initialAudio);
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
     const applied = appliedAudioRef.current;
     if (applied.volume !== playback.volume) player.setVolume(playback.volume);
-    if (applied.muted !== playback.muted) {
-      if (playback.muted) player.mute();
+    if (applied.muted !== muted) {
+      if (muted) player.mute();
       else player.unmute();
     }
-    appliedAudioRef.current = { volume: playback.volume, muted: playback.muted };
-  }, [playback.muted, playback.volume]);
+    appliedAudioRef.current = { volume: playback.volume, muted };
+  }, [muted, playback.volume]);
 
   const { mode: fullscreenMode, toggle: toggleFullscreen, exit: exitFullscreen } = usePreviewFullscreen(playerContainerRef);
   const fullscreen = fullscreenMode !== 'off';

@@ -1,0 +1,118 @@
+import { useLayoutEffect, type RefObject } from 'react';
+import type { Section } from './JourneyContext';
+
+// Express a pose as a centre and footprint in the illustration. The hero owns
+// the actual layout boxes (including the different Agent and phone layouts).
+type Pose = [x: number, y: number, w: number, h: number, pitch: number];
+function targets(section: Section, compact: boolean): Record<string, Pose> {
+  const stack = section === 2;
+  const timeline: Pose = compact ? [0.5, 0.76, 0.98, 0.46, 0] : [0.5, 0.77, 0.98, 0.4, 0];
+  return {
+    player: compact ? [0.53, 0.113, 0.58, 0.26, 55] : [0.395, 0.205, 0.49, 0.37, 57],
+    inspector: compact ? [0.53, 0.227, 0.64, 0.16, 51] : [0.395, 0.354, 0.52, 0.2, 55],
+    timeline: stack
+      ? compact
+        ? [0.53, 0.33, 0.71, 0.19, 52]
+        : [0.395, 0.49, 0.56, 0.26, 54]
+      : section === 3
+        ? timeline
+        : [0.5, compact ? 0.596 : 0.65, 0.99, compact ? 0.66 : 0.53, 0],
+    // This plate is the actual Agent chat surface. Its flat legend lives
+    // above it so that type remains crisp even from the 52px launcher.
+    chat: compact ? [0.535, 0.44, 0.73, 0.08, 0] : [0.4, 0.625, 0.58, 0.104, 0],
+  };
+}
+
+function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
+  let x = 0,
+    y = 0;
+  let parent: HTMLElement | null = element;
+  while (parent && parent !== ancestor) {
+    x += parent.offsetLeft;
+    y += parent.offsetTop;
+    parent = parent.offsetParent as HTMLElement | null;
+  }
+  return { x, y };
+}
+
+export function useJourneyPose(grid: RefObject<HTMLElement | null>, section: Section, active: boolean) {
+  useLayoutEffect(() => {
+    const host = grid.current;
+    if (!host || !active || section === 1) return;
+    const frame = host.querySelector<HTMLElement>('.j-stage');
+    const assembly = host.querySelector<HTMLElement>('.astrid-editor-surfaces');
+    if (!frame || !assembly) return;
+    const surfaces = Array.from(assembly.querySelectorAll<HTMLElement>('.astrid-surface'));
+    let previous: { width: number; height: number; top: number; viewport: number } | undefined;
+    const sameSize = () =>
+      previous &&
+      frame.offsetWidth === previous.width &&
+      frame.offsetHeight === previous.height &&
+      window.innerWidth === previous.viewport;
+    let refit = 0;
+    function position() {
+      if (!host || !frame || !assembly) return;
+      const compact = window.innerWidth < 1100;
+      const poses = targets(section, compact);
+      const origin = relativeOffset(assembly, host);
+      const box = relativeOffset(frame, host);
+      const width = frame.offsetWidth,
+        height = frame.offsetHeight;
+      // Measure every surface before touching any styles. Alternating these
+      // reads with writes forces layout in the middle of the panel transition.
+      const positions: [HTMLElement, string][] = [];
+      for (const [name, [x, y, w, h, pitch]] of Object.entries(poses)) {
+        const surface = surfaces.find((el) => el.classList.contains('astrid-' + name + '-surface'));
+        if (!surface || !surface.offsetWidth || !surface.offsetHeight) continue;
+        const dx = box.x - origin.x + width * x - surface.offsetLeft - surface.offsetWidth / 2;
+        // A phone keeps the top of the original film row fixed while the
+        // other lanes appear below it. Measure the projected half-height
+        // from that edge, including the angle of the stack.
+        const topAligned = name === 'timeline' && window.innerWidth <= 640;
+        const projected = topAligned ? height * h * Math.cos((pitch * Math.PI) / 180) : surface.offsetHeight;
+        const dy = box.y - origin.y + height * y - surface.offsetTop - projected / 2;
+        const sy = (height * h) / surface.offsetHeight;
+        const sx =
+          name === 'player' && compact && width > 480
+            ? Math.min((width * w) / surface.offsetWidth, sy * 1.65)
+            : (width * w) / surface.offsetWidth;
+        const angle =
+          name === 'chat'
+            ? compact
+              ? 'skewX(-18deg)'
+              : 'rotateZ(6deg) skewX(-23deg)'
+            : `rotateZ(${pitch && !compact ? 6 : 0}deg) rotateX(${pitch}deg)`;
+        positions.push([surface, `translate3d(${dx}px,${dy}px,0) ${angle} scale(${sx},${sy})`]);
+      }
+      // Rotating the device changes every coordinate, including the row
+      // scale fitted on the next frame. Move them together without replaying
+      // the chapter transition. A mobile address bar leaves the stage alone.
+      const top = frame.offsetTop;
+      if (previous && (previous.top !== top || !sameSize())) {
+        host.dataset.journeyRefit = '';
+        cancelAnimationFrame(refit);
+        refit = requestAnimationFrame(() => {
+          refit = requestAnimationFrame(() => host.removeAttribute('data-journey-refit'));
+        });
+      }
+      previous = { width, height, top, viewport: window.innerWidth };
+      for (const [surface, transform] of positions) surface.style.setProperty('--j-pose', transform);
+    }
+    const observer = new ResizeObserver(position);
+    [host, frame, assembly, ...surfaces].forEach((el) => observer.observe(el));
+    // At its minimum height the stage can move inside a tall, pinned grid
+    // without changing size. Leave actual resizes to the observer so the
+    // timeline can finish fitting its rows before transitions return.
+    const checkOrigin = () => {
+      if (previous && frame.offsetTop !== previous.top && sameSize()) position();
+    };
+    window.addEventListener('resize', checkOrigin);
+    position();
+    return () => {
+      window.removeEventListener('resize', checkOrigin);
+      observer.disconnect();
+      cancelAnimationFrame(refit);
+      host.removeAttribute('data-journey-refit');
+    };
+  }, [grid, active, section]);
+}

@@ -1,0 +1,153 @@
+.astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1'])) {
+  pointer-events: none;
+}
+.astrid-timeline-surface:has([data-journey-timeline='4']) [data-action-id|='lake'] {
+  opacity: 0.55;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-timeline-surface:has([data-journey-timeline][data-reduced='false']:not([data-journey-timeline='1']))
+    [data-action-id] {
+    transition:
+      left 520ms cubic-bezier(0.2, 0.7, 0.2, 1),
+      width 520ms cubic-bezier(0.2, 0.7, 0.2, 1),
+      opacity 360ms;
+  }
+  /* The three film clips are already on screen at the start of the pull. */
+  .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
+    :is([data-action-id='music'], [data-action-id|='lake']) {
+    animation: astrid-clip-arrive 360ms ease-out;
+  }
+}
+@keyframes astrid-clip-arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+/* These strips sit inside the moving action boxes so edits and zoom retain registration. */
+.astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1'])) {
+  /* Three tracks, the 30px ruler, panel edges and a little bottom breathing room. */
+  min-height: calc(3 * var(--j-row-height, 52px) + 58px);
+  max-height: calc(3 * var(--j-row-height, 52px) + 58px);
+
+  /* The read-only host has no create tools. Its empty sticky footer would
+     otherwise cover the lower half of the source row on short timelines. */
+  [data-testid='timeline-footer-row'] {
+    display: none;
+  }
+
+  [data-action-id='light-study-01'] {
+    --still: url('../light-study-assets/first-light-thumb.webp');
+  }
+  [data-action-id='light-study-02'] {
+    --still: url('../light-study-assets/passing-shapes-thumb.webp');
+  }
+  [data-action-id='light-study-03'] {
+    --still: url('../light-study-assets/quiet-finish-thumb.webp');
+  }
+
+  :is(
+    [data-action-id='light-study-01'],
+    [data-action-id='light-study-02'],
+    [data-action-id='light-study-03']
+  )::after,
+  [data-action-id='music']::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    z-index: 12;
+    inset: 2px 2px 19px;
+    border-radius: 6px 6px 0 0;
+    background: var(--still) left center / auto 100% round no-repeat;
+  }
+  :is([data-action-id='light-study-01'], [data-action-id='light-study-02'], [data-action-id='light-study-03'])
+    .w-10:has(img) {
+    display: none;
+  }
+  :is([data-action-id='light-study-01'], [data-action-id='light-study-02'], [data-action-id='light-study-03'])
+    .flex-1:has(> .truncate) {
+    align-self: flex-end;
+    padding: 0 4px 1px;
+  }
+  [data-action-id='music']::before {
+    content: '';
+    position: absolute;
+    inset: 1px;
+    z-index: 11;
+    border-radius: 6px;
+    background: var(--astrid-panel);
+  }
+  [data-action-id='music']::after {
+    inset: 1px;
+    border-radius: 6px;
+    background:
+      var(--journey-waveform) center / 100% 100% no-repeat,
+      color-mix(in srgb, var(--astrid-panel) 92%, #ff782b);
+  }
+}
+@media (max-width: 480px) {
+  .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
+    [data-action-id='light-study-03']
+    .truncate {
+    font-size: 9px;
+    line-height: 16px;
+  }
+}
+
+/* The strip follows the same mix as the published music clip. */
+[data-journey='4'] [data-action-id='music']::after {
+  transition: scale 480ms var(--j-ease);
+  scale: 1 var(--j-volume, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-journey='4'] [data-action-id='music']::after {
+    transition: none;
+  }
+}
+
+/* The source row uses wide posters at these thumbnail proportions. The
+   imported clips themselves remain portrait in both the registry and tray. */
+.astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
+  [data-action-id|='lake'] {
+  &[data-action-id='lake-01'] {
+    --j-shot: url('/astrid/journey/lake-01-wide.webp');
+  }
+  &[data-action-id='lake-02'] {
+    --j-shot: url('/astrid/journey/lake-02-wide.webp');
+  }
+  &[data-action-id='lake-03'] {
+    --j-shot: url('/astrid/journey/lake-03-wide.webp');
+  }
+  &[data-action-id='lake-04'] {
+    --j-shot: url('/astrid/journey/lake-04-wide.webp');
+  }
+  &[data-action-id='lake-05'] {
+    --j-shot: url('/astrid/journey/lake-05-wide.webp');
+  }
+  &::after {
+    content: attr(data-action-id);
+    display: flex;
+    align-items: flex-end;
+    position: absolute;
+    z-index: 12;
+    inset: 1px;
+    pointer-events: none;
+    padding: 3px 6px;
+    border-radius: 6px;
+    color: #fff9ee;
+    font: 11px/1.2 var(--j-mono);
+    background:
+      linear-gradient(transparent 35%, #110f15e6),
+      var(--j-shot) center / cover,
+      var(--astrid-panel);
+  }
+}
+@media (max-width: 640px) {
+  .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
+    [data-action-id|='lake']::after {
+    content: '';
+    background:
+      var(--j-shot) center / cover,
+      var(--astrid-panel);
+  }
+}

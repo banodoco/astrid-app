@@ -8,6 +8,8 @@ import {
   SCROLL_DEPTH,
   type PublicAstridSkySession,
 } from './publicAstridSkySession';
+import { createJourneyRaster } from './journey/journeyRaster';
+import { journeySkyOpacity } from './journey/journeySky';
 import './PublicAstridSky.css';
 import { PUBLIC_ASTRID_SKY_LAYERS as SKY_LAYERS, type PublicAstridSkyLayer as SkyLayer } from './publicAstridSkyRenderer';
 
@@ -33,6 +35,7 @@ export { quietField } from './publicAstridSkyGeometry';
 interface PublicAstridSkyProps {
   session: PublicAstridSkySession;
   reducedMotion?: boolean;
+  offloadRaster?: boolean;
   active?: boolean;
   geometryRoot?: { readonly current: HTMLElement | null };
   geometryOwner?: string;
@@ -71,7 +74,7 @@ interface SkySceneGeometry {
   viewRows: number;
 }
 
-export function PublicAstridSky({ session, active = true, geometryRoot, geometryOwner = 'sky', quietBehind }: PublicAstridSkyProps) {
+export function PublicAstridSky({ session, active = true, offloadRaster = false, geometryRoot, geometryOwner = 'sky', quietBehind }: PublicAstridSkyProps) {
   const canvasRefs = useRef<Record<SkyLayer, HTMLCanvasElement | null>>({ sky: null, stars: null, far: null, near: null });
   const skyRef = useRef<HTMLDivElement>(null);
   const sceneFrame = useRef<{ width: number; height: number; orientation: number; touch: boolean } | null>(null);
@@ -85,6 +88,15 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
   // behind a dialog. Passive cleanup leaves a one-frame repaint window.
   useLayoutEffect(() => {
     if (!active || !settings.enabled) return undefined;
+    let displayedDarkness: number | undefined;
+    function publishTone(darkness: number) {
+      if (geometryOwner !== 'home' || !skyRef.current || displayedDarkness === darkness) return;
+      displayedDarkness = darkness;
+      const { onLight, onDark } = journeySkyOpacity(darkness);
+      skyRef.current.style.setProperty('--j-sky-on-light', String(onLight));
+      skyRef.current.style.setProperty('--j-sky-on-dark', String(onDark));
+    }
+    const background = offloadRaster ? createJourneyRaster(session.renderer, canvasRefs.current, publishTone) : null;
     let alive = true;
     let frame = 0;
     let rasterDirty = true;
@@ -148,23 +160,29 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       session.setGeometryViewport(columns, rows, { pixel: PUBLIC_ASTRID_SKY_PIXEL, left: PARALLAX_MARGIN, top: PARALLAX_MARGIN + (rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL });
       const geometry = session.getGeometrySnapshot();
       const quiet = geometry.columns === columns && geometry.rows === rows ? geometry.quiet : null;
-      if (rasterDirty) session.renderer.paint({
-        columns,
-        rows,
-        state: { ...snapshot.state, hours: snapshot.cloudHours },
-        phase: snapshot.phase,
-        // Strength is set for day and night; through twilight it moves between the two.
-        intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
-        // Vision's synchronous WebGL startup can skip most of the rising
-        // disc animation. Paint it in place from the first raster instead.
-        reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
-        tick: snapshot.tick,
-        path: settings.path,
-        size: settings.size[settings.path] * bodyScale,
-        lift: settings.lift[settings.path],
-        moonScale: settings.moonScale,
-        quiet: quiet ?? undefined,
-      }, canvasRefs.current);
+      if (rasterDirty) {
+        const input = {
+          columns,
+          rows,
+          state: { ...snapshot.state, hours: snapshot.cloudHours },
+          phase: snapshot.phase,
+          // Strength is set for day and night; through twilight it moves between the two.
+          intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
+          // The planet may delay the first paint. Start Vision with the disc in place.
+          reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
+          tick: snapshot.tick,
+          path: settings.path,
+          size: settings.size[settings.path] * bodyScale,
+          lift: settings.lift[settings.path],
+          moonScale: settings.moonScale,
+          quiet: quiet ?? undefined,
+        };
+        if (background) background.paint(input);
+        else {
+          session.renderer.paint(input, canvasRefs.current);
+          publishTone(input.state.night);
+        }
+      }
       rasterDirty = false;
       applyLayerSize({ columns, rows, viewRows });
       for (const layer of SKY_LAYERS) {
@@ -174,7 +192,7 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
         if (canvas.style.transform !== transform) canvas.style.transform = transform;
       }
       const nextMoonKey = [rows, snapshot.phase, settings.size[settings.path] * bodyScale, settings.moonScale].join('|');
-      if (nextMoonKey !== moonKey) {
+      if (!background && nextMoonKey !== moonKey) {
         moonKey = nextMoonKey;
         if (idleHandle !== null) cancelIdle(idleHandle);
         idleHandle = idle(() => {
@@ -191,13 +209,14 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
     schedule();
     return () => {
       alive = false;
+      background?.dispose();
       window.cancelAnimationFrame(frame);
       if (idleHandle !== null) cancelIdle(idleHandle);
       cleanups.forEach((cleanup) => cleanup());
       window.removeEventListener('resize', invalidate);
       session.renderer.invalidate();
     };
-  }, [active, geometryOwner, session, settings.enabled]);
+  }, [active, geometryOwner, offloadRaster, session, settings.enabled]);
 
   if (!settings.enabled) return null;
   const renderLayer = (layer: SkyLayer) => (

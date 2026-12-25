@@ -1,0 +1,186 @@
+import { levelAt } from './journeyTiming';
+import * as THREE from 'three';
+
+export type SceneSize = { width: number; height: number; ratio: number };
+export type StructureScene = ReturnType<typeof renderStructure>;
+
+export function renderStructure(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  clips: string[],
+  firstFrame: () => void,
+  onFailure: () => void,
+) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(24, 1, 0.1, 30);
+  // A worker has no HTMLImageElement. Flip at decode time because WebGL
+  // ignores the texture's flipY flag when uploading an ImageBitmap.
+  const loader =
+    typeof document === 'undefined'
+      ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' })
+      : new THREE.ImageLoader();
+  const amber = 0xff782b;
+  let loaded = 0;
+  let disposed = false;
+
+  function toPlane(url: string, index: number) {
+    const map = new THREE.Texture();
+    loader.load(
+      url,
+      (image) => {
+        if (disposed) {
+          if ('close' in image) image.close();
+          return;
+        }
+        map.image = image;
+        map.needsUpdate = true;
+        loaded++;
+      },
+      undefined,
+      onFailure,
+    );
+    map.colorSpace = THREE.SRGBColorSpace;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.63, 1), new THREE.MeshBasicMaterial({ map }));
+    plane.rotation.y = 1.06;
+    plane.position.set((index - 1) * 2, 0.61, 0);
+    plane.add(
+      new THREE.LineSegments(
+        new THREE.EdgesGeometry(plane.geometry),
+        new THREE.LineBasicMaterial({ color: 0xffce97 }),
+      ),
+    );
+    return plane;
+  }
+  const planes = clips.map(toPlane);
+  scene.add(...planes);
+
+  function line(points: number[][], color: number, opacity = 1) {
+    const geometry = new THREE.BufferGeometry().setFromPoints(
+      points.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+    );
+    const stroke = new THREE.Line(
+      geometry,
+      new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+      }),
+    );
+    scene.add(stroke);
+    return stroke;
+  }
+
+  const floor = new THREE.GridHelper(12, 24, 0x9d7550, 0x9d7550);
+  floor.material.transparent = true;
+  floor.material.opacity = 0.16;
+  floor.position.y = -1;
+  scene.add(floor);
+  line(
+    [
+      [-2.8, 0, 0],
+      [2.8, 0, 0],
+    ],
+    amber,
+    0.8,
+  );
+  line(
+    [
+      [-2.8, -1, 0],
+      [2.8, -1, 0],
+    ],
+    0xffddb5,
+    0.42,
+  );
+
+  function dot(x: number, y: number, size: number, color: number) {
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(size, 16, 10),
+      new THREE.MeshBasicMaterial({ color }),
+    );
+    marker.position.set(x, y, 0);
+    scene.add(marker);
+    return marker;
+  }
+  for (const {
+    position: { x },
+  } of planes) {
+    line(
+      [
+        [x, -1, 0],
+        [x, 0.12, 0],
+      ],
+      0xffc899,
+      0.5,
+    );
+    dot(x, 0, 0.073, amber);
+    dot(x, -1, 0.037, 0xfff0d7);
+  }
+
+  const wave = Array.from({ length: 240 }, (_, i) => {
+    const height = 0.02 + levelAt(i, 240) * 0.21;
+    return [-2.7 + (i * 5.4) / 239, -0.57 + (i % 2 ? height : -height), 0];
+  });
+  line(wave, 0xe9b58e, 0.75);
+  const cursor = line(
+    [
+      [0, -1, 0],
+      [0, 0, 0],
+    ],
+    amber,
+  );
+  const head = dot(0, 0, 0.046, 0xfff4dd);
+
+  let painted = false;
+  function resize({ width, height, ratio }: SceneSize) {
+    renderer.setDrawingBufferSize(width, height, ratio);
+    camera.aspect = width / height;
+    camera.zoom = Math.min(1, camera.aspect / 1.36);
+    camera.updateProjectionMatrix();
+    if (painted) renderer.render(scene, camera);
+  }
+
+  let start = performance.now();
+  let elapsed = 0;
+  let last = 0;
+  function draw(now: number) {
+    if (disposed || loaded !== clips.length) return;
+    if (now - last < 1000 / 30 - 2) return;
+    last = now;
+    elapsed = now - start;
+    const phase = ((now - start) * Math.PI) / 4000;
+    const yaw = 0.51 + (Math.sin(phase) * Math.PI) / 10;
+    cursor.position.x = head.position.x = 2.7 * (((now - start) % 6000) / 3000 - 1);
+    camera.position.set(9.8 * Math.sin(yaw), 3.8, 9.8 * Math.cos(yaw));
+    camera.lookAt(head.position.x * 0.035, 0, 0);
+    renderer.render(scene, camera);
+    if (!painted) {
+      painted = true;
+      firstFrame();
+    }
+  }
+  return {
+    resize,
+    play(running: boolean) {
+      start = performance.now() - elapsed;
+      renderer.setAnimationLoop(running ? draw : null);
+    },
+    dispose() {
+      disposed = true;
+      renderer.setAnimationLoop(null);
+      scene.traverse((object) => {
+        if (
+          object instanceof THREE.Mesh ||
+          object instanceof THREE.Line ||
+          object instanceof THREE.LineSegments
+        ) {
+          object.geometry.dispose();
+          object.material.map?.image?.close?.();
+          object.material.map?.dispose();
+          object.material.dispose();
+        }
+      });
+      renderer.dispose();
+      renderer.forceContextLoss();
+    },
+  };
+}

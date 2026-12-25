@@ -1,0 +1,228 @@
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PublicAstridSkySession } from '../publicAstridSkySession';
+import { chapterIds, exampleDelay, settleDelay } from './journeyMotion';
+import { useJourneyDirector } from './useJourneyDirector';
+
+function setupDirector() {
+  const root = { current: document.createElement('main') };
+  chapterIds.forEach((id, index) => {
+    const section = document.createElement('section');
+    section.id = id;
+    section.getBoundingClientRect = () => new DOMRect(0, 200 + index * 1000 - window.scrollY, 800, 1000);
+    root.current.appendChild(section);
+  });
+  const session = {
+    getSnapshot: () => ({ phone: false, reducedMotion: false }),
+    setScrollProgress: vi.fn(),
+  } as unknown as PublicAstridSkySession;
+  return { root, session };
+}
+function enterExamples() {
+  const { root, session } = setupDirector();
+  const view = renderHook(({ active }) => useJourneyDirector(root, session, active, false, true), {
+    initialProps: { active: true },
+  });
+  advance(32);
+  advance(settleDelay);
+  expect(view.result.current).toMatchObject({ section: 2, settled: true, step: 0, playing: true });
+  return view;
+}
+function advance(ms: number) {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+describe('chapter playback time', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    vi.stubGlobal('scrollY', 190);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('lets the hero load without measuring the story but handles a scroll before observation', () => {
+    const read = vi.fn();
+    for (const key of ['scrollY', 'innerWidth', 'innerHeight'] as const) {
+      const value = key === 'scrollY' ? 0 : window[key];
+      vi.stubGlobal(key, value);
+      Object.defineProperty(window, key, {
+        configurable: true,
+        get: () => {
+          read(key);
+          return value;
+        },
+      });
+    }
+    const { root, session } = setupDirector();
+    const bounds = vi.spyOn(root.current.querySelector('#extend')!, 'getBoundingClientRect');
+    const view = renderHook(({ ready }) => useJourneyDirector(root, session, true, false, ready), {
+      initialProps: { ready: false },
+    });
+    const initial = view.result.current;
+    view.rerender({ ready: true });
+    expect(view.result.current).toBe(initial);
+    expect(read).not.toHaveBeenCalled();
+    advance(32);
+    expect(bounds).not.toHaveBeenCalled();
+
+    vi.stubGlobal('scrollY', 190);
+    window.dispatchEvent(new Event('scroll'));
+    advance(32);
+    expect(bounds).toHaveBeenCalledOnce();
+    expect(view.result.current).toMatchObject({ section: 2, step: 0 });
+    view.unmount();
+  });
+
+  it.each(['pause', 'hidden'])('preserves the unplayed duration across %s', (reason) => {
+    const view = enterExamples();
+    advance(exampleDelay - 650);
+    const stop = (value: boolean) => {
+      if (reason === 'pause') act(() => view.result.current.pause(value));
+      else view.rerender({ active: !value });
+    };
+    stop(true);
+    advance(90000);
+    expect(view.result.current.step).toBe(0);
+    stop(false);
+    advance(649);
+    expect(view.result.current.step).toBe(0);
+    advance(1);
+    expect(view.result.current.step).toBe(1);
+    view.unmount();
+  });
+
+  it('suspends the trim with its cursor in a hidden tab and leaves the palette running', () => {
+    vi.stubGlobal('scrollY', 2200);
+    const { root, session } = setupDirector();
+    const stage = document.createElement('div');
+    stage.className = 'j-stage';
+    const timeline = document.createElement('div');
+    timeline.className = 'astrid-timeline-surface';
+    const clip = document.createElement('div');
+    clip.dataset.actionId = 'light-study-01';
+    timeline.appendChild(clip);
+    root.current.append(stage, timeline);
+    const transition = (target: HTMLElement, transitionProperty: string) => {
+      const animation = {
+        effect: { target },
+        transitionProperty,
+        playState: 'running',
+        pause: vi.fn(() => {
+          animation.playState = 'paused';
+        }),
+        play: vi.fn(),
+      };
+      return animation;
+    };
+    const trim = transition(clip, 'width');
+    const cursor = transition(stage, 'left');
+    const palette = transition(stage, 'color');
+    const surface = transition(timeline, 'transform');
+    root.current.getAnimations = () => [trim, cursor, palette, surface] as unknown as Animation[];
+    const view = renderHook(({ active }) => useJourneyDirector(root, session, active, false, true), {
+      initialProps: { active: true },
+    });
+    advance(32);
+    advance(settleDelay);
+    expect(view.result.current.section).toBe(4);
+    view.rerender({ active: false });
+    expect(trim.pause).toHaveBeenCalledOnce();
+    expect(cursor.pause).toHaveBeenCalledOnce();
+    expect(palette.pause).not.toHaveBeenCalled();
+    expect(surface.pause).not.toHaveBeenCalled();
+    view.rerender({ active: true });
+    expect(trim.play).toHaveBeenCalledOnce();
+    expect(cursor.play).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it('pins a manual selection and gives a replay its own full duration', () => {
+    const view = enterExamples();
+    advance(exampleDelay - 100);
+    act(() => view.result.current.select(1));
+    advance(60000);
+    expect(view.result.current.step).toBe(1);
+    act(() => view.result.current.replay(2));
+    advance(exampleDelay - 1);
+    expect(view.result.current.step).toBe(0);
+    advance(1);
+    expect(view.result.current.step).toBe(1);
+    view.unmount();
+  });
+
+  it('publishes the pinned edge before the panels measure, even while chapter selection waits for WebKit', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    const { root, session } = setupDirector();
+    const grid = document.createElement('section');
+    grid.className = 'astrid-landing-grid';
+    root.current.prepend(grid);
+    const height = vi.spyOn(grid, 'offsetHeight', 'get').mockReturnValue(844);
+    const edge = () => root.current.style.getPropertyValue('--j-hero-overflow');
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    expect(view.result.current.section).toBe(2);
+    expect(edge()).toBe('');
+
+    vi.stubGlobal('innerWidth', 844);
+    vi.stubGlobal('innerHeight', 390);
+    height.mockReturnValue(881);
+    window.dispatchEvent(new Event('resize'));
+    expect(edge()).toBe('max(0px, 881px - 100svh)');
+
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    height.mockReturnValue(844);
+    window.dispatchEvent(new Event('resize'));
+    expect(edge()).toBe('');
+    view.unmount();
+  });
+
+  it('carries a manual choice through rotation without taking over ordinary scrolling', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 275);
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    vi.stubGlobal('scrollTo', scrollTo);
+    const { root, session } = setupDirector();
+    let layoutHeight = window.innerHeight;
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () => {
+        const top = layoutHeight > 500 ? 200 + i * 1200 : 600 + i * 800;
+        return new DOMRect(0, top - window.scrollY, 390, 800);
+      };
+    });
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    act(() => view.result.current.select(1));
+    function resize(width: number, height: number) {
+      vi.stubGlobal('innerWidth', width);
+      vi.stubGlobal('innerHeight', height);
+      window.dispatchEvent(new Event('resize'));
+      // The first resize frame can still expose the previous CSS layout.
+      advance(16);
+      layoutHeight = height;
+      advance(16);
+    }
+    resize(844, 390);
+    expect(window.scrollY).toBeGreaterThan(600);
+    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    resize(390, 844);
+    expect(window.scrollY).toBeCloseTo(275);
+    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    resize(390, 770);
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+    vi.stubGlobal('scrollY', 0);
+    window.dispatchEvent(new Event('scroll'));
+    advance(32);
+    expect(view.result.current.section).toBe(1);
+    view.unmount();
+  });
+});

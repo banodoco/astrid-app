@@ -24,6 +24,19 @@ function createPublicQueryClient(): QueryClient {
   return new QueryClient({defaultOptions: {queries: {retry: false}}});
 }
 
+// Some WebCodecs implementations emit the string "unspecified" for untagged
+// H.264 frames. The bundled media decoder rejects that value after startup,
+// too late for its own native fallback. Probe the enum, not the user agent.
+function needsNativeVideoPreview(): boolean {
+  if (typeof VideoColorSpace === 'undefined') return false;
+  const unspecified = 'unspecified' as VideoColorPrimaries;
+  try {
+    return new VideoColorSpace({primaries: unspecified}).primaries === unspecified;
+  } catch {
+    return false;
+  }
+}
+
 /** One runtime parent for public preview, timeline, and inspector. */
 export function PublicAstridEditorProvider({
   children,
@@ -35,6 +48,7 @@ export function PublicAstridEditorProvider({
   previewFailureEnabled?: boolean;
 }) {
   const [queryClient] = useState(createPublicQueryClient);
+  const [preferNativeVideo] = useState(needsNativeVideoPreview);
   const hasRouter = useInRouterContext();
   const editor = (
     <EditorRuntimeProvider
@@ -59,7 +73,7 @@ export function PublicAstridEditorProvider({
   return (
     <PublicAstridExampleProvider example={example}>
       <QueryClientProvider client={queryClient}>
-        <PublicPreviewMediaFailureProvider enabled={previewFailureEnabled}>
+        <PublicPreviewMediaFailureProvider enabled={previewFailureEnabled} preferNativeVideo={preferNativeVideo}>
           {hasRouter ? editor : <MemoryRouter initialEntries={['/']}>{editor}</MemoryRouter>}
         </PublicPreviewMediaFailureProvider>
       </QueryClientProvider>

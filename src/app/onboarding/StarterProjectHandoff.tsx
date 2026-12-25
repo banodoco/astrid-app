@@ -6,7 +6,6 @@ import { useRuntimeRequestWait } from '@/integrations/runtime/useRuntimeRequestW
 import { prepareStarterProject, type StarterProjectSelection } from './prepareStarterProject.ts';
 
 export const PENDING_STARTER_PROJECT_KEY = 'astrid:onboarding:pending-project-v1';
-const LAST_PROJECT_KEY = 'astrid:lastOpenedLocalProjectSlug';
 let memoryIntent: string | undefined;
 
 function projectIntent(): string {
@@ -28,10 +27,6 @@ function finishIntent(intentId: string): void {
   if (memoryIntent === intentId) memoryIntent = undefined;
 }
 
-function preferredProject(): string | null {
-  try { return localStorage.getItem(LAST_PROJECT_KEY); } catch { return null; }
-}
-
 /** Mount only inside the connected Runtime gate. The intent is a retry token, never a project ID. */
 export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
   onReady: (selection: StarterProjectSelection) => void;
@@ -48,9 +43,7 @@ export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
     let active = true;
     if (!pending.current) {
       const controller = new AbortController();
-      pending.current = { controller, result: prepareStarterProject({
-        intentId, preferredProjectId: preferredProject(), signal: controller.signal,
-      }) };
+      pending.current = { controller, result: prepareStarterProject({ intentId, signal: controller.signal }) };
     }
     const current = pending.current;
     void current.result.then(selection => {

@@ -17,7 +17,7 @@ function stubRuntime(urls: string[]) {
     urls.push(url);
     const path = new URL(url, 'http://localhost').pathname.replace(/^(\/api\/[^/]+)/, '');
     const body = path === '/v1/health'
-      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: 'instance-gw' }
+      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: 'instance-gw', runtime_session_id: 'session-gw' }
       : path === '/v1/handshake'
         ? { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, session_id: 's', actor_id: 'astrid-product', realm_id: 'realm-gw', scopes: [...RUNTIME_CLIENT_SCOPES], capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }
         : path === '/v1/realm'

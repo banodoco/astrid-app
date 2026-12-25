@@ -195,7 +195,7 @@ function createTransport(options: {
     if (method === 'GET' && path === `/v1/tasks/task-r3?expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json(task) };
     }
-    if (method === 'GET' && path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/tasks?limit=1&cursor=tasks-2`) {
+    if (method === 'GET' && path === `/v1/projects/${encodeURIComponent(PROJECT_ID)}/tasks?limit=1&cursor=tasks-2&expected_authority=${EXPECTED_HISTORY_AUTHORITY_QUERY}`) {
       return { status: 200, headers: {}, body: json({ items: [task], next_cursor: 'tasks-3' }) };
     }
     if (method === 'POST' && path === `/v1/managed-outputs/${MANAGED_OUTPUT_ASSOCIATION_ID}/export`) {

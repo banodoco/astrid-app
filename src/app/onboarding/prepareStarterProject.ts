@@ -15,8 +15,10 @@ function validProject(project: Project): boolean {
     && typeof project.slug === 'string' && project.slug.length > 0 && typeof project.name === 'string';
 }
 
-function existingProject(projects: Project[], preferredId?: string | null): Project | undefined {
-  return projects.find(project => project.project_id === preferredId || project.slug === preferredId)
+/** The project the Runtime has open is the durable resume preference; a workspace without one
+ * follows the newest project. The retired browser copy is never consulted. */
+function existingProject(projects: Project[], openProjectId: string | null): Project | undefined {
+  return projects.find(project => project.project_id === openProjectId)
     ?? [...projects].sort((left, right) => {
       const leftTime = Date.parse(left.created_at) || 0;
       const rightTime = Date.parse(right.created_at) || 0;
@@ -41,12 +43,10 @@ async function readTimelines(client: AstridRuntimeClient, projectId: string): Pr
  * create response: discover the same intent's project before attempting another mutation. */
 export async function prepareStarterProject({
   intentId,
-  preferredProjectId,
   signal,
   client = new AstridRuntimeClient({ signal }),
 }: {
   intentId: string;
-  preferredProjectId?: string | null;
   client?: AstridRuntimeClient;
   signal?: AbortSignal;
 }): Promise<StarterProjectSelection> {
@@ -61,7 +61,9 @@ export async function prepareStarterProject({
   const projects = discovered.filter(project => !project.archived);
   let project = projects.find(item => item.metadata?.[STARTER_PROJECT_INTENT_METADATA] === intentId);
   if (!project && projects.length) {
-    const selected = existingProject(projects, preferredProjectId)!;
+    // A failing selection read never blocks setup; the newest project is the fallback.
+    const openProjectId = await client.currentWorkspaceProjectId().catch(() => null);
+    const selected = existingProject(projects, openProjectId)!;
     const timelines = await readTimelines(client, selected.project_id);
     signal?.throwIfAborted();
     // Existing projects are kept; the editor creates a first timeline when one is missing.

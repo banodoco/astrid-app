@@ -583,11 +583,20 @@ export class AstridRuntimeClient {
    * flight are shared, never results, and a mutation drops them, so a read that
    * starts after a write always reaches the Runtime. Each caller owns its result.
    */
-  private coalescedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+  private coalescedRead<T>(
+    key: string,
+    read: (client: WorkspaceClient, authority: AppStateAuthority | undefined) => Promise<T>,
+    document = false,
+  ): Promise<T> {
     const { inflight } = this.slot;
     const running = inflight.get(key) as Promise<T> | undefined;
     if (running) return running.then((value) => structuredClone(value));
-    const request: Promise<T> = this.withSession(read).finally(() => {
+    // A document read carries the frozen authority to the receiver; the other
+    // callers only share the request and read the session they were opened on.
+    const request: Promise<T> = (document
+      ? this.withDocumentSession(read)
+      : this.withSession(() => read(this.client, undefined))
+    ).finally(() => {
       if (inflight.get(key) === request) inflight.delete(key);
     });
     inflight.set(key, request);
@@ -868,16 +877,16 @@ export class AstridRuntimeClient {
   }
 
   async listProjects(): Promise<Project[]> {
-    return this.coalescedRead('projects', async () => {
+    return this.coalescedRead('projects', async (client, authority) => {
       const projects: Project[] = [];
       let cursor: string | undefined;
       do {
-        const page = await this.client.listProjects(cursor, 200);
+        const page = await client.listProjects(cursor, 200, authority);
         projects.push(...page.items);
         cursor = page.next_cursor ?? undefined;
       } while (cursor !== undefined);
       return projects;
-    });
+    }, true);
   }
 
   async getProject(projectId: string): Promise<Project> {
@@ -903,6 +912,25 @@ export class AstridRuntimeClient {
 
   async currentProject(): Promise<Record<string, unknown>> {
     return this.withSession(() => this.client.currentProject());
+  }
+
+  /** The project this workspace has open, or null when it has none. The Runtime selection is the
+   * only durable resume home: a caller keeps no browser copy of its own to fall back to. */
+  async currentWorkspaceProjectId(): Promise<string | null> {
+    return this.withSession(async ({ handshake }) => {
+      let selection: unknown;
+      try {
+        selection = await this.client.currentProject();
+      } catch (error) {
+        // No selection is a normal answer; every other failure belongs to the caller.
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+      const parsed = workspaceProjectSelectionSchema.safeParse(selection);
+      if (!parsed.success || parsed.data.actor_id !== handshake.actor_id
+        || parsed.data.project.realm_id !== handshake.realm_id) return null;
+      return parsed.data.project.archived === true ? null : parsed.data.project.project_id;
+    });
   }
 
   /** The caller owns one key per logical reset, including every retry. */
@@ -936,16 +964,16 @@ export class AstridRuntimeClient {
   }
 
   async listTimelines(projectId: string): Promise<Record<string, unknown>[]> {
-    return this.coalescedRead(JSON.stringify(['timelines', projectId]), async () => {
+    return this.coalescedRead(JSON.stringify(['timelines', projectId]), async (client, authority) => {
       const timelines: Record<string, unknown>[] = [];
       let cursor: string | undefined;
       do {
-        const page = await this.client.listTimelines(projectId, cursor, 200);
+        const page = await client.listTimelines(projectId, cursor, 200, authority);
         timelines.push(...page.items);
         cursor = page.next_cursor ?? undefined;
       } while (cursor !== undefined);
       return timelines;
-    });
+    }, true);
   }
 
   async renameTimeline(
@@ -1122,7 +1150,7 @@ export class AstridRuntimeClient {
   }
 
   async getProjectTimeline(projectId: string, timelineId: string): Promise<Record<string, unknown>> {
-    return this.coalescedRead(JSON.stringify(['timeline', projectId, timelineId]), () => this.client.getProjectTimeline(projectId, timelineId));
+    return this.coalescedRead(JSON.stringify(['timeline', projectId, timelineId]), (client) => client.getProjectTimeline(projectId, timelineId));
   }
 
   /**
@@ -1135,8 +1163,8 @@ export class AstridRuntimeClient {
     timelineId: string,
     options: Record<string, unknown> = {},
   ): Promise<TimelineInspectionResult> {
-    return this.coalescedRead(JSON.stringify(['inspect', projectId, timelineId, options]), async () => {
-      const result = await this.client.inspectTimeline(projectId, timelineId, options);
+    return this.coalescedRead(JSON.stringify(['inspect', projectId, timelineId, options]), async (client) => {
+      const result = await client.inspectTimeline(projectId, timelineId, options);
       return result as unknown as TimelineInspectionResult;
     });
   }
@@ -1212,7 +1240,7 @@ export class AstridRuntimeClient {
   }
 
   async getProjectParentCompositionRevision(projectId: string, timelineId: string, revision: string): Promise<Record<string, unknown>> {
-    return this.coalescedRead(JSON.stringify(['composition', projectId, timelineId, revision]), () => this.client.getProjectParentCompositionRevision(projectId, timelineId, revision));
+    return this.coalescedRead(JSON.stringify(['composition', projectId, timelineId, revision]), (client) => client.getProjectParentCompositionRevision(projectId, timelineId, revision));
   }
 
   async listProjectParentCompositionRevisions(projectId: string, timelineId: string, cursor?: string, limit = 50): Promise<Page<Record<string, unknown>>> {
@@ -1234,11 +1262,11 @@ export class AstridRuntimeClient {
   }
 
   async getProjectShotRevision(projectId: string, shotId: string, revision: string): Promise<Record<string, unknown>> {
-    return this.coalescedRead(JSON.stringify(['shot', projectId, shotId, revision]), () => this.client.getProjectShotRevision(projectId, shotId, revision));
+    return this.coalescedRead(JSON.stringify(['shot', projectId, shotId, revision]), (client) => client.getProjectShotRevision(projectId, shotId, revision));
   }
 
   async getProjectTimelineRevision(projectId: string, timelineId: string, revision: string): Promise<Record<string, unknown>> {
-    return this.coalescedRead(JSON.stringify(['timeline-rev', projectId, timelineId, revision]), () => this.client.getProjectTimelineRevision(projectId, timelineId, revision));
+    return this.coalescedRead(JSON.stringify(['timeline-rev', projectId, timelineId, revision]), (client) => client.getProjectTimelineRevision(projectId, timelineId, revision));
   }
 
   async updateTimelineDocument(
@@ -1343,17 +1371,19 @@ export class AstridRuntimeClient {
   }
 
   async listProjectTasks(projectId: string, cursor?: string, limit = 50): Promise<Page<Task>> {
-    return this.withSession(() => this.client.listProjectTasks(projectId, cursor, limit));
+    return this.withDocumentSession((client, authority) =>
+      client.listProjectTasks(projectId, cursor, limit, undefined, undefined, authority));
   }
 
-  /** Read the global event feed through the restart-fenced Runtime session. */
+  /** Read the global event feed through the frozen Runtime document session. */
   async listEvents(cursor?: string, fromLatest = false): Promise<Page<Event>> {
-    return this.withSession(() => this.client.listEvents(cursor, 50, undefined, fromLatest ? 'latest' : undefined));
+    return this.withDocumentSession((client, authority) =>
+      client.listEvents(cursor, 50, undefined, fromLatest ? 'latest' : undefined, authority));
   }
 
   /** Read lifecycle events for one task without exposing raw event payloads to callers. */
   async listTaskEvents(taskId: string, cursor?: string, limit = 50): Promise<Page<Event>> {
-    return this.withSession(() => this.client.listEvents(cursor, limit, taskId));
+    return this.withDocumentSession((client, authority) => client.listEvents(cursor, limit, taskId, undefined, authority));
   }
 
   async cancelTask(taskId: string, admissionKey: string, expectedVersion?: number): Promise<MutationResult<Task>> {

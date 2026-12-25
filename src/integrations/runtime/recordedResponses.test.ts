@@ -15,6 +15,11 @@ import { ApiError, WorkspaceClient, type Transport } from './generated.ts';
 const TASK_ID = PLACEHOLDER_VALUES.task_id;
 const PROJECT_ID = PLACEHOLDER_VALUES.project_id;
 const ERROR_CASES = ['not_found_404', 'validation_error_422', 'invalid_cursor_400'] as const;
+/** The event feed is a bound project-scoped read, so the recorded bytes are read under a frozen authority. */
+const RECORDED_AUTHORITY = Object.freeze({
+  actor_id: 'actor-recorded', realm_id: 'realm-recorded',
+  runtime_instance_id: 'instance-recorded', runtime_session_id: 'session-recorded',
+});
 
 /** A WorkspaceClient whose transport answers with `fixture`; `sent` records what the client asked for. */
 function clientAnswering(fixture: RecordedResponse) {
@@ -78,9 +83,12 @@ describe('generated WorkspaceClient parses real success responses', () => {
     const { client, sent } = clientAnswering(fixture);
     const cursor = new URL(fixture.request.path, 'http://x').searchParams.get('cursor') ?? undefined;
 
-    const page = await client.listEvents(cursor, 2);
+    const page = await client.listEvents(cursor, 2, undefined, undefined, RECORDED_AUTHORITY);
 
-    expect(sent[0]).toMatchObject({ method: 'GET', path: fixture.request.path });
+    expect(sent[0]).toMatchObject({
+      method: 'GET',
+      path: `${fixture.request.path}&expected_authority=${encodeURIComponent(JSON.stringify(RECORDED_AUTHORITY))}`,
+    });
     expect(page).toEqual(fixture.body);
     expect(page.items.length).toBeGreaterThan(0);
   });
@@ -176,7 +184,7 @@ describe('the App classifies real error responses', () => {
     const operation = name === 'not_found_404'
       ? client.getTask('task-does-not-exist')
       : name === 'invalid_cursor_400'
-        ? client.listEvents('not-a-cursor')
+        ? client.listEvents('not-a-cursor', 50, undefined, undefined, RECORDED_AUTHORITY)
         : client.admitTask(fixture.request.body as Parameters<WorkspaceClient['admitTask']>[0], 'task');
 
     const error = await caught(operation);

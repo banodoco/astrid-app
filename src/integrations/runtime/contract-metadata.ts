@@ -36,6 +36,9 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   // R18 Stage-2: the merged Runtime (S35 authority plus the Release 18 main-line
   // clip-render and Plan 38 work); Timeline ABI and component manifest are unchanged.
   'sha256:efe30411108eee342fd332885ee12e29420d0fa15a3b5aecd77cc3638184d62f',
+  // S35-2b3 binds the Runtime-canonical enumeration and lifecycle-event reads to the
+  // frozen document authority; Timeline ABI and component manifest are unchanged.
+  'sha256:3b29649468d8f7efb220b45bf43798e0cfe39caa1f6eacd458a20fda3981a5f2',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

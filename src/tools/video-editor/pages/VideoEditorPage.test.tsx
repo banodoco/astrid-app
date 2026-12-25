@@ -21,7 +21,6 @@ import {
   vi,
 } from "vitest";
 import VideoEditorPage, {
-  LAST_OPENED_PROJECT_STORAGE_KEY,
   VIDEO_EDITOR_SWIPE_LOCK_CLASS,
 } from "@/tools/video-editor/pages/VideoEditorPage.tsx";
 import {
@@ -35,7 +34,7 @@ import type {
   RuntimeDataProvider,
   RuntimeDataProviderOptions,
 } from "@/integrations/runtime/dataProvider.ts";
-import type { Transport } from "@/integrations/runtime/generated.ts";
+import type { RequestBody, Transport } from "@/integrations/runtime/generated.ts";
 import {
   RUNTIME_SCHEMA_DIGEST,
   RUNTIME_TARGETED_EXECUTION_CAPABILITY,
@@ -65,6 +64,11 @@ import {
 } from "@/tools/video-editor/tour/timeline/editorTourSlot.tsx";
 
 import { runtimeFixture } from "@/test/fakeWorkspaceRuntime.ts";
+import {
+  FAKE_RUNTIME_ACTOR_ID,
+  FAKE_RUNTIME_INSTANCE_ID,
+  FAKE_RUNTIME_REALM_ID,
+} from "@/test/fakeRuntimeIdentity.mjs";
 
 const browserStorage = new Map<string, string>();
 const localStorageFixture: Storage = {
@@ -553,6 +557,80 @@ function ChatScopeProbe() {
   );
 }
 
+/** The browser key this page stopped keeping: the Runtime selection is the one resume home. */
+const RETIRED_PROJECT_KEY = "astrid:lastOpenedLocalProjectSlug";
+const SELECTED_AT = "2026-09-11T00:00:00Z";
+
+/**
+ * The Runtime behind the page: its local workbench negotiation plus the one
+ * workspace project selection. Reads and writes are recorded, so a test sees
+ * the page publish the open project instead of keeping a browser copy.
+ */
+function stubRuntimeSelection(openProjectId: string | null = null) {
+  const fixture = runtimeFixture();
+  const writes: string[] = [];
+  const reads: string[] = [];
+  const selection = (projectId: string) => ({
+    actor_id: FAKE_RUNTIME_ACTOR_ID,
+    scope: "workspace",
+    project: {
+      project_id: projectId,
+      realm_id: FAKE_RUNTIME_REALM_ID,
+      slug: projectId,
+      name: projectId,
+      metadata: {},
+      version: 1,
+      created_at: SELECTED_AT,
+      updated_at: SELECTED_AT,
+      archived: false,
+    },
+    updated_at: SELECTED_AT,
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === "/runtime-config/v1/workspace.json") {
+        return Response.json(
+          {
+            schemaVersion: 1,
+            endpoint: window.location.origin,
+            actorId: FAKE_RUNTIME_ACTOR_ID,
+            realmId: FAKE_RUNTIME_REALM_ID,
+            runtimeInstanceId: FAKE_RUNTIME_INSTANCE_ID,
+          },
+          { headers: { "x-astrid-local-workspace-origin": url.origin } },
+        );
+      }
+      const path = url.pathname.slice("/api/runtime".length) + url.search;
+      if (path === "/v1/projects/selection") {
+        if ((init?.method ?? "GET") === "PUT") {
+          open = JSON.parse(
+            new TextDecoder().decode(init?.body as Uint8Array),
+          ).project;
+          writes.push(open!);
+          return Response.json({ data: selection(open!), receipt: {} });
+        }
+        reads.push(url.search);
+        return open
+          ? Response.json(selection(open))
+          : Response.json(
+              { code: "not_found", message: "no project is selected" },
+              { status: 404 },
+            );
+      }
+      const reply = await fixture.transport(
+        init?.method ?? "GET",
+        path,
+        (init?.headers ?? {}) as Record<string, string>,
+        init?.body as RequestBody,
+      );
+      return new Response(new Uint8Array(reply.body), reply);
+    }),
+  );
+  return { reads, writes, openProject: () => open };
+}
+
 function renderPage(initialEntry: string, withChatScope = false) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -1030,6 +1108,7 @@ describe("VideoEditorPage", () => {
   });
 
   it("publishes canonical Runtime project chat scope before any timeline exists and updates it on dropdown selection", async () => {
+    const runtime = stubRuntimeSelection("runtime-p1");
     state.discovery.timelines = [];
     state.discovery.timelinesLoading = true;
     state.discovery.projects = [
@@ -1067,93 +1146,93 @@ describe("VideoEditorPage", () => {
         timelineId: null,
       }),
     );
-    expect(
-      window.localStorage.getItem(LAST_OPENED_PROJECT_STORAGE_KEY),
-    ).toBe("runtime-p2");
+    // The page reads the selection from the Runtime and keeps no browser copy of its own.
+    expect(runtime.reads.length).toBeGreaterThan(0);
+    expect(runtime.writes).not.toContain("runtime-p1");
+    expect(window.localStorage.getItem(RETIRED_PROJECT_KEY)).toBeNull();
     expect(state.runtimeCtor).not.toHaveBeenCalled();
   });
 
-  it("restores the last opened project after discovery completes", async () => {
+  it("restores the project the Runtime has open after discovery completes", async () => {
+    stubRuntimeSelection("last-opened-project");
     state.discovery.projects = [
       {
+        project_id: "newest-project",
         slug: "newest-project",
         name: "Newest project",
         created_at: "2026-10-13T10:00:00Z",
       },
       {
+        project_id: "last-opened-project",
         slug: "last-opened-project",
         name: "Last opened project",
         created_at: "2026-10-10T10:00:00Z",
       },
     ];
-    window.localStorage.setItem(
-      LAST_OPENED_PROJECT_STORAGE_KEY,
-      "last-opened-project",
-    );
 
     renderPage("/tools/video-editor");
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("combobox", { name: "Select project" }),
-      ).toHaveTextContent("Last opened project"),
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("combobox", { name: "Select project" }),
+        ).toHaveTextContent("Last opened project"),
+      { timeout: 3000 },
     );
+    expect(window.localStorage.getItem(RETIRED_PROJECT_KEY)).toBeNull();
   });
 
-  it('resumes a canonical project ID before another project with a colliding slug', async () => {
+  it('resumes the canonical project ID the Runtime names before another project with a colliding slug', async () => {
+    stubRuntimeSelection('remembered-id');
     state.discovery.projects = [
       { project_id: 'other-id', slug: 'remembered-id', name: 'Colliding alias' },
       { project_id: 'remembered-id', slug: 'remembered-slug', name: 'Remembered project' },
     ];
-    window.localStorage.setItem(LAST_OPENED_PROJECT_STORAGE_KEY, 'remembered-id');
     renderPage('/tools/video-editor');
 
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Select project' })).toHaveTextContent('Remembered project'));
     expect(state.runtimeCtor).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'remembered-id' }));
   });
 
-  it("falls back from a stale project preference to the newest project", async () => {
+  it("falls back from a Runtime selection that names no discoverable project to the newest project", async () => {
+    stubRuntimeSelection("deleted-project");
     state.discovery.projects = [
       {
+        project_id: "older-project",
         slug: "older-project",
         name: "Older project",
         created_at: "2026-10-10T10:00:00Z",
       },
       {
+        project_id: "newest-project",
         slug: "newest-project",
         name: "Newest project",
         created_at: "2026-10-13T10:00:00Z",
       },
     ];
-    window.localStorage.setItem(
-      LAST_OPENED_PROJECT_STORAGE_KEY,
-      "deleted-project",
-    );
 
     renderPage("/tools/video-editor");
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("combobox", { name: "Select project" }),
-      ).toHaveTextContent("Newest project"),
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("combobox", { name: "Select project" }),
+        ).toHaveTextContent("Newest project"),
+      { timeout: 3000 },
     );
-    expect(
-      window.localStorage.getItem(LAST_OPENED_PROJECT_STORAGE_KEY),
-    ).toBe("newest-project");
+    expect(window.localStorage.getItem(RETIRED_PROJECT_KEY)).toBeNull();
   });
 
   it("keeps an explicit canonical project URL authoritative and reports an unknown project", async () => {
+    const runtime = stubRuntimeSelection("stored-project");
     state.discovery.projects = [
       {
+        project_id: "stored-project",
         slug: "stored-project",
         name: "Stored project",
         created_at: "2026-10-13T10:00:00Z",
       },
     ];
-    window.localStorage.setItem(
-      LAST_OPENED_PROJECT_STORAGE_KEY,
-      "stored-project",
-    );
 
     renderPage("/tools/video-editor?project=missing-project");
 
@@ -1163,18 +1242,15 @@ describe("VideoEditorPage", () => {
     expect(
       screen.getByRole("combobox", { name: "Select project" }),
     ).toHaveTextContent("Project unavailable");
-    expect(
-      window.localStorage.getItem(LAST_OPENED_PROJECT_STORAGE_KEY),
-    ).toBe("stored-project");
+    // The unknown project is never published to the Runtime, and no browser copy is written.
+    expect(runtime.writes).toEqual([]);
+    expect(window.localStorage.getItem(RETIRED_PROJECT_KEY)).toBeNull();
   });
 
   it("keeps an explicit canonical project over a different stored project during discovery", async () => {
+    const runtime = stubRuntimeSelection("stored-project");
     state.discovery.projects = [];
     state.runtimeDiscovery.projectsPending = true;
-    window.localStorage.setItem(
-      LAST_OPENED_PROJECT_STORAGE_KEY,
-      "stored-project",
-    );
 
     const view = renderPage(
       "/tools/video-editor?project=explicit-project",
@@ -1186,11 +1262,13 @@ describe("VideoEditorPage", () => {
     state.runtimeDiscovery.projectsPending = false;
     state.discovery.projects = [
       {
+        project_id: "stored-project",
         slug: "stored-project",
         name: "Stored project",
         created_at: "2026-10-14T10:00:00Z",
       },
       {
+        project_id: "explicit-project",
         slug: "explicit-project",
         name: "Explicit project",
         created_at: "2026-10-10T10:00:00Z",
@@ -1203,9 +1281,11 @@ describe("VideoEditorPage", () => {
         screen.getByRole("combobox", { name: "Select project" }),
       ).toHaveTextContent("Explicit project"),
     );
-    expect(
-      window.localStorage.getItem(LAST_OPENED_PROJECT_STORAGE_KEY),
-    ).toBe("explicit-project");
+    // Only the URL's project is published, and the page keeps no browser copy.
+    await waitFor(() =>
+      expect(runtime.writes).toEqual(["explicit-project"]),
+    );
+    expect(window.localStorage.getItem(RETIRED_PROJECT_KEY)).toBeNull();
   });
 
 

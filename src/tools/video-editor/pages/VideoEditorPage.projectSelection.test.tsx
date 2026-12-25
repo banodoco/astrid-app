@@ -41,6 +41,9 @@ vi.mock('../contexts/VideoEditorProvider.tsx', () => ({
 vi.mock('../components/AstridVideoEditorShell.tsx', () => ({
   AstridVideoEditorShell: () => <div>Editor mounted</div>,
 }));
+vi.mock('@/shared/components/AppHeader.tsx', () => ({
+  AppHeader: () => <div data-testid="app-header" />,
+}));
 
 const SELECTION_ROUTE = '/v1/projects/selection';
 const SELECTED_AT = '2026-09-11T00:00:00Z';
@@ -113,6 +116,22 @@ function openEditor(projectId = 'project-one') {
   );
   expect(screen.getByText('Editor mounted')).toBeInTheDocument();
   return view;
+}
+
+/** Observes the project the page put in the URL, which is the selection it opened. */
+function SelectionProbe() {
+  const [params] = useSearchParams();
+  return <output data-testid="url-project">{params.get('project') ?? ''}</output>;
+}
+
+function openEditorWithoutProject() {
+  return render(
+    <MemoryRouter initialEntries={['/tools/video-editor?timeline=timeline-one']}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <SelectionProbe />
+      <VideoEditorPage />
+    </MemoryRouter>,
+  );
 }
 
 async function settleSelection() {
@@ -282,5 +301,29 @@ describe('VideoEditorPage workspace project selection', () => {
 
     expect(readSelection).not.toHaveBeenCalled();
     expect(writes).toEqual([{ project: 'project-one', scope: 'workspace', key: expect.any(String) }]);
+  });
+
+  it('opens the project the Runtime has selected when the URL carries none', async () => {
+    const { writes, readSelection } = setupRuntime('project-two');
+    openEditorWithoutProject();
+    await settleSelection();
+    await settleSelection();
+
+    expect(readSelection).toHaveBeenCalled();
+    expect(screen.getByTestId('url-project')).toHaveTextContent('project-two');
+    // The Runtime already had this project open: the page resumes it without a mutation.
+    expect(writes).toEqual([]);
+    expect(window.localStorage.getItem('astrid:lastOpenedLocalProjectSlug')).toBeNull();
+  });
+
+  it('opens the newest project and publishes it when the Runtime has no selection', async () => {
+    const { writes } = setupRuntime();
+    openEditorWithoutProject();
+    await settleSelection();
+    await settleSelection();
+
+    expect(screen.getByTestId('url-project')).toHaveTextContent('project-one');
+    expect(writes).toEqual([{ project: 'project-one', scope: 'workspace', key: expect.any(String) }]);
+    expect(window.localStorage.getItem('astrid:lastOpenedLocalProjectSlug')).toBeNull();
   });
 });

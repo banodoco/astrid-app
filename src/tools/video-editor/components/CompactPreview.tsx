@@ -1,17 +1,20 @@
 import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection.ts';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { ExternalLink, Plus } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { Slider } from '@/shared/components/ui/slider.tsx';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { getTimelineDurationInFrames } from '@/tools/video-editor/lib/config-utils.ts';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
+import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
 import {
   useTimelineChromeContext,
   useTimelineEditorData,
   useTimelinePlaybackContext,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { useOptionalPanelSlot } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { resolveCanonicalComposition } from '@/tools/video-editor/data/canonicalCompositionState.ts';
 
@@ -36,7 +39,17 @@ export function CompactPreviewCore({ timelineId, onCreateTimeline, onOpenEditor 
   }), [hasShotClips, resolvedConfig, runtime]);
   const previewConfig = compositionResolution.config;
   const { saveStatus } = useTimelineChromeContext();
-  const { previewRef, playerContainerRef, currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  const { currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  // The compact surface hosts one player: it is the focused panel, so its frames
+  // drive the shared timeline playhead and timecode (Plan 24 RS1.7).
+  useStandalonePreviewPanelFocus();
+  // The compact surface is its own panel: it owns its player handles, and
+  // keeps local ones when it renders outside a registry.
+  const panelSlot = useOptionalPanelSlot(PANEL_PREVIEW_MAIN);
+  const localPreviewRef = useRef<PreviewHandle>(null);
+  const localPlayerContainerRef = useRef<HTMLDivElement>(null);
+  const previewRef = panelSlot?.previewRef ?? localPreviewRef;
+  const playerContainerRef = panelSlot?.playerContainerRef ?? localPlayerContainerRef;
 
   const totalSeconds = useMemo(() => {
     if (!previewConfig) {
@@ -84,7 +97,7 @@ export function CompactPreviewCore({ timelineId, onCreateTimeline, onOpenEditor 
             ref={previewRef}
             config={previewConfig}
             compact
-            onTimeUpdate={onPreviewTimeUpdate}
+            onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
             playerContainerRef={playerContainerRef}
           />
         </div>

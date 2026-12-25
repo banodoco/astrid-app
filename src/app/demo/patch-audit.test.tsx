@@ -1,12 +1,26 @@
 import {act,waitFor} from '@testing-library/react';
 import {expect,it,vi} from 'vitest';
-import {forwardRef,useEffect} from 'react';
 import {useTimelineStoreApi} from '@/tools/video-editor/hooks/timelineStore.ts';
 import {mountAstridDemo} from './index.tsx';
 const player=vi.hoisted(()=>({play(){},pause(){},seek(){}}));
 let store:ReturnType<typeof useTimelineStoreApi>;
-vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx',()=>({RemotionPreview:forwardRef(()=>null)}));
-vi.mock('@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx',()=>({TimelineEditorCoreBody:()=>{store=useTimelineStoreApi();useEffect(()=>{store.getState().playback.previewRef.current=player as never;return()=>{store.getState().playback.previewRef.current=null;};},[]);return null;}}));
+vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx',async()=>{
+ const React=await import('react');
+ const {DemoPreviewCaptureContext}=await import('@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts');
+ // Stand-in panel preview: publishes its player handle to the demo capture
+ // bridge, which the controller drives (Plan 24 LW-2 §7).
+ return {RemotionPreview:React.forwardRef(function MockRemotionPreview(){
+  const slot=React.useContext(DemoPreviewCaptureContext);
+  React.useLayoutEffect(()=>{
+   if(!slot)return;
+   const capture={previewRef:{current:player as never},observe:()=>null,flush:()=>false};
+   slot.current=capture as never;
+   return()=>{slot.current=null;};
+  },[slot]);
+  return null;
+ })};
+});
+vi.mock('@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx',()=>({TimelineEditorCoreBody:()=>{store=useTimelineStoreApi();return null;}}));
 it('reports actual applied, duplicate, conflict and failed outcomes only when opted in',async()=>{
  const container=document.createElement('div');document.body.appendChild(container);
  let mount:ReturnType<typeof mountAstridDemo>;

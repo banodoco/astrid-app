@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PanelRenderProps } from '@astrid/editor-sdk';
-import { ExtensionPanelHost, placePanelNode } from './ExtensionPanelHost';
+import { ExtensionPanelHost } from './ExtensionPanelHost';
+import { placePanelNode } from './placePanelNode';
 import type { VideoEditorPanelDescriptor } from './extensionSurface';
 
 vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({

@@ -3,6 +3,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkManifest } from './pin.mjs';
 
+// Only the hexadecimal spelling of a valid schema digest is insignificant (the same rule as pin.mjs and release-guard.mjs on release/17/main).
+const normalizeSchemaDigest = (value) => (typeof value === 'string' && /^sha256:[0-9a-fA-F]{64}$/.test(value) ? value.toLowerCase() : value);
+
 const fields = [
   ['agent.sha', (manifest) => manifest?.agent?.sha],
   ['runtime.sha', (manifest) => manifest?.runtime?.sha],
@@ -31,7 +34,8 @@ export function servedMismatches(expected, actual, deployedSha) {
   const manifestMismatches = fields.flatMap(([name, value]) => {
     const expectedValue = value(expected.manifest);
     const actualValue = value(actual.manifest);
-    if (expectedValue === actualValue) return [];
+    if (expectedValue === actualValue || (name === 'runtime.schema_digest'
+      && normalizeSchemaDigest(expectedValue) === normalizeSchemaDigest(actualValue))) return [];
     return [`${name}: deployed ${deployedSha} public value ${display(expectedValue)}, served value ${display(actualValue)}`];
   });
   const bootstrapMismatches = bootstrapNames.flatMap((name) => {

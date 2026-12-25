@@ -617,6 +617,7 @@
         "TimelineShaderSummary",
         "TimelineSnapshot",
         "TimelineSourceRefSummary",
+        "TimelineSurfaceView",
         "TimelineTrackSummary",
         "TimelineTransitionSummary",
         "TimelineVersionConflictError",

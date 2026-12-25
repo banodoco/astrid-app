@@ -1,7 +1,7 @@
 import { resolveTrackTransform } from '@banodoco/timeline-composition';
 import { getAdmittedElementReadiness, admittedElementFailure, isLegacyElementRef, LEGACY_ELEMENT_REASON, getAdmittedElementSelection, subscribeAdmittedElements } from '../runtime/admitted-elements';
 import { AbsoluteFill, Sequence, useCurrentFrame, useRemotionEnvironment, useVideoConfig } from 'remotion';
-import { Component, createContext, memo, useContext, useMemo, useSyncExternalStore, type ComponentType, type FC, type ReactNode } from 'react';
+import { Component, memo, useContext, useMemo, useSyncExternalStore, type ComponentType, type FC, type ReactNode } from 'react';
 import type { DataProvider } from '@/tools/video-editor/data/DataProvider.ts';
 import { getAudioTracks, getVisualTracks } from '@/tools/video-editor/lib/editor-utils.ts';
 import { getClipDurationInFrames, getTimelineDurationInFrames, resolveTimelineConfig, secondsToFrames } from '@/tools/video-editor/lib/config-utils.ts';
@@ -39,7 +39,8 @@ import {
   useTheme,
   type RuntimeTheme,
 } from '@banodoco/timeline-composition/theme-api';
-import { requireAstridElementHost, type AstridElementHost, type AstridDynamicSequenceEntry as DynamicSequenceComponentEntry } from '@/tools/video-editor/runtime/astrid-element-host.ts';
+import { AstridElementHostContext, requireAstridElementHost, resolveHostComponent, type AstridElementHost, type AstridDynamicSequenceEntry as DynamicSequenceComponentEntry } from '@/tools/video-editor/runtime/astrid-element-host.ts';
+import { AgentToolBoundary } from '@/tools/video-editor/runtime/agentToolContainment.tsx';
 import { useSequenceComponentRegistrySnapshot } from '@/tools/video-editor/sequences/SequenceComponentRegistryContext.tsx';
 import { useClipTypeRegistrySnapshot } from '@/tools/video-editor/clip-types/ClipTypeRegistryContext.tsx';
 import type {
@@ -66,12 +67,7 @@ import { resolveEndSpanningLayerPreviewParams } from '@/tools/video-editor/seque
 import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
 
-const AstridElementHostContext = createContext<AstridElementHost | null>(null);
 const useAstridElementHost = () => requireAstridElementHost(useContext(AstridElementHostContext));
-const resolveHostComponent = (host: AstridElementHost, ref: NonNullable<ResolvedTimelineClip['elementRef']>) => (
-  host.descriptors.some(entry => entry.id === ref.id && entry.kind === ref.kind && entry.packId === ref.packId && entry.revision === ref.revision)
-    ? host.resolveComponent(ref.id, ref.kind, ref.packId, ref.revision) : undefined
-);
 
 // EFFECT_REGISTRY dispatch.
 //
@@ -422,13 +418,23 @@ const AstridEffectPreviewSequence: FC<{
     >
       <ThemeProvider value={theme}>
         <ElementClipEffects clip={clip} fps={fps}>
-          <Component
-            clip={clip}
-            params={params}
-            theme={theme}
-            fps={fps}
-            assetEntry={resolveAstridComponentAssetEntry(assetEntry)}
-          />
+          {/* An admitted build that throws while rendering is contained here and reverted in one click. */}
+          {ref ? (
+            <AgentToolBoundary
+              toolRef={{ packId: ref.packId ?? '', kind: ref.kind, id: ref.id }}
+              revision={ref.revision}
+              Component={Component}
+              componentProps={{ clip, params, theme, fps, assetEntry: resolveAstridComponentAssetEntry(assetEntry) }}
+            />
+          ) : (
+            <Component
+              clip={clip}
+              params={params}
+              theme={theme}
+              fps={fps}
+              assetEntry={resolveAstridComponentAssetEntry(assetEntry)}
+            />
+          )}
         </ElementClipEffects>
       </ThemeProvider>
     </Sequence>
@@ -443,8 +449,9 @@ const AstridAnimationPreviewSequence: FC<{
   predecessor?: ResolvedTimelineClip | null;
 }> = ({ clip, track, fps, theme, predecessor }) => {
   const host = useAstridElementHost();
-  const Component = clip.elementRef
-    ? resolveHostComponent(host, clip.elementRef)
+  const ref = clip.elementRef;
+  const Component = ref
+    ? resolveHostComponent(host, ref)
     : undefined;
   const { from, effectiveDuration } = clipSequenceTiming(clip, fps, predecessor);
   if (!Component) return null;
@@ -456,19 +463,25 @@ const AstridAnimationPreviewSequence: FC<{
       premountFor={previewPremountFor(fps)}
     >
       <ThemeProvider value={theme}>
-        <Component
-          clip={clip}
-          params={clip.params ?? {}}
-          theme={theme}
-          fps={fps}
-          children={(
-            <VisualClip
-              clip={clip}
-              track={track}
-              fps={fps}
-              predecessor={predecessor}
-            />
-          )}
+        {/* An admitted build that throws while rendering is contained here and reverted in one click. */}
+        <AgentToolBoundary
+          toolRef={{ packId: ref.packId ?? '', kind: ref.kind, id: ref.id }}
+          revision={ref.revision}
+          Component={Component}
+          componentProps={{
+            clip,
+            params: clip.params ?? {},
+            theme,
+            fps,
+            children: (
+              <VisualClip
+                clip={clip}
+                track={track}
+                fps={fps}
+                predecessor={predecessor}
+              />
+            ),
+          }}
         />
       </ThemeProvider>
     </Sequence>

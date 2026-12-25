@@ -2,9 +2,9 @@ import { useDataLanes } from '@/tools/video-editor/data-kinds/useDataLanes.ts';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors';
 import { useDataKindRegistrySnapshot } from '@/tools/video-editor/data-kinds/DataKindRegistryContext.tsx';
 // Layer map & invariants: docs/structure_detail/tool_video_editor.md
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { CommandPalette } from '@/tools/video-editor/components/CommandPalette/CommandPalette.tsx';
-import { Images, Loader2, Maximize2, Sparkles } from 'lucide-react';
+import { GripVertical, Images, Loader2, Maximize2, Sparkles } from 'lucide-react';
 import { VIDEO_EDITOR_THEME_VARS } from '@/tools/video-editor/lib/themeTokens.ts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog.tsx';
 import { SaveBar } from './SaveBar.tsx';
@@ -15,13 +15,14 @@ import { cn } from '@/shared/components/ui/contracts/cn.ts';
 import { COARSE_TOUCH_TARGET } from '@/shared/components/ui/contracts/touchTarget.ts';
 import { safeAreaCalc } from '@/shared/lib/safeArea.ts';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents.ts';
-import { acquirePaneControlsHost } from '@/shared/state/paneControlsHost.ts';
+import { acquireGalleryPaneHost, acquirePaneControlsHost } from '@/shared/state/paneControlsHost.ts';
 import { Slider } from '@/shared/components/ui/slider.tsx';
 import { activateTimelineClipData, editorReplaceTimelineSelection } from '@/shared/state/selectionStore.ts';
 import { usePanesStore } from '@/shared/state/panesStore.ts';
 import { useAgentChatActions, useOptionalAgentChatBridge } from '@/shared/contexts/AgentChatContext.tsx';
 import { PreviewPanel } from '@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx';
-import { useVideoEditorPreviewSurface } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import { usePreviewPanelMetadata } from '@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { PropertiesPanel } from '@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx';
 import { ExtensionManager } from '@/tools/video-editor/components/ExtensionManager';
 import {
@@ -32,15 +33,51 @@ import {
 import { TimelineEditor } from '@/tools/video-editor/components/TimelineEditor/TimelineEditor.tsx';
 import { CREATE_ANIMATION_PROMPT } from '@/tools/video-editor/components/TimelineEditor/TimelineCreateTools.tsx';
 import { TimelineErrorBoundary } from '@/tools/video-editor/components/TimelineEditor/TimelineErrorBoundary.tsx';
-import {
-  useTimelineChromeContext,
+import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineChromeContext,
   useTimelineEditorData,
   useTimelineEditorOps,
   useTimelinePlaybackSelector,
-  useTimelineStoreApi,
   useProposalRuntimeFromStoreSafe,
   useProposalImportDiagnosticsFromStoreSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
+import {
+  APP_PREVIEW_PANEL_IDS,
+  ASTRID_GALLERY,
+  ASTRID_INSPECTOR,
+  ASTRID_PREVIEW_OVERLAY,
+  ASTRID_PREVIEW_PLAYER,
+  ASTRID_PREVIEW_STAGE,
+  ASTRID_TIMELINE,
+  PANEL_BINDING_GALLERY,
+  PANEL_BINDING_INSPECTOR,
+  PANEL_BINDING_OVERLAY,
+  PANEL_BINDING_PREVIEW,
+  PANEL_BINDING_STAGE,
+  PANEL_BINDING_TIMELINE,
+  PANEL_GALLERY,
+  PANEL_INSPECTOR,
+  PANEL_PREVIEW_MAIN,
+  PANEL_PREVIEW_OVERLAY,
+  PANEL_PREVIEW_SIDE,
+  PANEL_PREVIEW_STAGE,
+  PANEL_TIMELINE,
+  createPanelSlotRegistry,
+  type PanelSlotRegistryApi,
+} from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
+import { PanelRegistryProvider, usePanelIdsFrom, usePanelSlotFrom, usePanelSnapshotsFrom } from '@/tools/video-editor/runtime/PanelRegistryProvider.tsx';
+import { LayoutEscapeBinding, LayoutOperationsProvider, LayoutUtteranceToolBinding, SavedLayoutsControl, useLayoutOperations, useOptionalLayoutOperations } from '@/tools/video-editor/runtime/LayoutOperationsProvider.tsx';
+import { usePanelChromeDrag } from '@/tools/video-editor/runtime/panelDragOperations.ts';
+import { browserSavedLayoutStorage } from '@/tools/video-editor/runtime/savedLayouts.ts';
+import { createLayoutOperations, useFullScreenPanelId } from '@/tools/video-editor/runtime/layoutOperations.ts';
+import { measurePanelBox } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
+import type { PanelSizeBox } from '@/tools/video-editor/runtime/panelAdaptiveSize.ts';
+import { PreviewPanelHost } from '@/tools/video-editor/runtime/PreviewPanelHost.tsx';
+import { PanelSlotHost } from '@/tools/video-editor/runtime/PanelSlotHost.tsx';
+import { usePanelAdaptiveSize } from '@/tools/video-editor/runtime/usePanelAdaptiveSize.ts';
+import { TimelineSeekTargetBridge } from '@/tools/video-editor/runtime/TimelineSeekTargetBridge.tsx';
+import { HostContributionErrorBoundary } from '@/tools/video-editor/runtime/ContributionErrorBoundary.tsx';
 import { isEditorKeyboardEvent, useKeyboardShortcuts } from '@/tools/video-editor/hooks/useKeyboardShortcuts.ts';
 import { useEditorBrowserDefaults } from '@/tools/video-editor/hooks/useEditorBrowserDefaults.ts';
 import { useTimelineRealtime } from '@/tools/video-editor/hooks/useTimelineRealtime.ts';
@@ -54,7 +91,7 @@ import {
   type TimelineInspectorTarget,
 } from '@/tools/video-editor/lib/mobile-interaction-model.ts';
 import { bootDiagnostics, MemoryPressureDetector } from '@/tools/video-editor/lib/perf-diagnostics.ts';
-import { CLIP_ACTION_CLASS, CLIP_SELECTED_ATTR, TRACK_LABEL_ATTR, shellRegionAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
+import { CLIP_ACTION_CLASS, CLIP_SELECTED_ATTR, SHELL_REGION_ATTR, TRACK_LABEL_ATTR, shellRegionAttrs } from '@/tools/video-editor/lib/timeline-dom.ts';
 import { useRenderDiagnostic } from '@/tools/video-editor/hooks/usePerfDiagnostics.ts';
 import { useElementWidth } from '@/shared/hooks/layout/useElementWidth.ts';
 import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection.ts';
@@ -82,10 +119,100 @@ import {
 /** The thumb bar's round buttons: 44px, quiet until pressed. */
 const THUMB_BAR_CIRCLE_CLASS = 'h-11 w-11 shrink-0 rounded-full border-border bg-card/95 text-muted-foreground shadow-sm hover:text-foreground';
 
+/**
+ * R1.3/R1.2 — the desktop stack's grid rows, with each panel's own recorded box
+ * as its real track. `fallbackRows` is the divider's own template (its drag
+ * state, or its maximized form); it stays in force for every panel that has no
+ * recorded box, so a layout nobody resized is byte-for-byte what it was, and a
+ * panel that was resized holds the height it was given instead of only
+ * reporting a size class. The first track is the stack's top region and the last
+ * is its bottom region, in the registry order the shell reads `topHeight` and
+ * `bottomHeight` from; the middle tracks are the divider and any activity region.
+ */
+export function panelSplitRows(
+  hasActivityRegion: boolean,
+  fallbackRows: string,
+  topHeight: number | null,
+  bottomHeight: number | null,
+): string {
+  if (topHeight === null && bottomHeight === null) return fallbackRows;
+  const tracks = fallbackRows.split(' ').filter((track) => track.length > 0);
+  const bottomIndex = hasActivityRegion ? 3 : 2;
+  if (topHeight !== null) tracks[0] = `${topHeight}px`;
+  if (bottomHeight !== null) tracks[bottomIndex] = `${bottomHeight}px`;
+  return tracks.join(' ');
+}
+
+/**
+ * R2.1 — the workspace regions the Full Screen surface actually lives in, read
+ * from the panel's own host node rather than from a second table of where a
+ * panel "should" be: its own region and every region above it. A nested surface
+ * (the overlay row inside the stage, the gallery inside the timeline) therefore
+ * keeps its region and that region's own frame displayed, and a panel an artist
+ * dragged into another region is read from where it really is.
+ *
+ * `null` means "no Full Screen — or one whose surface could not be located": the
+ * workspace then keeps the arrangement it has, because an arrangement nobody can
+ * place must never blank the editor.
+ */
+function useFullScreenRegions(registry: PanelSlotRegistryApi, panelId: string | null): readonly string[] | null {
+  const [regions, setRegions] = useState<readonly string[] | null>(null);
+  useLayoutEffect(() => {
+    const host = panelId === null
+      ? null
+      : registry.getSnapshot().panels.find((panel) => panel.panelId === panelId)?.hostNode ?? null;
+    const names: string[] = [];
+    for (let node: HTMLElement | null = host?.parentElement ?? null; node; node = node.parentElement) {
+      // A region names itself either way: the drop-target regions carry
+      // `data-panel-region`, the shell's own bands carry `shellRegionAttrs`.
+      const name = node.getAttribute('data-panel-region') ?? node.getAttribute(SHELL_REGION_ATTR);
+      if (name && !names.includes(name)) names.push(name);
+    }
+    setRegions(names.length > 0 ? names : null);
+  }, [panelId, registry]);
+  return regions;
+}
+
+/**
+ * R1.2 — the desktop stack's participating region panels, in their default
+ * order. The desktop grid reads them back in registry order (`panelIds`), so a
+ * `movePanel` reorder — a region drag or an agent utterance — rearranges the
+ * visible stack, not only the registry Map. The gallery and inspector join the
+ * stack in a later slice.
+ */
+const DESKTOP_STACK_PANEL_IDS: readonly string[] = Object.freeze([
+  PANEL_PREVIEW_STAGE,
+  PANEL_TIMELINE,
+]);
+
 /** Shared copy for the conflict dialog and its inline save bar. */
 const TIMELINE_CONFLICT_SENTENCE = 'Keep your changes, or switch to the latest version.';
 const TIMELINE_CONFLICT_USE_LATEST = 'Use latest version';
 const TIMELINE_CONFLICT_KEEP_MINE = 'Keep my changes';
+
+/**
+ * R1.2 — a region's own drag grip. A release over another region runs the same
+ * `movePanel` an utterance and a Full Screen command run, so a region grip is
+ * not a second movement path; the four region boxes below are its drop targets.
+ */
+function PanelRegionGrip({ panelId }: { panelId: string }) {
+  const operations = useOptionalLayoutOperations();
+  const { dragging, onPointerDown } = usePanelChromeDrag(panelId, operations);
+  if (!operations) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`Move ${panelId}`}
+      title="Drag to move this region"
+      data-testid={`region-grip-${panelId}`}
+      data-dragging={dragging ? 'true' : undefined}
+      className="pointer-events-auto absolute right-1.5 top-1.5 z-20 flex h-6 w-6 touch-none cursor-grab items-center justify-center rounded-md border border-border/60 bg-card/90 text-muted-foreground shadow-sm backdrop-blur-sm active:cursor-grabbing"
+      onPointerDown={onPointerDown}
+    >
+      <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+    </button>
+  );
+}
 
 /** Show the time a recovered draft was last written. */
 function formatDraftTime(updatedAt: number | string | Date): string {
@@ -97,9 +224,23 @@ function PlaybackTimecode() {
   return <>{formatTime(currentTime)}</>;
 }
 
-function PlaybackSlider({ max, onUserSeek }: { max: number; onUserSeek?: () => void }) {
+/**
+ * The playhead control under the picture.
+ *
+ * It moves the playhead of the panel it sits under — the shell's main preview —
+ * rather than asking the store for a live command target. On a phone the dock's
+ * Inspector or Extensions tab hides that panel through the registry (`RS1.10`)
+ * and the store's focus and playable target are cleared with it (`R1.15`), but
+ * this row still belongs to that picture, and scrubbing is what brings it back
+ * (`onUserSeek`): a gesture on the playhead must reach its player in the same
+ * press that restores it, never be dropped as a command to "nobody".
+ */
+function PlaybackSlider({ max, onUserSeek, previewRef }: {
+  max: number;
+  onUserSeek?: () => void;
+  previewRef?: RefObject<PreviewHandle>;
+}) {
   const currentTime = useTimelinePlaybackSelector((playback) => playback.currentTime);
-  const previewRef = useTimelinePlaybackSelector((playback) => playback.previewRef);
 
   return (
     <Slider
@@ -110,7 +251,7 @@ function PlaybackSlider({ max, onUserSeek }: { max: number; onUserSeek?: () => v
       // The slider reports only the person's drags and keys, never playback moving `value`.
       onValueChange={(value) => {
         onUserSeek?.();
-        previewRef.current?.seek(value);
+        previewRef?.current?.seek(value);
       }}
     />
   );
@@ -138,6 +279,21 @@ export interface TimelineEditorShellCoreProps {
   timelineId: string;
   /** Replace the app-specific timeline body while retaining the shared editor shell. */
   renderTimeline?: (actions: TimelineEditorRenderActions) => ReactNode;
+  /** Replace the inspector panel body; the panel itself stays shell-scope. */
+  renderInspector?: () => ReactNode;
+  /** Replace the preview overlay row; the panel itself stays shell-scope. */
+  renderPreviewOverlay?: () => ReactNode;
+  /**
+   * The second creative domain's panel body (Plan 24 `LW-4`): the App's
+   * Generation gallery. Supplying it is what makes the gallery a panel of this
+   * workspace — registered through the same component/slot contract, moved with
+   * the branches and lifecycle-managed exactly like the timeline, the players
+   * and the inspector. The shell never imports the domain view: the App composes
+   * it, as it does for `renderTimeline`/`renderInspector`/`renderPreviewOverlay`,
+   * and a shell mounted without it (the demo surface, the onboarding tour) simply
+   * has no gallery panel.
+   */
+  renderGallery?: () => ReactNode;
   forceCondensed?: boolean;
   isOnEditorPage?: boolean;
   isEditorPaneLocked?: boolean;
@@ -249,9 +405,101 @@ function getInspectorTargetForSelection(
   return { kind: 'timeline' };
 }
 
+/**
+ * Everything `useKeyboardShortcuts` needs except the three whole-player commands,
+ * which resolve their target from inside the registry provider.
+ */
+interface ShellKeyboardShortcutBindings {
+  hasSelectedClip: boolean;
+  canMoveSelectedClipToTrack: boolean;
+  selectedClipIds: ReadonlySet<string>;
+  moveSelectedClipsToTrack: (direction: 'up' | 'down', selectedClipIds: ReadonlySet<string>) => void;
+  nudgeSelectedClipsInTime: (deltaSeconds: number) => void;
+  undo: () => void;
+  redo: () => void;
+  selectAllClips: () => void;
+  toggleMute: () => void;
+  splitSelectedClip: () => void;
+  deleteSelectedClip: () => void;
+  clearSelection: () => void;
+}
+
+/**
+ * The editor's keyboard bindings, mounted *inside* the panel registry provider.
+ *
+ * React context flows down, never up: `useFocusedPreviewHandle()` called in the
+ * shell body — above the provider the shell itself returns — reads no registry,
+ * so play/pause, Full Screen and the relative seeks would all command
+ * `NO_PREVIEW_REF` and be silent no-ops while the shell looked healthy. This
+ * child sits inside the provider, so those callbacks command the focused
+ * panel's real player handle.
+ */
+function ShellKeyboardShortcuts({
+  hasSelectedClip,
+  canMoveSelectedClipToTrack,
+  selectedClipIds,
+  moveSelectedClipsToTrack,
+  nudgeSelectedClipsInTime,
+  undo,
+  redo,
+  selectAllClips,
+  toggleMute,
+  splitSelectedClip,
+  deleteSelectedClip,
+  clearSelection,
+}: ShellKeyboardShortcutBindings): null {
+  const focusedPreview = useFocusedPreviewHandle();
+  const previewRef = focusedPreview?.previewRef ?? NO_PREVIEW_REF;
+  // Plan 24 `R1.8` — `F` is the panel's Full Screen, and there is exactly one
+  // such operation: the hide-every-sibling layout operation this provider owns,
+  // the same one the drag, the toolbar and an agent utterance drive. The player
+  // handle's own browser-fullscreen toggle is not a second, competing Full
+  // Screen, so the shell's key path never calls it.
+  const layoutOperations = useLayoutOperations();
+
+  useKeyboardShortcuts({
+    hasSelectedClip,
+    canMoveSelectedClipToTrack,
+    selectedClipIds,
+    moveSelectedClipsToTrack,
+    nudgeSelectedClipsInTime,
+    undo,
+    redo,
+    selectAllClips,
+    toggleMute,
+    splitSelectedClip,
+    deleteSelectedClip,
+    clearSelection,
+    togglePlayPause: () => previewRef.current?.togglePlayPause(),
+    // Plan 24 `R1.8` — a panel already Full Screen exits; otherwise the panel
+    // the artist is working in becomes the Full Screen one, which is also the
+    // operation that focuses it (`onFocusPanel`).
+    toggleFullscreen: () => {
+      if (layoutOperations.fullScreenPanelId() !== null) {
+        layoutOperations.exitFullScreen();
+        return;
+      }
+      if (focusedPreview) layoutOperations.enterFullScreen(focusedPreview.panelId);
+    },
+    // Plan 24 `R1.17` — a relative seek is relative to the focused player's own
+    // position. The shared clock advances only for the target panel and is
+    // throttled, so reading it here seeked the focused player from whichever
+    // panel held the clock before the focus change.
+    seekRelative: (deltaSeconds) => {
+      const preview = previewRef.current;
+      if (!preview) return;
+      preview.seek(Math.max(0, preview.getCurrentTime() + deltaSeconds));
+    },
+  });
+  return null;
+}
+
 function TimelineEditorShellCoreComponent({
   timelineId,
   renderTimeline,
+  renderInspector,
+  renderPreviewOverlay,
+  renderGallery,
   forceCondensed = false,
   isOnEditorPage = false,
   isEditorPaneLocked = false,
@@ -272,11 +520,14 @@ function TimelineEditorShellCoreComponent({
   const [previewRowRef, previewRowWidth] = useElementWidth<HTMLDivElement>();
   const renderIconOnly = previewRowWidth !== null && previewRowWidth < RENDER_ICON_ONLY_BELOW_PX;
   const runtime = useVideoEditorRuntime();
+  // R1.5 — the App-local durable store the named layouts this workspace saves are
+  // written to and reopened from. `localStorage` is one object per window, so the
+  // identity is stable across renders; `timelineId` scopes it to this
+  // workspace/editor, so reopening the same workspace lists the same layouts.
+  const savedLayoutsStorage = useMemo(() => browserSavedLayoutStorage(), []);
   const editorData = useTimelineEditorData();
   const editorOps = useTimelineEditorOps();
   const chrome = useTimelineChromeContext();
-  const previewRef = useTimelinePlaybackSelector((playback) => playback.previewRef);
-  const timelineStore = useTimelineStoreApi();
   /** Phones and tablets share one touch editor; only desktop differs. */
   const touchChrome = editorData.deviceClass !== 'desktop';
   /** Extension activity region status events (placeholder state). */
@@ -304,7 +555,7 @@ function TimelineEditorShellCoreComponent({
     onDividerPointerUp,
     onDividerPointerCancel,
     onDividerLostPointerCapture,
-    gridTemplateRows,
+    gridTemplateRows: dividerGridTemplateRows,
   } = useTimelineShellDividerDrag(hasActivityRegion);
   const [condensedRightPanel, setCondensedRightPanel] = useState<VideoEditorRightPanelTab>('video');
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -399,27 +650,6 @@ function TimelineEditorShellCoreComponent({
     }
   }, [editorData.dataRef, editorData.selectedClipIds, editorData.selectedDataItems, editorOps]);
 
-  useKeyboardShortcuts({
-    hasSelectedClip: !editorData.selectedDataItems?.length && editorData.selectedClipIds.size > 0,
-    canMoveSelectedClipToTrack: !editorData.selectedDataItems?.length && editorData.selectedClipIds.size >= 1,
-    selectedClipIds: editorData.selectedClipIds,
-    moveSelectedClipsToTrack: editorOps.moveSelectedClipsToTrack,
-    nudgeSelectedClipsInTime: handleKeyboardTimeNudge,
-    undo: chrome.undo,
-    redo: chrome.redo,
-    selectAllClips: () => editorReplaceTimelineSelection(Object.keys(editorData.data?.meta ?? {}), runtime.agentSelectionOwner),
-    togglePlayPause: () => previewRef.current?.togglePlayPause(),
-    toggleFullscreen: () => previewRef.current?.toggleFullscreen(),
-    seekRelative: (deltaSeconds) => previewRef.current?.seek(Math.max(
-      0,
-      timelineStore.getState().playback.currentTime + deltaSeconds,
-    )),
-    toggleMute: () => { if (!editorData.selectedDataItems?.length) editorOps.handleToggleMuteClips([...editorData.selectedClipIds]); },
-    splitSelectedClip: () => { if (!editorData.selectedDataItems?.length) editorOps.handleSplitSelectedClip(); },
-    deleteSelectedClip: handleKeyboardDelete,
-    clearSelection: editorOps.clearSelection,
-  });
-
   const outputResolution = editorData.resolvedConfig?.output?.resolution;
   const aspectRatio = useMemo(() => {
     if (!outputResolution) {
@@ -455,6 +685,16 @@ function TimelineEditorShellCoreComponent({
     runtime.agentChat?.activateTimeline?.();
     if (runtime.agentSelectionOwner) activateTimelineClipData(runtime.agentSelectionOwner);
   }, [runtime.agentChat, runtime.agentSelectionOwner]);
+  // R1.18 — the activation capture the shell root and the portal band below
+  // both run. RS1.9 hosts the App's panels as React *siblings* of the shell
+  // root, and portal events follow the React tree rather than their physical
+  // slot ancestry, so the band needs its own copy: without it an interaction
+  // with the portalled timeline, preview or inspector never activates this
+  // editor, and its chat/selection ownership stays stale.
+  const captureInstanceActivation = useCallback(() => {
+    activateInstance();
+    if (!outerRef.current?.contains(document.activeElement)) outerRef.current?.focus({ preventScroll: true });
+  }, [activateInstance]);
   const selectedClipIdsList = useMemo(() => [...editorData.selectedClipIds], [editorData.selectedClipIds]);
   const lanePlane = useDataLanes({ base: editorData.data });
   const kindRecords = useDataKindRegistrySnapshot();
@@ -552,10 +792,211 @@ function TimelineEditorShellCoreComponent({
     if (rulerGesture) showVideoForUserSeek();
   }, [rulerGesture, showVideoForUserSeek]);
 
-  const previewSurface = useVideoEditorPreviewSurface({ compact: condensed, touchChrome });
-  // The shell owns the portal outside the changing layout branches. Panels
-  // only provide slots, so moving the host preserves the mounted player.
-  const previewPanelSurface = useMemo(() => ({ ...previewSurface, portal: null }), [previewSurface]);
+  // LW-4 — does this workspace have a second creative domain? The App supplies
+  // the gallery panel's body; a shell mounted without one (the demo surface, the
+  // onboarding tour) has no gallery panel at all, and therefore never suppresses
+  // the app shell's own floating gallery.
+  const hasGallery = renderGallery != null;
+  // Amendment 3 — the registry owns panel instances, the shell owns the layout.
+  // Created here (App-local, owner Move C) and never joined to the provider store.
+  const panelRegistry = useMemo(() => {
+    const registry = createPanelSlotRegistry();
+    // LW-2 hosts one preview panel; LW-3 adds side-by-side panels to this list.
+    // RS1.1 — bound through the App's declared component contract, not a bare
+    // id: the panel id is the instance identity, so a move, a resize and Full
+    // Screen keep the same instance, definition and local state.
+    registry.register(PANEL_PREVIEW_MAIN, {
+      componentId: ASTRID_PREVIEW_PLAYER.componentId,
+      version: ASTRID_PREVIEW_PLAYER.version,
+      binding: PANEL_BINDING_PREVIEW,
+    });
+    // RS1.9 — the shell's other three surfaces are panels too: the complete
+    // preview (frame + overlay editor), the preview's overlay row and the
+    // inspector. Each is one instance for the whole session, bound through its
+    // own binding so none is mistaken for a preview player (RS1.6). Their host
+    // nodes are materialised here, before any subscriber exists, so the first
+    // host render finds them instead of creating them (and notifying) mid-render.
+    // R1.2 — the registration order is the desktop stack's default order, so the
+    // preview stage is declared before the timeline: a panel moved later (by a
+    // drag or an utterance) then swaps the two grid rows.
+    registry.register(PANEL_PREVIEW_STAGE, {
+      componentId: ASTRID_PREVIEW_STAGE.componentId,
+      version: ASTRID_PREVIEW_STAGE.version,
+      binding: PANEL_BINDING_STAGE,
+    });
+    registry.register(PANEL_TIMELINE, {
+      componentId: ASTRID_TIMELINE.componentId,
+      version: ASTRID_TIMELINE.version,
+      binding: PANEL_BINDING_TIMELINE,
+    });
+    registry.register(PANEL_PREVIEW_OVERLAY, {
+      componentId: ASTRID_PREVIEW_OVERLAY.componentId,
+      version: ASTRID_PREVIEW_OVERLAY.version,
+      binding: PANEL_BINDING_OVERLAY,
+    });
+    registry.register(PANEL_INSPECTOR, {
+      componentId: ASTRID_INSPECTOR.componentId,
+      version: ASTRID_INSPECTOR.version,
+      binding: PANEL_BINDING_INSPECTOR,
+    });
+    // LW-4 — the second creative domain: the App's Generation gallery, hosted by
+    // the editor as a panel instead of only as the app shell's floating pane.
+    // Its definition is declared into this registry through the same catalog path
+    // the App's base definitions use, bound through its own `gallery` binding so
+    // no host mistakes it for a player panel (RS1.6).
+    if (hasGallery) {
+      registry.defineComponent(ASTRID_GALLERY);
+      registry.register(PANEL_GALLERY, {
+        componentId: ASTRID_GALLERY.componentId,
+        version: ASTRID_GALLERY.version,
+        binding: PANEL_BINDING_GALLERY,
+      });
+    }
+    // R1.21 — `register` materialises each panel's host node, so the first host
+    // render only reads it: no render-phase notification, and no panel the shell
+    // never declared.
+    return registry;
+  }, [hasGallery]);
+  // Reactive: a panel registered or unregistered later mounts/unmounts its
+  // shell-scope host (Plan 24 LW-2 §1.4 finding — the list must subscribe).
+  const panelIds = usePanelIdsFrom(panelRegistry);
+  // R1.3 — the shell owns the one operations instance and hands it to the
+  // provider below, because the shell's own resize control commits through the
+  // same vocabulary an agent command runs. `resizePanel` records a real box on
+  // the panel (registry `setPanelSizeBox`), which is what the tracks and boxes
+  // in this layout are derived from: a resize moves the mounted panel instead of
+  // only re-classifying it. The focus seam is the provider's own, unchanged.
+  const timelineStoreApi = useTimelineStoreApiSafe();
+  // LW-2/LW-4 — the App's *second* preview player is mounted on demand, by the
+  // shell's own arrangement code rather than by a test: the default arrangement
+  // is one player, and a layout request in the App's take vocabulary (*"put
+  // takes A and B side by side"*) creates the second one here, through the same
+  // panel contract as the first (same definition, same `preview` binding, its own
+  // instance and player handles). It is created hidden, so the request is what
+  // displays it and the one step `Esc` reverses is the arrangement the creator
+  // already had.
+  const ensurePreviewPanel = useCallback((panelId: string): boolean => {
+    if (!APP_PREVIEW_PANEL_IDS.includes(panelId)) return false;
+    if (!panelRegistry.has(panelId)) {
+      panelRegistry.register(panelId, {
+        componentId: ASTRID_PREVIEW_PLAYER.componentId,
+        version: ASTRID_PREVIEW_PLAYER.version,
+        binding: PANEL_BINDING_PREVIEW,
+      });
+      panelRegistry.setLifecycle(panelId, 'hidden');
+    }
+    return panelRegistry.has(panelId);
+  }, [panelRegistry]);
+  const layoutOperations = useMemo(
+    () => createLayoutOperations(panelRegistry, (panelId) => {
+      timelineStoreApi?.getState().setFocusedPanelId(panelId);
+    }, { ensurePanel: ensurePreviewPanel }),
+    [panelRegistry, timelineStoreApi, ensurePreviewPanel],
+  );
+  // R1.3 — each panel's own recorded box (a resize operation's result), which
+  // the layout below renders as a real dimension: the preview and timeline rows,
+  // the inspector's column and the gallery's box. A panel with no recorded box
+  // is sized by the layout exactly as it was before.
+  const panelSnapshots = usePanelSnapshotsFrom(panelRegistry);
+  const panelSizeBox = useCallback((panelId: string): PanelSizeBox | null => (
+    panelSnapshots.find((panel) => panel.panelId === panelId)?.sizeBox ?? null
+  ), [panelSnapshots]);
+  const inspectorBox = panelSizeBox(PANEL_INSPECTOR);
+  const galleryBox = panelSizeBox(PANEL_GALLERY);
+  // R1.3 — a resized gallery is that box, on its own mount point: the panel is
+  // really that wide and tall instead of only reporting a size class.
+  const galleryBoxStyle = galleryBox
+    ? { width: galleryBox.width, height: galleryBox.height }
+    : undefined;
+  // R1.2 — the desktop stack in registry order. The participating region panels
+  // (preview stage, timeline) are read in the order the registry holds them, so a
+  // `movePanel` reorder moves a region between the top and the bottom stack row,
+  // not only the registry Map.
+  const desktopStackOrder = useMemo(
+    () => panelIds.filter((id) => DESKTOP_STACK_PANEL_IDS.includes(id)),
+    [panelIds],
+  );
+  const topStackPanelId = desktopStackOrder[0] ?? PANEL_PREVIEW_STAGE;
+  const bottomStackPanelId = desktopStackOrder[desktopStackOrder.length - 1] ?? PANEL_TIMELINE;
+  // The two rows a stack region can occupy, in DOM order, with the divider (and
+  // any activity region) fixed between them.
+  const desktopStackRows = useMemo(
+    () => (hasActivityRegion ? [1, 4] : [1, 3]),
+    [hasActivityRegion],
+  );
+  /** The grid row a stack region occupies, in registry order; `fallback` for a
+   *  panel the stack never declared. */
+  const stackRowFor = (panelId: string, fallback: number): number => {
+    const index = desktopStackOrder.indexOf(panelId);
+    return index >= 0 && index < desktopStackRows.length ? desktopStackRows[index] : fallback;
+  };
+  // R1.3/R1.2 — the desktop grid rows, with a recorded panel box as its real
+  // track in stack order: the top region's box is the template's first track and
+  // the bottom region's is its last. A region with no recorded box keeps the
+  // fluid track the divider's own state produced; while the timeline is
+  // maximized the divider's own template stays in force and no recorded box pins
+  // a track that arrangement owns.
+  const shellGridRows = panelSplitRows(
+    hasActivityRegion,
+    dividerGridTemplateRows,
+    isTimelineMaximized ? null : panelSizeBox(topStackPanelId)?.height ?? null,
+    isTimelineMaximized ? null : panelSizeBox(bottomStackPanelId)?.height ?? null,
+  );
+  // RS1.6 — a preview host belongs only to a panel bound through the App's
+  // `preview` binding. An entry another surface lazily created (the timeline
+  // canvas reads its own handles) is not a player panel: hosting it would mount
+  // a second, unattachable preview player and could overwrite the demo capture.
+  const previewPanelIds = useMemo(
+    () => panelIds.filter((id) => panelRegistry.bindingOf(id) === PANEL_BINDING_PREVIEW),
+    [panelIds, panelRegistry],
+  );
+  // Metadata only: the portal is owned by the shell-scope `PreviewPanelHost`
+  // below, so the shell must not resolve the composition or subscribe to
+  // `currentTime` a second time just to discard the portal.
+  const previewSurface = usePreviewPanelMetadata({
+    panelId: PANEL_PREVIEW_MAIN,
+    registry: panelRegistry,
+  });
+  // LW-2/LW-4 — the App's second player, when the arrangement has mounted it.
+  // Its card is placed beside the first one below; its portal is owned by the
+  // shell-scope `PreviewPanelHost` this panel id already gets from
+  // `previewPanelIds`, so no test has to supply a host, a slot or a player.
+  const sidePreviewLive = panelIds.includes(PANEL_PREVIEW_SIDE);
+  const sidePreviewSurface = usePreviewPanelMetadata({
+    panelId: PANEL_PREVIEW_SIDE,
+    registry: panelRegistry,
+  });
+  // RS1.9 — the other three panels' mount points, one per layout branch. Each
+  // branch renders one; the host node moves between them, so a branch switch
+  // never unmounts the canvas, the overlay editor, the overlay row or the
+  // inspector (and never discards an inspector draft).
+  const timelinePanel = usePanelSlotFrom(panelRegistry, PANEL_TIMELINE);
+  const stagePanel = usePanelSlotFrom(panelRegistry, PANEL_PREVIEW_STAGE);
+  const overlayPanel = usePanelSlotFrom(panelRegistry, PANEL_PREVIEW_OVERLAY);
+  const inspectorPanel = usePanelSlotFrom(panelRegistry, PANEL_INSPECTOR);
+  // LW-4 — the gallery panel's mount point, placed with the timeline's in every
+  // branch, so the second domain view is hosted by this shell and moves with it.
+  const galleryPanel = usePanelSlotFrom(panelRegistry, PANEL_GALLERY);
+  // R1.24 — the gallery's box. Its mount point is a real, positioned box (the
+  // branches below) and the panel is classified from that box against its own
+  // declared constraints, exactly as the players are (RS1.2), so the second
+  // domain view is a component box that adapts instead of a strip hanging off
+  // the viewport bottom with the app pane's global geometry. The box is
+  // hit-transparent, so an empty mount point (a removed or hidden panel) never
+  // swallows a click meant for the timeline behind it; the pane re-enables its
+  // own events (`pointer-events-auto`) inside it.
+  const galleryBoxRef = useRef<HTMLDivElement | null>(null);
+  const gallerySlotRef = galleryPanel?.slotRef;
+  const galleryMountRef = useCallback((node: HTMLDivElement | null) => {
+    galleryBoxRef.current = node;
+    gallerySlotRef?.(node);
+  }, [gallerySlotRef]);
+  const gallerySizeClass = usePanelAdaptiveSize({
+    panelId: PANEL_GALLERY,
+    registry: panelRegistry,
+    containerRef: galleryBoxRef,
+    condensed,
+  });
 
   const {
     compileOnlyExportFormats,
@@ -600,6 +1041,46 @@ function TimelineEditorShellCoreComponent({
   const hostPanelInset = showFullHeightHostDock
     ? 'calc(min(360px, 32vw, calc(100vw - 24px)) + 12px)'
     : '0px';
+  // R2.1 — the Full Screen arrangement, as the workspace renders it: the panel
+  // the artist took Full Screen, and the regions that really hold its surface.
+  // The workspace then draws one track and only those regions, so the surface
+  // fills it instead of sharing it with the tracks of the panels that went out
+  // of view — a panel that stops being displayed keeps its instance, host node,
+  // frame and drafts, and simply stops being arranged.
+  const fullScreenPanelId = useFullScreenPanelId(layoutOperations);
+  const fullScreenRegions = useFullScreenRegions(panelRegistry, fullScreenPanelId);
+  const fullScreen = fullScreenPanelId !== null && fullScreenRegions !== null
+    ? { panelId: fullScreenPanelId, regions: fullScreenRegions }
+    : null;
+  /**
+   * One workspace region's placement: off Full Screen exactly the placement its
+   * branch always drew, on it the whole workspace (`gridRow`/`gridColumn` 1 of
+   * the single track) for the region that holds the surface, and `display:none`
+   * for a region that does not hold it. A region taken out this way keeps its
+   * children mounted — the panel instance, its host node, its frame, its
+   * gestures and its drafts — and simply stops being displayed, exactly as
+   * `hidden` means for one panel (RS1.10).
+   */
+  const regionStyle = (name: string, placement: CSSProperties): CSSProperties => {
+    if (fullScreen === null) return placement;
+    return fullScreen.regions.includes(name)
+      ? { ...placement, gridRow: 1, gridColumn: 1 }
+      : { ...placement, display: 'none' };
+  };
+  /**
+   * R2.1 — the column the right-panel dock claims for itself (`gridColumn` 2, or
+   * 3 beside a left panel — see `VideoEditorRightPanelDock`), or null while the
+   * surface is not inside it. The dock places itself instead of taking a
+   * placement from the shell, so a surface inside it takes the workspace by
+   * keeping that column and emptying the tracks in front of it.
+   */
+  const fullScreenDockColumn = fullScreen !== null && !hasCustomRightPanelSlot && fullScreen.regions.includes('rightPanel')
+    ? (leftPanelSlot ? 3 : 2)
+    : null;
+  /** The workspace's own columns in Full Screen: the surface's, and nothing else. */
+  const fullScreenColumns = fullScreenDockColumn === null
+    ? 'minmax(0,1fr)'
+    : `${'0px '.repeat(fullScreenDockColumn - 1)}minmax(0,1fr)`;
   const previewAreaRef = useRef<HTMLDivElement>(null);
   const layoutSettling = useLayoutSettlingUntilInput();
   const [revealedByBoot] = useState(isBootLayerUp);
@@ -622,7 +1103,7 @@ function TimelineEditorShellCoreComponent({
     observer?.observe(container);
     observer?.observe(preview);
     return () => observer?.disconnect();
-  }, [condensed, mobileSinglePane, hasCustomRightPanelSlot, containerRef, hasActivityRegion, gridTemplateRows]);
+  }, [condensed, mobileSinglePane, hasCustomRightPanelSlot, containerRef, hasActivityRegion, dividerGridTemplateRows]);
 
   const totalSeconds = useMemo(() => {
     if (!editorData.resolvedConfig) return 1;
@@ -648,6 +1129,15 @@ function TimelineEditorShellCoreComponent({
   // The touch shell carries chat and the gallery in its own bottom bar, so the app's
   // floating pane tabs step aside instead of covering the picture and the timeline.
   useEffect(() => (mobileSinglePane ? acquirePaneControlsHost() : undefined), [mobileSinglePane]);
+  // R1.24 — while this shell's registry holds the gallery panel, the app shell's
+  // floating mount steps aside: one gallery, one `panesStore`, whichever
+  // placement the app has mounted. The takeover lasts exactly as long as the
+  // panel does — `removed` destroys the instance (the panel contract's own
+  // state), and the app's floating mount must come back at that moment rather
+  // than the page being left with no gallery at all. A shell the App gave no
+  // gallery panel (the demo surface, the onboarding tour) leaves it alone.
+  const galleryPanelPresent = panelIds.includes(PANEL_GALLERY);
+  useEffect(() => (galleryPanelPresent ? acquireGalleryPaneHost() : undefined), [galleryPanelPresent]);
   const openAgentComposer = useCallback(() => {
     runtime.agentChat?.activateTimeline?.();
     if (runtime.agentSelectionOwner) activateTimelineClipData(runtime.agentSelectionOwner);
@@ -706,6 +1196,26 @@ function TimelineEditorShellCoreComponent({
     </div>
   ) : null;
 
+  /**
+   * R1.3 — the preview/timeline divider is the shared resize control. The drag
+   * itself still animates the track (it is a local, high-frequency gesture);
+   * on release it commits the box the panel really has through the same
+   * `resizePanel` operation an agent command runs, so the panel keeps that
+   * height, the registry records it, and `Esc` reverses it in one step.
+   */
+  const commitDividerResize = useCallback(() => {
+    const box = measurePanelBox(timelineRef.current);
+    if (box) layoutOperations.resizePanel(PANEL_TIMELINE, box);
+  }, [layoutOperations, timelineRef]);
+  const onPanelDividerPointerUp = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    onDividerPointerUp(event);
+    commitDividerResize();
+  }, [commitDividerResize, onDividerPointerUp]);
+  const onPanelDividerPointerCancel = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    onDividerPointerCancel(event);
+    commitDividerResize();
+  }, [commitDividerResize, onDividerPointerCancel]);
+
   const toolbar = (
     <TimelineEditorShellToolbar
       timelineLoaded={Boolean(editorData.data)}
@@ -718,12 +1228,22 @@ function TimelineEditorShellCoreComponent({
       trailing={mobileSinglePane ? renderControls : undefined}
       onDividerPointerDown={onDividerPointerDown}
       onDividerPointerMove={onDividerPointerMove}
-      onDividerPointerUp={onDividerPointerUp}
-      onDividerPointerCancel={onDividerPointerCancel}
+      onDividerPointerUp={onPanelDividerPointerUp}
+      onDividerPointerCancel={onPanelDividerPointerCancel}
       onDividerLostPointerCapture={onDividerLostPointerCapture}
       isTimelineMaximized={isTimelineMaximized}
       setIsTimelineMaximized={setIsTimelineMaximized}
     />
+  );
+
+  // R1.5 — the toolbar row also carries the production saved-layouts control, so
+  // a creator names the arrangement of real panels they are looking at and
+  // applies it back from the editor itself, not from a test capture.
+  const toolbarRow = (
+    <div className="flex min-w-0 items-center gap-1">
+      <div className="min-w-0 flex-1">{toolbarSlot ?? toolbar}</div>
+      <SavedLayoutsControl />
+    </div>
   );
 
   /** Mount extension activity only when it has visible content. */
@@ -755,7 +1275,7 @@ function TimelineEditorShellCoreComponent({
 
   // The touch shell keeps the picture clear: the timeline picker and Render sit in the
   // document row above it, the readout with the scrubber below it.
-  const previewOverlay = mobileSinglePane ? null : (
+  const previewOverlayRow = mobileSinglePane ? null : (
     <div
       ref={previewRowRef}
       className={cn(
@@ -806,6 +1326,107 @@ function TimelineEditorShellCoreComponent({
         )}
         {renderControls}
       </div>
+    </div>
+  );
+
+  /** RS1.9 — the three panels the shell hosts exactly once, at shell scope, and
+   *  portals into whichever layout branch is mounted. Their content is fixed
+   *  here, outside every branch, so a desktop <-> condensed <-> touch switch
+   *  moves each panel's host node instead of unmounting it:
+   *
+   *  - the complete preview panel (frame, status strip and overlay editor), so
+   *    an overlay gesture in progress survives the switch;
+   *  - the preview's overlay row, a sibling surface of the player;
+   *  - the inspector, so an in-progress draft survives the switch.
+   *
+   *  The player itself stays a nested panel inside the preview panel: one
+   *  `RemotionPreview`, portalled by `PreviewPanelHost` into the preview's own
+   *  slot, never a second instance. */
+  const stagePanelChrome = mobileSinglePane || condensed;
+  // LW-2/LW-4 — one player is the default arrangement, and the wrapper is
+  // `display: contents` for it, so the single-player DOM is exactly what it was.
+  // When the App's second player is mounted the two cards sit side by side in the
+  // preview area, beside the timeline and the inspector.
+  const previewStagePanel = (
+    <div className={sidePreviewLive ? 'flex h-full min-h-0 w-full min-w-0 gap-3' : 'contents'}>
+      <PreviewPanel
+        surface={previewSurface}
+        panelClassName={cn(
+          sidePreviewLive && 'min-w-0 flex-1',
+          stagePanelChrome ? 'rounded-none border-0 bg-transparent' : undefined,
+        )}
+        surfaceClassName={stagePanelChrome ? 'bg-[var(--video-editor-stage-bg)]' : undefined}
+      />
+      {sidePreviewLive && (
+        <PreviewPanel
+          surface={sidePreviewSurface}
+          panelClassName={cn(
+            'min-w-0 flex-1',
+            stagePanelChrome ? 'rounded-none border-0 bg-transparent' : undefined,
+          )}
+          surfaceClassName={stagePanelChrome ? 'bg-[var(--video-editor-stage-bg)]' : undefined}
+        />
+      )}
+    </div>
+  );
+  const previewOverlayPanel = renderPreviewOverlay ? renderPreviewOverlay() : previewOverlayRow;
+  /* R1.19 — the shell hosts the inspector panel, so it (not the dock) must tell
+     the panel whether it is on screen: `PropertiesPanel`'s touch reopen
+     transition fires on a false→true `visible`, and the dock's equivalent
+     condition in a `video` surface is `open && tab === 'inspector'`. */
+  const inspectorPanelContent = renderInspector ? renderInspector() : (
+    <PropertiesPanel visible={condensedRightPanel === 'inspector'} />
+  );
+  /** A branch places this where the inspector belongs; the panel never moves
+   *  with it. */
+  const inspectorSlotNode = (
+    <div
+      data-panel-region="inspector"
+      data-panel-drop-id={PANEL_INSPECTOR}
+      // R1.2 — a real box, not `display: contents`: the region measures empty
+      // otherwise, so a release could only fall back to the nearest centre. It
+      // is sized to the dock's own allocation (its inspector body), so the box
+      // resolvePanelDropSlot reads is the region the artist sees.
+      className="relative h-full w-full min-h-0 min-w-0"
+    >
+      <PanelRegionGrip panelId={PANEL_INSPECTOR} />
+      <div ref={inspectorPanel?.slotRef} className="contents" />
+    </div>
+  );
+
+  /** R1.2 (Slice 3) — the gallery is a region in its own right, not a bare mount
+   *  point nested inside the timeline's box: it carries its own drop id and grip,
+   *  so the second domain view is dragged between regions in every branch just as
+   *  the stage and the timeline are. The box is hit-transparent, so an empty
+   *  mount point never swallows a click meant for the timeline behind it; the
+   *  grip re-enables its own events (`pointer-events-auto`). */
+  const galleryRegionNode = hasGallery ? (
+    <div
+      ref={galleryMountRef}
+      data-panel-region="gallery"
+      data-panel-drop-id={PANEL_GALLERY}
+      data-panel-size-class={gallerySizeClass}
+      data-panel-size={galleryBox ? `${galleryBox.width}x${galleryBox.height}` : undefined}
+      className="pointer-events-none absolute inset-0"
+      style={galleryBoxStyle}
+    >
+      <PanelRegionGrip panelId={PANEL_GALLERY} />
+    </div>
+  ) : null;
+
+  /** R1.2 (Slice 3) — the preview's overlay row is its own region too, so it is a
+   *  drop target and a draggable panel rather than an anonymous mount point
+   *  inside the stage's box. The wrapper is `absolute inset-0`, the stage content
+   *  div's own box, so the overlay row keeps the exact rectangle it had when its
+   *  mount was `display: contents`. */
+  const overlayRegionNode = (
+    <div
+      data-panel-region="overlay"
+      data-panel-drop-id={PANEL_PREVIEW_OVERLAY}
+      className="pointer-events-none absolute inset-0"
+    >
+      <PanelRegionGrip panelId={PANEL_PREVIEW_OVERLAY} />
+      <div ref={overlayPanel?.slotRef} className="contents" />
     </div>
   );
 
@@ -896,10 +1517,20 @@ function TimelineEditorShellCoreComponent({
   };
   const saveSurface = renderSaveSurface();
 
-  /** The timeline region, contained so a render throw under it cannot take the
-   *  toolbar (and therefore undo) down with it. Shared by all three layout
-   *  branches — the boundary is per-branch instance, which is what we want: a
-   *  layout switch re-mounts the timeline anyway.
+  /** The timeline region — the complete timeline panel: the save and conflict
+   *  surfaces, the load-failure card and the canvas under its own error
+   *  boundary.
+   *
+   *  It is rendered exactly once, by the shell-scope `TimelinePanelHost` below,
+   *  which portals it into whichever layout branch is mounted. Registry identity
+   *  is the identity of this whole panel, so a desktop <-> condensed <-> touch
+   *  switch only moves the panel's host node: the same subtree — and with it the
+   *  canvas store, its scroll position and its selection — survives the switch
+   *  instead of being unmounted and rebuilt.
+   *
+   *  The error boundary is per-panel, not per-branch: it keeps the toolbar (and
+   *  therefore undo) alive when the timeline throws, and only `Reload editor`
+   *  re-mounts the canvas.
    *
    *  A *load* failure cannot reach that boundary (it happens before the first
    *  render, so nothing throws during rendering); it takes the explicit branch
@@ -946,14 +1577,45 @@ function TimelineEditorShellCoreComponent({
     </>
   );
 
-  const previewPortal = previewSurface.portal;
 
   return (
-    <>
-      <div ref={setShellRoot} data-video-editor-instance={runtime.instanceScope?.instanceId ?? ''} tabIndex={-1} onFocusCapture={activateInstance} onPointerDownCapture={() => {
-        activateInstance();
-        if (!outerRef.current?.contains(document.activeElement)) outerRef.current?.focus({ preventScroll: true });
-      }} className={cn(
+    <PanelRegistryProvider registry={panelRegistry}>
+    <LayoutOperationsProvider
+      registry={panelRegistry}
+      operations={layoutOperations}
+      takePanelIds={APP_PREVIEW_PANEL_IDS}
+      savedLayoutsStorage={savedLayoutsStorage}
+      savedLayoutsScope={timelineId}
+    >
+      <>
+      {/* Mounted inside the provider on purpose: the transport shortcuts resolve
+          the focused panel's player from the registry context this provider owns. */}
+      <ShellKeyboardShortcuts
+        hasSelectedClip={!editorData.selectedDataItems?.length && editorData.selectedClipIds.size > 0}
+        canMoveSelectedClipToTrack={!editorData.selectedDataItems?.length && editorData.selectedClipIds.size >= 1}
+        selectedClipIds={editorData.selectedClipIds}
+        moveSelectedClipsToTrack={editorOps.moveSelectedClipsToTrack}
+        nudgeSelectedClipsInTime={handleKeyboardTimeNudge}
+        undo={chrome.undo}
+        redo={chrome.redo}
+        selectAllClips={() => editorReplaceTimelineSelection(Object.keys(editorData.data?.meta ?? {}), runtime.agentSelectionOwner)}
+        toggleMute={() => { if (!editorData.selectedDataItems?.length) editorOps.handleToggleMuteClips([...editorData.selectedClipIds]); }}
+        splitSelectedClip={() => { if (!editorData.selectedDataItems?.length) editorOps.handleSplitSelectedClip(); }}
+        deleteSelectedClip={handleKeyboardDelete}
+        clearSelection={editorOps.clearSelection}
+      />
+      {/* Plan 24 LW-3 — Esc is the one stackless reverse: leave Full Screen or
+          snap back a conversational rearrangement in one step, and stand aside
+          (so clear-selection runs) once the layout is at rest. */}
+      <LayoutEscapeBinding />
+      {/* Plan 24 LW-3 — register the conversational driver as the agent chat's
+          layout tool, so an agent turn ("show me that full screen") reaches the
+          same `movePanel`/`enterFullScreen` a drag and the Esc binding run. */}
+      <LayoutUtteranceToolBinding />
+      {/* Plan 24 RS1.5 — same reason as the shortcuts above: the timeline seek
+          resolver reads the registry from this provider's context. */}
+      <TimelineSeekTargetBridge />
+      <div ref={setShellRoot} data-video-editor-instance={runtime.instanceScope?.instanceId ?? ''} tabIndex={-1} onFocusCapture={activateInstance} onPointerDownCapture={captureInstanceActivation} className={cn(
         'relative flex h-full w-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden bg-transparent text-foreground',
         // The page draws edge to edge (viewport-fit=cover): keep touch chrome clear of the notch and rounded corners.
         mobileSinglePane && 'pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]',
@@ -981,15 +1643,21 @@ function TimelineEditorShellCoreComponent({
               shellEntrance,
               hasActivityRegion ? TOUCH_GRID_WITH_ACTIVITY : TOUCH_GRID,
             )}
+            /* R2.1 — Full Screen draws one track here too, so the surface takes
+               the workspace instead of the leftover of the panels that went out
+               of view. */
+            style={fullScreen ? { gridTemplateRows: 'minmax(0,1fr)', gridTemplateColumns: 'minmax(0,1fr)', rowGap: 0, columnGap: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 } : undefined}
           >
-            <div className="min-w-0 [grid-area:toolbar]">
-              {toolbar}
+            <div className="min-w-0 [grid-area:toolbar]" style={regionStyle('toolbar', {})}>
+              {toolbarRow}
             </div>
 
             {/* Extension activity region — only mounted when it has content. */}
-            {hasActivityRegion && <div className="min-w-0 [grid-area:activity]">{activityRegion}</div>}
+            {hasActivityRegion && (
+              <div className="min-w-0 [grid-area:activity]" data-panel-region="activity" style={regionStyle('activity', {})}>{activityRegion}</div>
+            )}
 
-            <div className="flex min-h-0 min-w-0 flex-col gap-2 [grid-area:preview]">
+            <div className="flex min-h-0 min-w-0 flex-col gap-2 [grid-area:preview]" data-panel-region="previewArea" style={regionStyle('previewArea', {})}>
               {/* The shared Video | Inspector | Extensions surface occupies the picture area.
                   Its retained Video slot keeps the portalled player mounted. Stacked: the tab
                   row sits above a box in the film's own shape (see the dock's `touch`), as wide
@@ -1003,11 +1671,22 @@ function TimelineEditorShellCoreComponent({
                 <VideoEditorRightPanelDock
                   leftPanelPresent={false}
                   touch
+                  /* RS1.9 — the inspector panel is hosted at shell scope; the
+                     dock only places its mount point. */
+                  inspector={inspectorSlotNode}
                   video={{
                     activeTab: condensedRightPanel,
                     onTabChange: setCondensedRightPanel,
-                    content: <div className="relative min-h-0 flex-1" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')}>
-                      <PreviewPanel surface={previewPanelSurface} panelClassName="rounded-none border-0 bg-transparent" surfaceClassName="bg-[var(--video-editor-stage-bg)]" />
+                    panelId: PANEL_PREVIEW_MAIN,
+                    content: <div className="relative min-h-0 flex-1" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE}>
+                      <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
+                      {/* RS1.9 — the overlay row and the complete preview panel
+                          are both hosted at shell scope; this branch only places
+                          their mount points. The touch shell's row content is
+                          empty by design (the readout lives under the picture),
+                          so the host stays parked here instead of unmounting. */}
+                      {overlayRegionNode}
+                      <div ref={stagePanel?.slotRef} className="contents" />
                     </div>,
                   }}
                   onOpenExtensionManager={openExtensionManager}
@@ -1021,19 +1700,32 @@ function TimelineEditorShellCoreComponent({
                   <PlaybackTimecode />
                 </span>
                 <div className="min-w-0 flex-1 px-3">
-                  <PlaybackSlider max={Math.max(1, totalSeconds)} onUserSeek={showVideoForUserSeek} />
+                  <PlaybackSlider
+                    max={Math.max(1, totalSeconds)}
+                    onUserSeek={showVideoForUserSeek}
+                    previewRef={previewSurface.previewRef}
+                  />
                 </div>
               </div>
             </div>
 
-            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]" onClick={openInspectorFromTap}>
-              {timelineRegion}
+            <div className="relative min-h-0 min-w-0 overflow-hidden [grid-area:timeline]" style={regionStyle('timeline', {})} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE}>
+              <PanelRegionGrip panelId={PANEL_TIMELINE} />
+              {/* The timeline panel's mount point. The panel itself is hosted at
+                  shell scope (RS1.9); this branch only places it. */}
+              <div ref={timelinePanel?.slotRef} className="contents" />
+              {/* LW-4 — the gallery panel's mount point, beside the timeline's:
+                  the second domain view moves with the branch, never unmounts. */}
+              {/* R1.21 — no gallery panel, no mount point: a shell without
+                  `renderGallery` (the demo surface, the tour) must not bring a
+                  gallery entry into existence by placing one. */}
+              {hasGallery && galleryRegionNode}
             </div>
 
             {/* The touch shell's way to Astrid and to what goes into the film (gallery
                 media): a bar at the thumb, in place of the app's floating pane tabs
                 (see paneControlsHost). While Astrid answers, the bar says so. */}
-            <div className="flex min-w-0 items-center gap-2 [grid-area:agent]" data-testid="touch-agent-bar">
+            <div className="flex min-w-0 items-center gap-2 [grid-area:agent]" data-testid="touch-agent-bar" style={regionStyle('agent', {})}>
               <Button
                 type="button"
                 variant="outline"
@@ -1074,44 +1766,77 @@ function TimelineEditorShellCoreComponent({
             )}
             style={{
               ...mainPadding,
-              gridTemplateColumns: 'minmax(0,1fr) minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))',
+              // R2.1 — Full Screen here too: the surface's own column takes the
+              // workspace and the tracks the panels that went out of view held
+              // are emptied rather than kept.
+              gridTemplateRows: fullScreen ? 'minmax(0,1fr)' : undefined,
+              gridTemplateColumns: fullScreen
+                ? fullScreenColumns
+                : 'minmax(0,1fr) minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))',
+              ...(fullScreen ? { rowGap: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 } : undefined),
             }}
           >
-            <div style={{ gridColumn: 1, gridRow: 1 }}>
+            <div style={regionStyle('toolbar', { gridColumn: 1, gridRow: 1 })}>
               {toolbarSlot ?? toolbar}
             </div>
 
             {/* Extension activity region — only mounted when it has content. */}
-            {hasActivityRegion && <div style={{ gridColumn: 1, gridRow: 2 }}>{activityRegion}</div>}
+            {hasActivityRegion && (
+              <div data-panel-region="activity" style={regionStyle('activity', { gridColumn: 1, gridRow: 2 })}>{activityRegion}</div>
+            )}
 
-            <div className="relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} style={{ gridColumn: 1, gridRow: hasActivityRegion ? 3 : 2 }}>
-              {timelineRegion}
+            <div className="relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={regionStyle('timeline', { gridColumn: 1, gridRow: hasActivityRegion ? 3 : 2 })}>
+              <PanelRegionGrip panelId={PANEL_TIMELINE} />
+              {/* The timeline panel's mount point (RS1.9): the panel is hosted
+                  at shell scope and moves in here. */}
+              <div ref={timelinePanel?.slotRef} className="contents" />
+              {/* LW-4 — the gallery panel moves with the branch too. */}
+              {hasGallery && galleryRegionNode}
               {timelineFooterSlot}
             </div>
 
+            {/* The dock claims its own placement in the workspace (`gridColumn`,
+                full row span, its own 12px gutter). This wrapper only decides
+                whether that region is displayed at all, and is transparent
+                (`display: contents`) whenever it is. It carries the dock's own
+                key: the dock is reconciled by that key across layout branches,
+                so its state (a selected extension, a draft) survives leaving
+                one for another. */}
+            <div key="video-editor-right-panel-dock" style={regionStyle('rightPanel', { display: 'contents' })} {...shellRegionAttrs('rightPanel')}>
             <VideoEditorRightPanelDock
-              key="video-editor-right-panel-dock"
               leftPanelPresent={false}
+              /* RS1.9 — the inspector panel is hosted at shell scope; the dock
+                 only places its mount point, so a branch switch never discards
+                 a draft. */
+              inspector={inspectorSlotNode}
               video={{
                 activeTab: condensedRightPanel,
                 onTabChange: setCondensedRightPanel,
+                panelId: PANEL_PREVIEW_MAIN,
                 content: <>
                   {/* One continuous stage: letterbox bars share the frame's
                       black instead of showing slivers of panel. */}
-                  <div className="relative min-h-0 flex-1 bg-[var(--video-editor-stage-bg)]" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}>
-                    {previewOverlay}
-                    <div ref={previewSurface.slotRef} data-testid="video-editor-preview-surface" className="flex h-full w-full min-h-0 items-center justify-center" />
+                  <div className="relative min-h-0 flex-1 bg-[var(--video-editor-stage-bg)]" style={VIDEO_EDITOR_THEME_VARS} {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.preview }}>
+                    <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
+                    {/* RS1.9 — the overlay row and the complete preview panel
+                        are hosted at shell scope; this branch only places their
+                        mount points. The preview panel carries the RS1.10 hide
+                        itself, so a hidden panel keeps its host (and frame)
+                        attached but is not displayed. */}
+                    {overlayRegionNode}
+                    <div ref={stagePanel?.slotRef} className="contents" />
                   </div>
                   {/* Pointer layouts scrub on the adjacent timeline, as the
                       main preview does; touch keeps a larger scrub target. */}
                   {touchChrome && <div className="shrink-0 border-t border-border px-3 py-2">
-                    <PlaybackSlider max={Math.max(1, totalSeconds)} />
+                    <PlaybackSlider max={Math.max(1, totalSeconds)} previewRef={previewSurface.previewRef} />
                   </div>}
                 </>,
               }}
               onOpenExtensionManager={openExtensionManager}
               extensionManagerOpen={isExtensionManagerOpen}
             />
+            </div>
 
           </main>
         ) : (
@@ -1120,66 +1845,102 @@ function TimelineEditorShellCoreComponent({
             ref={containerRef}
             className={`video-editor-panel-grid relative grid h-full min-h-0 flex-1 ${shellEntrance} motion-reduce:animate-none motion-reduce:transition-none gap-3 p-3 transition-[grid-template-columns,grid-template-rows] duration-200 ease-out`}
             style={{
-              gridTemplateRows,
-              gridTemplateColumns: hasCustomRightPanelSlot
-                ? (leftPanelSlot ? 'auto minmax(0,1fr) 360px' : 'minmax(0,1fr) 360px')
-                : `${leftPanelSlot ? 'auto ' : ''}minmax(0,1fr) ${showFullHeightHostDock || showCompactHostDock
-                  ? 'minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))'
-                  : 'minmax(0, 0px)'}`,
+              // R2.1 — Full Screen draws one track, with no gap or padding of
+              // its own, and the surface's own region takes it: the panel the
+              // artist asked for is the whole workspace, not the leftover of the
+              // tracks the panels that went out of view used to hold.
+              gridTemplateRows: fullScreen ? 'minmax(0,1fr)' : shellGridRows,
+              gridTemplateColumns: fullScreen
+                ? fullScreenColumns
+                : hasCustomRightPanelSlot
+                  ? (leftPanelSlot ? 'auto minmax(0,1fr) 360px' : 'minmax(0,1fr) 360px')
+                  : `${leftPanelSlot ? 'auto ' : ''}minmax(0,1fr) ${inspectorBox
+                    ? `${inspectorBox.width}px`
+                    : showFullHeightHostDock || showCompactHostDock
+                      ? 'minmax(0, calc(min(360px, 32vw, calc(100vw - 24px)) + 12px))'
+                      : 'minmax(0, 0px)'}`,
               // Keep the trailing track in both states so CSS can interpolate
               // its width. Its 12px gutter is inside the track, not a phantom
               // column gap left behind when the track reaches zero.
-              columnGap: hasCustomRightPanelSlot ? undefined : 0,
+              columnGap: fullScreen ? 0 : (hasCustomRightPanelSlot ? undefined : 0),
               ...mainPadding,
+              // Spelled as longhands: React warns when a shorthand and one of
+              // its longhands (`mainPadding`'s `paddingBottom`) meet in one style
+              // object, and the gutter classes (`gap-3 p-3`) are what these 0s
+              // override.
+              ...(fullScreen ? { rowGap: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 } : undefined),
             }}
           >
             {/* Left panel surface slot — host-owned placement */}
             {leftPanelSlot && (
               <div
                 className="row-span-2 min-h-0 w-14 overflow-hidden"
-                style={{ marginInlineEnd: hasCustomRightPanelSlot ? undefined : 12 }}
+                style={regionStyle('leftPanel', { marginInlineEnd: hasCustomRightPanelSlot ? undefined : 12 })}
                 {...shellRegionAttrs('leftPanel')}
               >
                 {leftPanelSlot}
               </div>
             )}
 
-            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} style={{ gridColumn: leftPanelSlot ? '2' : '1', gridRow: '1' }}>
-              {previewOverlay}
-              <PreviewPanel surface={previewPanelSurface} />
+            <div ref={previewAreaRef} className="relative min-h-0" {...shellRegionAttrs('preview')} data-panel-region="stage" data-panel-drop-id={PANEL_PREVIEW_STAGE} style={regionStyle('stage', { gridColumn: leftPanelSlot ? '2' : '1', gridRow: `${stackRowFor(PANEL_PREVIEW_STAGE, 1)}` })}>
+              <PanelRegionGrip panelId={PANEL_PREVIEW_STAGE} />
+              {/* RS1.9 — the preview overlay row and the preview panel are
+                  hosted at shell scope; this branch only places them. */}
+              {overlayRegionNode}
+              <div ref={stagePanel?.slotRef} className="contents" />
             </div>
 
             {hasCustomRightPanelSlot && (
-              <div className="row-span-2 min-h-0 overflow-hidden" {...shellRegionAttrs('rightPanel')}>
-                {rightPanelSlot ?? inspectorPanelSlot ?? <PropertiesPanel />}
+              <div className="row-span-2 min-h-0 overflow-hidden" style={regionStyle('rightPanel', {})} {...shellRegionAttrs('rightPanel')}>
+                {rightPanelSlot ?? inspectorPanelSlot ?? inspectorSlotNode}
               </div>
             )}
 
-            <div ref={dividerRef} className="video-editor-panel-work-area min-w-0" style={{ gridRow: 2, gridColumn: hasCustomRightPanelSlot ? (leftPanelSlot ? '2' : '1') : workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
-              {toolbarSlot ?? toolbar}
+            {/* `toolbar` and `activity` are workspace regions no panel is placed
+                in by name, so Full Screen only ever takes them out. */}
+            <div ref={dividerRef} className="video-editor-panel-work-area min-w-0" style={regionStyle('toolbar', { gridRow: 2, gridColumn: hasCustomRightPanelSlot ? (leftPanelSlot ? '2' : '1') : workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset })}>
+              {toolbarRow}
             </div>
 
             {/* Extension activity region — between toolbar and timeline */}
               {hasActivityRegion && (
-              <div className="video-editor-panel-work-area min-w-0" style={{ gridRow: 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
+              <div className="video-editor-panel-work-area min-w-0" data-panel-region="activity" style={regionStyle('activity', { gridRow: 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset })}>
                 {activityRegion}
               </div>
             )}
 
-            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} style={{ gridRow: hasActivityRegion ? 4 : 3, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset }}>
-              {timelineRegion}
+            <div ref={timelineRef} className="video-editor-panel-work-area relative min-h-0 min-w-0 overflow-hidden" {...shellRegionAttrs('timeline')} data-panel-region="timeline" data-panel-drop-id={PANEL_TIMELINE} style={regionStyle('timeline', { gridRow: `${stackRowFor(PANEL_TIMELINE, hasActivityRegion ? 4 : 3)}`, gridColumn: workAreaGridColumn, marginInlineEnd: hasCustomRightPanelSlot ? undefined : hostPanelInset })}>
+              <PanelRegionGrip panelId={PANEL_TIMELINE} />
+              {/* The timeline panel's mount point (RS1.9): the panel is hosted
+                  at shell scope and moves in here. */}
+              <div ref={timelinePanel?.slotRef} className="contents" />
+              {/* LW-4 — the gallery panel moves with the branch too. */}
+              {hasGallery && galleryRegionNode}
               {timelineFooterSlot}
             </div>
 
+            {/* The dock claims its own placement in the workspace (`gridColumn`,
+                full row span, its own 12px gutter). This wrapper only decides
+                whether that region is displayed at all, and is transparent
+                (`display: contents`) whenever it is. It carries the dock's own
+                key: the dock is reconciled by that key across layout branches,
+                so its state (a selected extension, a draft) survives leaving
+                one for another. */}
+            <div key="video-editor-right-panel-dock" style={regionStyle('rightPanel', { display: 'contents' })} {...shellRegionAttrs('rightPanel')}>
             <VideoEditorRightPanelDock
-              key="video-editor-right-panel-dock"
               leftPanelPresent={Boolean(leftPanelSlot)}
               enabled={!hasCustomRightPanelSlot}
+              /* RS1.9 — the inspector panel is hosted at shell scope (see the
+                 hosts below); the dock only places its mount point. A custom
+                 right-panel slot owns that place instead, so the dock then
+                 renders nothing and never takes a second slot node. */
+              inspector={hasCustomRightPanelSlot ? undefined : inspectorSlotNode}
               compactDock={rightPanelLayout === 'compact'}
               measuredHeight={rightPanelLayout === 'compact' ? panelHeights.compact : panelHeights.full}
               onOpenExtensionManager={openExtensionManager}
               extensionManagerOpen={isExtensionManagerOpen}
             />
+            </div>
 
           </main>
         )}
@@ -1188,7 +1949,74 @@ function TimelineEditorShellCoreComponent({
 
         {!mobileSinglePane && reservedSlots}
       </div>
-      {previewPortal}
+      {/* R1.18 — the shell-owned portals are React siblings of the shell root
+          above, so the root's own capture never sees an interaction with the
+          portalled timeline, preview or inspector. This band carries the same
+          activation capture the root does. */}
+      <div className="contents" onFocusCapture={activateInstance} onPointerDownCapture={captureInstanceActivation}>
+      {/* Shell-owned portals, one per preview panel (Plan 24 LW-2 §1.3/§1.4). */}
+      {previewPanelIds.map((id) => (
+        // RS1.2 — `condensed` is only this shell's hint. Each host classifies
+        // its own panel's container against that panel's declared constraints,
+        // so two panels in differently sized containers adapt independently.
+        <PreviewPanelHost key={id} panelId={id} compact={condensed} touchChrome={touchChrome} />
+      ))}
+      {/* RS1.9 — the App's four panels, each hosted once at shell scope and
+          portalled into whichever layout branch is mounted. Their call sites are
+          outside every branch, so a layout switch moves each panel's host node
+          instead of unmounting it. Every one of them moves through the same
+          registry primitive: there is no second movement path.
+
+          The touch shell's pick-to-inspect belongs to the timeline panel, not
+          to the branch that used to draw it, so it travels with the portalled
+          content (React events do not bubble through a portal to the branch). */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_TIMELINE}>
+        <div className="contents" onClick={mobileSinglePane ? openInspectorFromTap : undefined}>
+          {timelineRegion}
+        </div>
+      </PanelSlotHost>
+      {/* The complete preview panel: frame, status strip and overlay editor.
+          The player (one `RemotionPreview`) stays a nested panel inside it, so a
+          switch never interrupts an overlay gesture. */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_PREVIEW_STAGE}>
+        {previewStagePanel}
+      </PanelSlotHost>
+      {/* The preview's overlay row, a sibling surface of the player. */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_PREVIEW_OVERLAY}>
+        {previewOverlayPanel}
+      </PanelSlotHost>
+      {/* The inspector: an in-progress draft survives every layout switch. */}
+      <PanelSlotHost registry={panelRegistry} panelId={PANEL_INSPECTOR}>
+        {inspectorPanelContent}
+      </PanelSlotHost>
+      {/* LW-4 — the second creative domain (the App's Generation gallery),
+          hosted by this shell through the same panel contract as the timeline
+          and the players, and portalled into whichever branch places its mount
+          point. Exactly one gallery exists: while this host is up, the app
+          shell's floating mount steps aside (`acquireGalleryPaneHost`). A
+          `hidden` panel keeps the live gallery and its state, only stopping its
+          display; `removed` is what destroys the instance. */}
+      {renderGallery && (
+        <PanelSlotHost registry={panelRegistry} panelId={PANEL_GALLERY}>
+          {/* A domain view that cannot mount (no Runtime on the page, a surface
+              the browser refuses) is a failing *panel*, not a failing editor: it
+              is contained exactly as a failing player or extension panel is, and
+              the shell, the timeline and every sibling keep working. This
+              boundary already sits inside `PanelSlotHost`'s portal, so the
+              fallback renders in the gallery's own box (Plan 24 `R1.25`); the
+              built-in gallery has no owning extension, so the host owns its
+              bounded, debounced recovery control. */}
+          <HostContributionErrorBoundary contributionId={PANEL_GALLERY} kind="panel" hostRecovery>
+            <div
+              hidden={galleryPanel?.hidden === true}
+              style={galleryPanel?.hidden === true ? { display: 'none' } : undefined}
+            >
+              {renderGallery()}
+            </div>
+          </HostContributionErrorBoundary>
+        </PanelSlotHost>
+      )}
+      </div>
       {/* Extension-contributed dialog slot */}
       {dialogsSlot}
       <Dialog open={isExtensionManagerOpen} onOpenChange={setIsExtensionManagerOpen}>
@@ -1206,7 +2034,9 @@ function TimelineEditorShellCoreComponent({
           onOpenChange={setIsCommandPaletteOpen}
         />
       )}
-    </>
+      </>
+    </LayoutOperationsProvider>
+    </PanelRegistryProvider>
   );
 }
 

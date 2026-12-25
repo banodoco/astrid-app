@@ -105,6 +105,62 @@ describe('Astrid App editor context for Astrid', () => {
     expect(snapshot.tool_access.instructions.join('\n')).toContain('timeline.set_clip_fade');
   });
 
+  it('carries the focused panel, its live playhead and the output fps for the turn', () => {
+    let playhead = 7.5;
+    const editorContext = {
+      tool: 'video-editor' as const,
+      projectId: 'project-1',
+      projectSlug: 'astrid-intro',
+      timelineId: 'timeline-1',
+      timelineName: 'Main',
+      deepLink: 'https://app.test/editor?timeline=timeline-1',
+      focusedPanelId: 'preview:side',
+      focusedTimeReader: () => playhead,
+      fpsReader: () => 30,
+    };
+
+    expect(buildAstridAgentContextSnapshot(editorContext).editor).toEqual({
+      tool: 'video-editor',
+      deep_link: 'https://app.test/editor?timeline=timeline-1',
+      focused_panel_id: 'preview:side',
+      focused_current_time: 7.5,
+      fps: 30,
+    });
+
+    // Plan 24 `R1.12` — the readers are read per turn, not cached when the
+    // editor registered: the next utterance must resolve the frame the focused
+    // player is actually showing.
+    playhead = 12.25;
+    const next = buildAstridAgentContextSnapshot(editorContext);
+    expect(next.editor.focused_current_time).toBe(12.25);
+    expect(serializeAstridAgentContext(next)).toContain('"focused_current_time": 12.25');
+  });
+
+  it('reports no focused frame rather than a stale one, and keeps focus out of the revision', () => {
+    let playhead: number | null = null;
+    const base = {
+      tool: 'video-editor' as const,
+      projectId: 'project-1',
+      projectSlug: 'astrid-intro',
+      timelineId: 'timeline-1',
+      timelineName: 'Main',
+      focusedTimeReader: () => playhead,
+    };
+
+    const unfocused = buildAstridAgentContextSnapshot({ ...base, focusedPanelId: null, fpsReader: () => null });
+    expect(unfocused.editor).toMatchObject({ focused_panel_id: null, focused_current_time: null, fps: null });
+    // An editor context captured before these readers existed still serializes.
+    expect(buildAstridAgentContextSnapshot({
+      tool: 'video-editor', projectId: 'project-1', projectSlug: 'astrid-intro', timelineId: null, timelineName: null,
+    }).editor).toMatchObject({ focused_panel_id: null, focused_current_time: null, fps: null });
+
+    // Focus and the playhead move per turn; the revision identifies the
+    // timeline document, so a moved playhead must not look like a document edit.
+    playhead = 3;
+    const moved = buildAstridAgentContextSnapshot({ ...base, focusedPanelId: 'preview:main', fpsReader: () => 30 });
+    expect(moved.context_revision).toBe(unfocused.context_revision);
+  });
+
   it('serializes a clearly delimited machine-readable block', () => {
     const serialized = serializeAstridAgentContext(buildAstridAgentContextSnapshot({
       tool: 'video-editor',

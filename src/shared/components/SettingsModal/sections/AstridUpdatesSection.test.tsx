@@ -352,6 +352,19 @@ describe('Updates for an Astrid older than this page', () => {
     expect(section.textContent).not.toMatch(INSTALL_LINE);
   });
 
+  it('keeps a real source checkout (release 0, managed_by source) on its checkouts path whatever the release numbers', async () => {
+    // Served 0 makes the numbers equal, so only the explicit source handling reaches the checkouts card.
+    oldRuntime();
+    hostedCheckMock.mockResolvedValue(status(0, 0, 'source'));
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByRole('status')).toHaveTextContent('Update Astrid');
+    expect(within(section).getByText('update your checkouts')).toBeInTheDocument();
+    expect(within(section).queryByRole('code')).toBeNull();
+    expect(section.textContent).not.toMatch(INSTALL_LINE);
+  });
+
   it('gives a Pinokio Astrid only Pinokio’s Update: no install command and no agent brief', async () => {
     oldRuntime(true);
     hostedCheckMock.mockResolvedValue(status(3, 4));
@@ -390,15 +403,84 @@ describe('Updates for an Astrid older than this page', () => {
     expect(within(section).getByRole('code')).toHaveTextContent('curl -fsSL https://astrid.haus/install | sh -s -- --update');
   });
 
-  it('keeps the update card when the release check cannot answer', async () => {
+  it('keeps the update card for an older chat service when the release check fails', async () => {
+    connectionMock.value = { isConnected: true, managedByPinokio: false, state: { status: 'connected' }, schemaDigest: null, localServiceOutOfDate: true };
+    hostedCheckMock.mockRejectedValue(new Error('offline'));
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByText(new RegExp(RUNTIME_CONNECTION_COPY.chatNeedsUpdate))).toBeInTheDocument();
+    expect(within(section).getByRole('status')).toHaveTextContent('Update Astrid');
+    expect(within(section).getByRole('code')).toHaveTextContent('curl -fsSL https://astrid.haus/install | sh -s -- --update');
+  });
+
+  it('says the installed release could not be read, with diagnostics, when it is unknown and there is no digest mismatch', async () => {
+    connectionMock.value = { isConnected: true, managedByPinokio: false, state: { status: 'connected' }, schemaDigest: null, localServiceOutOfDate: false };
+    hostedCheckMock.mockResolvedValue({
+      release: 0, app: 'current', servedRelease: 4, servedApp: 'served', behind: false, installedReleaseKnown: false, managedBy: null,
+      resolution: { servedRelease: 4, releaseBehind: false },
+    });
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    const status = await within(section).findByRole('status');
+    await waitFor(() => expect(status).toHaveTextContent(/installed release could not be read/i));
+    expect(status).toHaveTextContent(/Download diagnostics/);
+    expect(status).not.toHaveTextContent(/up to date/i);
+    expect(within(section).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+  });
+
+  it('offers diagnosis rather than the update card when the release check cannot answer', async () => {
     oldRuntime(true);
     hostedCheckMock.mockRejectedValue(new Error('offline'));
     render(<AstridUpdatesSection isOpen />);
     const section = screen.getByRole('region', { name: 'Updates' });
 
-    expect(await within(section).findByText('Update in Pinokio')).toBeInTheDocument();
-    expect(within(section).getByRole('status')).toHaveTextContent('Update Astrid');
+    await waitFor(() => expect(within(section).getByRole('status')).toHaveTextContent(/Could not check/i));
+    expect(within(section).queryByText('Update in Pinokio')).toBeNull();
+    expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
     expect(within(section).queryByRole('code')).toBeNull();
+    expect(within(section).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+  });
+
+  it('offers no update or downgrade when the installed release is ahead, even with a digest mismatch', async () => {
+    oldRuntime(true);
+    hostedCheckMock.mockResolvedValue(status(5, 4));
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByRole('status')).toHaveTextContent(/newer/i);
+    expect(within(section).queryByText('Update in Pinokio')).toBeNull();
+    expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
+    expect(within(section).queryByRole('code')).toBeNull();
+  });
+
+  it('offers no update when releases are equal but the digest mismatches', async () => {
+    oldRuntime(true);
+    hostedCheckMock.mockResolvedValue(status(4, 4));
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByRole('status')).toHaveTextContent(/versions differ/i);
+    expect(within(section).queryByText('Update in Pinokio')).toBeNull();
+    expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
+    expect(within(section).queryByRole('code')).toBeNull();
+    expect(within(section).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
+  });
+
+  it('offers diagnosis rather than an update when status release fields are unknown', async () => {
+    oldRuntime(true);
+    hostedCheckMock.mockResolvedValue({
+      release: undefined, app: 'current', servedRelease: undefined, servedApp: 'served', behind: false, managedBy: null,
+      resolution: { installedRelease: undefined, servedRelease: undefined },
+    });
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByRole('status')).toHaveTextContent('Astrid versions differ and this page cannot connect. Download diagnostics under Diagnostics.');
+    expect(within(section).queryByText('Update in Pinokio')).toBeNull();
+    expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
+    expect(within(section).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
   });
 });
 

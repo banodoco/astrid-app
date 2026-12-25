@@ -1,19 +1,29 @@
 import {act,render,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {webcrypto,createHash} from 'node:crypto';
-import {forwardRef,useEffect} from 'react';
 import {useTimelineStoreApi} from '@/tools/video-editor/hooks/timelineStore.ts';
 import {writeStoredZip} from '@/tools/video-editor/lib/timeline-transfer-zip.ts';
 import {mountAstridDemo,contract,readTimelineArchive,AstridDemoSurface,type DemoController} from './index.tsx';
 
 const player=vi.hoisted(()=>({playing:false,play(){this.playing=true;},pause(){this.playing=false;},seek:vi.fn()}));
 let store:ReturnType<typeof useTimelineStoreApi>;
-vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx',()=>({RemotionPreview:forwardRef(()=>null)}));
-vi.mock('@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx',()=>({TimelineEditorCoreBody:()=>{
- store=useTimelineStoreApi();
- useEffect(()=>{store.getState().playback.previewRef.current=player as never;return()=>{store.getState().playback.previewRef.current=null;};},[]);
- return null;
-}}));
+vi.mock('@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx',async()=>{
+ const React=await import('react');
+ const {DemoPreviewCaptureContext}=await import('@/tools/video-editor/components/PreviewPanel/demoCaptureContext.ts');
+ // Stand-in panel preview: publishes its player handle to the demo capture
+ // bridge, which the controller drives (Plan 24 LW-2 §7).
+ return {RemotionPreview:React.forwardRef(function MockRemotionPreview(){
+  const slot=React.useContext(DemoPreviewCaptureContext);
+  React.useLayoutEffect(()=>{
+   if(!slot)return;
+   const capture={previewRef:{current:player as never},observe:()=>null,flush:()=>false};
+   slot.current=capture as never;
+   return()=>{slot.current=null;};
+  },[slot]);
+  return null;
+ })};
+});
+vi.mock('@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx',()=>({TimelineEditorCoreBody:()=>{store=useTimelineStoreApi();return null;}}));
 afterEach(()=>vi.unstubAllGlobals());
 
 async function archive(bad=false){

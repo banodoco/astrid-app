@@ -63,6 +63,8 @@ export interface PreviewTransportProps {
   fullscreen: boolean;
   /** Fullscreen while playing and idle: the bar fades away. */
   idle: boolean;
+  /** Plan 24 `R1.16` — the panel whose volume, mute and speed these controls own. */
+  panelId: string;
   onTogglePlay: () => void;
   onJumpToStart: () => void;
   onSeekFrame: (frame: number) => void;
@@ -70,6 +72,7 @@ export interface PreviewTransportProps {
 }
 
 export function PreviewTransport({
+  panelId,
   playerRef,
   fps,
   durationInFrames,
@@ -86,7 +89,7 @@ export function PreviewTransport({
   onSeekFrame,
   onToggleFullscreen,
 }: PreviewTransportProps) {
-  const { rate } = usePreviewPlaybackPreferences();
+  const { rate } = usePreviewPlaybackPreferences(panelId);
   const size: TransportSize = touchChrome ? SIZES.touch : fullscreen ? SIZES.fullscreen : SIZES.editor;
   const hover = revealOnHover && !fullscreen;
   // Shown with the pointer over the preview, or while a control has keyboard focus.
@@ -132,7 +135,7 @@ export function PreviewTransport({
       {/* Play sits in the middle; the sides keep their width and the middle gives way. */}
       <div className="relative grid grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] items-center gap-2">
         <div className={cn('flex min-w-0 items-center justify-self-start', onReveal)}>
-          {watchControls && <PreviewVolumeControl size={size} slider={!touchChrome} />}
+          {watchControls && <PreviewVolumeControl panelId={panelId} size={size} slider={!touchChrome} />}
         </div>
         <div className={cn('flex items-center', size.gap)}>
           <GlyphButton size={size} className={onReveal} onClick={onJumpToStart} label="Jump to beginning">
@@ -156,7 +159,7 @@ export function PreviewTransport({
           <span aria-hidden className={cn('shrink-0', size.spacer)} />
         </div>
         <div className={cn('flex min-w-0 items-center justify-self-end', size.gap, onReveal)}>
-          {watchControls && <PreviewSpeedSelect rate={rate} size={size} />}
+          {watchControls && <PreviewSpeedSelect panelId={panelId} rate={rate} size={size} />}
           {playerControls && (
             <GlyphButton
               size={size}
@@ -251,15 +254,15 @@ function StageSlider({
   );
 }
 
-function PreviewVolumeControl({ size, slider }: { size: TransportSize; slider: boolean }) {
-  const { volume, muted } = usePreviewPlaybackPreferences();
+function PreviewVolumeControl({ panelId, size, slider }: { panelId: string; size: TransportSize; slider: boolean }) {
+  const { volume, muted } = usePreviewPlaybackPreferences(panelId);
   const level = muted ? 0 : volume;
   const Icon = level === 0 ? VolumeX : level < 0.5 ? Volume1 : Volume2;
   const percent = Math.round(level * 100);
   return (
     // Hovering or focusing the group opens the level, as video players do; touch keeps to mute.
     <div className="group/volume pointer-events-auto flex min-w-0 items-center">
-      <GlyphButton size={size} onClick={togglePreviewMuted} pressed={level === 0} title={level === 0 ? 'Unmute' : 'Mute'} label="Mute preview">
+      <GlyphButton size={size} onClick={() => togglePreviewMuted(panelId)} pressed={level === 0} title={level === 0 ? 'Unmute' : 'Mute'} label="Mute preview">
         <Icon />
       </GlyphButton>
       {slider && (
@@ -271,7 +274,7 @@ function PreviewVolumeControl({ size, slider }: { size: TransportSize; slider: b
             step={0.01}
             label="Preview volume"
             valueText={`${percent}%`}
-            onChange={(next) => setPreviewPlaybackPreferences({ volume: next, muted: next === 0 })}
+            onChange={(next) => setPreviewPlaybackPreferences(panelId, { volume: next, muted: next === 0 })}
           />
         </div>
       )}
@@ -285,7 +288,7 @@ function formatRate(rate: number): string {
 
 /** Speed is rarely touched, so it is a quiet glyph; once changed, the glyph becomes the rate, so a
  *  film playing fast or slow always says so. */
-function PreviewSpeedSelect({ rate, size }: { rate: number; size: TransportSize }) {
+function PreviewSpeedSelect({ panelId, rate, size }: { panelId: string; rate: number; size: TransportSize }) {
   const changed = rate !== 1;
   return (
     // A native list: it opens over a fullscreen element and on phones, where a portal popover cannot.
@@ -304,7 +307,7 @@ function PreviewSpeedSelect({ rate, size }: { rate: number; size: TransportSize 
       <select
         aria-label="Playback speed"
         value={String(rate)}
-        onChange={(event) => setPreviewPlaybackPreferences({ rate: Number(event.target.value) })}
+        onChange={(event) => setPreviewPlaybackPreferences(panelId, { rate: Number(event.target.value) })}
         className="absolute inset-0 cursor-pointer appearance-none rounded-full opacity-0"
       >
         {PREVIEW_PLAYBACK_RATES.map((option) => (

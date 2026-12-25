@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { clipCopyFailure, clipCopySelection, createClipCopyClient } from './clipCopyClient.ts';
-import { clipCopyFixtureResult } from '../compositions/fixtures/clipCopy.ts';
+import { clipCopyFailure, clipCopySelection, clipCopyView, createClipCopyClient, type ClipCopyStatus, type DeclaredClipCopy } from './clipCopyClient.ts';
+import { CLIP_COPY_DIGEST, clipCopyFixtureResult, declaredClipCopyFixture } from '../compositions/fixtures/clipCopy.ts';
 import type { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import type { ResolvedTimelineConfig } from '../types/index.ts';
 
@@ -79,5 +79,83 @@ describe('CR-5 clip copy client', () => {
     expect(clipCopyFailure(clipCopyFixtureResult({ state: 'running' }))).toBeNull();
     expect(clipCopyFailure(clipCopyFixtureResult({ state: 'failed', error: 'Renderer unavailable' }))).toBe('Renderer unavailable');
     expect(clipCopyFailure(clipCopyFixtureResult({ state: 'cancelled' }))).toBe('Clip render cancelled.');
+  });
+
+  // ---- the astrid.clip-copy.v1 declared copy (138 R1.1b-app) ----
+
+  it.each(['lookup', 'render'] as const)('parses the pinned declared copy binding through the %s route', async mode => {
+    const { client } = fixture({ data: clipCopyFixtureResult(), receipt: {} });
+    const result = await client[mode](selection, 'key', signal());
+    // The payload the Agent's declare_clip_copy emits, verbatim.
+    expect(result.copy?.copy_status).toBe('current');
+    expect(result.copy?.managed_copy).toEqual({
+      media_id: CLIP_COPY_DIGEST, type: 'video', media_type: 'video/webm',
+      managedCopy: { digest: CLIP_COPY_DIGEST, entry: 'media/c002fca6817cb46c11dd7f2803aef57fea3a8436a9e3debac2313d4ecb038ab3' },
+      copyBinding: { contract: 'astrid.clip-copy.v1', identity: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        timeline: 'timeline', revision: 'revision-1', clip: 'clip', copy: CLIP_COPY_DIGEST, task_id: 'copy-task', attempt_id: 'attempt' },
+    });
+  });
+
+  const statuses: [ClipCopyStatus, Parameters<typeof clipCopyFixtureResult>[0]][] = [
+    ['current', { status: 'current' }],
+    // The same copy under another saved revision, or approved under another identity: stale.
+    ['stale', { status: 'stale', current: false, declared: declaredClipCopyFixture({ revision: 'revision-0' }) }],
+    // The last approved render, bound to the requested revision, with no identity checked here: reopened.
+    ['reopened', { status: 'reopened', current: false }],
+  ];
+  it.each(statuses)('reports a %s copy with its quality and provenance', async (status, options) => {
+    const { client } = fixture({ data: clipCopyFixtureResult(options), receipt: {} });
+    const view = clipCopyView(await client.lookup(selection, 'key', signal()));
+    expect(view).toEqual({
+      status, quality: { type: 'video', media_type: 'video/webm' },
+      provenance: (options.declared ?? declaredClipCopyFixture()).copyBinding,
+    });
+  });
+
+  it('reports no settled copy as unavailable', async () => {
+    const { client } = fixture({ data: clipCopyFixtureResult({ copy: false, phase: 'copy' }), receipt: {} });
+    expect(clipCopyView(await client.lookup(selection, 'key', signal()))).toEqual({ status: 'unavailable', quality: null, provenance: null });
+  });
+
+  it('consumes the server status without re-deriving it from current or the bound revision', async () => {
+    const stale = fixture({ data: clipCopyFixtureResult({ current: true, status: 'stale' }), receipt: {} }).client;
+    const reopened = fixture({ data: clipCopyFixtureResult({ current: false, status: 'reopened' }), receipt: {} }).client;
+    expect(clipCopyView(await stale.lookup(selection, 'key', signal())).status).toBe('stale');
+    expect(clipCopyView(await reopened.lookup(selection, 'key', signal())).status).toBe('reopened');
+  });
+
+  type Damage = (target: Record<string, unknown>) => void;
+  const declaredDamages: [string, Damage][] = [
+    ['no copy binding', entry => { delete entry.copyBinding; }],
+    ['a foreign contract', entry => { const binding = entry.copyBinding as Record<string, unknown>; binding.contract = 'astrid.clip-copy.v2'; }],
+    ['no contract', entry => { delete (entry.copyBinding as Record<string, unknown>).contract; }],
+    ['a malformed identity', entry => { const binding = entry.copyBinding as Record<string, unknown>; binding.identity = 'a'.repeat(63); }],
+    ['no identity', entry => { delete (entry.copyBinding as Record<string, unknown>).identity; }],
+    ['other copy bytes', entry => { const binding = entry.copyBinding as Record<string, unknown>; binding.copy = `sha256:${'c'.repeat(64)}`; }],
+    ['no saved revision', entry => { const binding = entry.copyBinding as Record<string, unknown>; binding.revision = ''; }],
+    ['no clip', entry => { delete (entry.copyBinding as Record<string, unknown>).clip; }],
+    ['an archive member that differs from its digest', entry => { const managed = entry.managedCopy as Record<string, unknown>; managed.entry = 'media/other'; }],
+    ['a media_id that differs from its digest', entry => { entry.media_id = `sha256:${'c'.repeat(64)}`; }],
+    ['no content digest', entry => { delete entry.managedCopy; }],
+    ['an unprefixed digest', entry => { const managed = entry.managedCopy as Record<string, unknown>; managed.digest = CLIP_COPY_DIGEST.slice(7); }],
+  ];
+  it.each(declaredDamages)('refuses a copy declared with %s', async (_damage, damage) => {
+    const declared = declaredClipCopyFixture() as unknown as Record<string, unknown>;
+    damage(declared);
+    const { client } = fixture({ data: clipCopyFixtureResult({ declared: declared as DeclaredClipCopy }), receipt: {} });
+    await expect(client.lookup(selection, 'key', signal())).rejects.toThrow('no declared approved copy');
+  });
+
+  const copyDamages: [string, Damage][] = [
+    ['an unknown copy status', copy => { copy.copy_status = 'fresh'; }],
+    ['no copy status', copy => { delete copy.copy_status; }],
+    ['a binding for another clip', copy => { (copy.managed_copy as Record<string, unknown>).copyBinding = declaredClipCopyFixture({ clip: 'other-clip' }).copyBinding; }],
+    ['no declared copy', copy => { delete copy.managed_copy; }],
+  ];
+  it.each(copyDamages)('refuses a copy with %s', async (_damage, damage) => {
+    const data = clipCopyFixtureResult() as unknown as Record<string, unknown>;
+    damage(data.copy as Record<string, unknown>);
+    const { client } = fixture({ data, receipt: {} });
+    await expect(client.lookup(selection, 'key', signal())).rejects.toThrow('no declared approved copy');
   });
 });

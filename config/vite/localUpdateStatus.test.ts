@@ -29,11 +29,104 @@ describe('local update status endpoint boundary', () => {
     expect(valid('POST', base[1], base[2], base[3], base[4], base[5], undefined, 'text/plain', base[8], base[9])).toBe(false);
   });
 
-  it('reports backend release and App ancestry independently', () => {
+  it('reports behind from the backend release alone', () => {
     expect(localUpdateBehind(5, 4, true)).toBe(true);
     expect(localUpdateBehind(4, 4, true)).toBe(false);
-    expect(localUpdateBehind(3, 4, false)).toBe(true);
+    expect(localUpdateBehind(3, 4, false)).toBe(false);
     expect(localUpdateBehind(3, 4, true)).toBe(false);
+  });
+
+  it('judges behind by release numbers alone, never by App Git ancestry', () => {
+    // Behind: installed release lower than the available release, whatever Git says.
+    expect(localUpdateBehind(5, 3, true)).toBe(true);
+    expect(localUpdateBehind(5, 3, false)).toBe(true);
+    // Equal releases are current even when App Git history is behind: not behind.
+    expect(localUpdateBehind(4, 4, false)).toBe(false);
+    expect(localUpdateBehind(4, 4, true)).toBe(false);
+    // Ahead: installed release higher than available is never behind (no downgrade offer).
+    expect(localUpdateBehind(4, 5, false)).toBe(false);
+    expect(localUpdateBehind(4, 5, true)).toBe(false);
+    // Unknown either side is never behind: the caller offers diagnosis, not an update.
+    expect(localUpdateBehind(undefined, 3, false)).toBe(false);
+    expect(localUpdateBehind(5, undefined, false)).toBe(false);
+    expect(localUpdateBehind(undefined, undefined, false)).toBe(false);
+    expect(localUpdateBehind(Number.NaN, 3, false)).toBe(false);
+    expect(localUpdateBehind(5, Number.NaN, false)).toBe(false);
+    expect(localUpdateBehind(-1, 3, false)).toBe(false);
+    expect(localUpdateBehind(5, -1, false)).toBe(false);
+    expect(localUpdateBehind(1.5, 3, false)).toBe(false);
+    expect(localUpdateBehind(5, 1.5, false)).toBe(false);
+  });
+
+  it('does not call an equal or ahead local install behind when the served App is not an ancestor', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'astrid-local-update-direction-'));
+    tempDirs.push(dir);
+    const checkout = path.join(dir, 'checkout');
+    await mkdir(checkout);
+    execFileSync('git', ['init', '-q', '-b', 'main', checkout]);
+    execFileSync('git', ['-C', checkout, 'config', 'user.name', 'Update test']);
+    execFileSync('git', ['-C', checkout, 'config', 'user.email', 'update-test@example.test']);
+    await writeFile(path.join(checkout, 'tracked.txt'), 'local checkout');
+    execFileSync('git', ['-C', checkout, 'add', 'tracked.txt']);
+    execFileSync('git', ['-C', checkout, 'commit', '-qm', 'fixture']);
+    const localHead = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const manifestPath = path.join(dir, 'install-manifest.json');
+    const originalFlag = process.env.ASTRID_LOCAL_UPDATE_STATUS;
+    process.env.ASTRID_LOCAL_UPDATE_STATUS = '1';
+    const plugin = createLocalUpdateStatusPlugin({ manifestPath });
+    let middleware!: (request: unknown, response: unknown, next: () => void) => Promise<void>;
+    const server = { config: { root: checkout, server: { port: 4317 } }, middlewares: { use: (handler: typeof middleware) => { middleware = handler; } } };
+    plugin.configureServer?.(server as never);
+    const request = { method: 'POST', url: '/__astrid/local-update-status', headers: {
+      host: '127.0.0.1:4317', origin: 'http://127.0.0.1:4317', 'sec-fetch-site': 'same-origin', 'content-length': '0', 'content-type': 'application/json', accept: 'application/json',
+    } };
+    const run = async () => {
+      const headers: Record<string, string> = {};
+      const response = { statusCode: 0, setHeader: (name: string, value: string) => { headers[name.toLowerCase()] = value; }, end: (body: string) => { (response as { body?: string }).body = body; }, body: '' };
+      await middleware(request, response, () => { throw new Error('Unexpected middleware pass-through'); });
+      return { response, headers, body: JSON.parse(response.body) as Record<string, unknown> };
+    };
+    // A served App outside this checkout's ancestry: Git history alone must not say "behind".
+    const notAncestor = '0000000000000000000000000000000000000000';
+    const serve = (servedRelease: number, servedApp: string) => vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url === 'https://astrid.haus/build.json') return new Response(JSON.stringify({ app: servedApp, release: servedRelease }), { status: 200 });
+      if (url === 'https://astrid.haus/install-manifest.json') return new Response(JSON.stringify({ release: servedRelease }), { status: 200 });
+      throw new Error(`Unexpected fetch ${url}`);
+    }));
+    try {
+      // Equal releases, served App not an ancestor: current, not behind.
+      await writeFile(manifestPath, JSON.stringify({ release: 5 }));
+      serve(5, notAncestor);
+      const equal = await run();
+      expect(equal.response.statusCode).toBe(200);
+      expect(equal.body).toMatchObject({ release: 5, servedRelease: 5, behind: false });
+
+      // Ahead of the available release: never behind (no update or downgrade offer).
+      await writeFile(manifestPath, JSON.stringify({ release: 6 }));
+      serve(5, notAncestor);
+      const ahead = await run();
+      expect(ahead.response.statusCode).toBe(200);
+      expect(ahead.body).toMatchObject({ release: 6, servedRelease: 5, behind: false });
+
+      // Behind by release number: behind, whatever Git says.
+      await writeFile(manifestPath, JSON.stringify({ release: 3 }));
+      serve(5, localHead);
+      const behind = await run();
+      expect(behind.response.statusCode).toBe(200);
+      expect(behind.body).toMatchObject({ release: 3, servedRelease: 5, behind: true });
+
+      // Unknown installed release: diagnosis (503), never a behind claim or an update offer.
+      await writeFile(manifestPath, JSON.stringify({ release: 'oops' }));
+      serve(5, notAncestor);
+      const unknownLocal = await run();
+      expect(unknownLocal.response.statusCode).toBe(503);
+      expect(unknownLocal.body).toMatchObject({ error: 'local_update_status_unavailable' });
+      expect(unknownLocal.body).not.toHaveProperty('behind');
+    } finally {
+      if (originalFlag === undefined) delete process.env.ASTRID_LOCAL_UPDATE_STATUS;
+      else process.env.ASTRID_LOCAL_UPDATE_STATUS = originalFlag;
+    }
   });
 
   it('reads required update from the served manifest and release from the local manifest', async () => {
@@ -112,13 +205,19 @@ describe('local update status endpoint boundary', () => {
         expect(status.body.requiredRelease).toBe(required?.release);
         expect(status.body.requiredReason).toBe(required?.reason);
         expect(status.body.versions).toEqual(renderedManifest.versions);
+        expect(status.body).toMatchObject({ release: 15, servedRelease: 16, behind: true, version: '0.1.0' });
+        if (required === undefined) {
+          expect(status.body).not.toHaveProperty('requiredRelease');
+          expect(status.body).not.toHaveProperty('requiredReason');
+        }
       }
       for (const required of [null, [], 0, {}, { release: -1, reason: 'fix' },
         { release: 17, reason: 'fix' }, { release: '15', reason: 'fix' },
+        { release: true, reason: 'fix' }, { release: 15 },
         { release: 15, reason: '' }, { release: 15, reason: '  ' }]) {
         const status = await readManifest({ ...noFloor, required });
         expect(status.response.statusCode).toBe(503);
-        expect(status.body.stage).toBe('served_manifest_validation');
+        expect(status.body).toEqual({ error: 'local_update_status_unavailable', stage: 'served_manifest_validation' });
       }
     } finally {
       if (originalFlag === undefined) delete process.env.ASTRID_LOCAL_UPDATE_STATUS;

@@ -4,9 +4,7 @@ import type { FC, PropsWithChildren } from 'react';
 import { useEffect } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DynamicEffectRegistry } from '@/tools/video-editor/effects/DynamicEffectRegistry.ts';
 import type { EffectComponentProps } from '@/tools/video-editor/effects/entrances.tsx';
-import { replaceEffectRegistry } from '@/tools/video-editor/effects/index.tsx';
 import {
   createEffectRegistry,
   EffectRegistryProvider,
@@ -117,12 +115,9 @@ describe('EffectLayerSequence registry snapshot resolution', () => {
   beforeEach(() => {
     currentFrame = 0;
     vi.restoreAllMocks();
-    replaceEffectRegistry(new DynamicEffectRegistry({}));
   });
 
-  it('prefers provider snapshot records and schemas over the legacy singleton for matching effect IDs', async () => {
-    const LegacyEffect = makeEffect('legacy-effect');
-    replaceEffectRegistry(new DynamicEffectRegistry({ 'provider-shared': LegacyEffect }));
+  it('prefers provider snapshot records and schemas for matching effect IDs', async () => {
     const ProviderEffect = makeEffect('provider-effect');
 
     render(
@@ -138,7 +133,6 @@ describe('EffectLayerSequence registry snapshot resolution', () => {
     await waitFor(() => {
       expect(screen.getByTestId('provider-effect')).toBeInTheDocument();
     });
-    expect(screen.queryByTestId('legacy-effect')).not.toBeInTheDocument();
     expect(screen.getByTestId('provider-effect')).toHaveAttribute('data-amount', '7');
   });
 
@@ -165,7 +159,6 @@ describe('EffectLayerSequence registry snapshot resolution', () => {
 
   it('passes children through when an explicit snapshot is missing the effect', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    replaceEffectRegistry(new DynamicEffectRegistry({ 'legacy-only': makeEffect('legacy-only') }));
     const emptySnapshot = snapshotWith([]);
 
     render(
@@ -175,7 +168,6 @@ describe('EffectLayerSequence registry snapshot resolution', () => {
     );
 
     expect(screen.getByTestId('content')).toBeInTheDocument();
-    expect(screen.queryByTestId('legacy-only')).not.toBeInTheDocument();
     expect(warn).toHaveBeenCalledWith('[EffectLayer] effect NOT FOUND for clip=%s type=%s', 'clip-legacy-only', 'legacy-only');
   });
 
@@ -242,20 +234,17 @@ describe('EffectLayerSequence registry snapshot resolution', () => {
     expect(screen.getByTestId('params-effect')).toHaveAttribute('data-enabled', 'true');
   });
 
-  it('context-based resolution falls back to legacy singleton when no provider context exists', async () => {
-    const LegacyOnly = makeEffect('legacy-context-only');
-    replaceEffectRegistry(new DynamicEffectRegistry({ 'legacy-context-only': LegacyOnly }));
+  it('passes children through when neither a provider context nor an explicit snapshot supplies the effect', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    // No EffectRegistryProvider wrapper — legacy fallback is active
+    // No EffectRegistryProvider wrapper and no explicit snapshot.
     render(
-      <EffectLayerSequence clip={clip('legacy-context-only')} fps={30}>
+      <EffectLayerSequence clip={clip('unregistered-effect')} fps={30}>
         <div data-testid="lc-content">content</div>
       </EffectLayerSequence>,
     );
 
-    // With no provider context, falls back to legacy singleton
-    await waitFor(() => {
-      expect(screen.getByTestId('legacy-context-only')).toBeInTheDocument();
-    });
+    expect(screen.getByTestId('lc-content')).toBeInTheDocument();
+    expect(warn).toHaveBeenCalledWith('[EffectLayer] effect NOT FOUND for clip=%s type=%s', 'clip-unregistered-effect', 'unregistered-effect');
   });
 });

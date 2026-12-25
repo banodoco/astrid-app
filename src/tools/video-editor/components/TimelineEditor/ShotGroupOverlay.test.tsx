@@ -298,3 +298,82 @@ describe('ShotGroupLabels stacking', () => {
   });
 });
 
+
+describe('ShotGroupBorders occurrence end-edge handle', () => {
+  const identityOf = (occurrenceId: string, atMs: number) => ({
+    projectId: 'p', occurrenceId, parentDocumentId: 't', shotId: `shot-${occurrenceId}`, revisionId: `rev-${occurrenceId}`,
+    ordinal: 0, atMs, durationMs: 3000, stableDeepLink: 'x', outputIdentity: 'y', revision: {},
+  });
+  const occurrenceGroup = (occurrenceId: string, left: number): PositionedShotGroup => ({
+    ...positionedShotGroups[0],
+    key: `${occurrenceId}:v1:${occurrenceId}:alpha-video`,
+    shotId: `shot-${occurrenceId}`,
+    shotName: `Shot ${occurrenceId}`,
+    clipIds: [`${occurrenceId}:alpha-video`, `${occurrenceId}:alpha-audio`],
+    rowId: 'v1',
+    left,
+    width: 300,
+    canonicalIdentity: identityOf(occurrenceId, left * 10),
+  });
+  const handles = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-occurrence-window]')];
+
+  it('renders exactly one end-edge handle per canonical occurrence group, at its outer end', () => {
+    const { container } = render(
+      <ShotGroupBorders
+        positionedShotGroups={[occurrenceGroup('u1', 0), occurrenceGroup('u2', 300)]}
+        hidden={false}
+        onSelectShotGroup={vi.fn()}
+        onClipEdgeResizeEnd={vi.fn()}
+      />,
+    );
+    const [u1, u2] = handles(container);
+    expect(handles(container)).toHaveLength(2);
+    expect(u1.dataset).toMatchObject({ resizeEdge: 'right', rowId: 'v1', occurrenceWindow: 'u1', occurrenceClipId: 'u1:alpha-video' });
+    expect(u2.dataset).toMatchObject({ resizeEdge: 'right', rowId: 'v1', occurrenceWindow: 'u2', occurrenceClipId: 'u2:alpha-video' });
+    // The handle is no clip: lookups by clip id never find it.
+    expect(u1.hasAttribute('data-clip-id')).toBe(false);
+    expect(container.querySelectorAll('[data-resize-edge="left"]')).toHaveLength(0);
+    expect(parseFloat(u1.style.left) + parseFloat(u1.style.width)).toBe(300);
+    expect(parseFloat(u2.style.left) + parseFloat(u2.style.width)).toBe(600);
+  });
+
+  it("names only its own occurrence: u1's handle never addresses u2", () => {
+    const { container } = render(
+      <ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0), occurrenceGroup('u2', 300)]}
+        hidden={false} onClipEdgeResizeEnd={vi.fn()} />,
+    );
+    const u1 = handles(container).find((handle) => handle.dataset.occurrenceWindow === 'u1')!;
+    expect(u1.dataset.occurrenceClipId?.startsWith('u1:')).toBe(true);
+    expect(JSON.stringify({ ...u1.dataset })).not.toContain('u2');
+  });
+
+  it('renders no handle for legacy or pending groups, a canonical group with no member clip, or without the resize end', () => {
+    const pending = { ...positionedShotGroups[0], key: 'occ-p:V1:', clipIds: [], pending: true };
+    const empty = { ...occurrenceGroup('u3', 600), clipIds: [] };
+    const { container, rerender } = render(
+      <ShotGroupBorders positionedShotGroups={[positionedShotGroups[0], pending, empty]} hidden={false} onClipEdgeResizeEnd={vi.fn()} />,
+    );
+    expect(handles(container)).toHaveLength(0);
+    rerender(<ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0)]} hidden={false} />);
+    expect(handles(container)).toHaveLength(0);
+    rerender(<ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0)]} hidden onClipEdgeResizeEnd={vi.fn()} />);
+    expect(handles(container)).toHaveLength(0);
+  });
+
+  it('keeps a click on the handle from selecting or opening the shot body', () => {
+    const onSelectShotGroup = vi.fn();
+    const onShotGroupOpen = vi.fn();
+    const onClipEdgeResizeEnd = vi.fn();
+    const { container } = render(
+      <ShotGroupBorders positionedShotGroups={[occurrenceGroup('u1', 0)]} hidden={false}
+        onSelectShotGroup={onSelectShotGroup} onShotGroupOpen={onShotGroupOpen} onClipEdgeResizeEnd={onClipEdgeResizeEnd} />,
+    );
+    const [handle] = handles(container);
+    fireEvent.click(handle);
+    fireEvent.doubleClick(handle);
+    expect(onSelectShotGroup).not.toHaveBeenCalled();
+    expect(onShotGroupOpen).not.toHaveBeenCalled();
+    // The overlay never ends a resize itself; the timeline's resize gesture does.
+    expect(onClipEdgeResizeEnd).not.toHaveBeenCalled();
+  });
+});

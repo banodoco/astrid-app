@@ -18,7 +18,7 @@ import {
   readPendingAdds,
   writePendingAdds,
 } from '@/domains/media-lightbox/hooks/addToVideoEditorConstants';
-import { AgentChatProvider, useAgentChatBridge } from '@/shared/contexts/AgentChatContext';
+import { AgentChatProvider, useAgentChatBridge, type AgentChatContextValue } from '@/shared/contexts/AgentChatContext';
 import {
   __getSelectionStateForTests,
   activateTimelineClipData,
@@ -58,7 +58,14 @@ import {
   useTimelineEditorData,
   useTimelineEditorOps,
   useTimelinePlaybackContext,
+  useTimelineStoreApi,
+  type TimelineStoreApi,
 } from '@/tools/video-editor/hooks/timelineStore';
+import {
+  buildAstridAgentContextSnapshot,
+  serializeAstridAgentContext,
+} from '@/tools/video-editor/runtime/astridAgentContext';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview';
 import {
   shouldAllowTouchClipDrag,
   shouldExpandTouchTrimHandles,
@@ -815,6 +822,61 @@ describe('VideoEditorProvider', () => {
     expect(() => getShotPlacementTarget('foreign-project', 'shot-alpha')).toThrow();
     view.unmount();
     expect(getShotPlacementTarget('project-001', 'shot-alpha')).toEqual({ shot_id: 'shot-alpha' });
+  });
+
+  it('sends the focused panel, its live playhead and the output fps in the outgoing agent context', async () => {
+    const PANEL_SIDE = 'preview:side';
+    const provider: DataProvider = { loadTimeline: vi.fn(), saveTimeline: vi.fn(), loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn() };
+    let bridge!: AgentChatContextValue;
+    let store!: TimelineStoreApi;
+    function Capture() {
+      bridge = useAgentChatBridge();
+      store = useTimelineStoreApi();
+      return null;
+    }
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><AgentChatProvider>
+      <VideoEditorProvider dataProvider={provider} projectId="project-001" timelineId="document-primary" userId={null}>
+        <Capture />
+      </VideoEditorProvider>
+    </AgentChatProvider></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(bridge.editorContext?.projectId).toBe('project-001'));
+
+    // The editor feeds the store from the loaded timeline, and the shell publishes
+    // the focused player's handle onto it (Plan 24 `RS1.5`/`R1.17`). Two live
+    // players hold their own paused positions: A at 2 s, B at 7.5 s.
+    const PANEL_MAIN = 'preview:main';
+    const positions: Record<string, number> = { [PANEL_MAIN]: 2, [PANEL_SIDE]: 7.5 };
+    const players = new Map(Object.keys(positions).map(
+      (panelId) => [panelId, { getCurrentTime: () => positions[panelId] } as PreviewHandle],
+    ));
+    const timelineData = buildCommandTimelineData();
+    act(() => {
+      store.getState().syncDataSlice({ ...store.getState().data, data: timelineData, resolvedConfig: timelineData.resolvedConfig });
+      store.getState().setFocusedPreviewResolver(() => players.get(store.getState().focusedPanelId ?? '') ?? null);
+      store.getState().setFocusedPanelId(PANEL_MAIN);
+    });
+    await waitFor(() => expect(bridge.editorContext?.focusedPanelId).toBe(PANEL_MAIN));
+    expect(buildAstridAgentContextSnapshot(bridge.editorContext!).editor.focused_current_time).toBe(2);
+
+    // B takes focus at a different frame: the outgoing context must carry B's own
+    // id, position and the timeline's fps — not A's frame, and not "whatever
+    // player mounted first".
+    act(() => { store.getState().setFocusedPanelId(PANEL_SIDE); });
+    await waitFor(() => expect(bridge.editorContext?.focusedPanelId).toBe(PANEL_SIDE));
+
+    const snapshot = buildAstridAgentContextSnapshot(bridge.editorContext!);
+    expect(snapshot.editor).toMatchObject({
+      focused_panel_id: PANEL_SIDE,
+      focused_current_time: 7.5,
+      fps: 30,
+    });
+    expect(serializeAstridAgentContext(snapshot)).toContain('"focused_current_time": 7.5');
+
+    // B moving on is what the NEXT turn resolves: the registration is made once
+    // per focus change, so a value frozen at registration would answer with the
+    // frame the artist left behind.
+    act(() => { positions[PANEL_SIDE] = 12.25; });
+    expect(buildAstridAgentContextSnapshot(bridge.editorContext!).editor.focused_current_time).toBe(12.25);
   });
 
   it('routes the installed package manager toggle to the loader repository and refresh callback', async () => {

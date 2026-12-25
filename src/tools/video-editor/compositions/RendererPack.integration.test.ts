@@ -59,7 +59,7 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     const ready = await Promise.race([
       iterator.next(),
       new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`Real CR-6 host did not become ready:\n${diagnostics}`)), 180_000);
+        deadline = setTimeout(() => reject(new Error(`Real CR-6 host did not become ready:\n${diagnostics}`)), Number(process.env.CR6_READY_TIMEOUT_MS ?? 180_000));
         child!.once('error', reject);
       }),
     ]).finally(() => { if (deadline) clearTimeout(deadline); });
@@ -165,6 +165,6 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     await browser?.close();
     await new Promise<void>(resolve => server ? server.close(() => resolve()) : resolve());
     if (child) await stopChild(child);
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   }
-}, 250_000);
+}, Number(process.env.CR6_TEST_TIMEOUT_MS ?? 250_000));

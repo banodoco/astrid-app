@@ -89,7 +89,7 @@ export interface PanelMoveTarget {
    * The layout mount point to re-parent the live host node into. Omitted for a
    * pure re-order, where the layout renders the new order itself.
    */
-  readonly slot?: HTMLElement | null;
+  readonly slot?: HTMLDivElement | null;
 }
 
 /**

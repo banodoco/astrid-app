@@ -28,6 +28,9 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   // Release 19 Runtime e0213fc2 adds the clip-render request/lookup operations.
   // Its generated timeline commit types and component manifest are unchanged.
   'sha256:86801699731fb0f308b0bf575cfa09a94cec400205c77ef67beb9210cd4bbade',
+  // Release 19 Runtime 1d8f1ed40 adds an optional retention_seconds to the managed-output worker schema.
+  // Its generated timeline commit types and component manifest are unchanged.
+  'sha256:d21fd2df12ae5dfee1c53095c22f882e51594ed2dc8720aac6b2df55d8c5f520',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

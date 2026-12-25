@@ -42,7 +42,7 @@
     },
     "src/integrations/runtime/generated-contract-metadata.ts": {
       "from": "packages/typescript/src/contract-metadata.ts",
-      "sha256": "sha256:b28439e13487c3afe96e69ee9a583046df52f9bbb9e70be8c0c7a63bb2dbe70d"
+      "sha256": "sha256:d09b5764607a7f21b94390a0a9eb0277eee52a3ff340914d2df71e69e04228ff"
     },
     "src/integrations/runtime/generated.ts": {
       "from": "packages/typescript/src/generated.ts",
@@ -59,6 +59,6 @@
   },
   "manifest": "contract/artifacts.json",
   "producer": "astrid-runtime",
-  "producer_version": "sha256:02599beb6e02e31ea64811d32b561e8482d30de029ce969fcb0106bf54bd1e96",
-  "source_commit": "e0213fc22c659ac5731a58e756e0f6a55360b381"
+  "producer_version": "sha256:8bcffb694883aec630213a65e599388b745dc16e21d97641eaa7a794e5e59786",
+  "source_commit": "1d8f1ed40e6b8bab9d50c84361914bfbab7044aa"
 }

@@ -21,6 +21,9 @@ export const LEGACY_RUNTIME_SCHEMA_DIGESTS = Object.freeze([
   'sha256:a36913ece941dce500344487aec682ce692411a4922c0382afc380b6caa959e0',
   // Release 16 Runtime 1c90c743 / d4274c6b: the contract before Release 17's additive health loaded_manifest.
   'sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61',
+  // Release 19 Runtime e0213fc2 is the currently published installer pin; the app vendors the newer
+  // 1d8f1ed40 client (an additive retention_seconds on the managed-output worker schema) and stays compatible.
+  'sha256:86801699731fb0f308b0bf575cfa09a94cec400205c77ef67beb9210cd4bbade',
 ]);
 
 /** A1's resolver action for a schema mismatch on a source checkout. */

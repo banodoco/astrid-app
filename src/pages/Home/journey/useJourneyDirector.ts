@@ -80,7 +80,9 @@ export function useJourneyDirector(
       resizing = false;
       if (dirty || !tops.length || resized) readBounds();
       const y = window.scrollY;
-      lastY = y;
+      // Preserve the fraction we asked for while the browser is still at
+      // that pixel. WebKit rounds down, so repeated resizes would drift up.
+      if (Math.abs(y - lastY) >= 1) lastY = y;
       const phone = window.innerWidth < 1100;
       const next = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow);
       const progress = Math.max(0, Math.min(1, (y - tops[0]) / Math.max(1, tops[3] - tops[0])));
@@ -136,22 +138,20 @@ export function useJourneyDirector(
     }
     function readBounds() {
       dirty = false;
-      // On rotation, browsers anchor to a point on the *old* page. Preserve
-      // where the visitor was in the chapter before its sticky layout reflows.
-      // Let a moving address bar scroll freely unless at a chapter anchor.
+      // A width change can reflow the chapter without changing orientation.
+      // Ignore height-only toolbar changes unless we're at a chapter anchor.
       const index = current.current - 2;
       const start = tops[index];
-      const wasWide = width > height;
-      const isWide = window.innerWidth > window.innerHeight;
-      const rotated =
-        width !== window.innerWidth && wasWide !== isWide && Math.min(width, window.innerWidth) < 1100;
-      const anchored = height !== window.innerHeight && Math.abs(lastY - start) < 2;
       const track = (i: number) =>
         Math.max(0, (tops[i + 1] ?? tops[i]) - tops[i] - height * (entryLine(i + 3, width < 1100) + 0.02));
-      const progress =
-        start !== undefined && (rotated || anchored)
-          ? Math.min(1, Math.max(0, (lastY - start) / Math.max(1, track(index))))
-          : null;
+      let progress: number | null = null;
+      if (start !== undefined && (width !== window.innerWidth || height !== window.innerHeight)) {
+        const offset = lastY - start;
+        if (Math.abs(offset) < 2) progress = 0;
+        else if (width !== window.innerWidth) {
+          progress = Math.min(1, Math.max(0, offset / Math.max(1, track(index))));
+        }
+      }
       width = window.innerWidth;
       height = window.innerHeight;
       syncPinnedEdge();
@@ -165,7 +165,8 @@ export function useJourneyDirector(
         const clamped = target === tops.length - 1 && y < lastY;
         const jumped = y < 1 || (target >= 0 && target !== index && !clamped);
         if (jumped && Math.abs(y - lastY) > 1) return;
-        window.scrollTo({ top: tops[index] + progress * track(index), behavior: 'instant' });
+        lastY = tops[index] + progress * track(index);
+        window.scrollTo({ top: lastY, behavior: 'instant' });
       }
     }
     function measure() {

@@ -308,6 +308,47 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it.each([
+    { offset: 0, round: Math.round, mode: 'nearest pixel' },
+    { offset: 65, round: Math.round, mode: 'nearest pixel' },
+    { offset: 65, round: Math.floor, mode: 'whole pixels below the target' },
+  ])('keeps Edit through a landscape resize at +$offset px ($mode)', ({ offset, round }) => {
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollY', 2862 + offset);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', round(top ?? 0)));
+    const { root, session } = setupDirector();
+    const desktop = [252, 1557, 2862, 4167];
+    const compact = [577.02, 1296.5, 2078.58, 2856.33];
+    let anchors = desktop;
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, anchors[i] - window.scrollY, window.innerWidth, window.innerHeight);
+    });
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    advance(32);
+    function resize(width: number, height: number, next: number[]) {
+      vi.stubGlobal('innerWidth', width);
+      vi.stubGlobal('innerHeight', height);
+      window.dispatchEvent(new Event('resize'));
+      advance(16);
+      anchors = next;
+      vi.stubGlobal('scrollY', Math.min(window.scrollY, round(anchors[3])));
+      advance(32);
+      expect(view.result.current.section).toBe(4);
+    }
+
+    // Browsers round the fractional anchor on the shorter page. That fraction
+    // must not accumulate as reading progress when the layout changes back.
+    for (let i = 0; i < 3; i++) {
+      resize(844, 390, compact);
+      expect(window.scrollY).toBe(round(offset === 0 ? 2078.58 : 2125.92));
+      resize(1440, 900, desktop);
+      expect(Math.abs(window.scrollY - (2862 + offset))).toBeLessThanOrEqual(1);
+    }
+    view.unmount();
+  });
+
   it('carries a manual choice through rotation without taking over ordinary scrolling', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);

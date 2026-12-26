@@ -98,7 +98,7 @@ describe('public timeline journey', () => {
     expect(base.timeline.clips).toHaveLength(3);
   });
 
-  it('fits a narrower row before paint and restores the original zoom and scroll on return', async () => {
+  it('fits both wider and narrower rows before paint and restores the original zoom and scroll on return', async () => {
     const observers = new Map<Element, () => void>();
     const OriginalResizeObserver = window.ResizeObserver;
     window.ResizeObserver = class implements ResizeObserver {
@@ -147,6 +147,19 @@ describe('public timeline journey', () => {
         observers.get(row)!();
         // Check before act flushes batched updates, like a browser about to paint.
         expect(scale()).toBe(50);
+      });
+      // During a desktop-to-phone resize the track labels can still be
+      // desktop-sized when the timeline has already become phone-sized.
+      act(() => {
+        width = 333;
+        row.style.setProperty('--label-width', '144px');
+        observers.get(row)!();
+        expect(scale()).toBe(33);
+      });
+      act(() => {
+        width = 898;
+        observers.get(row)!();
+        expect(scale()).toBe(134);
       });
       view.rerender(frame(1));
       await waitFor(() => expect(scale()).toBe(original));

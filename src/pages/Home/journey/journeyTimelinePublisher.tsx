@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -6,7 +6,8 @@ import {
   useTimelineDataSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { timelineQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
-import { clampTimelineScaleWidth } from '@/tools/video-editor/lib/timeline-scale.ts';
+import { SCALE_SECONDS } from '@/tools/video-editor/lib/coordinate-utils.ts';
+import { MAX_TIMELINE_SCALE_WIDTH } from '@/tools/video-editor/lib/timeline-scale.ts';
 import { useJourney } from './JourneyContext.ts';
 import type { createJourneySession } from './journeyTimeline.ts';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming.ts';
@@ -36,6 +37,8 @@ export function JourneyPublisher({ session }: { session: Session }) {
   const zoom = useRef({ scaleWidth, setScaleWidth });
   zoom.current = { scaleWidth, setScaleWidth };
   const marker = useRef<HTMLSpanElement>(null);
+  const device = useTimelineDataSelector((data) => data.deviceClass);
+  const refit = useRef<() => void>();
   const inJourney = section > 1;
 
   useEffect(() => {
@@ -43,6 +46,11 @@ export function JourneyPublisher({ session }: { session: Session }) {
     if (!loaded || !session.publish(section, step)) return;
     void client.invalidateQueries({ queryKey: timelineQueryKey(session.example.timelineId) });
   }, [loaded, session, section, step, client]);
+
+  // The gutter can change after the scroller has finished resizing.
+  useLayoutEffect(() => {
+    refit.current?.();
+  }, [device]);
 
   useEffect(() => {
     if (!loaded || !inJourney) return;
@@ -55,17 +63,20 @@ export function JourneyPublisher({ session }: { session: Session }) {
     const fit = (beforePaint = false) => {
       if (!scroller.clientWidth) return;
       const gutter = parseFloat(getComputedStyle(scroller).getPropertyValue('--label-width')) || 0;
-      const width = clampTimelineScaleWidth(
-        Math.floor(((scroller.clientWidth - gutter) * 5) / SCORE_SECONDS),
-      );
+      // A phone can briefly have the desktop gutter. Allow this read-only
+      // view to zoom out further than the toolbar until the labels catch up.
+      const target = Math.floor(((scroller.clientWidth - gutter) * SCALE_SECONDS) / SCORE_SECONDS);
+      const width = Math.min(MAX_TIMELINE_SCALE_WIDTH, Math.max(1, target));
       const { scaleWidth, setScaleWidth } = zoom.current;
-      // When the row shrinks the old scale would put the last source and
-      // its marker outside the panel for one paint. Only a smaller scale
-      // observed during layout needs to commit synchronously.
-      if (beforePaint && width < scaleWidth) flushSync(() => setScaleWidth(width));
-      else if (width !== scaleWidth) setScaleWidth(width);
+      // Fit both directions before paint. Otherwise the final cut can be
+      // clipped on a phone or stranded halfway across the desktop row.
+      if (width !== scaleWidth) {
+        if (beforePaint) flushSync(() => setScaleWidth(width));
+        else setScaleWidth(width);
+      }
       scroller.scrollLeft = 0;
     };
+    refit.current = fit;
     fit();
     // Read the original position and dimensions before invalidating row styles.
     scroller.style.setProperty('--journey-waveform', waveformStrip());
@@ -83,6 +94,7 @@ export function JourneyPublisher({ session }: { session: Session }) {
     observer?.observe(scroller);
     window.addEventListener('resize', requestFit);
     return () => {
+      refit.current = undefined;
       window.removeEventListener('resize', requestFit);
       cancelAnimationFrame(frame);
       observer?.disconnect();

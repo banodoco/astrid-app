@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Section } from './JourneyContext';
 
 // Express a pose as a centre and footprint in the illustration. The hero owns
@@ -48,6 +48,15 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
   // a rotation under the fade is reflected when scrolling back to Edit.
   const section = chapter === 5 ? 4 : chapter;
   const [rows, setRows] = useState({ sources: 66, edit: 94 });
+  const activeHeight = section < 3 ? 52 : section === 3 ? rows.sources : rows.edit;
+  const fitRows = useRef<() => void>();
+
+  // Update the scale in the same commit that changes the native row height.
+  // Waiting for ResizeObserver can expose a frame fitted to the old rows.
+  useLayoutEffect(() => {
+    fitRows.current?.();
+  }, [activeHeight]);
+
   useLayoutEffect(() => {
     const host = grid.current;
     if (!host || !active || section === 1) return;
@@ -55,7 +64,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
     const assembly = host.querySelector<HTMLElement>('.astrid-editor-surfaces');
     if (!frame || !assembly) return;
     const surfaces = Array.from(assembly.querySelectorAll<HTMLElement>('.astrid-surface'));
-    let previous: { width: number; height: number; top: number; viewport: number } | undefined;
+    let previous: { width: number; height: number; top: number; viewport: number; stripHeight: number } | undefined;
     const sameSize = () =>
       previous &&
       frame.offsetWidth === previous.width &&
@@ -75,6 +84,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       const positions: [HTMLElement, string][] = [];
       let inspectorFit: string | undefined;
       let stripFit = 1;
+      let stripHeight = 0;
       for (const [name, [x, y, w, h, pitch]] of Object.entries(poses)) {
         const surface = surfaces.find((el) => el.classList.contains('astrid-' + name + '-surface'));
         if (!surface || !surface.offsetWidth || !surface.offsetHeight) continue;
@@ -97,6 +107,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           inspectorFit = `${surface.offsetWidth / 500} ${surface.offsetHeight / panelHeight}`;
         }
         if (name === 'timeline' && width && height) {
+          stripHeight = surface.offsetHeight;
           // On shallow phones the row height can reach its lower limit.
           // Compensate the film frames for the remaining unequal scales.
           if (section >= 3 && Math.abs(sy / sx - 1) > 0.02) stripFit = sy / sx;
@@ -116,18 +127,18 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
               : `rotateX(${pitch}deg)`;
         positions.push([surface, `translate3d(${dx}px,${dy}px,0) ${angle} scale(${sx},${sy})`]);
       }
-      // Rotating the device changes every coordinate, including the row
-      // scale fitted on the next frame. Move them together without replaying
-      // the chapter transition. A mobile address bar leaves the stage alone.
+      // React may commit the new row height several frames after a rotation.
+      // Fit that second change immediately too. A chapter change gets a new
+      // observer, so its first pose still animates.
       const top = frame.offsetTop;
-      if (previous && (previous.top !== top || !sameSize())) {
+      if (previous && (previous.top !== top || previous.stripHeight !== stripHeight || !sameSize())) {
         host.dataset.journeyRefit = '';
         cancelAnimationFrame(refit);
         refit = requestAnimationFrame(() => {
           refit = requestAnimationFrame(() => host.removeAttribute('data-journey-refit'));
         });
       }
-      previous = { width, height, top, viewport: window.innerWidth };
+      previous = { width, height, top, viewport: window.innerWidth, stripHeight };
       for (const [surface, transform] of positions) {
         surface.style.setProperty('--j-pose', transform);
         if (inspectorFit && surface.classList.contains('astrid-inspector-surface')) {
@@ -147,13 +158,15 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       if (previous && frame.offsetTop !== previous.top && sameSize()) position();
     };
     window.addEventListener('resize', checkOrigin);
+    fitRows.current = position;
     position();
     return () => {
+      fitRows.current = undefined;
       window.removeEventListener('resize', checkOrigin);
       observer.disconnect();
       cancelAnimationFrame(refit);
       host.removeAttribute('data-journey-refit');
     };
   }, [grid, active, section]);
-  return section < 3 ? 52 : section === 3 ? rows.sources : rows.edit;
+  return activeHeight;
 }

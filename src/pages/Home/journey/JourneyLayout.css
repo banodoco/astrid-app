@@ -232,7 +232,6 @@
 /* Stacked layouts */
 @media (max-width: 1099px) {
   .astrid-public-site[data-journey] {
-    --j-height: clamp(215px, 43svh, 440px);
     --j-safe-top: env(safe-area-inset-top, 0px);
     --j-safe-edge: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   }
@@ -241,9 +240,7 @@
     z-index: 4;
   }
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid {
-    clip-path: inset(0 -48px calc(100% - var(--j-hero-overflow, 0px) - var(--j-height) - 32px));
     background: none;
-    height: 100svh;
   }
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:after {
     opacity: 0;
@@ -258,76 +255,6 @@
   }
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-stage {
     overflow: visible;
-  }
-  .j-stage {
-    /* Keep the scroll handoff in place when a camera occupies the top edge.
-       Size the contents to the remaining stage, including after a rotation. */
-    container: illustration / size;
-    inset: calc(var(--j-hero-overflow, 0px) + 8px + var(--j-safe-top)) 0 auto;
-    height: calc(var(--j-height) - 10px - var(--j-safe-top));
-    width: min(100%, 670px);
-    margin: auto;
-  }
-  .j-chapter {
-    width: min(100%, 540px);
-    margin: auto;
-    padding: calc(var(--j-height) + 35px) 8px 0;
-    min-height: 100svh;
-  }
-  /* A deep link needs space for the pinned stage. Two consecutive stories
-     share that space. Leave the director's 4% entry and 6% return margin
-     so the previous controls clear the stage in both directions. */
-  .j-chapter + .j-chapter {
-    margin-top: calc(10svh - var(--j-height));
-  }
-  .j-chapter:last-of-type {
-    /* The finale has no pinned stage and centers its copy. */
-    padding-bottom: 26svh;
-    min-height: 112svh;
-  }
-  .j-copy {
-    container: dialogue / inline-size;
-    top: calc(var(--j-height) + 26px);
-    padding: 0 0 16px;
-    padding-bottom: 18px;
-  }
-  .j-copy h2 {
-    font-size: clamp(33px, 8.5vw, 46px);
-    line-height: 1.02;
-  }
-  .j-deck {
-    font-size: 16px;
-    margin-top: 12px;
-  }
-  .j-eyebrow {
-    font-size: 12px;
-    margin-bottom: 10px;
-  }
-  .j-example {
-    margin: 18px 0 8px;
-  }
-  .j-turn {
-    font-size: 14px;
-  }
-  /* Reserve the tallest exchange at each line wrap. Changing an edit
-     or receiving a reply should never move the controls under a finger. */
-  .j-dialog {
-    min-height: 164px;
-  }
-  @container dialogue (width < 450px) {
-    .j-dialog {
-      min-height: 184px;
-    }
-  }
-  @container dialogue (width < 330px) {
-    .j-dialog {
-      min-height: 204px;
-    }
-  }
-  @container dialogue (width < 260px) {
-    .j-dialog {
-      min-height: 224px;
-    }
   }
   .j-tray > .j-readouts,
   .j-wires,
@@ -383,10 +310,8 @@
     font-size: 13px;
   }
   .j-label {
-    font: 10px/1.2 system-ui;
+    font: clamp(9px, 3cqw, 11px)/1.2 system-ui;
     gap: 3px;
-    top: calc(7% + var(--i) * 10%);
-    font-size: 11px;
     right: 84%;
   }
   .j-label:after {
@@ -534,31 +459,6 @@
   .j-shot span {
     font: 10px system-ui;
   }
-  .j-history {
-    left: 0;
-    right: 0;
-    width: 100%;
-    bottom: auto;
-    top: 0;
-    padding: 6px 10px;
-  }
-  .j-history strong {
-    font-size: 13px;
-    margin: 0;
-  }
-  .j-history p {
-    display: none;
-    font-size: 12px;
-    line-height: 1.35;
-  }
-  .j-history p:nth-last-child(-n + 2) {
-    display: block;
-  }
-  .j-caption {
-    /* The lower edge of the strip is at 92.6% of the phone illustration. */
-    top: min(100%, calc(93% + 14px));
-    font: 11px system-ui;
-  }
   .j-finale {
     padding: 64px 0 calc(150px + env(safe-area-inset-bottom, 0px));
   }
@@ -582,26 +482,9 @@
   .j-readouts .j-stamp {
     font: 11px system-ui;
   }
-  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:before {
-    content: '';
-    position: absolute;
-    inset: var(--j-hero-overflow, 0px) -48px auto;
-    height: calc(var(--j-height) + 32px);
-    background: var(--astrid-paper);
-    /* Keep scrolling dialogue behind the caption. Fade only in the gutter. */
-    mask-image: linear-gradient(to bottom, black calc(var(--j-height) + 16px), transparent);
-    z-index: -1;
-  }
   .j-tabs button {
     min-height: 44px;
   }
-  .j-home-link {
-    top: calc(var(--j-height) + 32px);
-  }
-  .j-copy :is(summary, button, audio) {
-    scroll-margin-top: calc(var(--j-height) + 40px);
-  }
-  .j-copy :is(summary, button, audio),
   .j-finale a {
     scroll-margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
@@ -628,8 +511,48 @@
     white-space: nowrap;
     margin-top: 3px;
   }
-  .j-story {
-    margin-top: -78svh;
+}
+/* Match the compact pose centres in useJourneyPose. The labels already
+   travel with translate during a chapter turn. Centre the type separately. */
+@media (max-width: 1099px) {
+  .j-stack .j-label {
+    transform: translateY(-50%);
+    top: calc(11% + var(--i) * 11%);
+  }
+  .j-stack .j-label:first-child {
+    top: 11.3%;
+  }
+  .j-stack .j-label:nth-child(2) {
+    top: 22.7%;
+  }
+  .j-stack .j-label:nth-child(5) {
+    top: 54%;
+  }
+
+  /* Only the two recessed plates leave a gap beyond the dot. */
+  .j-stack .j-label:nth-child(-n + 2)::before {
+    content: '';
+    position: absolute;
+    left: calc(100% + 6px);
+    width: max(0px, (8 - 3 * var(--i)) * 1cqw - 11px);
+    height: 1px;
+    background: currentColor;
+    opacity: 0.3;
+  }
+}
+@media (min-width: 641px) and (max-width: 1099px) {
+  @container illustration (min-width: 540px) and (min-height: 340px) {
+    .j-stack .j-label,
+    .j-stack .j-window :is(small, code, .j-stamp),
+    .j-stack .j-window .j-times span:last-child {
+      font-size: 13px;
+    }
+    .j-stack .j-window strong {
+      font-size: 15px;
+    }
+    .j-stack :is(.j-agent, .j-runtime, .j-agent span, .j-runtime span, .j-runtime b) {
+      font-size: 12px;
+    }
   }
 }
 @media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
@@ -639,24 +562,13 @@
     clip-path: inset(0 -48px 0);
     transition: clip-path 780ms var(--j-ease);
   }
-  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:before {
-    background-color: var(--j-paper);
-  }
 }
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site[data-journey][data-audience] .astrid-editor-surfaces {
     transition: transform 840ms var(--j-ease);
   }
-  /* Leaving the hero retires its arrival guard. Don't play the mobile
-     audience-switch fade in the middle of the pull. */
-  .astrid-public-site[data-journey]:not([data-journey='1'])[data-audience] .astrid-editor-surfaces {
-    animation-duration: 0ms;
-  }
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy > * {
     transition: opacity 220ms ease-out;
-  }
-  .astrid-public-site[data-journey='2'] .j-chapter:first-of-type .j-copy {
-    transition-delay: 510ms, 320ms;
   }
   .astrid-public-site[data-journey='2'][data-journey-step='0'][data-journey-settled='false']
     .astrid-surface.astrid-timeline-surface {
@@ -665,7 +577,8 @@
   .astrid-public-site[data-journey='1'][data-audience] .astrid-surface {
     transition:
       transform 900ms var(--j-ease),
-      scale 840ms var(--j-ease);
+      scale 840ms var(--j-ease),
+      opacity 420ms ease;
   }
   .astrid-public-site[data-journey='1'][data-audience='agent'] .astrid-chat-surface > * {
     transition: opacity 240ms ease 360ms;
@@ -680,6 +593,12 @@
   }
 }
 @media (max-width: 640px) {
+  /* The entire film fits the plate before the 55° rotation. Only the
+     depth of the plate should foreshorten a circle in the picture. */
+  [data-journey]:not([data-journey='1']) .astrid-player-surface > div,
+  [data-journey]:not([data-journey='1']) .astrid-player-surface::after {
+    scale: var(--j-preview-fit, 1);
+  }
   /* Match the phone timeline's top-edge pivot in useJourneyPose. */
   .astrid-public-site[data-journey][data-audience] .astrid-surface.astrid-timeline-surface {
     top: calc(100% - var(--astrid-phone-timeline));
@@ -687,7 +606,7 @@
     transform-origin: center top;
   }
 }
-@media (max-height: 730px), (max-width: 640px) {
+@media (min-width: 1100px) and (max-height: 730px) {
   .j-copy {
     position: relative;
     top: auto;
@@ -745,9 +664,6 @@
 /* In a shallow stage, keep the actions and their outcome visible. The
    transcript still carries the full steps. */
 @container illustration (height < 278px) {
-  .j-history strong {
-    display: none;
-  }
   .j-stack[data-example='2'] .j-window {
     padding-block: 4px;
     grid-template-rows: minmax(0, 1fr) 15px;
@@ -763,20 +679,36 @@
   }
 }
 @container illustration (height < 200px) {
-  .j-history p:nth-last-child(2) {
-    display: none;
-  }
   .j-window .j-extension-title small {
     font-size: 10px;
     margin-top: 1px;
   }
+  .j-stack[data-example='2'] .j-work {
+    top: 60%;
+  }
+  .j-stack[data-example='2'] .j-window {
+    padding: 1px 5px;
+    grid-template-rows: minmax(0, 1fr) 13px;
+    row-gap: 1px;
+  }
+  .j-stack[data-example='2'] .j-window code {
+    display: block;
+    font: 10px/1 system-ui;
+  }
+  .j-stack[data-example='2'] .j-window .j-stamp {
+    font-size: 10px;
+  }
+  .j-stack[data-example='2'] .j-extension-title strong svg {
+    display: none;
+  }
+}
+@container illustration (height < 141px) {
   .j-stack[data-example='2'] .j-window {
     display: flex;
     justify-content: space-around;
     align-items: center;
-    gap: 6px;
   }
-  .j-stack[data-example='2'] code {
+  .j-stack[data-example='2'] .j-window code {
     display: none;
   }
 }
@@ -818,9 +750,6 @@
 }
 /* A compact end frame when there is no vertical room for the full illustration. */
 @media (max-height: 500px) and (max-width: 1099px) {
-  .astrid-public-site[data-journey] {
-    --j-height: max(47svh, 132px);
-  }
   .j-stack[data-example] .j-work {
     top: 60%;
   }
@@ -902,13 +831,6 @@
 @media (min-width: 641px) and (max-width: 1099px) and (max-height: 599px) {
   .astrid-public-site[data-journey][data-audience] .astrid-landing-grid {
     height: auto;
-  }
-}
-@media (max-width: 1099px) {
-  .j-history p :is(svg, img) {
-    width: 13px;
-    height: 13px;
-    margin-right: 5px;
   }
 }
 

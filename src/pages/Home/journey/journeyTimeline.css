@@ -29,8 +29,26 @@
   }
   /* The three film clips are already on screen at the start of the pull. */
   .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
-    :is([data-action-id='music'], [data-action-id|='lake']) {
+    [data-action-id='music'] {
     animation: astrid-clip-arrive 360ms ease-out;
+  }
+  /* Only the newly measured cell waits. A revisit, resize or jump can
+     show every retained source immediately without replaying the travel. */
+  .astrid-timeline-surface [data-journey-incoming] {
+    animation: j-receive 440ms ease-out;
+  }
+  [data-journey-paused='true'] .astrid-timeline-surface [data-journey-incoming] {
+    animation-play-state: paused;
+  }
+}
+@keyframes j-receive {
+  /* Open under the unfolded print so its reflection appears only once. */
+  0%,
+  90% {
+    clip-path: inset(32% 50% round 6px);
+  }
+  100% {
+    clip-path: inset(0 round 6px);
   }
 }
 @keyframes astrid-clip-arrive {
@@ -98,8 +116,9 @@
     }
   }
   [data-action-id|='light-study']::after {
-    width: calc((100% - 4px) / var(--j-strip-fit, 1));
-    scale: var(--j-strip-fit, 1) 1;
+    --j-visible-fit: var(--j-strip-fit, 1);
+    width: calc((100% - 4px) / var(--j-visible-fit));
+    scale: var(--j-visible-fit) 1;
     transform-origin: left center;
   }
   :is([data-action-id='light-study-01'], [data-action-id='light-study-02'], [data-action-id='light-study-03'])
@@ -142,12 +161,12 @@
 }
 
 /* The strip follows the same mix as the published music clip. */
-[data-journey='4'] [data-action-id='music']::after {
+:is([data-journey='4'], [data-journey='5']) [data-action-id='music']::after {
   transition: scale 480ms var(--j-ease);
   scale: 1 var(--j-volume, 1);
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-journey='4'] [data-action-id='music']::after {
+  :is([data-journey='4'], [data-journey='5']) [data-action-id='music']::after {
     transition: none;
   }
 }
@@ -207,5 +226,21 @@
     [data-action-id|='lake']::after {
     content: '';
     background-image: var(--j-shot), var(--j-lake-preview);
+  }
+}
+
+/* Only the three poster pseudo-elements recompute. A rotation fits at
+   once, as does the initial arrival. */
+@property --j-visible-fit {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-journey='3'][data-journey-from='4'], [data-journey='4'][data-journey-from='3'])
+    .astrid-landing-grid:not([data-journey-refit])
+    .astrid-timeline-surface:not([data-journey-origin])
+    [data-action-id|='light-study']::after {
+    transition: --j-visible-fit 1080ms var(--j-ease) var(--astrid-surface-stagger, 0ms);
   }
 }

@@ -1,0 +1,1249 @@
+/* Chapters remain normal document anchors. The page ranges span the same
+   track as the one live editor, so request, picture and note pin together
+   and they all scroll away at precisely the same edge. */
+.j-page-range,
+.j-note {
+  display: contents;
+}
+.j-copy h2 em {
+  font-style: normal;
+}
+.j-pocket {
+  display: none;
+}
+
+@media (max-width: 1099px) {
+  .astrid-public-site[data-journey] {
+    --j-head: clamp(44px, 6.6svh, 78px);
+    --j-question: clamp(48px, 7.2svh, 78px);
+    --j-result: clamp(68px, 9.3svh, 106px);
+    --j-extra: clamp(58px, 8.5svh, 96px);
+    --j-base: env(safe-area-inset-bottom, 0px);
+    --j-foot: calc(clamp(184px, 27.7svh, 296px) + var(--j-base));
+    --j-window: 100dvh;
+    --j-opening: calc(var(--j-safe-top) + var(--j-head) + var(--j-question));
+    --j-after: calc(var(--j-result) + var(--j-extra) + var(--j-foot));
+    --j-height: calc(var(--j-window) - var(--j-opening) - var(--j-after));
+    --j-width: min(100%, 670px);
+    --j-gutter: clamp(6px, 1.9vw, 14px);
+    --j-cap: clamp(48px, 7.2svh, 84px);
+    --j-words: clamp(14px, 3.8vw, 18px);
+    --j-control: 44px;
+  }
+  .j-track {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .j-track > :is(.astrid-landing-grid, .j-story) {
+    grid-area: 1/1;
+  }
+  .astrid-public-site[data-journey] .astrid-landing-grid {
+    align-self: start;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid {
+    clip-path: inset(0 -48px calc(var(--j-foot) - 6px));
+  }
+  .j-stage {
+    container: illustration / size;
+    inset: calc(var(--j-hero-overflow, 0px) + var(--j-opening) + 6px) 0 auto;
+    height: calc(var(--j-height) - 8px);
+    width: var(--j-width);
+    margin: auto;
+  }
+  .j-story {
+    margin: 0;
+    width: auto;
+    padding-top: calc(var(--j-hero-overflow, 0px) + 22svh);
+    z-index: 5;
+    overflow-anchor: none;
+  }
+  .j-story .j-chapter,
+  .j-story .j-chapter:last-of-type {
+    margin: 0;
+    padding: 0;
+    width: auto;
+    min-height: 0;
+    height: 90svh;
+  }
+  .j-story .j-chapter:last-of-type {
+    height: calc(80svh + var(--j-window));
+  }
+  .j-page-range {
+    position: absolute;
+    inset: 0;
+    display: none;
+    pointer-events: none;
+  }
+  [data-journey='2'] #extend .j-page-range,
+  [data-journey='3'] #generate .j-page-range,
+  :is([data-journey='4'], [data-journey='5']) #edit .j-page-range,
+  .astrid-public-site:not([data-journey='1']) .j-page-range.j-pocket {
+    display: block;
+  }
+  .j-story :is(.j-copy, .j-page-pin) {
+    position: sticky;
+    top: 0;
+    height: var(--j-window);
+    margin: auto;
+    width: var(--j-width);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--j-head) var(--j-question) minmax(0, 1fr) var(--j-result) var(--j-extra) var(
+        --j-foot
+      );
+    padding: var(--j-safe-top) 0 0;
+    pointer-events: none;
+    transition: none;
+  }
+  .j-copy :is(button, summary, audio) {
+    scroll-margin: 0;
+  }
+  .j-copy :is(.j-note, .j-example, .j-request, .j-answer, .j-controls, .j-tabs, .j-machines, .j-retry) {
+    pointer-events: auto;
+  }
+  .j-home-link {
+    position: fixed;
+    top: max(8px, var(--j-safe-top));
+  }
+  .j-story:has(details[open]) :is(.j-tabs, .j-note, .j-page-links, .j-machines, .j-answer) {
+    visibility: hidden;
+  }
+  .j-chapter .j-copy .j-retry {
+    grid-area: 3/1;
+    place-self: center;
+    position: relative;
+    background: var(--astrid-panel);
+    z-index: 3;
+  }
+
+  /* Keep the actions within the example. Opening a transcript replaces
+     the space below the picture, with the editor still in view. */
+  .j-copy .j-example {
+    grid-area: 1/1;
+    align-self: center;
+    justify-self: start;
+    margin: 0 0 0 var(--j-gutter);
+    font-size: clamp(10px, 2.7vw, 12px);
+    letter-spacing: 0.09em;
+  }
+  .j-example .j-divider,
+  .j-transport-name {
+    display: none;
+  }
+  .j-example span:last-child {
+    display: block;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--j-ink);
+    font:
+      500 11px/1.26 Inter,
+      system-ui,
+      sans-serif;
+  }
+  .j-story .j-controls {
+    grid-area: 1/1;
+    place-self: center end;
+    position: static;
+    margin: 0;
+    flex-wrap: nowrap;
+    gap: 0;
+    font: 500 12px system-ui;
+  }
+  .j-story .j-controls > button {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .j-controls > button svg {
+    width: 17px;
+    height: 17px;
+  }
+  .j-story .j-controls summary {
+    /* Reserve the same space for Transcript and Transcript & score. */
+    position: relative;
+    width: calc(12em + var(--j-gutter));
+    padding-inline: 21px var(--j-gutter);
+    gap: 6px;
+    text-align: center;
+  }
+  .j-controls summary::before {
+    content: '';
+    position: absolute;
+    left: 10px;
+    width: 1px;
+    height: 14px;
+    background: currentColor;
+    opacity: 0.32;
+  }
+  .j-controls summary svg {
+    display: inline;
+  }
+  .j-story .j-controls details[open] {
+    background: none;
+    border: none;
+    padding: 0;
+    flex-basis: auto;
+    color: inherit;
+  }
+  .j-transcript {
+    position: absolute;
+    z-index: 5;
+    inset: auto 0 0;
+    background: var(--astrid-panel);
+    color: var(--astrid-ink);
+    padding: 0 clamp(14px, 4vw, 27px) calc(16px + var(--j-base));
+    border: var(--j-edge);
+    border-radius: 18px 18px 0 0;
+    box-shadow: var(--j-shadow);
+    max-height: var(--j-after);
+    font:
+      14px/1.4 Inter,
+      system-ui,
+      sans-serif;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-top: 58px;
+  }
+  /* Expand just the distance between the cuts under the native player.
+     The whole row is a target, with room for a vertical scroll gesture. */
+  .j-scrub {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    font: 12px var(--j-mono);
+  }
+  .j-scrub button {
+    min-width: 44px;
+    gap: 4px;
+    padding-inline: 3px;
+    border-radius: 6px;
+  }
+  .j-scrub button:active {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+  .j-scrub > :is(svg, input) {
+    grid-area: 1/2;
+    width: 100%;
+    margin: 0;
+  }
+  .j-scrub > svg {
+    height: 24px;
+    color: var(--j-accent);
+    pointer-events: none;
+  }
+  .j-scrub input {
+    position: relative;
+    height: 44px;
+    touch-action: pan-y pinch-zoom;
+    cursor: ew-resize;
+    accent-color: var(--j-orange);
+  }
+  .j-scrub input:focus-visible {
+    outline: 2px solid var(--j-accent);
+    outline-offset: 1px;
+  }
+  @media (forced-colors: none) {
+    .j-scrub input {
+      appearance: none;
+      background: transparent;
+    }
+    .j-scrub input::-webkit-slider-thumb {
+      appearance: none;
+      width: 12px;
+      height: 30px;
+      border-radius: 6px;
+      border: 2px solid var(--astrid-panel);
+      background: var(--j-orange);
+    }
+    .j-scrub input::-moz-range-thumb {
+      width: 8px;
+      height: 26px;
+      border-radius: 6px;
+      border: 2px solid var(--astrid-panel);
+      background: var(--j-orange);
+    }
+  }
+  @media (forced-colors: active) {
+    .j-scrub > svg {
+      display: none;
+    }
+  }
+  .j-log-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 3px 0;
+    background: inherit;
+    border-bottom: var(--j-edge);
+    margin-bottom: 12px;
+  }
+  .j-log-head button {
+    width: 44px;
+  }
+  .j-log-head strong {
+    font-size: 17px;
+  }
+  /* Put both decisions within thumb reach while the entire edit is in
+     view. The explanation follows the controls in the same sheet. */
+  .j-log-head:has(+ .j-soundtrack) {
+    margin-bottom: 6px;
+  }
+  .j-controls .j-soundtrack {
+    display: flex;
+    flex-direction: column;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .j-controls .j-soundtrack > p:first-of-type {
+    order: 1;
+    margin: 8px 0;
+    line-height: 1.45;
+  }
+  .j-controls .j-soundtrack .j-cuts {
+    margin-block: 4px 8px;
+  }
+  .j-controls .j-soundtrack .j-cuts + strong {
+    margin-bottom: 4px;
+  }
+  .j-controls .j-soundtrack .j-play-track {
+    flex: none;
+    color: #24190e;
+    background: var(--j-orange);
+    font-weight: 600;
+  }
+  .j-controls .j-soundtrack :is(audio, button):focus-visible {
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 5px #22180b;
+  }
+  .j-controls .j-log-head button {
+    border-radius: 50%;
+  }
+
+  /* The orange message points down into the working editor. The mink
+     and the receipt come back out of it. Neither pushes on a control. */
+  .j-story .j-dialog {
+    grid-area: 2/1/5;
+    min-height: 0;
+  }
+  .j-story .j-turn {
+    height: 100%;
+    gap: 0;
+    grid-template-rows: var(--j-question) minmax(0, 1fr) var(--j-result);
+    font-size: var(--j-words);
+    line-height: 1.28;
+    animation: none;
+  }
+  .j-turn .j-request {
+    grid-row: 1;
+    align-self: center;
+    padding: clamp(7px, 1.2svh, 13px) 15px;
+    margin-right: var(--j-gutter);
+    border-radius: 16px 16px 4px;
+    box-shadow: 0 4px 12px #51210010;
+    max-width: min(89%, 34em);
+    font-weight: 500;
+    text-wrap: pretty;
+  }
+  .j-dialog .j-answer {
+    --j-mink-space: 38px;
+    grid-row: 3;
+    padding: 0 var(--j-gutter);
+    align-items: center;
+  }
+  .astrid-public-site[data-journey] .j-dialog .j-answer .j-reply {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 2px 10px;
+    margin: 0;
+    position: relative;
+    border: none;
+    border-radius: 0;
+    padding: 0 0 0 var(--j-mink-space);
+    background: none;
+    box-shadow: none;
+    color: var(--j-ink);
+  }
+  .j-answer .j-reply strong {
+    margin: 0;
+    font:
+      600 clamp(13px, 3.5vw, 16px)/1.35 Inter,
+      system-ui,
+      sans-serif;
+  }
+  .j-answer .j-reply img {
+    position: absolute;
+    transform: scale(1.6);
+    width: 30px;
+    height: 30px;
+    left: 0;
+    top: 2px;
+  }
+  .j-answer .j-reply p {
+    grid-area: 2/1/3/-1;
+    text-wrap: pretty;
+    max-width: 40ch;
+  }
+  .j-answer .j-reply .j-chip {
+    grid-area: 1/2;
+    border: 0;
+    border-left: var(--j-edge);
+    border-radius: 0;
+    padding: 0 0 0 8px;
+    gap: 4px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0;
+    background: none;
+    color: var(--j-accent);
+    align-items: center;
+    line-height: 1.26;
+    font-size: clamp(10px, 2.7vw, 12px);
+  }
+  .j-chip .j-pocket {
+    display: block;
+  }
+  .j-story .j-thinking {
+    left: var(--j-gutter);
+    top: auto;
+    align-self: center;
+  }
+  /* Context tied to this example, immediately above the explanation. */
+  .j-copy :is(.j-tabs, .j-machines) {
+    grid-area: 5/1;
+    margin: 0 var(--j-gutter) 8px;
+    align-self: center;
+    height: clamp(50px, 7svh, 64px);
+    background-color: var(--j-card);
+    border: var(--j-edge);
+    color: var(--astrid-ink);
+    box-shadow: 0 2px 6px #331c0c06;
+    border-radius: 40px;
+  }
+  .j-copy .j-tabs::before {
+    background: var(--astrid-ink);
+    border-radius: 40px;
+  }
+  .j-copy .j-tabs button {
+    font: 500 clamp(12px, 3.3vw, 15px)/1.15 system-ui;
+    min-height: 44px;
+  }
+  .j-copy .j-tabs button[aria-selected='true'] {
+    color: var(--astrid-panel);
+  }
+  .j-copy .j-progress {
+    background: var(--j-orange);
+    bottom: 5px;
+  }
+  .j-copy .j-machines {
+    display: grid;
+    position: relative;
+    grid-template-columns: 54% 46%;
+    align-items: center;
+    padding: 0 clamp(12px, 3.8vw, 22px);
+    border-radius: 14px;
+  }
+  .j-machines > div {
+    display: grid;
+    gap: 4px;
+  }
+  .j-machines > div:last-child {
+    justify-self: end;
+  }
+  /* Reserve the provider line through standby so the Cloud icon stays put. */
+  .j-machines > div:last-child > span {
+    inline-size: 16ch;
+    max-inline-size: 100%;
+  }
+  .j-machines strong small {
+    margin-inline-start: auto;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    color: var(--j-receipt);
+  }
+  .j-machines strong {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: clamp(12px, 3.2vw, 15px);
+    font-weight: 550;
+  }
+  .j-machines span {
+    font: clamp(10px, 2.6vw, 12px)/1.3 var(--j-mono);
+  }
+  .j-machines i {
+    position: absolute;
+    inset: 30% 42% auto 41%;
+    border-top: 2px dashed var(--j-orange);
+  }
+  .j-machines i:after {
+    content: '';
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    right: 0;
+    top: -1px;
+    translate: 0 -50%;
+    rotate: 45deg;
+    border: solid var(--j-orange);
+    border-width: 2px 2px 0 0;
+  }
+  .j-machines[data-cloud='false'] i {
+    visibility: hidden;
+  }
+  .j-edit .j-history {
+    inset: calc(100% + var(--j-result) + 2px) var(--j-gutter) auto;
+    width: auto;
+    height: calc(var(--j-extra) - 12px);
+    padding: 4px clamp(8px, 2.6vw, 18px);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-auto-rows: minmax(0, auto);
+    align-content: center;
+    align-items: center;
+    column-gap: 12px;
+    box-shadow: none;
+  }
+  .j-edit .j-history strong {
+    display: flex;
+    margin: 0;
+    font-size: 13px;
+    grid-row: 1/3;
+    height: 100%;
+    padding-right: 12px;
+    border-right: var(--j-edge);
+  }
+  .j-edit .j-history p:nth-last-child(n + 3) {
+    display: none;
+  }
+  .j-edit .j-history p {
+    grid-column: 2;
+    line-height: 1.55;
+    font-size: clamp(11px, 3cqw, 15px);
+  }
+  .j-history p :is(svg, img) {
+    width: 13px;
+    height: 13px;
+    margin-right: 5px;
+  }
+  .j-edit .j-caption {
+    font: 11px system-ui;
+    top: 90%;
+    left: var(--j-gutter);
+    text-align: left;
+  }
+  .j-edit .j-caption .j-pocket {
+    display: inline;
+  }
+  .j-edit .j-caption .j-full-caption {
+    display: none;
+  }
+  .j-edit .j-project {
+    position: absolute;
+    inset: 0 var(--j-gutter) auto;
+    height: 12%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font: clamp(10px, 2.7vw, 12px) var(--j-mono);
+    color: var(--j-ink);
+    text-transform: uppercase;
+  }
+  .j-project strong {
+    font:
+      600 clamp(13px, 3.8vw, 18px) system-ui,
+      sans-serif;
+    text-transform: none;
+  }
+  .j-tray .j-lakes {
+    inset: 2% 0 48%;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+  }
+  .j-tray :is(.j-route, .j-lake-mink) {
+    display: none;
+  }
+  @container illustration (height < 265px) {
+    .j-tray .j-lakes {
+      padding: 5px;
+    }
+    .j-shot {
+      gap: 2px;
+    }
+    .j-shot > span {
+      font: 10px/1.1 system-ui;
+    }
+  }
+  @container illustration (height < 214px) {
+    .j-shot {
+      grid-template-rows: minmax(0, 1fr);
+    }
+    .j-shot > span {
+      display: none;
+    }
+    .j-project strong {
+      font-size: 12px;
+    }
+  }
+  .j-edit .j-caption::before {
+    content: '✓';
+    margin-right: 5px;
+    color: var(--j-accent);
+  }
+
+  /* A single, unbroken paper edge separates example from explanation.
+     The playhead follows reading position independently of demo time. */
+  .j-note,
+  .j-page-links {
+    position: relative;
+    grid-area: 6/1;
+    padding: 0 calc(var(--j-gutter) + 4px) var(--j-base);
+  }
+  .j-copy .j-note {
+    display: block;
+  }
+  .j-note:before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 auto 0 50%;
+    width: 100vw;
+    translate: -50% 0;
+    background: var(--astrid-panel);
+  }
+  .j-note .j-eyebrow {
+    height: var(--j-cap);
+    display: flex;
+    align-items: center;
+    margin: 0;
+    font-size: clamp(11px, 2.9vw, 14px);
+  }
+  .j-note .j-slash {
+    white-space: pre;
+  }
+  .j-note h2 span {
+    display: block;
+  }
+  .j-copy .j-note h2 {
+    font:
+      400 clamp(29px, min(9.4vw, 4.7svh), 51px)/1 Georgia,
+      'Liberation Serif',
+      serif;
+    letter-spacing: -0.052em;
+    text-wrap: balance;
+    max-width: 18ch;
+  }
+  .j-note h2 em {
+    font-style: italic;
+    display: block;
+  }
+  .j-note .j-deck {
+    font-size: clamp(14px, min(4.1vw, 2.2svh), 19px);
+    line-height: 1.37;
+    letter-spacing: -0.012em;
+    margin-top: clamp(8px, 1.6svh, 17px);
+    max-width: 46ch;
+    text-wrap: balance;
+  }
+  .j-page-links {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    height: var(--j-cap);
+    padding-bottom: 0;
+  }
+  .j-page-rule {
+    display: block;
+    position: absolute;
+    inset: 0 auto auto 50%;
+    width: 100vw;
+    translate: -50%;
+    height: 2px;
+    background: color-mix(in srgb, currentColor 16%, transparent);
+  }
+  .j-page-rule::before {
+    content: '';
+    position: absolute;
+    inset: -1px 0;
+    background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 25%);
+    opacity: 0.32;
+  }
+  .j-page-rule i {
+    display: block;
+    height: 100%;
+    background: var(--j-orange);
+    transform: translateX(calc(var(--read, 25%) - 100%));
+  }
+  .j-page-rule i:after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    /* At the end of Edit, keep both shoulders of the pointer on screen. */
+    right: max(-5px, var(--read, 25%) - 100%);
+    width: 10px;
+    height: 8px;
+    background: inherit;
+    clip-path: polygon(0 0, 100% 0, 100% 37%, 50% 100%, 0 37%);
+  }
+  .j-page-links a {
+    --j-face: min(var(--j-control), calc(var(--j-cap) - 14px));
+    --j-fill: var(--astrid-panel);
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--j-control);
+    height: var(--j-control);
+    color: var(--astrid-ink);
+    pointer-events: auto;
+    text-decoration: none;
+    isolation: isolate;
+  }
+  .j-page-links a::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    width: var(--j-face);
+    aspect-ratio: 1;
+    border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+    border-radius: 100%;
+  }
+  .j-page-links a:last-child {
+    --j-fill: var(--astrid-ink);
+    color: var(--astrid-panel);
+  }
+  .j-page-links a:last-child::before {
+    background: var(--astrid-ink);
+    border: none;
+  }
+  /* The painted face can be 30px across. Keep the focus ring inside
+     its edge even when the orange pointer is directly over the arrow. */
+  .j-page-links a:focus-visible {
+    border-radius: 50%;
+    outline: 2px solid currentColor;
+    outline-offset: calc((var(--j-face) - var(--j-control)) / 2 - 5px);
+  }
+  .j-page-links a:first-of-type:focus-visible {
+    outline-color: var(--j-accent);
+  }
+  /* Both motion preferences get immediate feedback on contact. */
+  .j-page-links a:active::before {
+    background-color: color-mix(in srgb, currentColor 14%, var(--j-fill));
+  }
+  .j-page-links a svg {
+    stroke-width: 1.7;
+  }
+  [data-journey='5'] .j-page-pin {
+    pointer-events: none;
+  }
+  .astrid-public-site[data-journey='1'] .j-discover:not(:focus-visible) {
+    display: block;
+    clip-path: inset(100%);
+    pointer-events: none;
+  }
+  .astrid-public-site[data-journey='1'] .j-discover:focus-visible {
+    display: flex;
+    z-index: 12;
+    background: var(--astrid-panel);
+    border: var(--j-edge);
+    border-radius: 24px;
+  }
+}
+@media (max-width: 1099px) and (min-height: 920px) and (min-width: 600px) {
+  .astrid-public-site[data-journey] {
+    --j-control: 52px;
+    --j-gutter: 20px;
+  }
+}
+@media (max-width: 1099px) and (max-height: 700px) {
+  .astrid-public-site[data-journey] {
+    --j-cap: 48px;
+    --j-foot: calc(clamp(165px, 100svh - 397px, 184px) + var(--j-base));
+    --j-words: 14px;
+    --j-gutter: 4px;
+    --j-extra: 58px;
+    --j-result: 68px;
+  }
+  .j-copy .j-note h2 {
+    font-size: clamp(28px, 8.5vw, 32px);
+  }
+  .j-note .j-deck {
+    margin-top: 7px;
+    font-size: 14px;
+  }
+  .j-copy :is(.j-machines, .j-tabs) {
+    margin-bottom: 4px;
+    height: 50px;
+  }
+  .j-edit .j-history {
+    height: calc(var(--j-extra) - 6px);
+  }
+  .j-turn .j-request {
+    padding: 6px 12px;
+  }
+  .j-edit .j-caption {
+    font: 10px/1.1 system-ui;
+    top: 91%;
+  }
+}
+@media (max-width: 374px) {
+  .astrid-public-site[data-journey] {
+    --j-words: 13px;
+    --j-gutter: 2px;
+  }
+  .j-story .j-controls summary {
+    font-size: 11px;
+    width: 7em;
+    padding-inline: 2px;
+    gap: 4px;
+  }
+  .j-story .j-controls summary svg,
+  .j-story .j-controls summary::before {
+    display: none;
+  }
+  .j-copy .j-example {
+    font-size: 9px;
+  }
+  .j-example span:last-child {
+    font-size: 10px;
+  }
+  .j-copy .j-tabs button {
+    font-size: 11px;
+    gap: 3px;
+    padding: 0 2px;
+  }
+  .j-note .j-eyebrow {
+    font-size: 10px;
+  }
+  .j-page-links {
+    gap: 0;
+  }
+  .j-copy .j-note {
+    padding-inline: 6px;
+  }
+  .j-copy .j-note h2 {
+    font-size: 29px;
+  }
+  .j-note .j-deck {
+    font-size: 14px;
+  }
+  .j-dialog .j-answer {
+    --j-mink-space: 32px;
+  }
+  .j-answer .j-reply img {
+    width: 26px;
+    height: 26px;
+  }
+  .j-copy .j-machines {
+    padding: 0 10px;
+  }
+  .j-machines span {
+    font-size: 10px;
+    letter-spacing: -0.02em;
+  }
+  .j-edit .j-history {
+    column-gap: 6px;
+  }
+  .j-edit .j-history strong {
+    padding-right: 7px;
+    font-size: 12px;
+  }
+  .j-edit .j-history p {
+    font-size: 11px;
+  }
+  .j-history strong svg {
+    display: none;
+  }
+}
+@media (min-width: 540px) and (max-width: 1099px) and (max-height: 565px) {
+  .astrid-public-site[data-journey] {
+    --j-width: 100%;
+    --j-foot: calc(clamp(108px, 33svh, 148px) + var(--j-base));
+    --j-cap: 44px;
+    --j-opening: var(--j-safe-top);
+    --j-height: calc(var(--j-window) - var(--j-safe-top) - var(--j-foot) - 10px);
+    --j-left: 50%;
+    --j-after: calc(var(--j-window) - var(--j-safe-top) - var(--j-head));
+    --j-words: clamp(12.5px, 1.8vw, 15px);
+  }
+  .j-story :is(.j-copy, .j-page-pin) {
+    grid-template-columns: var(--j-left) minmax(0, 1fr);
+    grid-template-rows: 44px minmax(0, 1fr) minmax(0, 1.25fr) var(--j-extra) var(--j-foot);
+  }
+  .j-stage {
+    width: calc(var(--j-left) - 10px);
+    margin-inline: 0 auto;
+  }
+  .j-story :is(.j-example, .j-controls) {
+    grid-area: 1/2;
+  }
+  .j-story .j-dialog {
+    grid-area: 2/2/4;
+  }
+  .j-story .j-turn {
+    grid-template-rows: 1fr 0 1.25fr;
+  }
+  .j-story :is(.j-tabs, .j-machines) {
+    grid-area: 4/2;
+  }
+  .j-story :is(.j-note, .j-page-links) {
+    grid-area: 5/1/6/-1;
+  }
+  .j-edit .j-history {
+    inset: auto auto -5px calc(100% + 24px);
+    width: calc(100% - 2px);
+  }
+  .j-story .j-note {
+    display: grid;
+    grid-template-columns: 51% minmax(0, 1fr);
+    grid-template-rows: 44px minmax(0, 1fr);
+    column-gap: 12px;
+  }
+  .j-note .j-eyebrow {
+    grid-area: 1/1;
+  }
+  .j-copy .j-note h2 {
+    grid-area: 2/1;
+    font-size: clamp(24px, 4.4vw, 36px);
+  }
+  .j-note .j-deck {
+    grid-area: 2/2;
+    margin: 0;
+    font-size: clamp(13px, 1.8vw, 16px);
+    line-height: 1.28;
+  }
+  .j-controls .j-transcript {
+    left: var(--j-left);
+  }
+}
+@media (min-width: 540px) and (max-width: 740px) and (max-height: 565px) {
+  .j-story .j-controls summary svg,
+  .j-story .j-controls summary:before,
+  .j-tabs button svg,
+  .j-edit .j-history strong svg {
+    display: none;
+  }
+  .j-story .j-controls summary {
+    font-size: 11px;
+    width: 7em;
+    padding-inline: 0;
+  }
+  .j-copy .j-example,
+  .j-example span:last-child {
+    font-size: 9px;
+  }
+  .j-edit .j-history strong {
+    font-size: 11px;
+  }
+  .j-edit .j-history p {
+    font-size: 10px;
+  }
+  .j-copy .j-tabs button {
+    padding: 0 1px;
+    font-size: 11px;
+  }
+  .j-machines span {
+    font-size: 10px;
+  }
+  .j-machines i {
+    inset-inline: 47% 42%;
+  }
+  .j-machines strong {
+    gap: 3px;
+    font-size: 11px;
+  }
+  .j-machines span {
+    font-family: ui-monospace, monospace;
+  }
+  .j-stack .j-window .j-stamp {
+    gap: 2px;
+    letter-spacing: -0.03em;
+    padding: 1px 2px;
+    font: 10px/1.1 system-ui;
+  }
+  .j-copy .j-machines {
+    padding: 0 8px;
+  }
+  .j-turn .j-request {
+    max-width: 95%;
+  }
+  .j-copy .j-note h2 {
+    font-size: 24px;
+  }
+}
+/* On a shallow phone the title and controls share a line. */
+@media (width < 540px) and (height <= 555px) {
+  .astrid-public-site[data-journey] {
+    --j-head: 44px;
+    --j-question: 48px;
+    --j-result: 60px;
+    --j-extra: 52px;
+    --j-cap: 48px;
+    --j-words: 13px;
+  }
+  .j-copy :is(.j-machines, .j-tabs) {
+    margin-bottom: 2px;
+  }
+  .j-story .j-turn .j-request {
+    max-width: calc(100% - 22px);
+    padding: 5px 9px;
+  }
+  .j-controls .j-log-head:has(+ .j-soundtrack) {
+    margin-bottom: 3px;
+  }
+  .j-controls .j-soundtrack .j-cuts {
+    margin-block: 2px 4px;
+  }
+}
+
+/* Use the space left by the two insets. A one-pixel change in the
+   browser toolbar must never take a whole row away from the editor. */
+@media (width < 540px) and (height <= 700px) {
+  .astrid-public-site[data-journey] {
+    --j-room: calc(100svh - var(--j-safe-top) - var(--j-base));
+    --j-result: clamp(60px, var(--j-room) - 426px, 68px);
+    --j-extra: clamp(52px, var(--j-room) - 447px, 58px);
+    --j-foot: calc(clamp(96px, var(--j-room) - 397px, 184px) + var(--j-base));
+  }
+  .j-copy .j-note {
+    container: note / size;
+  }
+  @container note (height < 161px) {
+    .j-copy .j-note .j-eyebrow {
+      /* Keep the tag for assistive technology. */
+      position: absolute;
+      clip-path: inset(100%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    .j-copy .j-note h2 {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: var(--j-cap);
+      max-width: none;
+      padding-top: clamp(4px, (100cqh - 87px) * 0.33, 22px);
+      padding-inline-end: 100px;
+      font-size: clamp(15px, (100vw - 125px) / 9.7, 23px);
+      line-height: 1.03;
+    }
+    .j-note .j-deck {
+      font-size: clamp(13px, min(12cqh, 4.7vw), 15px);
+      line-height: 1.23;
+      margin-top: clamp(3px, (100cqh - 98px) * 0.12, 8px);
+      max-width: none;
+    }
+  }
+}
+
+/* With less room above the receipt keep the live film and preview,
+   leaving the detailed labels in the transcript. */
+@media (width < 1100px) {
+  @container illustration (height < 136px) {
+    .j-stage .j-stack :is(.j-label, .j-agent, .j-runtime, .j-analysis-route, .j-model-route),
+    .j-stage .j-stack .j-window :is(small, code, strong svg),
+    .j-stage .j-stack:not([data-example='2']) .j-stamp,
+    .j-stage .j-edit :is(.j-caption, .j-project) {
+      display: none;
+    }
+    .j-stage .j-stack[data-example] .j-work {
+      top: 44%;
+    }
+    .j-stage .j-stack[data-example] .j-window {
+      grid-template-rows: minmax(0, 1fr);
+      padding: 3px 6px;
+      gap: 4px;
+    }
+    .j-stage .j-stack[data-example] .j-window :is(.j-view, .j-wave) {
+      grid-row: 1;
+    }
+  }
+}
+
+/* A single row leaves at least 224px above the edge where possible. */
+@media (540px <= width < 1100px) and (height <= 350px) {
+  .astrid-public-site[data-journey] {
+    --j-extra: 52px;
+    --j-foot: calc(clamp(60px, 100svh - var(--j-safe-top) - var(--j-base) - 224px, 86px) + var(--j-base));
+    --j-words: clamp(12.5px, 1.8vw, 14px);
+  }
+  .j-copy .j-note {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 88px;
+    grid-template-rows: 1fr;
+    column-gap: 8px;
+    align-items: center;
+  }
+  .j-copy .j-note .j-eyebrow {
+    position: absolute;
+    clip-path: inset(100%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .j-copy .j-note h2 {
+    grid-area: 1/1;
+    font-size: clamp(17px, 3.5vw, 22px);
+  }
+  .j-copy .j-note .j-deck {
+    grid-area: 1/2;
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  .j-story .j-page-links {
+    height: calc(var(--j-foot) - var(--j-base));
+    gap: 0;
+  }
+  .j-story .j-turn .j-request {
+    padding: 4px 10px;
+    max-width: 95%;
+  }
+  .j-story .j-controls summary {
+    width: 7em;
+    padding-inline: 0;
+  }
+  .j-story .j-controls summary svg,
+  .j-story .j-controls summary::before {
+    display: none;
+  }
+}
+
+@media (width <= 325px), (540px <= width <= 640px) and (height <= 565px) {
+  .j-copy .j-example {
+    letter-spacing: 0;
+    font-size: 9px;
+  }
+  .j-copy .j-example span:last-child {
+    font-size: 9px;
+  }
+  .j-controls summary::before,
+  .j-copy .j-tabs svg,
+  .j-machines i {
+    display: none;
+  }
+  .j-machines span {
+    letter-spacing: -0.035em;
+  }
+  .j-edit .j-history {
+    column-gap: 4px;
+    padding-inline: 5px;
+  }
+  .j-edit .j-history strong {
+    padding-right: 5px;
+  }
+  .j-edit .j-history p {
+    line-height: 1.2;
+  }
+}
+@media (max-width: 310px), (min-width: 540px) and (max-width: 620px) and (max-height: 565px) {
+  .j-edit .j-project {
+    font-size: 10px;
+    letter-spacing: -0.025em;
+    white-space: nowrap;
+  }
+  .j-edit .j-project strong {
+    font-size: 12px;
+  }
+  .j-answer .j-reply .j-chip {
+    font-size: 10px;
+    letter-spacing: -0.03em;
+    padding-left: 4px;
+    gap: 2px;
+  }
+  .j-answer .j-reply .j-chip svg {
+    display: none;
+  }
+  .j-stage .j-window .j-stamp {
+    font: 10px/1.1 system-ui;
+    padding: 0;
+    gap: 2px;
+  }
+  .j-stage .j-window strong {
+    font-size: 11px;
+  }
+  .j-stage .j-window strong svg {
+    display: none;
+  }
+}
+/* The same five prints spread out to show the lake and then turn upright. */
+@media (max-width: 1099px) {
+  @container illustration (width >= 280px) and (height >= 150px) {
+    .j-film {
+      position: relative;
+      container-type: size;
+    }
+    .j-shot {
+      --cell: calc((100cqw - 16px) / 5);
+      --print: min(var(--cell), (100cqh - 13px) * 9 / 16);
+      position: absolute;
+      top: 50%;
+      left: calc(50% + (var(--i) - 2) * (var(--cell) + 4px));
+      translate: -50% -50%;
+      width: var(--print);
+      height: calc(var(--print) * 16 / 9 + 13px);
+      grid-template: minmax(0, 1fr) 11px / minmax(0, 1fr);
+      gap: 2px;
+    }
+    .j-shot > span {
+      display: block;
+      justify-self: center;
+      font: 10px/11px system-ui;
+    }
+    .j-shot > span::after {
+      position: absolute;
+    }
+    .j-shot .j-image {
+      width: 100%;
+      height: 100%;
+      transition: none;
+    }
+    [data-portrait='false'] .j-shot {
+      --print: min(var(--cell), (100cqh - 13px) * 16 / 9);
+      height: calc(var(--print) * 9 / 16 + 13px);
+    }
+
+    /* Each successive print sits halfway across the one before it,
+       alternating banks. Their centres stay in shot order throughout. */
+    @container illustration (height >= 214px) and (aspect-ratio <= 3/2) {
+      [data-portrait='false'] .j-shot {
+        --print: min((100cqw - 8px) / 3, (50cqh - 16px) * 16 / 9);
+        left: calc(50% + (var(--i) - 2) * (100cqw + 4px) / 6);
+        top: calc(25% - 1.5px);
+      }
+      [data-portrait='false'] .j-shot:nth-child(even) {
+        top: calc(75% + 1.5px);
+      }
+    }
+
+    /* Narrow into five clear columns before unfolding the reflections. */
+    @media (prefers-reduced-motion: no-preference) {
+      [data-framing='true'] .j-shot {
+        --crop: 480ms var(--j-ease) calc(115ms + var(--i) * 35ms);
+        --open: 760ms var(--j-ease) calc(450ms + var(--i) * 75ms);
+        transition:
+          left var(--crop),
+          width var(--crop),
+          top var(--open),
+          height var(--open);
+      }
+    }
+  }
+}
+
+/* Pinned examples replace the entire line in a single frame, even when
+   the sky is partway through twilight. Keep the fine print readable on
+   either side of the horizon without depending on a starting transition. */
+@media (max-width: 1099px) {
+  .astrid-public-site[data-journey]:not([data-journey='1'])
+    .j-story
+    .j-copy
+    :is(.j-eyebrow, .j-example, .j-chip) {
+    color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
+  }
+}

@@ -99,6 +99,19 @@ describe('journey sky', () => {
     session.destroy();
   });
 
+  it('holds the whole finale at its chapter stop for reduced motion', () => {
+    const session = createSession({ phone: true, reducedMotion: true });
+    setJourneySky(session, 2 / 3, 2 / 3);
+    const edit = session.getSnapshot();
+    setJourneySky(session, 34 / 48, 2 / 3);
+    expect(session.getSnapshot()).toBe(edit);
+    setJourneySky(session, 40 / 48, 1);
+    const end = session.getSnapshot();
+    setJourneySky(session, 1, 1);
+    expect(session.getSnapshot()).toBe(end);
+    session.destroy();
+  });
+
   it.each([{ phone: true }, { reducedMotion: true }])(
     'steps by section with %o and respects manual hours',
     (options) => {

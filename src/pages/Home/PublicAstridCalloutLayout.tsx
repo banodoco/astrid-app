@@ -24,7 +24,7 @@ export const CALLOUT_VACUUM_RESIDUAL_RATIO = 0.2;
 // moving connectors follow the new S-bend with a soft tail instead of taking a
 // large fraction of a recomputed baseline on one compositor frame.
 export const CALLOUT_CURVE_HANDOFF_MS = 480;
-const CALLOUT_CONTENT_FADE_OUT_MS = 360;
+const CALLOUT_CONTENT_FADE_OUT_MS = 300;
 const PHONE_TITLE_SWAP_MS = 460;
 export type CalloutTransitionPhase = 'retracting' | 'waiting-for-layout' | 'extending' | 'canonicalizing';
 export interface CalloutMove {
@@ -99,6 +99,44 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   private animations: Animation[] = [];
   private transitionEpoch = 0;
 
+  // The phone keeps the editor fixed. Grow the real conversation from the
+  // same corner as the launcher and reverse the live animation on a second tap.
+  private fold: Animation | null = null;
+  private clearFold = () => {
+    this.fold?.cancel();
+    this.fold = null;
+    this.root.current?.closest('.astrid-public-site')?.removeAttribute('data-phone-fold');
+  };
+
+  private foldConversation(root: HTMLElement) {
+    if (this.fold) {
+      this.fold.reverse();
+      return;
+    }
+    const home = root.closest<HTMLElement>('.astrid-public-site');
+    const card = home?.querySelector<HTMLElement>('.astrid-chat-surface');
+    const strip = home?.querySelector<HTMLElement>('.astrid-timeline-surface');
+    if (!home || !card || !strip || !card.parentElement) return;
+    home.dataset.phoneFold = '';
+    const box = card.getBoundingClientRect();
+    const edge = strip.getBoundingClientRect();
+    const assembly = card.parentElement;
+    const scale = assembly.getBoundingClientRect().width / assembly.offsetWidth;
+    if (!Number.isFinite(scale) || !scale || !box.width || !box.height) return this.clearFold();
+    // PublicAstridCallouts perches the 42px launcher at 62%, 56% of its box.
+    const dx = (edge.right - 42 * .12 - box.left - box.width / 2) / scale;
+    const dy = (edge.bottom - 42 * .06 - box.top - box.height / 2) / scale;
+    const fold = card.animate([
+      { translate: `${dx}px ${dy}px`, transform: `scale(${42 / box.width}, ${42 / box.height})`, borderRadius: '50%' },
+      { translate: '0 0', transform: 'scale(1)', borderRadius: '14px' },
+    ], {
+      duration: 540, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
+      direction: this.props.audience === 'app' ? 'reverse' : 'normal',
+    });
+    this.fold = fold;
+    fold.onfinish = () => { if (this.fold === fold) this.clearFold(); };
+  }
+
   getSnapshotBeforeUpdate(previous: Props): Snapshot | null {
     if (previous.audience === this.props.audience || !this.props.active || this.props.reducedMotion) return null;
     const root = this.root.current!;
@@ -163,7 +201,10 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   private stop = (clearMove = true) => {
     this.animations.forEach(animation => animation.cancel());
     this.animations = [];
-    if (clearMove) this.props.move.current = null;
+    if (clearMove) {
+      this.clearFold();
+      this.props.move.current = null;
+    }
     this.root.current?.querySelectorAll<HTMLElement>('[data-layout-moving]').forEach(card => {
       card.removeAttribute('data-layout-moving');
       card.style.removeProperty('transform');
@@ -181,6 +222,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
 
   componentDidUpdate(previous: Props, _state: unknown, snapshot: Snapshot | null) {
     if (!this.props.active || this.props.reducedMotion) { this.stop(); return; }
+    if (this.fold && !window.matchMedia(PHONE_QUERY).matches) this.clearFold();
     if (previous.audience === this.props.audience || !snapshot) return;
     this.stop(false);
     const root = this.root.current!;
@@ -194,6 +236,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     // so App -> Agent pairs Effects -> Community, Models -> Tools, Timeline -> Workflows, and the reverse
     // keeps the established Agent -> App path.
     const phone = typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
+    if (phone) this.foldConversation(root);
     // Phone chips keep their place both ways: left stays left (Effects <-> Community), right stays right
     // (Timeline <-> Workflows), and the bottom chip stays below (Models <-> Tools).
     const sourceOrder = previous.audience === 'app' && this.props.audience === 'agent'
@@ -349,13 +392,22 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         content.style.removeProperty('width');
         outgoing.remove();
       };
-      // A phone chip holds its place and size, so its title simply changes: the old one fades out, then
-      // the new one fades in, with nothing sliding or shrinking inside a box that is not moving.
-      const fadeIn = phone
-        ? content.animate([{opacity: 0}, {opacity: 0, offset: .4}, {opacity: 1}], {duration: PHONE_TITLE_SWAP_MS, easing: 'ease-out'})
-        : content.animate([{opacity: 0, translate: '0 4px'}, {opacity: 1, translate: '0 0'}], {duration: CALLOUT_MOVE_MS, easing: 'linear'});
+      // Roll the next title into its own slot as the old one clears it.
+      // Reverse direction on the way home and leave the measured chip box alone.
+      // On wide screens the cards keep travelling after their old labels
+      // clear. Never print two labels on the same moving card.
+      const rise = phone ? (this.props.audience === 'agent' ? 8 : -8) : 4;
+      const release = phone ? PHONE_TITLE_SWAP_MS * .4 : CALLOUT_CONTENT_FADE_OUT_MS;
+      const swap = phone ? PHONE_TITLE_SWAP_MS : CALLOUT_MOVE_MS;
+      const fadeIn = content.animate([
+        { opacity: 0, translate: `0 ${rise}px` },
+        { opacity: 1, translate: '0 0' },
+      ], { duration: swap - release, delay: release, easing: 'cubic-bezier(.22,.61,.36,1)', fill: 'backwards' });
       const fadeOut = phone
-        ? outgoing.animate([{opacity: 1}, {opacity: 0}], {duration: PHONE_TITLE_SWAP_MS * .4, easing: 'ease-in', fill: 'forwards'})
+        ? outgoing.animate([
+          { opacity: 1, translate: '0 0' },
+          { opacity: 0, translate: `0 ${-rise}px` },
+        ], { duration: release, easing: 'ease-in', fill: 'forwards' })
         : outgoing.animate([
           {opacity: 1, translate: '0 0', scale: '1'},
           {opacity: 0, translate: '0 -4px', scale: `${outgoingScale}`},

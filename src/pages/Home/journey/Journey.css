@@ -581,14 +581,18 @@
   top: 10px;
   left: 8px;
   font: 13px var(--j-mono);
-  animation: j-think var(--j-reply-delay, 820ms) both;
+  animation: j-think calc(var(--j-reply-delay, 820ms) - 260ms) 260ms both;
 }
+/* A stepped clip-path inside the scaling activity label can stall
+   Chromium's compositor and block taps. Reveal one mono glyph at a time
+   inside the absolutely positioned label, away from the editor grid. */
 .j-thinking span {
   display: inline-block;
-  animation: j-type 0.6s steps(3) both;
-}
-[data-speaking='true'] .j-reply[data-wait='false'] {
-  animation: j-rise 0.42s var(--j-rise) var(--j-reply-delay, 820ms) both;
+  vertical-align: bottom;
+  width: 3ch;
+  overflow: hidden;
+  white-space: nowrap;
+  animation: j-dots calc((var(--j-reply-delay, 820ms) - 260ms) / 3) steps(3, jump-start) 260ms 3;
 }
 .j-home-link {
   position: absolute;
@@ -678,9 +682,9 @@
   text-underline-offset: 5px;
 }
 .j-finale a span {
-  transition: translate 0.35s;
+  transition: translate 320ms var(--j-rise);
 }
-.j-finale a:hover span {
+.j-finale a:is(:hover, :focus-visible) span {
   translate: 6px 0;
 }
 .j-lookup {
@@ -697,8 +701,13 @@
   background-position: 100% 0;
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* Give the feet time to land before lifting both paws. A transition
+     keeps the final pose when Home comes back into view from /vision. */
+  [data-journey-paused='false'] .j-finale .j-lookup {
+    transition: background-position 180ms steps(2);
+  }
   [data-journey-paused='false'] .j-finale[data-peak] .j-lookup {
-    animation: j-look 140ms steps(2);
+    transition-delay: 235ms;
   }
   /* Close the eye on the final 47 × 77 pose for one beat. */
   [data-journey-paused='false'] .j-finale[data-peak] .j-lookup::after {

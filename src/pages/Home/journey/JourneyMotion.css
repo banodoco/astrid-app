@@ -1,9 +1,4 @@
 /* The journey uses the hero easing curves. Reduced motion is handled last. */
-@keyframes j-look {
-  from {
-    background-position: 0 0;
-  }
-}
 @keyframes j-wink {
   from {
     opacity: 1;
@@ -21,8 +16,12 @@
   }
 }
 @keyframes j-land {
-  50% {
-    translate: 0 10px;
+  from {
+    clip-path: inset(0 100% 0 0);
+    translate: -3px 2px;
+  }
+  to {
+    clip-path: inset(0);
   }
 }
 @keyframes j-stamp {
@@ -30,6 +29,14 @@
     opacity: 0;
     scale: 0.76;
     rotate: -6deg;
+  }
+}
+@keyframes j-dots {
+  from {
+    width: 0;
+  }
+  to {
+    width: 3ch;
   }
 }
 @keyframes j-think {
@@ -69,6 +76,10 @@
     transform-origin: left;
     animation: j-progress var(--dwell) linear both;
   }
+  /* The first tab's clock can mount after a pause during the entrance. */
+  [data-journey-paused='true'] .j-progress {
+    animation-play-state: paused;
+  }
   /* If there is only one entry, keep it legible through the change. */
   .j-history p:only-of-type {
     --j-row-time: 0s;
@@ -90,21 +101,30 @@
   .j-controls > button:first-child:hover svg {
     rotate: -180deg;
   }
-  /* Retain the arriving question when the chapter takes over the stage.
-     A preceding exchange has its own space on tall desktop screens. */
-  [data-speaking='true'] .j-memory {
-    animation: j-rise 0.42s var(--j-rise) both;
+  /* Let the last exchange recede into its two short lines. The request
+     already in view at a chapter boundary stays still. */
+  [data-speaking='true'] .j-memory p {
+    animation: j-remember 400ms var(--j-rise) backwards;
   }
-  /* Show the work before the reply. The fifth still lands at 2.7s,
-     the last reframe at 1.52s, and the final cut at 1.52s. */
+  [data-speaking='true'] .j-memory p + p {
+    animation-delay: 45ms;
+  }
+  .j-dialog[data-speaking='true'] .j-reply[data-wait='false'] {
+    --reply: var(--j-reply-delay, 820ms);
+  }
+  /* Pinned tabs withdraw for 150ms and expose their contents at 310–520ms. */
+  #extend[data-present='true'] [data-speaking='false'] .j-reply {
+    --reply: 460ms;
+  }
+  /* Include the 150ms withdrawal and 440ms stamp in the response time. */
   [data-journey='2'] {
-    --j-reply-delay: 2150ms;
+    --j-reply-delay: 2520ms;
   }
   [data-journey='2'][data-journey-step='1'] {
-    --j-reply-delay: 2450ms;
+    --j-reply-delay: 2760ms;
   }
   [data-journey='2'][data-journey-step='2'] {
-    --j-reply-delay: 2360ms;
+    --j-reply-delay: 2810ms;
   }
   [data-journey='3'][data-journey-step='0'] {
     --j-reply-delay: 2700ms;
@@ -114,6 +134,47 @@
   }
   .j-dialog[data-beat='true'] {
     --j-reply-delay: 2s;
+  }
+}
+/* This sprite has a transparent surround. Keep its footprint in the row. */
+.j-memory img,
+.j-history p img,
+.j-agent img {
+  transform: scale(1.7);
+}
+@media (min-width: 1100px) {
+  .j-reply img {
+    transform: scale(1.65);
+  }
+}
+@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+  #extend[data-present='true'] .j-reply[aria-hidden='false'],
+  [data-speaking='true'] .j-reply[data-wait='false'] {
+    animation: j-speak 420ms var(--j-rise) var(--reply, 140ms) backwards;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-story .j-reply[aria-hidden='false'] img {
+    transform-origin: center 85%;
+    animation: j-sign 400ms steps(5, end) var(--reply, 140ms) backwards;
+  }
+  /* Keep the same speaker through the last delivery. Only the line and
+     check change when the fifth shot reaches the source lane. */
+  .j-reply[data-delivered='true'] :is(p, .j-chip) {
+    animation: j-speak 280ms var(--j-rise) backwards;
+  }
+}
+@keyframes j-remember {
+  from {
+    opacity: 0.58;
+    translate: 0 14px;
+  }
+}
+@keyframes j-speak {
+  from {
+    visibility: hidden;
+    opacity: 0;
+    translate: 0 9px;
   }
 }
 @keyframes j-progress {
@@ -128,6 +189,13 @@
   to {
     background-color: transparent;
   }
+}
+.j-turn[data-still='true'],
+.j-turn[data-still='true'] * {
+  animation: none !important;
+}
+.j-turn[data-still='true'] .j-thinking {
+  display: none;
 }
 /* The visitor can switch between two finished edits in the transcript.
    Give them the complete dialogue and history on the same frame. */

@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Play } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import { followScore } from './followScore';
 import { useJourney } from './JourneyContext';
-import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, MUSIC_URL, SCORE_SECONDS } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, MUSIC_URL, SCORE_SECONDS, waveformPath } from './journeyTiming';
+
+const originalCut = JOURNEY_DOWNBEATS[1];
+const slowedCut = JOURNEY_DOWNBEATS[0] + MIDDLE_RETIME.sourceSeconds / MIDDLE_RETIME.speed;
+// Reuse the editor's 100 ms envelope. No decoding or second player.
+const bars = waveformPath({ count: SCORE_SECONDS * 10, x: 0.5, y: 12, spacing: 1, amplitude: 10 });
 
 interface SoundtrackProps {
   active: boolean;
@@ -15,6 +20,8 @@ export function Soundtrack({ active, onPlay, onCompare }: SoundtrackProps) {
   const ref = useRef<HTMLAudioElement>(null);
   const pendingCue = useRef<number | null>(null);
   const keyboardCue = useRef(false);
+  const scrubber = useRef<HTMLInputElement>(null);
+  const [loaded, setLoaded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const { paused, reduced, step } = useJourney();
 
@@ -62,6 +69,21 @@ export function Soundtrack({ active, onPlay, onCompare }: SoundtrackProps) {
     play(player);
     keyboardCue.current = keyboard;
     if (!time || keyboard) player.focus({ preventScroll: true });
+  }
+
+  function scrub(time: number) {
+    const player = ref.current;
+    if (!active || !player?.readyState || player.error) return;
+    player.pause();
+    pendingCue.current = null;
+    player.currentTime = time;
+  }
+
+  function showPosition(player: HTMLAudioElement) {
+    const slider = scrubber.current;
+    if (!slider || (reduced && !player.paused)) return;
+    const time = Math.max(originalCut, Math.min(slowedCut, player.currentTime));
+    slider.value = time.toFixed(1);
   }
 
   function transportKey(event: KeyboardEvent<HTMLAudioElement>) {
@@ -113,7 +135,13 @@ export function Soundtrack({ active, onPlay, onCompare }: SoundtrackProps) {
         onPointerDown={() => {
           keyboardCue.current = false;
         }}
-        onLoadedMetadata={(event) => seek(event.currentTarget)}
+        onLoadedMetadata={(event) => {
+          seek(event.currentTarget);
+          setLoaded(true);
+        }}
+        onEmptied={() => setLoaded(false)}
+        onSeeked={(event) => showPosition(event.currentTarget)}
+        onTimeUpdate={(event) => showPosition(event.currentTarget)}
         onPlay={(event) => {
           if (active && !document.hidden) onPlay();
           else event.currentTarget.pause();
@@ -141,6 +169,50 @@ export function Soundtrack({ active, onPlay, onCompare }: SoundtrackProps) {
           </button>
         ))}
       </div>
+      {loaded && !unavailable && (
+        <span className="j-pocket j-scrub">
+          <button
+            type="button"
+            aria-label={`Pause at ${originalCut} seconds`}
+            onClick={() => scrub(originalCut)}
+          >
+            <Pause size={10} aria-hidden /> {originalCut} s
+          </button>
+          <svg
+            viewBox={`${originalCut * 10} 0 ${(slowedCut - originalCut) * 10} 24`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path d={bars} stroke="currentColor" strokeWidth="0.36" />
+          </svg>
+          <input
+            ref={scrubber}
+            type="range"
+            aria-label="Pause and scrub the score between cuts, in seconds"
+            min={originalCut}
+            max={slowedCut}
+            step={0.1}
+            defaultValue={originalCut}
+            onChange={(event) => scrub(event.currentTarget.valueAsNumber)}
+            onClick={(event) => {
+              // The handle parks at the nearest cut during playback beyond
+              // the range. A tap on that same value fires no change event.
+              if (ref.current && !ref.current.paused) scrub(event.currentTarget.valueAsNumber);
+            }}
+            onKeyDown={(event) => {
+              // Home/End must also seek when playback is outside this range.
+              if (event.key !== 'Home' && event.key !== 'End') return;
+              event.preventDefault();
+              const time = event.key === 'Home' ? originalCut : slowedCut;
+              event.currentTarget.valueAsNumber = time;
+              scrub(time);
+            }}
+          />
+          <button type="button" aria-label={`Pause at ${slowedCut} seconds`} onClick={() => scrub(slowedCut)}>
+            <Pause size={10} aria-hidden /> {slowedCut} s
+          </button>
+        </span>
+      )}
       {unavailable && <p role="status">Audio unavailable. The markers are at 7, 19 and 27 seconds.</p>}
     </div>
   );

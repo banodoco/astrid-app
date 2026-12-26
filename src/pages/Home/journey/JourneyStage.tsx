@@ -12,6 +12,8 @@ import { type Countdown, historyDelay, runCountdown } from './journeyMotion';
 import { icons, recentHistory } from './journeyScript';
 import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, waveformPath, mixAt } from './journeyTiming';
 import type { Director } from './useJourneyDirector';
+import './ExampleHandoff.css';
+import { useExampleHandoff } from './useExampleHandoff';
 import { StructureView } from './StructureView';
 import structureSource from './StructureViewScene.ts?raw';
 import { EditActor } from './EditActor';
@@ -84,11 +86,17 @@ function ExtensionRoute({
     for (const element of [host, slot, tag]) observer.observe(element);
     // Either plate can still be rising when a tab is chosen.
     const plates = [slot.parentElement, socket?.parentElement?.parentElement];
-    for (const plate of plates) plate?.addEventListener('animationend', connect);
+    for (const plate of plates) {
+      plate?.addEventListener('transitionend', connect);
+      plate?.addEventListener('animationend', connect);
+    }
     connect();
     return () => {
       observer.disconnect();
-      for (const plate of plates) plate?.removeEventListener('animationend', connect);
+      for (const plate of plates) {
+        plate?.removeEventListener('transitionend', connect);
+        plate?.removeEventListener('animationend', connect);
+      }
     };
   }, [port, workflow]);
   return (
@@ -101,13 +109,14 @@ function ExtensionRoute({
   );
 }
 
-function Stack({ d }: { d: Director }) {
-  const n = d.step;
+function Stack({ d, leaving }: { d: Director; leaving: boolean }) {
+  const { host, step: n, take, withdrawing } = useExampleHandoff(d, leaving);
+  const cue = n + '-' + take;
   const Icon = icons[n];
   const port = useRef<HTMLElement>(null);
   const workflow = useRef<HTMLElement>(null);
   return (
-    <div className="j-stack" data-example={n}>
+    <div ref={host} className="j-stack" data-example={n} data-withdraw={withdrawing}>
       {['Preview', 'Panels', 'Timeline', 'Agent', 'Runtime'].map((label, i) => (
         <span
           className="j-label"
@@ -128,7 +137,7 @@ function Stack({ d }: { d: Director }) {
         </span>
       </div>
       <div className="j-runtime">
-        <Cpu /> Runtime <span>ComfyUI</span>
+        <Cpu /> <div>Runtime</div> <span>ComfyUI</span>
         <span className="j-runner">Wan2GP</span>
         {n !== 0 && (
           <div className="j-model-slot" key={n}>
@@ -140,19 +149,19 @@ function Stack({ d }: { d: Director }) {
       {n !== 0 && <ExtensionRoute key={n} port={port} workflow={n === 1 ? workflow : undefined} />}
       {n !== 1 && (
         <svg viewBox="61 28 15 60" preserveAspectRatio="none" className="j-wires">
-          <path key={n} d={n === 0 ? 'M62 39 H66 Q68 39 68 37 V30 H72' : 'M71 60 H69'} />
+          <path key={cue} pathLength={1} d={n === 0 ? 'M62 39 H66 Q68 39 68 37 V30 H72' : 'M71 60 H69'} />
           {n === 2 && <circle cx="69" cy="60" r="0.33" fill="var(--j-orange)" />}
         </svg>
       )}
       <div className="j-work">
         {n === 0 && (
-          <div className="j-code">
+          <div className="j-code" key={cue}>
             <small>StructureViewScene.ts</small>
             <code>{excerpt}</code>
           </div>
         )}
         <div className="j-window">
-          <div className="j-extension-title">
+          <div className="j-extension-title" key={'title-' + cue}>
             <strong>
               <Icon size={16} />
               {['Structure of the edit', 'Beat-sync', 'LTX‑Video setup'][n]}
@@ -165,13 +174,20 @@ function Stack({ d }: { d: Director }) {
             {n === 2 && <small>Example install log</small>}
           </div>
           <div className="j-view" hidden={n !== 0}>
-            <StructureView active={n === 0 && !d.paused && !d.reduced && d.settled} />
+            <StructureView active={n === 0 && !withdrawing && !d.paused && !d.reduced && d.settled} />
           </div>
           {n === 0 ? null : n === 1 ? (
             <>
               <Waveform />
               <code className="j-times">
-                <span>3 downbeats</span>07 / 19 / 27 s
+                <span>3 downbeats</span>
+                {JOURNEY_DOWNBEATS.map((sec, i) => (
+                  <time key={sec} dateTime={`PT${sec}S`} style={{ '--second': sec } as CSSProperties}>
+                    {i ? ' / ' : ''}
+                    {String(sec).padStart(2, '0')}
+                    {i === JOURNEY_DOWNBEATS.length - 1 ? ' s' : ''}
+                  </time>
+                ))}
                 <span>
                   <br />✓ Saved for reuse
                 </span>
@@ -185,9 +201,9 @@ function Stack({ d }: { d: Director }) {
               <span>✓ Ready on your GPU</span>
             </code>
           )}
-          <Stamp key={n + '-' + d.take} verb={n === 2 ? 'installed' : 'built'} />
+          <Stamp key={cue} verb={n === 2 ? 'installed' : 'built'} />
         </div>
-        <img key={n} className="j-worker" src="/astrid-mink-tinkering.png" alt="" />
+        <img className="j-worker" src="/astrid-mink-tinkering.png" alt="" />
       </div>
     </div>
   );
@@ -202,9 +218,15 @@ function EditHistory({ d }: { d: Director }) {
   const [record, publish] = useState({ step, repeatingMix });
   const held = useRef<Countdown | null>(null);
   useEffect(() => {
-    if (!live || paused || step === record.step) return;
+    if (!live) {
+      // The selected comparison becomes the starting point on Resume.
+      held.current = null;
+      if (step !== record.step || repeatingMix !== record.repeatingMix) publish({ step, repeatingMix });
+      return;
+    }
+    if (paused || step === record.step) return;
     return runCountdown(held, step, historyDelay(step), () => publish({ step, repeatingMix }));
-  }, [live, paused, step, repeatingMix, record.step]);
+  }, [live, paused, step, repeatingMix, record.step, record.repeatingMix]);
 
   const shown = live ? record : d;
   return (
@@ -232,6 +254,10 @@ function Edit({ d }: { d: Director }) {
   const { step } = d;
   return (
     <div className="j-edit" data-edit={step}>
+      <div className="j-project j-pocket">
+        <strong>Light study</strong>
+        <span>3 clips · 28 s score</span>
+      </div>
       <EditHistory key={d.take} d={d} />
       <div className="j-rhythm">
         <strong>
@@ -243,11 +269,16 @@ function Edit({ d }: { d: Director }) {
       </div>
       {/* A reduced-motion deep link can arrive before the editor. Its
           zero-delay settle still waits for the real timeline to mount. */}
-      {d.settled && <EditActor step={step} reduced={d.reduced || !d.playing} paused={d.paused} />}
+      {d.settled && (
+        <EditActor key={'actor-' + d.take} step={step} reduced={d.reduced || !d.playing} paused={d.paused} />
+      )}
       <div className="j-caption">
-        {step < 5
-          ? 'Editing Light study · 5 lake sources kept intact'
-          : `${MIDDLE_RETIME.speed}× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
+        <span className="j-pocket">5 lake clips saved in Source</span>
+        <span className="j-full-caption">
+          {step < 5
+            ? 'Editing Light study · 5 lake clips in Source'
+            : `${MIDDLE_RETIME.speed}× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
+        </span>
       </div>
     </div>
   );
@@ -262,12 +293,16 @@ type IllustrationProps = {
 const Illustration = memo(function Illustration({ d, still, leaving = false }: IllustrationProps) {
   // Keep the actual panels mounted for the return path, but stop the
   // camera, media and actors as soon as the chapter loses the stage.
-  const frame = leaving ? { ...d, paused: true, settled: false } : d;
+  const frame = leaving
+    ? { ...d, paused: true, settled: false }
+    : d.section === 5
+      ? { ...d, paused: true }
+      : d;
   return (
     <div className="j-illustration" data-leaving={leaving} data-live={d.playing && !d.reduced}>
-      {d.section === 2 && <Stack d={frame} />}
+      {d.section === 2 && <Stack d={frame} leaving={leaving} />}
       {d.section === 3 && <LakeTray key={d.take} d={frame} still={still} />}
-      {d.section === 4 && <Edit d={frame} />}
+      {d.section >= 4 && <Edit d={frame} />}
     </div>
   );
 });
@@ -276,26 +311,25 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
   const [last, remember] = useState<Director>();
   const [still] = useState(createLakeStills);
   const animate = d.active && !d.paused && !d.reduced;
-  // Edit and Vision already share a natural scroll boundary. Keep the
-  // edit on its page as it leaves, even when the visitor stops halfway.
-  const leavingPage = d.active && d.section === 5 && last?.section === 4;
-  const outgoing = (leavingPage || animate) && last?.section !== d.section ? last : undefined;
+  // One key across Edit and Vision. The browser moves the intact
+  // illustration off the page and can return with the same actors.
+  const scene = Math.min(4, d.section);
+  const outgoing = animate && last?.section !== scene ? last : undefined;
   useEffect(() => {
     if (!outgoing) {
       // A quick flick must never resurrect an example that didn't settle.
-      remember(animate && d.settled ? d : undefined);
+      remember(animate && d.settled && d.section !== 5 ? d : undefined);
       return;
     }
-    if (leavingPage) return;
     // Allow the last plate to close. Reversing before then reuses that
     // element, so CSS can turn it around at its current position.
     const timer = window.setTimeout(() => remember(undefined), 720);
     return () => clearTimeout(timer);
-  }, [d, animate, outgoing, leavingPage]);
+  }, [d, animate, outgoing]);
   return (
     <div className="j-stage" aria-hidden="true">
       {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving />}
-      {d.section !== 1 && d.section !== 5 && <Illustration key={d.section} d={d} still={still} />}
+      {d.section !== 1 && <Illustration key={scene} d={d} still={still} />}
     </div>
   );
 });

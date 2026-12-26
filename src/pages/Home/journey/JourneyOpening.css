@@ -1,0 +1,583 @@
+/* The live editor pulls apart while the hero gives the chapter its place. */
+@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+  /* At 1440 × 900 the chapter starts at 252px, but its sticky title lives at
+     135px. Let the title reach that position even on a direct jump to Home.
+     Contain its margin so the chapter's actual link target stays at 28svh. */
+  @media (min-height: 741px) {
+    #extend {
+      display: flow-root;
+    }
+    #extend .j-copy {
+      margin-top: min(0px, 22svh - 315px);
+    }
+  }
+
+  /* After the launcher expands, let the conversation travel the last
+     few pixels from its corner at its final, readable width. */
+  .astrid-public-site[data-journey='1'][data-audience='app']
+    .astrid-chat-surface
+    > .astrid-scripted-conversation {
+    translate: 12px 26px;
+    clip-path: inset(0);
+    transition:
+      translate 180ms ease-in var(--astrid-surface-delay, 0ms),
+      opacity 180ms ease var(--astrid-surface-delay, 0ms),
+      content-visibility 0s linear calc(var(--astrid-surface-delay, 0ms) + 180ms);
+    transition-behavior: allow-discrete;
+  }
+  .astrid-public-site[data-journey='1'][data-audience='agent']:not([data-astrid-direct-entry])
+    .astrid-chat-surface
+    > .astrid-scripted-conversation {
+    /* Allow the 3px focus outline and its offset once the panel has landed. */
+    clip-path: inset(-6px);
+    transition-property: opacity, translate, clip-path;
+    transition-duration: 115ms, 270ms, 270ms;
+    transition-timing-function: ease-out, cubic-bezier(0.22, 0.61, 0.36, 1), step-end;
+  }
+
+  /* The two columns turn about their shared left margin. A reversal
+     shortens both transitions together, keeping each sentence whole. */
+  .astrid-public-site[data-journey][data-audience] :is(.astrid-hero-copy, #extend .j-copy) {
+    --j-leaf-depth: 1000px;
+    translate: none;
+    clip-path: none;
+    transform-origin: left center;
+    backface-visibility: hidden;
+    transition:
+      transform 740ms cubic-bezier(0.44, 0, 0.25, 1),
+      opacity 0s linear var(--j-leaf-hide, 0s);
+    @media (max-height: 740px) {
+      --j-leaf-depth: 4800px;
+    }
+  }
+
+  /* Preserve the existing hidden endpoints. The opacity step only
+     happens after the reverse of the sheet is already out of view. */
+  .astrid-public-site[data-journey][data-audience]:not([data-journey='1']) .astrid-hero-copy {
+    transform: perspective(var(--j-leaf-depth)) rotateY(180deg);
+    --j-leaf-hide: 740ms;
+  }
+  .astrid-public-site[data-journey='1'][data-audience] #extend .j-copy {
+    transform: perspective(var(--j-leaf-depth)) rotateY(-180deg);
+    --j-leaf-hide: 740ms;
+  }
+
+  /* Lead with the preview. By the time the inspector reaches the picture's
+     centre the orange ball has cleared its upper edge. Keep chat close to
+     the strip so the legend has a surface underneath it when it opens. */
+  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+    .astrid-surface.astrid-player-surface {
+      transition-duration: 850ms, 840ms, 460ms !important;
+      transition-timing-function: cubic-bezier(0.39, 0, 0.18, 1), var(--j-ease), ease !important;
+    }
+    .astrid-inspector-surface {
+      --astrid-surface-stagger: 145ms;
+    }
+    .astrid-inspector-panel-frame > div {
+      animation-delay: 145ms;
+    }
+    .astrid-timeline-surface {
+      --astrid-surface-stagger: 180ms;
+    }
+    .astrid-surface.astrid-chat-surface {
+      transition-duration: 935ms, 840ms, 460ms !important;
+    }
+    .j-stack .j-agent {
+      --wait: 590ms;
+      --j-open: 510ms;
+    }
+    .j-stack .j-runtime {
+      --wait: 690ms;
+      --j-open: 550ms;
+    }
+    .j-stack .j-work {
+      --wait: 635ms;
+      --j-open: 580ms;
+      --dock: -8% 2%;
+      --fold: 0.86 0.92;
+    }
+    .j-stack .j-label {
+      --wait: calc(535ms + var(--i) * 92ms);
+      --j-open: 355ms;
+      --dock: 36px 0;
+      --shut: inset(-8px 100% -8px 0);
+    }
+  }
+
+  /* First retract the lines, then take the cards back towards their anchor.
+     Leave their measured layout boxes in place. On return the existing SVG
+     tip tracker follows the pathLength=1 stroke back out to the live panel. */
+  .astrid-public-site[data-journey][data-audience] .astrid-callouts {
+    transition:
+      visibility 0s,
+      opacity 0s;
+  }
+  .astrid-public-site[data-journey][data-audience]:not([data-journey='1']) {
+    .astrid-callouts {
+      transition-delay: 315ms;
+    }
+    .astrid-callout-connectors path {
+      stroke-dashoffset: 1;
+      transition: stroke-dashoffset 140ms ease-in-out;
+    }
+    .astrid-callout-connectors circle {
+      visibility: hidden;
+    }
+    .astrid-callout {
+      --tuck: 215ms var(--j-ease) calc(55ms + 20ms * var(--astrid-callout-index, 0));
+      clip-path: inset(0 100% 0 0 round 8px);
+      translate: -28px 0;
+      transition:
+        clip-path var(--tuck),
+        translate var(--tuck);
+    }
+    .astrid-callout:is([data-callout='timeline'], [data-callout='community'], [data-callout='workflows']) {
+      clip-path: inset(0 0 0 100% round 8px);
+      translate: 28px 0;
+    }
+    :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
+      scale: 0.01;
+      transition:
+        scale 130ms ease-in,
+        visibility 0s 130ms;
+    }
+  }
+  .astrid-public-site[data-journey='1'] .astrid-callout {
+    clip-path: inset(-84px round 8px);
+  }
+  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
+    .astrid-callout {
+      --untuck: 360ms var(--j-ease) calc(470ms + 42ms * var(--astrid-callout-index, 0));
+      transition:
+        clip-path var(--untuck),
+        translate var(--untuck);
+    }
+    .astrid-callout-connectors path {
+      transition: stroke-dashoffset 290ms ease-in-out calc(665ms + 42ms * var(--astrid-callout-index, 0));
+    }
+    .astrid-callout-dot-start {
+      transition: visibility 0s calc(665ms + 42ms * var(--astrid-callout-index, 0));
+    }
+    .astrid-agent-launcher {
+      transition:
+        scale 240ms var(--j-rise) 535ms,
+        visibility 0s 535ms,
+        box-shadow 140ms ease,
+        transform 140ms ease;
+    }
+    .astrid-preview-transport-outlet {
+      transition:
+        scale 215ms var(--j-rise) 465ms,
+        visibility 0s 465ms,
+        opacity var(--astrid-surface-duration, 720ms) var(--astrid-surface-ease)
+          var(--astrid-surface-delay, 0ms);
+    }
+    .j-stack .j-label {
+      --j-close: calc(235ms - var(--i) * 18ms);
+      --dock: 36px 0;
+      --shut: inset(-8px 100% -8px 0);
+    }
+    .j-stack .j-work {
+      --j-close: 325ms;
+      --dock: -8% 2%;
+      --fold: 0.86 0.92;
+    }
+    .j-stack .j-agent {
+      --j-close: 290ms;
+    }
+    .j-stack .j-runtime {
+      --j-close: 240ms;
+    }
+  }
+}
+
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) and ((width < 540px) or (height > 565px)) {
+  /* The pinned stage must have the same containing block on both sides.
+     Otherwise the outgoing labels jump by the height of the brand row. */
+  .astrid-public-site[data-journey='1'] .astrid-showcase {
+    position: static;
+  }
+
+  /* Keep the same offscreen endpoints when returning via Generate. */
+  .astrid-public-site[data-journey]:not([data-journey='1']) {
+    --pull-foot: calc(300px + var(--j-base));
+    --pull-head: calc(-100% - var(--j-safe-top) - 16px);
+    --pull-chip: 0.96 0;
+    --pull-wire: 1;
+    --pull-pin: 0;
+    --pull-away: 295ms var(--j-ease);
+    --pull-brand: 180ms ease-in;
+    --pull-label: 185ms var(--j-ease);
+    --pull-line: 110ms ease-in;
+    --pull-hide: 200ms;
+  }
+  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
+    --pull-away: 460ms var(--j-rise) 210ms;
+    --pull-brand: 295ms var(--j-rise) 185ms;
+    --pull-label: 270ms var(--j-rise) 480ms;
+    --pull-line: 160ms ease-out 570ms;
+    --pull-hide: 0ms;
+  }
+  .astrid-public-site[data-journey]:is(:not([data-journey='1']), [data-journey-from='2']) {
+    .astrid-hero-copy {
+      opacity: 1;
+      translate: none;
+      transition: none;
+    }
+    .astrid-hero-copy > *,
+    .astrid-landing-grid::after {
+      opacity: 1;
+      translate: 0 var(--pull-foot, 0px);
+      transition: translate var(--pull-away);
+    }
+    .astrid-hero-copy > :is(.astrid-brand, .astrid-hero-note) {
+      translate: 0 var(--pull-head, 0px);
+      transition: translate var(--pull-brand);
+    }
+    .astrid-callouts {
+      opacity: 1;
+      transition: visibility 0s var(--pull-hide);
+    }
+    .astrid-callout {
+      transform-origin: center bottom;
+      scale: var(--pull-chip, 1);
+      transition: scale var(--pull-label);
+    }
+    .astrid-callout:is([data-callout='models'], [data-callout='tools']) {
+      transform-origin: center top;
+    }
+    .astrid-callout-connectors path {
+      stroke-dashoffset: var(--pull-wire, 0);
+      transition: stroke-dashoffset var(--pull-line);
+    }
+    .astrid-callout-connectors circle {
+      transform-box: fill-box;
+      transform-origin: center;
+      scale: var(--pull-pin, 1);
+      transition: scale var(--pull-line);
+    }
+  }
+
+  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+    --pull-time: 785ms var(--j-ease);
+    --pull-focus: 285ms ease 90ms;
+    --pull-chat: 455ms cubic-bezier(0.58, 0, 0.84, 0.35);
+    --pull-cover: 615ms;
+  }
+  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
+    --pull-time: 710ms var(--j-ease) 95ms;
+    --pull-focus: 260ms ease 240ms;
+    --pull-blur: 335ms;
+    --pull-chat: 520ms cubic-bezier(0.18, 0.82, 0.55, 1) 185ms;
+    --pull-cover: 0ms;
+    .astrid-landing-grid {
+      transition-duration: 215ms;
+    }
+  }
+  .astrid-public-site:is(
+    [data-journey='2'][data-journey-from='1'],
+    [data-journey='1'][data-journey-from='2']
+  ) {
+    .astrid-editor-surfaces {
+      transition: transform var(--pull-time);
+    }
+    &:not([data-phone-fold])
+      .astrid-landing-grid:not([data-journey-refit])
+      .astrid-surface:not([data-journey-origin]) {
+      transition:
+        transform var(--pull-time),
+        scale var(--pull-time),
+        opacity var(--pull-focus),
+        filter 0s var(--pull-blur, 0ms) !important;
+    }
+    /* Swap depth only when the panels have room to separate. */
+    .astrid-surface.astrid-player-surface {
+      z-index: 21;
+    }
+    &[data-audience='agent'] .astrid-surface.astrid-chat-surface {
+      z-index: 26;
+      overflow: hidden;
+    }
+    &[data-audience='agent']:not([data-phone-fold]) .astrid-chat-surface > * {
+      opacity: 1;
+      transform-origin: center top;
+      transition:
+        scale var(--pull-chat),
+        visibility 0s var(--pull-cover);
+    }
+    /* App has only a launcher here. Its hidden 52px chat would otherwise
+       expand into a blank sheet over the film. Keep its markup skipped. */
+    &[data-audience='app']:not([data-phone-fold]) .astrid-surface.astrid-chat-surface {
+      visibility: hidden !important;
+    }
+    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface > div,
+    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface::after {
+      transition: scale var(--pull-time);
+    }
+    .j-stage .j-stack .j-agent {
+      /* Match the centre of the live chat under this skewed plate. */
+      --hinge: center;
+      background: var(--astrid-panel);
+      --wait: 455ms;
+      --j-open: 190ms;
+      --j-close: 175ms;
+    }
+    .j-stack .j-runtime {
+      --wait: 510ms;
+      --j-open: 230ms;
+      --j-close: 180ms;
+    }
+    .j-stack :is(.j-agent, .j-runtime, .j-work, .j-label) {
+      --shut: inset(-8px);
+      --fold: 0.97 0;
+      --dock: 0 0;
+      --hinge: center top;
+    }
+    .j-stack .j-label {
+      /* The label is already centred by translateY(-50%). Keep the pin
+         still and open the type and its short leader at the same scale. */
+      --hinge: calc(100% - 2px) top;
+      --fold: 0;
+      --shut: inset(-8px -8cqw -8px -8px);
+      --wait: calc(510ms + var(--i) * 42ms);
+      --j-open: 205ms;
+      --j-close: 145ms;
+    }
+    .j-stack .j-work {
+      /* Open the inset at its real aspect ratio under the Agent plate. */
+      --fold: 0;
+      --hinge: 53.5% top;
+      --wait: 535ms;
+      --j-open: 365ms;
+      --j-close: 205ms;
+    }
+  }
+  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+    &[data-audience='agent'] .astrid-surface.astrid-chat-surface {
+      background: var(--astrid-panel);
+      animation: none !important;
+      border: 1px solid transparent;
+    }
+    &[data-audience='agent'] .astrid-chat-surface > * {
+      scale: 1 2.85;
+    }
+    &[data-journey-settled='false'] .astrid-surface.astrid-timeline-surface {
+      animation: j-reveal-lanes 460ms var(--j-ease) 155ms backwards !important;
+    }
+  }
+}
+
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) and ((width < 540px) or (height > 565px)) {
+  /* No clipping through a sentence. Let each piece open about the edge
+     that touches the editor. Transitioning the geometry lets it reverse. */
+  .astrid-public-site:is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
+    #extend {
+    --off: calc(-1 * (var(--j-safe-top) + var(--j-head) + 10px));
+    .j-copy {
+      opacity: 1;
+      transition: none;
+      translate: none;
+    }
+    :is(.j-controls, .j-example) {
+      animation: none;
+      transition: translate 335ms var(--j-rise) 190ms;
+      @starting-style {
+        translate: 0 var(--off);
+      }
+    }
+    .j-tabs {
+      animation: none;
+      transform-origin: center bottom;
+      transition: scale 305ms var(--j-rise) 540ms;
+      @starting-style {
+        scale: 0.96 0;
+      }
+    }
+    .j-request {
+      transform-origin: right bottom;
+      animation: none;
+      transition: scale 310ms var(--j-rise) var(--send, 0ms);
+      @starting-style {
+        scale: 0;
+      }
+    }
+    .j-answer {
+      transform-origin: left top;
+    }
+    .j-answer .j-reply[aria-hidden='false'] {
+      transform-origin: left top;
+      animation: j-pull-receive 305ms var(--j-rise) var(--reply, 140ms) backwards;
+    }
+    .j-thinking {
+      --span: calc(var(--j-reply-delay, 2520ms) - 625ms);
+      transform-origin: left center;
+      animation: j-pull-working var(--span) ease 625ms both;
+    }
+    .j-thinking span {
+      animation-duration: calc(var(--span) / 3);
+      animation-delay: 625ms;
+    }
+    .j-waiting {
+      animation: j-pull-receive 220ms var(--j-rise) 625ms backwards;
+    }
+  }
+  .astrid-public-site[data-journey='2'][data-journey-from='1'][data-journey-settled='false'] #extend {
+    --send: 325ms;
+    [data-speaking='false'] .j-reply {
+      --reply: 685ms;
+    }
+  }
+  /* A paused tab change is still. Focused controls must always be visible
+     and a translated toolbar must never contain the open transcript. */
+  .astrid-public-site[data-journey] #extend :is(.j-controls, .j-tabs):focus-within,
+  .astrid-public-site[data-journey] #extend .j-controls:has(details[open]),
+  .astrid-public-site[data-journey='2'] #extend [data-still='true'] .j-request {
+    transition: none;
+  }
+
+  #extend[data-held] {
+    --j-reply-delay: 2520ms;
+  }
+  #extend[data-held='1'] {
+    --j-reply-delay: 2760ms;
+  }
+  #extend[data-held='2'] {
+    --j-reply-delay: 2810ms;
+  }
+  #extend[data-held] [data-speaking='false'] .j-reply {
+    --reply: 460ms;
+  }
+  /* Fold back the tab that was visible, even after the clock resets. */
+  .astrid-public-site[data-journey='1'][data-journey-from='2'] #extend[data-held] .j-copy {
+    > :is(.j-dialog, .j-controls, .j-example, .j-tabs) {
+      visibility: visible;
+    }
+    :is(.j-controls, .j-example) {
+      transition: translate 165ms ease-in;
+      translate: 0 var(--off);
+    }
+    .j-tabs,
+    .j-answer,
+    .j-request {
+      transition: scale 160ms ease-in;
+      scale: 0;
+    }
+  }
+}
+@keyframes j-pull-working {
+  0%,
+  100% {
+    scale: 0;
+  }
+  10%,
+  92% {
+    scale: 1;
+  }
+}
+@keyframes j-pull-receive {
+  from {
+    scale: 0;
+  }
+}
+
+/* Keep the speaker in place. The pending line and the full reply share a baseline. */
+@media (width <= 640px) and ((width < 540px) or (height > 565px)) and (prefers-reduced-motion: no-preference) {
+  @supports (grid-template-rows: subgrid) {
+    .astrid-public-site[data-journey] :is(#extend, #generate) .j-dialog .j-answer {
+      --acknowledge: 200ms;
+
+      /* The reply sizes both rows, including a wrapped answer on a small
+         phone. Position work in progress on its first line of text. */
+      &:has(> .j-thinking) {
+        align-content: center;
+        grid-template-rows: auto auto;
+        row-gap: 2px;
+      }
+      &:has(> .j-thinking) .j-reply {
+        grid-area: 1 / 1 / 3 / 2;
+        grid-template-rows: subgrid;
+        align-self: stretch;
+      }
+      .j-thinking {
+        position: static;
+        grid-area: 2 / 1;
+        align-self: start;
+        margin-left: var(--j-mink-space);
+        line-height: calc(1.28 * var(--j-words));
+        --span: calc(var(--j-reply-delay, 2520ms) - var(--acknowledge) - 35ms);
+        animation: j-pending-line var(--span) linear var(--acknowledge) both;
+      }
+      .j-thinking span {
+        animation-duration: calc(var(--span) / 3);
+        animation-delay: var(--acknowledge);
+      }
+      /* The cloud delivery keeps its single speaker through all five prints. */
+      .j-reply[aria-hidden='false'][data-wait='false'][data-delivered='false'] {
+        animation: none;
+        /* A transformed strong becomes the mascot’s containing block.
+           Retain that box before, during and after its movement. */
+        strong {
+          position: relative;
+          transform-origin: calc(-1 * var(--j-mink-space)) center;
+          img {
+            left: calc(-1 * var(--j-mink-space));
+          }
+          animation: j-answer-ink 220ms ease-out var(--acknowledge) backwards;
+        }
+        :is(p, .j-chip) {
+          transform-origin: left center;
+          animation: j-answer-ink 240ms ease-out var(--reply, 140ms) backwards;
+        }
+      }
+    }
+    /* Leave room for the first pull. Subsequent tabs acknowledge promptly. */
+    .astrid-public-site[data-journey='2'][data-journey-from='1'][data-journey-step='0']
+      #extend
+      .j-dialog
+      .j-answer {
+      --acknowledge: 625ms;
+    }
+    /* A deliberate selection opens the finished result, without a wait state. */
+    .astrid-public-site[data-journey] :is(#extend, #generate) .j-dialog[data-speaking='false'] .j-reply {
+      --acknowledge: var(--reply, 140ms);
+    }
+  }
+}
+@keyframes j-pending-line {
+  0%,
+  100% {
+    visibility: hidden;
+    translate: 0 -3px;
+    scale: 0.96 0;
+  }
+  9%,
+  91% {
+    visibility: visible;
+    translate: 0;
+    scale: 1;
+  }
+}
+@keyframes j-answer-ink {
+  from {
+    visibility: hidden;
+    translate: 0 3px;
+    scale: 0.96 0.16;
+  }
+}
+
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) and ((width < 540px) or (height > 565px)) {
+  .astrid-public-site[data-journey='2'][data-journey-from='1'][data-audience='app']
+    :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
+    scale: 0.01;
+    transition:
+      scale 105ms ease-in,
+      visibility 0s 105ms;
+  }
+  .astrid-public-site[data-journey='1'][data-journey-from='2'][data-audience='app']:not([data-phone-fold])
+    :is(.astrid-agent-launcher, .astrid-preview-transport-outlet):not(:focus-within) {
+    transition:
+      scale 190ms var(--j-rise) 465ms,
+      visibility 0s 465ms,
+      opacity 145ms ease-out;
+  }
+}

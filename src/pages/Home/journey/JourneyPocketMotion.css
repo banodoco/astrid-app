@@ -1,0 +1,296 @@
+/* The example reads down toward the editor, then back out at the mink.
+   Keep the two message edges open toward the picture. */
+.j-waiting {
+  position: absolute;
+  align-self: center;
+  left: var(--j-gutter, 8px);
+  font-size: 14px;
+}
+@media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
+  .j-page-rule i[data-jump] {
+    transition: transform 360ms cubic-bezier(0.27, 0.12, 0.18, 1);
+  }
+  .j-page-rule i::after {
+    transform-origin: center 3px;
+    transition: scale 160ms var(--j-rise);
+  }
+  .j-page-links:has(a:active) .j-page-rule i::after {
+    scale: 1 0.8;
+    transition-duration: 70ms;
+  }
+  .j-page-links a::before {
+    transition: scale 160ms var(--j-rise);
+  }
+  .j-controls > button {
+    transition: scale 180ms var(--j-rise);
+  }
+  .j-page-links a svg,
+  .j-controls summary svg {
+    transition: translate 160ms var(--j-rise);
+  }
+  .j-page-links a:first-of-type {
+    --j-press: -1px;
+  }
+  .j-page-links a:active svg {
+    translate: 0 var(--j-press, 1px);
+    transition-duration: 70ms;
+  }
+  .j-page-links a:active::before {
+    scale: 0.95;
+    transition-duration: 70ms;
+  }
+  .j-controls > button:active {
+    scale: 0.88;
+  }
+  .j-controls details[open] summary svg {
+    translate: 0 -2px;
+  }
+  .j-controls .j-transcript {
+    animation: j-open-book 350ms var(--j-rise);
+  }
+  /* Native disclosure semantics and scroll position survive an interrupted
+     close. Older engines retain the entrance and close immediately. */
+  @supports selector(details::details-content) and (transition-behavior: allow-discrete) {
+    .j-story {
+      --j-sheet-close: 210ms;
+    }
+    .j-controls details::details-content {
+      transition: content-visibility var(--j-sheet-close) allow-discrete;
+    }
+    .j-controls details .j-transcript {
+      animation: none;
+      transition: translate var(--j-sheet-close) cubic-bezier(0.38, 0, 0.64, 0.48);
+      translate: 0 100%;
+    }
+    .j-controls details[open] .j-transcript {
+      transition: translate 350ms var(--j-rise);
+      translate: 0 0;
+      @starting-style {
+        translate: 0 100%;
+      }
+    }
+    .j-controls details:not([open]) .j-transcript {
+      pointer-events: none;
+    }
+    /* The range outlives the closing sheet. Give the arrows back their
+       layer when the paper clears them, even if its child is hidden early. */
+    .j-chapter[data-present='true'] > .j-page-range {
+      z-index: 0;
+      transition: z-index var(--j-sheet-close) step-end;
+    }
+    .j-chapter[data-present='true'] > .j-page-range:has(details[open]) {
+      z-index: 1;
+      transition: none;
+    }
+  }
+  .j-story .j-turn .j-request {
+    transform-origin: 94% 100%;
+    animation: j-ask 420ms var(--j-rise) backwards;
+  }
+  .j-story .j-answer .j-reply[aria-hidden='false'] {
+    animation: j-return 390ms var(--j-rise) var(--reply, 140ms) backwards;
+  }
+  .j-story .j-answer .j-reply[data-wait='true'] {
+    --reply: 200ms;
+  }
+  .j-story .j-machines,
+  .j-story .j-tabs {
+    animation: j-join 410ms var(--j-rise) 190ms backwards;
+  }
+  .j-story .j-machines[data-cloud='true'] div:last-child > span {
+    animation: j-peek 250ms var(--j-rise) 340ms backwards;
+  }
+  .j-stage .j-edit .j-history {
+    --dock: 0 -18px;
+    --hinge: center top;
+    --shut: inset(0 0 100% round 14px);
+  }
+
+  /* Turn the printed words about an axis inside their own boxes. */
+  .j-story {
+    --turn: 1;
+  }
+  [data-journey-direction='up'] .j-story {
+    --turn: -1;
+  }
+  /* Only retain the last chapter, even if three stops are crossed
+     before its lines finish travelling. */
+  :is(
+      [data-journey-from='2'] #extend,
+      [data-journey-from='3'] #generate,
+      :is([data-journey-from='4'], [data-journey-from='5']) #edit
+    )[data-present='false']
+    > .j-page-range {
+    transition: display var(--j-retain, 480ms) allow-discrete;
+  }
+  .j-chapter[data-present='false'] .j-copy {
+    z-index: 1;
+    pointer-events: none;
+  }
+  .j-chapter[data-present='false'] .j-copy * {
+    pointer-events: none;
+  }
+  .j-chapter[data-present='false'] .j-copy > :not(.j-note),
+  [data-journey]:not([data-journey='1'])
+    .j-chapter[data-present='false']
+    .j-eyebrow
+    > :is(:first-child, .j-slash),
+  [data-journey]:not([data-journey='1']) .j-chapter[data-present='false'] .j-note:before {
+    visibility: hidden;
+  }
+  /* The zero, slash and two links stay put. Keep both lines of the
+     heading together and turn the paragraph at the same instant, even
+     when the incoming description wraps onto an extra line. */
+  .j-note .j-digit {
+    --j-roll: 300ms cubic-bezier(0.55, 0, 0.21, 1);
+  }
+  .j-note .j-tag {
+    --j-roll: 350ms cubic-bezier(0.6, 0, 0.24, 1);
+  }
+  .j-note :is(h2, .j-deck) {
+    --j-roll: 440ms cubic-bezier(0.66, 0, 0.25, 1);
+  }
+
+  /* Keep the same hidden angle on both faces. A reversal shortens both
+     turns together. Changing the pivot sets the direction without
+     sending a partly turned face back through its readable side. */
+  .j-note :is(.j-digit, .j-tag, h2, .j-deck) {
+    backface-visibility: hidden;
+    transform-origin: center calc(50% + 24% * var(--turn));
+    transition: transform var(--j-roll);
+    transform: rotateX(0deg);
+    @starting-style {
+      transform: rotateX(180deg);
+    }
+  }
+  [data-journey]:not([data-journey='1'])
+    .j-chapter[data-present='false']
+    .j-note
+    :is(.j-digit, .j-tag, h2, .j-deck) {
+    transform-origin: center calc(50% - 24% * var(--turn));
+    transform: rotateX(180deg);
+  }
+  /* The incoming paper carries its own text through the first pull and
+     the single exposure that changes the ink. Never reveal it twice. */
+  :root[data-journey-exposure] .j-note :is(.j-digit, .j-tag, h2, .j-deck),
+  [data-journey-from='1'] .j-note :is(.j-digit, .j-tag, h2, .j-deck) {
+    transition: none;
+  }
+  [data-journey-from='1'] .j-story :is(.j-page-pin, .j-note) {
+    transition: translate 480ms var(--j-rise) 220ms;
+    translate: 0 0;
+    @starting-style {
+      translate: 0 var(--j-foot);
+    }
+  }
+  [data-journey='1'] .j-story {
+    --j-retain: 210ms;
+  }
+  [data-journey='1'] .j-page-range.j-pocket {
+    transition: display var(--j-retain) allow-discrete;
+  }
+  [data-journey='1'] .j-story :is(.j-page-pin, .j-note) {
+    transition: translate var(--j-retain) cubic-bezier(0.44, 0, 0.63, 0.53);
+    translate: 0 var(--j-foot);
+  }
+  [data-journey='1'] .j-page-links a {
+    pointer-events: none;
+  }
+  [data-journey='1'] #extend .j-copy {
+    opacity: 1;
+    translate: none;
+    transition: none;
+  }
+  .astrid-public-site[data-journey-from='1'] .j-chapter[data-present='true'] .j-controls,
+  .astrid-public-site[data-journey-from='1'] .j-chapter[data-present='true'] .j-example {
+    animation: j-join 450ms var(--j-rise) 270ms backwards;
+  }
+}
+@keyframes j-ask {
+  from {
+    scale: 0.88 0.84;
+    translate: 14px -5px;
+    clip-path: inset(92% 0 0 100% round 12px);
+  }
+  68% {
+    clip-path: inset(-8px round 12px);
+  }
+  to {
+    scale: 1;
+    translate: 0 0;
+    clip-path: inset(-20px round 12px);
+  }
+}
+@keyframes j-return {
+  from {
+    visibility: hidden;
+    translate: -7px -6px;
+    clip-path: inset(-12px 106% -12px -12px);
+  }
+  to {
+    translate: 0 0;
+    clip-path: inset(-12px);
+  }
+}
+@keyframes j-sign {
+  0%,
+  100% {
+    rotate: 0deg;
+  }
+  40% {
+    rotate: 9deg;
+  }
+  72% {
+    rotate: -4deg;
+  }
+}
+@keyframes j-join {
+  from {
+    translate: 0 -10px;
+    clip-path: inset(0 0 100% round 14px);
+  }
+  to {
+    translate: 0 0;
+    clip-path: inset(-10px round 14px);
+  }
+}
+@keyframes j-open-book {
+  from {
+    translate: 0 100%;
+  }
+}
+
+/* Capture the paper, its ink and the old pose as a single opaque picture.
+   The new image remains live under the advancing edge. Scope every override
+   to this one transition so audience, Vision and ambient dusk stay separate. */
+:root[data-journey-exposure]
+  :is(.astrid-editor-tilt, .astrid-callouts, .astrid-agent-launcher, [data-astrid-rider]) {
+  view-transition-name: none;
+}
+/* The earlier words are already on the old paper. Suppress the second
+   copy so a moving baseline cannot double up at the travelling edge. */
+:root[data-journey-exposure] .j-chapter[data-present='false'] .j-note {
+  visibility: hidden;
+}
+:root[data-journey-exposure]::view-transition {
+  pointer-events: none;
+}
+:root[data-journey-exposure]::view-transition-group(root),
+:root[data-journey-exposure]::view-transition-old(root),
+:root[data-journey-exposure]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-journey-exposure]::view-transition-new(root) {
+    animation: j-expose 340ms cubic-bezier(0.35, 0, 0.21, 1) both;
+  }
+}
+@keyframes j-expose {
+  from {
+    clip-path: inset(var(--j-slit) 0 calc(100% - var(--j-slit)) 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}

@@ -78,6 +78,8 @@ describe('the illustrated 3D panel', () => {
     expect(worker.postMessage).toHaveBeenCalledWith({ type: 'resize', width: 300, height: 220, ratio: 2 });
     expect(worker.postMessage).toHaveBeenLastCalledWith({ type: 'play', running: true });
     expect(canvas.style.opacity).toBe('0');
+    expect(canvas.style.transition).toBe('');
+    expect(svg.style.transition).toBe('');
     expect(svg.style.opacity).not.toBe('0');
     worker.reply('frame');
     expect(canvas.style.opacity).toBe('1');
@@ -150,6 +152,26 @@ describe('the illustrated 3D panel', () => {
     render(<StructureView active />);
     await settle();
     expect(renderStructure).toHaveBeenCalledTimes(2);
+  });
+
+  it('defers the local fallback when a worker times out behind another example', async () => {
+    const view = render(<StructureView active />);
+    await settle();
+    const [worker] = workers;
+    view.rerender(<StructureView active={false} />);
+    await settle(8000);
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(view.container.querySelector('canvas')).toBeNull();
+    expect(HTMLCanvasElement.prototype.getContext).not.toHaveBeenCalled();
+    expect(renderStructure).not.toHaveBeenCalled();
+
+    view.rerender(<StructureView active />);
+    await settle(239);
+    expect(HTMLCanvasElement.prototype.getContext).not.toHaveBeenCalled();
+    await settle(1);
+    expect(workers).toHaveLength(1);
+    expect(renderStructure).toHaveBeenCalledOnce();
+    expect(local.play).toHaveBeenLastCalledWith(true);
   });
 
   it('does not try to construct a scene when neither surface has WebGL', async () => {

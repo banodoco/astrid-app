@@ -2,7 +2,8 @@ import { ambientMixes } from './journeyTiming';
 import type { Chapter, Section } from './JourneyContext';
 
 export const chapterIds = ['extend', 'generate', 'edit', 'vision'] as const;
-export const lastStep = [0, 0, 2, 7, 6, 0];
+// A direct link to Vision leaves the finished cut on the page above it.
+export const lastStep = [0, 0, 2, 7, 6, 6];
 export const poseDuration = 1360;
 export const settleDelay = poseDuration + 200;
 export const slideshowDelay = 1600;
@@ -53,9 +54,17 @@ export function delayFor(section: Chapter, step: number) {
   return dwell[section][step];
 }
 
-// Adjacent stacked chapters share one stage. The title enters first,
-// then the editor changes when the controls above it have cleared the
-// stage. Leave the finale's trigger higher up the page.
+// The same pixel has the same reading position in both directions. The
+// chapter can change early or late inside the small reversal margin.
+export function readingPosition(tops: number[], y: number, height: number) {
+  const page = y < tops[1] ? 0 : y < tops[2] ? 1 : 2;
+  const end = tops[page + 1] - (page === 2 ? height : 0);
+  const fraction = (y - tops[page]) / Math.max(1, end - tops[page]);
+  return 25 * (page + 1 + Math.max(0, Math.min(1, fraction)));
+}
+
+// A phone keeps the same screen until the next stop. Allow a small
+// margin for travel in each direction and reveal Vision in normal flow.
 export function entryLine(next: number, stacked: boolean) {
   if (!stacked) return 0.66;
   return next === 5 ? 0.68 : 0.04;
@@ -76,10 +85,15 @@ export function sectionAt(
   // Wait for real geometry instead of promoting the hero to the finale.
   if (tops.length > 1 && tops[0] === tops[tops.length - 1]) return current;
   if (!tops.length || tops[0] <= 0 || y < heroOverflow + height * (current === 1 ? 0.1 : 0.04)) return 1;
+  // The first two pinned chapters each span 90svh. Keep their trigger
+  // lines fixed when browser chrome moves. Vision uses the live sheet edge.
+  const span = tops[1] - tops[0];
+  const pinnedHeight = phone && span > 0 ? Math.min(height, span / 0.9) : height;
   let section: Section = 2;
   for (const candidate of [3, 4, 5] as const) {
     const line = entryLine(candidate, phone) + (candidate <= current ? 0.06 : 0);
-    if (tops[candidate - 2] > y + height * line) break;
+    const viewport = candidate === 5 ? height : pinnedHeight;
+    if (tops[candidate - 2] > y + viewport * line) break;
     section = candidate;
   }
   return section;

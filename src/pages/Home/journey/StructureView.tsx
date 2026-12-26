@@ -3,17 +3,39 @@ import first from '../light-study-assets/first-light-thumb.webp?url';
 import middle from './passing-shapes-2s.webp?url';
 import last from '../light-study-assets/quiet-finish-thumb.webp?url';
 
-import { waveformPath } from './journeyTiming';
+import { levelAt } from './journeyTiming';
 import type { StructureScene } from './StructureViewScene';
 import { loadStructure } from './structureLoader';
 import { createStructureWorker } from './structureWorker';
 
 const clips = [first, middle, last];
 
+// Project the three clip centres and local image axes from the first camera
+// pose into the 300 × 220 SVG. No Three import on the hero or still path.
+const firstPose = [
+  { pin: [75.09, 94.62], foot: [77.38, 136.02], image: 'matrix(1.059 -.167 .053 .965 73.63 68.06)' },
+  { pin: [154.04, 110.83], foot: [153.91, 155.22], image: 'matrix(1.061 -.199 -.003 1.041 154.13 82.23)' },
+  { pin: [248.22, 130.17], foot: [244.66, 177.98], image: 'matrix(1.044 -.240 -.084 1.13 250.52 99.20)' },
+];
+
+// The same world-space waveform as the renderer, projected onto the
+// camera's opening plane. Perspective makes the peaks closer at the left.
+function stillWave() {
+  return Array.from({ length: 240 }, (_, i) => {
+    const x = -2.7 + (i * 5.4) / 239;
+    const h = 0.02 + levelAt(i, 240) * 0.21;
+    const y = -0.57 + (i % 2 ? h : -h);
+    const scale = 517.51 / (10.5106 - 0.462242 * x - 0.360043 * y);
+    const u = 150 + scale * (0.868625 * x + 0.082085);
+    const v = 110 - scale * (-0.178391 * x + 0.932936 * y - 0.016858);
+    return u.toFixed(2) + ',' + v.toFixed(2);
+  }).join(' ');
+}
+
 export function StructureView({ active }: { active: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const [requested, request] = useState(false);
-  const [bars] = useState(() => waveformPath({ count: 110, x: -125, y: 28, spacing: 2.3, amplitude: 9 }));
+  const [bars] = useState(stillWave);
   const [local, setLocal] = useState(false);
   const scene = useRef<StructureScene>();
   const running = useRef(false);
@@ -48,8 +70,7 @@ export function StructureView({ active }: { active: boolean }) {
     const root = host.current;
     if (!requested || !root) return;
     const canvas = document.createElement('canvas');
-    canvas.style.cssText =
-      'position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 360ms';
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0';
     root.appendChild(canvas);
     const still = root.querySelector('svg');
     const offload = !local && typeof Worker !== 'undefined' && !!canvas.transferControlToOffscreen;
@@ -92,7 +113,12 @@ export function StructureView({ active }: { active: boolean }) {
       cleanup();
       // A transferred canvas cannot be reused. Mount a fresh one if the
       // browser supports workers but cannot create WebGL in one.
-      if (offload && !painted) setLocal(true);
+      if (offload && !painted) {
+        // The worker can time out after the next example opens. Wait for
+        // the next quiet, visible frame before requesting a local context.
+        if (!running.current) request(false);
+        setLocal(true);
+      }
     }
     if (offload) {
       try {
@@ -125,43 +151,29 @@ export function StructureView({ active }: { active: boolean }) {
         background: 'radial-gradient(ellipse at 42% 34%, #2a211b, #110f0d 80%)',
       }}
     >
-      <svg
-        style={{ transition: active ? 'opacity 360ms' : undefined }}
-        viewBox="0 0 300 220"
-        width="100%"
-        height="100%"
-      >
+      <svg viewBox="0 24 300 172" width="100%" height="100%">
         <g stroke="#916947" opacity=".22" strokeWidth=".7">
           {Array.from({ length: 14 }, (_, i) => (
             <path key={i} d={`M0 ${84 + i * 9}l300 70M${i * 34 - 140} 220l200 -120`} />
           ))}
         </g>
-        <g transform="translate(150 110) skewY(13)">
-          <path d="M-132 0H132" stroke="#f87422" />
-          <path d="M-132 50H132" stroke="#dfbd93" opacity=".55" />
-          <path d={bars} stroke="#b48b6a" />
-          {clips.map((url, i) => (
-            <g key={url} transform={`translate(${(i - 1) * 89} 0)`}>
-              <path d="M0 -7V50" stroke="#bfa284" strokeDasharray="2 2" />
-              <circle r="3.5" fill="#ff782b" />
-              <circle cy="50" r="1.7" fill="#fff0d7" />
-              <g transform="translate(0 -32) skewY(-24)">
-                <image
-                  href={url}
-                  x="-33"
-                  y="-23"
-                  width="66"
-                  height="46"
-                  preserveAspectRatio="xMidYMid slice"
-                />
-                <rect x="-33" y="-23" width="66" height="46" fill="none" stroke="#ffce97" />
-              </g>
+        <path d="M46.98 88.84L291.18 138.99" stroke="#ff782b" opacity=".8" />
+        <path d="M50.03 129.16L285.87 188.32" stroke="#ffddb5" opacity=".42" />
+        <polyline points={bars} fill="none" stroke="#e9b58e" opacity=".75" />
+        {firstPose.map(({ pin, foot, image }, i) => (
+          <g key={clips[i]}>
+            <path d={`M${pin}L${foot}`} stroke="#ffc899" opacity=".5" />
+            <circle cx={pin[0]} cy={pin[1]} r="3.5" fill="#ff782b" />
+            <circle cx={foot[0]} cy={foot[1]} r="1.7" fill="#fff0d7" />
+            <g transform={image}>
+              <image href={clips[i]} x="-33" y="-23" width="66" height="46" preserveAspectRatio="none" />
+              <rect x="-33" y="-23" width="66" height="46" fill="none" stroke="#ffce97" />
             </g>
-          ))}
-        </g>
+          </g>
+        ))}
       </svg>
       <span
-        style={{ position: 'absolute', right: '6%', bottom: '5%', font: '10px monospace', color: '#cfbfae' }}
+        style={{ position: 'absolute', left: '6%', bottom: '5%', font: '10px monospace', color: '#cfbfae' }}
       >
         time →
       </span>

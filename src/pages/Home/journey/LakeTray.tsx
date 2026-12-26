@@ -164,7 +164,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
   }, [rolling, clip, d.paused]);
   return (
     <div className="j-tray" data-portrait={d.step > 0} data-framing={d.step === 1}>
-      <Readouts step={d.step} />
+      <Readouts step={d.readyStep} />
       <div className="j-lakes">
         <div className="j-route">
           <span>
@@ -187,7 +187,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
               key={id}
               className="j-shot"
               data-shot={i + 1}
-              data-landed={i + 3 <= d.step}
+              data-landed={i + 3 <= d.readyStep}
               style={{ '--i': i } as CSSProperties}
             >
               <div className="j-frame">
@@ -200,6 +200,9 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                       muted
                       playsInline
                       poster={portrait.src}
+                      onPlaying={(event) => {
+                        event.currentTarget.dataset.rolling = '';
+                      }}
                       onError={() => setFailed((list) => [...new Set([...list, i])])}
                     />
                   )}
@@ -208,15 +211,16 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                   )}
                 </div>
               </div>
-              <span>
-                {id} {i + 3 <= d.step && '✓'}
-              </span>
+              <span>{id}</span>
             </div>
           ))}
         </div>
         {d.step === 0 && <img className="j-lake-mink" src="/astrid-mink-provisional.webp" alt="" />}
       </div>
-      <LakeDelivery landed={Math.max(0, d.step - 2)} reduced={d.reduced} />
+      <LakeDelivery
+        landed={Math.max(0, d.step - 2)}
+        reduced={d.reduced || !d.settled || d.readyStep === d.step}
+      />
     </div>
   );
 }

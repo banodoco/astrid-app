@@ -1,5 +1,28 @@
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { MousePointer2, Pause, Play, RotateCcw } from 'lucide-react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Cloud,
+  Monitor,
+  MousePointer2,
+  Pause,
+  Play,
+  RotateCcw,
+  ScrollText,
+  X,
+} from 'lucide-react';
 import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds, exampleDelay, lastStep } from './journeyMotion';
 import type { Chapter } from './JourneyContext';
@@ -21,11 +44,14 @@ import './StackInspector.css';
 import './ExtensionRoute.css';
 import './JourneyLayout.css';
 import './JourneyHandoffs.css';
+import './JourneyPocket.css';
 import './JourneyMotion.css';
+import './JourneyPocketMotion.css';
+import './JourneyOpening.css';
 
 export { JourneyStage } from './JourneyStage';
 
-function ExampleTabs({ d }: { d: Director }) {
+function ExampleTabs({ d, ready }: { d: Director; ready: boolean }) {
   const tabs = useRef<HTMLDivElement>(null);
   const selected = d.section === 2 ? d.step : d.section > 2 ? 2 : 0;
   const automatic = d.section === 2 && d.settled && d.playing && !d.reduced;
@@ -51,6 +77,7 @@ function ExampleTabs({ d }: { d: Director }) {
             id={'example-' + i}
             aria-selected={selected === i}
             aria-controls="j-response"
+            aria-description={ready ? 'Simulated result · ' + conversations[2][i][1] : undefined}
             tabIndex={selected === i ? 0 : -1}
             onFocus={() => d.select(i)}
             onClick={() => d.select(i)}
@@ -78,20 +105,49 @@ function ExampleTabs({ d }: { d: Director }) {
   );
 }
 
-function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Director }) {
+// Keep short edits quiet. The cursor and mink show the work.
+const activities = {
+  2: ['Building the view', 'Finding downbeats', 'Installing LTX-Video'],
+  3: ['Making five stills', 'Reframing'],
+  4: [undefined, 'Lining up the cuts'],
+};
+
+function Turn({ paused, children }: { paused: boolean; children: ReactNode }) {
+  // A new selection made while paused opens as a still. Resuming should
+  // only move an exchange that was already moving at the time of Pause.
+  const [still] = useState(paused);
+  return (
+    <div className="j-turn" data-still={still}>
+      {children}
+    </div>
+  );
+}
+
+function Exchange({
+  chapter,
+  step,
+  d,
+  waiting,
+}: {
+  chapter: Chapter;
+  step: number;
+  d: Director;
+  waiting: false | 'loading' | 'failed';
+}) {
   const index = exchangeAt(chapter, step);
   const previous = previousExchange(chapter, index, d.repeatingMix);
   const [request, reply, chip] = conversations[chapter][index];
   const handoff = chapter === 4 && index === 0;
+  const activity = activities[chapter][index];
   const trimming = handoff && step < 2;
   const animating = chapter === 3 && step >= 2 && step < 7;
-  const live = d.section === chapter && d.playing && !d.reduced;
+  const live = (d.section === chapter || (chapter === 4 && d.section === 5)) && d.playing && !d.reduced;
   // A chapter can scroll into sight while the previous demonstration still
   // owns the stage. Keep the question still and reserve the answer's place.
   const upcoming = d.section < chapter;
   return (
     <div
-      data-speaking={live}
+      data-speaking={live && !waiting}
       data-upcoming={upcoming}
       className="j-dialog"
       data-beat={chapter === 4 && step === 3}
@@ -111,20 +167,27 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
           </p>
         </div>
       )}
-      <div key={index + '-' + d.take} className="j-turn">
+      <Turn key={index + '-' + d.take} paused={d.section === chapter && d.paused && !d.playing}>
         <p className="j-request">
           <span className="astrid-visually-hidden">You · </span>
           {request}
         </p>
         <div className="j-answer">
-          {live && !animating && !handoff && (
+          {waiting === 'loading' && <span className="j-waiting">Preparing the editor…</span>}
+          {!waiting && live && activity && (
             <span className="j-thinking" aria-hidden="true">
-              Thinking<span>···</span>
+              {activity}
+              <span>···</span>
             </span>
           )}
           {/* The cursor and mink show the handoff. Reserve the reply's space
               until the clips meet so the request and controls stay put. */}
-          <div className="j-reply" data-wait={trimming || animating} aria-hidden={trimming || upcoming}>
+          <div
+            className="j-reply"
+            data-wait={trimming || animating}
+            data-delivered={chapter === 3 && step === 7}
+            aria-hidden={trimming || upcoming || !!waiting}
+          >
             <strong>
               <img alt="" src="/astrid-mink-provisional.webp" />
               Astrid
@@ -132,12 +195,13 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
             <p key={String(animating)}>{animating ? 'Animating the five shots…' : reply}</p>
             {!animating && (
               <span className="j-chip" data-highlight={chapter === 4 && index === 1}>
+                <Check className="j-pocket" size={13} aria-hidden="true" />
                 {chip}
               </span>
             )}
           </div>
         </div>
-      </div>
+      </Turn>
     </div>
   );
 }
@@ -149,6 +213,46 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
   const replayLabel = showPause ? 'Replay' : 'Show the steps';
   const replay = useRef<HTMLButtonElement>(null);
   const pauseFocused = useRef(false);
+  const transcript = useRef<HTMLDetailsElement>(null);
+  const closeTimer = useRef<number>();
+  const canSlide = d.active && !d.reduced && d.section === chapter;
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+
+  const closeTranscript = useCallback(() => {
+    const details = transcript.current;
+    if (!details) return;
+    details.open = false;
+    details.querySelector('summary')?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (!open || !d.active || d.section !== chapter) return;
+    // A touch in WebKit can leave the keyboard at the document body.
+    // Keep focus where the browser left it until Escape is pressed.
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.target !== document.body) return;
+      if (window.innerWidth >= 1100 || !transcript.current?.open) return;
+      event.preventDefault();
+      closeTranscript();
+    };
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, [open, d.active, d.section, chapter, closeTranscript]);
+
+  useLayoutEffect(() => {
+    // The compact transcript occupies the explanation's space. It belongs
+    // to this chapter only and must not reopen when coming back up.
+    const details = transcript.current;
+    if (!details) return;
+    if (chapter !== d.section && details.open && window.innerWidth < 1100) details.open = false;
+    if (!canSlide && !details.open && closeTimer.current !== undefined) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = undefined;
+      const sheet = details.querySelector<HTMLElement>('.j-transcript');
+      if (sheet) sheet.inert = false;
+      setOpen(false);
+    }
+  }, [d.section, chapter, canSlide]);
 
   useLayoutEffect(() => {
     if (showPause) return;
@@ -179,10 +283,11 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
       <button
         ref={replay}
         onClick={() => d.replay(chapter)}
+        title={replayLabel}
         aria-label={replayLabel + ' · ' + chapters[chapter - 2][0]}
       >
-        <RotateCcw size={14} />
-        {replayLabel}
+        {showPause ? <RotateCcw size={14} /> : <Play size={14} />}
+        <span className="j-transport-name">{replayLabel}</span>
       </button>
       {showPause && (
         <button
@@ -192,55 +297,207 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
           onBlur={() => {
             pauseFocused.current = false;
           }}
+          aria-label={d.paused ? 'Resume' : 'Pause'}
+          title={d.paused ? 'Resume' : 'Pause'}
           onClick={() => d.pause(!d.paused)}
         >
           {d.paused ? <Play size={14} /> : <Pause size={14} />}
-          {d.paused ? 'Resume' : 'Pause'}
+          <span className="j-transport-name">{d.paused ? 'Resume' : 'Pause'}</span>
         </button>
       )}
       <details
+        ref={transcript}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && e.currentTarget.open) {
+            e.preventDefault();
+            closeTranscript();
+          }
+        }}
         onToggle={(e) => {
-          setOpen(e.currentTarget.open);
-          if (e.currentTarget.open) d.pause(true);
+          const details = e.currentTarget;
+          const sheet = details.querySelector<HTMLElement>('.j-transcript');
+          window.clearTimeout(closeTimer.current);
+          closeTimer.current = undefined;
+          if (sheet) sheet.inert = false;
+          if (details.open) {
+            setOpen(true);
+            d.pause(true);
+            return;
+          }
+          // Stop immediately, retaining the score controls only while the
+          // paper is sliding out. A second tap can reverse the transition.
+          details.querySelector('audio')?.pause();
+          const slide = sheet
+            ?.getAnimations?.()
+            .find(
+              (animation) =>
+                'transitionProperty' in animation && animation.transitionProperty === 'translate',
+            );
+          if (!canSlide || !slide || !sheet) {
+            setOpen(false);
+            return;
+          }
+          sheet.inert = true;
+          // The native disclosure can hide the child before its finished
+          // promise settles. Follow the actual exit duration, including reversals.
+          const duration = Number(slide.effect?.getComputedTiming().endTime ?? 0);
+          closeTimer.current = window.setTimeout(() => {
+            closeTimer.current = undefined;
+            sheet.inert = false;
+            if (!details.open) setOpen(false);
+          }, duration);
         }}
       >
-        <summary>{chapter === 4 ? 'Transcript & score' : 'Transcript'}</summary>
-        {open && chapter === 4 && (
-          <Soundtrack
-            active={d.active && chapter === d.section}
-            onPlay={() => d.pause(true)}
-            onCompare={d.compareEdit}
-          />
-        )}
-        {earlier && (
-          <p>
-            <b>From {chapters[chapter - 3][0]}</b>
-            <br />
-            <b>You</b> {earlier[0]}
-            <br />
-            <b>Astrid</b> {earlier[1]} ({earlier[2]})
-          </p>
-        )}
-        {conversations[chapter].map(([q, a, c]) => (
-          <p key={q}>
-            <b>You</b> {q}
-            <br />
-            <b>Astrid</b> {a} ({c})
-          </p>
-        ))}
-        {chapter === 4 && <p>{historyRows.join('. ')}. The lake sources stay unchanged.</p>}
+        <summary>
+          <ScrollText size={15} className="j-pocket" />
+          {chapter === 4 ? 'Transcript & score' : 'Transcript'}
+        </summary>
+        <div className="j-transcript">
+          <div className="j-log-head j-pocket">
+            <strong>{chapters[chapter - 2][0]}</strong>
+            <button type="button" onClick={closeTranscript} aria-label="Close transcript">
+              <X size={18} />
+            </button>
+          </div>
+          {open && chapter === 4 && (
+            <Soundtrack
+              active={d.active && chapter === d.section}
+              onPlay={() => d.pause(true)}
+              onCompare={d.compareEdit}
+            />
+          )}
+          {earlier && (
+            <p>
+              <b>From {chapters[chapter - 3][0]}</b>
+              <br />
+              <b>You</b> {earlier[0]}
+              <br />
+              <b>Astrid</b> {earlier[1]} ({earlier[2]})
+            </p>
+          )}
+          {conversations[chapter].map(([q, a, c]) => (
+            <p key={q}>
+              <b>You</b> {q}
+              <br />
+              <b>Astrid</b> {a} ({c})
+            </p>
+          ))}
+          {chapter === 4 && <p>{historyRows.join('. ')}. The lake sources stay unchanged.</p>}
+          {chapter === 3 && (
+            <div className="j-mobile-readouts">
+              <Readouts step={d.section === 3 ? d.readyStep : lastStep[3]} />
+            </div>
+          )}
+        </div>
       </details>
+    </div>
+  );
+}
+
+// The labels are the same in both layouts. On a small screen, set the
+// last phrase of each headline in the italic of the same typeface.
+const emphasis = ['agent can extend.', 'the setup pain.', 'with deep tools.'];
+const stops = ['Astrid', ...chapters.map(([name]) => name), 'The vision'];
+
+function ChapterLinks({ d }: { d: Director }) {
+  const page = Math.max(2, Math.min(4, d.section));
+
+  function rememberChapter(event: MouseEvent<HTMLAnchorElement>) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    // Swipes leave the URL alone. Correct the departure before the browser
+    // follows the link, even when its destination is already in the URL.
+    const from = '#' + chapterIds[page - 2];
+    if (location.hash !== from) history.replaceState(history.state, '', from);
+  }
+
+  return (
+    <div className="j-page-range j-pocket">
+      <div className="j-page-pin">
+        <nav
+          className="j-page-links"
+          aria-label="Chapters"
+          onFocusCapture={(event) => {
+            if (d.section === 5 && event.target.matches(':focus-visible'))
+              document.getElementById('edit')?.scrollIntoView?.({ behavior: 'instant' });
+          }}
+        >
+          <div className="j-page-rule" aria-hidden="true">
+            <i />
+          </div>
+          <a
+            href={'#' + (page === 2 ? 'tour-start' : chapterIds[page - 3])}
+            aria-label={'Previous chapter · ' + stops[page - 2]}
+            onClick={rememberChapter}
+          >
+            <ArrowUp size={20} />
+          </a>
+          <a
+            href={'#' + chapterIds[page - 1]}
+            aria-label={'Next chapter · ' + stops[page]}
+            onClick={rememberChapter}
+          >
+            <ArrowDown size={20} />
+          </a>
+        </nav>
+      </div>
+    </div>
+  );
+}
+
+function MachineRoute({ step }: { step: number }) {
+  return (
+    <div className="j-pocket j-machines" data-cloud={step >= 2}>
+      <div>
+        <strong>
+          <Monitor size={15} />
+          Your machine
+        </strong>
+        <span>{step === 1 ? 'Flux Fill · 9:16' : 'Flux.1 dev · ComfyUI'}</span>
+      </div>
+      <i aria-hidden="true" />
+      <div>
+        <strong>
+          <Cloud size={16} />
+          Cloud
+          {step >= 2 && (
+            <small>
+              {step - 2}/5<span className="astrid-visually-hidden"> ready</span>
+            </small>
+          )}
+        </strong>
+        <span>{step < 2 ? 'Standing by' : 'Wan 2.2 · Wan2GP'}</span>
+      </div>
     </div>
   );
 }
 
 export const JourneyStory = memo(function JourneyStory({
   director: d,
+  ready = true,
   retry,
 }: {
   director: Director;
+  ready?: boolean;
   retry?: () => void;
 }) {
+  // Keep the selected tab, current request and receipt together until the
+  // chapter has folded away. The real controls still read the live state.
+  const [previous, remember] = useState<Director>();
+  useEffect(() => {
+    if (previous && d.section === 1 && d.active && !d.reduced) {
+      const timer = window.setTimeout(() => remember(undefined), 720);
+      return () => clearTimeout(timer);
+    }
+    remember(d.section === 2 && ready && d.active && !d.reduced ? d : undefined);
+  }, [d, ready, previous]);
   return (
     <div className="j-story">
       <a
@@ -258,11 +515,21 @@ export const JourneyStory = memo(function JourneyStory({
       {([2, 3, 4] as const).map((chapter) => {
         const [tag, title, description] = chapters[chapter - 2];
         const id = chapterIds[chapter - 2];
+        const accent = emphasis[chapter - 2];
         const active = d.section === chapter;
-        const step = active ? d.step : d.section > chapter ? lastStep[chapter] : 0;
+        const held = chapter === 2 && d.section === 1 && d.active && !d.reduced ? previous : undefined;
+        const step =
+          active || (chapter === 4 && d.section === 5)
+            ? d.readyStep
+            : d.section > chapter
+              ? lastStep[chapter]
+              : 0;
         return (
           <section
             className="j-chapter"
+            data-held={held?.step}
+            {...(held ? { inert: '' } : {})}
+            data-present={active || (chapter === 4 && d.section === 5)}
             onFocusCapture={(event) => {
               if (event.target.matches(':focus-visible'))
                 d.focusChapter(chapter, event.target as HTMLElement);
@@ -271,30 +538,44 @@ export const JourneyStory = memo(function JourneyStory({
             id={id}
             aria-labelledby={id + '-title'}
           >
-            <div className="j-copy">
-              <div className="j-eyebrow">
-                0{chapter} / {tag}
-              </div>
-              <h2 id={id + '-title'}>{title}</h2>
-              <p className="j-deck">{description}</p>
-              {active && retry && (
-                <button className="j-retry" onClick={retry}>
-                  Editor unavailable · Retry editor
-                </button>
-              )}
-              <div className="j-example">Scripted demo · Simulated results</div>
-              {chapter === 2 && <ExampleTabs d={d} />}
-              <Exchange chapter={chapter} step={step} d={d} />
-              <Controls chapter={chapter} d={d} />
-              {chapter === 3 && (
-                <div className="j-mobile-readouts">
-                  <Readouts step={step} />
+            <div className="j-page-range">
+              <div className="j-copy">
+                <div className="j-note">
+                  <div className="j-eyebrow">
+                    <span>0</span>
+                    <span className="j-digit">{chapter}</span>
+                    <span className="j-slash"> / </span>
+                    <span className="j-tag">{tag}</span>
+                  </div>
+                  <h2 id={id + '-title'}>
+                    <span>{title.slice(0, -accent.length).trimEnd()}</span> <em>{accent}</em>
+                  </h2>
+                  <p className="j-deck">{description}</p>
                 </div>
-              )}
+                {active && retry && (
+                  <button className="j-retry" onClick={retry}>
+                    Editor unavailable · Retry editor
+                  </button>
+                )}
+                <div className="j-example">
+                  Scripted demo<span className="j-divider"> · </span>
+                  <span>Simulated results</span>
+                </div>
+                {chapter === 2 && <ExampleTabs d={held ?? d} ready={ready} />}
+                <Exchange
+                  chapter={chapter}
+                  step={held?.readyStep ?? step}
+                  d={held ?? d}
+                  waiting={active && !ready && (retry ? 'failed' : 'loading')}
+                />
+                <Controls chapter={chapter} d={d} />
+                {chapter === 3 && <MachineRoute step={step} />}
+              </div>
             </div>
           </section>
         );
       })}
+      <ChapterLinks d={d} />
     </div>
   );
 });

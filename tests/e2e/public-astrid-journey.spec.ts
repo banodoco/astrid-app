@@ -212,8 +212,12 @@ test('one live editor carries the edit through jumps, manual steps and the Visio
   await expect(page.locator(main)).toHaveAttribute('data-journey', '5');
   await expect(page.getByRole('link', { name: /Read the full vision/ })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(page.locator('#edit summary')).toBeFocused();
-  await expect(page.locator('#edit summary')).toBeInViewport();
+  const previous =
+    (page.viewportSize()?.width ?? 0) < 1100
+      ? page.getByRole('link', { name: /Next chapter/ })
+      : page.locator('#edit summary');
+  await expect(previous).toBeFocused();
+  await expect(previous).toBeInViewport({ ratio: 0.99 });
   await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
@@ -235,7 +239,7 @@ test('fast scroll, reverse and replay cannot leak a late animation into a differ
   const surfaces = await page.locator('.astrid-editor-surfaces .astrid-surface').elementHandles();
   expect(surfaces).toHaveLength(4);
   await go(page, 'extend', 2);
-  // The hero shots carry the transition. Only newly added clips may fade in.
+  // The hero shots carry the transition. Only new clips get an entrance.
   const original = page.locator('.astrid-timeline-surface [data-action-id^="light-study-"]');
   await expect(original).toHaveCount(3);
   expect(
@@ -266,7 +270,13 @@ test('fast scroll, reverse and replay cannot leak a late animation into a differ
   await expect(page.locator('#generate .j-memory')).toContainText('Make them vertical.');
   await expect(page.locator('#generate .j-memory')).toContainText('Reframed to 9:16.');
   expect(Math.abs((await offset()) - beforeCloud)).toBeLessThan(1);
-  await expect(page.locator('.j-readouts:visible .j-sample:visible')).toHaveText(['Example', 'Example']);
+  if ((page.viewportSize()?.width ?? 0) < 1100) {
+    await expect(page.locator('#generate .j-example')).toContainText('Simulated results');
+    await expect(page.locator('.j-machines')).toContainText('Flux.1 dev');
+    await expect(page.locator('.j-machines')).toContainText('Wan 2.2');
+  } else {
+    await expect(page.locator('.j-readouts:visible .j-sample:visible')).toHaveText(['Example', 'Example']);
+  }
   // The fifth shot rolls into the first again without another download.
   await expect
     .poll(
@@ -451,6 +461,52 @@ test.describe('live trim playback', () => {
       expect(Math.max(...frame.gaps)).toBeLessThan(0.1);
       const expected = [i > 0 ? 7 : 6, i > 1 ? 19 : 18, i > 2 ? 27 : 26];
       frame.edges.forEach((value, j) => expect(value).toBeCloseTo(expected[j], 1));
+    }
+  });
+
+  test('the film strip starts every forward and reverse move where it was last drawn', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home#extend');
+    const site = page.locator(main);
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+    const panel = await page.locator('.astrid-timeline-surface').elementHandle();
+    for (const id of ['generate', 'edit', 'generate', 'extend']) {
+      const first = await panel!.evaluate(async (timeline, destination) => {
+        const site = timeline.closest<HTMLElement>('[data-journey]')!;
+        const stage = site.querySelector('.j-stage')!;
+        const read = () => {
+          const box = timeline.getBoundingClientRect();
+          const anchor = stage.getBoundingClientRect();
+          return [box.x - anchor.x, box.y - anchor.y, box.width, box.height];
+        };
+        // Measuring in a later animation frame could miss a discontinuity
+        // when the edit and the sources change their native row heights.
+        const target = document.getElementById(destination)!;
+        const before = read();
+        const after = await new Promise<number[]>((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            observe.disconnect();
+            reject(new Error('Chapter did not change'));
+          }, 5000);
+          const observe = new MutationObserver(() => {
+            observe.disconnect();
+            window.clearTimeout(timer);
+            resolve(read());
+          });
+          observe.observe(site, { attributes: true, attributeFilter: ['data-journey'] });
+          target.scrollIntoView({ behavior: 'instant' });
+        });
+        return { before, after, same: timeline.isConnected };
+      }, id);
+      expect(first.same).toBe(true);
+      expect(first.before[2]).toBeGreaterThan(100);
+      for (let i = 0; i < 4; i++) {
+        expect(Math.abs(first.after[i] - first.before[i]), id + ' first frame, component ' + i).toBeLessThan(
+          1.5,
+        );
+      }
+      await expect(site).toHaveAttribute('data-journey-settled', 'true');
     }
   });
 
@@ -681,6 +737,60 @@ test('keyboard traversal reaches each transcript and returns to the hero', async
   expect((await page.pageErrors()).map((error) => error.message)).toEqual([]);
   const first = page.getByRole('tab', { name: '3D view' });
   await page.keyboard.press('Tab');
+  if ((page.viewportSize()?.width ?? 0) < 1100) {
+    // Each compact page exposes its own controls and a persistent pair
+    // of chapter links. Other pages can only be reached by navigation.
+    const discover = page.locator('.j-discover');
+    await discover.focus();
+    await expect(discover).toBeFocused();
+    await page.keyboard.press('Enter');
+    const site = page.locator(main);
+    const nav = page.getByRole('navigation', { name: 'Chapters' });
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await first.focus();
+    await expect(first).toBeFocused();
+    await expect(page.locator('.astrid-audience-switch')).toHaveJSProperty('inert', true);
+    for (const [chapter, id] of [
+      [2, 'extend'],
+      [3, 'generate'],
+      [4, 'edit'],
+    ] as const) {
+      await expect(site).toHaveAttribute('data-journey', String(chapter));
+      const origin = await page.evaluate(() => scrollY);
+      const replay = page.locator('#' + id + ' .j-controls > button');
+      if (chapter === 2) await page.keyboard.press('Tab');
+      else await replay.focus();
+      await expect(replay).toBeFocused();
+      await expect(replay).toBeInViewport({ ratio: 0.99 });
+      await page.keyboard.press('Tab');
+      const summary = page.locator('#' + id + ' summary');
+      await expect(summary).toBeFocused();
+      await page.keyboard.press('Enter');
+      const transcript = page.locator('#' + id + ' details');
+      await expect(transcript).toHaveJSProperty('open', true);
+      await page.keyboard.press('Tab');
+      await expect(transcript.getByRole('button', { name: 'Close transcript' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(transcript).toHaveJSProperty('open', false);
+      await expect(summary).toBeFocused();
+      expect(await page.evaluate(() => scrollY)).toBe(origin);
+      await page.keyboard.press('Tab');
+      await expect(nav.getByRole('link', { name: /Previous chapter/ })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(nav.getByRole('link', { name: /Next chapter/ })).toBeFocused();
+      await page.keyboard.press('Enter');
+    }
+    await expect(site).toHaveAttribute('data-journey', '5');
+    await expect(page.locator('#vision a')).toBeInViewport();
+    await page.locator('#vision a').focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(site).toHaveAttribute('data-journey', '4');
+    await page.locator('.j-home-link').focus();
+    await page.keyboard.press('Enter');
+    await expect(site).toHaveAttribute('data-journey', '1');
+    await expect(page.locator('.astrid-audience-switch')).toHaveJSProperty('inert', false);
+    return;
+  }
   await first.focus();
   await expect(first).toBeFocused();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '2');
@@ -794,7 +904,7 @@ test('a display cutout leaves room for both the installation log and the edit hi
   await expect(page.locator('.j-edit-actors')).toHaveAttribute('data-ready', 'true');
   await expect.poll(async () => (await box('.j-history')).top).toBeGreaterThanOrEqual(50);
   await expect
-    .poll(async () => (await box('.astrid-timeline-surface')).top - (await box('.j-history')).bottom)
+    .poll(async () => (await box('.j-history')).top - (await box('.astrid-timeline-surface')).bottom)
     .toBeGreaterThan(2);
 
   await page.setViewportSize({ width: 852, height: 393 });
@@ -936,6 +1046,44 @@ test('a short landscape hero scrolls naturally and its Agent panels stay sharp',
   await expect(page.locator('.j-stage')).toBeInViewport({ ratio: 0.99 });
 });
 
+test('a tab hidden during rotation keeps its paused cut and transcript', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  await go(page, 'edit', 4);
+  const root = page.locator(main);
+  const edit = page.locator('#edit');
+  await edit.locator('summary').click();
+  const cut = edit.getByRole('button', { name: /Beat-sync.*19 s/ });
+  await cut.click();
+  await expect(cut).toHaveAttribute('aria-pressed', 'true');
+  await expect(root).toHaveAttribute('data-journey-step', '4');
+  const previous = await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    return window.scrollY;
+  });
+  await expect(root).toHaveAttribute('data-astrid-visual-active', 'false');
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A background tab can retain the old landscape pixel offset.
+  await page.evaluate(async (top) => {
+    window.scrollTo({ top, behavior: 'instant' });
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  }, previous);
+  await expect(root).toHaveAttribute('data-astrid-visual-active', 'true');
+  await expect.poll(() => edit.evaluate((el) => Math.abs(el.getBoundingClientRect().top))).toBeLessThan(2);
+  await expect(root).toHaveAttribute('data-journey', '4');
+  await expect(root).toHaveAttribute('data-journey-step', '4');
+  await expect(root).toHaveAttribute('data-journey-paused', 'true');
+  await expect(edit.locator('details')).toHaveJSProperty('open', true);
+  await expect(cut).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a paused edit and its five sources fit after rotating the phone both ways', async ({ page }) => {
   const upright = { width: 390, height: 844 };
   await page.setViewportSize(upright);
@@ -1023,6 +1171,110 @@ test('a direct chapter link lets the first Page Down move away from the focused 
   await expect(page).toHaveURL(/#extend$/);
 });
 
+test('the first animated reply leaves chapter navigation responsive to touch', async ({ page, hasTouch }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#extend');
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  // A nested activity animation once allowed timers to keep running but
+  // stopped frame delivery and input. Exercise the real pointer path.
+  const next = page.getByRole('link', { name: /Next chapter/ });
+  if (hasTouch) await next.tap({ timeout: 8000 });
+  else await next.click({ timeout: 8000 });
+  await expect(page).toHaveURL(/#generate$/);
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '3');
+  await expect(page.locator('.j-lakes')).toBeInViewport();
+});
+
+test('closing the transcript gives the chapter arrows back to the reader', async ({ page, hasTouch }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#extend');
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+
+  const hit = async (selector: string) => {
+    const target = page.locator(selector);
+    // WebKit's automatic scroll-into-view can move the page beneath a
+    // sticky sheet. Tap the actual button at its visible resting position.
+    await expect(target).toBeInViewport({ ratio: 0.99 });
+    await expect
+      .poll(() =>
+        target.evaluate((button) => {
+          const sheet = button.closest('.j-transcript');
+          if (sheet && sheet.getBoundingClientRect().bottom > innerHeight + 1) return false;
+          const { left, top, width, height } = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        }),
+      )
+      .toBe(true);
+    const box = (await target.boundingBox())!;
+    const pointer = hasTouch
+      ? page.touchscreen.tap.bind(page.touchscreen)
+      : page.mouse.click.bind(page.mouse);
+    await pointer(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  await hit('#extend summary');
+  await hit('#extend .j-log-head button');
+  await expect(page.locator('#extend summary')).toBeFocused();
+  await expect(page.locator('#extend .j-transcript')).not.toHaveAttribute('inert', '');
+  await hit('.j-page-links a:last-child');
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '3');
+  await hit('.j-page-links a:last-child');
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
+  await hit('#edit summary');
+  await hit('#edit .j-cuts button:first-child');
+  // Touching a native control can leave focus at the document in WebKit.
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#edit summary')).toBeFocused();
+  await expect(page.locator('#edit .j-cuts')).toHaveCount(0);
+  await hit('.j-page-links a:first-of-type');
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '3');
+});
+
+test('chapter links return to the page visible after a free scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const home = '/home?experience=agent&ref=history';
+  await page.goto(home + '#extend');
+  const here = async (id: string, section: number) => {
+    await expect(page).toHaveURL(home + '#' + id);
+    await expect(page.locator(main)).toHaveAttribute('data-journey', String(section));
+  };
+  await here('extend', 2);
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  const next = page.getByRole('link', { name: /Next chapter/ });
+  // The second swipe starts with the destination already in the address bar.
+  for (const stale of ['extend', 'edit']) {
+    const before = await page.evaluate(() => {
+      history.replaceState({ ...history.state, marker: 'retained' }, '');
+      return history.length;
+    });
+    await go(page, 'generate', 3);
+    await expect(page).toHaveURL(home + '#' + stale);
+    expect(await page.evaluate(() => history.length)).toBe(before);
+    if (stale === 'extend') await next.click();
+    else await next.press('Enter');
+    await here('edit', 4);
+    expect(await page.evaluate(() => history.length)).toBe(before + 1);
+    await page.goBack();
+    await here('generate', 3);
+    expect(await page.evaluate(() => history.state)).toMatchObject({ marker: 'retained' });
+    await page.goForward();
+    await here('edit', 4);
+  }
+  await go(page, 'extend', 2);
+  await page.getByRole('link', { name: /Previous chapter/ }).click();
+  await here('tour-start', 1);
+  await page.goBack();
+  await here('extend', 2);
+  await page.goForward();
+  await here('tour-start', 1);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+});
+
 test('same-page browser history returns from the first chapter to the hero', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home');
@@ -1042,8 +1294,7 @@ test('same-page browser history returns from the first chapter to the hero', asy
 
 async function openEditTranscript(page: Page) {
   await page.goto('/home#edit');
-  // On a short phone the link lands above the controls. Wait for the
-  // editor layout before scrolling the transcript into reach.
+  // The compact transcript and desktop column share the same live timeline.
   await expect(page.locator(main)).toHaveAttribute('data-journey', '4', { timeout: 60_000 });
   await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-revealed', 'true', {
@@ -1084,8 +1335,11 @@ test('the soundtrack is opt-in and stops when the edit leaves the screen', async
   await expect
     .poll(() => audio.evaluate((el) => (el as HTMLAudioElement).currentTime))
     .toBeGreaterThanOrEqual(18);
+  const track = await audio.elementHandle();
   await go(page, 'vision', 5);
-  await expect(audio).toHaveJSProperty('paused', true);
+  await expect.poll(() => track!.evaluate((el) => (el as HTMLAudioElement).paused)).toBe(true);
+  if ((page.viewportSize()?.width ?? 0) < 1100)
+    await expect(edit.locator('details')).toHaveJSProperty('open', false);
 });
 
 test('compare the edits on one live timeline without moving its sources or loading the score', async ({
@@ -1154,6 +1408,63 @@ test('the score hands a keyboard cue to the native transport and follows a pause
   await edit.locator('summary').click();
   await expect(audio).toHaveCount(0);
   await expect(head).toBeHidden();
+});
+
+test('the phone can hear and scrub the three seconds between cuts without altering the edit', async ({
+  page,
+  hasTouch,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const edit = await openEditTranscript(page);
+  const audio = edit.locator('audio');
+  const range = edit.getByRole('slider', { name: /scrub the score/ });
+  await expect(range).toHaveCount(0);
+  const slower = edit.getByRole('button', { name: /Slowed/ });
+  await expect(slower).toBeInViewport({ ratio: 0.99 });
+  await slower.click();
+  await edit.getByRole('button', { name: /beat at 19 seconds/ }).click();
+  await expect(audio).toHaveJSProperty('paused', false);
+  await expect(range).toBeVisible();
+  expect((await range.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await range.focus();
+  for (const [key, seconds] of [
+    ['End', 22],
+    ['Home', 19],
+    ['ArrowRight', 19.1],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(audio).toHaveJSProperty('paused', true);
+    await expect
+      .poll(() => audio.evaluate((player: HTMLAudioElement) => player.currentTime))
+      .toBeCloseTo(seconds, 1);
+    await expect(slower).toHaveAttribute('aria-pressed', 'true');
+    await expect(range).toBeFocused();
+  }
+  // While the score plays outside 19–22 s the handle is parked on one
+  // end. Tapping that same endpoint must still seek, without changing
+  // the slower picture selected above.
+  for (const [cue, seconds] of [
+    [7, 19],
+    [27, 22],
+  ] as const) {
+    await edit.getByRole('button', { name: 'Play from just before the beat at ' + cue + ' seconds' }).click();
+    await expect.poll(async () => Number(await range.inputValue())).toBe(seconds);
+    const endpoint = edit.getByRole('button', { name: 'Pause at ' + seconds + ' seconds' });
+    const target = await endpoint.boundingBox();
+    expect(Math.min(target!.height, target!.width)).toBeGreaterThanOrEqual(44);
+    if (hasTouch) await endpoint.tap();
+    else await endpoint.click();
+    await expect(audio).toHaveJSProperty('paused', true);
+    await expect
+      .poll(() => audio.evaluate((player: HTMLAudioElement) => player.currentTime))
+      .toBeCloseTo(seconds, 1);
+    await expect(slower).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.keyboard.press('Escape');
+  await expect(edit.locator('summary')).toBeFocused();
+  await expect(audio).toHaveCount(0);
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
 });
 
 test('a failed soundtrack request can be retried without leaving the transcript', async ({ page }) => {
@@ -1366,57 +1677,116 @@ test('the five lake previews survive missing stills and recover on return', asyn
   await expect(shots.locator('img[src$="lake-02-wide.webp?retry=2"]')).toHaveCount(1);
 });
 
-test('stacked chapters lead with the title and give their controls the matching editor', async ({ page }) => {
+test('stacked chapters keep one request, editor, reply and explanation in view at the same time', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home#generate', { waitUntil: 'domcontentloaded' });
   const site = page.locator(main);
   await expect(site).toHaveAttribute('data-journey', '3');
-  await expect(site).toHaveAttribute('data-journey-settled', 'true');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
   await page.evaluate(() => document.fonts.ready);
 
-  // Stop when the last cloud readout disappears under the pinned timeline.
-  // The next title must already be readable in the space below it.
-  await page.evaluate(() => {
-    const grid = document.querySelector('.astrid-landing-grid')!;
-    const bottom = parseFloat(getComputedStyle(grid, '::before').height);
-    const readouts = document.querySelector('#generate .j-mobile-readouts')!;
-    scrollBy({ top: readouts.getBoundingClientRect().bottom - bottom, behavior: 'instant' });
-  });
-  await expect(page.locator('#edit h2')).toBeInViewport({ ratio: 0.99 });
+  const editor = await page.locator('[data-astrid-editor-root]').elementHandle();
+  const next = page.getByRole('link', { name: /Next chapter/ });
+  const previous = page.getByRole('link', { name: /Previous chapter/ });
+  const verify = async (id: string) => {
+    const anchor = page.locator('#' + id);
+    await expect(page.locator('.j-note:visible')).toHaveCount(1);
+    await expect(anchor.locator('h2')).toBeInViewport({ ratio: 0.99 });
+    await expect(anchor.locator('summary')).toBeInViewport({ ratio: 0.99 });
+    await expect(next).toBeInViewport({ ratio: 0.99 });
+    const result = await anchor.evaluate((chapter) => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const bounds = (selector: string) => chapter.querySelector(selector)!.getBoundingClientRect();
+      const stage = rect('.j-stage'),
+        bar = rect('.j-page-rule'),
+        request = bounds('.j-request'),
+        answer = bounds('.j-reply'),
+        title = bounds('h2'),
+        description = bounds('.j-deck'),
+        controls = bounds('.j-controls');
+      const detail = rect(
+        chapter.id === 'extend' ? '.j-tabs' : chapter.id === 'generate' ? '.j-machines' : '.j-history',
+      );
+      return {
+        order: [
+          controls.top,
+          request.top - controls.bottom,
+          stage.top - request.bottom,
+          answer.top - stage.bottom,
+          detail.top - answer.bottom,
+          bar.top - detail.bottom,
+          title.top - bar.bottom,
+          description.top - title.bottom,
+          innerHeight - description.bottom,
+        ],
+        line: bar.top,
+        button: rect('.j-page-links a:last-child').top,
+        stage: stage.top,
+      };
+    });
+    for (const delta of result.order) expect(delta, JSON.stringify(result.order)).toBeGreaterThanOrEqual(-1);
+    expect(await editor!.evaluate((el) => el.isConnected)).toBe(true);
+    return result;
+  };
+  const still = await verify('generate');
+  await expect(page.locator('#edit summary')).toBeHidden();
+  // A partial gesture does not change the pinned page or expose controls
+  // for a chapter the real editor has not yet reached.
+  await page
+    .locator('#edit')
+    .evaluate((el) => scrollBy({ top: el.getBoundingClientRect().top - 200, behavior: 'instant' }));
   await expect(site).toHaveAttribute('data-journey', '3');
-
+  const held = await verify('generate');
+  expect(held.line).toBe(still.line);
+  expect(held.button).toBe(still.button);
+  expect(held.stage).toBe(still.stage);
+  await next.click();
+  await expect(site).toHaveAttribute('data-journey', '4');
+  await expect(page.locator('[data-journey-timeline]')).toHaveAttribute('data-journey-timeline', '4');
+  const edited = await verify('edit');
+  expect(edited.line).toBe(still.line);
+  expect(edited.button).toBe(still.button);
+  expect(edited.stage).toBe(still.stage);
+  await previous.click();
+  await expect(site).toHaveAttribute('data-journey', '3');
+  await previous.click();
+  await expect(site).toHaveAttribute('data-journey', '2');
+  const initial = await verify('extend');
+  expect(initial.button).toBe(still.button);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await go(page, 'generate', 3);
+  await verify('generate');
+  for (const image of await page.locator('.j-shot .j-image').all()) {
+    expect((await image.boundingBox())!.height).toBeGreaterThan(45);
+  }
+  await go(page, 'edit', 4);
+  await verify('edit');
+  await expect(page.locator('.j-history p:visible')).toHaveCount(2);
   await page.setViewportSize({ width: 1024, height: 1366 });
   await go(page, 'generate', 3);
-  // A tablet can show the incoming transcript before the pose has changed.
-  // Click at its actual position without the test runner scrolling to it.
   await page
     .locator('#edit')
     .evaluate((chapter) => scrollBy({ top: chapter.getBoundingClientRect().top - 180, behavior: 'instant' }));
-  const summary = page.locator('#edit summary');
-  await expect(summary).toBeInViewport({ ratio: 0.99 });
   await expect(site).toHaveAttribute('data-journey', '3');
-  const box = (await summary.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await expect(page.locator('#edit details')).toHaveAttribute('open', '');
+  await expect(page.locator('#edit summary')).toBeHidden();
+  await next.click();
   await expect(site).toHaveAttribute('data-journey', '4');
-  await expect(page.locator('[data-journey-timeline]')).toHaveAttribute('data-journey-timeline', '4');
-  await expect(summary).toBeInViewport();
-  // Rotating with a keyboard control selected must not hide that control
-  // under the editor or strand it below the new, shorter viewport.
+  const summary = page.locator('#edit summary');
+  await summary.click();
+  await expect(page.locator('#edit details')).toHaveAttribute('open', '');
+  await expect(summary).toBeInViewport({ ratio: 0.99 });
+  // Rotate with the transcript open. Its controls remain at the top
+  // while the editor and dialogue move side by side.
   await page.keyboard.press('Tab');
   await summary.focus();
-  await expect(summary).toBeFocused();
   await page.setViewportSize({ width: 844, height: 390 });
-  await expect
-    .poll(() =>
-      summary.evaluate((node) => {
-        const grid = document.querySelector('.astrid-landing-grid')!;
-        const edge = parseFloat(getComputedStyle(grid, '::before').height);
-        const rect = node.getBoundingClientRect();
-        return document.activeElement === node && rect.top >= edge && rect.bottom <= innerHeight;
-      }),
-    )
-    .toBe(true);
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport({ ratio: 0.99 });
   await expect(site).toHaveAttribute('data-journey', '4');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#edit details')).not.toHaveAttribute('open', '');
+  await expect(summary).toBeFocused();
 });

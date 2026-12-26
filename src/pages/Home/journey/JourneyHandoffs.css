@@ -43,14 +43,15 @@
     --j-close: 160ms;
   }
 
-  /* The contact sheet hinges on the timeline's top edge. Keep its images
-     visible during the fold, including if there is another scroll mid-turn. */
+  /* Lift the contact sheet clear before the expanding timeline can
+     cross it. The same edge clears the first picture on the way back. */
   .j-tray .j-lakes {
-    --dock: 0 -7%;
-    --fold: 0.86 0.64;
+    --dock: 0 -21%;
+    --fold: 0.94;
     --shut: inset(100% 0 0 round 14px);
-    --wait: 480ms;
-    --j-close: 560ms;
+    --wait: 620ms;
+    --j-close: 405ms;
+    --j-open: 540ms;
   }
   .j-tray > .j-readouts {
     --dock: 0 38%;
@@ -71,7 +72,7 @@
     --shut: inset(100% 0 0 round 14px);
     --wait: 500ms;
   }
-  .j-edit .j-caption {
+  .j-edit :is(.j-caption, .j-project) {
     --dock: 0 -14px;
     --shut: inset(0 100% 0 0);
     --wait: 645ms;
@@ -92,6 +93,7 @@
       .j-lakes,
       .j-rhythm,
       .j-history,
+      .j-project,
       .j-caption
     ) {
     --move: var(--j-open) var(--j-ease) var(--wait);
@@ -111,8 +113,7 @@
     }
   }
   /* The timeline and its history scroll out of the viewport together. */
-  :where(.astrid-public-site:not([data-journey='5']))
-    .j-stage
+  .j-stage
     .j-illustration[data-leaving='true']
     :is(
       .j-label,
@@ -126,6 +127,7 @@
       .j-lakes,
       .j-rhythm,
       .j-history,
+      .j-project,
       .j-caption
     ) {
     --move: var(--j-close) var(--j-ease);
@@ -133,8 +135,27 @@
     scale: var(--fold, 1);
     clip-path: var(--shut);
   }
-  .j-illustration[data-live='true'] .j-tray .j-shot {
+  /* First expose a sliver of the waterline, then its reflection. Keep
+     lettering out of the picture mask so the IDs always read whole. */
+  .j-illustration[data-live='true'] .j-shot .j-frame {
     animation: j-print 680ms var(--j-rise) calc(740ms + var(--i) * 300ms) backwards;
+  }
+  .j-illustration[data-live='true'] .j-shot > span {
+    animation: j-peek 300ms var(--j-rise) calc(990ms + var(--i) * 300ms) backwards;
+  }
+  .j-route i,
+  .j-machines[data-cloud='true'] i {
+    animation: j-connect 480ms var(--j-ease) backwards;
+  }
+  .j-route i + span,
+  .j-tray .j-readouts > [data-pending='false'] {
+    animation: j-peek 340ms var(--j-rise) 370ms backwards;
+  }
+  .j-shot-mink {
+    animation: j-peek 260ms var(--j-rise) 90ms backwards;
+  }
+  [data-framing='true'] .j-shot-mink {
+    animation-delay: 520ms;
   }
   .j-tray .j-lake-mink {
     animation: j-peek 460ms var(--j-rise) 820ms backwards;
@@ -154,12 +175,21 @@
 
 @keyframes j-print {
   from {
-    clip-path: inset(0 50% 0 50% round 7px);
-    scale: 0.9;
+    clip-path: inset(56% 0 44% round 7px);
+    translate: calc((2 - var(--i)) * 5%) 12%;
+    scale: 0.93;
   }
   to {
     clip-path: inset(0 round 7px);
     scale: 1;
+  }
+}
+@keyframes j-connect {
+  from {
+    clip-path: inset(-8px 100% -8px 0);
+  }
+  to {
+    clip-path: inset(-8px);
   }
 }
 @keyframes j-peek {

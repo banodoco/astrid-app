@@ -23,5 +23,8 @@ export function setJourneySky(
   const { phone, reducedMotion } = session.getSnapshot();
   const step = (value: number) => Math.round(Math.max(0, Math.min(1, value)) * 48) / 48;
   const section = step(sectionProgress);
-  session.setScrollProgress(progress <= 0 ? 0 : phone || reducedMotion ? section : step(progress), section);
+  // The last 16 positions belong to the moving sheet. Keep the ink
+  // on the same chapter stop through the lift and on the way back.
+  const pinned = reducedMotion || (phone && (section < 2 / 3 || progress < 2 / 3));
+  session.setScrollProgress(progress <= 0 ? 0 : pinned ? section : step(progress), section);
 }

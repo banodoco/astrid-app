@@ -147,7 +147,7 @@ export function PublicAstridMountedEditor({
             className="astrid-surface astrid-timeline-surface"
             ref={timelineRef}
             style={section > 1 ? {
-              '--j-volume': section === 4 ? mixAt(step).volume : 1,
+              '--j-volume': section >= 4 ? mixAt(step).volume : 1,
               '--j-row-height': `${timelineRowHeight}px`,
             } as CSSProperties : undefined}
             aria-label="Timeline"

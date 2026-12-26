@@ -759,7 +759,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         {routeStatusMessage}
       </div>
       <JourneyContext.Provider value={journey}>
-      <div className="j-track">
+      <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">
         <div className="astrid-hero-copy" ref={heroCopyRef}>
           <div className="astrid-brand" {...heroControls}>
@@ -947,7 +947,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         </section>
         {atHero && <a className="j-discover" href="#extend">Explore the editor <span aria-hidden="true">↓</span></a>}
       </section>
-      <JourneyStory director={journey} retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined} />
+      <JourneyStory director={journey} ready={journeyReady} retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined} />
       </div>
       <JourneyFinale onOpenVision={onOpenVision} copyRef={finaleCopyRef} />
       </JourneyContext.Provider>

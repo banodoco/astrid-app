@@ -25,26 +25,26 @@ export const icons = [Box, AudioLines, Cpu];
 const { sourceSeconds, speed } = MIDDLE_RETIME;
 export const conversations = {
   2: [
-    ['Add a 3D view of the edit.', 'I added a view that shows each cut in space.', 'Panels'],
-    ['Build me a beat-sync tool.', 'I marked the downbeats at 7, 19 and 27 seconds.', 'Agent'],
-    ['Run LTX-Video locally on my GPU.', 'LTX-Video is ready on your GPU.', 'Runtime'],
+    ['Add a 3D view of the edit.', 'Here are all three shots in timeline order.', 'Panels'],
+    ['Build me a beat-sync tool.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
+    ['Set up LTX-Video on my GPU.', 'LTX-Video is ready on your GPU.', 'Runtime'],
   ],
   3: [
     [
-      'Make five stills of the lake at dawn with Flux, on my GPU.',
-      'Five stills, ready to frame.',
+      'Use Flux on my GPU for five dawn shots of the lake.',
+      'Here are five wide shots.',
       'Local · Flux · ComfyUI',
     ],
     ['Make them vertical.', 'Reframed to 9:16.', 'Local · Flux Fill'],
     [
-      'Animate them in the cloud with Wan.',
-      'Five stills, reframed and set in motion.',
+      'Animate these five lake shots in the cloud with Wan.',
+      'Five 9:16 clips added to Source.',
       'Cloud · Wan · Wan2GP',
     ],
   ],
   4: [
     [
-      "I'll shorten the opening. Close the gap behind me.",
+      'I’ll trim Light study’s first shot. Close the gap.',
       `Closed the gap. That’s ${ARRANGED_SECONDS}s of video.`,
       'arrange · 3 clips',
     ],
@@ -54,16 +54,16 @@ export const conversations = {
       'beat-sync · 3 downbeats',
     ],
     [
-      'Slow the middle scene and crossfade into the last frame.',
+      'Slow the middle shot. Crossfade into the last one.',
       `I stretched ${sourceSeconds}s of footage to ${sourceSeconds / speed}s.`,
       `${speed}× · ${mixAt(5).fade}s crossfade`,
     ],
     ['Leave a little more room for the scene.', 'I brought the music down to 40%.', 'volume · 40%'],
     ['Bring the music back up.', 'Back to 60%.', 'volume · 60%'],
-    ['Give the ending more weight.', 'I lifted the music to 75%.', 'volume · 75%'],
+    ['Turn the music up a bit more.', 'I lifted the music to 75%.', 'volume · 75%'],
     ['Try a quicker transition.', 'I halved the crossfade to 0.75 seconds.', 'crossfade · 0.75 s'],
     ['Let the two images linger together.', 'They overlap for two seconds now.', 'crossfade · 2 s'],
-    ['Go back to the original mix.', 'Restored the 1.5 second fade and the music at 60%.', 'restore · mix'],
+    ['Go back to 60% and the first fade.', 'Restored the 1.5s crossfade and music at 60%.', 'restore · mix'],
   ],
 };
 export const historyRows = [

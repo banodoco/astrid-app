@@ -46,7 +46,7 @@ function extendRegistry(base: AssetRegistry): AssetRegistry {
 export function journeySnapshot(base: TimelineConfig, section: number, step: number): TimelineConfig {
   const config = structuredClone(base);
   if (section === 1) return config;
-  const edit = section === 5 ? 6 : section === 4 ? step : 0;
+  const edit = section >= 4 ? step : 0;
   const { volume, fade } = mixAt(edit);
   const tracks = (config.tracks ??= []);
   tracks.push({ id: 'A1', kind: 'audio', label: 'Music' });
@@ -101,9 +101,9 @@ function snapshotKey(section: number, step: number) {
   if (section === 2) return 'music';
   // The wide, portrait and animation previews share an empty source track.
   if (section === 3) return 'sources-' + Math.max(0, step - 2);
-  if (section === 4 && step === 0) return 'sources-5';
-  // The last variation and the finale return to the completed mix.
-  return 'edit-' + (section === 5 || step === 12 ? 6 : step);
+  if (step === 0) return 'sources-5';
+  // The last variation restores the completed mix.
+  return 'edit-' + (step === 12 ? 6 : step);
 }
 
 /** One read-only provider per mount. No editor mutation, history or save path is involved. */

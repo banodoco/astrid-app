@@ -224,9 +224,21 @@ describe('bounded stage passes', () => {
       expect([...view.container.querySelectorAll('article')]).toEqual(cards);
       expect([...view.container.querySelectorAll('path')]).toEqual(paths);
       expect(animate).toHaveBeenCalledTimes(9);
-      // Desktop cards move, so their text drifts in; a phone chip stays put and its title only fades.
-      if (isPhone) expect(animate).toHaveBeenCalledWith([{opacity: 0}, {opacity: 0, offset: .4}, {opacity: 1}], expect.objectContaining({duration: 460}));
-      else expect(animate).toHaveBeenCalledWith([{opacity: 0, translate: '0 4px'}, {opacity: 1, translate: '0 0'}], expect.objectContaining({duration: 720}));
+      if (isPhone) {
+        expect(animate).toHaveBeenCalledWith(
+          [{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0' }],
+          expect.objectContaining({ duration: 276, delay: 184, fill: 'backwards' }),
+        );
+      } else {
+        expect(animate).toHaveBeenCalledWith(
+          [{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }],
+          expect.objectContaining({ duration: 420, delay: 300, fill: 'backwards' }),
+        );
+        expect(animate).toHaveBeenCalledWith(
+          [expect.objectContaining({ opacity: 1 }), expect.objectContaining({ opacity: 0 })],
+          expect.objectContaining({ duration: 300, fill: 'forwards' }),
+        );
+      }
       expect(view.container.querySelectorAll('article > .astrid-callout-outgoing')).toHaveLength(3);
       sample();
       expect(paths[0].getAttribute('data-connector-target')).toBe('transition');
@@ -254,6 +266,12 @@ describe('bounded stage passes', () => {
       expect([...view.container.querySelectorAll<SVGCircleElement>('.astrid-callout-ping')]
         .every(ping => ping.getAttribute('data-astrid-reconnect-pulse') === 'true')).toBe(true);
       view.rerender(<Stage audience="app" />);
+      if (isPhone) {
+        expect(animate).toHaveBeenCalledWith(
+          [{ opacity: 0, translate: '0 -8px' }, { opacity: 1, translate: '0 0' }],
+          expect.objectContaining({ duration: 276, delay: 184, fill: 'backwards' }),
+        );
+      }
       expect(cancel).toHaveBeenCalledTimes(9);
       expect([...view.container.querySelectorAll<SVGCircleElement>('.astrid-callout-ping')]
         .every(ping => ping.getAttribute('data-astrid-reconnect-pulse') === null)).toBe(true);
@@ -263,6 +281,27 @@ describe('bounded stage passes', () => {
       settle();
       expect(view.container.querySelector('[data-layout-moving]')).toBeNull();
       expect(view.container.querySelector('.astrid-callout-outgoing')).toBeNull();
+    } finally { HTMLElement.prototype.animate = original; }
+  });
+
+  it('reverses the phone conversation in place and releases its motion when leaving Home', () => {
+    phone = true;
+    const original = HTMLElement.prototype.animate;
+    const fold = { cancel: vi.fn(), reverse: vi.fn(), onfinish: null };
+    HTMLElement.prototype.animate = function (this: HTMLElement) {
+      return (this.classList.contains('astrid-chat-surface') ? fold : { cancel: vi.fn() }) as unknown as Animation;
+    };
+    try {
+      const view = render(<Stage />);
+      view.container.classList.add('astrid-public-site');
+      settle();
+      view.rerender(<Stage audience="agent" />);
+      expect(view.container.hasAttribute('data-phone-fold')).toBe(true);
+      view.rerender(<Stage audience="app" />);
+      expect(fold.reverse).toHaveBeenCalledOnce();
+      view.rerender(<Stage audience="app" active={false} />);
+      expect(fold.cancel).toHaveBeenCalledOnce();
+      expect(view.container.hasAttribute('data-phone-fold')).toBe(false);
     } finally { HTMLElement.prototype.animate = original; }
   });
 

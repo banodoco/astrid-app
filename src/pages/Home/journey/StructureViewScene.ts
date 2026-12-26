@@ -134,7 +134,8 @@ export function renderStructure(
   function resize({ width, height, ratio }: SceneSize) {
     renderer.setDrawingBufferSize(width, height, ratio);
     camera.aspect = width / height;
-    camera.zoom = Math.min(1, camera.aspect / 1.36);
+    // The SVG trims 24 units at each vertical edge of the 300 × 220 projection.
+    camera.zoom = Math.min(220 / 172, camera.aspect / (300 / 220));
     camera.updateProjectionMatrix();
     if (painted) renderer.render(scene, camera);
   }
@@ -146,12 +147,18 @@ export function renderStructure(
     if (disposed || loaded !== clips.length) return;
     if (now - last < 1000 / 30 - 2) return;
     last = now;
+    // Loading textures is not camera travel. The first draw must match the
+    // SVG even when a worker starts slowly. Resume keeps the previous phase.
+    if (!painted) start = now;
     elapsed = now - start;
-    const phase = ((now - start) * Math.PI) / 4000;
-    const yaw = 0.51 + (Math.sin(phase) * Math.PI) / 10;
-    cursor.position.x = head.position.x = 2.7 * (((now - start) % 6000) / 3000 - 1);
+    // Start at the SVG pose. Open the space between clips as the playhead
+    // passes, then settle back before it wraps without snapping the camera.
+    const sweep = (elapsed % 6000) / 6000;
+    const arc = Math.cos(sweep * 2 * Math.PI);
+    const yaw = 0.51 - 0.12 * (1 - arc);
+    cursor.position.x = head.position.x = 2.7 * (2 * sweep - 1);
     camera.position.set(9.8 * Math.sin(yaw), 3.8, 9.8 * Math.cos(yaw));
-    camera.lookAt(head.position.x * 0.035, 0, 0);
+    camera.lookAt(-2.7 * 0.035 * arc, 0, 0);
     renderer.render(scene, camera);
     if (!painted) {
       painted = true;

@@ -99,7 +99,11 @@ describe('public timeline journey', () => {
       expect(config.tracks).toContainEqual(expect.objectContaining({ id: 'V2', role: 'source', volume: 0 }));
     }
     expect([4, 7, 8, 9].map((step) => snapshot(4, step).clips[3].volume)).toEqual([0.6, 0.4, 0.6, 0.75]);
-    expect(snapshot(4, 6)).toEqual(snapshot(5, 0));
+    // The part of Edit still visible on the way into Vision holds the
+    // selected version, even in the middle of the opening trim.
+    for (let step = 0; step <= 12; step++) {
+      expect(snapshot(5, step)).toEqual(snapshot(4, step));
+    }
     expect(snapshot(4, 12)).toEqual(snapshot(4, 6));
     expect([10, 11, 12].map((step) => snapshot(4, step).clips[2].transition?.duration)).toEqual([
       0.75, 2, 1.5,

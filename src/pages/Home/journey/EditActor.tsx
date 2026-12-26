@@ -1,4 +1,5 @@
 import { beatCuts } from './beatCuts';
+import { delayFor } from './journeyMotion';
 import { MIDDLE_RETIME, SCORE_SECONDS, mixAt } from './journeyTiming';
 import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
@@ -22,6 +23,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       ?.querySelector<HTMLElement>('.astrid-timeline-surface');
     if (!host || !timeline) return;
     cuts.current = cutting ? beatCuts(host) : null;
+    host.style.setProperty('--edit-dwell', delayFor(4, step) + 'ms');
 
     // During a trim the actual clip edge is the cursor's anchor. A separate
     // left transition can start a frame late and freeze there on Pause.
@@ -91,7 +93,8 @@ export function EditActor({ step, paused, reduced }: Props) {
         music: audio.center,
         span,
         score: audio.top + audio.height - first.top,
-        level: audio.top + audio.height * 0.4,
+        // The music strip scales around its centre. Drag its upper edge.
+        level: audio.top + (audio.height * (1 - mixAt(step).volume)) / 2,
       };
       followEdge();
       for (const [name, value] of Object.entries(anchors))

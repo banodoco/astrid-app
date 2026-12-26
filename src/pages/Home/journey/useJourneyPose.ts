@@ -13,7 +13,7 @@ function targets(section: Section, compact: boolean): Record<string, Pose> {
       ? compact
         ? [0.5, 0.76, 0.98, 0.46, 0]
         : [0.5, 0.77, 0.98, 0.4, 0]
-      : [0.5, compact ? 0.596 : 0.65, 0.99, compact ? 0.66 : 0.53, 0];
+      : [0.5, compact ? 0.511 : 0.65, 0.99, compact ? 0.74 : 0.53, 0];
     const y = timeline[1];
     return {
       player: [0.5, y, 0.47, 0.15, 64],
@@ -83,6 +83,11 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
     .multiply(new DOMMatrix(pose))
     .scale(before.width / after.width, before.height / after.height);
   surface.dataset.journeyOrigin = '';
+  // Changing the native rows also changes the poster aspect ratio. Give the
+  // three film frames the scale of this starting pose before the style flush.
+  if (before.section >= 3 && after.section >= 3 && start.m11 > 0 && start.m22 > 0) {
+    surface.style.setProperty('--j-strip-fit', String(start.m22 / start.m11));
+  }
   surface.style.setProperty('--j-pose', start.toString());
   // One style flush at a row change, never a read on every animation frame.
   void getComputedStyle(surface).transform;
@@ -134,6 +139,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       // reads with writes forces layout in the middle of the panel transition.
       const positions: [HTMLElement, string][] = [];
       let inspectorFit: string | undefined;
+      let previewFit: string | undefined;
       let stripFit = 1;
       let stripHeight = 0;
       let strip: StripBox | undefined;
@@ -152,6 +158,10 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           name === 'player' && compact && width > 480
             ? Math.min((width * w) / surface.offsetWidth, sy * 1.65)
             : (width * w) / surface.offsetWidth;
+        if (name === 'player' && section === 2 && window.innerWidth <= 640 && sx > 0 && sy > 0) {
+          const fit = Math.min(sx, sy);
+          previewFit = `${fit / sx} ${fit / sy}`;
+        }
         // The tall hero inspector folds into a short, wide set of tabs.
         // Fit its live contents separately so the labels keep their shape.
         if (name === 'inspector' && window.innerWidth > 640) {
@@ -202,6 +212,9 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       lastStrip.current = strip;
       for (const [surface, transform] of positions) {
         surface.style.setProperty('--j-pose', transform);
+        if (previewFit && surface.classList.contains('astrid-player-surface')) {
+          surface.style.setProperty('--j-preview-fit', previewFit);
+        }
         if (inspectorFit && surface.classList.contains('astrid-inspector-surface')) {
           surface.style.setProperty('--j-inspector-fit', inspectorFit);
         }

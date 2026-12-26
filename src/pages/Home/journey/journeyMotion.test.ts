@@ -1,12 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { conversations, exchangeAt, previousExchange, recentHistory } from './journeyScript';
-import { nextStep, sectionAt, settleDelay, poseDuration } from './journeyMotion';
+import { nextStep, readingPosition, sectionAt, settleDelay, poseDuration } from './journeyMotion';
 
 describe('chapter choreography', () => {
   const tops = [1000, 2450, 3900, 5350];
   it('keeps the previous chapter until a retained page has distinct anchor positions', () => {
     expect(sectionAt([427, 427, 427, 427], 427, 760, false, 1)).toBe(1);
     expect(sectionAt([0, 0, 0, 0], 0, 844, true, 4)).toBe(4);
+  });
+  it('tracks the three reading positions and stops when the whole sheet lifts', () => {
+    const anchors = [220, 1120, 2020, 3820];
+    const sample = (y: number) => readingPosition(anchors, y, 1000);
+    expect(sample(110)).toBe(25);
+    expect(sample(670)).toBe(37.5);
+    expect(sample(1120)).toBe(50);
+    expect(sample(2020)).toBe(75);
+    expect(sample(2420)).toBe(87.5);
+    expect(sample(2820)).toBe(100);
+    expect(sample(3820)).toBe(100);
   });
   it('resolves a flick without running through intermediate poses', () => {
     expect(sectionAt(tops, 5400, 1000, false, 1)).toBe(5);
@@ -16,8 +27,8 @@ describe('chapter choreography', () => {
   it('holds a pose across a small reversal and uses the phone trigger line', () => {
     expect(sectionAt(tops, 1750, 1000, false, 2)).toBe(2);
     expect(sectionAt(tops, 1750, 1000, false, 3)).toBe(3);
-    // The next heading can be in view while the outgoing controls still
-    // belong to the editor. Reverse slightly without changing it again.
+    // Change the example and explanation at the same stop. A small
+    // reversal should not immediately change the selected chapter.
     expect(sectionAt(tops, 2300, 1000, true, 2)).toBe(2);
     expect(sectionAt(tops, 2410, 1000, true, 2)).toBe(3);
     expect(sectionAt(tops, 2370, 1000, true, 3)).toBe(3);
@@ -25,6 +36,22 @@ describe('chapter choreography', () => {
     expect(sectionAt(tops, 4680, 1000, true, 4)).toBe(5);
     expect(sectionAt(tops, 60, 1000, true, 1)).toBe(1);
     expect(sectionAt(tops, 60, 1000, true, 2)).toBe(2);
+  });
+  it('keeps the pinned trigger lines steady while the phone toolbar retracts', () => {
+    const anchors = [122.32, 622.72, 1123.12, 2123.92];
+    for (const height of [556, 640, 556]) {
+      for (const current of [2, 3] as const) {
+        const stop = anchors[current - 1];
+        const next = current === 2 ? 3 : 4;
+        expect(sectionAt(anchors, stop - 25, height, true, current)).toBe(current);
+        expect(sectionAt(anchors, stop - 22, height, true, current)).toBe(next);
+        expect(sectionAt(anchors, stop - 60, height, true, next)).toBe(current);
+        expect(sectionAt(anchors, stop - 55, height, true, next)).toBe(next);
+        expect(sectionAt(anchors, stop, height, true, current)).toBe(next);
+      }
+    }
+    expect(sectionAt(anchors, anchors[3] - 400, 556, true, 4)).toBe(4);
+    expect(sectionAt(anchors, anchors[3] - 400, 640, true, 4)).toBe(5);
   });
   it('lets a stacked landscape hero scroll to its bottom before the first demo', () => {
     expect(sectionAt(tops, 485, 390, true, 1, 485)).toBe(1);

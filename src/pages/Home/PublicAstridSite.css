@@ -105,6 +105,29 @@
   animation: astrid-room-fade-in 220ms ease-out both; mix-blend-mode: normal;
 }
 
+/* The last sheet of Home remains mounted behind /vision. Use that
+   visible chapter as the cue on both trips, keeping the hero's own
+   shared captures and the saved scroll and focus entirely independent. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes astrid-finale-turn {
+    from {
+      clip-path: var(--astrid-finale-edge, inset(100% 0 0 round 50% 50% 0 0 / 6% 6% 0 0));
+      translate: 0 var(--astrid-finale-lift, 18px);
+    }
+    to {
+      clip-path: inset(0 round 0);
+      translate: 0 0;
+    }
+  }
+  :root[data-astrid-page-transition-style="crossfade"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
+    animation: astrid-finale-turn 520ms cubic-bezier(.5, 0, .15, 1) both;
+  }
+  :root[data-astrid-page-transition="home"][data-astrid-page-transition-style="crossfade"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
+    --astrid-finale-edge: inset(0 0 100% round 0 0 50% 50% / 0 0 6% 6%);
+    --astrid-finale-lift: -18px;
+  }
+}
+
 /* Keep just the visible mink shared on a scrolled desktop return. Retained
    Home must not acquire the same name before the navigation commit. */
 :root[data-astrid-page-transition-style="brand"] .astrid-vision .astrid-vision-brand img,

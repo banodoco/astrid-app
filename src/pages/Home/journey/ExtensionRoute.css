@@ -126,20 +126,22 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-live='true'] .j-analysis-route path {
-    --j-direction: -1;
-    animation: j-connect 0.52s var(--j-ease) 1.28s backwards;
+    --j-wire-direction: -1;
+    animation: j-connect-port 440ms var(--j-ease) 110ms backwards;
   }
   [data-live='true'] [data-example='1'] .j-runtime b {
-    animation: j-rise 0.42s var(--j-rise) 1.64s both;
+    transform-origin: right center;
+    animation: j-socket 240ms var(--j-rise) 410ms backwards;
   }
   [data-live='true'] [data-example='2'] .j-runtime b {
-    animation: j-seat 0.68s var(--j-ease) 0.62s both;
+    animation: j-seat 480ms var(--j-ease) 520ms backwards;
   }
   [data-live='true'] .j-model-route path {
-    animation: j-connect 0.72s var(--j-ease) 1.18s backwards;
+    animation: j-connect-port 680ms var(--j-ease) 1020ms backwards;
   }
   [data-live='true'] .j-model-route span {
-    animation: j-stamp 0.36s var(--j-rise) 1.82s both;
+    animation: j-socket 260ms var(--j-rise) 1650ms backwards;
+    transform-origin: right center;
   }
   [data-live='true'] .j-model-route span::after {
     content: '';
@@ -151,19 +153,31 @@
     image-rendering: pixelated;
     background: center / contain no-repeat;
     opacity: 0;
-    animation: j-model-spark 0.32s steps(1) 2.08s;
+    animation: j-model-spark 0.32s steps(1) 1.93s;
   }
 }
 @keyframes j-seat {
   from {
     translate: 24px 0;
-    opacity: 0;
+    clip-path: inset(0 100% 0 0 round 5px);
+  }
+  to {
+    clip-path: inset(0 round 5px);
   }
 }
-@keyframes j-connect {
+@keyframes j-socket {
+  from {
+    clip-path: inset(0 0 0 100% round 5px);
+    scale: 0.88 1;
+  }
+  to {
+    clip-path: inset(0 round 5px);
+  }
+}
+@keyframes j-connect-port {
   from {
     stroke-dasharray: 1;
-    stroke-dashoffset: var(--j-direction, 1);
+    stroke-dashoffset: var(--j-wire-direction, 1);
   }
   to {
     stroke-dasharray: 1;

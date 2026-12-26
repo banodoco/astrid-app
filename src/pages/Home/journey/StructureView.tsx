@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import first from '../light-study-assets/first-light-thumb.webp?url';
-import middle from '../light-study-assets/passing-shapes-thumb.webp?url';
+import middle from './passing-shapes-2s.webp?url';
 import last from '../light-study-assets/quiet-finish-thumb.webp?url';
 
 import { waveformPath } from './journeyTiming';

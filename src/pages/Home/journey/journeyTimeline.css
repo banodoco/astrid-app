@@ -54,7 +54,7 @@
     --still: url('../light-study-assets/first-light-thumb.webp');
   }
   [data-action-id='light-study-02'] {
-    --still: url('../light-study-assets/passing-shapes-thumb.webp');
+    --still: url('./passing-shapes-2s.webp');
   }
   [data-action-id='light-study-03'] {
     --still: url('../light-study-assets/quiet-finish-thumb.webp');
@@ -75,6 +75,23 @@
     /* Keep whole frames in the strip, even mid-trim. If only one fits,
        it stays centered against the paper tone of Light study. */
     background: var(--still) center / auto 100% space no-repeat #f8f5ee;
+  }
+  /* Passing shapes moves from separation to overlap. The original film
+     supplies three stills at 2, 5 and 8 seconds, all within the 9 s trim.
+     The clip has 8px of row gutters and the strip has 21px of insets.
+     Keep the first view alone until two whole frames fit, then replace
+     the two ends of the repeating middle strip, even during a drag. */
+  @supports (width: round(down, 100%, 1px)) {
+    [data-action-id='light-study-02']::after {
+      --frame-width: calc((var(--j-row-height, 52px) - 29px) * 360 / 203);
+      --whole: round(down, 100%, var(--frame-width));
+      --pair: clamp(0px, var(--whole) - var(--frame-width), var(--frame-width));
+      background:
+        var(--still) left center / var(--pair) 100% no-repeat,
+        url('./passing-shapes-8s.webp') right center / var(--pair) 100% no-repeat,
+        url('./passing-shapes-5s.webp') center / var(--pair) 100% space no-repeat,
+        var(--still) center / auto 100% space no-repeat #f8f5ee;
+    }
   }
   [data-action-id|='light-study']::after {
     width: calc((100% - 4px) / var(--j-strip-fit, 1));

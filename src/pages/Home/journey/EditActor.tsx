@@ -1,5 +1,5 @@
 import { beatCuts } from './beatCuts';
-import { SCORE_SECONDS, mixAt } from './journeyTiming';
+import { MIDDLE_RETIME, SCORE_SECONDS, mixAt } from './journeyTiming';
 import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import './EditActor.css';
@@ -151,7 +151,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       {step >= 5 && (
         <>
           <div className="j-stretch">
-            <span>0.6×</span>
+            <span>{MIDDLE_RETIME.speed}×</span>
           </div>
           <div className="j-crossfade" />
         </>

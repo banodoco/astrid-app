@@ -10,7 +10,7 @@ import {
 import { AudioLines, Cpu, History, MousePointer2 } from 'lucide-react';
 import { type Countdown, historyDelay, runCountdown } from './journeyMotion';
 import { icons, recentHistory } from './journeyScript';
-import { JOURNEY_DOWNBEATS, waveformPath, mixAt } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, waveformPath, mixAt } from './journeyTiming';
 import type { Director } from './useJourneyDirector';
 import { StructureView } from './StructureView';
 import structureSource from './StructureViewScene.ts?raw';
@@ -247,7 +247,7 @@ function Edit({ d }: { d: Director }) {
       <div className="j-caption">
         {step < 5
           ? 'Editing Light study · 5 lake sources kept intact'
-          : `0.6× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
+          : `${MIDDLE_RETIME.speed}× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
       </div>
     </div>
   );

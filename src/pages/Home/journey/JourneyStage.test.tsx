@@ -63,11 +63,24 @@ describe('changing illustrations', () => {
       expect(container.querySelector('#edit .j-request')).toBe(request);
       expect(container.querySelector('#edit .j-thinking')).toBeNull();
       // Reserve exactly the same reply space throughout the handoff.
-      expect(reply()).toHaveTextContent('Closed the gap. It runs 26 seconds now.');
+      expect(reply()).toHaveTextContent('Closed the gap. That’s 26s of video.');
       expect(reply()).toHaveAttribute('aria-hidden', String(step < 2));
     }
     rerender(view(3));
     expect(container.querySelector('#edit .j-thinking')).toBeTruthy();
+  });
+
+  it('makes the retime legible alongside the speed on the timeline', () => {
+    const director = frame(4, { step: 5, settled: true });
+    const { container } = render(
+      <>
+        <JourneyStory director={director} />
+        <JourneyStage director={director} />
+      </>,
+    );
+    expect(container.querySelector('#edit .j-reply')).toHaveTextContent('I stretched 9s of footage to 15s.');
+    expect(container.querySelector('#edit .j-chip')).toHaveTextContent('0.6× · 1.5s crossfade');
+    expect(container.querySelector('.j-edit .j-caption')).toHaveTextContent('0.6× Passing shapes');
   });
 
   it('keeps the previous history through a paused drag, a slide and the three cuts', () => {
@@ -95,10 +108,10 @@ describe('changing illustrations', () => {
     advance(819);
     expect(latest()).toBe('You · trimmed First light');
     advance(1);
-    expect(latest()).toBe('Astrid · moved Passing shapes');
+    expect(latest()).toBe('Astrid · moved two shots left');
     rerender(view(3));
     advance(1999);
-    expect(latest()).toBe('Astrid · moved Passing shapes');
+    expect(latest()).toBe('Astrid · moved two shots left');
     advance(1);
     expect(latest()).toBe('Astrid · synced all 3 shots');
   });
@@ -109,7 +122,7 @@ describe('changing illustrations', () => {
     rerender(<JourneyStage director={frame(5)} />);
     const outgoing = container.querySelector('[data-leaving="true"] .j-history');
     expect(outgoing).toHaveTextContent('You · trimmed First light');
-    expect(outgoing).not.toHaveTextContent('Astrid · moved Passing shapes');
+    expect(outgoing).not.toHaveTextContent('Astrid · moved two shots left');
   });
 
   it('drops pending history on replay or when switching to a finished edit', () => {

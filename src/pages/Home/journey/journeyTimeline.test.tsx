@@ -63,6 +63,16 @@ describe('public timeline journey', () => {
     }
   });
 
+  it('keeps nine source seconds for the fifteen-second middle shot without shortening the score', () => {
+    const arranged = journeySnapshot(base.timeline, 4, 2);
+    expect(arranged.clips[3]).toMatchObject({ at: 0, to: 28 });
+    const beat = journeySnapshot(base.timeline, 4, 3).clips[1];
+    const slowed = journeySnapshot(base.timeline, 4, 5).clips[1];
+    expect(beat).toMatchObject({ at: 7, from: 0, to: 12 });
+    expect(slowed).toMatchObject({ at: 7, from: 0, to: 9, speed: 0.6, asset: beat.asset });
+    expect(getClipDurationInFrames(slowed, 30)).toBe(15 * 30);
+  });
+
   it('leaves a different public example on its own media and provider', async () => {
     const session = createJourneySession(REPLACEMENT_PUBLIC_EXAMPLE);
     expect(session.example).toBe(REPLACEMENT_PUBLIC_EXAMPLE);

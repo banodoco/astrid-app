@@ -1,6 +1,6 @@
 import { Box, AudioLines, Cpu } from 'lucide-react';
 import { lastStep } from './journeyMotion';
-import { ARRANGED_SECONDS } from './journeyTiming';
+import { ARRANGED_SECONDS, MIDDLE_RETIME, mixAt } from './journeyTiming';
 import type { Chapter } from './JourneyContext';
 
 export const chapters = [
@@ -22,6 +22,7 @@ export const chapters = [
 ];
 export const examples = ['3D view', 'Beat-sync', 'New model'];
 export const icons = [Box, AudioLines, Cpu];
+const { sourceSeconds, speed } = MIDDLE_RETIME;
 export const conversations = {
   2: [
     ['Add a 3D view of the edit.', 'I added a view that shows each cut in space.', 'Panels'],
@@ -44,7 +45,7 @@ export const conversations = {
   4: [
     [
       "I'll shorten the opening. Close the gap behind me.",
-      'Closed the gap. It runs ' + ARRANGED_SECONDS + ' seconds now.',
+      `Closed the gap. That’s ${ARRANGED_SECONDS}s of video.`,
       'arrange · 3 clips',
     ],
     [
@@ -54,8 +55,8 @@ export const conversations = {
     ],
     [
       'Slow the middle scene and crossfade into the last frame.',
-      'Slowed to 0.6× with a 1.5s crossfade.',
-      'retime · crossfade',
+      `I stretched ${sourceSeconds}s of footage to ${sourceSeconds / speed}s.`,
+      `${speed}× · ${mixAt(5).fade}s crossfade`,
     ],
     ['Leave a little more room for the scene.', 'I brought the music down to 40%.', 'volume · 40%'],
     ['Bring the music back up.', 'Back to 60%.', 'volume · 60%'],
@@ -67,7 +68,7 @@ export const conversations = {
 };
 export const historyRows = [
   'You · trimmed First light',
-  'Astrid · moved Passing shapes',
+  'Astrid · moved two shots left',
   'Astrid · synced all 3 shots',
   'You · lowered the music',
   'Astrid · slowed Passing shapes',

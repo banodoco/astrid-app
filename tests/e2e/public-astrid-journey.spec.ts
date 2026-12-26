@@ -305,6 +305,19 @@ test('a reduced-motion Edit link waits for the real clips before anchoring its a
     return Math.abs(clip.getBoundingClientRect().left - edge);
   });
   expect(gap).toBeLessThan(1.5);
+  // Passing shapes has to stay distinct from A quiet finish. Its first,
+  // middle and last stills share a footprint derived from the native row.
+  const strip = await page.locator('[data-action-id="light-study-02"]').evaluate((clip) => {
+    const stills = getComputedStyle(clip, '::after');
+    const height = parseFloat(stills.height);
+    return {
+      inset: parseFloat(stills.getPropertyValue('--j-row-height')) - height,
+      frames: new Set(stills.backgroundImage.match(/url\([^)]*\)/g)).size,
+      adaptive: CSS.supports('width', 'round(down, 100%, 1px)'),
+    };
+  });
+  expect(strip.inset).toBe(29);
+  expect(strip.frames).toBe(strip.adaptive ? 3 : 1);
 });
 
 test.describe('live trim playback', () => {
@@ -390,8 +403,8 @@ test.describe('live trim playback', () => {
     await page.locator('#edit').getByRole('button', { name: 'Resume', exact: true }).click();
     await expect.poll(async () => (await measure()).width).toBeCloseTo(first.destination, 1);
     await expect(history).toContainText('You · trimmed First light');
-    await expect(history).toContainText('Astrid · moved Passing shapes');
-    await expect(reply).toHaveText(/Closed the gap/);
+    await expect(history).toContainText('Astrid · moved two shots left');
+    await expect(reply).toHaveText(/Closed the gap. That’s 26s of video/);
     await expect(reply).toBeVisible();
     const opening = await clip.boundingBox();
     const next = await page.locator('[data-action-id="light-study-02"]').boundingBox();
@@ -1038,6 +1051,7 @@ test('the soundtrack is opt-in and stops when the edit leaves the screen', async
   await expect(audio).not.toHaveAttribute('src');
   expect(soundtrackRequests).toEqual([]);
   await expect(edit.locator('.j-soundtrack')).toContainText('cuts at 7 and 19 seconds');
+  await expect(edit.locator('.j-soundtrack')).toContainText('first 9 seconds of the middle shot at 0.6×');
   await expect(edit.locator('.j-soundtrack')).toContainText('second cut to 22 seconds');
   await edit.getByRole('button', { name: /beat at 19 seconds/ }).click();
   await expect.poll(() => soundtrackRequests.length).toBeGreaterThan(0);

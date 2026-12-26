@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Play } from 'lucide-react';
 import { followScore } from './followScore';
 import { useJourney } from './JourneyContext';
-import { JOURNEY_DOWNBEATS, MUSIC_URL, SCORE_SECONDS } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, MUSIC_URL, SCORE_SECONDS } from './journeyTiming';
 
 interface SoundtrackProps {
   active: boolean;
@@ -84,8 +84,9 @@ export function Soundtrack({ active, onPlay, onCompare }: SoundtrackProps) {
     <div className="j-soundtrack">
       <strong>Compare the second cut</strong>
       <p>
-        Beat-sync places cuts at 7 and 19 seconds and ends the picture at 27. Slowing the middle shot moves
-        the second cut to 22 seconds. You extend the ending to 28.
+        Beat-sync places cuts at 7 and 19 seconds and ends the picture at 27. Playing the first{' '}
+        {MIDDLE_RETIME.sourceSeconds} seconds of the middle shot at {MIDDLE_RETIME.speed}× moves the second
+        cut to 22 seconds. You extend the ending to 28.
       </p>
       <div className="j-cuts" role="group" aria-label="Show an edit on the timeline">
         <button

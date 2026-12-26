@@ -471,6 +471,9 @@
   line-height: 1.4;
   animation: j-rise 0.55s var(--j-rise) both;
 }
+.j-turn p {
+  text-wrap: balance;
+}
 .j-turn p,
 .j-history p {
   margin: 0;

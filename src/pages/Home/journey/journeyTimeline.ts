@@ -4,6 +4,7 @@ import { createPublicAstridDataProvider, type PublicAstridExampleBundle } from '
 import {
   ARRANGED_SECONDS,
   JOURNEY_DOWNBEATS,
+  MIDDLE_RETIME,
   MUSIC_SHA256,
   MUSIC_URL,
   SCORE_SECONDS,
@@ -86,8 +87,8 @@ export function journeySnapshot(base: TimelineConfig, section: number, step: num
   }
   if (edit >= 5) {
     // Nine source seconds stretch to fifteen. The incoming fade supplies its own pre-roll.
-    middle.speed = 0.6;
-    middle.to = 9;
+    middle.speed = MIDDLE_RETIME.speed;
+    middle.to = MIDDLE_RETIME.sourceSeconds;
     last.at = middle.at + middle.to / middle.speed;
     last.from = edit >= 6 ? 2 : 3;
     last.transition = { type: 'crossfade', duration: fade };

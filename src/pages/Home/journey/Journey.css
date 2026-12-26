@@ -125,10 +125,11 @@
     0 8px 0 var(--astrid-line),
     0 23px 34px #1c0c0066;
 }
-/* The stack is the only pose that puts all four live layers in motion. */
+/* The stack stays live. Release the extra layers once Generate or Edit settles. */
 @media (prefers-reduced-motion: no-preference) and (min-width: 1100px) {
-  .astrid-public-site[data-journey='2'] .astrid-surface {
-    will-change: transform;
+  .astrid-public-site[data-journey='2'] .astrid-surface,
+  .astrid-public-site:is([data-journey='3'], [data-journey='4'])[data-journey-settled='false'] .astrid-surface {
+    will-change: transform, opacity;
   }
 }
 .astrid-public-site[data-journey='2'][data-audience] .astrid-surface,

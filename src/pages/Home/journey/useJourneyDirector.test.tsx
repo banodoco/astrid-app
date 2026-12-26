@@ -16,6 +16,7 @@ function setupDirector() {
   const session = {
     getSnapshot: () => ({ phone: false, reducedMotion: false }),
     setScrollProgress: vi.fn(),
+    changesThemeAt: vi.fn().mockReturnValue(false),
   } as unknown as PublicAstridSkySession;
   return { root, session };
 }
@@ -77,6 +78,44 @@ describe('chapter playback time', () => {
     advance(32);
     expect(bounds).toHaveBeenCalledOnce();
     expect(view.result.current).toMatchObject({ section: 2, step: 0 });
+    view.unmount();
+  });
+
+  it('approaches twilight only on the way into a different reading palette', () => {
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 1000);
+    const { root, session } = setupDirector();
+    const view = renderHook(({ reduced }) => useJourneyDirector(root, session, true, reduced, true), {
+      initialProps: { reduced: false },
+    });
+    advance(32);
+    const scroll = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      return [view.result.current.section, root.current.hasAttribute('data-twilight')];
+    };
+
+    // The light holds through the first handoff. The next one changes it.
+    expect(scroll(400)).toEqual([2, false]);
+    expect(scroll(800)).toEqual([3, false]);
+    vi.mocked(session.changesThemeAt).mockReturnValue(true);
+    expect(scroll(1000)).toEqual([3, false]);
+    expect(scroll(1290)).toEqual([3, true]);
+    expect(session.changesThemeAt).toHaveBeenLastCalledWith(2 / 3);
+    expect(scroll(1290)).toEqual([3, true]);
+    expect(scroll(1260)).toEqual([3, false]);
+    expect(scroll(1390)).toEqual([3, true]);
+    expect(scroll(1700)).toEqual([4, false]);
+    expect(scroll(1500)).toEqual([4, true]);
+    expect(session.changesThemeAt).toHaveBeenLastCalledWith(1 / 3);
+    expect(scroll(1460)).toEqual([3, false]);
+
+    expect(scroll(1510)).toEqual([3, true]);
+    view.rerender({ reduced: true });
+    expect(root.current.hasAttribute('data-twilight')).toBe(false);
+    expect(scroll(1530)).toEqual([3, false]);
+    expect(scroll(3100)).toEqual([5, false]);
     view.unmount();
   });
 
@@ -146,8 +185,9 @@ describe('chapter playback time', () => {
     const trim = transition(clip, 'width');
     const cursor = transition(stage, 'left');
     const palette = transition(stage, 'color');
+    const sky = transition(stage, '--j-phase');
     const surface = transition(timeline, 'transform');
-    root.current.getAnimations = () => [trim, cursor, palette, surface] as unknown as Animation[];
+    root.current.getAnimations = () => [trim, cursor, palette, sky, surface] as unknown as Animation[];
     const view = renderHook(({ active }) => useJourneyDirector(root, session, active, false, true), {
       initialProps: { active: true },
     });
@@ -158,6 +198,7 @@ describe('chapter playback time', () => {
     expect(trim.pause).toHaveBeenCalledOnce();
     expect(cursor.pause).toHaveBeenCalledOnce();
     expect(palette.pause).not.toHaveBeenCalled();
+    expect(sky.pause).not.toHaveBeenCalled();
     expect(surface.pause).not.toHaveBeenCalled();
     view.rerender({ active: true });
     expect(trim.play).toHaveBeenCalledOnce();

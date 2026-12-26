@@ -133,6 +133,7 @@ export interface PublicAstridSkySession {
   setSettings: (settings: PublicAstridSkySettings) => void;
   patchSettings: (patch: Partial<PublicAstridSkySettings>) => void;
   setScrollProgress: (progress: number, section: number) => void;
+  changesThemeAt: (section: number) => boolean;
   setManualHours: (hours: number) => void;
   setNow: () => void;
   startHomeReplay: (onEnd?: () => void) => boolean;
@@ -345,13 +346,22 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
 
   let arc: { from: number; span: number; times: PublicAstridSunTimes } | null = null;
   let scroll: { progress: number; section: number; palette: PublicAstridSkyPalette } | null = null;
+  // Preview a chapter on the same solar arc as the picture. The displayed
+  // ink belongs to the current chapter, even when the sun is already ahead.
+  const darknessAt = (section: number) => {
+    if (!arc) return snapshot.darkness;
+    return skyState(wrapHours(arc.from + section * arc.span), arc.times).night;
+  };
+  const changesThemeAt = (section: number) => {
+    if (!arc || !scroll || settings.hours !== null || replay || paletteTarget?.owner === 'vision') return false;
+    return themeForDarkness(darknessAt(section)) !== scroll.palette.theme;
+  };
   const applyScroll = () => {
     if (!scroll || settings.hours !== null || replay || paletteTarget?.owner === 'vision') return;
     if (!arc) {
       const from = zonedHours(snapshot.date, snapshot.location.timeZone);
       arc = { from, times: snapshot.times, span: journeyHoursSpan(from, snapshot.times) };
-      const paletteHours = wrapHours(from + scroll.section * arc.span);
-      scroll.palette = skyPalette(skyState(paletteHours, arc.times).night);
+      scroll.palette = skyPalette(darknessAt(scroll.section));
     }
     const hours = wrapHours(arc.from + scroll.progress * arc.span);
     const state = skyState(hours, arc.times);
@@ -423,10 +433,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     if (paletteTarget?.owner === 'vision' || (scroll?.progress === progress && scroll.section === section)) return;
     const boundary = scroll?.section !== section;
     let palette = scroll?.palette ?? snapshot.palette;
-    if (boundary && arc) {
-      const hours = wrapHours(arc.from + section * arc.span);
-      palette = skyPalette(skyState(hours, arc.times).night);
-    }
+    if (boundary && arc) palette = skyPalette(darknessAt(section));
     scroll = { progress, section, palette };
     if (settings.hours !== null || replay) return;
     // Reuse clock, solar geometry, cloud anchor and moon phase on the scroll path.
@@ -638,6 +645,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     setSettings,
     patchSettings,
     setScrollProgress,
+    changesThemeAt,
     setManualHours,
     setNow,
     startHomeReplay,

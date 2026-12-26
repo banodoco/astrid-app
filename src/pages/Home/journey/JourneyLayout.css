@@ -535,6 +535,8 @@
     display: block;
   }
   .j-caption {
+    /* The lower edge of the strip is at 92.6% of the phone illustration. */
+    top: min(100%, calc(93% + 14px));
     font: 11px system-ui;
   }
   .j-finale {
@@ -567,7 +569,7 @@
     height: calc(var(--j-height) + 32px);
     background: var(--astrid-paper);
     /* Keep scrolling dialogue behind the caption. Fade only in the gutter. */
-    mask-image: linear-gradient(to bottom, black calc(var(--j-height) + 8px), transparent);
+    mask-image: linear-gradient(to bottom, black calc(var(--j-height) + 16px), transparent);
     z-index: -1;
   }
   .j-tabs button {
@@ -616,10 +618,6 @@
   .astrid-public-site[data-journey] .astrid-landing-grid {
     clip-path: inset(0 -48px 0);
     transition: clip-path 780ms var(--j-ease);
-  }
-  .astrid-public-site[data-journey] .astrid-landing-grid:before {
-    --j-paper: var(--astrid-paper);
-    transition: --j-paper var(--j-twilight);
   }
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:before {
     background-color: var(--j-paper);

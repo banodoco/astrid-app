@@ -33,6 +33,31 @@ describe('journey sky', () => {
     expect(journeyHoursSpan(3, { sunrise: -0.01, sunset: 24.01 })).toBe(12);
   });
 
+  it('previews the next theme from the held arc without advancing the sky', () => {
+    const session = createSession();
+    setJourneySky(session, 1 / 48, 0);
+    const controls = vi.fn();
+    const raster = vi.fn();
+    session.subscribeControls(controls);
+    session.subscribeRaster(raster);
+    const original = session.getSnapshot();
+    expect(session.changesThemeAt(1 / 3)).toBe(false);
+    expect(session.changesThemeAt(2 / 3)).toBe(true);
+    expect(session.getSnapshot()).toBe(original);
+    expect(controls).not.toHaveBeenCalled();
+    expect(raster).not.toHaveBeenCalled();
+
+    // It is still noon in the picture, but the chapter has night ink.
+    setJourneySky(session, 1 / 48, 2 / 3);
+    expect(session.changesThemeAt(1 / 3)).toBe(true);
+    expect(session.changesThemeAt(1)).toBe(false);
+    session.setManualHours(12);
+    expect(session.changesThemeAt(1)).toBe(false);
+    setJourneySky(session, 0);
+    expect(session.changesThemeAt(1)).toBe(false);
+    session.destroy();
+  });
+
   it('updates the raster once per step and the reading palette only at boundaries', () => {
     const session = createSession();
     const home = document.createElement('main');

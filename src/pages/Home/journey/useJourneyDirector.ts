@@ -65,7 +65,8 @@ export function useJourneyDirector(
     let lastY = 0;
     let dirty = false;
     let resizing = false;
-    const grid = root.current.querySelector<HTMLElement>('.astrid-landing-grid');
+    const page = root.current;
+    const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function read() {
       frame = 0;
@@ -83,12 +84,26 @@ export function useJourneyDirector(
       const y = window.scrollY;
       // Preserve the fraction we asked for while the browser is still at
       // that pixel. WebKit rounds down, so repeated resizes would drift up.
-      if (Math.abs(y - lastY) >= 1) lastY = y;
+      const travel = y - lastY;
+      if (Math.abs(travel) >= 1) lastY = y;
       const phone = window.innerWidth < 1100;
       const next = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow);
       const progress = Math.max(0, Math.min(1, (y - tops[0]) / Math.max(1, tops[3] - tops[0])));
       const boundary = Math.max(0, next - 2) / 3;
       const sky = phone || reduced ? boundary : progress;
+
+      // Approach dusk or dawn on the way into a change of ink. Look ahead
+      // along the existing chapter thresholds. A reversal can turn back
+      // immediately and a flick never has to wait for a color animation.
+      if (next !== current.current || resized) {
+        page.removeAttribute('data-twilight');
+      } else if (!reduced && next > 1 && Math.abs(travel) >= 1) {
+        const ahead = y + Math.sign(travel) * height * 0.42;
+        const target = sectionAt(tops, ahead, height, phone, next, heroOverflow);
+        const approaching = target > 1 && target !== next && session.changesThemeAt((target - 2) / 3);
+        page.toggleAttribute('data-twilight', approaching);
+      }
+
       // The phone's sky jumps to its final state before the mink is in view.
       // Let her look up as the visitor reaches the bottom. A little reversal
       // or a moving address bar shouldn't play the gesture twice.
@@ -218,6 +233,7 @@ export function useJourneyDirector(
       window.removeEventListener('resize', measure);
       window.removeEventListener('hashchange', navigate);
       cancelAnimationFrame(frame);
+      page.removeAttribute('data-twilight');
       setJourneySky(session, 0);
     };
   }, [root, session, active, reduced]);
@@ -250,7 +266,10 @@ export function useJourneyDirector(
     const animations = root.current.getAnimations({ subtree: true }).filter((animation) => {
       // The reading palette must stay with the sky even when a visitor
       // presses Pause during the transition between day and night.
-      if ('transitionProperty' in animation && animation.transitionProperty === 'color') return false;
+      if ('transitionProperty' in animation) {
+        const { transitionProperty } = animation;
+        if (transitionProperty === 'color' || transitionProperty === '--j-phase') return false;
+      }
       const target = (animation.effect as KeyframeEffect | null)?.target;
       // The clip boxes live in the original editor, outside the illustration.
       // Freeze the trim and the pointer together.

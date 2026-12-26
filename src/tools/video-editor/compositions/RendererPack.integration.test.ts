@@ -59,7 +59,9 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     const ready = await Promise.race([
       iterator.next(),
       new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`Real CR-6 host did not become ready:\n${diagnostics}`)), 180_000);
+        // CPU-only joined-proof venue: preparing the film (Remotion render plus
+        // the python element) takes ~200 s here, past the old 180 s default.
+        deadline = setTimeout(() => reject(new Error(`Real CR-6 host did not become ready:\n${diagnostics}`)), 420_000);
         child!.once('error', reject);
       }),
     ]).finally(() => { if (deadline) clearTimeout(deadline); });
@@ -167,4 +169,4 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     if (child) await stopChild(child);
     await rm(root, { recursive: true, force: true });
   }
-}, 300_000);
+}, 600_000);

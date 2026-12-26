@@ -454,7 +454,7 @@ const AstridAnimationPreviewSequence: FC<{
     ? resolveHostComponent(host, ref)
     : undefined;
   const { from, effectiveDuration } = clipSequenceTiming(clip, fps, predecessor);
-  if (!Component) return null;
+  if (!ref || !Component) return null;
   return (
     <Sequence
       key={clip.id}

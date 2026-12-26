@@ -17,6 +17,7 @@ import {
   type RefCallback,
   type RefObject,
 } from 'react';
+import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { useOwnedResourceDisposal } from '@/tools/video-editor/hooks/useOwnedResourceDisposal.ts';
 import type {
   PanelLifecycle,

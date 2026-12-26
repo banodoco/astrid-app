@@ -292,6 +292,9 @@ export function createSavedLayouts(registry: PanelSlotRegistryApi, options?: Sav
         order: panel.order ?? order,
         sizeClass: panel.sizeClass,
         sizeBox: panel.sizeBox,
+        // A saved layout restores placement and visibility, not a DOM node: the
+        // mount point that existed at save time is gone by the time it applies.
+        slotNode: null,
       }))),
     });
   }

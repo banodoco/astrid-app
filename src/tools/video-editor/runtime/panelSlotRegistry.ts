@@ -142,6 +142,7 @@ export interface PanelSlotRegistryApi {
   previewRef(panelId: string): RefObject<PreviewHandle>;
   playerContainerRef(panelId: string): RefObject<HTMLDivElement>;
   /** The panel's persistent host node, created on first call; null if destroyed. */
+  hostNode(panelId: string): HTMLDivElement | null;
   /** React ref callback for the panel's layout slot; re-parents by DOM move. */
   slotRef(panelId: string): RefCallback<HTMLDivElement>;
   /**

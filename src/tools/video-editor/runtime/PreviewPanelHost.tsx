@@ -101,7 +101,7 @@ export function PreviewPanelHost({ panelId, compact = false, touchChrome = false
     <HostContributionErrorBoundary
       contributionId={panelId}
       kind="panel"
-      fallbackContainer={surface.portal.containerInfo as Element | null}
+      fallbackContainer={surface.container ?? null}
       hostRecovery
       onError={() => setFailedPortal(surface.portal)}
       onRecover={() => setFailedPortal(null)}

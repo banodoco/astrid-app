@@ -857,13 +857,15 @@ describe('VideoEditorProvider', () => {
     const exporter = { render: vi.fn() };
     let runtime!: ReturnType<typeof useVideoEditorRuntime>;
     function Capture() { runtime = useVideoEditorRuntime(); return null; }
-    const view = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
-      <EditorRuntimeProvider astridElementHost={fixtureAstridElementHost} dataProvider={provider} timelineId="scoped-timeline" hostServices={services}
+    const client = new QueryClient();
+    const editor = (host: VideoEditorScopedServices) => <QueryClientProvider client={client}><MemoryRouter>
+      <EditorRuntimeProvider astridElementHost={fixtureAstridElementHost} dataProvider={provider} timelineId="scoped-timeline" hostServices={host}
         runtime={{ assetResolver: provider, exporter, hostContext: { projectId: 'scoped-project' } }}
         onSaveStatusChange={onSaveStatusChange}>
         <Capture />
       </EditorRuntimeProvider>
-    </MemoryRouter></QueryClientProvider>);
+    </MemoryRouter></QueryClientProvider>;
+    const view = render(editor(services));
     await waitFor(() => expect(services.agentChat.registerTimeline).toHaveBeenCalledWith(expect.objectContaining({
       projectId: 'scoped-project', projectSlug: 'scoped-slug', timelineId: 'scoped-timeline',
     })));
@@ -881,6 +883,13 @@ describe('VideoEditorProvider', () => {
     expect(runtime.telemetry).toBe(services.telemetry);
     expect(runtime.exporter).toBe(exporter);
     expect(onSaveStatusChange).toHaveBeenCalled();
+    // Host projections can refresh without changing editor ownership.
+    const { instanceScope, agentSelectionOwner } = runtime;
+    const shots = { ...services.shots, canonicalThumbnailUrls: new Map([['occurrence-1', 'latest.png']]) };
+    view.rerender(editor({ ...services, scope: { ...services.scope }, shots }));
+    await waitFor(() => expect(runtime.shots).toBe(shots));
+    expect(runtime.instanceScope).toBe(instanceScope);
+    expect(runtime.agentSelectionOwner).toBe(agentSelectionOwner);
     view.unmount();
     expect(services.agentChat.unregisterTimeline).toHaveBeenCalled();
   });

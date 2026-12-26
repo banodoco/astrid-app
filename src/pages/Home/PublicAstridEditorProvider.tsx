@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useInRouterContext } from 'react-router-dom';
-import { EditorRuntimeProvider } from '@/tools/video-editor/contexts/EditorRuntimeProvider.tsx';
+import { EditorRuntimeRoot } from '@/tools/video-editor/contexts/EditorRuntimeRoot.tsx';
 import { PublicPreviewMediaFailureProvider } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { createVideoEditorEffectCatalog } from '@/tools/video-editor/lib/effect-catalog.ts';
 import { createVideoEditorSequenceComponentCatalog } from '@/tools/video-editor/lib/sequence-component-catalog.ts';
@@ -51,7 +51,7 @@ export function PublicAstridEditorProvider({
   const [preferNativeVideo] = useState(needsNativeVideoPreview);
   const hasRouter = useInRouterContext();
   const editor = (
-    <EditorRuntimeProvider
+    <EditorRuntimeRoot
       astridElementHost={PUBLIC_ASTRID_ELEMENT_HOST}
       dataProvider={example.dataProvider}
       timelineServices={PUBLIC_TIMELINE_SERVICE_HOOKS}
@@ -67,7 +67,7 @@ export function PublicAstridEditorProvider({
       timelineOverlaysEnabled={false}
     >
       {children}
-    </EditorRuntimeProvider>
+    </EditorRuntimeRoot>
   );
 
   return (

@@ -9,8 +9,8 @@ import { LIGHT_STUDY_PUBLIC_EXAMPLE } from './content/light-study-v1/public-exam
 import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 
 const runtimeProviderSpy = vi.fn();
-vi.mock('@/tools/video-editor/contexts/EditorRuntimeProvider.tsx', () => ({
-  EditorRuntimeProvider: ({children, ...props}: {children: React.ReactNode}) => {
+vi.mock('@/tools/video-editor/contexts/EditorRuntimeRoot.tsx', () => ({
+  EditorRuntimeRoot: ({children, ...props}: {children: React.ReactNode}) => {
     runtimeProviderSpy(props);
     return <>{children}</>;
   },

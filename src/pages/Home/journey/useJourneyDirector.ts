@@ -243,7 +243,14 @@ export function useJourneyDirector(
       initial.current = false;
       navigate();
     }
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver((entries) => {
+      // WebKit can deliver empty boxes while styles are still loading.
+      // Reading offsetHeight then forces layout inside that same delivery.
+      // Wait for the first actual size and keep later resizes synchronous.
+      if (!tops.length && entries.every(({ contentRect }) => !contentRect.width && !contentRect.height))
+        return;
+      measure();
+    });
     observer.observe(root.current);
     if (grid) observer.observe(grid);
     sections.forEach((section) => observer.observe(section));

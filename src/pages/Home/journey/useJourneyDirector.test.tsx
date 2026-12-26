@@ -48,6 +48,40 @@ describe('chapter playback time', () => {
     vi.unstubAllGlobals();
   });
 
+  it('waits for a real box before measuring the pinned edge on first paint', () => {
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerHeight', 700);
+    const { root, session } = setupDirector();
+    const grid = document.createElement('section');
+    grid.className = 'astrid-landing-grid';
+    root.current.prepend(grid);
+    const height = vi.spyOn(grid, 'offsetHeight', 'get').mockReturnValue(840);
+    let resize!: (rect: DOMRect) => void;
+    const Observer = window.ResizeObserver;
+    window.ResizeObserver = class implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (rect) => {
+          const entry = { target: grid, contentRect: rect } as ResizeObserverEntry;
+          callback([entry], this);
+        };
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    try {
+      const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
+      resize(new DOMRect());
+      expect(height).not.toHaveBeenCalled();
+      resize(new DOMRect(0, 0, 1040, 840));
+      expect(height).toHaveBeenCalledOnce();
+      expect(root.current.style.getPropertyValue('--j-hero-overflow')).toBe('max(0px, 840px - 100svh)');
+      view.unmount();
+    } finally {
+      window.ResizeObserver = Observer;
+    }
+  });
+
   it('lets the hero load without measuring the story but handles a scroll before observation', () => {
     const read = vi.fn();
     for (const key of ['scrollY', 'innerWidth', 'innerHeight'] as const) {

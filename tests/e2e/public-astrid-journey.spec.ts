@@ -659,6 +659,8 @@ test('keyboard traversal reaches each transcript and returns to the hero', async
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-revealed', 'true', {
     timeout: 60000,
   });
+  // A settled hero can still have raised a resize loop during the first layout.
+  expect((await page.pageErrors()).map((error) => error.message)).toEqual([]);
   const first = page.getByRole('tab', { name: '3D view' });
   await page.keyboard.press('Tab');
   await first.focus();

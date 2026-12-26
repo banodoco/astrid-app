@@ -189,20 +189,19 @@
     border-radius: 6px;
     color: #fff9ee;
     font: 11px/1.2 var(--j-mono);
-    background:
-      linear-gradient(transparent 35%, #110f15e6),
-      var(--j-shot) center / cover,
-      var(--j-lake-preview) center / cover,
-      var(--astrid-panel);
+    /* Tiling a late poster can leave a one-pixel seam on the rounded
+       preview in Chromium. Each image already covers the whole clip. */
+    background-color: var(--astrid-panel);
+    background-image: linear-gradient(transparent 35%, #110f15e6), var(--j-shot), var(--j-lake-preview);
+    background-position: center;
+    background-size: cover;
+    background-repeat: no-repeat;
   }
 }
 @media (max-width: 640px) {
   .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
     [data-action-id|='lake']::after {
     content: '';
-    background:
-      var(--j-shot) center / cover,
-      var(--j-lake-preview) center / cover,
-      var(--astrid-panel);
+    background-image: var(--j-shot), var(--j-lake-preview);
   }
 }

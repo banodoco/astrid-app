@@ -1333,9 +1333,16 @@ test('the five lake previews survive missing stills and recover on return', asyn
   const sources = page.locator('.astrid-timeline-surface [data-action-id^="lake-"]');
   await expect(sources).toHaveCount(5);
   const row = await sources.evaluateAll((items) =>
-    items.map((item) => getComputedStyle(item, '::after').backgroundImage),
+    items.map((item) => {
+      const { backgroundImage, backgroundRepeat } = getComputedStyle(item, '::after');
+      return { backgroundImage, backgroundRepeat };
+    }),
   );
-  row.forEach((value, i) => expect(value).toContain(pictures[i]));
+  row.forEach(({ backgroundImage, backgroundRepeat }, i) => {
+    expect(backgroundImage).toContain(pictures[i]);
+    // The full-size poster must cover the preview without tiling its edges.
+    expect(new Set(backgroundRepeat.split(/[,\s]+/))).toEqual(new Set(['no-repeat']));
+  });
 
   const loaded = () =>
     originals.evaluateAll(

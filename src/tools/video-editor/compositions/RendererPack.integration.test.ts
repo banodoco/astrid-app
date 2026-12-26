@@ -2,7 +2,7 @@
 /** Plan 128 CR-6. Real source pack -> saved film -> host -> editor button. */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -85,6 +85,11 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     const proxy = createWorkspaceRuntimeProxyOptions(saved.endpoint, credential.token);
     const requests: { path: string; body: string }[] = [];
     const renderReplies: unknown[] = [];
+    // Kept permanently: a clip-copy lookup that never settles (the page stays
+    // on "Checking clip preview…") can only be told from the Runtime's own
+    // reply, which names the phase and the check task's state.
+    const lookupReplies: { at: number; status: number; body: string }[] = [];
+    const loadedAt = Date.now();
     server = createServer(async (request, response) => {
       try {
         const url = new URL(request.url ?? '/', 'http://fixture');
@@ -106,6 +111,7 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
           });
           const bytes = Buffer.from(await upstream.arrayBuffer());
           if (url.pathname === '/api/runtime/v1/clip-renders' && upstream.ok) renderReplies.push(JSON.parse(bytes.toString()));
+          if (url.pathname === '/api/runtime/v1/clip-renders/lookup') lookupReplies.push({ at: Date.now() - loadedAt, status: upstream.status, body: bytes.toString().slice(0, 3000) });
           const outgoing: Record<string, string> = {};
           for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control', 'etag', 'x-content-digest']) {
             const value = upstream.headers.get(name); if (value) outgoing[name] = value;
@@ -125,8 +131,50 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
+    // Kept permanently: the browser console is the only place a fixture-page
+    // failure (bad bundle, refused proxy reply, missing import map) is visible.
+    const consoleLines: string[] = [];
+    page.on('console', message => consoleLines.push(`[${message.type()}] ${message.text()}`));
     await page.goto(`http://127.0.0.1:${address.port}`);
-    await page.getByText('Render to see this clip', { exact: true }).waitFor();
+    try {
+      await page.getByText('Render to see this clip', { exact: true }).waitFor();
+    } catch (error) {
+      // The fixture page is a build artefact: when it never reaches the clip
+      // copy notice, capture what the page actually became. Written next to the
+      // run's temp root so a red run can be read after the test's own cleanup.
+      const diagnostics = path.join(root, 'renderer-pack-page-diagnostics');
+      await mkdir(diagnostics, { recursive: true }).catch(() => undefined);
+      const readState = async () => ({
+        html: await page.evaluate(() => document.getElementById('root')?.innerHTML ?? '<no #root>'),
+        text: await page.evaluate(() => document.body?.innerText ?? ''),
+      });
+      const first = await readState();
+      await page.screenshot({ path: path.join(diagnostics, 'page.png'), fullPage: true }).catch(() => undefined);
+      // "Checking clip preview…" means the Runtime's clip-check task has not
+      // settled. Watch one bounded extra window so the report shows whether it
+      // ever settles instead of only the 30s edge. Diagnostics only.
+      await page.waitForTimeout(45_000);
+      const later = await readState();
+      const rootHtml = later.html;
+      const report = [
+        `Renderer pack page never showed the clip-copy notice: ${error instanceof Error ? error.message : String(error)}`,
+        `URL: ${page.url()}`,
+        `pageerror (${errors.length}):\n${errors.join('\n') || '(none)'}`,
+        `console (${consoleLines.length}):\n${consoleLines.join('\n') || '(none)'}`,
+        `proxy requests (${requests.length}):\n${requests.map(row => `${row.path} ${row.body.slice(0, 400)}`).join('\n') || '(none)'}`,
+        `render replies (${renderReplies.length})`,
+        `lookup replies (${lookupReplies.length}):\n${lookupReplies.map(row => `+${row.at}ms ${row.status} ${row.body}`).join('\n') || '(none)'}`,
+        `body text at +30s:\n${first.text}`,
+        `body text at +75s:\n${later.text}`,
+        `#root innerHTML (${rootHtml.length} chars):\n${rootHtml.slice(0, 40_000)}`,
+        `screenshot: ${path.join(diagnostics, 'page.png')}`,
+      ].join('\n\n');
+      await writeFile(path.join(diagnostics, 'report.txt'), report).catch(() => undefined);
+      // The temp root is removed in the test's finally; keep one copy where a
+      // red run can always be read back.
+      await writeFile(path.join(tmpdir(), 'cr9-cmd1-fixture-diagnostics.txt'), report).catch(() => undefined);
+      throw new Error(report);
+    }
     expect(requests.filter(row => row.path === '/api/runtime/v1/clip-renders')).toHaveLength(0);
     await page.getByRole('button', { name: 'Render clip', exact: true }).click();
     await page.locator('[data-testid="rendered-clip"][data-clip-id="hello-square-1"][data-copy-state="current"]').waitFor({ timeout: 90_000 });

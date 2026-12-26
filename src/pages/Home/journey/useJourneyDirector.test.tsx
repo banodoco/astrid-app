@@ -119,6 +119,32 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it('keeps the chapter light when returning to its own heading on a phone', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 1000);
+    vi.stubGlobal('scrollY', 1200);
+    const { root, session } = setupDirector();
+    vi.mocked(session.changesThemeAt).mockReturnValue(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    const scroll = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      return [view.result.current.section, root.current.hasAttribute('data-twilight')];
+    };
+
+    // The title rests at 1200. Looking back from the text is still
+    // inside this chapter, even when the previous one is a short tug away.
+    expect(scroll(1480)).toEqual([3, false]);
+    expect(scroll(1390)).toEqual([3, false]);
+    expect(scroll(1200)).toEqual([3, false]);
+    expect(scroll(1170)).toEqual([3, true]);
+    expect(scroll(1200)).toEqual([3, false]);
+    expect(scroll(1090)).toEqual([2, false]);
+    view.unmount();
+  });
+
   it('saves the lookup for the bottom of the phone screen and ignores a small reversal', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 1000);

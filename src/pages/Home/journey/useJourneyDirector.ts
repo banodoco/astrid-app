@@ -105,7 +105,11 @@ export function useJourneyDirector(
       } else if (!reduced && next > 1 && Math.abs(travel) >= 1) {
         const ahead = y + Math.sign(travel) * height * 0.42;
         const target = sectionAt(tops, ahead, height, phone, next, heroOverflow);
-        const approaching = target > 1 && target !== next && session.changesThemeAt((target - 2) / 3);
+        // A backward glance at this chapter's title is still inside it.
+        // On a phone the preceding chapter sits within the look-ahead
+        // distance even at the exact position of a deep link.
+        const leaving = target > next || (target < next && y < tops[next - 2] - 1);
+        const approaching = leaving && target > 1 && session.changesThemeAt((target - 2) / 3);
         page.toggleAttribute('data-twilight', approaching);
       }
 

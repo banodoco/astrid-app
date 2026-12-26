@@ -15,7 +15,7 @@ import type { Director } from './useJourneyDirector';
 import { StructureView } from './StructureView';
 import structureSource from './StructureViewScene.ts?raw';
 import { EditActor } from './EditActor';
-import { LakeTray, Stamp } from './LakeTray';
+import { createLakeStills, LakeTray, Stamp } from './LakeTray';
 
 const excerpt = structureSource
   .split('\n')
@@ -253,14 +253,20 @@ function Edit({ d }: { d: Director }) {
   );
 }
 
-const Illustration = memo(function Illustration({ d, leaving = false }: { d: Director; leaving?: boolean }) {
+type IllustrationProps = {
+  d: Director;
+  still: ReturnType<typeof createLakeStills>;
+  leaving?: boolean;
+};
+
+const Illustration = memo(function Illustration({ d, still, leaving = false }: IllustrationProps) {
   // Only decorative overlays dissolve. Stop the outgoing camera, video and
   // edit actors immediately. The live surfaces travel independently below.
   const frame = leaving ? { ...d, paused: true, settled: false } : d;
   return (
     <div className="j-illustration" data-leaving={leaving} data-live={d.playing && !d.reduced}>
       {d.section === 2 && <Stack d={frame} />}
-      {d.section === 3 && <LakeTray key={d.take} d={frame} />}
+      {d.section === 3 && <LakeTray key={d.take} d={frame} still={still} />}
       {d.section === 4 && <Edit d={frame} />}
     </div>
   );
@@ -268,6 +274,7 @@ const Illustration = memo(function Illustration({ d, leaving = false }: { d: Dir
 
 export const JourneyStage = memo(function JourneyStage({ director: d }: { director: Director }) {
   const [last, remember] = useState<Director>();
+  const [still] = useState(createLakeStills);
   const animate = d.active && !d.paused && !d.reduced;
   const outgoing = animate && last?.section !== d.section ? last : undefined;
   useEffect(() => {
@@ -281,8 +288,8 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
   }, [d, animate, outgoing]);
   return (
     <div className="j-stage" aria-hidden="true">
-      {outgoing && <Illustration key={outgoing.section} d={outgoing} leaving />}
-      {d.section !== 1 && d.section !== 5 && <Illustration key={d.section} d={d} />}
+      {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving />}
+      {d.section !== 1 && d.section !== 5 && <Illustration key={d.section} d={d} still={still} />}
     </div>
   );
 });

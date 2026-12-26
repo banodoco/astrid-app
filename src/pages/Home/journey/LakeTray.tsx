@@ -81,13 +81,31 @@ export function Readouts({ step }: { step: number }) {
   );
 }
 
-// The frame itself carries a small version of the same view. A replay
-// mounts a fresh set of full-size images if the connection has recovered.
-function hideUnavailableStill(event: SyntheticEvent<HTMLImageElement>) {
-  event.currentTarget.hidden = true;
+// Firefox can reuse a failed image while the timeline still references it.
+// Keep the ten URLs per visit. Only a failed one gets a fresh cache key on
+// the next take. The frame's small inline preview stays visible until then.
+export function createLakeStills() {
+  const retries = new Map<string, number>();
+  return function still(path: string) {
+    const attempt = retries.get(path) ?? 0;
+    return {
+      src: attempt ? path + '?retry=' + attempt : path,
+      onError(event: SyntheticEvent<HTMLImageElement>) {
+        event.currentTarget.hidden = true;
+        retries.set(path, attempt + 1);
+      },
+    };
+  };
 }
 
-export function LakeTray({ d }: { d: Director }) {
+export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof createLakeStills> }) {
+  const [shots] = useState(() =>
+    [1, 2, 3, 4, 5].map((n) => {
+      const id = 'lake-0' + n;
+      const path = '/astrid/journey/' + id;
+      return { id, wide: still(path + '-wide.webp'), portrait: still(path + '.webp') };
+    }),
+  );
   const [ambientClip, setClip] = useState(4);
   const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
   const video = useRef<HTMLVideoElement>(null);
@@ -164,41 +182,37 @@ export function LakeTray({ d }: { d: Director }) {
           )}
         </div>
         <div className="j-film">
-          {[0, 1, 2, 3, 4].map((i) => {
-            const id = 'lake-0' + (i + 1),
-              path = '/astrid/journey/' + id;
-            return (
-              <div
-                key={id}
-                className="j-shot"
-                data-shot={i + 1}
-                data-landed={i + 3 <= d.step}
-                style={{ '--i': i } as CSSProperties}
-              >
-                <div className="j-frame">
-                  <div className="j-image">
-                    <img src={path + '-wide.webp'} alt="" onError={hideUnavailableStill} />
-                    <img src={path + '.webp'} alt="" onError={hideUnavailableStill} />
-                    {rolling && clip === i && !failed.includes(i) && (
-                      <video
-                        ref={video}
-                        muted
-                        playsInline
-                        poster={path + '.webp'}
-                        onError={() => setFailed((list) => [...new Set([...list, i])])}
-                      />
-                    )}
-                    {d.step > 0 && clip === i && (
-                      <img className="j-shot-mink" src="/astrid-mink-provisional.webp" alt="" />
-                    )}
-                  </div>
+          {shots.map(({ id, wide, portrait }, i) => (
+            <div
+              key={id}
+              className="j-shot"
+              data-shot={i + 1}
+              data-landed={i + 3 <= d.step}
+              style={{ '--i': i } as CSSProperties}
+            >
+              <div className="j-frame">
+                <div className="j-image">
+                  <img {...wide} alt="" />
+                  <img {...portrait} alt="" />
+                  {rolling && clip === i && !failed.includes(i) && (
+                    <video
+                      ref={video}
+                      muted
+                      playsInline
+                      poster={portrait.src}
+                      onError={() => setFailed((list) => [...new Set([...list, i])])}
+                    />
+                  )}
+                  {d.step > 0 && clip === i && (
+                    <img className="j-shot-mink" src="/astrid-mink-provisional.webp" alt="" />
+                  )}
                 </div>
-                <span>
-                  {id} {i + 3 <= d.step && '✓'}
-                </span>
               </div>
-            );
-          })}
+              <span>
+                {id} {i + 3 <= d.step && '✓'}
+              </span>
+            </div>
+          ))}
         </div>
         {d.step === 0 && <img className="j-lake-mink" src="/astrid-mink-provisional.webp" alt="" />}
       </div>

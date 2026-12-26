@@ -226,6 +226,40 @@ describe('lake playback', () => {
     vi.unstubAllGlobals();
   });
 
+  it('only retries a missing still on replay or return, then reuses the recovered image', () => {
+    const view = render(<JourneyStage director={frame(3)} />);
+    const stills = () => [
+      ...view.container.querySelectorAll<HTMLImageElement>('.j-image img:not(.j-shot-mink)'),
+    ];
+    const urls = () => stills().map((img) => img.src);
+    const original = urls();
+    expect(original).toHaveLength(10);
+
+    const portrait = stills()[1];
+    fireEvent.error(portrait);
+    view.rerender(<JourneyStage director={frame(3, { step: 1, paused: true })} />);
+    expect(portrait.hidden).toBe(true);
+    expect(urls()).toEqual(original);
+
+    const replay = frame(3, { take: 1 });
+    view.rerender(<JourneyStage director={replay} />);
+    const first = original[1] + '?retry=1';
+    expect(urls()).toEqual(original.map((url, i) => (i === 1 ? first : url)));
+    expect(stills()[1].hidden).toBe(false);
+
+    fireEvent.error(stills()[1]);
+    view.rerender(<JourneyStage director={frame(4, { reduced: true })} />);
+    view.rerender(<JourneyStage director={replay} />);
+    const recovered = original[1] + '?retry=2';
+    expect(stills()[1].src).toBe(recovered);
+    fireEvent.load(stills()[1]);
+    view.rerender(<JourneyStage director={frame(3, { take: 2 })} />);
+    expect(urls()).toEqual(original.map((url, i) => (i === 1 ? recovered : url)));
+
+    view.rerender(<JourneyStage key="new visit" director={frame(3)} />);
+    expect(urls()).toEqual(original);
+  });
+
   it('fetches each shot once over two rotations and releases all five when leaving', async () => {
     const view = render(<JourneyStage director={ready} />);
     for (let i = 0; i < 10; i++) {

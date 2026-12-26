@@ -1293,9 +1293,12 @@ test('the example stays readable without WebGL or lake video downloads', async (
 test('the five lake previews survive missing stills and recover on return', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const blocked = new Set<string>();
-  const stills = '**/astrid/journey/lake-*.webp';
+  const stills = /\/astrid\/journey\/lake-\d\d(?:-wide)?\.webp(?:\?.*)?$/;
+  let partialRecovery = false;
   await page.route(stills, (route) => {
-    blocked.add(route.request().url());
+    const { pathname } = new URL(route.request().url());
+    if (partialRecovery && !pathname.endsWith('lake-02-wide.webp')) return route.continue();
+    blocked.add(pathname);
     return route.fulfill({ status: 503, body: 'Temporarily unavailable' });
   });
   await page.goto('/home#generate');
@@ -1334,17 +1337,26 @@ test('the five lake previews survive missing stills and recover on return', asyn
   );
   row.forEach((value, i) => expect(value).toContain(pictures[i]));
 
+  const loaded = () =>
+    originals.evaluateAll(
+      (images) =>
+        images.filter((img) => !img.hasAttribute('hidden') && (img as HTMLImageElement).naturalWidth > 0)
+          .length,
+    );
+
+  // One landscape is still unavailable. On the next visit only that
+  // image should need another cache key, even if the timeline uses it.
+  partialRecovery = true;
+  await go(page, 'generate', 3, 'fragment');
+  await expect.poll(loaded).toBe(9);
+  await expect(shots.locator('img[hidden][src$="lake-02-wide.webp?retry=1"]')).toHaveCount(1);
+
+  await go(page, 'edit', 4, 'fragment');
   await page.unroute(stills);
   await go(page, 'generate', 3, 'fragment');
-  await expect
-    .poll(() =>
-      originals.evaluateAll(
-        (images) =>
-          images.filter((img) => !img.hasAttribute('hidden') && (img as HTMLImageElement).naturalWidth > 0)
-            .length,
-      ),
-    )
-    .toBe(10);
+  await expect.poll(loaded).toBe(10);
+  await expect(shots.locator('img[src$="?retry=1"]')).toHaveCount(9);
+  await expect(shots.locator('img[src$="lake-02-wide.webp?retry=2"]')).toHaveCount(1);
 });
 
 test('stacked chapters lead with the title and give their controls the matching editor', async ({ page }) => {

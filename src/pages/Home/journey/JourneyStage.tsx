@@ -197,7 +197,7 @@ function Stack({ d }: { d: Director }) {
 // only the new row's opacity leaves a one-line phone history empty.
 function EditHistory({ d }: { d: Director }) {
   const { step, repeatingMix, paused } = d;
-  // An outgoing illustration freezes its last visible row while fading.
+  // An outgoing illustration keeps the last visible row as its panel closes.
   const live = d.playing && !d.reduced && (d.settled || paused);
   const [record, publish] = useState({ step, repeatingMix });
   const held = useRef<Countdown | null>(null);
@@ -260,8 +260,8 @@ type IllustrationProps = {
 };
 
 const Illustration = memo(function Illustration({ d, still, leaving = false }: IllustrationProps) {
-  // Only decorative overlays dissolve. Stop the outgoing camera, video and
-  // edit actors immediately. The live surfaces travel independently below.
+  // Keep the actual panels mounted for the return path, but stop the
+  // camera, media and actors as soon as the chapter loses the stage.
   const frame = leaving ? { ...d, paused: true, settled: false } : d;
   return (
     <div className="j-illustration" data-leaving={leaving} data-live={d.playing && !d.reduced}>
@@ -276,16 +276,22 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
   const [last, remember] = useState<Director>();
   const [still] = useState(createLakeStills);
   const animate = d.active && !d.paused && !d.reduced;
-  const outgoing = animate && last?.section !== d.section ? last : undefined;
+  // Edit and Vision already share a natural scroll boundary. Keep the
+  // edit on its page as it leaves, even when the visitor stops halfway.
+  const leavingPage = d.active && d.section === 5 && last?.section === 4;
+  const outgoing = (leavingPage || animate) && last?.section !== d.section ? last : undefined;
   useEffect(() => {
     if (!outgoing) {
       // A quick flick must never resurrect an example that didn't settle.
       remember(animate && d.settled ? d : undefined);
       return;
     }
-    const timer = window.setTimeout(() => remember(undefined), 260);
+    if (leavingPage) return;
+    // Allow the last plate to close. Reversing before then reuses that
+    // element, so CSS can turn it around at its current position.
+    const timer = window.setTimeout(() => remember(undefined), 720);
     return () => clearTimeout(timer);
-  }, [d, animate, outgoing]);
+  }, [d, animate, outgoing, leavingPage]);
   return (
     <div className="j-stage" aria-hidden="true">
       {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving />}

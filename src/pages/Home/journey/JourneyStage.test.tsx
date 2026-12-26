@@ -177,7 +177,7 @@ describe('changing illustrations', () => {
     expect(rows().at(-2)).toBe('You · extended A quiet finish');
   });
 
-  it('lets the same tray fade away but stops its player on the first frame', () => {
+  it('folds the same tray closed but stops its player on the first frame', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
@@ -189,8 +189,20 @@ describe('changing illustrations', () => {
     expect(view.container.querySelector('[data-leaving=true] .j-tray')).toBe(tray);
     expect(pause).toHaveBeenCalled();
     expect(view.container.querySelector('video')).toBeNull();
-    act(() => vi.advanceTimersByTime(270));
+    act(() => vi.advanceTimersByTime(390));
+    expect(tray?.isConnected).toBe(true);
+    act(() => vi.advanceTimersByTime(340));
     expect(tray?.isConnected).toBe(false);
+  });
+
+  it('lets the last edit scroll out with the page, then returns to the same panels', () => {
+    const view = render(<JourneyStage director={frame(4, { step: 6, settled: true })} />);
+    const history = view.container.querySelector('.j-history');
+    view.rerender(<JourneyStage director={frame(5)} />);
+    act(() => vi.advanceTimersByTime(6000));
+    expect(history?.isConnected).toBe(true);
+    view.rerender(<JourneyStage director={frame(4, { step: 6, playing: false })} />);
+    expect(view.container.querySelector('.j-history')).toBe(history);
   });
 
   it('cancels the exit on reversal and skips intermediate scenes during a flick', () => {

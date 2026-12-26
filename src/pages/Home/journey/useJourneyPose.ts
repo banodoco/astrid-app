@@ -5,18 +5,27 @@ import type { Section } from './JourneyContext';
 // the actual layout boxes (including the different Agent and phone layouts).
 type Pose = [x: number, y: number, w: number, h: number, pitch: number];
 function targets(section: Section, compact: boolean): Record<string, Pose> {
-  const stack = section === 2;
-  const timeline: Pose = compact ? [0.5, 0.76, 0.98, 0.46, 0] : [0.5, 0.77, 0.98, 0.4, 0];
+  if (section !== 2) {
+    // Fold the real plates behind the film. On the way back, they fan
+    // out from inside the very same strip, even after a direction change.
+    const sources = section === 3;
+    const timeline: Pose = sources
+      ? compact
+        ? [0.5, 0.76, 0.98, 0.46, 0]
+        : [0.5, 0.77, 0.98, 0.4, 0]
+      : [0.5, compact ? 0.596 : 0.65, 0.99, compact ? 0.66 : 0.53, 0];
+    const y = timeline[1];
+    return {
+      player: [0.5, y, 0.47, 0.15, 64],
+      inspector: [0.5, y, 0.5, 0.1, 62],
+      timeline,
+      chat: [0.5, y, 0.48, 0.07, 0],
+    };
+  }
   return {
     player: compact ? [0.53, 0.113, 0.58, 0.26, 55] : [0.395, 0.174, 0.465, 0.37, 52],
     inspector: compact ? [0.53, 0.227, 0.64, 0.16, 51] : [0.395, 0.366, 0.52, 0.2, 55],
-    timeline: stack
-      ? compact
-        ? [0.53, 0.33, 0.71, 0.19, 52]
-        : [0.395, 0.525, 0.56, 0.26, 54]
-      : section === 3
-        ? timeline
-        : [0.5, compact ? 0.596 : 0.65, 0.99, compact ? 0.66 : 0.53, 0],
+    timeline: compact ? [0.53, 0.33, 0.71, 0.19, 52] : [0.395, 0.525, 0.56, 0.26, 54],
     // This plate is the actual Agent chat surface. Its flat legend lives
     // above it so that type remains crisp even from the 52px launcher.
     chat: compact ? [0.535, 0.44, 0.73, 0.08, 0] : [0.4, 0.675, 0.58, 0.104, 0],
@@ -43,12 +52,50 @@ function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
   return { x, y };
 }
 
+type StripBox = {
+  section: Section;
+  surface: HTMLElement;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+// The native lanes change height on the FIRST frame of a chapter. Express
+// the previous picture in the new box before handing it back to CSS.
+// Multiplying on the right keeps the correction in the panel's tilted
+// axes. The translation on the left is in unrotated stage coordinates.
+function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
+  if (
+    !before ||
+    before.section === after.section ||
+    before.surface !== after.surface ||
+    before.height === after.height ||
+    typeof DOMMatrix === 'undefined' ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+    return;
+  const { surface } = after;
+  const pose = getComputedStyle(surface).transform;
+  if (!pose || pose === 'none') return;
+  const start = new DOMMatrix()
+    .translate(before.x - after.x, before.y - after.y)
+    .multiply(new DOMMatrix(pose))
+    .scale(before.width / after.width, before.height / after.height);
+  surface.dataset.journeyOrigin = '';
+  surface.style.setProperty('--j-pose', start.toString());
+  // One style flush at a row change, never a read on every animation frame.
+  void getComputedStyle(surface).transform;
+  surface.removeAttribute('data-journey-origin');
+}
+
 export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Section, active: boolean) {
-  // Vision fades the Edit pose in place. Keep the same observer alive so
-  // a rotation under the fade is reflected when scrolling back to Edit.
+  // The Edit pose scrolls off with its chapter. Keep its observer alive
+  // through Vision so a rotation still fits on the way back up.
   const section = chapter === 5 ? 4 : chapter;
   const [rows, setRows] = useState({ sources: 66, edit: 94 });
   const activeHeight = section < 3 ? 52 : section === 3 ? rows.sources : rows.edit;
+  const lastStrip = useRef<StripBox>();
   const fitRows = useRef<() => void>();
 
   // Update the scale in the same commit that changes the native row height.
@@ -59,12 +106,16 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
 
   useLayoutEffect(() => {
     const host = grid.current;
-    if (!host || !active || section === 1) return;
+    if (!host || !active || section === 1) {
+      lastStrip.current = undefined;
+      return;
+    }
     const frame = host.querySelector<HTMLElement>('.j-stage');
     const assembly = host.querySelector<HTMLElement>('.astrid-editor-surfaces');
     if (!frame || !assembly) return;
     const surfaces = Array.from(assembly.querySelectorAll<HTMLElement>('.astrid-surface'));
-    let previous: { width: number; height: number; top: number; viewport: number; stripHeight: number } | undefined;
+    let previous:
+      { width: number; height: number; top: number; viewport: number; stripHeight: number } | undefined;
     const sameSize = () =>
       previous &&
       frame.offsetWidth === previous.width &&
@@ -85,6 +136,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       let inspectorFit: string | undefined;
       let stripFit = 1;
       let stripHeight = 0;
+      let strip: StripBox | undefined;
       for (const [name, [x, y, w, h, pitch]] of Object.entries(poses)) {
         const surface = surfaces.find((el) => el.classList.contains('astrid-' + name + '-surface'));
         if (!surface || !surface.offsetWidth || !surface.offsetHeight) continue;
@@ -108,11 +160,18 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         }
         if (name === 'timeline' && width && height) {
           stripHeight = surface.offsetHeight;
+          strip = {
+            surface,
+            section,
+            x: origin.x + surface.offsetLeft + surface.offsetWidth / 2,
+            y: origin.y + surface.offsetTop + (topAligned ? 0 : stripHeight / 2),
+            width: surface.offsetWidth,
+            height: stripHeight,
+          };
           // On shallow phones the row height can reach its lower limit.
           // Compensate the film frames for the remaining unequal scales.
           if (section >= 3 && Math.abs(sy / sx - 1) > 0.02) stripFit = sy / sx;
-          // Prepare both poses while the panels are still apart. A chapter
-          // change then needs only one layout and one transform.
+          // Fit the two row heights before the panels start to move.
           const sources = rowHeight(targets(3, compact).timeline, width, height, surface.offsetWidth);
           const edit = rowHeight(targets(4, compact).timeline, width, height, surface.offsetWidth);
           setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));
@@ -139,6 +198,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         });
       }
       previous = { width, height, top, viewport: window.innerWidth, stripHeight };
+      if (strip) keepStripInPlace(lastStrip.current, strip);
+      lastStrip.current = strip;
       for (const [surface, transform] of positions) {
         surface.style.setProperty('--j-pose', transform);
         if (inspectorFit && surface.classList.contains('astrid-inspector-surface')) {

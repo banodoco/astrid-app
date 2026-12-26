@@ -137,7 +137,7 @@
     opacity 460ms ease !important;
   transform: var(--j-pose) !important;
   transform-origin: center;
-  opacity: 0 !important;
+  opacity: 1 !important;
   visibility: visible !important;
   box-shadow:
     0 3px 0 var(--astrid-line),
@@ -157,18 +157,32 @@
     will-change: transform, opacity;
   }
 }
-.astrid-public-site[data-journey='2'][data-audience] .astrid-surface,
+/* A film strip always passes in front of the upper plates. Once
+   covered, release their layers. Visibility reverses immediately. */
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface.astrid-timeline-surface {
-  opacity: 1 !important;
+  z-index: 24;
+}
+.astrid-public-site:is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+  .astrid-surface:not(.astrid-timeline-surface) {
+  visibility: hidden !important;
+  transition:
+    transform 1080ms var(--j-ease) var(--j-fold-delay, 20ms),
+    scale 840ms var(--j-ease),
+    visibility 0s linear 1170ms !important;
+}
+.astrid-public-site[data-journey] .astrid-player-surface {
+  --j-fold-delay: 65ms;
+}
+.astrid-public-site[data-journey] .astrid-chat-surface {
+  --j-fold-delay: 0ms;
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface[data-journey-origin] {
+  transition: none !important;
 }
 @media (max-width: 640px) {
   .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-surface.astrid-inspector-surface {
     outline: 3px solid var(--j-orange);
   }
-}
-.astrid-public-site[data-journey='5'] .astrid-showcase {
-  opacity: 0;
-  transition: opacity 600ms;
 }
 /* Chapter text and controls */
 .j-story,
@@ -698,9 +712,6 @@
     opacity: 0;
     animation: j-wink 140ms steps(1) 1.34s;
   }
-}
-[data-journey='5'] .j-finale > div:first-child {
-  animation: j-rise 1s var(--j-rise);
 }
 /* When the browser cannot decode the hero, keep its real readiness signal
    false. The chapters can still show the live timeline with a still preview. */

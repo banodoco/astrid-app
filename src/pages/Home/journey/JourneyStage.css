@@ -19,9 +19,6 @@
   padding: 18px;
   box-shadow: var(--j-shadow);
 }
-.j-stage :is(.j-window, .j-history, .j-rhythm, .j-lakes, .j-readouts > div) {
-  animation: j-rise 0.72s var(--j-rise) both;
-}
 .j-stage code,
 .j-readouts code {
   display: block;
@@ -573,19 +570,6 @@
   position: absolute;
   inset: 0;
 }
-.j-illustration[data-leaving='true'] {
-  animation: j-retire 240ms ease-out both;
-}
-@keyframes j-retire {
-  to {
-    opacity: 0;
-    translate: 0 -8px;
-  }
-}
-/* Let the film pass through the space that the next demonstration needs. */
-.j-stack :is(.j-work, .j-wires) {
-  animation: j-rise 560ms var(--j-rise) 680ms both;
-}
 [data-live='true'] .j-times {
   animation: j-log-entry 360ms var(--j-rise) 1.84s backwards;
 }
@@ -600,28 +584,6 @@
 }
 [data-live='false'] .j-window .j-stamp {
   animation: none;
-}
-.j-stack .j-label {
-  animation: j-rise 380ms var(--j-rise) calc(570ms + var(--i) * 90ms) both;
-}
-.j-stack :is(.j-agent, .j-runtime) {
-  animation: j-rise 680ms var(--j-rise) 640ms both;
-}
-.j-stage .j-tray .j-lakes {
-  animation-delay: 640ms;
-  animation-duration: 550ms;
-}
-.j-tray .j-lake-mink {
-  animation: j-rise 380ms var(--j-rise) 730ms both;
-}
-.j-stage .j-edit :is(.j-rhythm, .j-history, .j-caption) {
-  animation: j-rise 520ms var(--j-rise) 520ms both;
-}
-.j-illustration[data-live='true'] .j-tray .j-shot {
-  animation: j-rise 680ms var(--j-rise) calc(900ms + var(--i) * 280ms) both;
-}
-.j-illustration[data-live='true'] .j-tray .j-readouts > div {
-  animation-delay: 0.78s;
 }
 .j-view[hidden] {
   display: none;

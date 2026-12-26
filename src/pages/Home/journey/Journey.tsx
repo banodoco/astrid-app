@@ -20,6 +20,7 @@ import './JourneyStage.css';
 import './StackInspector.css';
 import './ExtensionRoute.css';
 import './JourneyLayout.css';
+import './JourneyHandoffs.css';
 import './JourneyMotion.css';
 
 export { JourneyStage } from './JourneyStage';

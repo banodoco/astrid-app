@@ -8,7 +8,8 @@
     scrollbar-width: none;
   }
 }
-.astrid-timeline-surface:has([data-journey-timeline='4']) [data-action-id|='lake'] {
+.astrid-timeline-surface:has([data-journey-timeline='4'], [data-journey-timeline='5'])
+  [data-action-id|='lake'] {
   opacity: 0.55;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -34,7 +35,10 @@
 }
 @keyframes astrid-clip-arrive {
   from {
-    opacity: 0;
+    clip-path: inset(0 100% 0 0 round 5px);
+  }
+  to {
+    clip-path: inset(0 round 5px);
   }
 }
 

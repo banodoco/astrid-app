@@ -3820,9 +3820,9 @@ const EXTENSION_PACK = makePack({
   }],
 });
 const PREVIEW: PackManagementPreview = {
-  revision: 7, commit: 8, offered: ["nkd", "ramp"],
+  revision: 7, commit: "f".repeat(40), offered: ["nkd", "ramp"],
   identities: { nkd: `sha256:${"c".repeat(64)}`, ramp: `sha256:${"d".repeat(64)}` },
-  add: ["ramp"], remove: [], kept: ["nkd"], skipped: [["dials", "incompatible"]],
+  add: ["ramp"], remove: [], kept: ["nkd"], skipped: [["steerable_motion", "dials", "different_source"]],
 };
 
 describe("ExtensionsSection pack management", () => {
@@ -3874,7 +3874,7 @@ describe("ExtensionsSection pack management", () => {
     }));
     expect(await screen.findByText("Add: ramp")).toBeTruthy();
     expect(screen.getByText("Kept: nkd")).toBeTruthy();
-    expect(screen.getByText("Skipped dials: incompatible")).toBeTruthy();
+    expect(screen.getByText("Skipped dials for steerable_motion: different_source")).toBeTruthy();
     expect(client.commitPackManagement).not.toHaveBeenCalled();
   });
 

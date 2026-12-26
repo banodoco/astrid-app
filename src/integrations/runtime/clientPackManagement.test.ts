@@ -52,7 +52,7 @@ const view = {
       }],
       used_by: [{
         pack_id: 'retake', host: 'steerable_motion', entry: 'h3', operation: 'reference.strength',
-        version: 1, summary: 'Reference strength', receipt: { task_id: 'task-1' },
+        version: 1, receipt: { task_id: 'task-1' },
       }],
     },
   ],
@@ -64,7 +64,7 @@ const view = {
 
 const preview = {
   revision: 7,
-  commit: 8,
+  commit: 'f'.repeat(40),
   offered: ['dials', 'nkd', 'ramp'],
   identities: {
     dials: `sha256:${'c'.repeat(64)}`,
@@ -74,7 +74,7 @@ const preview = {
   add: ['nkd'],
   remove: ['ramp'],
   kept: [],
-  skipped: [['dials', 'incompatible']],
+  skipped: [['steerable_motion', 'dials', 'different_source']],
 };
 
 const receipt = {
@@ -217,7 +217,11 @@ describe('AstridRuntimeClient pack management v1', () => {
     const fixture = createFixture();
     const client = clientFor(fixture.transport);
 
-    await expect(client.readPackManagementView()).resolves.toEqual(view);
+    const decoded = await client.readPackManagementView();
+    expect(decoded).toEqual(view);
+    // An actual-use row carries no display summary; the decoder must not require one.
+    expect(decoded.packs[0]?.used_by[0]?.summary).toBeUndefined();
+    expect(decoded.packs[0]?.calls[0]?.summary).toBe('Reference strength');
 
     const [call] = packRequests(fixture.requests);
     expect(call).toMatchObject({ method: 'POST', body: { version: 1, action: 'view' } });
@@ -228,8 +232,11 @@ describe('AstridRuntimeClient pack management v1', () => {
     const fixture = createFixture({ respond: () => ({ status: 200, headers: {}, body: json({ version: 1, preview }) }) });
     const client = clientFor(fixture.transport);
 
-    await expect(client.previewPackManagement({ revision: 7, selected: ['nkd'], declined: ['ramp'] }))
-      .resolves.toEqual(preview);
+    const decoded = await client.previewPackManagement({ revision: 7, selected: ['nkd'], declined: ['ramp'] });
+    expect(decoded).toEqual(preview);
+    // The commit is the source commit the release would pin, and each skip is (host, child, reason).
+    expect(decoded.commit).toBe('f'.repeat(40));
+    expect(decoded.skipped).toEqual([['steerable_motion', 'dials', 'different_source']]);
 
     const [call] = packRequests(fixture.requests);
     expect(call?.body).toEqual({

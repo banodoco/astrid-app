@@ -1878,9 +1878,9 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
                 {preview.kept.map((id) => (
                   <li key={`kept:${id}`}>Kept: {id}</li>
                 ))}
-                {preview.skipped.map(([id, reason]) => (
-                  <li key={`skipped:${id}`} className="text-amber-600 dark:text-amber-400">
-                    Skipped {id}: {reason}
+                {preview.skipped.map(([host, child, reason]) => (
+                  <li key={`skipped:${host}:${child}`} className="text-amber-600 dark:text-amber-400">
+                    Skipped {child} for {host}: {reason}
                   </li>
                 ))}
                 {Object.entries(preview.identities).map(([id, identity]) => (

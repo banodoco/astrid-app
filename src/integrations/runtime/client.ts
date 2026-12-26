@@ -356,13 +356,16 @@ export interface PackManagementEdge {
   state: string;
 }
 
-/** A declared public call; the display summary is never part of the identity. */
+/**
+ * A declared public call; the display summary is never part of the identity.
+ * Actual-use rows omit the summary, so it is optional.
+ */
 export interface PackManagementCall {
   host: string;
   entry: string;
   operation: string;
   version: number;
-  summary: string;
+  summary?: string;
 }
 
 /** Actual use, carried only with an execution receipt. */
@@ -420,14 +423,15 @@ export interface PackManagementView {
 export interface PackManagementPreview {
   /** The collection revision this preview was computed at. */
   revision: number;
-  /** The release revision a commit would produce. */
-  commit: number;
+  /** The source commit the staged release would pin. */
+  commit: string;
   offered: string[];
   identities: Record<string, string>;
   add: string[];
   remove: string[];
   kept: string[];
-  skipped: Array<[string, string]>;
+  /** One (host, child, reason) row per companion the selection skipped. */
+  skipped: Array<[string, string, string]>;
 }
 
 /** The durable receipt of one committed selection. */
@@ -514,7 +518,7 @@ function packManagementEdge(value: unknown): PackManagementEdge {
 function packManagementCall(value: unknown): PackManagementCall {
   if (!objectValue(value) || typeof value.host !== 'string' || typeof value.entry !== 'string'
     || typeof value.operation !== 'string' || typeof value.version !== 'number'
-    || typeof value.summary !== 'string') {
+    || (value.summary !== undefined && typeof value.summary !== 'string')) {
     throw new Error('invalid pack management public call');
   }
   return value as unknown as PackManagementCall;
@@ -574,15 +578,15 @@ function packManagementView(value: unknown): PackManagementView {
 }
 
 function packManagementPreview(value: unknown): PackManagementPreview {
-  if (!objectValue(value) || !Number.isSafeInteger(value.revision) || !Number.isSafeInteger(value.commit)
+  if (!objectValue(value) || !Number.isSafeInteger(value.revision) || typeof value.commit !== 'string'
     || !Array.isArray(value.skipped)) {
     throw new Error('invalid pack management preview response');
   }
   const skipped = value.skipped.map((row) => {
-    if (!Array.isArray(row) || row.length !== 2 || row.some((item) => typeof item !== 'string')) {
+    if (!Array.isArray(row) || row.length !== 3 || row.some((item) => typeof item !== 'string')) {
       throw new Error('invalid pack management skipped companion');
     }
-    return row as [string, string];
+    return row as [string, string, string];
   });
   return {
     ...value,

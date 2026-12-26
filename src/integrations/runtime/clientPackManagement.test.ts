@@ -7,6 +7,9 @@ import {
   RUNTIME_CLIENT_SCOPES,
   packManagementAvailabilityOf,
   packManagementRefusalReason,
+  type PackManagementPreview,
+  type PackManagementReceipt,
+  type PackManagementView,
 } from './client.ts';
 import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from './contract-metadata.ts';
 
@@ -21,70 +24,58 @@ const INSTALLER_SCOPES = RUNTIME_CLIENT_SCOPES.filter((scope) => scope !== PACK_
 /** The pre-update scope set: neither optional change scope. */
 const LEGACY_SCOPES = INSTALLER_SCOPES.filter((scope) => scope !== 'installer:update');
 
-const view = {
-  version: 1,
-  revision: 7,
-  transaction_id: 'tx-pack-1',
-  packs: [
+/**
+ * The pack-management v1 wire bodies exactly as the Agent emits them
+ * (`astrid/core/pack/pack_management.py` over `relationships.py`), kept verbatim
+ * so the decoder is proved against the real responses: the preview `commit` is
+ * the source Git SHA, every `skipped` row is a `(host, child, reason)` triple,
+ * and an actual-use row carries its execution receipt but no display `summary`.
+ */
+const view = JSON.parse(`{
+  "version": 1,
+  "revision": 7,
+  "transaction_id": "tx-pack-1",
+  "packs": [
     {
-      pack_id: 'steerable_motion',
-      installed: true,
-      origin: 'release',
-      source: 'github.com/banodoco/Steerable-Motion',
-      commit: 'a'.repeat(40),
-      digest: `sha256:${'b'.repeat(64)}`,
-      public_entries: [{ id: 'h3', active: true }],
-      requires: [],
-      required_by: ['ramp'],
-      recommends: ['nkd', 'ramp'],
-      recommended_by: [],
-      extends: [{
-        pack_id: 'steerable_motion', point: 'steerable_motion.provider', owner: 'steerable_motion',
-        contribution: 'steerable_motion.h3', key: 'h3', state: 'active',
-      }],
-      extended_by: [{
-        pack_id: 'ramp', point: 'steerable_motion.provider', owner: 'steerable_motion',
-        contribution: 'ramp.strength', key: 'strength', state: 'active',
-      }],
-      calls: [{
-        host: 'steerable_motion', entry: 'h3', operation: 'reference.strength', version: 1,
-        summary: 'Reference strength',
-      }],
-      used_by: [{
-        pack_id: 'retake', host: 'steerable_motion', entry: 'h3', operation: 'reference.strength',
-        version: 1, receipt: { task_id: 'task-1' },
-      }],
-    },
+      "pack_id": "steerable_motion",
+      "installed": true,
+      "origin": "release",
+      "source": "github.com/banodoco/Steerable-Motion",
+      "commit": "${'a'.repeat(40)}",
+      "digest": "sha256:${'b'.repeat(64)}",
+      "public_entries": [{ "id": "h3", "active": true }],
+      "requires": [],
+      "required_by": ["ramp"],
+      "recommends": ["nkd", "ramp"],
+      "recommended_by": [],
+      "extends": [{ "pack_id": "steerable_motion", "point": "steerable_motion.provider", "owner": "steerable_motion", "contribution": "steerable_motion.h3", "key": "h3", "state": "active" }],
+      "extended_by": [{ "pack_id": "ramp", "point": "steerable_motion.provider", "owner": "steerable_motion", "contribution": "ramp.strength", "key": "strength", "state": "active" }],
+      "calls": [{ "host": "steerable_motion", "entry": "h3", "operation": "reference.strength", "version": 1, "summary": "Reference strength" }],
+      "used_by": [{ "pack_id": "retake", "host": "steerable_motion", "entry": "h3", "operation": "reference.strength", "version": 1, "receipt": { "task_id": "task-1" } }]
+    }
   ],
-  problems: [{
-    kind: 'disabled', id: 'nkd.dials', point: 'steerable_motion.provider', path: '/packs/nkd/dials.py',
-    error: 'nkd.dials is disabled', fix: 'remove nkd.dials from [extensions] disable',
-  }],
-};
+  "problems": [{ "kind": "disabled", "id": "nkd.dials", "point": "steerable_motion.provider", "path": "/packs/nkd/dials.py", "error": "nkd.dials is disabled", "fix": "remove nkd.dials from [extensions] disable" }]
+}`) as PackManagementView;
 
-const preview = {
-  revision: 7,
-  commit: 'f'.repeat(40),
-  offered: ['dials', 'nkd', 'ramp'],
-  identities: {
-    dials: `sha256:${'c'.repeat(64)}`,
-    nkd: `sha256:${'d'.repeat(64)}`,
-    ramp: `sha256:${'e'.repeat(64)}`,
-  },
-  add: ['nkd'],
-  remove: ['ramp'],
-  kept: [],
-  skipped: [['steerable_motion', 'dials', 'different_source']],
-};
+const preview = JSON.parse(`{
+  "revision": 7,
+  "commit": "${'f'.repeat(40)}",
+  "offered": ["dials", "nkd", "ramp"],
+  "identities": { "dials": "sha256:${'c'.repeat(64)}", "nkd": "sha256:${'d'.repeat(64)}", "ramp": "sha256:${'e'.repeat(64)}" },
+  "add": ["nkd"],
+  "remove": ["ramp"],
+  "kept": [],
+  "skipped": [["steerable_motion", "dials", "different_source"]]
+}`) as PackManagementPreview;
 
-const receipt = {
-  attempt_id: ATTEMPT,
-  preview_revision: 7,
-  revision: 8,
-  transaction_id: 'tx-pack-2',
-  changed_ids: ['nkd', 'ramp'],
-  replayed: false,
-};
+const receipt = JSON.parse(`{
+  "attempt_id": "${ATTEMPT}",
+  "preview_revision": 7,
+  "revision": 8,
+  "transaction_id": "tx-pack-2",
+  "changed_ids": ["nkd", "ramp"],
+  "replayed": false
+}`) as PackManagementReceipt;
 
 function json(value: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(value));
@@ -242,6 +233,22 @@ describe('AstridRuntimeClient pack management v1', () => {
     expect(call?.body).toEqual({
       version: 1, action: 'preview', revision: 7, selected: ['nkd'], declined: ['ramp'],
     });
+  });
+
+  it('refuses the invented preview shapes the Agent never emits', async () => {
+    const numericCommit = createFixture({
+      respond: () => ({ status: 200, headers: {}, body: json({ version: 1, preview: { ...preview, commit: 8 } }) }),
+    });
+    await expect(clientFor(numericCommit.transport)
+      .previewPackManagement({ revision: 7, selected: [], declined: [] }))
+      .rejects.toThrow('invalid pack management preview response');
+
+    const pairSkips = createFixture({
+      respond: () => ({ status: 200, headers: {}, body: json({ version: 1, preview: { ...preview, skipped: [['dials', 'incompatible']] } }) }),
+    });
+    await expect(clientFor(pairSkips.transport)
+      .previewPackManagement({ revision: 7, selected: [], declined: [] }))
+      .rejects.toThrow('invalid pack management skipped companion');
   });
 
   it('forwards the approved selection and parses the commit receipt', async () => {

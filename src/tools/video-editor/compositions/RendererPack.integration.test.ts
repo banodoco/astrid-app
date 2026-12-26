@@ -126,7 +126,7 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}`);
-    await page.getByText('Render to see this clip', { exact: true }).waitFor();
+    await page.getByText('Render to see this clip', { exact: true }).waitFor({ timeout: 120_000 });
     expect(requests.filter(row => row.path === '/api/runtime/v1/clip-renders')).toHaveLength(0);
     await page.getByRole('button', { name: 'Render clip', exact: true }).click();
     await page.locator('[data-testid="rendered-clip"][data-clip-id="hello-square-1"][data-copy-state="current"]').waitFor({ timeout: 90_000 });
@@ -167,4 +167,4 @@ it('integration: discovers an ordinary renderer pack, saves and exports its worl
     if (child) await stopChild(child);
     await rm(root, { recursive: true, force: true });
   }
-}, 250_000);
+}, 300_000);

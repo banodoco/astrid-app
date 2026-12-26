@@ -520,57 +520,75 @@ test.describe('live trim playback', () => {
 test.describe('chapter reading palette', () => {
   test.use({ timezoneId: 'UTC' });
 
-  test('the moving clouds behind Edit preserve the contrast of the description', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await fixJourneyTime(page, '2026-10-20T06:30:00Z');
-    await page.goto('/home');
-    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
-      timeout: 60000,
+  // Keep the chapter, sky frame and time together. The sky can paint a bright
+  // patch behind settled text even though the paper and ink alone pass.
+  const scenes = [
+    {
+      title: 'the moving clouds behind Edit preserve the contrast of the description',
+      time: '06:30',
+      frame: 27,
+      chapter: '4',
+      selector: '#edit .j-deck',
+    },
+    {
+      title: 'the small demo label in Extend stays legible at dusk',
+      time: '17:45',
+      frame: 1,
+      chapter: '2',
+      selector: '#extend .j-example',
+    },
+  ];
+  for (const { title, time, frame, chapter, selector } of scenes) {
+    test(title, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await fixJourneyTime(page, `2026-10-20T${time}:00Z`);
+      await page.goto('/home');
+      await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+        timeout: 60000,
+      });
+      await page.evaluate((position) => {
+        const top = (id: string) => document.getElementById(id)!.getBoundingClientRect().top + scrollY;
+        scrollTo(0, top('extend') + ((top('vision') - top('extend')) * position) / 48);
+      }, frame);
+      await expect(page.locator(main)).toHaveAttribute('data-journey', chapter);
+      await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
+      const text = page.locator(selector);
+      await expect(text).toBeInViewport({ ratio: 0.99 });
+      // Keep the text in layout and sample the actual composited sky behind it.
+      const sky = await text.screenshot({
+        scale: 'css',
+        style: `${selector} { opacity: 0 !important }`,
+      });
+      const minimum = await text.evaluate(async (el, png) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+        function luminance(rgb: Uint8ClampedArray, start: number) {
+          return [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+            const v = rgb[start + i] / 255;
+            return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+          }, 0.05);
+        }
+        ctx.fillStyle = getComputedStyle(el).color;
+        ctx.fillRect(0, 0, 1, 1);
+        const fg = luminance(ctx.getImageData(0, 0, 1, 1).data, 0);
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+        let worst = Infinity;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const bg = luminance(pixels, i);
+          worst = Math.min(worst, Math.max(bg / fg, fg / bg));
+        }
+        return worst;
+      }, sky.toString('base64'));
+      expect(minimum).toBeGreaterThanOrEqual(4.5);
     });
-    // At this point in the dawn trip the chapter has switched to light ink
-    // but the sky is still painting a sunlit cloud behind the paragraph.
-    await page.evaluate(() => {
-      const top = (id: string) => document.getElementById(id)!.getBoundingClientRect().top + scrollY;
-      scrollTo(0, top('extend') + ((top('vision') - top('extend')) * 27) / 48);
-    });
-    await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
-    await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
-    const description = page.locator('#edit .j-deck');
-    await expect(description).toBeInViewport({ ratio: 0.99 });
-    // Keep the text in layout and sample the actual composited sky behind it.
-    const sky = await description.screenshot({
-      scale: 'css',
-      style: '#edit .j-deck { opacity: 0 !important }',
-    });
-    const minimum = await description.evaluate(async (el, png) => {
-      const image = new Image();
-      image.src = 'data:image/png;base64,' + png;
-      await image.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = image.width;
-      canvas.height = image.height;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-      function luminance(rgb: Uint8ClampedArray, start: number) {
-        return [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
-          const v = rgb[start + i] / 255;
-          return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-        }, 0.05);
-      }
-      ctx.fillStyle = getComputedStyle(el).color;
-      ctx.fillRect(0, 0, 1, 1);
-      const fg = luminance(ctx.getImageData(0, 0, 1, 1).data, 0);
-      ctx.drawImage(image, 0, 0);
-      const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
-      let worst = Infinity;
-      for (let i = 0; i < pixels.length; i += 4) {
-        const bg = luminance(pixels, i);
-        worst = Math.min(worst, Math.max(bg / fg, fg / bg));
-      }
-      return worst;
-    }, sky.toString('base64'));
-    expect(minimum).toBeGreaterThanOrEqual(4.5);
-  });
+  }
 
   test('the heading and its label stay legible through dusk in both directions', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });

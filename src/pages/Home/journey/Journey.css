@@ -40,7 +40,14 @@
   --j-ease: cubic-bezier(0.5, 0, 0.15, 1);
   --j-rise: cubic-bezier(0.16, 1, 0.3, 1);
   --j-ink: color-mix(in oklab, #25241f, #fff9ee calc(var(--astrid-dusk-ink-page) * 100%));
-  --j-accent: color-mix(in oklab, #882f05, #ffb57d calc(var(--astrid-dusk-ink-page) * 100%));
+  /* Even with no transition running, the sky can be bright behind the
+     11px demo label. Use the same dusk adjustment as the page's small type. */
+  --j-bold: color-mix(in oklab, #451804, #ffe8d1 calc(var(--astrid-dusk-ink-page) * 100%));
+  --j-accent: color-mix(
+    in oklab,
+    color-mix(in oklab, #882f05, #ffb57d calc(var(--astrid-dusk-ink-page) * 100%)),
+    var(--j-bold) calc(var(--astrid-dusk-firm, 0) * 60%)
+  );
   --j-card: color-mix(in srgb, var(--astrid-panel) 95%, transparent);
   --j-edge: 1px solid color-mix(in srgb, var(--astrid-ink) 18%, transparent);
   --j-shadow: 0 2px 3px #20120410, 0 16px 38px -8px #170e0640;
@@ -180,7 +187,6 @@
     --j-swing: --j-phase var(--j-duration) cubic-bezier(0.36, 0, 0.28, 1);
     --j-horizon: color-mix(in oklab, #b19aac, #58527c calc(var(--astrid-dusk-ink-page) * 100%));
     --j-afterglow: color-mix(in oklab, #f0c7b4, #302b54 calc(var(--astrid-dusk-ink-page) * 100%));
-    --j-bold: color-mix(in oklab, #451804, #ffe8d1 calc(var(--astrid-dusk-ink-page) * 100%));
   }
   .astrid-public-site[data-journey][data-twilight] {
     --j-direction: 0.5;

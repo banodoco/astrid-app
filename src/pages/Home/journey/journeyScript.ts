@@ -1,4 +1,5 @@
 import { Box, AudioLines, Cpu } from 'lucide-react';
+import { lastStep } from './journeyMotion';
 import { ARRANGED_SECONDS } from './journeyTiming';
 import type { Chapter } from './JourneyContext';
 
@@ -86,4 +87,24 @@ export function exchangeAt(chapter: Chapter, step: number) {
   if (step < 3) return 0;
   if (step < 5) return 1;
   return step > 6 ? step - 4 : 2;
+}
+
+export function recentHistory(step: number, repeatingMix: boolean) {
+  // At the loop point the preceding edits are the end of the last pass,
+  // even when a narrow layout shows only one or two of the four events.
+  if (repeatingMix) return [...historyRows.slice(-3), ...historyRows.slice(lastStep[4], step)].slice(-4);
+  return historyRows.slice(Math.max(0, step - 4), step);
+}
+
+export function previousExchange(chapter: Chapter, index: number, repeatingMix = false) {
+  if (chapter === 2) return;
+  if (index === 0) {
+    // Bridge chapters with the canonical endpoint, also on a deep link.
+    const prior = chapter === 3 ? 2 : 3;
+    return conversations[prior][exchangeAt(prior, lastStep[prior])];
+  }
+  if (chapter === 4 && repeatingMix && index === exchangeAt(4, lastStep[4] + 1)) {
+    return conversations[4].at(-1);
+  }
+  return conversations[chapter][index - 1];
 }

@@ -51,31 +51,31 @@ export function Readouts({ step }: { step: number }) {
         <strong>
           <Monitor size={16} />
           Your machine
+          <span className="j-sample">Example</span>
         </strong>
         <Stamp verb="set up" />
         <code>
           ✓ Flux.1 dev via ComfyUI
-          {step > 0 && (
-            <>
-              <br />✓ 9:16 · Flux Fill
-            </>
-          )}
+          <span data-pending={step === 0}>
+            <br />✓ 9:16 · Flux Fill
+          </span>
         </code>
       </div>
-      {step >= 2 && (
-        <div>
-          <strong>
-            <Cloud size={16} />
-            Cloud
-          </strong>
-          <Stamp verb="set up" />
-          <code>
-            Wan 2.2 via Wan2GP
-            <br />
-            {step < 7 ? 'Animating · ' + (step - 2) + ' of 5 ready' : '✓ 5 clips · 5 s each'}
-          </code>
-        </div>
-      )}
+      {/* On a phone the readouts sit in the document. Reserve their final
+          wrapping so starting the cloud job cannot move the next chapter. */}
+      <div key={String(step >= 2)} data-pending={step < 2}>
+        <strong>
+          <Cloud size={16} />
+          Cloud
+          <span className="j-sample">Example</span>
+        </strong>
+        <Stamp verb="set up" />
+        <code>
+          Wan 2.2 via Wan2GP
+          <br />
+          {step < 7 ? 'Animating · ' + Math.max(0, step - 2) + '/5 ready' : '✓ 5 clips · 5 s each'}
+        </code>
+      </div>
     </div>
   );
 }

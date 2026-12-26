@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { conversations, exchangeAt, previousExchange, recentHistory } from './journeyScript';
 import { nextStep, sectionAt, settleDelay, poseDuration } from './journeyMotion';
 
 describe('chapter choreography', () => {
@@ -29,6 +30,27 @@ describe('chapter choreography', () => {
     expect(sectionAt(tops, 485, 390, true, 1, 485)).toBe(1);
     expect(sectionAt(tops, 540, 390, true, 1, 485)).toBe(2);
     expect(sectionAt(tops, 490, 390, true, 2, 485)).toBe(1);
+  });
+  it('continues the prior chapter before showing the next request', () => {
+    expect(previousExchange(2, 1)).toBeUndefined();
+    expect(previousExchange(3, 0)).toEqual(conversations[2][2]);
+    expect(previousExchange(4, 0)).toEqual(conversations[3][2]);
+    expect(previousExchange(3, exchangeAt(3, 1))).toEqual(conversations[3][0]);
+    expect(previousExchange(4, exchangeAt(4, 6))).toEqual(conversations[4][1]);
+  });
+  it('keeps the previous exchange and History in step through a second pass', () => {
+    let events = recentHistory(12, false);
+    let prior = conversations[4].at(-1);
+    expect(previousExchange(4, exchangeAt(4, 7))).toEqual(conversations[4][2]);
+    for (let step = 7; step <= 12; step++) {
+      const index = exchangeAt(4, step);
+      expect(previousExchange(4, index, true)).toEqual(prior);
+      prior = conversations[4][index];
+      const next = recentHistory(step, true);
+      expect(next.slice(0, 3)).toEqual(events.slice(1));
+      expect(next[3]).toBe(recentHistory(step, false)[3]);
+      events = next;
+    }
   });
   it('allows the last clip to land, then loops only the ambient beats', () => {
     expect(settleDelay - poseDuration).toBeGreaterThanOrEqual(200);

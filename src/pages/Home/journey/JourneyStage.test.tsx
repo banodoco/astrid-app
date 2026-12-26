@@ -13,6 +13,7 @@ function frame(section: Director['section'], state: Partial<Director> = {}): Dir
     reduced: false,
     settled: false,
     step: 0,
+    repeatingMix: false,
     take: 0,
     select: vi.fn(),
     focusChapter: vi.fn(),
@@ -32,6 +33,16 @@ describe('changing illustrations', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('continues the last four edits when the mix repeats', () => {
+    const { container, rerender } = render(<JourneyStage director={frame(4, { step: 12 })} />);
+    const rows = () => Array.from(container.querySelectorAll('.j-history p'), (p) => p.textContent);
+    const before = rows();
+    rerender(<JourneyStage director={frame(4, { step: 7, repeatingMix: true })} />);
+    expect(rows()).toEqual([...before.slice(-3), 'Astrid · lowered the music']);
+    rerender(<JourneyStage director={frame(4, { step: 7 })} />);
+    expect(rows().at(-2)).toBe('You · extended A quiet finish');
   });
 
   it('lets the same tray fade away but stops its player on the first frame', () => {

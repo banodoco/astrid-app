@@ -21,6 +21,26 @@ async function go(page: Page, id: string, section: number, via: 'scroll' | 'frag
 }
 const main = '.astrid-public-site';
 
+async function expectWorkflowRoute(page: Page) {
+  await expect(page.locator('.j-window .j-extension-title small')).toContainText('Community workflow');
+  await expect(page.locator('.j-window .j-extension-title small')).toBeVisible();
+  await expect(page.locator('.j-runtime b')).toHaveText('Audio analysis');
+  // Compare screen coordinates, not percentages of the untilted plates.
+  await expect
+    .poll(() =>
+      page.locator('.j-analysis-route path').evaluate((node) => {
+        const wire = node as SVGPathElement;
+        const gap = (selector: string, distance: number) => {
+          const pin = document.querySelector(selector)!.getBoundingClientRect();
+          const point = wire.getPointAtLength(distance).matrixTransform(wire.getScreenCTM()!);
+          return Math.hypot(pin.left - point.x, pin.top - point.y);
+        };
+        return Math.max(gap('.j-model-slot i', 0), gap('.j-workflow-slot i', wire.getTotalLength()));
+      }),
+    )
+    .toBeLessThan(1.25);
+}
+
 test('phone playback keeps its frame and the reduced-motion hero fits after returning', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -68,7 +88,11 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
   const held = await playheadFrame('music');
   expect(held).toBeGreaterThan(5);
   await expect(frame).toHaveAttribute('data-preview-presented-frame', String(held));
+  await page.getByRole('tab', { name: 'Beat-sync' }).click();
+  await expectWorkflowRoute(page);
   await page.getByRole('tab', { name: 'New model' }).click();
+  await expect(page.locator('.j-window .j-extension-title small')).toHaveText(/Example/);
+  await expect(page.locator('.j-window .j-extension-title small')).toBeVisible();
   const gap = await page.locator('.j-model-route span').evaluate((option) => {
     const tabs = document.querySelectorAll(
       '.astrid-inspector-surface [role="tablist"].grid-cols-4 [role="tab"]',
@@ -146,6 +170,8 @@ test('one live editor carries the edit through jumps, manual steps and the Visio
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: '3D view' })).toBeFocused();
   await expect(page.locator('.j-view svg')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expectWorkflowRoute(page);
   await page.keyboard.press('End');
   await expect(model).toHaveAttribute('aria-selected', 'true');
   if (browserName === 'chromium') {
@@ -219,8 +245,15 @@ test('fast scroll, reverse and replay cannot leak a late animation into a differ
   await go(page, 'generate', 3);
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '7');
   await expect(page.locator('.j-shot video')).toHaveCount(1);
+  const offset = () =>
+    page.locator('#generate').evaluate((chapter) => {
+      const top = (selector: string) => chapter.querySelector(selector)!.getBoundingClientRect().top;
+      return top('.j-controls > button') - top('.j-dialog');
+    });
   await page.getByRole('button', { name: /Replay · Generate/ }).click();
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '0');
+  await expect(page.locator('#generate .j-memory')).toContainText('LTX-Video is ready');
+  const beforeCloud = await offset();
   await expect(page.locator('.j-shot video')).toHaveCount(0);
   const downloads: string[] = [];
   page.on('request', (request) => {
@@ -230,6 +263,10 @@ test('fast scroll, reverse and replay cannot leak a late animation into a differ
     timeout: 24000,
   });
   await expect(page.locator('.astrid-timeline-surface [data-action-id^="lake-"]')).toHaveCount(5);
+  await expect(page.locator('#generate .j-memory')).toContainText('Make them vertical.');
+  await expect(page.locator('#generate .j-memory')).toContainText('Reframed to 9:16.');
+  expect(Math.abs((await offset()) - beforeCloud)).toBeLessThan(1);
+  await expect(page.locator('.j-readouts:visible .j-sample:visible')).toHaveText(['Example', 'Example']);
   // The fifth shot rolls into the first again without another download.
   await expect
     .poll(

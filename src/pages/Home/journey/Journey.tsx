@@ -1,10 +1,18 @@
 import { memo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { MousePointer2, Pause, Play, RotateCcw } from 'lucide-react';
 import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds, exampleDelay, lastStep } from './journeyMotion';
 import type { Chapter } from './JourneyContext';
 import type { Director } from './useJourneyDirector';
-import { chapters, examples, icons, conversations, historyRows, exchangeAt } from './journeyScript';
+import {
+  chapters,
+  examples,
+  icons,
+  conversations,
+  historyRows,
+  exchangeAt,
+  previousExchange,
+} from './journeyScript';
 import { Readouts } from './LakeTray';
 import { Soundtrack } from './Soundtrack';
 import './Journey.css';
@@ -61,19 +69,34 @@ function ExampleTabs({ d }: { d: Director }) {
 
 function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Director }) {
   const index = exchangeAt(chapter, step);
+  const previous = previousExchange(chapter, index, d.repeatingMix);
   const [request, reply, chip] = conversations[chapter][index];
   const waiting = (chapter === 4 && step < 2) || (chapter === 3 && step >= 2 && step < 7);
   const live = d.section === chapter && d.playing && !d.reduced;
+  const bridge = live && !!previous && index === 0;
   return (
     <div
       data-speaking={live}
+      data-bridge={bridge}
       className="j-dialog"
       data-beat={chapter === 4 && step === 3}
       id={chapter === 2 ? 'j-response' : undefined}
       role={chapter === 2 ? 'tabpanel' : undefined}
       aria-labelledby={chapter === 2 ? 'example-' + index : undefined}
     >
-      <div key={index + '-' + d.take} className="j-turn">
+      {previous && (
+        <div className="j-memory" key={previous[0] + d.take} aria-hidden="true">
+          <p>
+            <MousePointer2 size={16} fill="currentColor" />
+            {previous[0]}
+          </p>
+          <p>
+            <img src="/astrid-mink-provisional.webp" alt="" />
+            {previous[1]}
+          </p>
+        </div>
+      )}
+      <div key={(bridge ? 'bridge' : index) + '-' + d.take} className="j-turn">
         <p className="j-request">
           <span className="astrid-visually-hidden">You · </span>
           {request}
@@ -106,6 +129,7 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
 
 function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
   const [open, setOpen] = useState(false);
+  const earlier = previousExchange(chapter, 0);
   const showPause = !d.reduced || (d.section === chapter && d.playing);
   const replayLabel = showPause ? 'Replay' : 'Show the steps';
   return (
@@ -133,6 +157,15 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
             onPlay={() => d.pause(true)}
             onCompare={d.compareEdit}
           />
+        )}
+        {earlier && (
+          <p>
+            <b>From {chapters[chapter - 3][0]}</b>
+            <br />
+            <b>You</b> {earlier[0]}
+            <br />
+            <b>Astrid</b> {earlier[1]} ({earlier[2]})
+          </p>
         )}
         {conversations[chapter].map(([q, a, c]) => (
           <p key={q}>
@@ -198,12 +231,12 @@ export const JourneyStory = memo(function JourneyStory({
               <div className="j-example">Scripted demo · Simulated results</div>
               {chapter === 2 && <ExampleTabs d={d} />}
               <Exchange chapter={chapter} step={step} d={d} />
+              <Controls chapter={chapter} d={d} />
               {chapter === 3 && (
                 <div className="j-mobile-readouts">
                   <Readouts step={step} />
                 </div>
               )}
-              <Controls chapter={chapter} d={d} />
             </div>
           </section>
         );

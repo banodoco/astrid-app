@@ -15,6 +15,12 @@
     translate: 0 15px;
   }
 }
+@keyframes j-recede {
+  to {
+    opacity: 0;
+    translate: 0 -12px;
+  }
+}
 @keyframes j-wire {
   from {
     stroke-dashoffset: 30;
@@ -80,6 +86,25 @@
   }
   .j-controls > button:first-child:hover svg {
     rotate: -180deg;
+  }
+  /* The first prompt joins the previous chapter's reply as the
+     panels settle. Replays use the same timing and the same footprint. */
+  [data-speaking='true'] .j-memory {
+    animation: j-rise 0.42s var(--j-rise) both;
+  }
+  [data-bridge='true'] .j-turn {
+    animation-delay: 1.5s;
+  }
+  @media (width < 1100px), (height < 768px) {
+    [data-bridge='true'] .j-memory {
+      position: absolute;
+      inset: 0 0 auto;
+      display: grid;
+      pointer-events: none;
+      animation:
+        j-rise 0.42s var(--j-rise) both,
+        j-recede 0.34s var(--j-ease) 1.22s forwards;
+    }
   }
   /* Show the work before the reply. The fifth still lands at 2.7s,
      the last reframe at 1.52s, and the final cut at 1.52s. */

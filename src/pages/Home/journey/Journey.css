@@ -313,7 +313,47 @@
   box-shadow: 0 0 0 7px #22180b;
 }
 .j-dialog {
+  position: relative;
   min-height: 215px;
+}
+/* Keep a single preceding exchange in view on larger screens. On a
+   compact stage it hands its space to the new request on entry. */
+.j-memory {
+  display: none;
+  gap: 6px;
+  min-height: 84px;
+  align-content: center;
+  padding-bottom: 8px;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.28;
+}
+.j-memory p {
+  margin: 0;
+  display: flex;
+  gap: 9px;
+  color: color-mix(in srgb, currentColor 84%, transparent);
+}
+.j-memory :is(img, svg) {
+  flex: none;
+  margin-top: 1px;
+  width: 16px;
+  height: 16px;
+  image-rendering: pixelated;
+}
+@media (min-width: 1100px) and (min-height: 768px) {
+  :is(#generate, #edit) .j-copy {
+    top: max(18px, 50svh - 341px);
+  }
+  :is(#generate, #edit) .j-example {
+    margin: 26px 0 8px;
+  }
+  :is(#generate, #edit) .j-dialog {
+    min-height: calc(215px + 84px);
+  }
+  .j-memory {
+    display: grid;
+  }
 }
 .j-turn {
   display: grid;

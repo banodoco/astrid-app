@@ -254,6 +254,19 @@
 .j-readouts > div {
   padding: 12px 16px;
   min-width: 220px;
+  position: relative;
+}
+.j-sample {
+  font: 500 11px/1.2 var(--j-mono);
+  margin-left: auto;
+  letter-spacing: 0;
+  color: var(--j-receipt);
+}
+.j-readouts [data-pending='true'] {
+  visibility: hidden;
+}
+.j-tray .j-readouts [data-pending='true'] {
+  display: none;
 }
 .j-readouts .j-stamp {
   margin-top: 5px;

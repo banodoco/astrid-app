@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
-import { chapterIds, exampleDelay, settleDelay } from './journeyMotion';
+import { chapterIds, delayFor, exampleDelay, settleDelay } from './journeyMotion';
 import { useJourneyDirector } from './useJourneyDirector';
 
 function setupDirector() {
@@ -162,6 +162,31 @@ describe('chapter playback time', () => {
     view.rerender({ active: true });
     expect(trim.play).toHaveBeenCalledOnce();
     expect(cursor.play).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it('carries the previous mix through multiple passes until a replay or comparison', () => {
+    vi.stubGlobal('scrollY', 2200);
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    advance(settleDelay);
+    const advancePastMix = () => {
+      for (let step = view.result.current.step; step <= 12; step++) {
+        expect(view.result.current.step).toBe(step);
+        advance(delayFor(4, step));
+      }
+      expect(view.result.current).toMatchObject({ step: 7, repeatingMix: true });
+    };
+    expect(view.result.current.repeatingMix).toBe(false);
+    advancePastMix();
+    advancePastMix();
+    act(() => view.result.current.compareEdit(6));
+    expect(view.result.current).toMatchObject({ step: 6, repeatingMix: false });
+    act(() => view.result.current.pause(false));
+    advancePastMix();
+    act(() => view.result.current.replay(4));
+    expect(view.result.current).toMatchObject({ step: 0, repeatingMix: false });
     view.unmount();
   });
 

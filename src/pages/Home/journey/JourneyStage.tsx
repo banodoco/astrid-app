@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { AudioLines, Cpu, History, MousePointer2 } from 'lucide-react';
-import { icons, historyRows } from './journeyScript';
+import { icons, recentHistory } from './journeyScript';
 import { JOURNEY_DOWNBEATS, waveformPath, mixAt } from './journeyTiming';
 import type { Director } from './useJourneyDirector';
 import { StructureView } from './StructureView';
@@ -44,49 +44,58 @@ const Waveform = memo(function Waveform() {
   );
 });
 
-// Work in CSS pixels. A normalized viewBox combined with a non-scaling
-// stroke can leave a dash only partway up a tall cable. The port sits on
-// the tilted plate, so read its position after layout, not the label width.
-function ModelRoute({ port }: { port: RefObject<HTMLElement> }) {
+// Measure the ports on the tilted plates in CSS pixels. A normalized
+// viewBox with a non-scaling stroke can strand a dash halfway up the wire.
+function ExtensionRoute({
+  port,
+  workflow,
+}: {
+  port: RefObject<HTMLElement>;
+  workflow?: RefObject<HTMLElement>;
+}) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const source = port.current;
     const host = box.current;
     const elbow = host?.querySelector('path');
-    const tag = host?.querySelector('span');
-    const slot = source?.parentElement;
-    if (!host || !elbow || !tag || !source || !slot) return;
+    const runtime = port.current;
+    const slot = runtime?.parentElement;
+    const socket = workflow?.current;
+    const tag = socket?.parentElement ?? host?.querySelector('span');
+    if (!host || !elbow || !runtime || !slot || !tag) return;
 
     const connect = () => {
       const area = host.getBoundingClientRect();
-      const start = source.getBoundingClientRect();
-      const x = start.left - area.left;
-      const y = start.top - area.top;
-      const side = Math.max(area.width, x + 6);
-      const end = tag.offsetLeft + tag.offsetWidth - 3;
-      const r = Math.min(11, (side - x) * 0.7, (side - end) * 0.7);
+      const bottom = runtime.getBoundingClientRect();
+      const top = socket?.getBoundingClientRect();
+      // The inspector label scales in. Use its final edge from the start.
+      const x = bottom.left - area.left;
+      const y = bottom.top - area.top;
+      const endX = top ? top.left - area.left : tag.offsetLeft + tag.offsetWidth - 3;
+      const endY = top ? top.top - area.top : 0;
+      const side = Math.max(area.width, x + 6, endX + 6);
+      const r = Math.min(11, (side - x) * 0.7, (side - endX) * 0.7, Math.abs(y - endY) * 0.4);
       elbow.setAttribute(
         'd',
-        `M${x} ${y} H${side - r} Q${side} ${y} ${side} ${y - r} V${r} Q${side} 0 ${side - r} 0 H${end}`,
+        `M${x} ${y} H${side - r} Q${side} ${y} ${side} ${y - r} V${endY + r} Q${side} ${endY} ${side - r} ${endY} H${endX}`,
       );
     };
     const observer = new ResizeObserver(connect);
     for (const element of [host, slot, tag]) observer.observe(element);
-    // A visitor can choose New model while the plate is still rising.
-    const plate = slot.parentElement;
-    plate?.addEventListener('animationend', connect);
+    // Either plate can still be rising when a tab is chosen.
+    const plates = [slot.parentElement, socket?.parentElement?.parentElement];
+    for (const plate of plates) plate?.addEventListener('animationend', connect);
     connect();
     return () => {
       observer.disconnect();
-      plate?.removeEventListener('animationend', connect);
+      for (const plate of plates) plate?.removeEventListener('animationend', connect);
     };
-  }, [port]);
+  }, [port, workflow]);
   return (
-    <div className="j-model-route" ref={box}>
+    <div className={workflow ? 'j-analysis-route' : 'j-model-route'} ref={box}>
       <svg>
         <path pathLength={1} />
       </svg>
-      <span>LTX‑Video</span>
+      {!workflow && <span>LTX‑Video</span>}
     </div>
   );
 }
@@ -95,6 +104,7 @@ function Stack({ d }: { d: Director }) {
   const n = d.step;
   const Icon = icons[n];
   const port = useRef<HTMLElement>(null);
+  const workflow = useRef<HTMLElement>(null);
   return (
     <div className="j-stack" data-example={n}>
       {['Preview', 'Panels', 'Timeline', 'Agent', 'Runtime'].map((label, i) => (
@@ -110,27 +120,29 @@ function Stack({ d }: { d: Director }) {
       <div className="j-agent">
         <img src="/astrid-mink-provisional.webp" alt="" />
         Astrid <span>Tools</span>
-        <span>Workflows</span>
         <span>Models</span>
+        <span className="j-workflow-slot">
+          Workflows
+          <i ref={workflow} />
+        </span>
       </div>
       <div className="j-runtime">
         <Cpu /> Runtime <span>ComfyUI</span>
-        <span>Wan2GP</span>
-        {n === 2 && (
-          <div className="j-model-slot">
-            <b>LTX‑Video</b>
+        <span className="j-runner">Wan2GP</span>
+        {n !== 0 && (
+          <div className="j-model-slot" key={n}>
+            <b>{n === 1 ? 'Audio analysis' : 'LTX‑Video'}</b>
             <i ref={port} />
           </div>
         )}
       </div>
-      {n === 2 && <ModelRoute port={port} />}
-      <svg viewBox="61 28 15 60" preserveAspectRatio="none" className="j-wires">
-        <path
-          key={n}
-          d={['M62 39 H66 Q68 39 68 37 V30 H72', 'M63 70 H67 Q69 70 69 68 V50 H72', 'M71 60 H69'][n]}
-        />
-        {n === 2 && <circle cx="69" cy="60" r="0.33" fill="var(--j-orange)" />}
-      </svg>
+      {n !== 0 && <ExtensionRoute key={n} port={port} workflow={n === 1 ? workflow : undefined} />}
+      {n !== 1 && (
+        <svg viewBox="61 28 15 60" preserveAspectRatio="none" className="j-wires">
+          <path key={n} d={n === 0 ? 'M62 39 H66 Q68 39 68 37 V30 H72' : 'M71 60 H69'} />
+          {n === 2 && <circle cx="69" cy="60" r="0.33" fill="var(--j-orange)" />}
+        </svg>
+      )}
       <div className="j-work">
         {n === 0 && (
           <div className="j-code">
@@ -139,16 +151,23 @@ function Stack({ d }: { d: Director }) {
           </div>
         )}
         <div className="j-window">
-          <strong>
-            <Icon size={16} />
-            {['Structure of the edit', 'Beat-sync', 'LTX‑Video setup'][n]}
-          </strong>
+          <div className="j-extension-title">
+            <strong>
+              <Icon size={16} />
+              {['Structure of the edit', 'Beat-sync', 'LTX‑Video setup'][n]}
+            </strong>
+            {n === 1 && (
+              <small>
+                <span>Music-video cut · </span>Community workflow
+              </small>
+            )}
+            {n === 2 && <small>Example install log</small>}
+          </div>
           <div className="j-view" hidden={n !== 0}>
             <StructureView active={n === 0 && !d.paused && !d.reduced && d.settled} />
           </div>
           {n === 0 ? null : n === 1 ? (
             <>
-              <small>Music-video cut · Community workflow</small>
               <Waveform />
               <code className="j-times">
                 <span>3 downbeats</span>07 / 19 / 27 s
@@ -158,15 +177,12 @@ function Stack({ d }: { d: Director }) {
               </code>
             </>
           ) : (
-            <>
-              <small>Example install log</small>
-              <code className="j-install-log">
-                <span>✓ Model files ready</span>
-                <span>✓ Added to Runtime</span>
-                <span>✓ Available in Agent</span>
-                <span>✓ Ready on your GPU</span>
-              </code>
-            </>
+            <code className="j-install-log">
+              <span>✓ Model files ready</span>
+              <span>✓ Added to Runtime</span>
+              <span>✓ Available in Agent</span>
+              <span>✓ Ready on your GPU</span>
+            </code>
           )}
           <Stamp key={n + '-' + d.take} verb={n === 2 ? 'installed' : 'built'} />
         </div>
@@ -186,7 +202,7 @@ function Edit({ d }: { d: Director }) {
           History
         </strong>
         {!step && <p>Light study · 3 clips</p>}
-        {historyRows.slice(Math.max(0, step - 4), step).map((row) => (
+        {recentHistory(step, d.repeatingMix).map((row) => (
           <p key={row}>
             {row.startsWith('You') ? (
               <MousePointer2 size={15} fill="currentColor" />

@@ -1,25 +1,36 @@
-/* A single return path connects the installed model to a selectable option
-   on the inspector. Its two endpoints follow the desktop and phone poses. */
+/* Each route follows both ports through the desktop and phone poses. */
+.j-analysis-route,
 .j-model-route {
   position: absolute;
   pointer-events: none;
+  z-index: 1;
+}
+.j-model-route {
   left: 57%;
   width: 12%;
   top: 36%;
   height: 49%;
-  z-index: 1;
 }
+.j-analysis-route {
+  left: 60%;
+  width: 10.6%;
+  top: 60%;
+  height: 34%;
+}
+.j-workflow-slot,
 .j-model-slot {
   position: relative;
 }
 .j-model-slot b {
   display: block;
 }
+.j-workflow-slot i,
 .j-model-slot i {
   position: absolute;
   top: 50%;
   right: 0;
 }
+.j-analysis-route svg,
 .j-model-route svg {
   display: block;
   overflow: visible;
@@ -55,6 +66,7 @@
   rotate: 45deg;
   margin-bottom: 2px;
 }
+[data-example='1'] .j-agent .j-workflow-slot,
 .j-runtime b {
   color: var(--j-receipt);
   border-color: currentColor;
@@ -63,8 +75,14 @@
   [data-example='2'] .j-worker {
     right: 17%;
   }
+  [data-example='1'] .j-work {
+    width: 30%;
+  }
   [data-example='1'] .j-worker {
-    right: 54%;
+    right: 39%;
+  }
+  .j-runtime b {
+    white-space: nowrap;
   }
 }
 @media (min-width: 1100px) and (max-height: 639px) {
@@ -81,6 +99,12 @@
   }
 }
 @media (max-width: 1099px) {
+  .j-analysis-route {
+    left: 89%;
+    width: 7%;
+    height: 24%;
+    top: 35%;
+  }
   .j-model-route {
     left: 89%;
     width: 5%;
@@ -101,7 +125,14 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-live='true'] .j-runtime b {
+  [data-live='true'] .j-analysis-route path {
+    --j-direction: -1;
+    animation: j-connect 0.52s var(--j-ease) 1.28s backwards;
+  }
+  [data-live='true'] [data-example='1'] .j-runtime b {
+    animation: j-rise 0.42s var(--j-rise) 1.64s both;
+  }
+  [data-live='true'] [data-example='2'] .j-runtime b {
     animation: j-seat 0.68s var(--j-ease) 0.62s both;
   }
   [data-live='true'] .j-model-route path {
@@ -132,7 +163,7 @@
 @keyframes j-connect {
   from {
     stroke-dasharray: 1;
-    stroke-dashoffset: 1;
+    stroke-dashoffset: var(--j-direction, 1);
   }
   to {
     stroke-dasharray: 1;

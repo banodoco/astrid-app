@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import type { Chapter, Section } from './JourneyContext';
@@ -13,6 +13,15 @@ import {
   slideshowDelay,
 } from './journeyMotion';
 import { setJourneySky } from './journeySky';
+
+// A direct jump (enter, replay or compare) starts a new history. Only
+// clock-driven edits can carry events over the end of the mix sequence.
+type Frame = { step: number; repeatingMix: boolean };
+function changeFrame(frame: Frame, action: number | { advance: Chapter }): Frame {
+  if (typeof action === 'number') return { step: action, repeatingMix: false };
+  const step = nextStep(action.advance, frame.step);
+  return { step, repeatingMix: action.advance === 4 && (frame.repeatingMix || step < frame.step) };
+}
 
 function revealControl(target: HTMLElement) {
   const rect = target.getBoundingClientRect();
@@ -30,7 +39,7 @@ export function useJourneyDirector(
   ready: boolean,
 ) {
   const [section, setSection] = useState<Section>(1);
-  const [step, setStep] = useState(0);
+  const [{ step, repeatingMix }, setStep] = useReducer(changeFrame, { step: 0, repeatingMix: false });
   const [paused, setPaused] = useState(false);
   const [playing, play] = useState(false);
   const [settled, settle] = useState(false);
@@ -259,7 +268,7 @@ export function useJourneyDirector(
           : delayFor(section, step);
     const end = performance.now() + duration;
     const timer = window.setTimeout(() => {
-      if (current.current === section) setStep(nextStep(section, step));
+      if (current.current === section) setStep({ advance: section });
     }, duration);
     return () => {
       clearTimeout(timer);
@@ -329,6 +338,7 @@ export function useJourneyDirector(
       active,
       section,
       step,
+      repeatingMix,
       paused: stopped,
       pause(value: boolean) {
         if (!value && section === 4 && !reduced) play(true);
@@ -341,7 +351,7 @@ export function useJourneyDirector(
       replay,
       select,
     };
-  }, [root, active, section, step, stopped, playing, settled, reduced, take]);
+  }, [root, active, section, step, repeatingMix, stopped, playing, settled, reduced, take]);
 }
 
 export type Director = ReturnType<typeof useJourneyDirector>;

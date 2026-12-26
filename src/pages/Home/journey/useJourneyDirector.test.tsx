@@ -80,6 +80,28 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it('saves the lookup for the bottom of the phone screen and ignores a small reversal', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 1000);
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const finale = root.current.querySelector('#vision')!;
+    const scroll = (progress: number) => {
+      vi.stubGlobal('scrollY', 200 + 3000 * progress);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      return finale.hasAttribute('data-peak');
+    };
+    expect(scroll(0.94)).toBe(false);
+    expect(view.result.current.section).toBe(5);
+    expect(scroll(0.98)).toBe(true);
+    expect(scroll(0.93)).toBe(true);
+    expect(scroll(0.89)).toBe(false);
+    expect(scroll(0.96)).toBe(false);
+    expect(scroll(1)).toBe(true);
+    view.unmount();
+  });
+
   it.each(['pause', 'hidden'])('preserves the unplayed duration across %s', (reason) => {
     const view = enterExamples();
     advance(exampleDelay - 650);
@@ -140,6 +162,25 @@ describe('chapter playback time', () => {
     view.rerender({ active: true });
     expect(trim.play).toHaveBeenCalledOnce();
     expect(cursor.play).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it('holds a chosen comparison frame and continues the edit from there', () => {
+    vi.stubGlobal('scrollY', 2200);
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    advance(settleDelay);
+    expect(view.result.current.section).toBe(4);
+    act(() => view.result.current.compareEdit(4));
+    advance(60000);
+    expect(view.result.current).toMatchObject({ paused: true, playing: false, step: 4 });
+    act(() => view.result.current.compareEdit(6));
+    expect(view.result.current.step).toBe(6);
+    act(() => view.result.current.compareEdit(4));
+    act(() => view.result.current.pause(false));
+    advance(2200);
+    expect(view.result.current).toMatchObject({ paused: false, playing: true, step: 5 });
     view.unmount();
   });
 

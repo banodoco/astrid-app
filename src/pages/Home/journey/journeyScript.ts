@@ -24,7 +24,7 @@ export const icons = [Box, AudioLines, Cpu];
 export const conversations = {
   2: [
     ['Add a 3D view of the edit.', 'I added a view that shows each cut in space.', 'Panels'],
-    ['Build me a beat-sync tool.', 'The tool reads the waveform and marks the downbeats.', 'Agent'],
+    ['Build me a beat-sync tool.', 'I marked the downbeats at 7, 19 and 27 seconds.', 'Agent'],
     ['Run LTX-Video locally on my GPU.', 'LTX-Video is ready on your GPU.', 'Runtime'],
   ],
   3: [

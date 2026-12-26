@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { Check, Cloud, Monitor } from 'lucide-react';
 import { LakeDelivery } from './LakeDelivery';
 import type { Director } from './useJourneyDirector';
@@ -78,6 +78,12 @@ export function Readouts({ step }: { step: number }) {
       )}
     </div>
   );
+}
+
+// The frame itself carries a small version of the same view. A replay
+// mounts a fresh set of full-size images if the connection has recovered.
+function hideUnavailableStill(event: SyntheticEvent<HTMLImageElement>) {
+  event.currentTarget.hidden = true;
 }
 
 export function LakeTray({ d }: { d: Director }) {
@@ -170,8 +176,8 @@ export function LakeTray({ d }: { d: Director }) {
               >
                 <div className="j-frame">
                   <div className="j-image">
-                    <img src={path + '-wide.webp'} alt="" />
-                    <img src={path + '.webp'} alt="" />
+                    <img src={path + '-wide.webp'} alt="" onError={hideUnavailableStill} />
+                    <img src={path + '.webp'} alt="" onError={hideUnavailableStill} />
                     {rolling && clip === i && !failed.includes(i) && (
                       <video
                         ref={video}
@@ -193,9 +199,9 @@ export function LakeTray({ d }: { d: Director }) {
             );
           })}
         </div>
+        {d.step === 0 && <img className="j-lake-mink" src="/astrid-mink-provisional.webp" alt="" />}
       </div>
       <LakeDelivery landed={Math.max(0, d.step - 2)} reduced={d.reduced} />
-      {d.step === 0 && <img className="j-lake-mink" src="/astrid-mink-provisional.webp" alt="" />}
     </div>
   );
 }

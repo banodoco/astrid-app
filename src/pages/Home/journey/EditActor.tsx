@@ -1,4 +1,5 @@
-import { mixAt } from './journeyTiming';
+import { beatCuts } from './beatCuts';
+import { SCORE_SECONDS, mixAt } from './journeyTiming';
 import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import './EditActor.css';
@@ -7,6 +8,12 @@ type Props = { step: number; paused: boolean; reduced: boolean };
 
 export function EditActor({ step, paused, reduced }: Props) {
   const layer = useRef<HTMLDivElement>(null);
+  const cuts = useRef<ReturnType<typeof beatCuts> | null>(null);
+  const cutting = step === 3 && !reduced;
+
+  useLayoutEffect(() => {
+    if (!paused) cuts.current?.resume();
+  }, [paused]);
 
   useLayoutEffect(() => {
     const host = layer.current;
@@ -14,6 +21,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       ?.closest('.astrid-public-site')
       ?.querySelector<HTMLElement>('.astrid-timeline-surface');
     if (!host || !timeline) return;
+    cuts.current = cutting ? beatCuts(host) : null;
 
     // During a trim the actual clip edge is the cursor's anchor. A separate
     // left transition can start a frame late and freeze there on Pause.
@@ -47,6 +55,7 @@ export function EditActor({ step, paused, reduced }: Props) {
           rect.left - stage.left + scale * (parseFloat(slot.style.left) - parseFloat(current.left));
         const width = scale * parseFloat(slot.style.width);
         return {
+          slot,
           right: left + width,
           center: left + width / 2,
           top: rect.top - stage.top,
@@ -59,21 +68,29 @@ export function EditActor({ step, paused, reduced }: Props) {
       const lake = box('lake-05');
       const audio = box('music');
       if (!first || !middle || !last || !audio) return;
-      const unit = (window.innerWidth < 1100 || dpr < 2 ? 2 : 3) / dpr;
+      cuts.current?.update([first.slot, middle.slot, last.slot], audio.slot);
+      const pixels = window.innerWidth < 1100 || dpr < 2 ? 2 : 3;
+      const span = (audio.right - audio.center) * 2;
       const anchors = {
-        unit,
+        unit: pixels / dpr,
+        // The running strip was drawn at twice the seated sprite's
+        // resolution. Keep her height and her physical pixels consistent.
+        stride: Math.ceil(pixels / 2) / dpr,
         first: first.right,
         middle: middle.right,
         // The incoming transition occupies its own pre-roll inside the
         // preceding shot. Measure against the complete 28-second music lane.
-        fade: (((audio.right - audio.center) * 2) / 28) * mixAt(step).fade,
+        fade: (span / SCORE_SECONDS) * mixAt(step).fade,
         last: last.right,
         carry: middle.center,
         watch: lake?.center ?? middle.center,
         source: lake ? lake.top + lake.height * (window.innerWidth <= 640 ? 0.88 : 0.52) : first.top,
         rail: first.top,
         depth: first.height,
+        guide: audio.top - first.top + 2,
         music: audio.center,
+        span,
+        score: audio.top + audio.height - first.top,
         level: audio.top + audio.height * 0.4,
       };
       followEdge();
@@ -111,15 +128,15 @@ export function EditActor({ step, paused, reduced }: Props) {
     };
     timeline.addEventListener('transitionend', settle);
     return () => {
+      cuts.current?.cancel();
+      cuts.current = null;
       trim?.disconnect();
       if (trim) hand?.style.removeProperty('left');
       resize.disconnect();
       changes.disconnect();
       timeline.removeEventListener('transitionend', settle);
     };
-  }, [step]);
-
-  const cutting = step === 3 && !reduced;
+  }, [step, cutting]);
   return (
     <div
       ref={layer}
@@ -130,6 +147,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       data-paused={paused}
       data-reduced={reduced}
     >
+      <div className="j-score-head" hidden />
       {step >= 5 && (
         <>
           <div className="j-stretch">

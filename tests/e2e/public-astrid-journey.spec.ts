@@ -68,6 +68,17 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
   const held = await playheadFrame('music');
   expect(held).toBeGreaterThan(5);
   await expect(frame).toHaveAttribute('data-preview-presented-frame', String(held));
+  await page.getByRole('tab', { name: 'New model' }).click();
+  const gap = await page.locator('.j-model-route span').evaluate((option) => {
+    const tabs = document.querySelectorAll(
+      '.astrid-inspector-surface [role="tablist"].grid-cols-4 [role="tab"]',
+    );
+    const words = document.createRange();
+    words.selectNodeContents(tabs[tabs.length - 1]);
+    return option.getBoundingClientRect().left - words.getBoundingClientRect().right;
+  });
+  // Make room for the incoming model without covering the Audio label.
+  expect(gap).toBeGreaterThan(3);
   await go(page, 'edit', 4);
   await expect(page.locator('.astrid-timeline-surface [data-action-id^="lake-"]')).toHaveCount(5);
   expect(await playheadFrame('music')).toBe(held);
@@ -173,6 +184,11 @@ test('one live editor carries the edit through jumps, manual steps and the Visio
   await expect(page).toHaveURL(/home\?experience=agent#generate$/);
   await expect(page.locator('#vision')).toBeInViewport({ ratio: 0.8 });
   await expect(page.locator(main)).toHaveAttribute('data-journey', '5');
+  await expect(page.getByRole('link', { name: /Read the full vision/ })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#edit summary')).toBeFocused();
+  await expect(page.locator('#edit summary')).toBeInViewport();
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expect(sources).toHaveCount(0);
@@ -237,6 +253,21 @@ test('fast scroll, reverse and replay cannot leak a late animation into a differ
     expect(await surface.evaluate((el) => el.isConnected)).toBe(true);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('a reduced-motion Edit link waits for the real clips before anchoring its annotations', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home#edit');
+  await expect(page.locator(main)).toHaveAttribute('data-journey-step', '6');
+  await expect(page.locator('.j-edit-actors')).toHaveAttribute('data-ready', 'true', { timeout: 60_000 });
+  await expect(page.locator('.j-crossfade')).toBeVisible();
+  const gap = await page.locator('[data-action-id="light-study-03"]').evaluate((clip) => {
+    const edge = document.querySelector('.j-crossfade')!.getBoundingClientRect().right;
+    return Math.abs(clip.getBoundingClientRect().left - edge);
+  });
+  expect(gap).toBeLessThan(1.5);
 });
 
 test.describe('live trim playback', () => {
@@ -317,6 +348,49 @@ test.describe('live trim playback', () => {
     expect(middle.error).toBeLessThan(0.5);
     await page.locator('#edit').getByRole('button', { name: 'Resume', exact: true }).click();
     await expect.poll(async () => (await measure()).width).toBeCloseTo(first.destination, 1);
+  });
+
+  test('the three live seams land one beat at a time and pause on the same clock', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home#edit');
+    await page.waitForFunction(
+      () => {
+        if (!document.querySelector('.j-snip')) return false;
+        const clips = document.querySelectorAll('[data-action-id^="light-study-0"]');
+        if (clips.length !== 3 || ![...clips].every((el) => el.getAnimations().length)) return false;
+        document.querySelector<HTMLButtonElement>('#edit .j-controls > button:nth-child(2)')!.click();
+        return true;
+      },
+      undefined,
+      { timeout: 60_000 },
+    );
+    await expect(page.locator(main)).toHaveAttribute('data-journey-paused', 'true');
+    const result = await page.locator('.astrid-timeline-surface').evaluate(async (timeline) => {
+      const clips = [1, 2, 3].map((n) =>
+        timeline.querySelector('[data-action-id="light-study-0' + n + '"]')!,
+      );
+      const edits = clips.map((el) => el.getAnimations()[0]);
+      const snip = document.querySelector('.j-snip')!.getAnimations()[0];
+      await Promise.all([...edits, snip].map((a) => a.ready));
+      const drift = edits.map((a) => Math.abs(Number(a.currentTime) - Number(snip.currentTime)));
+      const music = timeline.querySelector('[data-action-id="music"]')!.getBoundingClientRect();
+
+      // Sample actual clip boxes in the rests between the three gestures.
+      const frames = [100, 600, 1100, 1520].map((ms) => {
+        for (const edit of edits) edit.currentTime = ms;
+        const boxes = clips.map((el) => el.getBoundingClientRect());
+        const edges = boxes.map((b) => (28 * (b.right - music.left)) / music.width);
+        const gaps = boxes.slice(1).map((b, i) => Math.abs(b.left - boxes[i].right));
+        return { edges, gaps };
+      });
+      return { drift, frames };
+    });
+    expect(Math.max(...result.drift)).toBeLessThan(2);
+    for (const [i, frame] of result.frames.entries()) {
+      expect(Math.max(...frame.gaps)).toBeLessThan(0.1);
+      const expected = [i > 0 ? 7 : 6, i > 1 ? 19 : 18, i > 2 ? 27 : 26];
+      frame.edges.forEach((value, j) => expect(value).toBeCloseTo(expected[j], 1));
+    }
   });
 
   test('a phone rotation refits the live edit without replaying the panel transition', async ({ page }) => {
@@ -468,6 +542,7 @@ test.describe('chapter reading palette', () => {
         const initial = luminance(getComputedStyle(paper).backgroundColor);
         const theme = paper.dataset.theme;
         let firstChapter: string | undefined;
+        let largestDifference = 0;
         let minimum = Infinity;
         let frames = 0;
         const start = performance.now();
@@ -479,12 +554,17 @@ test.describe('chapter reading palette', () => {
           // screen for one or more frames under the new reading colors.
           if (paper.dataset.theme !== theme) firstChapter ??= paper.dataset.journey;
           const bg = luminance(getComputedStyle(paper).backgroundColor);
+          // The timeline should change from light to dark on the same
+          // frame as the paper behind the story, including on the way back.
+          const row = paper.querySelector('[data-timeline-row-layout="managed"]')!;
+          const track = luminance(getComputedStyle(row).backgroundColor);
+          largestDifference = Math.max(largestDifference, Math.abs(bg - track));
           for (const el of [heading, label]) {
             const fg = luminance(getComputedStyle(el).color);
             minimum = Math.min(minimum, Math.max(bg / fg, fg / bg));
           }
           if (Math.abs(bg - initial) > 0.5 && paper.getAnimations().length === 0) {
-            return { switched: true, minimum, firstChapter };
+            return { switched: true, minimum, firstChapter, largestDifference };
           }
           // Full-density WebKit without a hardware GPU can take seconds to
           // present a frame. Keep sampling until the actual transition ends.
@@ -493,6 +573,7 @@ test.describe('chapter reading palette', () => {
         return {
           switched: false,
           firstChapter,
+          largestDifference,
           minimum,
           frames,
           initial,
@@ -506,6 +587,7 @@ test.describe('chapter reading palette', () => {
       expect(sample.switched, id + ' ' + JSON.stringify(sample)).toBe(true);
       expect(sample.firstChapter, id).toBe(id === 'edit' ? '4' : '3');
       expect(sample.minimum, id).toBeGreaterThanOrEqual(4.5);
+      expect(sample.largestDifference, id).toBeLessThan(0.35);
     }
   });
 });
@@ -598,6 +680,47 @@ async function expectGridAtWindowBottom(page: Page) {
     )
     .toBeLessThan(2);
 }
+
+test('a display cutout leaves room for both the installation log and the edit history', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 606 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home#extend');
+  const root = page.locator(main);
+  await expect(root).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  // Supply the same safe area in each engine, independent of its emulated device.
+  await page.addStyleTag({
+    content: `
+      @media (orientation: portrait) { .astrid-public-site[data-journey] { --j-safe-top: 50px; } }
+      @media (orientation: landscape) { .astrid-public-site[data-journey] { --j-safe-edge: 59px; } }
+    `,
+  });
+  const box = (selector: string) =>
+    page.locator(selector).evaluate((el) => {
+      const { top, bottom, left, right, height } = el.getBoundingClientRect();
+      return { top, bottom, left, right, height };
+    });
+  await expect.poll(async () => (await box('.j-stage')).top).toBeGreaterThanOrEqual(50);
+  await expect(page.locator('.astrid-editor-stage')).toHaveCSS('box-shadow', 'none');
+  const last = await box('.j-install-log span:last-child');
+  expect(last.height).toBeGreaterThan(0);
+  expect(last.bottom).toBeLessThan((await box('.j-window .j-stamp')).top);
+  await go(page, 'edit', 4);
+  await expect(page.locator('.j-edit-actors')).toHaveAttribute('data-ready', 'true');
+  await expect.poll(async () => (await box('.j-history')).top).toBeGreaterThanOrEqual(50);
+  await expect
+    .poll(async () => (await box('.astrid-timeline-surface')).top - (await box('.j-history')).bottom)
+    .toBeGreaterThan(2);
+
+  await page.setViewportSize({ width: 852, height: 393 });
+  // Wait for the director to re-anchor the edit before asking to go Home.
+  // WebKit can deliver the resize event after the viewport has changed.
+  await expect.poll(async () => Math.abs((await box('#edit')).top)).toBeLessThan(2);
+  await expect(root).toHaveAttribute('data-journey', '4');
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(root).toHaveAttribute('data-journey', '1');
+  expect((await box('.astrid-brand')).left).toBeGreaterThanOrEqual(59);
+  expect((await box('.astrid-audience-switch')).right).toBeLessThanOrEqual(852 - 59);
+});
 
 test('a shallow desktop can reach the hero actions and see the entire edit', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 480 });
@@ -819,6 +942,7 @@ async function openEditTranscript(page: Page) {
   });
   const edit = page.locator('#edit');
   await expect(edit.locator('audio')).toHaveCount(0);
+  await expect(edit.locator('summary')).toHaveText('Transcript & score');
   await edit.locator('summary').click();
   await expect(edit.locator('details')).toHaveJSProperty('open', true);
   await expect(edit.getByRole('button', { name: /Play from start/ })).toBeVisible();
@@ -837,6 +961,8 @@ test('the soundtrack is opt-in and stops when the edit leaves the screen', async
   await expect(audio).toHaveJSProperty('paused', true);
   await expect(audio).not.toHaveAttribute('src');
   expect(soundtrackRequests).toEqual([]);
+  await expect(edit.locator('.j-soundtrack')).toContainText('cuts at 7 and 19 seconds');
+  await expect(edit.locator('.j-soundtrack')).toContainText('second cut to 22 seconds');
   await edit.getByRole('button', { name: /beat at 19 seconds/ }).click();
   await expect.poll(() => soundtrackRequests.length).toBeGreaterThan(0);
   // WebKit classifies native audio as "other". Neither engine should fetch the
@@ -852,6 +978,74 @@ test('the soundtrack is opt-in and stops when the edit leaves the screen', async
   await expect(audio).toHaveJSProperty('paused', true);
 });
 
+test('compare the edits on one live timeline without moving its sources or loading the score', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const edit = await openEditTranscript(page);
+  const pictures = page.locator('.astrid-timeline-surface [data-action-id^="lake-"]');
+  await expect(pictures).toHaveCount(5);
+  const original = await pictures.elementHandles();
+  const timeline = page.locator('.astrid-timeline-surface');
+  const times = () =>
+    timeline.evaluate((el) => {
+      const box = (id: string) => el.querySelector(`[data-action-id="${id}"]`)!.getBoundingClientRect();
+      const music = box('music');
+      return [1, 2, 3].map((i) =>
+        Number(((28 * (box('light-study-0' + i).right - music.left)) / music.width).toFixed(1)),
+      );
+    });
+  const pair = edit.getByRole('group', { name: 'Show an edit on the timeline' });
+  const beat = pair.getByRole('button', { name: /Beat-sync/ });
+  const slower = pair.getByRole('button', { name: /Slowed/ });
+  for (const [choice, edges] of [
+    [beat, [7, 19, 27]],
+    [slower, [7, 22, 28]],
+    [beat, [7, 19, 27]],
+  ] as const) {
+    await choice.click();
+    await expect(choice).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(times).toEqual(edges);
+    await expect(page.locator('.j-history')).toContainText('cut on 3 downbeats');
+    await expect(page.locator('.j-crossfade')).toHaveCount(choice === beat ? 0 : 1);
+    await expect(edit.locator('audio')).not.toHaveAttribute('src');
+    for (const source of original) expect(await source.evaluate((el) => el.isConnected)).toBe(true);
+  }
+});
+
+test('the score hands a keyboard cue to the native transport and follows a paused seek', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const edit = await openEditTranscript(page);
+  const audio = edit.locator('audio');
+  const head = page.locator('.j-score-head');
+  const cue = edit.getByRole('button', { name: /beat at 19 seconds/ });
+  await cue.focus();
+  await page.keyboard.press('Enter');
+  await expect(audio).toBeFocused();
+  await expect(audio).toHaveJSProperty('paused', false);
+  await expect(head).toBeVisible();
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(18.25);
+  await page.keyboard.press('Space');
+  await expect(audio).toHaveJSProperty('paused', true);
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.currentTime = 22;
+  });
+  await expect
+    .poll(() => head.evaluate((el: HTMLElement) => Number(el.style.getPropertyValue('--played'))))
+    .toBeCloseTo(22 / 28, 3);
+  await expect(audio).toHaveJSProperty('paused', true);
+  await expect(head).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(audio).toHaveJSProperty('paused', false);
+  await expect
+    .poll(() => head.evaluate((el: HTMLElement) => Number(el.style.getPropertyValue('--played'))))
+    .toBeGreaterThan(22.25 / 28);
+  await expect(head).toBeVisible();
+  await edit.locator('summary').click();
+  await expect(audio).toHaveCount(0);
+  await expect(head).toBeHidden();
+});
+
 test('a failed soundtrack request can be retried without leaving the transcript', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const score = '**/astrid/journey/light-study.mp3';
@@ -862,9 +1056,17 @@ test('a failed soundtrack request can be retried without leaving the transcript'
   await expect(message).toContainText('Audio unavailable');
   await expect(message).toContainText('7, 19 and 27 seconds');
   await page.unroute(score);
-  await edit.getByRole('button', { name: /beat at 7 seconds/ }).click();
-  await expect(edit.locator('audio')).toHaveJSProperty('paused', false);
+  const retry = edit.getByRole('button', { name: /Retry from start/ });
+  await retry.click();
+  const audio = edit.locator('audio');
+  await expect(audio).toHaveJSProperty('paused', false);
   await expect(message).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  expect(await audio.evaluate((el) => (el as HTMLAudioElement).currentTime)).toBeLessThan(3);
+  await edit.getByRole('button', { name: /beat at 7 seconds/ }).click();
+  await expect
+    .poll(() => audio.evaluate((el) => (el as HTMLAudioElement).currentTime))
+    .toBeGreaterThanOrEqual(6);
   await edit.locator('summary').click();
   await expect(edit.locator('audio')).toHaveCount(0);
 });
@@ -976,4 +1178,61 @@ test('the example stays readable without WebGL or lake video downloads', async (
   ).toBe(true);
   await go(page, 'edit', 4, 'fragment');
   await expect(page.locator('.astrid-timeline-surface [data-action-id^="lake-"]')).toHaveCount(5);
+});
+
+test('the five lake previews survive missing stills and recover on return', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const blocked = new Set<string>();
+  const stills = '**/astrid/journey/lake-*.webp';
+  await page.route(stills, (route) => {
+    blocked.add(route.request().url());
+    return route.fulfill({ status: 503, body: 'Temporarily unavailable' });
+  });
+  await page.goto('/home#generate');
+  const shots = page.locator('.j-shot .j-image');
+  const originals = shots.locator('img:not(.j-shot-mink)');
+  await expect(shots).toHaveCount(5, { timeout: 60000 });
+  await expect.poll(() => blocked.size).toBe(10);
+  // There must be a different decodable landscape behind each missing
+  // image. Check the real fallback bytes, including the timeline's row.
+  await expect(shots.locator('img:not(.j-shot-mink):visible')).toHaveCount(0);
+  const pictures = await shots.evaluateAll((items) =>
+    items.map((item) => getComputedStyle(item).backgroundImage),
+  );
+  expect(new Set(pictures).size).toBe(5);
+  for (const picture of pictures) expect(picture).toContain('data:image/webp');
+  expect(
+    await page.evaluate(
+      async (images) =>
+        Promise.all(
+          images.map(async (url) => {
+            const image = new Image();
+            image.src = url.slice(4, -1).replace(/["']/g, '');
+            await image.decode();
+            return image.naturalWidth;
+          }),
+        ),
+      pictures,
+    ),
+  ).toEqual([160, 160, 160, 160, 160]);
+
+  await go(page, 'edit', 4, 'fragment');
+  const sources = page.locator('.astrid-timeline-surface [data-action-id^="lake-"]');
+  await expect(sources).toHaveCount(5);
+  const row = await sources.evaluateAll((items) =>
+    items.map((item) => getComputedStyle(item, '::after').backgroundImage),
+  );
+  row.forEach((value, i) => expect(value).toContain(pictures[i]));
+
+  await page.unroute(stills);
+  await go(page, 'generate', 3, 'fragment');
+  await expect
+    .poll(() =>
+      originals.evaluateAll(
+        (images) =>
+          images.filter((img) => !img.hasAttribute('hidden') && (img as HTMLImageElement).naturalWidth > 0)
+            .length,
+      ),
+    )
+    .toBe(10);
 });

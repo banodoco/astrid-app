@@ -1,4 +1,5 @@
 export const ARRANGED_SECONDS = 26;
+export const SCORE_SECONDS = 28;
 export const JOURNEY_DOWNBEATS = [7, 19, 27] as const;
 export const MUSIC_URL = '/astrid/journey/light-study.mp3';
 export const MUSIC_SHA256 = 'f0d8a7b61bd17804b4520c2fceaf86cd9d1e2d87703c15283a345eeec495e0b7';

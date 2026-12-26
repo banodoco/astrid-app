@@ -1,18 +1,18 @@
 /* The journey uses the hero easing curves. Reduced motion is handled last. */
 @keyframes j-look {
-  to {
-    background-position: 100% 0;
+  from {
+    background-position: 0 0;
+  }
+}
+@keyframes j-wink {
+  from {
+    opacity: 1;
   }
 }
 @keyframes j-rise {
   from {
     opacity: 0;
     translate: 0 15px;
-  }
-}
-@keyframes j-beat {
-  50% {
-    opacity: 0.42;
   }
 }
 @keyframes j-wire {
@@ -81,11 +81,25 @@
   .j-controls > button:first-child:hover svg {
     rotate: -180deg;
   }
-  .j-dialog[data-beat='true'][data-speaking='true'] .j-reply {
-    animation-delay: 2s;
+  /* Show the work before the reply. The fifth still lands at 2.7s,
+     the last reframe at 1.52s, and the final cut at 1.52s. */
+  [data-journey='2'] {
+    --j-reply-delay: 2150ms;
   }
-  .j-dialog[data-beat='true'][data-speaking='true'] .j-thinking {
-    animation-duration: 2s;
+  [data-journey='2'][data-journey-step='1'] {
+    --j-reply-delay: 2450ms;
+  }
+  [data-journey='2'][data-journey-step='2'] {
+    --j-reply-delay: 2360ms;
+  }
+  [data-journey='3'][data-journey-step='0'] {
+    --j-reply-delay: 2700ms;
+  }
+  [data-journey='3'][data-journey-step='1'] {
+    --j-reply-delay: 1550ms;
+  }
+  .j-dialog[data-beat='true'] {
+    --j-reply-delay: 2s;
   }
   .j-illustration[data-live='true'] [data-edit='3'] .j-history p:last-child {
     animation-delay: 2s;
@@ -104,6 +118,11 @@
   to {
     background-color: transparent;
   }
+}
+/* The visitor can switch between two finished edits in the transcript.
+   Give them the complete dialogue and history on the same frame. */
+[data-journey='4'][data-journey-playing='false'] :is(#edit .j-turn, .j-history p) {
+  animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .astrid-public-site[data-journey] :is(.j-stage, .j-story, .j-finale, .astrid-hero-copy, .astrid-showcase),

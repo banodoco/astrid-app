@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds, exampleDelay, lastStep } from './journeyMotion';
@@ -9,6 +9,7 @@ import { Readouts } from './LakeTray';
 import { Soundtrack } from './Soundtrack';
 import './Journey.css';
 import './JourneyStage.css';
+import './StackInspector.css';
 import './ExtensionRoute.css';
 import './JourneyLayout.css';
 import './JourneyMotion.css';
@@ -106,14 +107,12 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
 function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
   const [open, setOpen] = useState(false);
   const showPause = !d.reduced || (d.section === chapter && d.playing);
+  const replayLabel = showPause ? 'Replay' : 'Show the steps';
   return (
     <div className="j-controls">
-      <button
-        onClick={() => d.replay(chapter)}
-        aria-label={(d.reduced ? 'Show the steps' : 'Replay') + ' · ' + chapters[chapter - 2][0]}
-      >
+      <button onClick={() => d.replay(chapter)} aria-label={replayLabel + ' · ' + chapters[chapter - 2][0]}>
         <RotateCcw size={14} />
-        {d.reduced ? 'Show the steps' : 'Replay'}
+        {replayLabel}
       </button>
       {showPause && (
         <button onClick={() => d.pause(!d.paused)}>
@@ -127,9 +126,13 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
           if (e.currentTarget.open) d.pause(true);
         }}
       >
-        <summary>Transcript</summary>
+        <summary>{chapter === 4 ? 'Transcript & score' : 'Transcript'}</summary>
         {open && chapter === 4 && (
-          <Soundtrack active={d.active && chapter === d.section} onPlay={() => d.pause(true)} />
+          <Soundtrack
+            active={d.active && chapter === d.section}
+            onPlay={() => d.pause(true)}
+            onCompare={d.compareEdit}
+          />
         )}
         {conversations[chapter].map(([q, a, c]) => (
           <p key={q}>
@@ -209,10 +212,16 @@ export const JourneyStory = memo(function JourneyStory({
   );
 });
 
-export const JourneyFinale = memo(function JourneyFinale({ onOpenVision }: { onOpenVision?: () => void }) {
+export const JourneyFinale = memo(function JourneyFinale({
+  onOpenVision,
+  copyRef,
+}: {
+  onOpenVision?: () => void;
+  copyRef?: RefObject<HTMLDivElement>;
+}) {
   return (
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
-      <div>
+      <div ref={copyRef}>
         <div className="j-eyebrow">The vision</div>
         <h2 id="j-vision-title">Unlocking the creative potential of the open‑source ecosystem.</h2>
         <p>Everyone, with local models and agents, pushing the open-source movement forward together.</p>

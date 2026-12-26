@@ -16,6 +16,7 @@ function frame(section: Director['section'], state: Partial<Director> = {}): Dir
     take: 0,
     select: vi.fn(),
     focusChapter: vi.fn(),
+    compareEdit: vi.fn(),
     replay: vi.fn(),
     pause: vi.fn(),
     ...state,

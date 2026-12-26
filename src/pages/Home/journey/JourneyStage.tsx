@@ -1,4 +1,12 @@
-import { memo, useEffect, useState, type CSSProperties } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react';
 import { AudioLines, Cpu, History, MousePointer2 } from 'lucide-react';
 import { icons, historyRows } from './journeyScript';
 import { JOURNEY_DOWNBEATS, waveformPath, mixAt } from './journeyTiming';
@@ -19,17 +27,74 @@ const Waveform = memo(function Waveform() {
   const bars = waveformPath({ count: 112, x: 1, y: 36, spacing: 2.5, amplitude: 27 });
   return (
     <svg className="j-wave" viewBox="0 0 280 72" aria-hidden="true">
-      <path d={bars} stroke="currentColor" strokeWidth="1.7" />
-      {JOURNEY_DOWNBEATS.map((sec) => (
-        <path key={sec} fill="#ff7a2e" stroke="#ff7a2e" d={'M' + sec * 10 + ' 66V5h-4l4 6 4-6h-4'} />
+      <path className="j-bars" d={bars} stroke="currentColor" strokeWidth="1.7" />
+      {JOURNEY_DOWNBEATS.map((sec, i) => (
+        <g
+          key={sec}
+          className="j-beat"
+          transform={'translate(' + sec * 10 + ' 0)'}
+          style={{ '--second': sec, '--i': i } as CSSProperties}
+        >
+          <path d="M0 68V9M-5 3H5L0 11Z" />
+          <circle cy="36" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </g>
       ))}
+      <path className="j-pass" d="M0 2V70M-3 62H3V69H-3Z" />
     </svg>
   );
 });
 
+// Work in CSS pixels. A normalized viewBox combined with a non-scaling
+// stroke can leave a dash only partway up a tall cable. The port sits on
+// the tilted plate, so read its position after layout, not the label width.
+function ModelRoute({ port }: { port: RefObject<HTMLElement> }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const source = port.current;
+    const host = box.current;
+    const elbow = host?.querySelector('path');
+    const tag = host?.querySelector('span');
+    const slot = source?.parentElement;
+    if (!host || !elbow || !tag || !source || !slot) return;
+
+    const connect = () => {
+      const area = host.getBoundingClientRect();
+      const start = source.getBoundingClientRect();
+      const x = start.left - area.left;
+      const y = start.top - area.top;
+      const side = Math.max(area.width, x + 6);
+      const end = tag.offsetLeft + tag.offsetWidth - 3;
+      const r = Math.min(11, (side - x) * 0.7, (side - end) * 0.7);
+      elbow.setAttribute(
+        'd',
+        `M${x} ${y} H${side - r} Q${side} ${y} ${side} ${y - r} V${r} Q${side} 0 ${side - r} 0 H${end}`,
+      );
+    };
+    const observer = new ResizeObserver(connect);
+    for (const element of [host, slot, tag]) observer.observe(element);
+    // A visitor can choose New model while the plate is still rising.
+    const plate = slot.parentElement;
+    plate?.addEventListener('animationend', connect);
+    connect();
+    return () => {
+      observer.disconnect();
+      plate?.removeEventListener('animationend', connect);
+    };
+  }, [port]);
+  return (
+    <div className="j-model-route" ref={box}>
+      <svg>
+        <path pathLength={1} />
+      </svg>
+      <span>LTX‑Video</span>
+    </div>
+  );
+}
+
 function Stack({ d }: { d: Director }) {
   const n = d.step;
   const Icon = icons[n];
+  const port = useRef<HTMLElement>(null);
   return (
     <div className="j-stack" data-example={n}>
       {['Preview', 'Panels', 'Timeline', 'Agent', 'Runtime'].map((label, i) => (
@@ -51,31 +116,20 @@ function Stack({ d }: { d: Director }) {
       <div className="j-runtime">
         <Cpu /> Runtime <span>ComfyUI</span>
         <span>Wan2GP</span>
-        {n === 2 && <b>LTX‑Video</b>}
+        {n === 2 && (
+          <div className="j-model-slot">
+            <b>LTX‑Video</b>
+            <i ref={port} />
+          </div>
+        )}
       </div>
-      {n === 2 && (
-        <div className="j-model-route">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-            <path
-              d="M25 100 H85 Q100 100 100 96 V4 Q100 0 85 0 H10"
-              pathLength={1}
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
-          <span>LTX‑Video</span>
-        </div>
-      )}
-      <svg viewBox="61 28 15 52" preserveAspectRatio="none" className="j-wires">
+      {n === 2 && <ModelRoute port={port} />}
+      <svg viewBox="61 28 15 60" preserveAspectRatio="none" className="j-wires">
         <path
           key={n}
-          d={
-            [
-              'M62 36 H66 Q68 36 68 34 V30 H72',
-              'M63 65 H67 Q69 65 69 63 V50 H72',
-              'M66 79 H69 Q71 79 71 77 V64 H75',
-            ][n]
-          }
+          d={['M62 39 H66 Q68 39 68 37 V30 H72', 'M63 70 H67 Q69 70 69 68 V50 H72', 'M71 60 H69'][n]}
         />
+        {n === 2 && <circle cx="69" cy="60" r="0.33" fill="var(--j-orange)" />}
       </svg>
       <div className="j-work">
         {n === 0 && (
@@ -96,19 +150,21 @@ function Stack({ d }: { d: Director }) {
             <>
               <small>Music-video cut · Community workflow</small>
               <Waveform />
-              <code>
-                Audio analysis → 3 downbeats
-                <br />✓ Saved for reuse
+              <code className="j-times">
+                <span>3 downbeats</span>07 / 19 / 27 s
+                <span>
+                  <br />✓ Saved for reuse
+                </span>
               </code>
             </>
           ) : (
             <>
               <small>Example install log</small>
-              <code>
-                ✓ Model files ready
-                <br />✓ Added to Runtime
-                <br />✓ Tool available in Agent
-                <br />✓ Ready on your GPU
+              <code className="j-install-log">
+                <span>✓ Model files ready</span>
+                <span>✓ Added to Runtime</span>
+                <span>✓ Available in Agent</span>
+                <span>✓ Ready on your GPU</span>
               </code>
             </>
           )}
@@ -149,7 +205,9 @@ function Edit({ d }: { d: Director }) {
         <Waveform />
         <small>{step < 3 ? 'Tool built by your agent' : '3 downbeats · 07 / 19 / 27 s'}</small>
       </div>
-      {(d.settled || d.reduced) && <EditActor step={step} reduced={d.reduced} paused={d.paused} />}
+      {/* A reduced-motion deep link can arrive before the editor. Its
+          zero-delay settle still waits for the real timeline to mount. */}
+      {d.settled && <EditActor step={step} reduced={d.reduced || !d.playing} paused={d.paused} />}
       <div className="j-caption">
         {step < 5
           ? 'Editing Light study · 5 lake sources kept intact'

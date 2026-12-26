@@ -1,9 +1,33 @@
 /* Wide screens */
 @media (min-width: 1100px) {
+  .j-work {
+    container-type: inline-size;
+  }
+  @container (max-width: 260px) {
+    .j-window small {
+      text-wrap: balance;
+    }
+    .j-window .j-times span:first-child {
+      display: block;
+
+      &::after {
+        content: none;
+      }
+    }
+    .j-window .j-stamp {
+      font-size: clamp(10px, 4.7cqw, 11px);
+      gap: 3px;
+      padding-inline: 4px;
+      letter-spacing: -0.02em;
+    }
+  }
   .j-label {
     z-index: 3;
     right: 92%;
     font-size: 11px;
+  }
+  .j-label:first-child {
+    top: 13%;
   }
   .j-lakes {
     padding: 10px 12px;
@@ -25,7 +49,7 @@
     font-size: 42px;
   }
   .j-dialog {
-    min-height: 180px;
+    min-height: 184px;
   }
   .j-example {
     margin: 16px 0 8px;
@@ -44,7 +68,7 @@
     padding: 28px 0 18svh;
   }
   .j-finale h2 {
-    font-size: min(6.6vw, 11.5svh);
+    font-size: min(6.6vw, 10svh);
   }
   .j-finale p {
     margin: 14px auto 8px;
@@ -75,7 +99,7 @@
   }
   .j-stack .j-worker {
     width: 60px;
-    bottom: -54px;
+    bottom: -60px;
   }
   .j-stage .j-code {
     padding: 8px;
@@ -193,6 +217,8 @@
 @media (max-width: 1099px) {
   .astrid-public-site[data-journey] {
     --j-height: clamp(215px, 43svh, 440px);
+    --j-safe-top: env(safe-area-inset-top, 0px);
+    --j-safe-edge: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   }
   .astrid-public-site[data-journey] .astrid-landing-grid {
     height: 100dvh;
@@ -218,18 +244,29 @@
     overflow: visible;
   }
   .j-stage {
-    inset: calc(var(--j-hero-overflow, 0px) + 8px) 0 auto;
-    height: calc(var(--j-height) - 10px);
+    /* Keep the scroll handoff in place when a camera occupies the top edge.
+       Size the contents to the remaining stage, including after a rotation. */
+    container: illustration / size;
+    inset: calc(var(--j-hero-overflow, 0px) + 8px + var(--j-safe-top)) 0 auto;
+    height: calc(var(--j-height) - 10px - var(--j-safe-top));
     width: min(100%, 670px);
     margin: auto;
   }
   .j-chapter {
     width: min(100%, 540px);
     margin: auto;
-    padding: calc(var(--j-height) + 35px) 8px 35dvh;
-    min-height: 135svh;
+    /* Each chapter starts one stage below its anchor. Leave only the
+       spare space after the two stage heights and their gutters. */
+    padding: calc(var(--j-height) + 35px) 8px clamp(0px, 100svh - 2 * var(--j-height) - 64px, 7svh);
+    min-height: 100svh;
+  }
+  .j-chapter:last-of-type {
+    /* The finale has no pinned stage and centers its copy. */
+    padding-bottom: 26svh;
+    min-height: 112svh;
   }
   .j-copy {
+    container: dialogue / inline-size;
     top: calc(var(--j-height) + 26px);
     padding: 0 0 16px;
     padding-bottom: 18px;
@@ -252,8 +289,25 @@
   .j-turn {
     font-size: 14px;
   }
+  /* Reserve the tallest exchange at each line wrap. Changing an edit
+     or receiving a reply should never move the controls under a finger. */
   .j-dialog {
-    min-height: 0;
+    min-height: 164px;
+  }
+  @container dialogue (width < 450px) {
+    .j-dialog {
+      min-height: 184px;
+    }
+  }
+  @container dialogue (width < 330px) {
+    .j-dialog {
+      min-height: 204px;
+    }
+  }
+  @container dialogue (width < 260px) {
+    .j-dialog {
+      min-height: 224px;
+    }
   }
   .j-tray > .j-readouts,
   .j-wires,
@@ -363,6 +417,23 @@
     font: 11px/1.5 system-ui;
     align-content: center;
   }
+  @container illustration (min-height: 220px) {
+    .j-stack[data-example='1'] .j-window {
+      grid-template-rows: 1fr auto 1fr;
+    }
+    .j-window .j-wave {
+      grid-row: 1/-1;
+    }
+    .j-window .j-times {
+      display: block;
+      grid-area: 2 / 1;
+      font: 11px/1.4 var(--j-mono);
+      white-space: nowrap;
+    }
+    .j-times span {
+      display: none;
+    }
+  }
   .j-lakes {
     inset: 10% 0 48%;
     padding: 8px;
@@ -370,7 +441,6 @@
   }
   .j-lake-mink {
     width: 36px;
-    bottom: 89%;
   }
   .j-film {
     gap: 4px;
@@ -408,6 +478,9 @@
   .j-caption {
     font: 11px system-ui;
   }
+  .j-finale {
+    padding: 64px 0 calc(150px + env(safe-area-inset-bottom, 0px));
+  }
   .j-finale h2 {
     font-size: clamp(36px, 9vw, 66px);
   }
@@ -434,7 +507,8 @@
     inset: var(--j-hero-overflow, 0px) -48px auto;
     height: calc(var(--j-height) + 32px);
     background: var(--astrid-paper);
-    mask-image: linear-gradient(to bottom, black, rgb(0 0 0 / 94%) var(--j-height), transparent);
+    /* Keep scrolling dialogue behind the caption. Fade only in the gutter. */
+    mask-image: linear-gradient(to bottom, black calc(var(--j-height) + 8px), transparent);
     z-index: -1;
   }
   .j-tabs button {
@@ -445,6 +519,10 @@
   }
   .j-copy :is(summary, button) {
     scroll-margin-top: calc(var(--j-height) + 40px);
+  }
+  .j-copy :is(summary, button, audio),
+  .j-finale a {
+    scroll-margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
   .j-window .j-stamp svg {
     flex-shrink: 0;
@@ -587,6 +665,40 @@
     gap: 2px;
   }
 }
+/* In a shallow stage, keep the actions and their outcome visible. The
+   transcript still carries the full steps. */
+@container illustration (height < 278px) {
+  .j-history strong {
+    display: none;
+  }
+  .j-stack[data-example='2'] .j-window {
+    padding-block: 4px;
+    grid-template-rows: minmax(0, 1fr) 15px;
+  }
+  .j-stack[data-example='2'] .j-stamp {
+    margin-top: 0;
+    border: none;
+    padding: 0;
+  }
+  .j-stack[data-example='2'] code {
+    font-size: 10px;
+    line-height: 1.16;
+  }
+}
+@container illustration (height < 200px) {
+  .j-history p:nth-last-child(2) {
+    display: none;
+  }
+  .j-stack[data-example='2'] .j-window {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    gap: 6px;
+  }
+  .j-stack[data-example='2'] code {
+    display: none;
+  }
+}
 /* A compact end frame when there is no vertical room for the full illustration. */
 @media (max-height: 500px) and (max-width: 1099px) {
   .astrid-public-site[data-journey] {
@@ -594,23 +706,6 @@
   }
   .j-stack[data-example] .j-work {
     top: 60%;
-  }
-  .j-stack[data-example='2'] code {
-    font-size: 10px;
-    line-height: 1.08;
-  }
-  .j-stack[data-example='2'] .j-window {
-    padding: 3px 8px;
-    grid-template-rows: minmax(0, 1fr) 14px;
-  }
-  .j-stack[data-example='2'] .j-stamp {
-    border: none;
-  }
-  .j-history p:nth-last-child(2) {
-    display: none;
-  }
-  .j-history strong {
-    display: none;
   }
   .j-lakes {
     inset: 2% 0 48%;
@@ -624,7 +719,7 @@
     max-width: 460px;
   }
   .j-finale {
-    padding: 18px 0 74px;
+    padding: 18px 0 calc(74px + env(safe-area-inset-bottom, 0px));
   }
   .j-finale .j-eyebrow {
     margin-bottom: 8px;
@@ -641,24 +736,23 @@
     height: 69px;
   }
 }
-/* In a very short stage, keep the installation result and the pictures.
-   The transcript and the timeline still carry the details. */
+@media (max-width: 1099px) and (max-height: 319px) {
+  .j-finale {
+    padding: 8px 0 calc(54px + env(safe-area-inset-bottom, 0px));
+  }
+  .j-finale p {
+    margin: 6px auto 0;
+  }
+  .j-lookup {
+    height: 54px;
+    width: 33px;
+  }
+}
+/* Leave room for the lake images in landscape. */
 @media (max-width: 1099px) and (max-height: 399px) {
   .j-window {
     padding-block: 4px;
     row-gap: 2px;
-  }
-  .j-stack[data-example='2'] .j-window {
-    display: flex;
-    justify-content: space-around;
-    align-items: center;
-    gap: 6px;
-  }
-  .j-stack[data-example='2'] code {
-    display: none;
-  }
-  .j-stack[data-example='2'] .j-stamp {
-    margin-top: 0;
   }
   .j-image {
     border-radius: 4px;

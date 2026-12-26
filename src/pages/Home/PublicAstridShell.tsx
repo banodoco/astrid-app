@@ -262,12 +262,14 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const reducedMotionRef = useRef(prefersReducedMotion);
   const landingGridRef = useRef<HTMLElement>(null);
   const heroCopyRef = useRef<HTMLDivElement>(null);
+  const finaleCopyRef = useRef<HTMLDivElement>(null);
   // The timeline and inspector can tell the story while the first video frame
   // is still decoding. Only genuine playback readiness may unlock the hero.
   const journeyReady = readiness.moduleReady && readiness.timelineReady && readiness.inspectorReady;
   const previewDelayed = !readiness.mediaReady && delayedAttempt === editorAttempt && editorLoadStatus === 'ready';
   const journey = useJourneyDirector(mainRef, skySession, visualActive, prefersReducedMotion, journeyReady);
   const atHero = journey.section === 1;
+  const atFinale = journey.section === 5;
   useEffect(() => {
     if (!editorRevealed || !window.location.hash) return;
     // WebKit can keep restoring an opening fragment as the editor loads,
@@ -286,7 +288,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   }, [directEntry]);
   // The page heading still names every chapter. Only retire the offscreen controls.
   const heroControls = atHero ? {} : { inert: '' };
-  useJourneyPose(landingGridRef, journey.section, visualActive && journeyReady);
+  const timelineRowHeight = useJourneyPose(landingGridRef, journey.section, visualActive && journeyReady);
   usePublicAstridLayoutGlide(landingGridRef, prefersReducedMotion, visualActive && atHero);
   const routeAnnouncementGenerationRef = useRef(0);
   const pendingRouteAnnouncementRef = useRef<{ generation: number; state: ExperienceState } | null>(null);
@@ -717,6 +719,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       data-journey={journey.section}
       data-journey-step={journey.step}
       data-journey-paused={journey.paused}
+      data-journey-playing={journey.playing}
       data-journey-settled={journey.settled}
       tabIndex={-1}
       data-astrid-lifecycle={lifecycle}
@@ -849,7 +852,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               <Suspense fallback={null}>
                 <LazyPublicAstridMountedEditor
                   audience={state.audience}
-                  timelineRowHeight={journey.section >= 4 && !environment.phone ? 68 : 52}
+                  timelineRowHeight={timelineRowHeight}
                   attempt={editorAttempt}
                   active={visualActive}
                   transportOutlet={transportOutlet}
@@ -946,18 +949,19 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       </section>
       <JourneyStory director={journey} retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined} />
       </div>
-      <JourneyFinale onOpenVision={onOpenVision} />
+      <JourneyFinale onOpenVision={onOpenVision} copyRef={finaleCopyRef} />
       </JourneyContext.Provider>
       {/* Mount after the copy so its ref exists when the sky registers
           the reading mask. Editor mutations don't affect this geometry. */}
       {visualActive && <PublicAstridSky
         session={skySession}
         active={visualActive}
-        geometryRoot={heroCopyRef}
+        geometryRoot={atFinale ? finaleCopyRef : heroCopyRef}
+        quietAfterScroll={atFinale}
         geometryOwner="home"
         offloadRaster={!prefersReducedMotion}
         reducedMotion={prefersReducedMotion}
-        quietBehind={atHero ? "h1, .astrid-hero-subtitle" : undefined}
+        quietBehind={atHero ? "h1, .astrid-hero-subtitle" : atFinale ? ".j-eyebrow, h2, p, a" : undefined}
       />}
     </main>
   );

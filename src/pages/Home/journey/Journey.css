@@ -25,7 +25,7 @@
   --j-ease: cubic-bezier(0.5, 0, 0.15, 1);
   --j-rise: cubic-bezier(0.16, 1, 0.3, 1);
   --j-paper: var(--astrid-paper);
-  --j-twilight: 720ms linear(0, 0.04 23%, 0.13 50%, 0.87 50%, 0.96 77%, 1);
+  --j-twilight: 380ms linear(0.9, 0.96 45%, 1);
   --j-ink: color-mix(in oklab, #25241f, #fff9ee calc(var(--astrid-dusk-ink-page) * 100%));
   --j-accent: color-mix(in oklab, #882f05, #ffb57d calc(var(--astrid-dusk-ink-page) * 100%));
   --j-card: color-mix(in srgb, var(--astrid-panel) 95%, transparent);
@@ -114,8 +114,7 @@
   transition:
     transform 1080ms var(--j-ease) var(--astrid-surface-stagger, 0ms),
     scale 840ms var(--j-ease),
-    opacity 460ms ease,
-    background-color 720ms ease !important;
+    opacity 460ms ease !important;
   transform: var(--j-pose) !important;
   transform-origin: center;
   opacity: 0 !important;
@@ -136,8 +135,10 @@
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface.astrid-timeline-surface {
   opacity: 1 !important;
 }
-.astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-surface.astrid-inspector-surface {
-  outline: 3px solid var(--j-orange);
+@media (max-width: 640px) {
+  .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-surface.astrid-inspector-surface {
+    outline: 3px solid var(--j-orange);
+  }
 }
 .astrid-public-site[data-journey='5'] .astrid-showcase {
   opacity: 0;
@@ -150,14 +151,12 @@
   z-index: 2;
   color: var(--j-ink);
 }
-/* Use the same clock for the paper and the text. A composited background
-   can lag behind a discrete ink switch by several frames on a busy GPU.
-   Like the sky's own dusk palette, skip the low-contrast middle tones. */
+/* The editor changes its ink and panels on the chapter boundary.
+   Switch the surrounding page on that same frame, then ease the final
+   tenth of the paper tone. Never interpolate through low-contrast grey. */
 @media (prefers-reduced-motion: no-preference) {
   .astrid-public-site[data-journey] .astrid-sky {
-    transition:
-      --j-reading 420ms ease-out,
-      --j-night 720ms steps(2, jump-none);
+    transition: --j-reading 420ms ease-out;
   }
   .astrid-public-site[data-journey] .astrid-sky [data-layer='stars'] {
     transition: opacity 420ms ease-out;
@@ -166,19 +165,6 @@
     color: var(--j-ink);
     background-color: var(--j-paper);
     transition: --j-paper var(--j-twilight);
-  }
-  /* Only the story needs the discrete ink switch. Animating inherited
-     color on the page also restyled hundreds of live editor elements. */
-  .astrid-public-site[data-journey]:not([data-journey='1']) :is(.j-story, .j-finale),
-  .j-caption {
-    transition: color 720ms steps(2, jump-none);
-  }
-  .j-eyebrow,
-  .j-label,
-  .j-finale a {
-    transition:
-      color 720ms steps(2, jump-none),
-      text-shadow 720ms steps(2, jump-none);
   }
   /* The labels are flat. Give their anchor panels time to travel home. */
   .astrid-public-site[data-journey='1'] .astrid-callouts {
@@ -417,14 +403,14 @@
   top: 10px;
   left: 8px;
   font: 13px var(--j-mono);
-  animation: j-think 0.82s both;
+  animation: j-think var(--j-reply-delay, 820ms) both;
 }
 .j-thinking span {
   display: inline-block;
   animation: j-type 0.6s steps(3) both;
 }
 [data-speaking='true'] .j-reply[data-wait='false'] {
-  animation: j-rise 0.42s var(--j-rise) 0.82s both;
+  animation: j-rise 0.42s var(--j-rise) var(--j-reply-delay, 820ms) both;
 }
 .j-home-link {
   position: absolute;
@@ -492,10 +478,10 @@
   display: grid;
   place-items: center;
   text-align: center;
-  padding: 80px 0 150px;
+  padding: 40px 0 170px;
 }
 .j-finale h2 {
-  font-size: clamp(48px, 6.6vw, 102px);
+  font-size: clamp(64px, min(6.6vw, 10svh), 94px);
   max-width: 19ch;
   margin: auto;
 }
@@ -521,15 +507,33 @@
 }
 .j-lookup {
   position: absolute;
-  bottom: 0;
-  left: 60%;
+  bottom: env(safe-area-inset-bottom, 0px);
+  left: 72%;
+  translate: -50% 0;
   width: 94px;
   height: 154px;
-  background: url(/astrid-juggler-mink-poses.png) 50% 0/300% 100%;
+  background: url(/astrid-juggler-mink-poses.png) 0 0/300% 100%;
   image-rendering: pixelated;
 }
-[data-journey='5'] .j-lookup {
-  animation: j-look 0.42s steps(1) 1s forwards;
+.j-finale[data-peak] .j-lookup {
+  background-position: 100% 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-journey-paused='false'] .j-finale[data-peak] .j-lookup {
+    animation: j-look 140ms steps(2);
+  }
+  /* Close the eye on the final 47 × 77 pose for one beat. */
+  [data-journey-paused='false'] .j-finale[data-peak] .j-lookup::after {
+    content: '';
+    position: absolute;
+    top: calc(400% / 77);
+    left: calc(1500% / 47);
+    width: calc(400% / 47);
+    height: calc(300% / 77);
+    background-color: #ff7a2e;
+    opacity: 0;
+    animation: j-wink 140ms steps(1) 1.34s;
+  }
 }
 [data-journey='5'] .j-finale > div:first-child {
   animation: j-rise 1s var(--j-rise);
@@ -562,6 +566,23 @@
   text-underline-offset: 4px;
   padding: 8px;
 }
+/* Name the score before the transcript opens. Keep all three controls
+   on one row, preserving their touch height on small screens. */
+#edit .j-controls {
+  column-gap: 4px;
+}
+#edit .j-controls > button,
+#edit .j-controls summary {
+  padding-inline: 4px;
+  gap: 4px;
+}
+@media (max-width: 359px) {
+  #edit .j-controls > button,
+  #edit .j-controls summary {
+    font-size: 12px;
+  }
+}
+
 /* Opt-in soundtrack inside the edit transcript */
 .j-soundtrack {
   border-block: var(--j-edge);
@@ -589,7 +610,7 @@
   background: color-mix(in srgb, var(--astrid-panel), var(--j-orange) 12%);
 }
 .j-soundtrack audio:not([src]),
-.j-soundtrack audio[src] + .j-play-track {
+.j-soundtrack audio[src] + .j-play-track[data-retry='false'] {
   display: none;
 }
 .j-soundtrack > div {
@@ -600,4 +621,54 @@
   font: 12px var(--j-mono);
   gap: 8px;
   flex: 1;
+}
+
+.j-soundtrack button[data-hit] {
+  color: var(--j-accent);
+  background: color-mix(in srgb, var(--astrid-panel), var(--j-orange) 18%);
+  border-radius: 22px;
+}
+.j-soundtrack button[data-hit] svg {
+  fill: currentColor;
+}
+
+.j-soundtrack .j-cuts {
+  margin-bottom: 16px;
+  padding: 3px;
+  border: var(--j-edge);
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.j-cuts button {
+  min-width: 0;
+  border-radius: 8px;
+  gap: 6px;
+  padding-inline: 3px;
+  font:
+    600 13px system-ui,
+    sans-serif;
+}
+.j-cuts button span {
+  font: 11px var(--j-mono);
+  white-space: nowrap;
+}
+.j-cuts button[aria-pressed='true'] {
+  background: var(--j-orange);
+  color: #24190e;
+}
+.j-cuts + strong {
+  display: block;
+  margin-bottom: 8px;
+}
+@media (max-width: 359px), (min-width: 1100px) and (max-width: 1259px) {
+  .j-cuts button {
+    flex-direction: column;
+    gap: 1px;
+  }
+}
+@media (forced-colors: active) {
+  .j-cuts button[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

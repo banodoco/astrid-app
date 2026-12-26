@@ -18,9 +18,6 @@
   border-radius: 14px;
   padding: 18px;
   box-shadow: var(--j-shadow);
-  transition:
-    background-color 0.72s,
-    color 0.72s;
 }
 .j-stage :is(.j-window, .j-history, .j-rhythm, .j-lakes, .j-readouts > div) {
   animation: j-rise 0.72s var(--j-rise) both;
@@ -39,7 +36,7 @@
   align-items: center;
   gap: 7px;
   right: 93%;
-  top: calc(16% + var(--i) * 13.4%);
+  top: calc(16% + var(--i) * 15%);
 }
 .j-label:after {
   content: '';
@@ -61,15 +58,15 @@
   align-items: center;
   justify-content: space-around;
   position: absolute;
-  left: 4%;
-  width: 66%;
+  left: 11%;
+  width: 58%;
   height: 13%;
-  top: 56%;
-  transform: rotate(6deg) skewX(-23deg) scaleY(0.8);
+  top: 61%;
+  transform: rotate(6deg) skewX(-15deg) scaleY(0.8);
   box-shadow:
+    0 2px 0 var(--astrid-line),
+    0 4px 0 var(--astrid-panel),
     0 5px 0 var(--astrid-line),
-    0 8px 0 var(--astrid-panel),
-    0 9px 0 var(--astrid-line),
     0 18px 34px #160a0044;
 }
 .j-agent span,
@@ -81,7 +78,7 @@
   font-size: 14px;
 }
 .j-runtime {
-  top: 69%;
+  top: 74.3%;
   height: 15%;
   left: 9%;
   width: 62%;
@@ -95,7 +92,7 @@
   left: 61%;
   top: 28%;
   width: 15%;
-  height: 52%;
+  height: 60%;
   fill: none;
   stroke: var(--j-orange);
   stroke-width: 0.22;
@@ -132,7 +129,10 @@
   right: 5%;
   image-rendering: pixelated;
   animation: j-rise 0.42s steps(4) 0.9s both;
-  bottom: -65px;
+  bottom: -80px;
+}
+.j-times span:first-child::after {
+  content: ' · ';
 }
 .j-stage small,
 .j-stage code {
@@ -147,14 +147,97 @@
   color: var(--astrid-accent);
   margin: 10px 0;
 }
-.j-wave path:nth-last-child(-n + 3) {
-  animation: j-beat 2.4s ease infinite;
+.j-beat path {
+  fill: var(--j-ink);
+  stroke: var(--j-ink);
+  stroke-width: 1.5;
 }
-.j-wave path:last-child {
-  animation-delay: 0.7s;
+.j-pass,
+.j-beat circle {
+  opacity: 0;
 }
-.j-wave path:nth-last-child(2) {
-  animation-delay: 0.35s;
+.j-pass {
+  stroke: var(--j-ink);
+  stroke-width: 1.5;
+  fill: var(--j-orange);
+}
+.j-wires circle {
+  transform-origin: 69px 60px;
+  animation: j-flag 240ms var(--j-rise) 1.48s backwards;
+}
+/* Scan all 28 seconds once. The same three peaks light in order when
+   the tool is used on the live timeline. */
+[data-live='true'] .j-stack .j-wave {
+  --pass-start: 2900ms;
+  --pass-duration: 3200ms;
+}
+[data-live='true'] .j-stack .j-pass {
+  animation: j-preview-beats var(--pass-duration) linear var(--pass-start);
+}
+[data-live='true'] .j-stack .j-bars {
+  animation: j-scan 1.48s linear 320ms backwards;
+}
+[data-live='true'] .j-stack .j-beat {
+  --hit: calc(320ms + var(--second) * 1480ms / 28);
+}
+[data-live='true'] .j-stack .j-beat path {
+  transform-origin: 0 36px;
+  animation: j-flag 280ms var(--j-rise) var(--hit) backwards;
+}
+.j-beat circle {
+  transform-origin: 0 36px;
+}
+[data-live='true'] [data-edit='3'] .j-beat circle {
+  animation: j-ping 520ms ease-out var(--hit);
+}
+[data-live='true'] .j-stack .j-beat circle {
+  --repeat-hit: calc(var(--pass-start) + var(--second) * var(--pass-duration) / 28);
+  animation:
+    j-ping 520ms ease-out var(--hit),
+    j-ping 460ms ease-out var(--repeat-hit);
+}
+/* After the scan, run the result once. Every pulse is placed at the
+   corresponding fraction of the original 28 seconds of audio. */
+@keyframes j-preview-beats {
+  0% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  4%,
+  98% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(280px);
+  }
+}
+[data-edit='3'] .j-beat {
+  --hit: calc(200ms + var(--i) * 500ms);
+}
+@keyframes j-scan {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes j-flag {
+  from {
+    opacity: 0;
+    scale: 1 0;
+  }
+}
+@keyframes j-ping {
+  from {
+    opacity: 1;
+    scale: 0.25;
+  }
+  to {
+    opacity: 0;
+    scale: 3;
+  }
 }
 /* Local and cloud generation */
 .j-readouts {
@@ -217,7 +300,6 @@
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 6px;
   text-align: center;
-  animation: j-rise 0.8s var(--j-rise) calc(0.2s + var(--i) * 0.32s) both;
 }
 /* Both dimensions interpolate from the wide frame to the portrait.
    Container units keep the crop correct even on a short landscape screen. */
@@ -229,6 +311,7 @@
 }
 .j-image {
   position: relative;
+  background: var(--j-lake-preview) center / cover;
   overflow: hidden;
   border-radius: 7px;
   width: min(100cqw, 177.778cqh);
@@ -372,8 +455,10 @@
 .j-lake-mink {
   position: absolute;
   width: 60px;
-  left: 5%;
-  bottom: 77%;
+  left: 4%;
+  /* The sprite ends 31 pixels above the bottom of its 128px canvas. */
+  bottom: 100%;
+  transform: translateY(24%);
   image-rendering: pixelated;
 }
 /* Editing history */
@@ -417,10 +502,6 @@
 .j-label {
   text-shadow: 0 0 12px var(--astrid-paper);
 }
-.j-agent {
-  left: 11%;
-  width: 58%;
-}
 .j-code {
   margin-bottom: 20px;
   padding: 12px 14px;
@@ -440,9 +521,32 @@
 [data-example='0'] .j-work {
   top: 3%;
 }
-.j-illustration[data-live='true'] .j-window code,
 .j-illustration[data-live='true'] .j-code code {
-  animation: j-type 1.1s steps(6) both;
+  animation: j-type 1.1s steps(3) 680ms both;
+}
+.j-install-log span {
+  display: block;
+}
+[data-live='true'] .j-install-log span {
+  animation: j-log-entry 240ms var(--j-rise) backwards;
+}
+.j-install-log span:nth-child(1) {
+  animation-delay: 320ms;
+}
+.j-install-log span:nth-child(2) {
+  animation-delay: 970ms;
+}
+.j-install-log span:nth-child(3) {
+  animation-delay: 1490ms;
+}
+.j-install-log span:nth-child(4) {
+  animation-delay: 1930ms;
+}
+@keyframes j-log-entry {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
 }
 @keyframes j-type {
   from {
@@ -469,8 +573,20 @@
 .j-stack :is(.j-work, .j-wires) {
   animation: j-rise 560ms var(--j-rise) 680ms both;
 }
-.j-illustration[data-live='true'] .j-stack .j-code code {
-  animation-delay: 680ms;
+[data-live='true'] .j-times {
+  animation: j-log-entry 360ms var(--j-rise) 1.84s backwards;
+}
+[data-live='true'] [data-example='0'] .j-stamp {
+  animation-delay: 1.88s;
+}
+[data-live='true'] [data-example='1'] .j-stamp {
+  animation-delay: 2.25s;
+}
+[data-live='true'] [data-example='2'] .j-stamp {
+  animation-delay: 2.14s;
+}
+[data-live='false'] .j-window .j-stamp {
+  animation: none;
 }
 .j-stack .j-label {
   animation: j-rise 380ms var(--j-rise) calc(570ms + var(--i) * 90ms) both;
@@ -489,7 +605,7 @@
   animation: j-rise 520ms var(--j-rise) 520ms both;
 }
 .j-illustration[data-live='true'] .j-tray .j-shot {
-  animation-delay: calc(1.45s + var(--i) * 0.32s);
+  animation: j-rise 680ms var(--j-rise) calc(900ms + var(--i) * 280ms) both;
 }
 .j-illustration[data-live='true'] .j-tray .j-readouts > div {
   animation-delay: 0.78s;
@@ -497,7 +613,7 @@
 .j-view[hidden] {
   display: none;
 }
-[data-journey-paused='true'] .j-illustration[data-live='false'] :is(.j-wave path, .j-mink-sit:after) {
+[data-journey-paused='true'] .j-illustration[data-live='false'] .j-mink-sit:after {
   animation-play-state: paused;
 }
 .j-image img.j-shot-mink {

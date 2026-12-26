@@ -1525,7 +1525,7 @@
    toggle; the headline and the subtitle + CTA sit side by side; the stage keeps the exact desktop
    composition by locking its aspect ratio, with gutters for the labels that hang over its edges. */
 @media (max-width: 1099px) {
-  .astrid-public-site { padding-inline: clamp(20px, 4vw, 44px); }
+  .astrid-public-site { padding-inline: max(clamp(20px, 4vw, 44px), var(--j-safe-edge, 0px)); }
   .astrid-landing-grid {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     grid-template-areas:
@@ -1735,7 +1735,7 @@
     height: 100vh;
     height: 100dvh;
     min-height: 0;
-    padding-inline: 12px;
+    padding-inline: max(12px, var(--j-safe-edge, 0px));
   }
   .astrid-landing-grid {
     position: relative;
@@ -2142,7 +2142,9 @@
   .astrid-hero-detail > *,
   .astrid-hero-actions > * { animation: none !important; }
   .astrid-showcase { perspective: none; }
-  .astrid-editor-stage { box-shadow: 0 2px 8px rgba(50, 40, 25, .06) !important; }
+  .astrid-public-site:is(:not([data-journey]), [data-journey="1"]) .astrid-editor-stage {
+    box-shadow: 0 2px 8px rgba(50, 40, 25, .06) !important;
+  }
   .astrid-public-site[data-audience="agent"] .astrid-player-surface,
   .astrid-public-site[data-audience="agent"] .astrid-timeline-surface,
   .astrid-public-site[data-audience="agent"] .astrid-inspector-surface { opacity: 1; }

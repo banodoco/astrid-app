@@ -5,6 +5,7 @@ import type { Chapter, Section } from './JourneyContext';
 import {
   chapterIds,
   delayFor,
+  entryLine,
   lastStep,
   nextStep,
   sectionAt,
@@ -30,7 +31,7 @@ export function useJourneyDirector(
 ) {
   const [section, setSection] = useState<Section>(1);
   const [step, setStep] = useState(0);
-  const [paused, pause] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [playing, play] = useState(false);
   const [settled, settle] = useState(false);
   const [take, setTake] = useState(0);
@@ -48,6 +49,8 @@ export function useJourneyDirector(
     let frame = 0;
     let tops: number[] = [];
     let heroOverflow = 0;
+    const finale = sections[3];
+    let lookingUp = finale.hasAttribute('data-peak');
     let width = 0;
     let height = 0;
     let lastY = 0;
@@ -74,6 +77,18 @@ export function useJourneyDirector(
       const progress = Math.max(0, Math.min(1, (y - tops[0]) / Math.max(1, tops[3] - tops[0])));
       const boundary = Math.max(0, next - 2) / 3;
       const sky = phone || reduced ? boundary : progress;
+      // The phone's sky jumps to its final state before the mink is in view.
+      // Let her look up as the visitor reaches the bottom. A little reversal
+      // or a moving address bar shouldn't play the gesture twice.
+      // Read the live bottom only here. Firefox and WebKit can anchor
+      // the page to new copy heights one frame before ResizeObserver.
+      const end = next === 5 ? finale.getBoundingClientRect().bottom + y - height : 0;
+      const distance = (y - tops[0]) / Math.max(1, end - tops[0]);
+      const atPeak = next === 5 && (reduced || distance >= (lookingUp ? 0.9 : 0.98));
+      if (lookingUp !== atPeak) {
+        lookingUp = atPeak;
+        finale.toggleAttribute('data-peak', atPeak);
+      }
       if (next === current.current) {
         setJourneySky(session, sky, boundary);
         return;
@@ -122,7 +137,8 @@ export function useJourneyDirector(
       const rotated =
         width !== window.innerWidth && wasWide !== isWide && Math.min(width, window.innerWidth) < 1100;
       const anchored = height !== window.innerHeight && Math.abs(lastY - start) < 2;
-      const track = (i: number) => Math.max(0, (tops[i + 1] ?? tops[i]) - tops[i] - height * 0.8);
+      const track = (i: number) =>
+        Math.max(0, (tops[i + 1] ?? tops[i]) - tops[i] - height * (entryLine(i + 3, width < 1100) + 0.02));
       const progress =
         start !== undefined && (rotated || anchored)
           ? Math.min(1, Math.max(0, (lastY - start) / Math.max(1, track(index))))
@@ -262,9 +278,10 @@ export function useJourneyDirector(
   return useMemo(() => {
     function focusChapter(chapter: Chapter, target: HTMLElement) {
       if (current.current !== chapter) {
-        if (current.current === 1 && chapter === 2) {
-          root.current?.querySelector('#extend')?.scrollIntoView?.({ behavior: 'instant' });
-        }
+        // A sticky column can leave its last control visible after the
+        // next chapter has taken over. Anchor the chapter first, then
+        // reveal the control on short screens without advancing past it.
+        root.current?.querySelector('#' + chapterIds[chapter - 2])?.scrollIntoView?.({ behavior: 'instant' });
         focused.current = target;
         current.current = chapter;
         setSection(chapter);
@@ -284,7 +301,7 @@ export function useJourneyDirector(
       }
       setTake((t) => t + 1);
       setStep(0);
-      pause(false);
+      setPaused(false);
       play(true);
     }
     function select(index: number) {
@@ -297,13 +314,26 @@ export function useJourneyDirector(
       play(false);
       setStep(index);
     }
+    function compareEdit(frame: 4 | 6) {
+      // Both versions use the same music level. Swap just the picture
+      // while the native audio clock and all five sources stay in place.
+      if (current.current !== 4) return;
+      setPaused(true);
+      play(false);
+      setStep(frame);
+    }
+
     return {
       focusChapter,
+      compareEdit,
       active,
       section,
       step,
       paused: stopped,
-      pause,
+      pause(value: boolean) {
+        if (!value && section === 4 && !reduced) play(true);
+        setPaused(value);
+      },
       playing,
       settled,
       reduced,

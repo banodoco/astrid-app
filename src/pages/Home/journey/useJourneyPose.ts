@@ -1,4 +1,4 @@
-import { useLayoutEffect, type RefObject } from 'react';
+import { useLayoutEffect, useState, type RefObject } from 'react';
 import type { Section } from './JourneyContext';
 
 // Express a pose as a centre and footprint in the illustration. The hero owns
@@ -8,19 +8,27 @@ function targets(section: Section, compact: boolean): Record<string, Pose> {
   const stack = section === 2;
   const timeline: Pose = compact ? [0.5, 0.76, 0.98, 0.46, 0] : [0.5, 0.77, 0.98, 0.4, 0];
   return {
-    player: compact ? [0.53, 0.113, 0.58, 0.26, 55] : [0.395, 0.205, 0.49, 0.37, 57],
-    inspector: compact ? [0.53, 0.227, 0.64, 0.16, 51] : [0.395, 0.354, 0.52, 0.2, 55],
+    player: compact ? [0.53, 0.113, 0.58, 0.26, 55] : [0.395, 0.174, 0.465, 0.37, 52],
+    inspector: compact ? [0.53, 0.227, 0.64, 0.16, 51] : [0.395, 0.366, 0.52, 0.2, 55],
     timeline: stack
       ? compact
         ? [0.53, 0.33, 0.71, 0.19, 52]
-        : [0.395, 0.49, 0.56, 0.26, 54]
+        : [0.395, 0.525, 0.56, 0.26, 54]
       : section === 3
         ? timeline
         : [0.5, compact ? 0.596 : 0.65, 0.99, compact ? 0.66 : 0.53, 0],
     // This plate is the actual Agent chat surface. Its flat legend lives
     // above it so that type remains crisp even from the 52px launcher.
-    chat: compact ? [0.535, 0.44, 0.73, 0.08, 0] : [0.4, 0.625, 0.58, 0.104, 0],
+    chat: compact ? [0.535, 0.44, 0.73, 0.08, 0] : [0.4, 0.675, 0.58, 0.104, 0],
   };
+}
+
+// Match the editor's row height to its projected width. Otherwise even a
+// circular subject becomes an oval in the strip. The host reserves 58px
+// for the ruler, borders and space under its three tracks.
+function rowHeight(pose: Pose, width: number, height: number, nativeWidth: number) {
+  const scale = (width * pose[2]) / nativeWidth;
+  return Math.max(52, Math.min(108, Math.round(((height * pose[3]) / scale - 58) / 3)));
 }
 
 function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
@@ -36,6 +44,7 @@ function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
 }
 
 export function useJourneyPose(grid: RefObject<HTMLElement | null>, section: Section, active: boolean) {
+  const [rows, setRows] = useState({ sources: 66, edit: 94 });
   useLayoutEffect(() => {
     const host = grid.current;
     if (!host || !active || section === 1) return;
@@ -61,6 +70,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, section: Sec
       // Measure every surface before touching any styles. Alternating these
       // reads with writes forces layout in the middle of the panel transition.
       const positions: [HTMLElement, string][] = [];
+      let inspectorFit: string | undefined;
+      let stripFit = 1;
       for (const [name, [x, y, w, h, pitch]] of Object.entries(poses)) {
         const surface = surfaces.find((el) => el.classList.contains('astrid-' + name + '-surface'));
         if (!surface || !surface.offsetWidth || !surface.offsetHeight) continue;
@@ -76,12 +87,30 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, section: Sec
           name === 'player' && compact && width > 480
             ? Math.min((width * w) / surface.offsetWidth, sy * 1.65)
             : (width * w) / surface.offsetWidth;
+        // The tall hero inspector folds into a short, wide set of tabs.
+        // Fit its live contents separately so the labels keep their shape.
+        if (name === 'inspector' && window.innerWidth > 640) {
+          const panelHeight = compact || window.innerHeight < 500 ? 44 : 84;
+          inspectorFit = `${surface.offsetWidth / 500} ${surface.offsetHeight / panelHeight}`;
+        }
+        if (name === 'timeline' && width && height) {
+          // On shallow phones the row height can reach its lower limit.
+          // Compensate the film frames for the remaining unequal scales.
+          if (section >= 3 && Math.abs(sy / sx - 1) > 0.02) stripFit = sy / sx;
+          // Prepare both poses while the panels are still apart. A chapter
+          // change then needs only one layout and one transform.
+          const sources = rowHeight(targets(3, compact).timeline, width, height, surface.offsetWidth);
+          const edit = rowHeight(targets(4, compact).timeline, width, height, surface.offsetWidth);
+          setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));
+        }
         const angle =
           name === 'chat'
             ? compact
               ? 'skewX(-18deg)'
-              : 'rotateZ(6deg) skewX(-23deg)'
-            : `rotateZ(${pitch && !compact ? 6 : 0}deg) rotateX(${pitch}deg)`;
+              : 'rotateZ(6deg) skewX(-15deg)'
+            : pitch && !compact
+              ? `rotateZ(6deg) skewX(-15deg) rotateX(${pitch}deg)`
+              : `rotateX(${pitch}deg)`;
         positions.push([surface, `translate3d(${dx}px,${dy}px,0) ${angle} scale(${sx},${sy})`]);
       }
       // Rotating the device changes every coordinate, including the row
@@ -96,7 +125,15 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, section: Sec
         });
       }
       previous = { width, height, top, viewport: window.innerWidth };
-      for (const [surface, transform] of positions) surface.style.setProperty('--j-pose', transform);
+      for (const [surface, transform] of positions) {
+        surface.style.setProperty('--j-pose', transform);
+        if (inspectorFit && surface.classList.contains('astrid-inspector-surface')) {
+          surface.style.setProperty('--j-inspector-fit', inspectorFit);
+        }
+        if (surface.classList.contains('astrid-timeline-surface')) {
+          surface.style.setProperty('--j-strip-fit', String(stripFit));
+        }
+      }
     }
     const observer = new ResizeObserver(position);
     [host, frame, assembly, ...surfaces].forEach((el) => observer.observe(el));
@@ -115,4 +152,5 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, section: Sec
       host.removeAttribute('data-journey-refit');
     };
   }, [grid, active, section]);
+  return section < 3 ? 52 : section === 3 ? rows.sources : rows.edit;
 }

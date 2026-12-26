@@ -1,15 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Play } from 'lucide-react';
-import { JOURNEY_DOWNBEATS, MUSIC_URL } from './journeyTiming';
+import { followScore } from './followScore';
+import { useJourney } from './JourneyContext';
+import { JOURNEY_DOWNBEATS, MUSIC_URL, SCORE_SECONDS } from './journeyTiming';
+
+interface SoundtrackProps {
+  active: boolean;
+  onPlay: () => void;
+  onCompare: (frame: 4 | 6) => void;
+}
 
 /** The editor stays muted. This example plays only on an explicit gesture. */
-export function Soundtrack({ active, onPlay }: { active: boolean; onPlay: () => void }) {
+export function Soundtrack({ active, onPlay, onCompare }: SoundtrackProps) {
   const ref = useRef<HTMLAudioElement>(null);
+  const pendingCue = useRef<number | null>(null);
+  const keyboardCue = useRef(false);
   const [unavailable, setUnavailable] = useState(false);
+  const { paused, reduced, step } = useJourney();
 
   useEffect(() => {
     const player = ref.current;
-    if (!active) player?.pause();
+    if (active && paused && player) return followScore(player, reduced);
+    // A replay or a deliberate resumption of the edit takes back the stage.
+    player?.pause();
+  }, [active, paused, reduced]);
+
+  useEffect(() => {
+    const player = ref.current;
     const onVisibilityChange = () => {
       if (document.hidden) player?.pause();
     };
@@ -18,32 +35,84 @@ export function Soundtrack({ active, onPlay }: { active: boolean; onPlay: () => 
       document.removeEventListener('visibilitychange', onVisibilityChange);
       player?.pause();
     };
-  }, [active]);
+  }, []);
 
-  function audition(time: number) {
-    const player = ref.current;
-    if (!player) return;
-    // WebKit can request a media URL even with preload="none". Assign the
-    // source in the gesture itself so reading the transcript stays silent.
-    // A media error is sticky. A new gesture may retry a failed request.
-    if (!player.hasAttribute('src') || player.error) player.src = MUSIC_URL;
-    // Leave just enough lead-in to hear each accent arrive.
-    player.currentTime = Math.max(0, time - 0.75);
+  function play(player: HTMLAudioElement) {
     void player.play().catch((error) => {
       if (error.name !== 'AbortError') setUnavailable(true);
     });
-    if (!time) player.focus({ preventScroll: true });
+  }
+
+  function seek(player: HTMLAudioElement) {
+    // WebKit can report "playing" with a stalled clock after a premature
+    // seek. Keep the latest request until the duration is known.
+    if (pendingCue.current === null || !player.readyState) return;
+    if (player.currentTime !== pendingCue.current) player.currentTime = pendingCue.current;
+    pendingCue.current = null;
+  }
+
+  function audition(time: number, keyboard: boolean) {
+    const player = ref.current;
+    if (!player) return;
+    // Assign the source only on a gesture. A new gesture may also retry
+    // a failed request, since media errors persist until the source changes.
+    if (!player.hasAttribute('src') || player.error) player.src = MUSIC_URL;
+    pendingCue.current = Math.max(0, time - 0.75);
+    seek(player);
+    play(player);
+    keyboardCue.current = keyboard;
+    if (!time || keyboard) player.focus({ preventScroll: true });
+  }
+
+  function transportKey(event: KeyboardEvent<HTMLAudioElement>) {
+    // Capture Space before the native controls. WebKit otherwise scrolls
+    // the page and Chromium can toggle twice. Once the visitor navigates
+    // inside the player, leave all of its controls to the browser.
+    if (!keyboardCue.current) return;
+    if (event.key !== ' ') {
+      keyboardCue.current = false;
+      return;
+    }
+    event.preventDefault();
+    if (event.repeat) return;
+    const player = event.currentTarget;
+    if (player.paused) play(player);
+    else player.pause();
   }
 
   return (
     <div className="j-soundtrack">
-      <strong>Light study · Soundtrack</strong>
-      <p>Listen for the two cuts and the final beat.</p>
+      <strong>Compare the second cut</strong>
+      <p>
+        Beat-sync places cuts at 7 and 19 seconds and ends the picture at 27. Slowing the middle shot moves
+        the second cut to 22 seconds. You extend the ending to 28.
+      </p>
+      <div className="j-cuts" role="group" aria-label="Show an edit on the timeline">
+        <button
+          type="button"
+          aria-pressed={active && (step === 3 || step === 4)}
+          onClick={() => onCompare(4)}
+        >
+          Beat-sync <span>19 s</span>
+        </button>
+        <button type="button" aria-pressed={active && step >= 5} onClick={() => onCompare(6)}>
+          Slowed <span>22 s</span>
+        </button>
+      </div>
+      <strong>Hear the original score</strong>
       <audio
         ref={ref}
         controls
         preload="none"
         aria-label="Light study soundtrack"
+        onKeyDownCapture={transportKey}
+        onBlur={() => {
+          keyboardCue.current = false;
+        }}
+        onPointerDown={() => {
+          keyboardCue.current = false;
+        }}
+        onLoadedMetadata={(event) => seek(event.currentTarget)}
         onPlay={(event) => {
           if (active && !document.hidden) onPlay();
           else event.currentTarget.pause();
@@ -51,14 +120,20 @@ export function Soundtrack({ active, onPlay }: { active: boolean; onPlay: () => 
         onPlaying={() => setUnavailable(false)}
         onError={() => setUnavailable(true)}
       />
-      <button type="button" className="j-play-track" onClick={() => audition(0)}>
-        <Play size={14} aria-hidden /> Play from start · 28 s
+      <button
+        type="button"
+        className="j-play-track"
+        data-retry={unavailable}
+        onClick={(event) => audition(0, event.detail === 0)}
+      >
+        <Play size={14} aria-hidden /> {unavailable ? 'Retry' : 'Play'} from start · {SCORE_SECONDS} s
       </button>
       <div>
         {JOURNEY_DOWNBEATS.map((time) => (
           <button
             key={time}
-            onClick={() => audition(time)}
+            data-beat={time}
+            onClick={(event) => audition(time, event.detail === 0)}
             aria-label={`Play from just before the beat at ${time} seconds`}
           >
             <Play size={13} aria-hidden /> {time} s

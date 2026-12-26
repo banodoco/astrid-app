@@ -118,7 +118,12 @@ export function PublicAstridSite() {
     document.title = PUBLIC_ASTRID_SHARE_PAGES[page].title;
     if (!environment.visible || pendingFocusRef.current !== page) return;
     pendingFocusRef.current = null;
-    const target = document.querySelector<HTMLElement>(page === 'vision' ? '.astrid-vision' : '.astrid-public-site');
+    // Keep keyboard navigation in the finale after returning from its link.
+    // Focusing the root here would send the next Tab back through all four chapters.
+    const landing = page === 'home' && homeScrollRef.current?.section === 5
+      ? document.querySelector<HTMLElement>('#vision a')
+      : null;
+    const target = landing ?? document.querySelector<HTMLElement>(page === 'vision' ? '.astrid-vision' : '.astrid-public-site');
     target?.focus({ preventScroll: true });
     window.scrollTo({ left: 0, top: page === 'vision' ? 0 : homeScrollTarget(homeScrollRef.current), behavior: 'instant' });
   }, [page, environment.visible]);

@@ -1,7 +1,14 @@
 import type { AssetRegistry, TimelineConfig } from '@/tools/video-editor/types/index.ts';
 import { LIGHT_STUDY_METADATA } from '../content/light-study-v1/metadata.ts';
 import { createPublicAstridDataProvider, type PublicAstridExampleBundle } from '../publicAstridExample.tsx';
-import { ARRANGED_SECONDS, JOURNEY_DOWNBEATS, MUSIC_SHA256, MUSIC_URL, mixAt } from './journeyTiming.ts';
+import {
+  ARRANGED_SECONDS,
+  JOURNEY_DOWNBEATS,
+  MUSIC_SHA256,
+  MUSIC_URL,
+  SCORE_SECONDS,
+  mixAt,
+} from './journeyTiming.ts';
 
 const lakes = {
   'lake-01': '527b02c17e6b684ffdaf365a0a1753038974c507ea8085b1ba8ac1b8dcb903c7',
@@ -16,7 +23,7 @@ function extendRegistry(base: AssetRegistry): AssetRegistry {
   assets.music = {
     file: MUSIC_URL,
     type: 'audio/mpeg',
-    duration: 28,
+    duration: SCORE_SECONDS,
     origin: 'immutable-public',
     content_sha256: MUSIC_SHA256,
   };
@@ -50,7 +57,7 @@ export function journeySnapshot(base: TimelineConfig, section: number, step: num
     volume,
     at: 0,
     from: 0,
-    to: 28,
+    to: SCORE_SECONDS,
   });
   if (section === 2) return config;
 

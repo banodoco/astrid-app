@@ -9,7 +9,7 @@ import { timelineQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
 import { clampTimelineScaleWidth } from '@/tools/video-editor/lib/timeline-scale.ts';
 import { useJourney } from './JourneyContext.ts';
 import type { createJourneySession } from './journeyTimeline.ts';
-import { JOURNEY_DOWNBEATS, waveformPath } from './journeyTiming.ts';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming.ts';
 import './journeyTimeline.css';
 
 // Precomputed from the registered track. Rendering the bars as one strip
@@ -56,7 +56,9 @@ export function JourneyPublisher({ session }: { session: Session }) {
     const fit = (beforePaint = false) => {
       if (!scroller.clientWidth) return;
       const gutter = parseFloat(getComputedStyle(scroller).getPropertyValue('--label-width')) || 0;
-      const width = clampTimelineScaleWidth(Math.floor(((scroller.clientWidth - gutter) * 5) / 28));
+      const width = clampTimelineScaleWidth(
+        Math.floor(((scroller.clientWidth - gutter) * 5) / SCORE_SECONDS),
+      );
       const { scaleWidth, setScaleWidth } = zoom.current;
       // When the row shrinks the old scale would put the last source and
       // its marker outside the panel for one paint. Only a smaller scale

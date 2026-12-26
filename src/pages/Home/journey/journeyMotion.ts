@@ -23,6 +23,14 @@ export function delayFor(section: Chapter, step: number) {
   return dwell[section][step];
 }
 
+// On a stacked layout the next heading sits nearly half a screen below
+// its section anchor. Wait for the outgoing controls to clear the stage.
+// The finale has no editor above its heading.
+export function entryLine(next: number, stacked: boolean) {
+  if (!stacked) return 0.66;
+  return next === 5 ? 0.68 : 0.48;
+}
+
 // Keep the current chapter when the toolbar or a small reversal moves the
 // trigger line by a few pixels. A flick resolves directly to its destination.
 export function sectionAt(
@@ -33,10 +41,14 @@ export function sectionAt(
   current: Section,
   heroOverflow = 0,
 ): Section {
+  // A retained page can have no layout boxes yet. All four anchors then
+  // report the same position, even when the previous scroll was nonzero.
+  // Wait for real geometry instead of promoting the hero to the finale.
+  if (tops.length > 1 && tops[0] === tops[tops.length - 1]) return current;
   if (!tops.length || tops[0] <= 0 || y < heroOverflow + height * (current === 1 ? 0.1 : 0.04)) return 1;
   let section: Section = 2;
   for (const candidate of [3, 4, 5] as const) {
-    const line = candidate <= current ? (phone ? 0.83 : 0.72) : phone ? 0.78 : 0.66;
+    const line = entryLine(candidate, phone) + (candidate <= current ? 0.06 : 0);
     if (tops[candidate - 2] > y + height * line) break;
     section = candidate;
   }

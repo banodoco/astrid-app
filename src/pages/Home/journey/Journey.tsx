@@ -151,7 +151,16 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
   }, [showPause, d.active, d.section, chapter]);
 
   return (
-    <div className="j-controls">
+    <div
+      className="j-controls"
+      onClickCapture={(event) => {
+        // On tall screens the next transcript or pause control can be
+        // tapped before its chapter owns the pinned editor.
+        if (d.section === chapter || !(event.target instanceof Element)) return;
+        const control = event.target.closest<HTMLElement>('button, summary, audio');
+        if (control) d.focusChapter(chapter, control);
+      }}
+    >
       <button
         ref={replay}
         onClick={() => d.replay(chapter)}

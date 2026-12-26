@@ -23,12 +23,12 @@ export function delayFor(section: Chapter, step: number) {
   return dwell[section][step];
 }
 
-// On a stacked layout the next heading sits nearly half a screen below
-// its section anchor. Wait for the outgoing controls to clear the stage.
-// The finale has no editor above its heading.
+// Adjacent stacked chapters share one stage. The title enters first,
+// then the editor changes when the controls above it have cleared the
+// stage. Leave the finale's trigger higher up the page.
 export function entryLine(next: number, stacked: boolean) {
   if (!stacked) return 0.66;
-  return next === 5 ? 0.68 : 0.48;
+  return next === 5 ? 0.68 : 0.04;
 }
 
 // Keep the current chapter when the toolbar or a small reversal moves the

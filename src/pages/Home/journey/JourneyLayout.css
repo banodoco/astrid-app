@@ -271,10 +271,14 @@
   .j-chapter {
     width: min(100%, 540px);
     margin: auto;
-    /* Each chapter starts one stage below its anchor. Leave only the
-       spare space after the two stage heights and their gutters. */
-    padding: calc(var(--j-height) + 35px) 8px clamp(0px, 100svh - 2 * var(--j-height) - 64px, 7svh);
+    padding: calc(var(--j-height) + 35px) 8px 0;
     min-height: 100svh;
+  }
+  /* A deep link needs space for the pinned stage. Two consecutive stories
+     share that space. Leave the director's 4% entry and 6% return margin
+     so the previous controls clear the stage in both directions. */
+  .j-chapter + .j-chapter {
+    margin-top: calc(10svh - var(--j-height));
   }
   .j-chapter:last-of-type {
     /* The finale has no pinned stage and centers its copy. */
@@ -345,6 +349,22 @@
     background: var(--j-card);
     border: var(--j-edge);
     font-size: 10px;
+  }
+  /* Use the reserved cloud slot while the first stills are made locally.
+     Keep the final text in flow so nothing below moves when Wan starts. */
+  .j-mobile-readouts .j-readouts > [data-pending='true'] {
+    visibility: visible;
+    border-style: dashed;
+    box-shadow: none;
+  }
+  .j-mobile-readouts [data-pending='true'] :is(.j-stamp, code) {
+    visibility: hidden;
+  }
+  .j-standby {
+    position: absolute;
+    inset-inline: 10px;
+    margin-top: 8px;
+    font: 11px/1.5 var(--j-mono);
   }
   .j-mobile-readouts .j-readouts {
     gap: 14px 6px;
@@ -578,7 +598,7 @@
   .j-home-link {
     top: calc(var(--j-height) + 32px);
   }
-  .j-copy :is(summary, button) {
+  .j-copy :is(summary, button, audio) {
     scroll-margin-top: calc(var(--j-height) + 40px);
   }
   .j-copy :is(summary, button, audio),

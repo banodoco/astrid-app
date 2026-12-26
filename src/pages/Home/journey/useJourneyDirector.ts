@@ -25,10 +25,15 @@ function changeFrame(frame: Frame, action: number | { advance: Chapter }): Frame
 
 function revealControl(target: HTMLElement) {
   const rect = target.getBoundingClientRect();
-  const top = window.innerWidth < 1100 ? Math.min(440, innerHeight * 0.43) + 32 : 12;
-  if (rect.top < top || rect.bottom > innerHeight - 8) {
-    window.scrollBy({ top: rect.top - (top + innerHeight - rect.height) / 2, behavior: 'instant' });
+  // CSS knows the actual mask height, including the short landscape layout.
+  const style = getComputedStyle(target);
+  const top = Math.max(12, parseFloat(style.scrollMarginTop) || 0);
+  const bottom = innerHeight - Math.max(8, parseFloat(style.scrollMarginBottom) || 0);
+  if (rect.top < top || rect.bottom > bottom) {
+    window.scrollBy({ top: rect.top - (top + bottom - rect.height) / 2, behavior: 'instant' });
+    return true;
   }
+  return false;
 }
 
 export function useJourneyDirector(
@@ -192,6 +197,18 @@ export function useJourneyDirector(
       const top = anchors[index] + progress * track(anchors, window.innerWidth, window.innerHeight);
       if (!provisional) lastY = top;
       if (Math.abs(top - y) >= 1) window.scrollTo({ top, behavior: 'instant' });
+      // Keep the keyboard's place when a shorter screen can no longer
+      // show the selected control at the same reading position.
+      const control = document.activeElement;
+      if (
+        !provisional &&
+        control instanceof HTMLElement &&
+        sections[index]?.contains(control) &&
+        control.matches('.j-copy :focus-visible') &&
+        revealControl(control)
+      ) {
+        lastY = window.scrollY;
+      }
     }
     function measure() {
       dirty = true;
@@ -379,7 +396,7 @@ export function useJourneyDirector(
       repeatingMix,
       paused: stopped,
       pause(value: boolean) {
-        if (!value && section === 4 && !reduced) play(true);
+        if (!value && current.current === 4 && !reduced) play(true);
         setPaused(value);
       },
       playing,

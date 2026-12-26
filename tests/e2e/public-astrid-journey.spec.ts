@@ -1301,3 +1301,58 @@ test('the five lake previews survive missing stills and recover on return', asyn
     )
     .toBe(10);
 });
+
+test('stacked chapters lead with the title and give their controls the matching editor', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home#generate', { waitUntil: 'domcontentloaded' });
+  const site = page.locator(main);
+  await expect(site).toHaveAttribute('data-journey', '3');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true');
+  await page.evaluate(() => document.fonts.ready);
+
+  // Stop when the last cloud readout disappears under the pinned timeline.
+  // The next title must already be readable in the space below it.
+  await page.evaluate(() => {
+    const grid = document.querySelector('.astrid-landing-grid')!;
+    const bottom = parseFloat(getComputedStyle(grid, '::before').height);
+    const readouts = document.querySelector('#generate .j-mobile-readouts')!;
+    scrollBy({ top: readouts.getBoundingClientRect().bottom - bottom, behavior: 'instant' });
+  });
+  await expect(page.locator('#edit h2')).toBeInViewport({ ratio: 0.99 });
+  await expect(site).toHaveAttribute('data-journey', '3');
+
+  await page.setViewportSize({ width: 1024, height: 1366 });
+  await go(page, 'generate', 3);
+  // A tablet can show the incoming transcript before the pose has changed.
+  // Click at its actual position without the test runner scrolling to it.
+  await page
+    .locator('#edit')
+    .evaluate((chapter) => scrollBy({ top: chapter.getBoundingClientRect().top - 180, behavior: 'instant' }));
+  const summary = page.locator('#edit summary');
+  await expect(summary).toBeInViewport({ ratio: 0.99 });
+  await expect(site).toHaveAttribute('data-journey', '3');
+  const box = (await summary.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('#edit details')).toHaveAttribute('open', '');
+  await expect(site).toHaveAttribute('data-journey', '4');
+  await expect(page.locator('[data-journey-timeline]')).toHaveAttribute('data-journey-timeline', '4');
+  await expect(summary).toBeInViewport();
+  // Rotating with a keyboard control selected must not hide that control
+  // under the editor or strand it below the new, shorter viewport.
+  await page.keyboard.press('Tab');
+  await summary.focus();
+  await expect(summary).toBeFocused();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect
+    .poll(() =>
+      summary.evaluate((node) => {
+        const grid = document.querySelector('.astrid-landing-grid')!;
+        const edge = parseFloat(getComputedStyle(grid, '::before').height);
+        const rect = node.getBoundingClientRect();
+        return document.activeElement === node && rect.top >= edge && rect.bottom <= innerHeight;
+      }),
+    )
+    .toBe(true);
+  await expect(site).toHaveAttribute('data-journey', '4');
+});

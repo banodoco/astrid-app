@@ -16,12 +16,12 @@ describe('chapter choreography', () => {
   it('holds a pose across a small reversal and uses the phone trigger line', () => {
     expect(sectionAt(tops, 1750, 1000, false, 2)).toBe(2);
     expect(sectionAt(tops, 1750, 1000, false, 3)).toBe(3);
-    // The pinned stage leaves the outgoing controls visible until the
-    // next anchor is close to mid-screen. A small reversal holds that pose.
-    expect(sectionAt(tops, 1850, 1000, true, 2)).toBe(2);
-    expect(sectionAt(tops, 1980, 1000, true, 2)).toBe(3);
-    expect(sectionAt(tops, 1940, 1000, true, 3)).toBe(3);
-    expect(sectionAt(tops, 1940, 1000, true, 2)).toBe(2);
+    // The next heading can be in view while the outgoing controls still
+    // belong to the editor. Reverse slightly without changing it again.
+    expect(sectionAt(tops, 2300, 1000, true, 2)).toBe(2);
+    expect(sectionAt(tops, 2410, 1000, true, 2)).toBe(3);
+    expect(sectionAt(tops, 2370, 1000, true, 3)).toBe(3);
+    expect(sectionAt(tops, 2370, 1000, true, 2)).toBe(2);
     expect(sectionAt(tops, 4680, 1000, true, 4)).toBe(5);
     expect(sectionAt(tops, 60, 1000, true, 1)).toBe(1);
     expect(sectionAt(tops, 60, 1000, true, 2)).toBe(2);

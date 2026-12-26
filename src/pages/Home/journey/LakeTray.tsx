@@ -69,6 +69,7 @@ export function Readouts({ step }: { step: number }) {
           Cloud
           <span className="j-sample">Example</span>
         </strong>
+        {step < 2 && <span className="j-standby">Standing by</span>}
         <Stamp verb="set up" />
         <code>
           Wan 2.2 via Wan2GP

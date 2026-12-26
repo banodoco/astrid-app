@@ -13,6 +13,36 @@ const dwell = {
   4: [2100, 2000, 3000, 3500, 2200, 3400, 8300, ...ambientMixes.map((m) => m.dwell)],
 };
 
+export interface Countdown {
+  key: string | number;
+  remaining: number;
+}
+
+// The edit and its history both stop when the reader pauses or hides the
+// tab. Resume the same step from its remaining time, never from the start.
+export function runCountdown(
+  held: { current: Countdown | null },
+  key: Countdown['key'],
+  duration: number,
+  finish: () => void,
+) {
+  const wait = held.current?.key === key ? held.current.remaining : duration;
+  const end = performance.now() + wait;
+  const timer = window.setTimeout(finish, wait);
+  return () => {
+    clearTimeout(timer);
+    held.current = { key, remaining: Math.max(0, end - performance.now()) };
+  };
+}
+
+// Leave the 520 ms drag or 800 ms crossfade visible before crediting
+// the edit. The three downbeats have their own two-second sequence.
+export function historyDelay(step: number) {
+  if (step === 3) return 2000;
+  if (step === 1 || step === 4 || step === 6) return 600;
+  return 820;
+}
+
 export function nextStep(section: Chapter, step: number) {
   if (section === 2) return (step + 1) % 3;
   if (section === 3) return Math.min(7, step + 1);

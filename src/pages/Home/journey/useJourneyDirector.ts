@@ -4,10 +4,12 @@ import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import type { Chapter, Section } from './JourneyContext';
 import {
   chapterIds,
+  type Countdown,
   delayFor,
   entryLine,
   lastStep,
   nextStep,
+  runCountdown,
   sectionAt,
   settleDelay,
   slideshowDelay,
@@ -53,7 +55,7 @@ export function useJourneyDirector(
   const furthest = useRef<Section>(1);
   const initial = useRef(true);
   const focused = useRef<HTMLElement | null>(null);
-  const countdown = useRef<{ key: string; remaining: number } | null>(null);
+  const countdown = useRef<Countdown | null>(null);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
 
@@ -316,23 +318,11 @@ export function useJourneyDirector(
       play(false);
       return;
     }
-    // Keep progress in sync with the paused CSS animation. Hidden time
-    // should neither skip a scene nor force a full-length replay of it.
     const key = [section, step, take, reduced].join('/');
-    const duration =
-      countdown.current?.key === key
-        ? countdown.current.remaining
-        : reduced
-          ? slideshowDelay
-          : delayFor(section, step);
-    const end = performance.now() + duration;
-    const timer = window.setTimeout(() => {
+    const duration = reduced ? slideshowDelay : delayFor(section, step);
+    return runCountdown(countdown, key, duration, () => {
       if (current.current === section) setStep({ advance: section });
-    }, duration);
-    return () => {
-      clearTimeout(timer);
-      countdown.current = { key, remaining: Math.max(0, end - performance.now()) };
-    };
+    });
   }, [section, step, stopped, playing, settled, reduced, take]);
 
   useLayoutEffect(() => {

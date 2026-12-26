@@ -362,6 +362,10 @@ test.describe('live trim playback', () => {
     expect(first.error).toBeLessThan(0.5);
     expect(last.error).toBeLessThan(0.5);
     expect(last.width).toBeGreaterThan(last.destination);
+    const history = page.locator('.j-history');
+    const reply = page.locator('#edit .j-reply');
+    await expect(history).toContainText('Light study · 3 clips');
+    await expect(reply).toBeHidden();
 
     // A real pause often lands at time zero. Scrub only the paused clip to
     // two interior frames to expose any independent clock on the pointer.
@@ -385,6 +389,13 @@ test.describe('live trim playback', () => {
     expect(middle.error).toBeLessThan(0.5);
     await page.locator('#edit').getByRole('button', { name: 'Resume', exact: true }).click();
     await expect.poll(async () => (await measure()).width).toBeCloseTo(first.destination, 1);
+    await expect(history).toContainText('You · trimmed First light');
+    await expect(history).toContainText('Astrid · moved Passing shapes');
+    await expect(reply).toHaveText(/Closed the gap/);
+    await expect(reply).toBeVisible();
+    const opening = await clip.boundingBox();
+    const next = await page.locator('[data-action-id="light-study-02"]').boundingBox();
+    expect(Math.abs(next!.x - (opening!.x + opening!.width))).toBeLessThan(1);
   });
 
   test('the three live seams land one beat at a time and pause on the same clock', async ({ page }) => {

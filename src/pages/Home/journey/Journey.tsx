@@ -71,7 +71,9 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
   const index = exchangeAt(chapter, step);
   const previous = previousExchange(chapter, index, d.repeatingMix);
   const [request, reply, chip] = conversations[chapter][index];
-  const waiting = (chapter === 4 && step < 2) || (chapter === 3 && step >= 2 && step < 7);
+  const handoff = chapter === 4 && index === 0;
+  const trimming = handoff && step < 2;
+  const animating = chapter === 3 && step >= 2 && step < 7;
   const live = d.section === chapter && d.playing && !d.reduced;
   const bridge = live && !!previous && index === 0;
   return (
@@ -102,20 +104,20 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
           {request}
         </p>
         <div className="j-answer">
-          {live && !waiting && (
+          {live && !animating && !handoff && (
             <span className="j-thinking" aria-hidden="true">
               Thinking<span>···</span>
             </span>
           )}
-          <div className="j-reply" data-wait={waiting}>
+          {/* The cursor and mink show the handoff. Reserve the reply's space
+              until the clips meet so the request and controls stay put. */}
+          <div className="j-reply" data-wait={trimming || animating} aria-hidden={trimming}>
             <strong>
               <img alt="" src="/astrid-mink-provisional.webp" />
               Astrid
             </strong>
-            <p key={String(waiting)}>
-              {waiting ? (chapter === 4 ? 'Waiting for your trim…' : 'Animating the five shots…') : reply}
-            </p>
-            {!waiting && (
+            <p key={String(animating)}>{animating ? 'Animating the five shots…' : reply}</p>
+            {!animating && (
               <span className="j-chip" data-highlight={chapter === 4 && index === 1}>
                 {chip}
               </span>

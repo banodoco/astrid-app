@@ -75,9 +75,18 @@
     transform-origin: left;
     animation: j-progress var(--dwell) linear both;
   }
+  /* If there is only one entry, keep it legible through the change. */
+  .j-history p:only-of-type {
+    --j-row-time: 0s;
+  }
+  @container illustration (height < 200px) {
+    .j-history {
+      --j-row-time: 0s;
+    }
+  }
   .j-illustration[data-live='true'] .j-history p:last-child {
     animation:
-      j-rise 0.36s var(--j-rise),
+      j-rise var(--j-row-time, 0.36s) var(--j-rise),
       j-tint 1.2s linear;
     border-radius: 4px;
   }
@@ -125,10 +134,6 @@
   }
   .j-dialog[data-beat='true'] {
     --j-reply-delay: 2s;
-  }
-  .j-illustration[data-live='true'] [data-edit='3'] .j-history p:last-child {
-    animation-delay: 2s;
-    animation-fill-mode: both;
   }
 }
 @keyframes j-progress {

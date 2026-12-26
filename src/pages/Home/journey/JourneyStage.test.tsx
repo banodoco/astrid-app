@@ -53,6 +53,88 @@ describe('changing illustrations', () => {
     expect(transcript).toHaveFocus();
   });
 
+  it('lets the trim and the slide answer the first request before Astrid speaks', () => {
+    const view = (step: number) => <JourneyStory director={frame(4, { step, settled: true })} />;
+    const { container, rerender } = render(view(0));
+    const reply = () => container.querySelector('#edit .j-reply');
+    const request = container.querySelector('#edit .j-request');
+    for (const step of [0, 1, 2]) {
+      rerender(view(step));
+      expect(container.querySelector('#edit .j-request')).toBe(request);
+      expect(container.querySelector('#edit .j-thinking')).toBeNull();
+      // Reserve exactly the same reply space throughout the handoff.
+      expect(reply()).toHaveTextContent('Closed the gap. It runs 26 seconds now.');
+      expect(reply()).toHaveAttribute('aria-hidden', String(step < 2));
+    }
+    rerender(view(3));
+    expect(container.querySelector('#edit .j-thinking')).toBeTruthy();
+  });
+
+  it('keeps the previous history through a paused drag, a slide and the three cuts', () => {
+    const view = (step: number, paused = false) => (
+      <JourneyStage director={frame(4, { step, paused, settled: true })} />
+    );
+    const { container, rerender } = render(view(0));
+    const latest = () => container.querySelector('.j-history p:last-child')?.textContent;
+    const advance = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    rerender(view(1));
+    advance(300);
+    rerender(view(1, true));
+    advance(2400);
+    expect(latest()).toBe('Light study · 3 clips');
+    rerender(view(1));
+    advance(299);
+    expect(latest()).toBe('Light study · 3 clips');
+    advance(1);
+    expect(latest()).toBe('You · trimmed First light');
+
+    rerender(view(2));
+    advance(819);
+    expect(latest()).toBe('You · trimmed First light');
+    advance(1);
+    expect(latest()).toBe('Astrid · moved Passing shapes');
+    rerender(view(3));
+    advance(1999);
+    expect(latest()).toBe('Astrid · moved Passing shapes');
+    advance(1);
+    expect(latest()).toBe('Astrid · synced all 3 shots');
+  });
+
+  it('holds the previous entry as an unfinished move leaves the screen', () => {
+    const { container, rerender } = render(<JourneyStage director={frame(4, { step: 1, settled: true })} />);
+    rerender(<JourneyStage director={frame(4, { step: 2, settled: true })} />);
+    rerender(<JourneyStage director={frame(5)} />);
+    const outgoing = container.querySelector('[data-leaving="true"] .j-history');
+    expect(outgoing).toHaveTextContent('You · trimmed First light');
+    expect(outgoing).not.toHaveTextContent('Astrid · moved Passing shapes');
+  });
+
+  it('drops pending history on replay or when switching to a finished edit', () => {
+    const view = (step: number, state: Partial<Director> = {}) => (
+      <JourneyStage director={frame(4, { step, settled: true, ...state })} />
+    );
+    const { container, rerender } = render(view(0));
+    const latest = () => container.querySelector('.j-history p:last-child')?.textContent;
+    rerender(view(1));
+    rerender(view(0, { take: 1 }));
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(latest()).toBe('Light study · 3 clips');
+    rerender(view(5, { take: 1 }));
+    rerender(view(3, { playing: false, take: 1 }));
+    expect(latest()).toBe('Astrid · synced all 3 shots');
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(latest()).toBe('Astrid · synced all 3 shots');
+    rerender(view(6, { reduced: true }));
+    expect(latest()).toBe('You · extended A quiet finish');
+  });
+
   it('continues the last four edits when the mix repeats', () => {
     const { container, rerender } = render(<JourneyStage director={frame(4, { step: 12 })} />);
     const rows = () => Array.from(container.querySelectorAll('.j-history p'), (p) => p.textContent);

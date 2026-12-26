@@ -494,6 +494,9 @@
   border-top-left-radius: 4px;
   justify-self: start;
 }
+.j-reply[aria-hidden='true'] {
+  visibility: hidden;
+}
 .j-reply strong {
   justify-content: start;
   font-size: 13px;

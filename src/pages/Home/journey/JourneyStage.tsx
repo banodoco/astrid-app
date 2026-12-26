@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { AudioLines, Cpu, History, MousePointer2 } from 'lucide-react';
+import { type Countdown, historyDelay, runCountdown } from './journeyMotion';
 import { icons, recentHistory } from './journeyScript';
 import { JOURNEY_DOWNBEATS, waveformPath, mixAt } from './journeyTiming';
 import type { Director } from './useJourneyDirector';
@@ -192,27 +193,46 @@ function Stack({ d }: { d: Director }) {
   );
 }
 
+// Keep the previous rows on screen until the move has finished. Delaying
+// only the new row's opacity leaves a one-line phone history empty.
+function EditHistory({ d }: { d: Director }) {
+  const { step, repeatingMix, paused } = d;
+  // An outgoing illustration freezes its last visible row while fading.
+  const live = d.playing && !d.reduced && (d.settled || paused);
+  const [record, publish] = useState({ step, repeatingMix });
+  const held = useRef<Countdown | null>(null);
+  useEffect(() => {
+    if (!live || paused || step === record.step) return;
+    return runCountdown(held, step, historyDelay(step), () => publish({ step, repeatingMix }));
+  }, [live, paused, step, repeatingMix, record.step]);
+
+  const shown = live ? record : d;
+  return (
+    <div className="j-history">
+      <strong>
+        <History size={16} />
+        History
+      </strong>
+      {!shown.step && <p>Light study · 3 clips</p>}
+      {recentHistory(shown.step, shown.repeatingMix).map((row) => (
+        <p key={row}>
+          {row.startsWith('You') ? (
+            <MousePointer2 size={15} fill="currentColor" />
+          ) : (
+            <img alt="" src="/astrid-mink-provisional.webp" />
+          )}
+          {row}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function Edit({ d }: { d: Director }) {
   const { step } = d;
   return (
     <div className="j-edit" data-edit={step}>
-      <div className="j-history">
-        <strong>
-          <History size={16} />
-          History
-        </strong>
-        {!step && <p>Light study · 3 clips</p>}
-        {recentHistory(step, d.repeatingMix).map((row) => (
-          <p key={row}>
-            {row.startsWith('You') ? (
-              <MousePointer2 size={15} fill="currentColor" />
-            ) : (
-              <img alt="" src="/astrid-mink-provisional.webp" />
-            )}
-            {row}
-          </p>
-        ))}
-      </div>
+      <EditHistory key={d.take} d={d} />
       <div className="j-rhythm">
         <strong>
           <AudioLines size={16} />

@@ -51,7 +51,6 @@ export function JourneyPublisher({ session }: { session: Session }) {
     const original = zoom.current.scaleWidth;
     const scroller = surface.querySelector<HTMLElement>('[data-timeline-row-layout="managed"]');
     if (!scroller) return;
-    scroller.style.setProperty('--journey-waveform', waveformStrip());
     const left = scroller.scrollLeft;
     const fit = (beforePaint = false) => {
       if (!scroller.clientWidth) return;
@@ -68,6 +67,8 @@ export function JourneyPublisher({ session }: { session: Session }) {
       scroller.scrollLeft = 0;
     };
     fit();
+    // Read the original position and dimensions before invalidating row styles.
+    scroller.style.setProperty('--journey-waveform', waveformStrip());
     // On mobile WebKit the new viewport and the row's final bounds can
     // arrive in separate layout passes, especially on rotation.
     let frame = 0;
@@ -85,9 +86,9 @@ export function JourneyPublisher({ session }: { session: Session }) {
       window.removeEventListener('resize', requestFit);
       cancelAnimationFrame(frame);
       observer?.disconnect();
-      scroller.style.removeProperty('--journey-waveform');
       zoom.current.setScaleWidth(original);
       scroller.scrollLeft = left;
+      scroller.style.removeProperty('--journey-waveform');
     };
   }, [loaded, inJourney]);
   return (

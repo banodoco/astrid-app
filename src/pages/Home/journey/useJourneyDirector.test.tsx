@@ -251,6 +251,63 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it.each([
+    ['Edit', 2208, 4],
+    ['the hero', 0, 1],
+  ] as const)('keeps a jump to %s made while a new viewport is settling', (_, destination, section) => {
+    vi.stubGlobal('innerWidth', 320);
+    vi.stubGlobal('innerHeight', 568);
+    vi.stubGlobal('scrollY', 2905);
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    vi.stubGlobal('scrollTo', scrollTo);
+    const { root, session } = setupDirector();
+    let positions = [740, 1288, 1984, 2905];
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, positions[i] - window.scrollY, window.innerWidth, window.innerHeight);
+    });
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    advance(32);
+    expect(view.result.current.section).toBe(5);
+
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    window.dispatchEvent(new Event('resize'));
+    advance(16);
+    positions = [925, 1540, 2208.25, 3277];
+    vi.stubGlobal('scrollY', destination);
+    window.dispatchEvent(new Event('scroll'));
+    advance(32);
+    expect(window.scrollY).toBe(destination);
+    expect(view.result.current.section).toBe(section);
+    view.unmount();
+  });
+
+  it('distinguishes a browser clamping to the new page bottom from a fresh jump', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 2200);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    advance(32);
+    expect(view.result.current.section).toBe(4);
+
+    vi.stubGlobal('innerWidth', 844);
+    vi.stubGlobal('innerHeight', 390);
+    window.dispatchEvent(new Event('resize'));
+    advance(16);
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, 400 + i * 560 - window.scrollY, 844, 390);
+    });
+    vi.stubGlobal('scrollY', 2080);
+    advance(32);
+    expect(window.scrollY).toBe(1520);
+    expect(view.result.current.section).toBe(4);
+    view.unmount();
+  });
+
   it('carries a manual choice through rotation without taking over ordinary scrolling', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);

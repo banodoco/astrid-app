@@ -43,7 +43,10 @@ function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
   return { x, y };
 }
 
-export function useJourneyPose(grid: RefObject<HTMLElement | null>, section: Section, active: boolean) {
+export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Section, active: boolean) {
+  // Vision fades the Edit pose in place. Keep the same observer alive so
+  // a rotation under the fade is reflected when scrolling back to Edit.
+  const section = chapter === 5 ? 4 : chapter;
   const [rows, setRows] = useState({ sources: 66, edit: 94 });
   useLayoutEffect(() => {
     const host = grid.current;

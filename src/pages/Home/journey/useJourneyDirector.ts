@@ -157,6 +157,14 @@ export function useJourneyDirector(
       syncPinnedEdge();
       tops = sections.map((el) => el.getBoundingClientRect().top + window.scrollY);
       if (progress !== null) {
+        // A link or keyboard jump can land between the two resize frames.
+        // Honor an exact new destination, except when the shorter document
+        // has simply clamped the old scroll position to its bottom.
+        const y = window.scrollY;
+        const target = tops.findIndex((top) => Math.abs(top - y) < 1);
+        const clamped = target === tops.length - 1 && y < lastY;
+        const jumped = y < 1 || (target >= 0 && target !== index && !clamped);
+        if (jumped && Math.abs(y - lastY) > 1) return;
         window.scrollTo({ top: tops[index] + progress * track(index), behavior: 'instant' });
       }
     }

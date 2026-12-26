@@ -1,4 +1,4 @@
-import { createPublicAstridSkyRasterCache, preparePublicAstridSkyMoon, renderPublicAstridSky, type PublicAstridSkyRenderInput } from './publicAstridSkyRender';
+import { createPublicAstridSkyRasterCache, preparePublicAstridSkyMoon, renderPublicAstridSky, skyBodyVisible, type PublicAstridSkyRenderInput } from './publicAstridSkyRender';
 
 export const PUBLIC_ASTRID_SKY_LAYERS = ['sky', 'stars', 'far', 'near'] as const;
 export type PublicAstridSkyLayer = typeof PUBLIC_ASTRID_SKY_LAYERS[number];
@@ -15,10 +15,10 @@ export function publicAstridSkyContext(canvas: HTMLCanvasElement | null) {
 /** Dependencies follow the painter: ambient strength/occlusion also depends on the disc's footprint. */
 export function publicAstridSkyLayerKey(input: FrameInput, layer: PublicAstridSkyLayer): string {
   const { state } = input;
-  const footprint = [input.columns, input.rows, state.body, state.progress, state.altitude, input.path, input.size, input.lift, state.body === 'moon' ? input.moonScale : 1];
+  const footprint = [input.columns, input.rows, state.body, skyBodyVisible(input), state.progress, state.altitude, input.path, input.size, input.lift, state.body === 'moon' ? input.moonScale : 1];
   const common = [...footprint, state.night, input.reveal ?? 1, input.intensity > 0];
   if (layer === 'sky') return [...common, input.intensity, state.body === 'moon' ? input.phase : 0].join('|');
-  const ambient = [...common, state.clouds, state.hours];
+  const ambient = [...common, state.clouds, state.hours, input.showEnvironment !== false];
   return (layer === 'stars' ? [...ambient, state.stars, input.tick ?? 0] : ambient).join('|');
 }
 
@@ -36,6 +36,7 @@ export function createPublicAstridSkyRenderer() {
       cache.moon = null;
       cache.stars = null;
       cache.mask = null;
+      cache.coverage = null;
       cache.featureQuiet.fill(0);
       cache.featureSize.fill(0);
     },

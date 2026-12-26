@@ -66,10 +66,11 @@ export function useJourneyDirector(
     let dirty = false;
     let resizing = false;
     const grid = root.current.querySelector<HTMLElement>('.astrid-landing-grid');
+    const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function read() {
       frame = 0;
       if (!tops.length && current.current === 1 && !location.hash && !window.scrollY) return;
-      const resized = tops.length > 0 && (width !== window.innerWidth || height !== window.innerHeight);
+      const resized = tops.length > 0 && viewportChanged();
       // WebKit can report the new innerHeight one frame before it updates
       // svh. Never choose a chapter against that intermediate layout.
       if (resized && current.current > 1 && !resizing) {
@@ -136,45 +137,54 @@ export function useJourneyDirector(
       if (style && style.getPropertyValue('--j-hero-overflow') !== offset)
         style.setProperty('--j-hero-overflow', offset);
     }
-    function readBounds() {
-      dirty = false;
+    function readBounds(provisional = false) {
       // A width change can reflow the chapter without changing orientation.
       // Ignore height-only toolbar changes unless we're at a chapter anchor.
       const index = current.current - 2;
       const start = tops[index];
-      const track = (i: number) =>
-        Math.max(0, (tops[i + 1] ?? tops[i]) - tops[i] - height * (entryLine(i + 3, width < 1100) + 0.02));
+      const track = (anchors: number[], w: number, h: number) =>
+        Math.max(
+          0,
+          (anchors[index + 1] ?? anchors[index]) -
+            anchors[index] -
+            h * (entryLine(index + 3, w < 1100) + 0.02),
+        );
       let progress: number | null = null;
-      if (start !== undefined && (width !== window.innerWidth || height !== window.innerHeight)) {
+      if (start !== undefined && viewportChanged()) {
         const offset = lastY - start;
         if (Math.abs(offset) < 2) progress = 0;
         else if (width !== window.innerWidth) {
-          progress = Math.min(1, Math.max(0, offset / Math.max(1, track(index))));
+          progress = Math.min(1, Math.max(0, offset / Math.max(1, track(tops, width, height))));
         }
       }
-      width = window.innerWidth;
-      height = window.innerHeight;
       syncPinnedEdge();
-      tops = sections.map((el) => el.getBoundingClientRect().top + window.scrollY);
-      if (progress !== null) {
-        // A link or keyboard jump can land between the two resize frames.
-        // Honor an exact new destination, except when the shorter document
-        // has simply clamped the old scroll position to its bottom.
-        const y = window.scrollY;
-        const target = tops.findIndex((top) => Math.abs(top - y) < 1);
-        const clamped = target === tops.length - 1 && y < lastY;
-        const jumped = y < 1 || (target >= 0 && target !== index && !clamped);
-        if (jumped && Math.abs(y - lastY) > 1) return;
-        lastY = tops[index] + progress * track(index);
-        window.scrollTo({ top: lastY, behavior: 'instant' });
+      const y = window.scrollY;
+      const anchors = sections.map((el) => el.getBoundingClientRect().top + y);
+      if (!provisional) {
+        dirty = false;
+        width = window.innerWidth;
+        height = window.innerHeight;
+        tops = anchors;
       }
+      if (progress === null || (provisional && start === anchors[index])) return;
+      // A link or keyboard jump can land between the two resize frames.
+      // Honor an exact new destination, except when the shorter document
+      // has simply clamped the old scroll position to its bottom.
+      const target = anchors.findIndex((top) => Math.abs(top - y) < 1);
+      const clamped = target === anchors.length - 1 && y < lastY;
+      const jumped = y < 1 || (target >= 0 && target !== index && !clamped);
+      if (jumped && Math.abs(y - lastY) > 1) return;
+      const top = anchors[index] + progress * track(anchors, window.innerWidth, window.innerHeight);
+      if (!provisional) lastY = top;
+      if (Math.abs(top - y) >= 1) window.scrollTo({ top, behavior: 'instant' });
     }
     function measure() {
       dirty = true;
-      // Chapter selection can wait for the viewport to settle. The panels
-      // need the new origin in this layout pass. Changing the stage's top
-      // later wouldn't trigger another ResizeObserver callback.
-      syncPinnedEdge();
+      // Keep the sticky editor on screen as soon as the anchors move.
+      // Use the original reading position for both this pass and the
+      // settled layout, in case WebKit has not yet updated svh.
+      if (current.current > 1 && viewportChanged()) readBounds(true);
+      else syncPinnedEdge();
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
     function navigate(event?: HashChangeEvent) {

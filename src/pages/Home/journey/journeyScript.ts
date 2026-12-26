@@ -68,7 +68,7 @@ export const conversations = {
 export const historyRows = [
   'You · trimmed First light',
   'Astrid · moved Passing shapes',
-  'Astrid · cut on 3 downbeats',
+  'Astrid · synced all 3 shots',
   'You · lowered the music',
   'Astrid · slowed Passing shapes',
   'You · extended A quiet finish',

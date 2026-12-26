@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JourneyStage } from './JourneyStage';
+import { JourneyStage, JourneyStory } from './Journey';
 import type { Director } from './useJourneyDirector';
 
 function frame(section: Director['section'], state: Partial<Director> = {}): Director {
@@ -33,6 +33,24 @@ describe('changing illustrations', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('returns keyboard focus when a reduced-motion slideshow finishes', () => {
+    const running = frame(2, { reduced: true, step: 1 });
+    const done = { ...running, playing: false, step: 2 };
+    const screen = render(<JourneyStory director={running} />);
+    const pause = screen.getByRole('button', { name: 'Pause' });
+    pause.focus();
+    expect(pause).toHaveFocus();
+    screen.rerender(<JourneyStory director={done} />);
+    expect(screen.getByRole('button', { name: 'Show the steps · Make it yours' })).toHaveFocus();
+
+    screen.rerender(<JourneyStory director={running} />);
+    screen.getByRole('button', { name: 'Pause' }).focus();
+    const transcript = screen.getAllByText('Transcript')[0];
+    transcript.focus();
+    screen.rerender(<JourneyStory director={done} />);
+    expect(transcript).toHaveFocus();
   });
 
   it('continues the last four edits when the mix repeats', () => {

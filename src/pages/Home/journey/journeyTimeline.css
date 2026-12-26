@@ -1,5 +1,12 @@
 .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1'])) {
   pointer-events: none;
+
+  /* During the tour the full score fits and the strip is inert. Keep the
+     desktop scrollbar from reserving an empty column beside the last cut. */
+  .timeline-scroll {
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
+  }
 }
 .astrid-timeline-surface:has([data-journey-timeline='4']) [data-action-id|='lake'] {
   opacity: 0.55;

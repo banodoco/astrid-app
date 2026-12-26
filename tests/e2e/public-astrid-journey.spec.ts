@@ -701,9 +701,14 @@ test('rejects motion on preference change and only resumes by request', async ({
     .click();
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '0');
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '1');
-  await page.locator('#generate').getByRole('button', { name: 'Pause' }).click();
+  const controls = page.locator('#generate .j-controls');
+  await controls.getByRole('button', { name: 'Pause' }).press('Enter');
   await expect(page.locator(main)).toHaveAttribute('data-journey-paused', 'true');
   await expect(page.locator('.j-shot video')).toHaveCount(0);
+  await controls.getByRole('button', { name: 'Resume' }).press('Enter');
+  // The slideshow ends and removes the focused Pause button.
+  await expect(controls.getByRole('button', { name: /Show the steps/ })).toBeFocused({ timeout: 20_000 });
+  await expect(page.locator(main)).toHaveAttribute('data-journey-step', '7');
 });
 
 async function expectGridAtWindowBottom(page: Page) {
@@ -906,16 +911,33 @@ test('a paused edit and its five sources fit after rotating the phone both ways'
   const source = page.locator('.astrid-timeline-surface [data-action-id="lake-05"]');
   await expect(source).toBeAttached();
   const handle = await source.elementHandle();
-  for (const viewport of [{ width: 844, height: 390 }, upright]) {
+  // Settled bounds miss a whole frame where the timeline fits the stage
+  // but the stage has moved offscreen with the old scroll position.
+  const visibility = await page.locator('.astrid-timeline-surface').evaluateHandle((strip) => {
+    const misses: number[] = [];
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.intersectionRatio === 0) misses.push(entry.boundingClientRect.top);
+      }
+    });
+    observer.observe(strip);
+    return { observer, misses };
+  });
+  for (const viewport of [{ width: 844, height: 390 }, upright, { width: 1440, height: 900 }, upright]) {
     await page.setViewportSize(viewport);
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(viewport.width);
     // Both the editor layout and the row scale must respond to the new size.
     await expect
       .poll(() =>
         source.evaluate((el) => {
+          const timeline = el.closest('.astrid-timeline-surface')!;
+          const music = timeline.querySelector('[data-action-id="music"]')!.getBoundingClientRect();
+          // Five 5-second sources end 3 seconds before the score. That gap
+          // grows with the editor, so check the same instant at every width.
+          const expected = music.left + (music.width * 25) / 28;
           const end = el.getBoundingClientRect().right;
-          const edge = el.closest('.astrid-timeline-surface')!.getBoundingClientRect().right;
-          return end <= edge && end > edge - 70;
+          const room = timeline.getBoundingClientRect().right - music.right;
+          return room >= 0 && room < 12 && Math.abs(end - expected) < 1;
         }),
       )
       .toBe(true);
@@ -925,6 +947,12 @@ test('a paused edit and its five sources fit after rotating the phone both ways'
     expect(await handle!.evaluate((el) => el.isConnected)).toBe(true);
     await expect(page.locator('.j-stage')).toBeInViewport({ ratio: 0.99 });
   }
+  const missed = await visibility.evaluate(({ observer, misses }) => {
+    observer.disconnect();
+    return misses;
+  });
+  await visibility.dispose();
+  expect(missed).toEqual([]);
   await go(page, 'vision', 5);
   const vision = page.locator('#vision');
   for (const viewport of [{ width: 844, height: 390 }, upright]) {
@@ -1043,7 +1071,7 @@ test('compare the edits on one live timeline without moving its sources or loadi
     await choice.click();
     await expect(choice).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(times).toEqual(edges);
-    await expect(page.locator('.j-history')).toContainText('cut on 3 downbeats');
+    await expect(page.locator('.j-history')).toContainText('synced all 3 shots');
     await expect(page.locator('.j-crossfade')).toHaveCount(choice === beat ? 0 : 1);
     await expect(edit.locator('audio')).not.toHaveAttribute('src');
     for (const source of original) expect(await source.evaluate((el) => el.isConnected)).toBe(true);

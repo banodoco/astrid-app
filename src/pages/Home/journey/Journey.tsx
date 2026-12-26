@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { MousePointer2, Pause, Play, RotateCcw } from 'lucide-react';
 import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds, exampleDelay, lastStep } from './journeyMotion';
@@ -132,14 +132,44 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
   const earlier = previousExchange(chapter, 0);
   const showPause = !d.reduced || (d.section === chapter && d.playing);
   const replayLabel = showPause ? 'Replay' : 'Show the steps';
+  const replay = useRef<HTMLButtonElement>(null);
+  const pauseFocused = useRef(false);
+
+  useLayoutEffect(() => {
+    if (showPause) return;
+    // At the end of a slideshow Pause disappears. Only restore focus
+    // if the visitor was still on that button in this chapter.
+    if (
+      pauseFocused.current &&
+      d.active &&
+      d.section === chapter &&
+      document.activeElement === document.body
+    ) {
+      replay.current?.focus({ preventScroll: true });
+    }
+    pauseFocused.current = false;
+  }, [showPause, d.active, d.section, chapter]);
+
   return (
     <div className="j-controls">
-      <button onClick={() => d.replay(chapter)} aria-label={replayLabel + ' · ' + chapters[chapter - 2][0]}>
+      <button
+        ref={replay}
+        onClick={() => d.replay(chapter)}
+        aria-label={replayLabel + ' · ' + chapters[chapter - 2][0]}
+      >
         <RotateCcw size={14} />
         {replayLabel}
       </button>
       {showPause && (
-        <button onClick={() => d.pause(!d.paused)}>
+        <button
+          onFocus={() => {
+            pauseFocused.current = true;
+          }}
+          onBlur={() => {
+            pauseFocused.current = false;
+          }}
+          onClick={() => d.pause(!d.paused)}
+        >
           {d.paused ? <Play size={14} /> : <Pause size={14} />}
           {d.paused ? 'Resume' : 'Pause'}
         </button>

@@ -283,6 +283,35 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it('keeps the editor in view when the first layout already has the phone anchors', () => {
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollY', 2862);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', Math.floor(top ?? 0)));
+    const { root, session } = setupDirector();
+    let anchors = [252, 1557, 2862, 4167];
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, anchors[i] - window.scrollY, window.innerWidth, window.innerHeight);
+    });
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    advance(32);
+    expect(view.result.current.section).toBe(4);
+
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    anchors = [185.69, 1155.63, 2207.95, 3277.17];
+    window.dispatchEvent(new Event('resize'));
+    advance(16);
+    expect(window.scrollY).toBe(2207);
+    // A later layout can still refine the anchor before choosing a chapter.
+    anchors = [245, 1200, 2240, 3310];
+    advance(32);
+    expect(window.scrollY).toBe(2240);
+    expect(view.result.current.section).toBe(4);
+    view.unmount();
+  });
+
   it('distinguishes a browser clamping to the new page bottom from a fresh jump', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);

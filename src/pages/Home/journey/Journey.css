@@ -431,8 +431,11 @@
   position: relative;
   min-height: 215px;
 }
-/* Keep a single preceding exchange in view on larger screens. On a
-   compact stage it hands its space to the new request on entry. */
+/* Keep one earlier exchange on wide screens. On phones it stays in
+   the transcript so it never displaces a request that is already visible. */
+.j-dialog[data-upcoming='true'] .j-memory {
+  visibility: hidden;
+}
 .j-memory {
   display: none;
   gap: 6px;

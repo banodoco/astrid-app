@@ -53,6 +53,25 @@ describe('changing illustrations', () => {
     expect(transcript).toHaveFocus();
   });
 
+  it('keeps the incoming request in place without previewing a future result', () => {
+    const view = (chapter: Director['section']) => <JourneyStory director={frame(chapter)} />;
+    const { container, rerender } = render(view(2));
+    for (const [id, chapter] of [
+      ['generate', 3],
+      ['edit', 4],
+    ] as const) {
+      const dialog = container.querySelector('#' + id + ' .j-dialog')!;
+      const request = dialog.querySelector('.j-request');
+      expect(request).toBeTruthy();
+      expect(dialog).toHaveAttribute('data-upcoming', 'true');
+      expect(dialog.querySelector('.j-reply')).toHaveAttribute('aria-hidden', 'true');
+      rerender(view(chapter));
+      expect(dialog.querySelector('.j-request')).toBe(request);
+      expect(dialog).toHaveAttribute('data-upcoming', 'false');
+      expect(dialog.querySelector('.j-reply')).toHaveAttribute('aria-hidden', String(chapter === 4));
+    }
+  });
+
   it('lets the trim and the slide answer the first request before Astrid speaks', () => {
     const view = (step: number) => <JourneyStory director={frame(4, { step, settled: true })} />;
     const { container, rerender } = render(view(0));

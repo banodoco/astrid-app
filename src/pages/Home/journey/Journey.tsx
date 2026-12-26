@@ -34,7 +34,12 @@ function ExampleTabs({ d }: { d: Director }) {
       className="j-tabs"
       role="tablist"
       aria-label="Extension examples"
-      style={{ '--chosen': selected, '--dwell': exampleDelay + 'ms' } as CSSProperties}
+      style={
+        {
+          '--chosen': selected,
+          '--dwell': exampleDelay + 'ms',
+        } as CSSProperties
+      }
     >
       {examples.map((name, i) => {
         const Icon = icons[i];
@@ -50,7 +55,12 @@ function ExampleTabs({ d }: { d: Director }) {
             onClick={() => d.select(i)}
             onKeyDown={(e) => {
               const index = (
-                { ArrowRight: (i + 1) % 3, ArrowLeft: (i + 2) % 3, Home: 0, End: 2 } as Record<string, number>
+                {
+                  ArrowRight: (i + 1) % 3,
+                  ArrowLeft: (i + 2) % 3,
+                  Home: 0,
+                  End: 2,
+                } as Record<string, number>
               )[e.key];
               if (index === undefined) return;
               e.preventDefault();
@@ -75,11 +85,13 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
   const trimming = handoff && step < 2;
   const animating = chapter === 3 && step >= 2 && step < 7;
   const live = d.section === chapter && d.playing && !d.reduced;
-  const bridge = live && !!previous && index === 0;
+  // A chapter can scroll into sight while the previous demonstration still
+  // owns the stage. Keep the question still and reserve the answer's place.
+  const upcoming = d.section < chapter;
   return (
     <div
       data-speaking={live}
-      data-bridge={bridge}
+      data-upcoming={upcoming}
       className="j-dialog"
       data-beat={chapter === 4 && step === 3}
       id={chapter === 2 ? 'j-response' : undefined}
@@ -98,7 +110,7 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
           </p>
         </div>
       )}
-      <div key={(bridge ? 'bridge' : index) + '-' + d.take} className="j-turn">
+      <div key={index + '-' + d.take} className="j-turn">
         <p className="j-request">
           <span className="astrid-visually-hidden">You · </span>
           {request}
@@ -111,7 +123,7 @@ function Exchange({ chapter, step, d }: { chapter: Chapter; step: number; d: Dir
           )}
           {/* The cursor and mink show the handoff. Reserve the reply's space
               until the clips meet so the request and controls stay put. */}
-          <div className="j-reply" data-wait={trimming || animating} aria-hidden={trimming}>
+          <div className="j-reply" data-wait={trimming || animating} aria-hidden={trimming || upcoming}>
             <strong>
               <img alt="" src="/astrid-mink-provisional.webp" />
               Astrid

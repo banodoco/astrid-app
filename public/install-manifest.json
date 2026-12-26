@@ -2,7 +2,7 @@
   "schema_version": 1,
   "release": 18,
   "agent": {
-    "sha": "27b628d43049ab4a8a51d70a491827eff7c36728"
+    "sha": "178eae77ab1b704da4016316079b159c08fefcb1"
   },
   "runtime": {
     "sha": "fc698e371834945baf1e2fdfa4f1668c5af70507",

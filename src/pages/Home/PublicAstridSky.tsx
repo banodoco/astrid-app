@@ -42,6 +42,8 @@ interface PublicAstridSkyProps {
   /** The page's reading text (a CSS selector). The sky quiets behind it so it stays crisp: the moon's
    *  craters and seas smooth out, its rim softens a little, and the stars and clouds thin. */
   quietBehind?: string;
+  /** A moving finale needs a reading mask only once its text comes to rest. */
+  quietAfterScroll?: boolean;
 }
 
 /** A huge pixel sun or moon far behind the page, following the visitor's clock. Decorative only. Drawn as
@@ -61,11 +63,32 @@ function useSkyGeometry(
   rootRef: { readonly current: HTMLElement | null } | undefined,
   selector: string | undefined,
   owner: string,
+  afterScroll = false,
 ) {
   useLayoutEffect(() => {
-    if (!active || !rootRef?.current || !selector) return undefined;
-    return session.registerGeometryRoot(rootRef.current, selector, owner);
-  }, [active, owner, rootRef, selector, session]);
+    const root = rootRef?.current;
+    if (!active || !root || !selector) return undefined;
+    const register = () => session.registerGeometryRoot(root, selector, owner);
+    if (!afterScroll) return register();
+
+    // A phone advances its sky once per chapter. Measuring moving text
+    // every frame would force all four layers to repaint on every scroll.
+    let release: (() => void) | undefined;
+    let timer: number;
+    const defer = () => {
+      clearTimeout(timer);
+      release?.();
+      release = undefined;
+      timer = window.setTimeout(() => { release = register(); }, 160);
+    };
+    window.addEventListener('scroll', defer, { passive: true });
+    defer();
+    return () => {
+      window.removeEventListener('scroll', defer);
+      clearTimeout(timer);
+      release?.();
+    };
+  }, [active, afterScroll, owner, rootRef, selector, session]);
 }
 
 interface SkySceneGeometry {
@@ -74,12 +97,12 @@ interface SkySceneGeometry {
   viewRows: number;
 }
 
-export function PublicAstridSky({ session, active = true, offloadRaster = false, geometryRoot, geometryOwner = 'sky', quietBehind }: PublicAstridSkyProps) {
+export function PublicAstridSky({ session, active = true, offloadRaster = false, geometryRoot, geometryOwner = 'sky', quietBehind, quietAfterScroll }: PublicAstridSkyProps) {
   const canvasRefs = useRef<Record<SkyLayer, HTMLCanvasElement | null>>({ sky: null, stars: null, far: null, near: null });
   const skyRef = useRef<HTMLDivElement>(null);
   const sceneFrame = useRef<{ width: number; height: number; orientation: number; touch: boolean } | null>(null);
   const { settings } = useSkyControls(session, active);
-  useSkyGeometry(session, settings.enabled && active, geometryRoot, quietBehind, geometryOwner);
+  useSkyGeometry(session, settings.enabled && active, geometryRoot, quietBehind, geometryOwner, quietAfterScroll);
 
   // A single active-view pass consumes the latest values from the independent channels. Parallax
   // wakes only compositor writes; raster/geometry/resize signals coalesce without React frame renders.

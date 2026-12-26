@@ -42,12 +42,17 @@ function installObservers() {
   const putImageData = CanvasRenderingContext2D.prototype.putImageData;
   let start;
   HTMLCanvasElement.prototype.getContext = function (...args) {
-    if (this.dataset.layer === 'sky') start = performance.now();
+    // A twinkle can update the stars alone. Group all the writes from
+    // this synchronous paint, whichever layer changes first.
+    if (this.dataset.layer && start === undefined) {
+      start = performance.now();
+      queueMicrotask(() => { start = undefined; });
+    }
     return getContext.apply(this, args);
   };
   CanvasRenderingContext2D.prototype.putImageData = function (...args) {
     const result = putImageData.apply(this, args);
-    if (this.canvas.dataset.layer && start) {
+    if (this.canvas.dataset.layer && start !== undefined) {
       if (data.paints.at(-1)?.[0] !== start) data.paints.push([start, 0]);
       data.paints.at(-1)[1] = performance.now() - start;
     }

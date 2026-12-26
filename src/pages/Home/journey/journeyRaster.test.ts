@@ -6,7 +6,7 @@ import {
   PUBLIC_ASTRID_SKY_LAYERS,
   type PublicAstridSkyCanvases,
 } from '../publicAstridSkyRenderer';
-import { createJourneyRaster, type RasterRequest } from './journeyRaster';
+import { createJourneyRaster, type RasterRequest, type RasterResponse } from './journeyRaster';
 
 const frame: RasterRequest['input'] = {
   columns: 24,
@@ -18,8 +18,12 @@ const frame: RasterRequest['input'] = {
 };
 const size = frame.columns * frame.rows * 4;
 
+function completed(pixels: ArrayBuffer, changed: RasterResponse['changed'] = PUBLIC_ASTRID_SKY_LAYERS) {
+  return { data: { pixels, changed } };
+}
+
 class MockWorker {
-  onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+  onmessage: ((event: { data: RasterResponse }) => void) | null = null;
   onerror: (() => void) | null = null;
   postMessage = vi.fn<(request: RasterRequest) => void>();
   terminate = vi.fn();
@@ -63,9 +67,9 @@ describe('the scrolling sky', () => {
     raster.paint(frame);
     raster.paint({ ...frame, state: skyState(0, { sunrise: 6, sunset: 18 }) });
     expect(publishTone).not.toHaveBeenCalled();
-    worker.onmessage!({ data: worker.postMessage.mock.calls[0][0].pixels });
+    worker.onmessage!(completed(worker.postMessage.mock.calls[0][0].pixels));
     expect(publishTone.mock.calls).toEqual([[0]]);
-    worker.onmessage!({ data: worker.postMessage.mock.calls[1][0].pixels });
+    worker.onmessage!(completed(worker.postMessage.mock.calls[1][0].pixels));
     expect(publishTone.mock.calls).toEqual([[0], [1]]);
     raster.dispose();
   });
@@ -74,7 +78,7 @@ describe('the scrolling sky', () => {
     const { canvases, worker, raster, put } = setup();
     const contexts = PUBLIC_ASTRID_SKY_LAYERS.map((layer) => vi.spyOn(canvases[layer]!, 'getContext'));
     raster.paint(frame);
-    worker.onmessage!({ data: worker.postMessage.mock.calls[0][0].pixels });
+    worker.onmessage!(completed(worker.postMessage.mock.calls[0][0].pixels));
     for (const context of contexts) {
       expect(context).toHaveBeenNthCalledWith(1, '2d', { willReadFrequently: true });
     }
@@ -113,33 +117,60 @@ describe('the scrolling sky', () => {
       const { pixels } = data;
       expect(pixels).toBe(worker.postMessage.mock.calls[0][0].pixels);
       port.onmessage!({ data });
-      expect(port.postMessage).toHaveBeenLastCalledWith(pixels, { transfer: [pixels] });
+      const response = port.postMessage.mock.lastCall![0] as RasterResponse;
+      expect(response.pixels).toBe(pixels);
+      const changed = tick === 5 ? ['stars'] : PUBLIC_ASTRID_SKY_LAYERS;
+      expect(port.postMessage).toHaveBeenLastCalledWith({ pixels, changed }, { transfer: [pixels] });
       PUBLIC_ASTRID_SKY_LAYERS.forEach((layer, i) => {
         expect(new Uint8ClampedArray(pixels, i * size, size)).toEqual(
           renderPublicAstridSky({ ...input, layer }),
         );
       });
-      worker.onmessage!({ data: pixels });
+      worker.onmessage!({ data: response });
     }
     raster.dispose();
   });
+  it('uploads only the changed sky layers and repairs resized or replaced canvases', () => {
+    const { canvases, worker, raster, put, publishTone } = setup();
+    const update = (changed: RasterResponse['changed']) => {
+      raster.paint(frame);
+      worker.onmessage!(completed(worker.postMessage.mock.lastCall![0].pixels, changed));
+    };
+    update(PUBLIC_ASTRID_SKY_LAYERS);
+    expect(put).toHaveBeenCalledTimes(4);
+    put.mockClear();
+    update([]);
+    expect(put).not.toHaveBeenCalled();
+    update(['stars']);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls[0][0].data.byteOffset).toBe(size);
+    canvases.near!.height = 1;
+    canvases.far = { ...canvases.far! };
+    put.mockClear();
+    update([]);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(canvases.near!.height).toBe(frame.rows);
+    expect(publishTone).toHaveBeenCalledTimes(4);
+    raster.dispose();
+  });
+
   it('coalesces requests, skips obsolete dimensions and drops late results on exit', () => {
     const { worker, raster, put, publishTone } = setup();
     raster.paint(frame);
     raster.paint({ ...frame, columns: 30 });
     raster.paint({ ...frame, columns: 40 });
     expect(worker.postMessage).toHaveBeenCalledTimes(1);
-    worker.onmessage!({ data: new ArrayBuffer(size * 4) });
+    worker.onmessage!(completed(new ArrayBuffer(size * 4)));
     expect(put).not.toHaveBeenCalled();
     expect(publishTone).not.toHaveBeenCalled();
     const latest = worker.postMessage.mock.calls[1][0];
     expect(latest.input.columns).toBe(40);
-    worker.onmessage!({ data: latest.pixels });
+    worker.onmessage!(completed(latest.pixels));
     expect(put).toHaveBeenCalledTimes(4);
     const late = worker.onmessage!;
     raster.paint(frame);
     raster.dispose();
-    late({ data: new ArrayBuffer(size * 4) });
+    late(completed(new ArrayBuffer(size * 4)));
     expect(put).toHaveBeenCalledTimes(4);
     expect(publishTone).toHaveBeenCalledOnce();
     expect(worker.terminate).toHaveBeenCalledOnce();

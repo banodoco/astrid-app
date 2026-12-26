@@ -61,6 +61,29 @@ afterEach(() => {
 });
 
 describe('active sky scheduling', () => {
+  it('only registers resting text after scrolling stops and cancels pending work on departure', () => {
+    const owner = session();
+    const geometry = root();
+    const register = vi.spyOn(owner, 'registerGeometryRoot');
+    const view = render(<PublicAstridSky session={owner} geometryRoot={geometry} quietBehind=".reading" quietAfterScroll />);
+    for (let i = 0; i < 10; i++) {
+      act(() => {
+        vi.advanceTimersByTime(60);
+        window.dispatchEvent(new Event('scroll'));
+      });
+    }
+    expect(register).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(180));
+    settle();
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(owner.getGeometrySnapshot().root).toBe(geometry.current);
+    act(() => window.dispatchEvent(new Event('scroll')));
+    expect(owner.getGeometrySnapshot().root).toBeNull();
+    view.unmount();
+    vi.advanceTimersByTime(300);
+    expect(register).toHaveBeenCalledTimes(1);
+    owner.destroy();
+  });
   it('coalesces raster bursts and makes parallax-only updates without any raster writes or allocations', () => {
     const owner = session();
     const geometry = root();

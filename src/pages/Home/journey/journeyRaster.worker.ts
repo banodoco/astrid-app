@@ -1,6 +1,10 @@
 import { createPublicAstridSkyRasterCache, renderPublicAstridSky } from '../publicAstridSkyRender';
-import { PUBLIC_ASTRID_SKY_LAYERS, publicAstridSkyLayerKey } from '../publicAstridSkyRenderer';
-import type { RasterRequest } from './journeyRaster';
+import {
+  PUBLIC_ASTRID_SKY_LAYERS,
+  publicAstridSkyLayerKey,
+  type PublicAstridSkyLayer,
+} from '../publicAstridSkyRenderer';
+import type { RasterRequest, RasterResponse } from './journeyRaster';
 
 const cache = createPublicAstridSkyRasterCache();
 const previous = new Map<string, string>();
@@ -16,11 +20,13 @@ self.onmessage = ({ data }: MessageEvent<RasterRequest>) => {
     previous.clear();
   }
   const size = input.columns * input.rows * 4;
+  const changed: PublicAstridSkyLayer[] = [];
   PUBLIC_ASTRID_SKY_LAYERS.forEach((layer, i) => {
     const key = publicAstridSkyLayerKey(input, layer);
     if (previous.get(layer) === key) return;
     renderPublicAstridSky({ ...input, layer }, new Uint8ClampedArray(pixels, i * size, size), cache);
     previous.set(layer, key);
+    changed.push(layer);
   });
-  self.postMessage(pixels, { transfer: [pixels] });
+  self.postMessage({ pixels, changed } satisfies RasterResponse, { transfer: [pixels] });
 };

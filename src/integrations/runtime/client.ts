@@ -38,6 +38,7 @@ import {
 import { runtimeApiBase, runtimeOrigin } from './connection.ts';
 import { readLocalWorkspaceProjectSelection } from './localWorkspaceProjectSelection.ts';
 import { loadWorkspaceRuntimeConfig, type WorkspaceRuntimeConfig } from './workspaceRuntimeConfig.ts';
+import { parseInstallerUpdateStatus, type InstallerUpdateStatus } from './updateStatusSchema.ts';
 
 // A client without an explicit `baseUrl` asks `runtimeApiBase()` on every request: same-origin
 // `/api/runtime` locally (the connector/proxy injects the product credential), or the loopback
@@ -222,25 +223,14 @@ export class RuntimeCompatibilityError extends Error {
 
 export type RuntimeConnectorError = RuntimeAuthenticationError | RuntimeUnavailableError | RuntimeCompatibilityError;
 
-export type InstallerUpdateStatusState = 'none' | 'active' | 'terminal' | 'recovery-needed';
-export type InstallerUpdateOutcome = 'updated' | 'rolled_back' | 'failed';
+export {
+  installerUpdateStatusSchema,
+  parseInstallerUpdateStatus,
+  type InstallerUpdateOutcome,
+  type InstallerUpdateStatus,
+  type InstallerUpdateStatusState,
+} from './updateStatusSchema.ts';
 export { INSTALLER_UPDATE_REASON_MESSAGES, type InstallerUpdateReason } from './installerUpdateReasons.ts';
-
-/** Raw, read-only installer status returned by the Runtime producer. */
-export interface InstallerUpdateStatus {
-  /** Launcher presence only. It is true on platforms where the helper fails, so it never gates an in-app update. */
-  available: boolean;
-  /** True only when this Runtime can run the in-app update. A missing field reads as false. */
-  self_update?: boolean;
-  state: InstallerUpdateStatusState;
-  operation_id?: string;
-  result?: string;
-  outcome?: InstallerUpdateOutcome;
-  target_release?: number | string;
-  accepted_at?: number | string;
-  log_path?: string;
-  reason?: string;
-}
 
 /** The producer's update capability is only whether its transient launcher exists. */
 export type InstallerUpdateCapability = Pick<InstallerUpdateStatus, 'available' | 'reason'>;
@@ -265,22 +255,6 @@ export interface InstallerUpdateEligibilityRefusal {
 
 function objectValue(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-function validateInstallerUpdateStatus(value: unknown): InstallerUpdateStatus {
-  if (!objectValue(value) || typeof value.available !== 'boolean'
-    || !['none', 'active', 'terminal', 'recovery-needed'].includes(String(value.state))) {
-    throw new Error('invalid installer update status response');
-  }
-  if (value.operation_id !== undefined && typeof value.operation_id !== 'string') throw new Error('invalid installer update operation id');
-  if (value.result !== undefined && typeof value.result !== 'string') throw new Error('invalid installer update result');
-  if (value.outcome !== undefined && !['updated', 'rolled_back', 'failed'].includes(String(value.outcome))) throw new Error('invalid installer update outcome');
-  if (value.target_release !== undefined && typeof value.target_release !== 'string' && typeof value.target_release !== 'number') throw new Error('invalid installer update target release');
-  if (value.accepted_at !== undefined && typeof value.accepted_at !== 'string' && typeof value.accepted_at !== 'number') throw new Error('invalid installer update acceptance time');
-  if (value.log_path !== undefined && typeof value.log_path !== 'string') throw new Error('invalid installer update log path');
-  if (value.reason !== undefined && (typeof value.reason !== 'string' || !value.reason)) throw new Error('invalid installer update reason');
-  if (value.self_update !== undefined && typeof value.self_update !== 'boolean') throw new Error('invalid installer update self-update flag');
-  return value as unknown as InstallerUpdateStatus;
 }
 
 function validateInstallerUpdateAcceptance(value: unknown): InstallerUpdateAcceptance {
@@ -819,7 +793,7 @@ export class AstridRuntimeClient {
 
   /** Read status without schema handshake, and bypass all browser/proxy caches. */
   async readInstallerUpdateStatus(): Promise<InstallerUpdateStatus> {
-    return validateInstallerUpdateStatus(JSON.parse(new TextDecoder().decode(
+    return parseInstallerUpdateStatus(JSON.parse(new TextDecoder().decode(
       await this.directRequest('GET', '/v1/update/status'),
     )) as unknown);
   }

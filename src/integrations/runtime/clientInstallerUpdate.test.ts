@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type Transport } from './generated.ts';
 import { AstridRuntimeClient } from './client.ts';
+import { OPERATIONS, SCHEMA_DIGEST } from './generated-contract-metadata.ts';
+import { RUNTIME_SCHEMA_DIGEST, supportsFullV2Commit } from './contract-metadata.ts';
+import { installerUpdateStatusSchema, parseInstallerUpdateStatus } from './updateStatusSchema.ts';
 
 function bytes(value: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(value));
@@ -145,5 +148,77 @@ describe('AstridRuntimeClient installer update adapter', () => {
       schema_digest: 'a-future-schema', release: 17, identity: { managed_by: 'source', release: 17 },
     });
     expect(calls).toEqual(['/v1/health']);
+  });
+});
+
+// A real Runtime status payload, including the keys a newer producer adds on top of the durable fields
+// (job_name, launch_*, cleanup_*, residue, persisted). The App must read it and keep every key.
+const runtimeStatus = {
+  available: true,
+  self_update: true,
+  state: 'terminal',
+  operation_id: '0123456789abcdef0123456789abcdef',
+  result: 'Astrid updated to release 19.',
+  outcome: 'updated',
+  target_release: 19,
+  accepted_at: 1766793600,
+  log_path: '/home/creator/.astrid/logs/astrid-update-1.log',
+  reason: 'none',
+  job_name: 'astrid-update-1',
+  launch_status: 'launched',
+  cleanup_status: 'clean',
+  cleanup_residue: [],
+  persisted: false,
+};
+
+describe('the App update-status schema kept outside the versioned contract', () => {
+  it('reads a valid Runtime status payload through the client boundary and keeps every key', async () => {
+    const transport: Transport = async () => ({ status: 200, headers: {}, body: bytes(runtimeStatus) });
+    const client = new AstridRuntimeClient({ baseUrl: 'https://connector.test', transport });
+
+    await expect(client.readInstallerUpdateStatus()).resolves.toEqual(runtimeStatus);
+  });
+
+  it('reads a pre-handshake old status payload that omits the newer capability fields', async () => {
+    const priorStatus = { available: false, state: 'none' };
+    const transport: Transport = async () => ({ status: 200, headers: {}, body: bytes(priorStatus) });
+    const client = new AstridRuntimeClient({ baseUrl: 'https://connector.test', transport });
+
+    await expect(client.readInstallerUpdateStatus()).resolves.toEqual(priorStatus);
+  });
+
+  it.each([
+    ['a non-object payload', [], 'invalid installer update status response'],
+    ['a missing capability flag', { state: 'none' }, 'invalid installer update status response'],
+    ['an unknown state', { available: true, state: 'weird' }, 'invalid installer update status response'],
+    ['a non-string operation id', { available: true, state: 'none', operation_id: 5 }, 'invalid installer update operation id'],
+    ['a non-string result', { available: true, state: 'terminal', result: 7 }, 'invalid installer update result'],
+    ['an unknown outcome', { available: true, state: 'terminal', outcome: 'nope' }, 'invalid installer update outcome'],
+    ['a malformed target release', { available: true, state: 'none', target_release: {} }, 'invalid installer update target release'],
+    ['a malformed acceptance time', { available: true, state: 'none', accepted_at: [] }, 'invalid installer update acceptance time'],
+    ['a non-string log path', { available: true, state: 'none', log_path: 5 }, 'invalid installer update log path'],
+    ['an empty reason', { available: true, state: 'none', reason: '' }, 'invalid installer update reason'],
+    ['a non-boolean self-update flag', { available: true, state: 'none', self_update: 'yes' }, 'invalid installer update self-update flag'],
+  ])('refuses %s rather than reporting a status it cannot trust', async (_label, payload, message) => {
+    const transport: Transport = async () => ({ status: 200, headers: {}, body: bytes(payload) });
+    const client = new AstridRuntimeClient({ baseUrl: 'https://connector.test', transport });
+
+    await expect(client.readInstallerUpdateStatus()).rejects.toThrow(new RegExp(`^${message}$`));
+  });
+
+  it('validates without rewriting, so a newer Runtime keeps its unknown keys', () => {
+    const payload = { ...runtimeStatus, future_field: 'kept' };
+
+    expect(parseInstallerUpdateStatus(payload)).toBe(payload);
+    expect(installerUpdateStatusSchema.parse(payload)).toMatchObject({ future_field: 'kept' });
+  });
+
+  it('leaves the versioned contract schema_digest and the full-v2 ABI unchanged', () => {
+    // `SCHEMA_DIGEST` is mirrored from the Runtime contract; UR-16b adds this App-side schema without
+    // listing the route in the generated operation set, so neither the digest nor the ABI may move.
+    expect(SCHEMA_DIGEST).toBe('sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61');
+    expect(RUNTIME_SCHEMA_DIGEST).toBe(SCHEMA_DIGEST);
+    expect(supportsFullV2Commit()).toBe(true);
+    expect(OPERATIONS as readonly string[]).not.toContain('updateStatus');
   });
 });

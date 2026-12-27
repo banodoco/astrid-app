@@ -1960,3 +1960,38 @@ test('stacked chapters keep one request, editor, reply and explanation in view a
   await expect(page.locator('#edit details')).not.toHaveAttribute('open', '');
   await expect(summary).toBeFocused();
 });
+
+test('the last phone arrow releases the editor into Vision and Back returns to the paused example', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent#edit');
+  const root = page.locator(main);
+  await expect(root).toHaveAttribute('data-journey', '4');
+  await expect(root).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  const pause = page.locator('#edit button[aria-label^="Pause"]');
+  await pause.click();
+  await expect(root).toHaveAttribute('data-journey-paused', 'true');
+  const before = await root.getAttribute('data-journey-step');
+  const link = page.getByRole('link', { name: /Next chapter/ });
+  await expect(link).toHaveAttribute('href', '#vision');
+  const count = await page.evaluate(() => history.length);
+  await link.click();
+  await expect(page).toHaveURL(/#vision$/);
+  await expect(root).toHaveAttribute('data-journey', '5');
+  await expect
+    .poll(() => page.locator('#vision').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
+    .toBeLessThan(2);
+  await expect.poll(() => page.evaluate(() => history.length)).toBe(count + 1);
+  await page.goBack();
+  await expect(page).toHaveURL(/#edit$/);
+  await expect(root).toHaveAttribute('data-journey', '4');
+  await expect(root).toHaveAttribute('data-journey-paused', 'true');
+  expect(await root.getAttribute('data-journey-step')).toBe(before);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await link.press('Enter');
+  await expect(root).toHaveAttribute('data-journey', '5');
+  await expect(page).toHaveURL(/#vision$/);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe('auto');
+});

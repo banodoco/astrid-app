@@ -154,6 +154,41 @@ describe('chapter playback time', () => {
     }
   });
 
+  it.each([
+    { width: 390, reduced: false, usesBrowser: true },
+    { width: 844, reduced: false, usesBrowser: true },
+    { width: 390, reduced: true, usesBrowser: false },
+    { width: 1440, reduced: false, usesBrowser: false },
+  ])(
+    'does not cut short the last phone arrow at $width px (reduced = $reduced)',
+    ({ width, reduced, usesBrowser }) => {
+      const initial = location.href;
+      vi.stubGlobal('innerWidth', width);
+      vi.stubGlobal('innerHeight', 840);
+      const { root, session } = setupDirector();
+      const vision = root.current.querySelector('#vision')!;
+      vision.scrollIntoView = vi.fn();
+      const view = renderHook(() => useJourneyDirector(root, session, true, reduced, true));
+      try {
+        vi.stubGlobal('scrollY', 2200);
+        window.dispatchEvent(new Event('scroll'));
+        advance(32);
+        expect(view.result.current.section).toBe(4);
+        history.replaceState(history.state, '', '#vision');
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        if (usesBrowser) expect(vision.scrollIntoView).not.toHaveBeenCalled();
+        else expect(vision.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
+        vi.stubGlobal('scrollY', 3200);
+        window.dispatchEvent(new Event('scroll'));
+        advance(32);
+        expect(view.result.current.section).toBe(5);
+      } finally {
+        view.unmount();
+        history.replaceState(history.state, '', initial);
+      }
+    },
+  );
+
   it('tracks a finger in both directions through the chapter margin and eases only anchor jumps', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 1000);

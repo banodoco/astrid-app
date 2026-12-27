@@ -7,6 +7,12 @@
   font-size: 14px;
 }
 @media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
+  /* Only the last arrow releases the whole pinned stage. Use the same
+     scroll path as a swipe, with no motion on a direct load or in the
+     other parts of the site. The browser owns touch interruption. */
+  :root:has(.astrid-public-site[data-journey='4'] .j-finale:target) {
+    scroll-behavior: smooth;
+  }
   .j-page-rule i[data-jump] {
     transition: transform 360ms cubic-bezier(0.27, 0.12, 0.18, 1);
   }

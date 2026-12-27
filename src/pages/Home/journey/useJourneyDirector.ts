@@ -310,7 +310,11 @@ export function useJourneyDirector(
         location.hash === '#tour-start'
           ? page.querySelector<HTMLElement>('#tour-start')
           : sections.find((el) => '#' + el.id === location.hash);
-      target?.scrollIntoView?.({ behavior: 'instant' });
+      // The final phone link is already travelling to its fragment. An
+      // instant correction here would cut off the browser's own scroll.
+      const lifting =
+        event && target === finale && current.current === 4 && window.innerWidth < 1100 && !reduced;
+      if (!lifting) target?.scrollIntoView?.({ behavior: 'instant' });
       queue();
     }
     // Even reading the viewport can force layout during the hero's first

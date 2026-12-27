@@ -2512,6 +2512,18 @@
      result and request into the reply and centre the two speakers in the
      remaining room. The note can open from either rail. */
   .astrid-public-site[data-audience="agent"][data-journey="1"]:not([data-phone-fold]) .astrid-editor-stage {
+    &:has(.astrid-callout[data-open="true"]) .astrid-chat-surface { translate: 0 42px; }
+    &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface { translate: 0 -54px; }
+    @media (prefers-reduced-motion: no-preference) {
+      & .astrid-chat-surface {
+        --astrid-note-shift: var(--astrid-note-roll);
+        transition: translate var(--astrid-note-shift);
+      }
+    }
+  }
+  /* Carry this same card into the stack. Restoring the footer on the
+     first scroll frame would change its height under the folding note. */
+  .astrid-public-site[data-audience="agent"][data-journey]:not([data-phone-fold]) .astrid-editor-stage {
     & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
       display: grid;
       grid-template-rows: 1fr;
@@ -2519,7 +2531,6 @@
     }
     & .astrid-conversation-footer { min-height: 0; }
     &:has(.astrid-callout[data-open="true"]) {
-      & .astrid-chat-surface { translate: 0 42px; }
       & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
         grid-template-rows: 0fr;
         padding-block: 0;
@@ -2528,10 +2539,8 @@
         pointer-events: none;
       }
     }
-    &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface { translate: 0 -54px; }
     @media (prefers-reduced-motion: no-preference) {
       --astrid-note-roll: 260ms cubic-bezier(.22, .61, .36, 1);
-      & .astrid-chat-surface { transition: translate var(--astrid-note-roll); }
       & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
         transition: grid-template-rows var(--astrid-note-roll), padding-block var(--astrid-note-roll), visibility 0s;
       }

@@ -377,6 +377,7 @@
       .astrid-surface:not([data-journey-origin]) {
       transition:
         transform var(--pull-time),
+        translate var(--astrid-note-shift, var(--pull-time)),
         scale var(--pull-time),
         opacity var(--pull-focus),
         filter 0s var(--pull-blur, 0ms) !important;

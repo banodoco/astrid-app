@@ -2554,6 +2554,33 @@ test('phone notes make room for both speakers and keep the close button under th
   await tools.focus();
   await page.keyboard.press('Enter');
   await expect(request).toBeHidden();
+  // Swiping away with a note open should carry this shortened exchange
+  // into the stack. A full-size footer would cover the folding note.
+  const leaving = await request.evaluate(async (link) => {
+    const site = link.closest('.astrid-public-site')!;
+    const chat = site.querySelector('.astrid-chat-surface')!;
+    const height = chat.getBoundingClientRect().height;
+    return new Promise<{ delta: number; footer: string }>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (site.getAttribute('data-journey') !== '2') return;
+        observer.disconnect();
+        resolve({
+          delta: Math.abs(chat.getBoundingClientRect().height - height),
+          footer: getComputedStyle(link).visibility,
+        });
+      });
+      observer.observe(site, { attributes: true, attributeFilter: ['data-journey'] });
+      document.getElementById('extend')!.scrollIntoView({ behavior: 'instant' });
+    });
+  });
+  expect(leaving.footer).toBe('hidden');
+  expect(leaving.delta).toBeLessThan(1);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
+  await expect(tools).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(positions).toEqual({ y: box.y, separate: true, legible: true });
+  await expect(request).toBeHidden();
+
   const handoff = await tools.evaluate(async (button) => {
     const bottom = button.getBoundingClientRect().bottom;
     const chat = document.querySelector('.astrid-chat-surface')!;

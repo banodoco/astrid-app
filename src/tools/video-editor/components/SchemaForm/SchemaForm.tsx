@@ -85,6 +85,8 @@ export interface SchemaFormProps {
   values: Record<string, unknown>;
   /** Called when any parameter value changes.  Signature: (name, value). */
   onChange: (name: string, value: unknown) => void;
+  /** Optional gesture boundary. Live slider updates still go to onChange. */
+  onSliderCommit?: (name: string, value: number) => void;
   /** Disable all form controls. */
   disabled?: boolean;
   /** Additional CSS class on the root wrapper. */
@@ -483,6 +485,7 @@ export const SchemaForm = forwardRef<SchemaFormHandle, SchemaFormProps>(function
   schema,
   values,
   onChange,
+  onSliderCommit,
   disabled = false,
   className,
   capabilityRegistry,
@@ -781,6 +784,9 @@ export const SchemaForm = forwardRef<SchemaFormHandle, SchemaFormProps>(function
                   step={field.step ?? 1}
                   value={typeof value === 'number' ? value : Number(value) || 0}
                   onValueChange={(nextValue) => onChange(field.name, nextValue)}
+                  onValueCommitted={onSliderCommit ? (next) => {
+                    if (typeof next === 'number') onSliderCommit(field.name, next);
+                  } : undefined}
                   disabled={disabled}
                   aria-labelledby={`schema-form-${field.name}-label`}
                   aria-describedby={describedBy}

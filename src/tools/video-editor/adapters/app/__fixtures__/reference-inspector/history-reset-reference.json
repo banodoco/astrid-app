@@ -1,0 +1,1452 @@
+{
+  "publication_id": "txn-5b9e5a411fc1440ba1d37bd949596cc5",
+  "revision_id": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+  "previous": {
+    "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+    "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4"
+  },
+  "receipt": {
+    "receipt_id": "txn-5b9e5a411fc1440ba1d37bd949596cc5",
+    "command_kind": "timeline.commit",
+    "idempotency_key": "reference-bbdde9ce1cbb534f8e122b034dee4ad5989517f5a9cd3bb4ca089e9edd84a1a2",
+    "request_hash": "7eccae8176b62fd7a767c354e853e8955fb52b84ba47989b8da16c9c7b3c6caf",
+    "project_id": "89f9f5660d0e4d4eb493aa50cb8a0a6d",
+    "project_seq": [
+      16,
+      16
+    ],
+    "event_ids": [
+      "13"
+    ],
+    "result": {
+      "accepted_revision_id": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+      "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+      "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+      "canonical_document": {
+        "dependency_manifest": {
+          "documents": [],
+          "internal_timelines": [
+            {
+              "content_digest": "sha256:193129434ea3e4eed48ff461d0f06e22e18ac1923ce7ff02a0ce007a0281896a",
+              "revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+              "timeline_id": "t"
+            }
+          ],
+          "media": [
+            {
+              "content_digest": "sha256:4ae81572f06e1b88fd5ced7a1a000945432e83e1551e6f721ee9c00b8cc33260",
+              "media_id": "sha256:4ae81572f06e1b88fd5ced7a1a000945432e83e1551e6f721ee9c00b8cc33260"
+            },
+            {
+              "content_digest": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+              "media_id": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2"
+            },
+            {
+              "content_digest": "sha256:8c2574892063f995fdf756bce07f46c1a5193e54cd52837ed91e32008ccf41ac",
+              "media_id": "sha256:8c2574892063f995fdf756bce07f46c1a5193e54cd52837ed91e32008ccf41ac"
+            },
+            {
+              "content_digest": "sha256:a25513c7e0f6eaa80a3337ee18081b9e2ed09e00af8531c8f7bb2542764027e7",
+              "media_id": "sha256:a25513c7e0f6eaa80a3337ee18081b9e2ed09e00af8531c8f7bb2542764027e7"
+            }
+          ],
+          "shots": [
+            {
+              "content_digest": "sha256:4d1e057833ea057e1f97cbe717265ff0c91209dbf2a359eb423ee7dee8391ba6",
+              "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+              "revision_id": "authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+              "shot_id": "film"
+            }
+          ]
+        },
+        "internal_timeline_revisions": [
+          {
+            "content_digest": "sha256:193129434ea3e4eed48ff461d0f06e22e18ac1923ce7ff02a0ce007a0281896a",
+            "payload": {
+              "assets": [],
+              "audio": [],
+              "clips": [
+                {
+                  "app": {
+                    "astrid": {
+                      "cut": "c1"
+                    }
+                  },
+                  "asset": "P",
+                  "at": 0.0,
+                  "clipType": "am-snap-plate",
+                  "hold": 4.0,
+                  "id": "p1",
+                  "params": {},
+                  "track": "plate"
+                },
+                {
+                  "app": {
+                    "astrid": {
+                      "cut": "c2"
+                    }
+                  },
+                  "asset": "P",
+                  "at": 4.0,
+                  "clipType": "am-snap-plate",
+                  "hold": 4.0,
+                  "id": "p2",
+                  "params": {},
+                  "track": "plate"
+                },
+                {
+                  "app": {
+                    "astrid": {
+                      "cut": "c3"
+                    }
+                  },
+                  "asset": "P",
+                  "at": 8.0,
+                  "clipType": "am-snap-plate",
+                  "hold": 4.0,
+                  "id": "p3",
+                  "params": {},
+                  "track": "plate"
+                },
+                {
+                  "asset": "R",
+                  "at": 3.5,
+                  "clipType": "am-sprite",
+                  "hold": 1.0,
+                  "id": "cross",
+                  "params": {},
+                  "track": "sprite"
+                },
+                {
+                  "asset": "R",
+                  "at": 5.0,
+                  "clipType": "am-sprite",
+                  "hold": 1.0,
+                  "id": "inside",
+                  "params": {},
+                  "track": "sprite"
+                },
+                {
+                  "at": 9.0,
+                  "clipType": "am-type",
+                  "hold": 1.0,
+                  "id": "late",
+                  "params": {
+                    "text": "hi"
+                  },
+                  "track": "type"
+                },
+                {
+                  "app": {
+                    "astrid": {
+                      "segment": "s2",
+                      "text": "second line",
+                      "words": [
+                        [
+                          0.1,
+                          0.4,
+                          "second"
+                        ]
+                      ]
+                    }
+                  },
+                  "asset": "U",
+                  "at": 4.5,
+                  "clipType": "media",
+                  "from": 0.0,
+                  "id": "vo2",
+                  "to": 2.0,
+                  "track": "vo"
+                },
+                {
+                  "asset": "Q",
+                  "at": 0.0,
+                  "clipType": "media",
+                  "from": 0.0,
+                  "id": "bed",
+                  "to": 12.0,
+                  "track": "music",
+                  "volume": 0.5
+                }
+              ],
+              "effects": [],
+              "layout": {},
+              "output": {},
+              "registry": {
+                "assets": {
+                  "P": {
+                    "media_id": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2"
+                  },
+                  "Q": {
+                    "media_id": "sha256:4ae81572f06e1b88fd5ced7a1a000945432e83e1551e6f721ee9c00b8cc33260"
+                  },
+                  "R": {
+                    "media_id": "sha256:8c2574892063f995fdf756bce07f46c1a5193e54cd52837ed91e32008ccf41ac"
+                  },
+                  "U": {
+                    "media_id": "sha256:a25513c7e0f6eaa80a3337ee18081b9e2ed09e00af8531c8f7bb2542764027e7"
+                  }
+                }
+              },
+              "tracks": [
+                {
+                  "id": "type",
+                  "kind": "visual"
+                },
+                {
+                  "id": "sprite",
+                  "kind": "visual"
+                },
+                {
+                  "id": "plate",
+                  "kind": "visual"
+                },
+                {
+                  "id": "vo",
+                  "kind": "audio"
+                },
+                {
+                  "id": "music",
+                  "kind": "audio"
+                }
+              ]
+            },
+            "revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+            "timeline_id": "t"
+          }
+        ],
+        "parent_revision": {
+          "content_digest": "sha256:cdb1c96a2541674e1ecb72d461925889086e485df556e06f8b09ec3d5f254c8b",
+          "payload": {
+            "clips": [],
+            "config": {
+              "app": {
+                "astrid": {
+                  "chapters": [
+                    {
+                      "from": "c1",
+                      "name": "01 ONE"
+                    },
+                    {
+                      "from": "c2",
+                      "name": "02 TWO"
+                    },
+                    {
+                      "from": "c3",
+                      "name": "03 THREE"
+                    }
+                  ]
+                }
+              },
+              "clips": [],
+              "theme_overrides": {
+                "visual": {
+                  "canvas": {
+                    "fps": 30,
+                    "height": 180,
+                    "width": 320
+                  }
+                }
+              },
+              "tracks": [
+                {
+                  "id": "picture",
+                  "kind": "visual"
+                }
+              ]
+            },
+            "occurrences": [
+              {
+                "duration_ms": 12000,
+                "gain": 1,
+                "occurrence_id": "occ-film",
+                "placement": {
+                  "start_ms": 0,
+                  "track": "picture"
+                },
+                "shot_id": "film",
+                "shot_revision_id": "authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+                "source_offset": 0,
+                "speed": 1,
+                "track": "picture"
+              }
+            ],
+            "opaque": {
+              "null": null,
+              "ordered": [
+                null,
+                false,
+                0
+              ]
+            },
+            "registry": {}
+          },
+          "revision_id": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22"
+        },
+        "project_id": "89f9f5660d0e4d4eb493aa50cb8a0a6d",
+        "schema_version": 1,
+        "shot_revisions": [
+          {
+            "content_digest": "sha256:4d1e057833ea057e1f97cbe717265ff0c91209dbf2a359eb423ee7dee8391ba6",
+            "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+            "payload": {
+              "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+              "items": [],
+              "metadata": {
+                "plan": {
+                  "inputs": [
+                    {
+                      "input_id": "actor",
+                      "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                      "note": "The same image.",
+                      "use": "look"
+                    },
+                    {
+                      "input_id": "street",
+                      "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                      "note": "The same image.",
+                      "use": "look"
+                    }
+                  ],
+                  "version": 2
+                }
+              },
+              "name": "FILM",
+              "pools": [],
+              "text_bindings": []
+            },
+            "revision_id": "authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+            "shot_id": "film"
+          }
+        ],
+        "timeline_id": "t"
+      },
+      "commands": [
+        {
+          "args": {
+            "changes": [
+              {
+                "before": {
+                  "state": "present",
+                  "value": [
+                    {
+                      "binding": {
+                        "digest": "62537ec48353",
+                        "operation": "reference.strength",
+                        "provider": "ramp.ramp",
+                        "version": 1
+                      },
+                      "values": [
+                        {
+                          "component": "image",
+                          "input_id": "street",
+                          "value": 0.65
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "op": "remove",
+                "path": [
+                  "metadata",
+                  "plan",
+                  "controls"
+                ],
+                "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+              }
+            ]
+          },
+          "authorship": {
+            "occurrence:occ-film/shot::payload.metadata.plan.controls": "direct"
+          },
+          "bindings": {},
+          "created": [],
+          "expect": {
+            "occurrence:occ-film/shot::payload.metadata.plan.controls": {
+              "state": "present",
+              "value": [
+                {
+                  "binding": {
+                    "digest": "62537ec48353",
+                    "operation": "reference.strength",
+                    "provider": "ramp.ramp",
+                    "version": 1
+                  },
+                  "values": [
+                    {
+                      "component": "image",
+                      "input_id": "street",
+                      "value": 0.65
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "intent": {},
+          "op": "doc.patch",
+          "reads": [
+            {
+              "path": [
+                "payload",
+                "metadata",
+                "plan",
+                "controls"
+              ],
+              "ref": "occurrence:occ-film/shot",
+              "state": {
+                "state": "present",
+                "value": [
+                  {
+                    "binding": {
+                      "digest": "62537ec48353",
+                      "operation": "reference.strength",
+                      "provider": "ramp.ramp",
+                      "version": 1
+                    },
+                    "values": [
+                      {
+                        "component": "image",
+                        "input_id": "street",
+                        "value": 0.65
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "resolved": [],
+          "schema_version": 1,
+          "select": null,
+          "selections": [],
+          "version": "1"
+        }
+      ],
+      "compiler_version": "authoring-bundle-1",
+      "document_digest": "sha256:073fde14ce83d9829de398a75a30f88a5a34ed497fb546873279eac6e2f42115",
+      "id_map": {},
+      "label": "Reset reference",
+      "merge_mode": "atomic",
+      "previous_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+      "previous_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+      "provider_version": "astrid-v1",
+      "publisher": "editor",
+      "rebased_onto": null,
+      "source": {
+        "via": "python"
+      },
+      "status": "accepted",
+      "steps": [
+        {
+          "command_ordinals": [
+            0
+          ],
+          "dependencies": [
+            {
+              "kind": "scope",
+              "path": [],
+              "ref": "timeline"
+            },
+            {
+              "kind": "field",
+              "path": [
+                "metadata",
+                "plan",
+                "controls"
+              ],
+              "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+              "state": {
+                "state": "present",
+                "value": [
+                  {
+                    "binding": {
+                      "digest": "62537ec48353",
+                      "operation": "reference.strength",
+                      "provider": "ramp.ramp",
+                      "version": 1
+                    },
+                    "values": [
+                      {
+                        "component": "image",
+                        "input_id": "street",
+                        "value": 0.65
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "id": "step-1",
+          "intent": "",
+          "label": "Edit document",
+          "patch": [
+            {
+              "before": {
+                "state": "absent"
+              },
+              "op": "set",
+              "path": [],
+              "ref": "shot-revision:authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+              "value": {
+                "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+                "items": [],
+                "metadata": {
+                  "plan": {
+                    "inputs": [
+                      {
+                        "input_id": "actor",
+                        "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                        "note": "The same image.",
+                        "use": "look"
+                      },
+                      {
+                        "input_id": "street",
+                        "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                        "note": "The same image.",
+                        "use": "look"
+                      }
+                    ],
+                    "version": 2
+                  }
+                },
+                "name": "FILM",
+                "pools": [],
+                "text_bindings": []
+              }
+            },
+            {
+              "before": {
+                "state": "present",
+                "value": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+              },
+              "op": "set",
+              "path": [
+                "occurrences",
+                "occurrence_id:occ-film",
+                "shot_revision_id"
+              ],
+              "ref": "parent",
+              "value": "authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02"
+            },
+            {
+              "before": {
+                "state": "present",
+                "value": {
+                  "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+                  "items": [],
+                  "metadata": {
+                    "plan": {
+                      "controls": [
+                        {
+                          "binding": {
+                            "digest": "62537ec48353",
+                            "operation": "reference.strength",
+                            "provider": "ramp.ramp",
+                            "version": 1
+                          },
+                          "values": [
+                            {
+                              "component": "image",
+                              "input_id": "street",
+                              "value": 0.65
+                            }
+                          ]
+                        }
+                      ],
+                      "inputs": [
+                        {
+                          "input_id": "actor",
+                          "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                          "note": "The same image.",
+                          "use": "look"
+                        },
+                        {
+                          "input_id": "street",
+                          "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                          "note": "The same image.",
+                          "use": "look"
+                        }
+                      ],
+                      "version": 2
+                    }
+                  },
+                  "name": "FILM",
+                  "pools": [],
+                  "text_bindings": []
+                }
+              },
+              "op": "remove",
+              "path": [],
+              "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+            }
+          ],
+          "reads": [
+            {
+              "kind": "scope",
+              "path": [],
+              "ref": "timeline"
+            }
+          ],
+          "tags": []
+        }
+      ]
+    },
+    "created_at": "2026-12-26T19:31:51.097+00:00"
+  },
+  "intent": "recorded",
+  "records": {
+    "commands": [
+      {
+        "bindings": [
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:8476a9bf2e339073a936e8fd0692c02691ffda2bf0caef80b276ac28a869bfc5",
+            "dependencies": [],
+            "key": "commit.read",
+            "path": [],
+            "physical_ref": "parent",
+            "policy": "fixed",
+            "ref": "timeline",
+            "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:fc3085f979c4e4a41b052ddf44143c1277986b3e5eb9e434ce0b0cc99b71c6bd",
+            "dependencies": [],
+            "key": "commit.read",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "path": [],
+            "physical_ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "policy": "fixed",
+            "ref": "timeline",
+            "revision_id": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:193129434ea3e4eed48ff461d0f06e22e18ac1923ce7ff02a0ce007a0281896a",
+            "dependencies": [],
+            "key": "commit.read",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "path": [],
+            "physical_ref": "internal-revision:authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+            "policy": "fixed",
+            "ref": "timeline",
+            "revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "change_ordinal": 0,
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "change": {
+              "before": {
+                "state": "present",
+                "value": [
+                  {
+                    "binding": {
+                      "digest": "62537ec48353",
+                      "operation": "reference.strength",
+                      "provider": "ramp.ramp",
+                      "version": 1
+                    },
+                    "values": [
+                      {
+                        "component": "image",
+                        "input_id": "street",
+                        "value": 0.65
+                      }
+                    ]
+                  }
+                ]
+              },
+              "op": "remove",
+              "path": [
+                "metadata",
+                "plan",
+                "controls"
+              ],
+              "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+            },
+            "content_digest": "sha256:fc3085f979c4e4a41b052ddf44143c1277986b3e5eb9e434ce0b0cc99b71c6bd",
+            "dependencies": [],
+            "key": "doc.patch:0",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "path": [
+              "metadata",
+              "plan",
+              "controls"
+            ],
+            "physical_ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "policy": "fixed",
+            "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "revision_id": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "write_range": [
+              0,
+              1
+            ]
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "effect",
+              "side": "after",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:4d1e057833ea057e1f97cbe717265ff0c91209dbf2a359eb423ee7dee8391ba6",
+            "dependencies": [],
+            "effect_ordinal": 0,
+            "key": "commit.effect",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "path": [],
+            "physical_ref": "shot-revision:authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+            "policy": "fixed",
+            "ref": "shot-revision:authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+            "revision_id": "authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+            "step_id": "step-1"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "effect",
+              "side": "before",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:8476a9bf2e339073a936e8fd0692c02691ffda2bf0caef80b276ac28a869bfc5",
+            "dependencies": [],
+            "effect_ordinal": 1,
+            "key": "commit.effect",
+            "path": [
+              "occurrences",
+              "occurrence_id:occ-film",
+              "shot_revision_id"
+            ],
+            "physical_ref": "parent",
+            "policy": "fixed",
+            "ref": "parent",
+            "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+            "step_id": "step-1"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "effect",
+              "side": "after",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:cdb1c96a2541674e1ecb72d461925889086e485df556e06f8b09ec3d5f254c8b",
+            "dependencies": [],
+            "effect_ordinal": 1,
+            "key": "commit.effect",
+            "path": [
+              "occurrences",
+              "occurrence_id:occ-film",
+              "shot_revision_id"
+            ],
+            "physical_ref": "parent",
+            "policy": "fixed",
+            "ref": "parent",
+            "revision_id": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+            "step_id": "step-1"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "effect",
+              "side": "before",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:fc3085f979c4e4a41b052ddf44143c1277986b3e5eb9e434ce0b0cc99b71c6bd",
+            "dependencies": [],
+            "effect_ordinal": 2,
+            "key": "commit.effect",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "path": [],
+            "physical_ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "policy": "fixed",
+            "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "revision_id": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "step_id": "step-1"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:fc3085f979c4e4a41b052ddf44143c1277986b3e5eb9e434ce0b0cc99b71c6bd",
+            "dependencies": [],
+            "edge_after": "internal-revision:authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+            "edge_before": "internal-revision:authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+            "key": "commit.materialization",
+            "owner": "occurrence:occ-film/shot",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "physical_ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "policy": "fixed",
+            "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "revision_id": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "step_id": "step-1",
+            "successor": "shot-revision:authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:8476a9bf2e339073a936e8fd0692c02691ffda2bf0caef80b276ac28a869bfc5",
+            "dependencies": [],
+            "key": "commit.atomic",
+            "path": [],
+            "physical_ref": "parent",
+            "policy": "fixed",
+            "ref": "timeline",
+            "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:fc3085f979c4e4a41b052ddf44143c1277986b3e5eb9e434ce0b0cc99b71c6bd",
+            "dependencies": [],
+            "key": "commit.atomic",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "path": [],
+            "physical_ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "policy": "fixed",
+            "ref": "timeline",
+            "revision_id": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+          },
+          {
+            "boundary": {
+              "base_publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+              "base_revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+              "command_ordinal": 0,
+              "evaluated_head": {
+                "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              },
+              "phase": "input",
+              "step_id": "step-1"
+            },
+            "content_digest": "sha256:193129434ea3e4eed48ff461d0f06e22e18ac1923ce7ff02a0ce007a0281896a",
+            "dependencies": [],
+            "key": "commit.atomic",
+            "owners": [
+              "occurrence:occ-film/shot"
+            ],
+            "path": [],
+            "physical_ref": "internal-revision:authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+            "policy": "fixed",
+            "ref": "timeline",
+            "revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144"
+          }
+        ],
+        "command": {
+          "args": {
+            "changes": [
+              {
+                "before": {
+                  "state": "present",
+                  "value": [
+                    {
+                      "binding": {
+                        "digest": "62537ec48353",
+                        "operation": "reference.strength",
+                        "provider": "ramp.ramp",
+                        "version": 1
+                      },
+                      "values": [
+                        {
+                          "component": "image",
+                          "input_id": "street",
+                          "value": 0.65
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "op": "remove",
+                "path": [
+                  "metadata",
+                  "plan",
+                  "controls"
+                ],
+                "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+              }
+            ]
+          },
+          "authorship": {
+            "occurrence:occ-film/shot::payload.metadata.plan.controls": "direct"
+          },
+          "bindings": {},
+          "created": [],
+          "expect": {
+            "occurrence:occ-film/shot::payload.metadata.plan.controls": {
+              "state": "present",
+              "value": [
+                {
+                  "binding": {
+                    "digest": "62537ec48353",
+                    "operation": "reference.strength",
+                    "provider": "ramp.ramp",
+                    "version": 1
+                  },
+                  "values": [
+                    {
+                      "component": "image",
+                      "input_id": "street",
+                      "value": 0.65
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "intent": {},
+          "op": "doc.patch",
+          "reads": [
+            {
+              "path": [
+                "payload",
+                "metadata",
+                "plan",
+                "controls"
+              ],
+              "ref": "occurrence:occ-film/shot",
+              "state": {
+                "state": "present",
+                "value": [
+                  {
+                    "binding": {
+                      "digest": "62537ec48353",
+                      "operation": "reference.strength",
+                      "provider": "ramp.ramp",
+                      "version": 1
+                    },
+                    "values": [
+                      {
+                        "component": "image",
+                        "input_id": "street",
+                        "value": 0.65
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "resolved": [],
+          "schema_version": 1,
+          "select": null,
+          "selections": [],
+          "version": "1"
+        },
+        "created": [],
+        "dependencies": [],
+        "derived_writes": [],
+        "ordinal": 0,
+        "reads": [
+          {
+            "path": [],
+            "ref": "timeline",
+            "state": {
+              "state": "present",
+              "value": {
+                "content_digest": "sha256:8476a9bf2e339073a936e8fd0692c02691ffda2bf0caef80b276ac28a869bfc5",
+                "revision_id": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+              }
+            }
+          },
+          {
+            "path": [
+              "payload",
+              "metadata",
+              "plan",
+              "controls"
+            ],
+            "ref": "occurrence:occ-film/shot",
+            "state": {
+              "state": "present",
+              "value": [
+                {
+                  "binding": {
+                    "digest": "62537ec48353",
+                    "operation": "reference.strength",
+                    "provider": "ramp.ramp",
+                    "version": 1
+                  },
+                  "values": [
+                    {
+                      "component": "image",
+                      "input_id": "street",
+                      "value": 0.65
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "selections": [],
+        "writes": [
+          {
+            "after": {
+              "state": "absent"
+            },
+            "before": {
+              "state": "present",
+              "value": [
+                {
+                  "binding": {
+                    "digest": "62537ec48353",
+                    "operation": "reference.strength",
+                    "provider": "ramp.ramp",
+                    "version": 1
+                  },
+                  "values": [
+                    {
+                      "component": "image",
+                      "input_id": "street",
+                      "value": 0.65
+                    }
+                  ]
+                }
+              ]
+            },
+            "path": [
+              "payload",
+              "metadata",
+              "plan",
+              "controls"
+            ],
+            "ref": "occurrence:occ-film/shot"
+          }
+        ]
+      }
+    ],
+    "label": "Reset reference",
+    "merge_mode": "atomic",
+    "restored_from": null,
+    "schema_version": 1,
+    "steps": [
+      {
+        "command_ordinals": [
+          0
+        ],
+        "dependencies": [
+          {
+            "kind": "scope",
+            "path": [],
+            "ref": "timeline"
+          },
+          {
+            "kind": "field",
+            "path": [
+              "metadata",
+              "plan",
+              "controls"
+            ],
+            "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+            "state": {
+              "state": "present",
+              "value": [
+                {
+                  "binding": {
+                    "digest": "62537ec48353",
+                    "operation": "reference.strength",
+                    "provider": "ramp.ramp",
+                    "version": 1
+                  },
+                  "values": [
+                    {
+                      "component": "image",
+                      "input_id": "street",
+                      "value": 0.65
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "id": "step-1",
+        "intent": "",
+        "label": "Edit document",
+        "patch": [
+          {
+            "before": {
+              "state": "absent"
+            },
+            "op": "set",
+            "path": [],
+            "ref": "shot-revision:authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+            "value": {
+              "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+              "items": [],
+              "metadata": {
+                "plan": {
+                  "inputs": [
+                    {
+                      "input_id": "actor",
+                      "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                      "note": "The same image.",
+                      "use": "look"
+                    },
+                    {
+                      "input_id": "street",
+                      "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                      "note": "The same image.",
+                      "use": "look"
+                    }
+                  ],
+                  "version": 2
+                }
+              },
+              "name": "FILM",
+              "pools": [],
+              "text_bindings": []
+            }
+          },
+          {
+            "before": {
+              "state": "present",
+              "value": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+            },
+            "op": "set",
+            "path": [
+              "occurrences",
+              "occurrence_id:occ-film",
+              "shot_revision_id"
+            ],
+            "ref": "parent",
+            "value": "authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02"
+          },
+          {
+            "before": {
+              "state": "present",
+              "value": {
+                "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+                "items": [],
+                "metadata": {
+                  "plan": {
+                    "controls": [
+                      {
+                        "binding": {
+                          "digest": "62537ec48353",
+                          "operation": "reference.strength",
+                          "provider": "ramp.ramp",
+                          "version": 1
+                        },
+                        "values": [
+                          {
+                            "component": "image",
+                            "input_id": "street",
+                            "value": 0.65
+                          }
+                        ]
+                      }
+                    ],
+                    "inputs": [
+                      {
+                        "input_id": "actor",
+                        "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                        "note": "The same image.",
+                        "use": "look"
+                      },
+                      {
+                        "input_id": "street",
+                        "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                        "note": "The same image.",
+                        "use": "look"
+                      }
+                    ],
+                    "version": 2
+                  }
+                },
+                "name": "FILM",
+                "pools": [],
+                "text_bindings": []
+              }
+            },
+            "op": "remove",
+            "path": [],
+            "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+          }
+        ],
+        "reads": [
+          {
+            "kind": "scope",
+            "path": [],
+            "ref": "timeline"
+          }
+        ],
+        "tags": []
+      }
+    ],
+    "undo_of": [],
+    "undo_steps": null
+  },
+  "provider_version": "astrid-v1",
+  "compiler_version": "authoring-bundle-1",
+  "publisher": "editor",
+  "label": "Reset reference",
+  "merge": "atomic",
+  "merge_mode": "atomic",
+  "recorder_abi": 2,
+  "source": {
+    "via": "python"
+  },
+  "steps": [
+    {
+      "command_ordinals": [
+        0
+      ],
+      "dependencies": [
+        {
+          "kind": "scope",
+          "path": [],
+          "ref": "timeline"
+        },
+        {
+          "kind": "field",
+          "path": [
+            "metadata",
+            "plan",
+            "controls"
+          ],
+          "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0",
+          "state": {
+            "state": "present",
+            "value": [
+              {
+                "binding": {
+                  "digest": "62537ec48353",
+                  "operation": "reference.strength",
+                  "provider": "ramp.ramp",
+                  "version": 1
+                },
+                "values": [
+                  {
+                    "component": "image",
+                    "input_id": "street",
+                    "value": 0.65
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "id": "step-1",
+      "intent": "",
+      "label": "Edit document",
+      "patch": [
+        {
+          "before": {
+            "state": "absent"
+          },
+          "op": "set",
+          "path": [],
+          "ref": "shot-revision:authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02",
+          "value": {
+            "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+            "items": [],
+            "metadata": {
+              "plan": {
+                "inputs": [
+                  {
+                    "input_id": "actor",
+                    "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                    "note": "The same image.",
+                    "use": "look"
+                  },
+                  {
+                    "input_id": "street",
+                    "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                    "note": "The same image.",
+                    "use": "look"
+                  }
+                ],
+                "version": 2
+              }
+            },
+            "name": "FILM",
+            "pools": [],
+            "text_bindings": []
+          }
+        },
+        {
+          "before": {
+            "state": "present",
+            "value": "authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+          },
+          "op": "set",
+          "path": [
+            "occurrences",
+            "occurrence_id:occ-film",
+            "shot_revision_id"
+          ],
+          "ref": "parent",
+          "value": "authoring-shot-revision-3898ada2f053553c32942a7c5f360226a219e3ce4c2dbbf4850550067bfbbe02"
+        },
+        {
+          "before": {
+            "state": "present",
+            "value": {
+              "internal_timeline_revision_id": "authoring-timeline-revision-12159293f07677af26b8418e6055da0dcc416418cf26b2bdb996b18c979e2144",
+              "items": [],
+              "metadata": {
+                "plan": {
+                  "controls": [
+                    {
+                      "binding": {
+                        "digest": "62537ec48353",
+                        "operation": "reference.strength",
+                        "provider": "ramp.ramp",
+                        "version": 1
+                      },
+                      "values": [
+                        {
+                          "component": "image",
+                          "input_id": "street",
+                          "value": 0.65
+                        }
+                      ]
+                    }
+                  ],
+                  "inputs": [
+                    {
+                      "input_id": "actor",
+                      "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                      "note": "The same image.",
+                      "use": "look"
+                    },
+                    {
+                      "input_id": "street",
+                      "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2",
+                      "note": "The same image.",
+                      "use": "look"
+                    }
+                  ],
+                  "version": 2
+                }
+              },
+              "name": "FILM",
+              "pools": [],
+              "text_bindings": []
+            }
+          },
+          "op": "remove",
+          "path": [],
+          "ref": "shot-revision:authoring-shot-revision-5698aeb3fd1461af4200bf26f071b6f4c23346cf02c6c61570eaa0ac36d6d2d0"
+        }
+      ],
+      "reads": [
+        {
+          "kind": "scope",
+          "path": [],
+          "ref": "timeline"
+        }
+      ],
+      "tags": []
+    }
+  ]
+}

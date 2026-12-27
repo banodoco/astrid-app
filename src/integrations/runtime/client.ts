@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ReferenceTransport } from '@/tools/video-editor/data/referenceInspector.ts';
 import {
   ApiError,
   PROTOCOL,
@@ -386,7 +387,10 @@ export function isRuntimeCanonicalPayloadConflict(error: unknown): error is ApiE
     && error.details?.reason === 'canonical_payload_mismatch';
 }
 
+type LocalReferenceScope = Readonly<{ origin: string; projectId: string; timelineId: string; mountId?: string }>;
+
 export class AstridRuntimeClient {
+  private readonly localReferenceScope?: LocalReferenceScope;
   /** Set only when the caller pinned a base; otherwise every read resolves `runtimeApiBase()`. */
   private readonly pinnedBaseUrl: string | undefined;
   private readonly token: string | undefined;
@@ -405,6 +409,8 @@ export class AstridRuntimeClient {
   private readonly ownSlot: SessionSlot | undefined;
 
   constructor(options: {
+    /** Explicitly bound by the trusted local host, absent on standard and read-only clients. */
+    localReferenceScope?: LocalReferenceScope;
     baseUrl?: string; token?: string; transport?: Transport; expectedIdentity?: RuntimeIdentityBinding;
     /** Catalog reads may follow local discovery after a restart; this client cannot mutate. */
     readOnly?: boolean;
@@ -415,6 +421,7 @@ export class AstridRuntimeClient {
   } = {}) {
     this.identityStore = options.identityStore ?? (options.transport || options.readOnly ? new Map() : observedRuntimeIdentities);
     this.pinnedBaseUrl = options.baseUrl;
+    if (options.localReferenceScope) this.localReferenceScope = Object.freeze({ ...options.localReferenceScope });
     this.readOnly = options.readOnly === true;
     this.expectedIdentity = options.expectedIdentity ?? configuredRuntimeIdentity();
     this.usesRuntimeConfig = (options.baseUrl === undefined || this.readOnly)
@@ -967,6 +974,56 @@ export class AstridRuntimeClient {
 
   async getProjectTimeline(projectId: string, timelineId: string): Promise<Record<string, unknown>> {
     return this.coalescedRead(JSON.stringify(['timeline', projectId, timelineId]), () => this.client.getProjectTimeline(projectId, timelineId));
+  }
+
+  /** Optional local-only inspector. The host supplies the exact scope after binding the SDK port. */
+  localReferenceInspector(projectId: string, timelineId: string): ReferenceTransport | null {
+    const scope = this.localReferenceScope;
+    const available = () => scope && !this.readOnly && !this.token && !this.transport
+      && this.expectedIdentity && !this.signal?.aborted
+      && !runtimeOrigin() && this.baseUrl === runtimeApiBase()
+      && /^http:\/\/(?:127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(scope.origin)
+      && (scope.mountId === undefined || /^[0-9a-f]{32}$/.test(scope.mountId))
+      && globalThis.location?.origin === scope.origin
+      && projectId === scope.projectId && timelineId === scope.timelineId
+      && [projectId, timelineId].every(value => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value));
+    if (!available()) return null;
+
+    const path = runtimeApiBase() + '/v1/projects/' + projectId + '/timelines/' + timelineId + '/reference-edits';
+    const send = async (preview: boolean, body: string, key?: string): Promise<unknown> => {
+      if (!available()) throw new Error('The local reference scope is no longer active');
+      const deadline = AbortSignal.timeout(60_000);
+      const response = await fetch(preview ? path + '/preview' : path, {
+        method: 'POST', credentials: 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+        signal: this.signal ? AbortSignal.any([deadline, this.signal]) : deadline,
+        headers: {
+          Accept: 'application/json', 'Content-Type': 'application/json',
+          ...(scope?.mountId ? { 'X-Astrid-Reference-Mount': scope.mountId } : {}),
+          ...(!preview && key ? { 'Idempotency-Key': key } : {}),
+        },
+        body,
+      });
+      if (response.status !== 200) throw new Error('The local reference reply could not be verified');
+      const result: unknown = await response.json();
+      this.assertNotFenced();
+      if (!available()) throw new Error('The local reference scope is no longer active');
+      return result;
+    };
+    return {
+      preview: async input => {
+        const body = JSON.stringify(input);
+        return this.withSession(async () => {
+          await this.revalidateInstance();
+          return send(true, body);
+        });
+      },
+      edit: async input => {
+        const key = input.request_id;
+        if (!key?.trim()) throw new Error('A reference request id is required');
+        const body = JSON.stringify(input);
+        return this.withMutation(() => send(false, body, key));
+      },
+    };
   }
 
   /**

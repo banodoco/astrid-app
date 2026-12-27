@@ -86,6 +86,8 @@ export type ShotCompositionPublishRequest = Readonly<{
  * deterministic and makes the expected-head CAS explicit at the boundary.
  */
 export interface ShotCompositionPort {
+  /** Available only when a scoped Agent transport is installed. */
+  referenceInspector?(projectId: string, timelineId: string): import('./referenceInspector.ts').ReferenceTransport | null;
   load(request: ShotCompositionReadRequest): Promise<unknown>;
   loadPlacements?(request: ShotCompositionReadRequest): Promise<readonly ShotPlacement[]>;
   loadAtHead?(request: ShotCompositionHeadReadRequest): Promise<unknown>;

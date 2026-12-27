@@ -1,0 +1,353 @@
+[
+  {
+    "method": "preview",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22"
+    },
+    "response": {
+      "ok": true,
+      "data": {
+        "contract_version": 1,
+        "status": "choose",
+        "host": "steerable_motion",
+        "entry": "h3",
+        "operation": "reference.strength",
+        "version": 1,
+        "installed": true,
+        "applicability": {
+          "applicable": true,
+          "source": "host",
+          "components": [
+            "image",
+            "video"
+          ],
+          "limits": []
+        },
+        "choices": [
+          {
+            "provider": "alternate.alternate",
+            "owner": "steerable_motion",
+            "point": "steerable_motion.provider",
+            "pack": "alternate",
+            "api": 1,
+            "status": "active",
+            "digest": "7b96acd379e2",
+            "summary": "alternate alternate.",
+            "components": []
+          },
+          {
+            "provider": "ramp.ramp",
+            "owner": "steerable_motion",
+            "point": "steerable_motion.provider",
+            "pack": "ramp",
+            "api": 1,
+            "status": "active",
+            "digest": "62537ec48353",
+            "summary": "ramp ramp.",
+            "components": []
+          }
+        ],
+        "limitations": [
+          {
+            "reason": "rogue.sneak contributes to steerable_motion.provider without a direct dependency on steerable_motion",
+            "fix": "add 'steerable_motion' to dependencies.packs in rogue/pack.yaml"
+          },
+          {
+            "reason": "strict.strict implements reference.strength at v2, not v1",
+            "fix": "ask for a version strict.strict declares, or update strict.strict"
+          }
+        ],
+        "remedies": [],
+        "schema": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "selection_revision": "ec338d31305c",
+        "shot": {
+          "occurrence": "occ-film",
+          "revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+          "inputs": [
+            {
+              "input_id": "street",
+              "component": "image",
+              "media": "sha256:5c62e091b8c0565f1bafad0dad5934276143ae2ccef7a5381e8ada5b1a8d26d2"
+            }
+          ]
+        },
+        "query": {
+          "host": "steerable_motion",
+          "entry": "h3",
+          "operation": "reference.strength",
+          "version": 1,
+          "shot_occurrence": "occ-film",
+          "expected_revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+          "input_id": "street",
+          "component": "image"
+        },
+        "saved": null
+      },
+      "error": null,
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "edit",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+      "request_id": "edit-9",
+      "value": 0.65,
+      "provider": "ramp.ramp",
+      "selection_revision": "old",
+      "reset": false
+    },
+    "response": {
+      "ok": false,
+      "data": null,
+      "error": {
+        "code": "conflict",
+        "message": "selection changed, preview again",
+        "details": {}
+      },
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "edit",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+      "request_id": "edit-9",
+      "value": 0.65,
+      "provider": "ramp.ramp",
+      "selection_revision": "ec338d31305c",
+      "reset": false
+    },
+    "response": {
+      "ok": true,
+      "data": {
+        "revision": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+        "request_id": "edit-9",
+        "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+        "controls": [
+          {
+            "binding": {
+              "digest": "62537ec48353",
+              "operation": "reference.strength",
+              "provider": "ramp.ramp",
+              "version": 1
+            },
+            "values": [
+              {
+                "component": "image",
+                "input_id": "street",
+                "value": 0.65
+              }
+            ]
+          }
+        ]
+      },
+      "error": null,
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "edit",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+      "request_id": "edit-9",
+      "value": 0.65,
+      "provider": "ramp.ramp",
+      "selection_revision": "ec338d31305c",
+      "reset": false
+    },
+    "response": {
+      "ok": true,
+      "data": {
+        "revision": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+        "request_id": "edit-9",
+        "publication_id": "txn-2d8b726ac79a431e8e45bfec1e86fbe4",
+        "controls": [
+          {
+            "binding": {
+              "digest": "62537ec48353",
+              "operation": "reference.strength",
+              "provider": "ramp.ramp",
+              "version": 1
+            },
+            "values": [
+              {
+                "component": "image",
+                "input_id": "street",
+                "value": 0.65
+              }
+            ]
+          }
+        ]
+      },
+      "error": null,
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "preview",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22"
+    },
+    "response": {
+      "ok": false,
+      "data": null,
+      "error": {
+        "code": "conflict",
+        "message": "shot changed, read the current revision",
+        "details": {}
+      },
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "edit",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+      "request_id": "moved",
+      "value": 0.65,
+      "provider": "ramp.ramp",
+      "selection_revision": "ec338d31305c",
+      "reset": false
+    },
+    "response": {
+      "ok": false,
+      "data": null,
+      "error": {
+        "code": "conflict",
+        "message": "shot changed, read the current revision and preview again",
+        "details": {}
+      },
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "preview",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177"
+    },
+    "response": {
+      "ok": true,
+      "data": {
+        "status": "unavailable",
+        "choices": [],
+        "selection_revision": "",
+        "remedies": [
+          {
+            "reason": "restore the installed host",
+            "fix": "restore the host or reset the reference"
+          }
+        ],
+        "query": {
+          "host": "steerable_motion",
+          "entry": "h3",
+          "operation": "reference.strength",
+          "version": 1,
+          "shot_occurrence": "occ-film",
+          "expected_revision": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+          "input_id": "street",
+          "component": "image"
+        },
+        "saved": {
+          "binding": {
+            "digest": "62537ec48353",
+            "operation": "reference.strength",
+            "provider": "ramp.ramp",
+            "version": 1
+          },
+          "values": [
+            {
+              "component": "image",
+              "input_id": "street",
+              "value": 0.65
+            }
+          ]
+        }
+      },
+      "error": null,
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "edit",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+      "request_id": "reset-9",
+      "reset": true
+    },
+    "response": {
+      "ok": false,
+      "data": null,
+      "error": {
+        "code": "outcome_unknown",
+        "message": "retry the identical reference edit to confirm its outcome",
+        "details": {
+          "request_id": "reset-9",
+          "idempotency_key": "reference-bbdde9ce1cbb534f8e122b034dee4ad5989517f5a9cd3bb4ca089e9edd84a1a2",
+          "cause": "No reply could be verified; this edit may or may not have been committed. Call tl.commit(key=\"reference-bbdde9ce1cbb534f8e122b034dee4ad5989517f5a9cd3bb4ca089e9edd84a1a2\") again with no other arguments to confirm the saved request."
+        }
+      },
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  },
+  {
+    "method": "edit",
+    "input": {
+      "shot_occurrence": "occ-film",
+      "input_id": "street",
+      "component": "image",
+      "expected_revision": "authoring-parent-revision-d4288eb31ef3d09793e9e94e4e572b543bbea1d724f8dd6470951d32e6716177",
+      "request_id": "reset-9",
+      "reset": true
+    },
+    "response": {
+      "ok": true,
+      "data": {
+        "revision": "authoring-parent-revision-7b1450d993eb5e609c3c273c4071cdc0290d26a21a18ef31e6f5ad014331ae22",
+        "request_id": "reset-9",
+        "publication_id": "txn-5b9e5a411fc1440ba1d37bd949596cc5",
+        "controls": []
+      },
+      "error": null,
+      "receipt": null,
+      "idempotency_key": ""
+    }
+  }
+]

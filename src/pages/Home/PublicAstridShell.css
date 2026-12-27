@@ -546,10 +546,7 @@
   pointer-events: none;
   transform: none;
   transform-style: flat;
-  /* A rider (see publicAstridRiders.ts): its box is written every frame from the player's rendered
-     box, and its fade runs on the panels' own journey timing (the player has no stagger). */
-  --astrid-surface-ease: cubic-bezier(.5, 0, .15, 1);
-  transition: opacity var(--astrid-surface-duration, 720ms) var(--astrid-surface-ease) var(--astrid-surface-delay, 0ms);
+  /* publicAstridRiders.ts keeps this box aligned with the preview. */
 }
 .astrid-public-site[data-audience="app"] .astrid-preview-transport-outlet {
   left: 11.2%;
@@ -559,6 +556,94 @@
 }
 .astrid-public-site[data-audience="agent"] [data-astrid-rider="app"],
 .astrid-public-site[data-audience="app"] [data-astrid-rider="agent"] { opacity: 0; }
+/* Play and Jump are the shared touch controls, including their 48px
+   and 44px targets. Give both marks a dark ground on the pale film. */
+.astrid-preview-transport-outlet .astrid-preview-transport {
+  button {
+    position: relative;
+    isolation: isolate;
+    color: #fff;
+    background: none;
+    backdrop-filter: none;
+  }
+  button::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 4px;
+    border-radius: 50%;
+    border: 1px solid rgb(255 254 251 / 27%);
+    background: rgb(29 25 21 / 74%);
+    box-shadow: 0 2px 6px #23160629;
+  }
+  button:first-child::before {
+    inset: 7px;
+    background-color: rgb(29 25 21 / 63%);
+  }
+  button:hover::before,
+  button:focus-visible::before { background: #211d18; }
+  button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
+    box-shadow: 0 0 0 2px #211d18;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Jump unfolds from behind Play. Only the marks move. Their buttons
+     stay put, and keyboard focus brings them forward immediately. */
+  .astrid-preview-transport-outlet {
+    --astrid-unroll: 280ms cubic-bezier(.19, .87, .42, 1.12);
+    button:first-child {
+      --astrid-from: var(--astrid-rewind, none);
+      --astrid-after: 45ms;
+    }
+    button::before, button svg {
+      transform: var(--astrid-from, var(--astrid-play, none));
+      transition:
+        transform var(--astrid-unroll) calc(var(--astrid-arrival, 0ms) + var(--astrid-after, 0ms)),
+        scale 175ms cubic-bezier(.14, .86, .27, 1.32),
+        background-color 140ms ease;
+    }
+    /* Keep the player's optical offset when we take over its transform. */
+    .lucide-play { translate: 1px 0; }
+    button:active::before, button:active svg {
+      scale: .9;
+      transition: scale 70ms ease-out;
+    }
+    &:focus-within button {
+      --astrid-unroll: 0s;
+      --astrid-after: 0ms;
+      --astrid-arrival: 0ms;
+    }
+    :is(.lucide-pause rect, .lucide-play polygon) {
+      transform-origin: center;
+      animation: astrid-play-mark 180ms ease-out;
+    }
+  }
+  @keyframes astrid-play-mark { from { scale: .55 1; } }
+  .astrid-public-site[data-astrid-direct-entry="app"] .astrid-editor-stage[data-revealed="true"]
+    .astrid-preview-transport-outlet:not(:focus-within) { --astrid-arrival: 285ms; }
+
+  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]),
+  .astrid-editor-stage:not([data-revealed="true"]) {
+    .astrid-preview-transport-outlet:not(:focus-within) {
+      --astrid-play: translate(0, 8px) scale(0);
+      /* Half of each target and the 8px gap between them. */
+      --astrid-rewind: translate(54px, 8px) scale(0);
+      --astrid-unroll: 165ms cubic-bezier(.36, 0, .7, .25);
+      button {
+        --astrid-arrival: 0ms;
+        --astrid-after: 0ms;
+        pointer-events: none;
+      }
+    }
+  }
+  .astrid-public-site[data-journey="1"]:is([data-audience="agent"], [data-phone-fold])
+    .astrid-preview-transport-outlet:not(:focus-within) {
+    opacity: 0;
+    transition: opacity 0s 165ms;
+  }
+}
 .astrid-preview-media-failure-poster {
   position: absolute;
   z-index: 15;
@@ -2027,7 +2112,6 @@
   .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) .rounded-2xl { max-width: 94%; padding: 7px 10px; }
   .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) .rounded-2xl > .mt-1\.5 { display: none; }
   .astrid-scripted-conversation [data-conversation-presentation] > div:last-child { padding: 8px 10px; }
-  .astrid-preview-transport-outlet .astrid-preview-transport button { flex: 0 0 40px; width: 40px; }
   /* The track's name cannot fit its narrow header here ("Li…"); the camera icon alone marks the row. */
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group > .truncate { display: none; }
   .astrid-timeline-surface .timeline-canvas-edit-area .z-20 > .group { justify-content: center; }
@@ -2352,11 +2436,6 @@
   .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] .astrid-timeline-surface { animation-delay: 110ms; }
   .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] .astrid-inspector-surface { animation-delay: 220ms; }
   .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] .astrid-chat-surface { animation-delay: 260ms; }
-  /* The rider's opacity has one owner, its own transition: it fades in after the panels on a direct
-     entry, and a stalled keyframe animation can never strand it at 0 before the first journey. */
-  .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] .astrid-preview-transport-outlet {
-    transition: opacity 500ms ease 500ms;
-  }
   .astrid-public-site[data-astrid-direct-entry] .astrid-callouts { --astrid-label-delay: 600ms; }
   .astrid-public-site[data-astrid-direct-entry] .astrid-callout {
     animation: astrid-callout-in var(--astrid-card-duration) cubic-bezier(.2, .6, .35, 1) var(--astrid-callout-start) backwards;
@@ -2397,9 +2476,6 @@
   .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] :is(.astrid-surface, .astrid-player-surface, .astrid-timeline-surface, .astrid-inspector-surface, .astrid-chat-surface),
   .astrid-public-site[data-astrid-direct-entry] .astrid-agent-launcher {
     animation: astrid-phone-chip-in 520ms cubic-bezier(.22, .61, .36, 1) 0ms backwards;
-  }
-  .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] .astrid-preview-transport-outlet {
-    transition: opacity 520ms ease;
   }
   .astrid-public-site[data-astrid-direct-entry] .astrid-callout-connectors path {
     animation-duration: var(--astrid-phone-line-duration);
@@ -2489,20 +2565,6 @@
   }
   .astrid-inspector-surface { --astrid-tuck: clamp(4px, 1.55vw, 11px); }
   .astrid-timeline-surface { --astrid-tuck: clamp(-13px, -1.9vw, -6px); }
-
-  .astrid-public-site[data-journey="1"][data-audience="app"]
-    .astrid-preview-transport-outlet:not(:focus-within) {
-    transition: scale 235ms cubic-bezier(.19, .87, .42, 1.14), opacity 90ms;
-  }
-  .astrid-public-site[data-journey="1"]:is([data-audience="agent"], [data-phone-fold])
-    .astrid-preview-transport-outlet:not(:focus-within) {
-    scale: .01;
-    opacity: 0;
-    transition: scale 130ms ease-in, opacity 0s 130ms;
-    & button {
-      pointer-events: none;
-    }
-  }
 }
 
 /* The bottom callout changes

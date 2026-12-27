@@ -243,9 +243,7 @@
     .astrid-preview-transport-outlet {
       transition:
         scale 215ms var(--j-rise) 465ms,
-        visibility 0s 465ms,
-        opacity var(--astrid-surface-duration, 720ms) var(--astrid-surface-ease)
-          var(--astrid-surface-delay, 0ms);
+        visibility 0s 465ms;
     }
     .j-stack .j-label {
       --j-close: calc(235ms - var(--i) * 18ms);
@@ -686,7 +684,6 @@
     :is(.astrid-agent-launcher, .astrid-preview-transport-outlet):not(:focus-within) {
     transition:
       scale 190ms var(--j-rise) 465ms,
-      visibility 0s 465ms,
-      opacity 145ms ease-out;
+      visibility 0s 465ms;
   }
 }

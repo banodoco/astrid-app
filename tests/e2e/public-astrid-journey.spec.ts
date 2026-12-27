@@ -92,6 +92,23 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
     timeout: 60000,
   });
   const play = stage.locator('.astrid-preview-transport-outlet button[aria-label="Play"]');
+  // Jump, Play and the balancing spacer share the player's original
+  // touch sizes. Narrowing only the buttons moved Play off centre.
+  const geometry = await play.evaluate((control) => {
+    const row = control.parentElement!;
+    const preview = control.closest('.astrid-editor-stage')!.querySelector('.astrid-player-surface')!;
+    const center = (node: Element) => {
+      const { x, width } = node.getBoundingClientRect();
+      return x + width / 2;
+    };
+    const squares = Array.from(row.querySelectorAll('button'), (button) => {
+      const { width, height } = button.getBoundingClientRect();
+      return Math.min(width, height) >= 44 && Math.abs(width - height) < 1;
+    });
+    return { squares, offset: Math.abs(center(control) - center(preview)) };
+  });
+  expect(geometry.squares).toEqual([true, true]);
+  expect(geometry.offset).toBeLessThan(1);
   const frame = stage.locator('.astrid-player-surface [data-preview-decoded-frame="true"]').first();
   await play.click();
   await expect

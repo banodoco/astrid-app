@@ -584,7 +584,7 @@ test('shared popup reveal respects reduced motion and cancels on early close', a
 // navigation and explicit Goals counts. Sample motion, not just its end state.
 test.describe('feedback follow-up desktop navigation', () => {
   test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
-  test('scrolled Vision return keeps a visible shared mink without shifting Home', async ({ page, request }, info) => {
+  test('scrolled Vision return keeps a visible shared mink without shifting Home', { tag: '@native-desktop-brand' }, async ({ page, request }, info) => {
     const response = await request.get(FEED); expect(response.ok()).toBe(true);
     const feed = await response.json() as PublicVisionContent;
     await page.route(FEED, route => route.fulfill({ json: feed }));
@@ -618,10 +618,13 @@ test.describe('feedback follow-up desktop navigation', () => {
         void transition.ready.then(() => {
           trace.ready = true;
           const sample = () => {
+            // A queued callback can outlive the native transition. Its default
+            // transform ('none') must not count as another frame or position.
+            if (trace.done) return;
             const css = getComputedStyle(document.documentElement, '::view-transition-group(astrid-brand-mink)');
             (trace.frames as unknown[]).push({ scroll: scrollY, transform: css.transform, duration: css.animationDuration,
               homeTop: document.querySelector('.astrid-public-site')!.getBoundingClientRect().top });
-            if (!trace.done) requestAnimationFrame(sample);
+            requestAnimationFrame(sample);
           };
           sample();
         }, error => { trace.error = String(error); });
@@ -867,7 +870,7 @@ type BrandFollowTrace = { ready: boolean; done: boolean; error?: string; frames:
   incoming?: { names: string[]; word: BrandFollowBox; mink: BrandFollowBox; beta: BrandFollowBox } };
 test.describe('paired scrolled desktop brand', () => {
   test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
-  test('wordmark accompanies the mink from the condensed Vision header', async ({ page, request }, info) => {
+  test('wordmark accompanies the mink from the condensed Vision header', { tag: '@native-desktop-brand' }, async ({ page, request }, info) => {
     test.setTimeout(120000);
     const response = await request.get(FEED); expect(response.ok()).toBe(true);
     const feed = await response.json();

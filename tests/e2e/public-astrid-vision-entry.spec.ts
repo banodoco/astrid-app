@@ -877,7 +877,8 @@ test.describe('paired scrolled desktop brand', () => {
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('link', { name: 'Vision', exact: true })).toBeVisible({ timeout: 30000 });
     const records = [];
-    for (const [audience, fraction] of [['App', 1], ['App', .5], ['Agent', 1], ['Agent', .5]] as const) {
+    const scenarios = [['App', 1], ['App', .5], ['Agent', 1], ['Agent', .5]] as const;
+    const startReturn = async (audience: 'App' | 'Agent', fraction: number) => {
       await page.locator('.astrid-public-site').getByRole('button', { name: audience, exact: true }).click();
       await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-audience', audience.toLowerCase());
       await page.getByRole('link', { name: 'Vision', exact: true }).click();
@@ -952,10 +953,19 @@ test.describe('paired scrolled desktop brand', () => {
       });
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
       await expect.poll(() => page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow.ready)).toBe(true);
-      await page.waitForTimeout(350);
-      await page.screenshot({ path: `${folder}/wordmark-moving-${info.project.name}-${audience}-${fraction}.png` });
+      return before;
+    };
+    const finishReturn = async () => {
       await expect.poll(() => page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow.done), { timeout: 15000 }).toBe(true);
-      const trace = await page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow);
+      return page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow);
+    };
+
+    // Measure the real, uninterrupted 900 ms transition. WebKit shares the
+    // renderer with the full-page PNG capture, so do not take a screenshot
+    // while collecting the frame count and geometry used for assertions.
+    for (const [audience, fraction] of scenarios) {
+      const before = await startReturn(audience, fraction);
+      const trace = await finishReturn();
       records.push({ audience, fraction, before, trace });
       record(`wordmark-follow-${info.project.name}`, records);
       expect(trace.error).toBeUndefined();
@@ -1016,6 +1026,17 @@ test.describe('paired scrolled desktop brand', () => {
       expect(await page.evaluate(() => Array.from(document.documentElement.style)
         .filter(property => property.startsWith('--astrid-brand-word-') || property.startsWith('--astrid-brand-mink-')))).toEqual([]);
       await expect(page.locator('.astrid-beta-tag')).toHaveText('BETA');
+    }
+
+    // Collect the same four moving screenshots separately. These returns
+    // never contribute samples to, or retry, the measured transitions.
+    for (const [audience, fraction] of scenarios) {
+      await startReturn(audience, fraction);
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: `${folder}/wordmark-moving-${info.project.name}-${audience}-${fraction}.png` });
+      const trace = await finishReturn();
+      expect(trace.error).toBeUndefined();
+      await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
     }
   });
 });

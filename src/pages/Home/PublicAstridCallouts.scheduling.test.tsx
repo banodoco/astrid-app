@@ -635,7 +635,40 @@ describe('bounded stage passes', () => {
     expect(frames.size).toBe(0);
   });
 
+  it('carries the pointer pose through a switch and advances by time between paints', () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const view = render(<Stage />);
+    settle();
+    const stage = view.getByTestId('stage');
+    const pose = () => stage.querySelector<HTMLElement>('.astrid-editor-tilt')!.style.transform;
+    const pointer = new MouseEvent('pointermove', { bubbles: true, clientX: 400, clientY: 350 });
+    Object.defineProperty(pointer, 'pointerType', { value: 'mouse' });
+    fireEvent(stage, pointer);
+    paint();
+    expect(pose()).toContain('rotateX(-0.160deg)');
+    const first = pose();
+    view.rerender(<Stage audience="agent" />);
+    expect(pose()).toBe(first);
+    now = 100;
+    paint();
+    // A single late paint covers six 60 Hz intervals. At 120 Hz the
+    // next pair of samples covers one more interval between them.
+    const expected = (ticks: number) => 'rotateX(' + (-1.6 * (1 - 0.9 ** ticks)).toFixed(3) + 'deg)';
+    expect(pose()).toContain(expected(7));
+    now += 1000 / 120;
+    paint();
+    expect(pose()).toContain(expected(7.5));
+    now += 1000 / 120;
+    paint();
+    expect(pose()).toContain(expected(8));
+    view.rerender(<Stage reducedMotion />);
+    expect(pose()).toBe('');
+  });
+
   it('follows pointer easing then stops, and rejects retained-page frames/observer callbacks', () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const view = render(<Stage />);
     settle();
     const stage = view.getByTestId('stage');
@@ -646,6 +679,7 @@ describe('bounded stage passes', () => {
     events = [];
     paint();
     expect(events.lastIndexOf('read')).toBeLessThan(events.indexOf('write'));
+    now = 1200;
     settle();
     expect(stage.querySelector<HTMLElement>('.astrid-editor-tilt')!.style.transform).toContain('rotateX(-1.600deg)');
     fireEvent.resize(window);

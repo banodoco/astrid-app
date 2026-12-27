@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
-import type { PublicAstridAudience } from './publicAstridMotion';
+import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
 import { readPublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
 import {
@@ -186,6 +186,17 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     phoneSide: 'right',
   },
 ];
+
+interface PointerTilt {
+  current: { x: number; y: number };
+  target: { x: number; y: number };
+  pointer?: { x: number; y: number; leaving: boolean };
+  lastFrame?: number;
+}
+
+function levelTilt(): PointerTilt {
+  return { current: { x: 0, y: 0 }, target: { x: 0, y: 0 } };
+}
 
 const PARALLAX_EASE = 0.1;
 const CALLOUT_RESTING_BEND_MIN_PX = 2;
@@ -440,6 +451,8 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   // transport rides the player, and the agent launcher sits on the conversation
   // once it has bundled itself into its corner circle.
   const appView = audience === 'app';
+  // The pointer belongs to the stage and survives a change of audience.
+  const tiltMotion = useRef(levelTilt());
   // This owns the measured SVG and tracked flat controls. It must switch in the
   // layout phase: a passive effect leaves one painted frame where the new cards
   // are committed but the old audience's connector loop is still alive.
@@ -448,20 +461,22 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     // The stage ref belongs to the parent shell and can still be assigned after
     // this child layout effect; the committed SVG gives us the same stable owner.
     const stage = stageRef.current ?? svg?.closest<HTMLDivElement>('.astrid-editor-stage, [data-testid="stage"]');
-    if (!active || !stage || !svg) return undefined;
+    if (!active || !stage || !svg) {
+      tiltMotion.current = levelTilt();
+      return undefined;
+    }
     const stageElement: HTMLDivElement = stage;
     const svgElement: SVGSVGElement = svg;
     let frame = 0;
     let alive = true;
-    let pointer: { x: number; y: number; leaving: boolean } | null = null;
-    const targetTilt = { x: 0, y: 0 };
-    const currentTilt = { x: 0, y: 0 };
+    const motion = tiltMotion.current;
+    const { target: targetTilt, current: currentTilt } = motion;
     const phoneQuery = window.matchMedia(PHONE_MEDIA_QUERY);
     const tabletQuery = window.matchMedia(TABLET_MEDIA_QUERY);
     const schedule = () => {
       if (alive && !frame) frame = window.requestAnimationFrame(draw);
     };
-    function draw() {
+    function draw(time?: number) {
       if (!alive) return;
       frame = 0;
       // Read every projected box before touching styles/SVG. Writes cannot force a later read in this
@@ -484,6 +499,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       const tablet = !phone && tabletQuery.matches;
       setStyle(stageElement, '--astrid-player-height', readPublicAstridPlayerHeight(stageElement, phone));
       const tilt = stageElement.querySelector<HTMLElement>('.astrid-editor-tilt');
+      const { pointer } = motion;
       if (pointer) {
         if (pointer.leaving) {
           // A View Transition overlay can take the pointer while it is still over the stage.
@@ -495,20 +511,32 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           targetTilt.x = Math.max(-1, Math.min(1, ((pointer.x - stageRect.left) / stageRect.width) * 2 - 1));
           targetTilt.y = Math.max(-1, Math.min(1, ((pointer.y - stageRect.top) / stageRect.height) * 2 - 1));
         }
-        pointer = null;
+        motion.pointer = undefined;
       }
-      if (phone || reducedMotion) { targetTilt.x = 0; targetTilt.y = 0; }
-      currentTilt.x += (targetTilt.x - currentTilt.x) * PARALLAX_EASE;
-      currentTilt.y += (targetTilt.y - currentTilt.y) * PARALLAX_EASE;
+      if (phone || reducedMotion) {
+        targetTilt.x = targetTilt.y = currentTilt.x = currentTilt.y = 0;
+      }
+      // A synchronous change of labels should reuse the last painted
+      // angle. Advance only when the browser supplies another frame.
+      if (time !== undefined) {
+        const weight = parallaxWeight(PARALLAX_EASE, time, motion.lastFrame);
+        currentTilt.x += (targetTilt.x - currentTilt.x) * weight;
+        currentTilt.y += (targetTilt.y - currentTilt.y) * weight;
+        motion.lastFrame = time;
+      }
       const settled = Math.abs(targetTilt.x - currentTilt.x) < 0.001 && Math.abs(targetTilt.y - currentTilt.y) < 0.001;
-      if (settled) { currentTilt.x = targetTilt.x; currentTilt.y = targetTilt.y; }
+      if (settled) {
+        currentTilt.x = targetTilt.x;
+        currentTilt.y = targetTilt.y;
+        motion.lastFrame = undefined;
+      }
       const transform = reducedMotion || phone ? '' : `rotateX(${(currentTilt.y * -PARALLAX_TILT_X_DEG).toFixed(3)}deg) rotateY(${(currentTilt.x * PARALLAX_TILT_Y_DEG).toFixed(3)}deg)`;
       const tiltChanged = !!tilt && tilt.style.transform !== transform;
       if (tiltChanged) setStyle(tilt!, 'transform', transform);
 
       // Riders (the transport) are glued to their host's rendered box on every frame, in both
       // audiences: the host's CSS transition runs through the whole journey, so the sampled box is
-      // the one it is painting right now. Their fade is CSS (see publicAstridRiders.ts).
+      // the one it is painting right now. The two controls unfold inside that same box.
       for (const rider of RIDERS) {
         const overlay = stageElement.querySelector<HTMLElement>(rider.overlay);
         const host = stageElement.querySelector<HTMLElement>(rider.host);
@@ -973,12 +1001,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     observeGeometry();
     const onPointerMove = (event: PointerEvent) => {
       if (reducedMotion || phoneQuery.matches || event.pointerType !== 'mouse') return;
-      pointer = { x: event.clientX, y: event.clientY, leaving: false };
+      motion.pointer = { x: event.clientX, y: event.clientY, leaving: false };
       schedule();
     };
     const onPointerLeave = (event: PointerEvent) => {
       if (reducedMotion || phoneQuery.matches) return;
-      pointer = { x: event.clientX, y: event.clientY, leaving: true };
+      motion.pointer = { x: event.clientX, y: event.clientY, leaving: true };
       schedule();
     };
     stageElement.addEventListener('pointermove', onPointerMove);

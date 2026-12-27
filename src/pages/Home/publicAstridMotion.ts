@@ -2,6 +2,15 @@ export type PublicAstridAudience = 'app' | 'agent';
 
 export type PublicAstridExperience = { audience: PublicAstridAudience };
 
+/** How much of the remaining distance to cover on this paint. Keep the
+ * original 60 Hz curve when frames arrive early or the browser misses one.
+ * The first sample after rest only takes one step, however long the pause.
+ */
+export function parallaxWeight(fraction: number, time: number, previous?: number) {
+  const ticks = previous === undefined ? 1 : Math.max(0, time - previous) * 60 / 1000;
+  return 1 - (1 - fraction) ** ticks;
+}
+
 export type PublicAstridMotionTiming = {
   duration: number;
   assemblyDelay: number;

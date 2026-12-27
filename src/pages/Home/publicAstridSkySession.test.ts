@@ -21,6 +21,29 @@ function SessionProbe({ value, onSession }: { value: PublicAstridEnvironment; on
 describe('public Astrid sky session', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('keeps the depth of the sky at the same time on fast and slow displays', () => {
+    const queue: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => queue.push(f));
+    const paint = (time: number) => queue.splice(0).forEach((f) => f(time));
+    const session = createPublicAstridSkySession({ environment, performanceNow: () => 0 });
+    session.mount();
+    try {
+      const pointer = new MouseEvent('pointermove', { clientX: window.innerWidth });
+      Object.defineProperty(pointer, 'pointerType', { value: 'mouse' });
+      window.dispatchEvent(pointer);
+      paint(0);
+      expect(session.getSnapshot().parallaxX).toBeCloseTo(-0.06, 5);
+      paint(100);
+      expect(session.getSnapshot().parallaxX).toBeCloseTo(0.94 ** 7 - 1, 5);
+      paint(100 + 1000 / 120);
+      expect(session.getSnapshot().parallaxX).toBeCloseTo(0.94 ** 7.5 - 1, 5);
+      paint(2200);
+      expect(session.getSnapshot().parallaxX).toBe(-1);
+    } finally {
+      session.destroy();
+    }
+  });
+
   it('derives sky state and the document palette from the same effective hours', () => {
     const settings = { ...DEFAULT_PUBLIC_ASTRID_SKY_SETTINGS, hours: 19.6 };
     const scene = derivePublicAstridSkyScene(settings, Date.UTC(2026, 9, 6, 12), 12, null);

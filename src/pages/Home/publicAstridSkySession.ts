@@ -1,3 +1,4 @@
+import { parallaxWeight } from './publicAstridMotion';
 import { setThemeColor } from '@/shared/lib/themeColor';
 import type { PublicAstridEnvironment } from './publicAstridLifecycle';
 import {
@@ -303,6 +304,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
   let replayFrame = 0;
   let revealFrame = 0;
   let parallaxFrame = 0;
+  let lastParallaxTime: number | undefined;
   let visibilityTimer: number | null = null;
   let operation = 0;
   let revealOperation = 0;
@@ -466,16 +468,20 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     };
     revealFrame = window.requestAnimationFrame(step);
   };
-  const updateParallax = () => {
+  const updateParallax = (time: number) => {
     parallaxFrame = 0;
     if (!mounted || !environment.visible || environment.reducedMotion) return;
-    parallaxX += (parallaxTargetX - parallaxX) * 0.06;
-    parallaxY += (parallaxTargetY - parallaxY) * 0.1;
+    parallaxX += (parallaxTargetX - parallaxX) * parallaxWeight(0.06, time, lastParallaxTime);
+    parallaxY += (parallaxTargetY - parallaxY) * parallaxWeight(0.1, time, lastParallaxTime);
+    const settled = Math.abs(parallaxTargetX - parallaxX) <= 0.001 && Math.abs(parallaxTargetY - parallaxY) <= 0.001;
+    if (settled) {
+      parallaxX = parallaxTargetX;
+      parallaxY = parallaxTargetY;
+    }
+    lastParallaxTime = settled ? undefined : time;
     snapshot = { ...snapshot, parallaxX, parallaxY };
     parallaxListeners.forEach((listener) => listener());
-    if (Math.abs(parallaxTargetX - parallaxX) > 0.001 || Math.abs(parallaxTargetY - parallaxY) > 0.001) {
-      parallaxFrame = window.requestAnimationFrame(updateParallax);
-    }
+    if (!settled) scheduleParallax();
   };
   const scheduleParallax = () => {
     if (!parallaxFrame) parallaxFrame = window.requestAnimationFrame(updateParallax);
@@ -542,6 +548,8 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     cancelFrame(replayFrame);
     cancelFrame(revealFrame);
     cancelFrame(parallaxFrame);
+    parallaxFrame = 0;
+    lastParallaxTime = undefined;
     geometry.destroy();
     renderer.dispose();
     window.removeEventListener('pointermove', onPointerMove);
@@ -564,6 +572,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
       stopReplay(false);
       cancelFrame(parallaxFrame);
       parallaxFrame = 0;
+      lastParallaxTime = undefined;
       cancelFrame(revealFrame);
       revealFrame = 0;
       revealOperation += 1;

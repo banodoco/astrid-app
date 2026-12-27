@@ -48,13 +48,40 @@ describe('chapter playback time', () => {
     vi.unstubAllGlobals();
   });
 
+  it('holds the first five shots equally long on entry and replay, including a pause', () => {
+    vi.stubGlobal('scrollY', 1200);
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    // The first timer begins with the print, up to one paint before
+    // this check. Settling the editor must not restart that timer.
+    const duration = delayFor(3, 0);
+    expect(duration - 2700 - 420).toBeGreaterThanOrEqual(2000);
+    advance(settleDelay);
+    advance(duration - settleDelay - 40);
+    expect(view.result.current).toMatchObject({ section: 3, step: 0, settled: true });
+    advance(40);
+    expect(view.result.current.step).toBe(1);
+    act(() => view.result.current.replay(3));
+    advance(730);
+    act(() => view.result.current.pause(true));
+    advance(duration);
+    act(() => view.result.current.pause(false));
+    advance(duration - 731);
+    expect(view.result.current.step).toBe(0);
+    advance(1);
+    expect(view.result.current.step).toBe(1);
+    view.unmount();
+  });
+
   it('publishes the source before its receipt and pauses both clocks through the last flight', () => {
     vi.stubGlobal('scrollY', 1200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     advance(settleDelay);
-    for (const step of [0, 1, 2]) advance(delayFor(3, step));
+    advance(delayFor(3, 0) - settleDelay);
+    for (const step of [1, 2]) advance(delayFor(3, step));
     for (const step of [3, 4, 5, 6, 7]) {
       expect(view.result.current).toMatchObject({ section: 3, step, readyStep: step - 1 });
       advance(260);

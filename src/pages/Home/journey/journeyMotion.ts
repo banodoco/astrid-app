@@ -10,7 +10,8 @@ export const slideshowDelay = 1600;
 export const exampleDelay = 6500;
 const dwell = {
   2: [exampleDelay, exampleDelay, exampleDelay],
-  3: [3600, 3200, 2700, 740, 740, 740, 740, 5100],
+  // Print five pictures, then leave the full reply in view for two seconds.
+  3: [settleDelay + 3600, 3200, 2700, 740, 740, 740, 740, 5100],
   4: [2100, 2000, 3000, 3500, 2200, 3400, 8300, ...ambientMixes.map((m) => m.dwell)],
 };
 

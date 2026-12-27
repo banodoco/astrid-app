@@ -500,7 +500,10 @@ export function useJourneyDirector(
   }, [root, holdExample, liveEdit]);
   useEffect(() => {
     if (section === 5) return;
-    if (!settled || !playing || section === 1) {
+    // The lake prints start immediately, including while the editor
+    // moves into place. Count that time once, on both entry and Replay.
+    const printing = section === 3 && step === 0 && !reduced && ready;
+    if ((!settled && !printing) || !playing || section === 1) {
       countdown.current = null;
       return;
     }
@@ -514,7 +517,7 @@ export function useJourneyDirector(
     return runCountdown(countdown, key, duration, () => {
       if (current.current === section) setStep({ advance: section });
     });
-  }, [section, step, stopped, playing, settled, reduced, take]);
+  }, [section, step, stopped, playing, settled, reduced, take, ready]);
 
   useLayoutEffect(() => {
     const target = focused.current;

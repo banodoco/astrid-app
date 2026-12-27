@@ -17,6 +17,9 @@ export const CHECKOUT_LANE = [
   // Builds an installed effect with explicitly selected Agent/Runtime roots,
   // then exercises their real browser transport and the open editor renderer.
   'src/tools/video-editor/runtime/runtimePackRefresh.integration.test.ts',
+  // Installs an ordinary source renderer pack and proves a canonical save,
+  // mixed world export, and the real editor copy action against that same host.
+  'src/tools/video-editor/compositions/RendererPack.integration.test.ts',
 ];
 
 /**

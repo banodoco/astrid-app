@@ -124,6 +124,18 @@ async function stablePlayerProjection(page: import('@playwright/test').Page): Pr
   });
 }
 test.describe('desktop player projection', () => {
+  // Keep the real editor, both directions, decoded media and normal navigation.
+  // Match the dedicated Vision trace while it samples the player. The unrelated
+  // planet iframe shares WebKit's main thread and has its own integration tests.
+  const held = new WeakMap<import('@playwright/test').Page, () => void>();
+  test.beforeEach(async ({ page }) => {
+    const gate = new Promise<void>(resolve => { held.set(page, resolve); });
+    await page.route('**/living-planet/**', async route => {
+      await gate;
+      try { await route.continue(); } catch (error) { if (!page.isClosed()) throw error; }
+    });
+  });
+  test.afterEach(({ page }) => { held.get(page)?.(); held.delete(page); });
   test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
   for (const audience of ['app', 'agent']) {
     test(`player projection stays steady on scrolled ${audience} return`, async ({ page, feed }, info) => {
@@ -179,7 +191,8 @@ test.describe('desktop player projection', () => {
         expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
         await page.evaluate(() => {
           const state = window as unknown as { playerReturn: { frames: (PlayerProjection & { source: string })[]; done: boolean } };
-          const trace = state.playerReturn = { frames: [], done: false };
+          state.playerReturn = { frames: [], done: false };
+          const trace = state.playerReturn;
           let finishedFrames = 0, frame = 0;
           const read = (source: string) => {
             const home = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
@@ -230,7 +243,7 @@ test.describe('desktop player projection', () => {
 // media/readiness, navigation, or any overflow/scroll implementation.
 test.describe('landscape tablet visible viewport', () => {
   test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 2,
-    screen: { width: 1180, height: 820 }, viewport: { width: 1180, height: 700 } });
+    contextOptions: { screen: { width: 1180, height: 820 } }, viewport: { width: 1180, height: 700 } });
   for (const audience of ['app', 'agent']) {
     test(`Home has no toolbar-sized tail on ${audience} return`, async ({ page, feed }, info) => {
       test.setTimeout(180000);
@@ -289,7 +302,8 @@ test.describe('landscape tablet visible viewport', () => {
         expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
         await page.evaluate(() => {
           const w = window as unknown as { landscapeReturn: { frames: { y: number; top: number; overflow: number }[]; done: boolean } };
-          const trace = w.landscapeReturn = { frames: [], done: false };
+          w.landscapeReturn = { frames: [], done: false };
+          const trace = w.landscapeReturn;
           let finished = 0;
           const started = performance.now();
           const read = () => {

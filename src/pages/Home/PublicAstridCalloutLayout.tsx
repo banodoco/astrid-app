@@ -71,6 +71,7 @@ interface Snapshot {
   boxes: DOMRect[];
   curves: number[][];
   content: HTMLElement[][];
+  conversation?: DOMRect;
   /** Static copies of each card and its connector, for a slot that fades in place instead of moving. */
   cardCopies: HTMLElement[];
   connectorCopies: SVGGElement[];
@@ -94,6 +95,21 @@ function primeRetractedCurve(curve: number[]) {
   return [curve[0], curve[1], curve[2], curve[3], curve[4], curve[5], curve[6] + dx * progress, curve[7] + dy * progress];
 }
 
+// The new subject starts closed, but the old note may still be open or
+// halfway through folding. Keep its actual contents in the remaining
+// space while the heading changes. A second press can carry this same
+// inert layer through another reversal.
+function keepClosingNote(card: HTMLElement, previous: HTMLElement) {
+  const prior = previous.querySelector<HTMLElement>('.astrid-closing-note');
+  const body = prior ?? previous.querySelector<HTMLElement>('.astrid-callout-body-inner');
+  if (!body) return null;
+  body.className = 'astrid-closing-note';
+  body.setAttribute('inert', '');
+  body.setAttribute('aria-hidden', 'true');
+  card.append(body);
+  return body;
+}
+
 /** Capture before React changes audience attributes/layout; a layout-effect cleanup is too late.
  * Persistent slots let interrupted switches start from the actual currently painted geometry. */
 export class PublicAstridCalloutLayout extends Component<Props> {
@@ -104,13 +120,16 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   // The phone keeps the editor fixed. Grow the real conversation from the
   // same corner as the launcher and reverse the live animation on a second tap.
   private fold: Animation | null = null;
+  private footer: Animation | null = null;
   private clearFold = () => {
+    this.footer?.cancel();
+    this.footer = null;
     this.fold?.cancel();
     this.fold = null;
     this.root.current?.closest('.astrid-public-site')?.removeAttribute('data-phone-fold');
   };
 
-  private foldConversation(root: HTMLElement) {
+  private foldConversation(root: HTMLElement, previous?: DOMRect) {
     if (this.fold) {
       this.fold.reverse();
       return;
@@ -138,6 +157,17 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       duration: PHONE_FOLD_MS, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
       direction: this.props.audience === 'app' ? 'reverse' : 'normal',
     });
+    // The full conversation now includes the request again. Begin at
+    // the exact crop visible under the old note. Its footer can finish
+    // unfolding even if a second tap reverses the trip to the launcher.
+    if (previous && previous.height < box.height - 1) {
+      const offset = (previous.top - box.top) / scale;
+      const hidden = (box.height - previous.height) / (open * scale);
+      this.footer = card.animate([
+        { translate: `0 ${offset}px`, clipPath: `inset(0 0 ${hidden}px 0 round 14px)` },
+        { translate: '0 0', clipPath: 'inset(0 0 0 0 round 14px)' },
+      ], { duration: 260, easing: 'cubic-bezier(.4, 0, .35, 1)', composite: 'add' });
+    }
     this.fold = fold;
     fold.onfinish = () => { if (this.fold === fold) this.clearFold(); };
   }
@@ -175,6 +205,9 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       epoch,
       origin,
       boxes: cards.map(card => card.getBoundingClientRect()),
+      conversation: phone && previous.audience === 'agent'
+        ? root.closest('.astrid-public-site')?.querySelector('.astrid-chat-surface')?.getBoundingClientRect()
+        : undefined,
       cardCopies: cards.map(card => card.cloneNode(true) as HTMLElement),
       connectorCopies: [...root.querySelectorAll<SVGPathElement>(CONNECTOR_PATHS)]
         .map(path => path.parentElement!.cloneNode(true) as SVGGElement),
@@ -228,7 +261,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       card.style.removeProperty('height');
       for (const property of ['left', 'top', 'right', 'bottom']) card.style.removeProperty(property);
     });
-    this.root.current?.querySelectorAll('.astrid-callout-outgoing, [data-callout-ghost]').forEach(layer => layer.remove());
+    this.root.current?.querySelectorAll('.astrid-callout-outgoing, .astrid-closing-note, [data-callout-ghost]').forEach(layer => layer.remove());
     this.root.current?.querySelectorAll<HTMLElement>('article > .astrid-callout-content').forEach(layer => layer.style.removeProperty('width'));
     this.root.current?.querySelectorAll<SVGCircleElement>('.astrid-callout-ping').forEach((ping) => {
       ping.removeAttribute('data-astrid-reconnect-pulse');
@@ -258,7 +291,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     // so App -> Agent pairs Effects -> Community, Models -> Tools, Timeline -> Workflows, and the reverse
     // keeps the established Agent -> App path.
     const phone = typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
-    if (phone) this.foldConversation(root);
+    if (phone) this.foldConversation(root, snapshot.conversation);
     // Phone chips keep their place both ways: left stays left (Effects <-> Community), right stays right
     // (Timeline <-> Workflows), and the bottom chip stays below (Models <-> Tools).
     const sourceOrder = previous.audience === 'app' && this.props.audience === 'agent'
@@ -378,7 +411,11 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       // produces a one-frame jump on the third card. The final CSS layout stays authoritative,
       // while transform carries the card from its old box to the new one.
       const dx = from.left - to.left;
-      const dy = from.top - to.top;
+      const note = phone && from.height > to.height + .5
+        ? keepClosingNote(card, snapshot.cardCopies[sourceOrder[index]])
+        : null;
+      const lift = note && isLowerPhoneLabel(card.dataset.callout) ? from.height - to.height : 0;
+      const dy = from.top - to.top + lift;
       const frame = (box: DOMRect, transform: string) => ({
         transform,
         translate: '0 0',
@@ -396,7 +433,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       // Prime the captured FLIP frame synchronously. Without this, a reversal can
       // expose the destination layout for one commit before WAAPI applies frame 0.
       card.style.setProperty('transform', `translate(${dx}px, ${dy}px)`);
-      card.style.setProperty('translate', '0 0');
+      card.style.setProperty('translate', lift ? `0 ${-lift}px` : '0 0');
       card.style.setProperty('width', `${from.width}px`);
       card.style.setProperty('height', `${from.height}px`);
       const animation = card.animate([
@@ -405,6 +442,12 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       ], {
         duration: CALLOUT_MOVE_MS, easing: 'cubic-bezier(.4, 0, .2, 1)',
       });
+      // Height and vertical offset share the shorter disclosure clock.
+      // Width and horizontal motion keep the ordinary 720 ms handoff.
+      const close = note && card.animate([
+        { height: `${from.height}px`, translate: `0 ${-lift}px` },
+        { height: `${to.height}px`, translate: '0 0' },
+      ], { duration: 205, easing: 'cubic-bezier(.22, .61, .36, 1)', fill: 'both' });
       animation.onfinish = () => {
         // A reversal replaces the move; late callbacks must not settle the new transition.
         if (!this.animations.includes(animation)) return;
@@ -415,6 +458,8 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         card.style.removeProperty('height');
         for (const property of ['left', 'top', 'right', 'bottom']) card.style.removeProperty(property);
         content.style.removeProperty('width');
+        close?.cancel();
+        note?.remove();
         outgoing.remove();
       };
       // Roll each label through its slot with the sentence below the editor.
@@ -425,10 +470,15 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         const motion = { duration: PHONE_TITLE_SWAP_MS, easing: 'cubic-bezier(.44, 0, .2, 1)' };
         // Clip any earlier roll at the edge where it was interrupted. Its
         // translated copy must not reappear from behind the new label.
-        outgoing.style.height = `${to.height}px`;
+        if (lift) {
+          outgoing.style.top = 'auto';
+          outgoing.style.bottom = '0';
+        }
+        outgoing.style.height = lift ? 'var(--astrid-phone-chip)' : `${to.height}px`;
         outgoing.style.overflow = 'clip';
         return [
           animation,
+          ...(close ? [close] : []),
           label.animate([{ translate: `0 ${rise}px` }, { translate: '0 0' }], motion),
           outgoing.animate([{ translate: '0 0' }, { translate: `0 ${-rise}px` }], { ...motion, fill: 'forwards' }),
         ];

@@ -2521,11 +2521,8 @@ test('phone notes make room for both speakers and keep the close button under th
 
   await tap();
   await expect(tools).toHaveAttribute('aria-expanded', 'true');
-  await expect.soft(request).toBeHidden({ timeout: 1500 });
-  await expect
-    .configure({ soft: true })
-    .poll(positions, { timeout: 1500 })
-    .toEqual({ y: box.y, separate: true, legible: true });
+  await expect(request).toBeHidden();
+  await expect.poll(positions).toEqual({ y: box.y, separate: true, legible: true });
   await tap();
   await expect(tools).toHaveAttribute('aria-expanded', 'false');
   await expect(request).toBeVisible();
@@ -2550,4 +2547,29 @@ test('phone notes make room for both speakers and keep the close button under th
     await expect(control(id)).toHaveAttribute('aria-expanded', 'false');
     await expect(request).toBeVisible();
   }
+
+  // Jump directly from an open note to the other view. The heading
+  // should still be attached to the bottom edge on the first new frame.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await tools.focus();
+  await page.keyboard.press('Enter');
+  await expect(request).toBeHidden();
+  const handoff = await tools.evaluate(async (button) => {
+    const bottom = button.getBoundingClientRect().bottom;
+    const chat = document.querySelector('.astrid-chat-surface')!;
+    const start = chat.getBoundingClientRect().top;
+    document.querySelector<HTMLButtonElement>('.astrid-audience-switch [data-audience="app"]')!.click();
+    // Read the first committed pose. A busy browser can already be
+    // halfway to the launcher by the next animation frame.
+    await Promise.resolve();
+    const next = document.querySelector('article[data-callout="models"] .astrid-callout-toggle')!;
+    return {
+      drift: Math.abs(next.getBoundingClientRect().bottom - bottom),
+      start: Math.abs(chat.getBoundingClientRect().top - start),
+    };
+  });
+  expect(handoff.drift).toBeLessThan(1);
+  expect(handoff.start).toBeLessThan(0.5);
+  await expect(page.locator('.astrid-callout-outgoing')).toHaveCount(0);
+  await expect(page.locator('.astrid-callout-body[inert]')).toHaveCount(3);
 });

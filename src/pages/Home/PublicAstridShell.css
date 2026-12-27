@@ -2254,7 +2254,7 @@
     transition-delay: 0s;
   }
   .astrid-callout-body-inner { min-height: 0; overflow: hidden; }
-  .astrid-callout-body-inner > p {
+  :is(.astrid-callout-body-inner, .astrid-closing-note) > p {
     margin: 0;
     padding: 0 11px 9px;
     font-size: 12px;
@@ -2267,8 +2267,20 @@
     flex-direction: column-reverse;
     --astrid-note-start: 7px;
   }
-  .astrid-callout[data-callout="models"] p { padding-block: 12px 3px; }
-  .astrid-callout[data-callout="tools"] p { padding-bottom: 4px; line-height: 1.28; text-align: center; text-wrap: balance; }
+  /* An interrupted note belongs to its old subject until the fold ends.
+     Keep the new heading against the edge where it was pressed. */
+  .astrid-closing-note {
+    position: absolute;
+    inset: var(--astrid-phone-chip) 0 0;
+    overflow: clip;
+    pointer-events: none;
+  }
+  .astrid-callout:is([data-callout="tools"], [data-callout="models"]):has(> .astrid-closing-note) {
+    & > .astrid-callout-content { position: absolute; bottom: 0; left: 0; }
+    & > .astrid-closing-note { inset-block: 0 var(--astrid-phone-chip); }
+  }
+  .astrid-callout:is([data-callout="tools"], [data-callout="models"]) p:only-child { padding-block: 12px 3px; }
+  .astrid-callout .astrid-integration-logos + p { padding-bottom: 4px; line-height: 1.28; text-align: center; text-wrap: balance; }
   .astrid-callout-body-inner > * {
     translate: 0 var(--astrid-note-start, -9px);
     transition: translate 260ms cubic-bezier(.22, .61, .36, 1);

@@ -377,7 +377,9 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
           <ScrollText size={15} className="j-pocket" />
           {chapter === 4 ? 'Transcript & score' : 'Transcript'}
         </summary>
-        <div className="j-transcript">
+        {/* The sticky Close button is also the keyboard entry to the transcript.
+            Firefox otherwise inserts an extra tab stop only on longer chapters. */}
+        <div className="j-transcript" tabIndex={-1}>
           <div className="j-log-head j-pocket">
             <strong>{chapters[chapter - 2][0]}</strong>
             <button type="button" onClick={closeTranscript} aria-label="Close transcript">

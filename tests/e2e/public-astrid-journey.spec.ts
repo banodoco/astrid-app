@@ -811,7 +811,15 @@ test('keyboard traversal reaches each transcript and returns to the hero', async
       const transcript = page.locator('#' + id + ' details');
       await expect(transcript).toHaveJSProperty('open', true);
       await page.keyboard.press('Tab');
-      await expect(transcript.getByRole('button', { name: 'Close transcript' })).toBeFocused();
+      const close = transcript.getByRole('button', { name: 'Close transcript' });
+      await expect(close).toBeFocused();
+      const sheet = transcript.locator('.j-transcript');
+      if (await sheet.evaluate((el) => el.scrollHeight > el.clientHeight + 1)) {
+        await page.keyboard.press('PageDown');
+        await expect.poll(() => sheet.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        await expect(close).toBeInViewport({ ratio: 0.99 });
+        expect(await page.evaluate(() => scrollY)).toBe(origin);
+      }
       await page.keyboard.press('Escape');
       await expect(transcript).toHaveJSProperty('open', false);
       await expect(summary).toBeFocused();

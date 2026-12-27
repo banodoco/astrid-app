@@ -3358,14 +3358,16 @@ test('M2 mixed editing: accepted pointer move and rename survive lost ACK, reloa
   expect(position(independent.data.canonical_document, seed3.appClipId)).toBe(to);
   await expectImmutableClosure(harness, seed3, independent);
   await expectAgentRevision(astrid, harness, seed3, pinOf(independent).revision_id);
-  // REVIEW (#345): R13 showed the undo refusal inline only. R14 also opens the conflict dialog.
-  const conflict = page.getByRole('alertdialog', { name: CONFLICT_TITLE });
-  const useLatest = conflict.getByRole('button', { name: 'Use latest version' });
-  await expect(conflict).toBeVisible();
-  await expect(useLatest).toBeVisible();
-  await expect(conflict.getByRole('button', { name: 'Keep my changes' })).toBeVisible();
-  await useLatest.click();
-  await expect(conflict).toHaveCount(0, CEILING);
+  // The rejected inverse cannot be replayed against the new head. Only discard-to-latest
+  // is safe here. Ordinary save conflicts still exercise the two-choice dialog separately.
+  const refusedUndo = page.getByRole('alert').filter({ hasText: 'Undo could not be applied because the timeline changed.' });
+  await expect(refusedUndo).toBeVisible();
+  await expect(page.getByRole('alertdialog', { name: CONFLICT_TITLE })).toHaveCount(0);
+  await expect(refusedUndo.getByRole('button')).toHaveCount(1);
+  const discard = refusedUndo.getByRole('button', { name: 'Discard', exact: true });
+  await expect(discard).toBeEnabled();
+  await discard.click();
+  await expect(refusedUndo).toHaveCount(0, CEILING);
   await expect(firstTrackName(page)).toHaveValue(trackLabel);
   await expect(page.locator('[data-track-id="f2-mixed-independent"]')).toBeVisible();
   await expectOpaqueDataKept(harness, seed3);
@@ -3373,7 +3375,7 @@ test('M2 mixed editing: accepted pointer move and rename survive lost ACK, reloa
   journey.facts = { ...journey.facts, acceptedMove: pinOf(move), acceptedRename: pinOf(rename),
     retainedOwner: kept.ownerId, retryKey: wire.posts[0].key, refusedUndo: { status: 409, reason: 'intervening_write' }, renderer: 'not started' };
   await sniff.expectClean(page, seed3.timelineId);
-  expect(wire.observed, 'Use latest version sends no commit POST').toHaveLength(observedBeforeUndo + 1);
+  expect(wire.observed, 'Discarding the refused undo sends no commit POST').toHaveLength(observedBeforeUndo + 1);
 });
 
 // Separate worker seed: the original seven cases retain their ordinary fixture and bodies.

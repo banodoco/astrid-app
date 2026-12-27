@@ -7,12 +7,16 @@ import { createPublicAstridSkySession } from './publicAstridSkySession';
 
 let frames: Map<number, FrameRequestCallback>;
 let sequence: number;
+let frameTime: number;
 const contexts = new Map<HTMLCanvasElement, { createImageData: ReturnType<typeof vi.fn>; putImageData: ReturnType<typeof vi.fn> }>();
 
 function paint() {
   const pending = [...frames.values()];
   frames.clear();
-  act(() => pending.forEach((callback) => callback(performance.now())));
+  // A paint advances the parallax clock even when the test holds timers still.
+  // Every callback on one frame receives the same timestamp, as in a browser.
+  frameTime = Math.max(frameTime + 1000 / 60, performance.now());
+  act(() => pending.forEach((callback) => callback(frameTime)));
 }
 function settle() {
   for (let count = 0; frames.size && count < 250; count += 1) paint();
@@ -39,6 +43,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   frames = new Map();
   sequence = 0;
+  frameTime = performance.now();
   contexts.clear();
   vi.stubGlobal('innerWidth', 100);
   vi.stubGlobal('innerHeight', 60);

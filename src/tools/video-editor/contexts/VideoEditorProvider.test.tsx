@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { defineExtension } from '@astrid/editor-sdk';
 import type { AstridExtension, ExtensionContext, DisposeHandle, ProjectObjectMetadata, ProjectObjectStorage, TimelineOps } from '@astrid/editor-sdk';
-import { LIVE_SCENE_CLIP_TYPE_ID, THREEJS_LIVE_EDITOR_EXTENSION_ID, LIVE_SCENE_IMPORT_COMMAND_ID, threejsLiveEditorExtension } from '@astrid/packs/rendering/ui/threejs-live-editor/extension';
+import { LIVE_SCENE_CLIP_TYPE_ID, THREEJS_LIVE_EDITOR_EXTENSION_ID, LIVE_SCENE_IMPORT_COMMAND_ID, threejsLiveEditorExtension } from '@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension';
 import { commandExtension } from '@/examples/command-extension';
 import { flagshipLocalExtension } from '@/tools/video-editor/examples/extensions/flagship-local/index';
 import { useAddToVideoEditor } from '@/domains/media-lightbox/hooks/useAddToVideoEditor';

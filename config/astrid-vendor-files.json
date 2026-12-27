@@ -54,6 +54,13 @@
         ".ts",
         ".tsx"
       ]
+    },
+    {
+      "path": "astrid/packs/threejs_worlds/ui",
+      "extensions": [
+        ".ts",
+        ".tsx"
+      ]
     }
   ],
   "files": [

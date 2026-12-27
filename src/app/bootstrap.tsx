@@ -1,3 +1,4 @@
+import type { LocalReferenceSelection } from '@/integrations/runtime/localReferenceMount.ts';
 import { initializeLoggerRuntime, reactProfilerOnRender } from '@/shared/lib/logger';
 import { applyAppTheme, appThemeDarkness, readStoredAppThemeTime } from '@/shared/hooks/core/useAppTheme';
 import { registerDebugGlobals } from '@/shared/lib/debug/debugConfig';
@@ -111,12 +112,39 @@ export function initializeAppEnvironment(): void {
 }
 
 export function renderApp(rootElement: HTMLElement): void {
+  renderView(rootElement);
+}
+
+// Only the trusted local product presenter calls this after its managed approval.
+// The preview configuration can veto a different view. It never issues a grant.
+export async function renderApprovedLocalEditor(rootElement: HTMLElement, selection: LocalReferenceSelection) {
+  const { runtimeOrigin } = await import('@/integrations/runtime/connection.ts');
+  const { initializeWorkspaceRuntimeIdentity } = await import('@/integrations/runtime/client.ts');
+  const { localWorkspaceProxyOrigin } = await import('@/integrations/runtime/workspaceRuntimeConfig.ts');
+  const { expectedIdentity, localReferenceScope } = selection;
+  if (runtimeOrigin() || window.location.origin !== 'http://127.0.0.1:5180'
+    || localReferenceScope.origin !== window.location.origin
+    || !/^[0-9a-f]{32}$/.test(localReferenceScope.mountId)) {
+    throw new Error('The local editor is unavailable for this view');
+  }
+  const startup = await initializeWorkspaceRuntimeIdentity();
+  if (!startup || localWorkspaceProxyOrigin(startup) !== localReferenceScope.origin
+    || expectedIdentity.actorId !== startup.actorId || expectedIdentity.realmId !== startup.realmId
+    || expectedIdentity.runtimeInstanceId !== startup.runtimeInstanceId) {
+    throw new Error('The selected editor no longer matches this workspace');
+  }
+  return renderView(rootElement, selection);
+}
+
+function renderView(rootElement: HTMLElement, localReferenceSelection?: LocalReferenceSelection) {
   initializeAppEnvironment();
-  createRoot(rootElement).render(
+  const root = createRoot(rootElement);
+  root.render(
     <AppErrorBoundary>
       <Profiler id="Root" onRender={reactProfilerOnRender}>
-        <App />
+        <App localReferenceSelection={localReferenceSelection} />
       </Profiler>
     </AppErrorBoundary>
   );
+  return () => root.unmount();
 }

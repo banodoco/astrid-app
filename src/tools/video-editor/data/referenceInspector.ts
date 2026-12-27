@@ -12,7 +12,10 @@ export type ReferenceEdit = ReferenceTarget & { request_id: string } & (
   | { reset?: false; value: number; provider: string; selection_revision: string;
       as_reference?: boolean; replace_provider?: boolean }
 );
-export interface ReferenceTransport {
+interface ReferenceMediaLookup {
+  resolveMediaKinds?(digests: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, string>>;
+}
+export interface ReferenceTransport extends ReferenceMediaLookup {
   preview(input: ReferencePreview): Promise<unknown>;
   edit(input: ReferenceEdit): Promise<unknown>;
 }
@@ -28,7 +31,7 @@ export type Offer = {
 export type Refusal = { kind: 'moved' | 'refused'; message: string };
 export type EditOutcome = Refusal | { kind: 'unknown' | 'read-failed' | 'unchanged' }
   | { kind: 'accepted'; publicationId: string; revisionId: string };
-export interface ReferenceInspector {
+export interface ReferenceInspector extends ReferenceMediaLookup {
   preview(input: ReferencePreview): Promise<{ kind: 'preview'; offer: Offer } | Refusal>;
   edit(input: ReferenceEdit): Promise<EditOutcome>;
 }

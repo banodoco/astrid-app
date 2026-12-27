@@ -164,6 +164,28 @@ const choose = async (value: string) =>
   fireEvent.change(await screen.findByRole('combobox'), { target: { value } });
 
 describe('reference strength controls', () => {
+  it('discovers unplaced plan inputs without inventing media kinds or combining placements', async () => {
+    const { props, preview, edit } = inspector();
+    const media = 'sha256:' + 'a'.repeat(64);
+    const resolveMediaKinds = vi.fn(async () => new Map([[media, 'image']]));
+    const inputs = [
+      { input_id: 'actor', media, use: 'look' }, { input_id: 'street', media, use: 'look' },
+      { input_id: 'start', media, use: 'start' }, { input_id: 'unknown', media: 'untrusted', use: 'look' },
+    ];
+    render(<ShotPlanCard {...props} plan={{ version: 2, inputs }}
+      references={{ ...props.references, resolveMediaKinds }} occurrences={[]} />);
+    await screen.findByRole('button', { name: /street · image/ });
+    expect(screen.getByRole('button', { name: /actor · image/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /start ·|unknown ·/ })).toBeNull();
+    expect(resolveMediaKinds).toHaveBeenCalledOnce();
+    expect(resolveMediaKinds).toHaveBeenCalledWith([media], expect.any(AbortSignal));
+    expect(preview).not.toHaveBeenCalled();
+    expect(edit).not.toHaveBeenCalled();
+    selectInput(/street · image/);
+    await screen.findByRole('combobox');
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ input_id: 'street', component: 'image' }));
+  });
+
   it('uses the schema slider commit boundary for a keyboard adjustment', async () => {
     const { props, edit } = inspector({ ...available, saved: stored });
     render(<ShotPlanCard {...props} />);

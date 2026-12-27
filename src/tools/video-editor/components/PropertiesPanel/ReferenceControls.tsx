@@ -21,14 +21,36 @@ const schema: StandardSchema = {
 const button = 'rounded border px-2 py-1 hover:bg-muted disabled:opacity-50';
 const hardRoles = new Set(['source', 'mask', 'start', 'end', 'keyframe']);
 
-function targets({ inputs, occurrenceId, revision }: Props, saved: SavedReferences | null) {
+function usePlanMediaKinds({ client, inputs, revision }: Props) {
+  const lookup = client?.resolveMediaKinds;
+  const key = Array.from(new Set(inputs.flatMap(({ input, material }) => (
+    !material?.kind && !hardRoles.has(String(input.use)) && typeof input.media === 'string'
+      && /^sha256:[a-f0-9]{64}$/.test(input.media) ? [input.media] : []
+  )))).join(',');
+  const [result, setResult] = useState<{
+    lookup: typeof lookup; key: string; revision: string; types: ReadonlyMap<string, string>;
+  }>();
+  useEffect(() => {
+    if (!lookup || !key || !revision) return;
+    const controller = new AbortController();
+    void lookup(key.split(','), controller.signal).then(types => {
+      if (!controller.signal.aborted) setResult({ lookup, key, revision, types });
+    }).catch(() => { /* An unknown media kind cannot authorize a new target. */ });
+    return () => controller.abort();
+  }, [key, lookup, revision]);
+  return result && result.lookup === lookup && result.key === key && result.revision === revision
+    ? result.types : undefined;
+}
+
+function targets({ inputs, occurrenceId, revision }: Props, saved: SavedReferences | null,
+  types?: ReadonlyMap<string, string>) {
   const result: ReferencePreview[] = [];
   for (const { input, material } of inputs) {
     const id = input.input_id;
     if (!identifier(id) || inputs.filter((item) => item.input.input_id === id).length !== 1) continue;
     const guide = input.use === 'motion' || input.use === 'layout';
     const components = new Set<ReferenceComponent>();
-    const kind = material?.kind?.split('/')[0];
+    const kind = material?.kind?.split('/')[0] || (identifier(input.media) && types?.get(input.media));
     if (identifier(input.media) && !hardRoles.has(String(input.use)) && component(kind) && (!guide || kind === 'video')) {
       components.add(kind);
       if (kind === 'video') components.add('soundtrack');
@@ -49,7 +71,7 @@ const valueFor = (saved: SavedReferences | null, target: ReferencePreview) =>
 export function ReferenceControls(props: Props) {
   const { client, refresh } = props;
   const saved = Array.isArray(props.controls) ? readSaved(props.controls[0]) : null;
-  const available = targets(props, saved);
+  const available = targets(props, saved, usePlanMediaKinds(props));
   const [selected, setSelected] = useState<ReferencePreview>();
   const [locked, setLocked] = useState(false);
   if (!available.length) return null;

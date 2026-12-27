@@ -1,3 +1,4 @@
+import type { LocalReferenceSelection } from '@/integrations/runtime/localReferenceMount.ts';
 import React, { Suspense } from 'react';
 import { useApplyDarkModeTheme } from '@/app/hooks/useApplyDarkModeTheme';
 import { BrowserRouter } from 'react-router-dom';
@@ -28,7 +29,9 @@ const LazyRenderTelemetryOverlay = React.lazy(async () => {
   return { default: module.RenderTelemetryOverlay };
 });
 
-const AppInternalContent: React.FC = () => {
+type ViewProps = { localReferenceSelection?: LocalReferenceSelection };
+
+const AppInternalContent: React.FC<ViewProps> = ({ localReferenceSelection }) => {
   const { selectedProjectId } = useProjectSelectionContext();
   const { setLastAffectedShotId } = useLastAffectedShot();
   const addImageToShotMutation = useAddImageToShot();
@@ -63,7 +66,7 @@ const AppInternalContent: React.FC = () => {
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
-        <AppRoutes />
+        <AppRoutes localReferenceSelection={localReferenceSelection} />
         {isRenderBudgetRuntimeEnabled() ? (
           <Suspense fallback={null}>
             <LazyRenderTelemetryOverlay />
@@ -76,11 +79,11 @@ const AppInternalContent: React.FC = () => {
   );
 };
 
-export function App() {
+export function App({ localReferenceSelection }: ViewProps = {}) {
   return (
     <BrowserRouter>
       <AppProviders>
-        <AppInternalContent />
+        <AppInternalContent localReferenceSelection={localReferenceSelection} />
       </AppProviders>
     </BrowserRouter>
   );

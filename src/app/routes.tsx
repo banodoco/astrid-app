@@ -1,3 +1,4 @@
+import type { LocalReferenceSelection } from '@/integrations/runtime/localReferenceMount.ts';
 import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import ArtPage from '@/pages/ArtPage';
@@ -37,7 +38,9 @@ const LazyLoadingFallback = () => (
 
 export function AppRoutes({
   homeDocumentReplacement,
+  localReferenceSelection,
 }: {
+  localReferenceSelection?: LocalReferenceSelection;
   homeDocumentReplacement?: (url: string) => void;
 } = {}) {
   return (
@@ -102,7 +105,7 @@ export function AppRoutes({
           path="/tools/video-editor"
           element={(
             <ToolLaunchBoundary toolId={TOOL_IDS.VIDEO_EDITOR}>
-              <ToolErrorBoundary toolName="Video Editor"><VideoEditorPage /></ToolErrorBoundary>
+              <ToolErrorBoundary toolName="Video Editor"><VideoEditorPage localReferenceSelection={localReferenceSelection} /></ToolErrorBoundary>
             </ToolLaunchBoundary>
           )}
         />

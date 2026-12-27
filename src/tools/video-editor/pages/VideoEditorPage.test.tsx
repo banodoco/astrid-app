@@ -25,6 +25,7 @@ import VideoEditorPage, {
 } from "@/tools/video-editor/pages/VideoEditorPage.tsx";
 import {
   AstridRuntimeClient,
+  initializeWorkspaceRuntimeIdentity,
   RUNTIME_CLIENT_SCOPES,
   RuntimeAuthenticationError,
   RuntimeCompatibilityError,
@@ -567,6 +568,7 @@ const SELECTED_AT = "2026-09-11T00:00:00Z";
  * the page publish the open project instead of keeping a browser copy.
  */
 function stubRuntimeSelection(openProjectId: string | null = null) {
+  let selectedProjectId = openProjectId;
   const fixture = runtimeFixture();
   const writes: string[] = [];
   const reads: string[] = [];
@@ -605,15 +607,15 @@ function stubRuntimeSelection(openProjectId: string | null = null) {
       const path = url.pathname.slice("/api/runtime".length) + url.search;
       if (path === "/v1/projects/selection") {
         if ((init?.method ?? "GET") === "PUT") {
-          open = JSON.parse(
+          selectedProjectId = JSON.parse(
             new TextDecoder().decode(init?.body as Uint8Array),
           ).project;
-          writes.push(open!);
-          return Response.json({ data: selection(open!), receipt: {} });
+          writes.push(selectedProjectId!);
+          return Response.json({ data: selection(selectedProjectId!), receipt: {} });
         }
         reads.push(url.search);
-        return open
-          ? Response.json(selection(open))
+        return selectedProjectId
+          ? Response.json(selection(selectedProjectId))
           : Response.json(
               { code: "not_found", message: "no project is selected" },
               { status: 404 },
@@ -628,7 +630,7 @@ function stubRuntimeSelection(openProjectId: string | null = null) {
       return new Response(new Uint8Array(reply.body), reply);
     }),
   );
-  return { reads, writes, openProject: () => open };
+  return { reads, writes, openProject: () => selectedProjectId };
 }
 
 function renderPage(initialEntry: string, withChatScope = false) {
@@ -945,7 +947,11 @@ async function flushL04() {
 describe("VideoEditorPage", () => {
   const originalDEV = import.meta.env.DEV;
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    // The local proxy identity is cached for the lifetime of this page. Bind it
+    // before unrelated tests install a fetch stub with no workspace config.
+    stubRuntimeSelection();
+    await initializeWorkspaceRuntimeIdentity();
     // Node's jsdom environment can expose window without an available storage origin.
     Object.defineProperty(window, "localStorage", {
       configurable: true,
@@ -1146,7 +1152,8 @@ describe("VideoEditorPage", () => {
         timelineId: null,
       }),
     );
-    // The page reads the selection from the Runtime and keeps no browser copy of its own.
+    // Wait for the debounced Runtime publication, not just the chat render.
+    await waitFor(() => expect(runtime.openProject()).toBe("runtime-p2"), { timeout: 3000 });
     expect(runtime.reads.length).toBeGreaterThan(0);
     expect(runtime.writes).not.toContain("runtime-p1");
     expect(window.localStorage.getItem(RETIRED_PROJECT_KEY)).toBeNull();

@@ -435,11 +435,16 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   useLayoutEffect(() => { setOpenId(null); }, [audience, phone]);
   useEffect(() => {
     if (!openId) return undefined;
-    const onPointerDown = (event: PointerEvent) => {
+    // A scroll can begin on the editor. Wait for a completed tap before
+    // closing the note. A cancelled gesture should leave it in place.
+    const onClick = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || !event.target.closest('.astrid-callout')) setOpenId(null);
     };
     const card = cardRefs.current.get(openId);
     const onFocusIn = (event: FocusEvent) => {
+      // The preview takes focus on a press inside the note's plain text.
+      // Let the click choose what to do when that press is released.
+      if (event.target === stageRef.current) return;
       if (event.target instanceof Node && !card?.contains(event.target)) setOpenId(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -451,14 +456,14 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       setOpenId(null);
     };
     document.addEventListener('focusin', onFocusIn);
-    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('click', onClick);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('click', onClick);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [openId]);
+  }, [openId, stageRef]);
 
   // Connectors, plus the flat App controls that must follow tilted surfaces: the
   // transport rides the player, and the agent launcher sits on the conversation
@@ -1115,7 +1120,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
                 {callout.id === 'tools' && <IntegrationLinks />}
-                <p>{callout.phoneBody ?? callout.body}</p>
+                {/* A real focus target keeps a touch on the text from being
+                    redirected to the nearby close button. Skip it on Tab. */}
+                <p tabIndex={-1}>{callout.phoneBody ?? callout.body}</p>
               </div>
             </div>
           </div>

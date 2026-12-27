@@ -2196,6 +2196,8 @@
   /* Titles scale with the screen so the half-width chips never cut theirs off. */
   .astrid-callout h2 { font-size: clamp(10.5px, 3.45vw, 13.5px); line-height: 1.2; }
   .astrid-callout-toggle {
+    position: relative;
+    z-index: 1;
     display: flex;
     width: 100%;
     min-height: var(--astrid-phone-chip);
@@ -2213,6 +2215,13 @@
     text-align: left;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+  }
+  /* Keep the same space for the example. Reach 22px on either side of
+     the centre of the plus, with a pixel for rounding on each edge. */
+  .astrid-callout-toggle::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - 46px) / 2) 0;
   }
   .astrid-callout-toggle > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .astrid-callout-toggle:focus-visible {

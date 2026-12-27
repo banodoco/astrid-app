@@ -720,6 +720,25 @@ describe('bounded stage passes', () => {
   });
 });
 
+it('keeps a phone note open through a scroll or a press on its text', () => {
+  phone = true;
+  const view = render(<Stage audience="agent" />);
+  const button = document.querySelector<HTMLButtonElement>('article[data-callout="tools"] button')!;
+  const note = document.querySelector('article[data-callout="tools"] p')!;
+  const stage = view.getByTestId('stage');
+  fireEvent.click(button);
+  fireEvent.pointerDown(stage, { pointerType: 'touch' });
+  fireEvent.pointerCancel(stage, { pointerType: 'touch' });
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+
+  fireEvent.pointerDown(note);
+  fireEvent.focusIn(stage);
+  fireEvent.click(note);
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(stage);
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+});
+
 it('returns Escape to its phone button and closes the note when focus moves on', () => {
   phone = true;
   render(<Stage audience="agent" />);

@@ -2489,6 +2489,56 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     .toEqual({ separate: true, onEdge: true });
 });
 
+test('a tap near a phone note never switches the whole page to App', async ({ page, hasTouch }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home?experience=agent');
+  const stage = page.locator('.astrid-editor-stage');
+  await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 60000 });
+  const button = stage.locator('article[data-callout="tools"] .astrid-callout-toggle');
+  const background = await stage.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + 6;
+    const y = rect.top + rect.height / 2;
+    const target = document.elementFromPoint(x, y);
+    if (!el.contains(target) || target?.closest('a, button, .astrid-callout, .astrid-chat-surface')) {
+      throw new Error('Expected to touch the receded editor');
+    }
+    return { x, y };
+  });
+  const edges = () =>
+    button.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [-21.5, 21.5].map((dy) =>
+        el.contains(document.elementFromPoint(r.right - 16, r.top + r.height / 2 + dy)),
+      );
+    });
+  expect.soft(await edges()).toEqual([true, true]);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  expect.soft(await edges()).toEqual([true, true]);
+  const copy = stage.locator('article[data-callout="tools"] p');
+  await copy.click();
+  await expect(stage).toHaveAttribute('data-audience', 'agent');
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  if (hasTouch) {
+    // A mobile browser can move the click to a nearby close button
+    // even if the tap lands in the middle of a line of type.
+    const line = (await copy.boundingBox())!;
+    await page.touchscreen.tap(Math.round(line.x + line.width / 2), Math.round(line.y + line.height / 2));
+  }
+  await expect(stage).toHaveAttribute('data-audience', 'agent');
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  // The first background tap closes the note. Only a second tap brings
+  // the editor forward. Dragging a finger to scroll generates no click.
+  const touch = () => page.mouse.click(background.x, background.y);
+  await touch();
+  await expect(stage).toHaveAttribute('data-audience', 'agent');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await touch();
+  await expect(stage).toHaveAttribute('data-audience', 'app');
+});
+
 test('phone notes make room for both speakers and keep the close button under the finger', async ({
   page,
 }) => {

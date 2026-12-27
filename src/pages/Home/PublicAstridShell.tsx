@@ -690,11 +690,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
 
   // In Agent, the editor recedes behind the conversation; clicking that background brings App forward.
   // Keyboard users switch with the App/Agent toggle beside the hero copy.
-  // Anywhere on the stage switches back, the receded panels included, except the conversation and the
-  // labels. Labels ignore the pointer (clicks fall through to the stage), so test where they are drawn.
+  // A phone tap outside a note dismisses it first. On desktop the labels
+  // pass events through, so also test the area where each one is drawn.
   const returnToAppFromStage = (x: number, y: number, target: Element, stage: HTMLElement) => {
     if (!atHero || stateRef.current.audience !== 'agent') return;
-    if (target.closest('.astrid-chat-surface, .astrid-editor-load-failure, button, a')) return;
+    if (target.closest('.astrid-chat-surface, .astrid-editor-load-failure, .astrid-callout, button, a')) return;
+    if (stage.querySelector('.astrid-callout[data-open="true"]')) return;
     if ([...stage.querySelectorAll('.astrid-callout')].some((label) => drawnAt(label, x, y))) return;
     updateState({ audience: 'app' });
   };

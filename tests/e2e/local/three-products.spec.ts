@@ -1528,14 +1528,32 @@ async function expectAgentRevision(astrid: AstridCli, harness: DirectHarness, se
     '--project', seed.projectSlug, '--revision-id', revision, '--json']);
   expect(shown.ok, JSON.stringify(shown)).toBe(true);
   expect(shown.data?.summary.revision_id).toBe(revision);
-  const visualized = await astrid.json<{ outputs: { inspection: { revision_id: string }; evidence_kind: string;
-    render_requested: boolean; artifacts: { md: { object_id: string } } } }>(['timelines', 'visualize', seed.timelineId,
-    '--project', seed.projectSlug, '--revision-id', revision, '--mode', 'inputs', '--format', 'md', '--json']);
-  expect(visualized.ok, JSON.stringify(visualized)).toBe(true);
-  const outputs = visualized.data!.outputs;
+  // The visualization CLI captures composed frames, even with --format md.
+  // This case needs the Agent's authenticated, render-free timeline.view operation.
+  const view = await astrid.python(['-c', String.raw`
+import json, sys
+from astrid.sdk.client import AstridClient
+
+project, timeline, revision = sys.argv[1:]
+with AstridClient.open_from_launcher(start_pack_host=False, client_name="three-products-view") as client:
+    view = client.timelines._typed("create_timeline_view", project, timeline,
+                                   options={"revision_id": revision, "formats": ["md"]})
+    if not view.ok:
+        raise RuntimeError(str(view.error))
+    print(json.dumps(view.data))
+`, harness.seed.projectId, seed.timelineId, revision]);
+  const outputs = JSON.parse(view.stdout.trim().split('\n').pop()!) as {
+    inspection: { project_id: string; timeline_id: string; revision_id: string };
+    evidence_kind: string;
+    render_requested: boolean;
+    artifacts: { md: { object_id: string; media_type: string; status: string } };
+  };
+  expect(outputs.inspection.project_id).toBe(harness.seed.projectId);
+  expect(outputs.inspection.timeline_id).toBe(seed.timelineId);
   expect(outputs.inspection.revision_id).toBe(revision);
   expect(outputs.evidence_kind).toBe('declared_inputs');
   expect(outputs.render_requested).toBe(false);
+  expect(outputs.artifacts.md).toMatchObject({ status: 'available', media_type: 'text/markdown' });
   const artifact = await harness.runtimeFetch(`/v1/objects/${encodeURIComponent(outputs.artifacts.md.object_id)}`);
   expect(artifact.status).toBe(200);
   const markdown = await artifact.text();
@@ -3340,14 +3358,16 @@ test('M2 mixed editing: accepted pointer move and rename survive lost ACK, reloa
   expect(position(independent.data.canonical_document, seed3.appClipId)).toBe(to);
   await expectImmutableClosure(harness, seed3, independent);
   await expectAgentRevision(astrid, harness, seed3, pinOf(independent).revision_id);
-  // REVIEW (#345): R13 showed the undo refusal inline only. R14 also opens the conflict dialog.
-  const conflict = page.getByRole('alertdialog', { name: CONFLICT_TITLE });
-  const useLatest = conflict.getByRole('button', { name: 'Use latest version' });
-  await expect(conflict).toBeVisible();
-  await expect(useLatest).toBeVisible();
-  await expect(conflict.getByRole('button', { name: 'Keep my changes' })).toBeVisible();
-  await useLatest.click();
-  await expect(conflict).toHaveCount(0, CEILING);
+  // The rejected inverse cannot be replayed against the new head. Only discard-to-latest
+  // is safe here. Ordinary save conflicts still exercise the two-choice dialog separately.
+  const refusedUndo = page.getByRole('alert').filter({ hasText: 'Undo could not be applied because the timeline changed.' });
+  await expect(refusedUndo).toBeVisible();
+  await expect(page.getByRole('alertdialog', { name: CONFLICT_TITLE })).toHaveCount(0);
+  await expect(refusedUndo.getByRole('button')).toHaveCount(1);
+  const discard = refusedUndo.getByRole('button', { name: 'Discard', exact: true });
+  await expect(discard).toBeEnabled();
+  await discard.click();
+  await expect(refusedUndo).toHaveCount(0, CEILING);
   await expect(firstTrackName(page)).toHaveValue(trackLabel);
   await expect(page.locator('[data-track-id="f2-mixed-independent"]')).toBeVisible();
   await expectOpaqueDataKept(harness, seed3);
@@ -3355,7 +3375,7 @@ test('M2 mixed editing: accepted pointer move and rename survive lost ACK, reloa
   journey.facts = { ...journey.facts, acceptedMove: pinOf(move), acceptedRename: pinOf(rename),
     retainedOwner: kept.ownerId, retryKey: wire.posts[0].key, refusedUndo: { status: 409, reason: 'intervening_write' }, renderer: 'not started' };
   await sniff.expectClean(page, seed3.timelineId);
-  expect(wire.observed, 'Use latest version sends no commit POST').toHaveLength(observedBeforeUndo + 1);
+  expect(wire.observed, 'Discarding the refused undo sends no commit POST').toHaveLength(observedBeforeUndo + 1);
 });
 
 // Separate worker seed: the original seven cases retain their ordinary fixture and bodies.

@@ -169,6 +169,7 @@ export class RuntimeDataProvider implements DataProvider {
     },
   };
   readonly shotComposition: ShotCompositionPort = {
+    referenceInspector: (projectId, timelineId) => this.client.localReferenceInspector(projectId, timelineId),
     getSourceFrameThumbnailUrl: async (request) => {
       const descriptor = await this.client.getSourceFrameThumbnail(
         request.projectId,
@@ -1113,9 +1114,9 @@ export class RuntimeDataProvider implements DataProvider {
   }
 
   async saveTimeline(
-    timelineId: string,
-    config: TimelineConfig,
-    expectedVersion: number,
+    _timelineId: string,
+    _config: TimelineConfig,
+    _expectedVersion: number,
     _registry?: AssetRegistry,
     _bundle?: TimelineBundleEnvelope | null,
   ): Promise<number> {

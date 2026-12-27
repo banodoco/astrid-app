@@ -82,6 +82,54 @@ describe('usePollSync helpers', () => {
     }
   });
 
+  it.each([
+    { version: 3, advance: false, accepted: true },
+    { version: 1, advance: false, accepted: false },
+    { version: 3, advance: true, accepted: false },
+  ])('handles a Reset to an identical revision with a new publication ($version, $advance)',
+  async ({ version, advance, accepted }) => {
+    const head = { projectId: 'project', timelineId: 'timeline', headRevisionId: 'r1', headPublicationId: 'p1' };
+    const config = createDefaultTimelineConfig();
+    const registry = { assets: {} };
+    const headRevisionRef = { current: head };
+    const mounted = await buildTimelineData(config, registry, undefined, 1, undefined, head);
+    const polled = await buildTimelineData(config, registry, undefined, version, undefined, { ...head, headPublicationId: 'p3' });
+    expect(polled.stableSignature).toBe(mounted.stableSignature);
+    const commitData = vi.fn();
+    const provider: DataProvider = {
+      loadTimeline: vi.fn(), saveTimeline: vi.fn(), saveTimelineAtHead: vi.fn(),
+      loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn(),
+    };
+    const hook = renderHook(() => usePollSync({
+      queries: { timelineQuery: { data: polled, isLoading: false }, assetRegistryQuery: { data: undefined } },
+      provider,
+      commitData,
+      dataRef: { current: mounted },
+      selectedClipIdRef: { current: null },
+      selectedTrackIdRef: { current: null },
+      editSeqRef: { current: 0 },
+      pendingOpsRef: { current: 0 },
+      savedSeqRef: { current: 0 },
+      configVersionRef: { current: mounted.configVersion },
+      headRevisionRef,
+      lastSavedSignatureRef: { current: mounted.stableSignature },
+      isSavingRef: { current: false },
+      interactionStateRef: { current: createInteractionState() },
+    }));
+    try {
+      if (advance) headRevisionRef.current = { ...head, headPublicationId: 'p4' };
+      if (!accepted) {
+        await new Promise(resolve => window.setTimeout(resolve, 10));
+        expect(commitData).not.toHaveBeenCalled();
+        return;
+      }
+      await vi.waitFor(() => expect(commitData).toHaveBeenCalledWith(polled,
+        { save: false, skipHistory: true, updateLastSavedSignature: true }));
+    } finally {
+      hook.unmount();
+    }
+  });
+
   it('does not adopt a remote update checked while the recovery draft banner is active', async () => {
     const provider: DataProvider = {
       loadTimeline: vi.fn(),

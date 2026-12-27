@@ -60,6 +60,7 @@ export interface VideoEditorProjectHost {
 }
 
 export interface VideoEditorShotsHost {
+  referenceInspector?: import('../data/referenceInspector.ts').ReferenceInspector | null;
   shots: Shot[] | undefined;
   isLoading: boolean;
   error: Error | null;

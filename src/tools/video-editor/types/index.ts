@@ -635,6 +635,7 @@ export type ResolvedTimelineClip = TimelineClip & {
 };
 
 export type ResolvedTimelineConfig = {
+  meta?: Record<string, unknown>;
   output: TimelineOutput;
   tracks: TrackDefinition[];
   clips: ResolvedTimelineClip[];

@@ -41,6 +41,48 @@ async function expectWorkflowRoute(page: Page) {
     .toBeLessThan(1.25);
 }
 
+test('a direct return from Vision brings the phone switch back in reach with its heading', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=app#vision');
+  const root = page.locator(main);
+  await expect(root).toHaveAttribute('data-journey', '5', { timeout: 60000 });
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const button = root.locator('.astrid-audience-switch button[data-audience="agent"]').first();
+  const result = await button.evaluate(async (control) => {
+    const site = control.closest('main')!;
+    const bar = control.closest('.astrid-audience-switch')!;
+    const title = site.querySelector('h1')!;
+    const start = performance.now();
+    let missed = 0;
+    let visible = 0;
+    scrollTo({ top: 0, behavior: 'instant' });
+    do {
+      await new Promise<void>((done) => requestAnimationFrame(() => done()));
+      if (site.dataset.journey !== '1') continue;
+      const rect = control.getBoundingClientRect();
+      if (rect.bottom > innerHeight || rect.top < 0) continue;
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      visible++;
+      if (!control.contains(document.elementFromPoint(x, y))) missed++;
+      if (visible >= 3 && !bar.getAnimations().length) break;
+    } while (performance.now() - start < 5000);
+    const transition = (el: Element) => getComputedStyle(el).transitionProperty;
+    return { visible, missed, switchMove: transition(bar), titleMove: transition(title) };
+  });
+  expect(result.visible).toBeGreaterThan(0);
+  expect(result.missed).toBe(0);
+  expect(result.switchMove).toContain('translate');
+  expect(result.titleMove).toContain('translate');
+  await button.click();
+  await expect(root).toHaveAttribute('data-audience', 'agent');
+});
+
 test('phone playback keeps its frame and the reduced-motion hero fits after returning', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

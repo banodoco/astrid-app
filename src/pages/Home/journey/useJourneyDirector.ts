@@ -340,7 +340,8 @@ export function useJourneyDirector(
       measure();
     });
     if (line) observer.observe(line);
-    observer.observe(root.current);
+    // The pinned edge changes the page height. Watch its inputs only,
+    // or WebKit has to deliver the resulting page resize in the same pass.
     if (grid) observer.observe(grid);
     sections.forEach((section) => observer.observe(section));
     window.addEventListener('scroll', queue, { passive: true });

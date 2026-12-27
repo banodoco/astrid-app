@@ -1,4 +1,4 @@
-import type { LocalReferenceSelection } from '@/integrations/runtime/localReferenceMount.ts';
+import type { LocalReferenceOwner, LocalReferenceSelection } from '@/integrations/runtime/localReferenceMount.ts';
 import { initializeLoggerRuntime, reactProfilerOnRender } from '@/shared/lib/logger';
 import { applyAppTheme, appThemeDarkness, readStoredAppThemeTime } from '@/shared/hooks/core/useAppTheme';
 import { registerDebugGlobals } from '@/shared/lib/debug/debugConfig';
@@ -117,11 +117,21 @@ export function renderApp(rootElement: HTMLElement): void {
 
 // Only the trusted local product presenter calls this after its managed approval.
 // The preview configuration can veto a different view. It never issues a grant.
-export async function renderApprovedLocalEditor(rootElement: HTMLElement, selection: LocalReferenceSelection) {
+export async function renderApprovedLocalEditor(
+  rootElement: HTMLElement, selection: LocalReferenceSelection, owner: LocalReferenceOwner,
+) {
+  if (!owner || !(owner.closed instanceof AbortSignal) || owner.closed.aborted || typeof owner.withdraw !== 'function') {
+    throw new Error('An active local editor owner is required');
+  }
+  const lifetime = Object.freeze({ closed: owner.closed, withdraw: owner.withdraw.bind(owner) });
+  const approved = Object.freeze({
+    expectedIdentity: Object.freeze({ ...selection.expectedIdentity }),
+    localReferenceScope: Object.freeze({ ...selection.localReferenceScope }),
+  });
   const { runtimeOrigin } = await import('@/integrations/runtime/connection.ts');
   const { initializeWorkspaceRuntimeIdentity } = await import('@/integrations/runtime/client.ts');
   const { localWorkspaceProxyOrigin } = await import('@/integrations/runtime/workspaceRuntimeConfig.ts');
-  const { expectedIdentity, localReferenceScope } = selection;
+  const { expectedIdentity, localReferenceScope } = approved;
   if (runtimeOrigin() || window.location.origin !== 'http://127.0.0.1:5180'
     || localReferenceScope.origin !== window.location.origin
     || !/^[0-9a-f]{32}$/.test(localReferenceScope.mountId)) {
@@ -133,7 +143,15 @@ export async function renderApprovedLocalEditor(rootElement: HTMLElement, select
     || expectedIdentity.runtimeInstanceId !== startup.runtimeInstanceId) {
     throw new Error('The selected editor no longer matches this workspace');
   }
-  return renderView(rootElement, selection);
+  const { bindLocalReferenceWithdrawal } = await import('@/integrations/runtime/localReferenceMount.ts');
+  const release = bindLocalReferenceWithdrawal(approved, lifetime);
+  try {
+    const close = renderView(rootElement, approved);
+    return () => { release(); close(); };
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 function renderView(rootElement: HTMLElement, localReferenceSelection?: LocalReferenceSelection) {

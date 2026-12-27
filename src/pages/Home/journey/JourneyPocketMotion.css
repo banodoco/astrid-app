@@ -60,7 +60,9 @@
     .j-story {
       --j-sheet-close: 210ms;
     }
-    .j-controls details::details-content {
+    /* Delay hiding the paper on close only. On opening, WebKit can
+       otherwise paint the controls before accepting focus on them. */
+    .j-controls details:not([open])::details-content {
       transition: content-visibility var(--j-sheet-close) allow-discrete;
     }
     .j-controls details .j-transcript {

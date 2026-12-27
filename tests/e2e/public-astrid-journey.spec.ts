@@ -1470,7 +1470,7 @@ test('same-page browser history returns from the first chapter to the hero', asy
   await expect(page.locator(main)).toHaveAttribute('data-journey', '2');
 });
 
-async function openEditTranscript(page: Page) {
+async function openEditChapter(page: Page) {
   await page.goto('/home#edit');
   // The compact transcript and desktop column share the same live timeline.
   await expect(page.locator(main)).toHaveAttribute('data-journey', '4', { timeout: 60_000 });
@@ -1481,6 +1481,11 @@ async function openEditTranscript(page: Page) {
   const edit = page.locator('#edit');
   await expect(edit.locator('audio')).toHaveCount(0);
   await expect(edit.locator('summary')).toHaveText('Transcript & score');
+  return edit;
+}
+
+async function openEditTranscript(page: Page) {
+  const edit = await openEditChapter(page);
   await edit.locator('summary').click();
   await expect(edit.locator('details')).toHaveJSProperty('open', true);
   await expect(edit.getByRole('button', { name: /Play from start/ })).toBeVisible();
@@ -1557,11 +1562,24 @@ test('compare the edits on one live timeline without moving its sources or loadi
 
 test('the score hands a keyboard cue to the native transport and follows a paused seek', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const edit = await openEditTranscript(page);
+  const edit = await openEditChapter(page);
   const audio = edit.locator('audio');
   const head = page.locator('.j-score-head');
   const cue = edit.getByRole('button', { name: /beat at 19 seconds/ });
-  await cue.focus();
+  // Request focus as soon as the cue mounts. WebKit could still hide the
+  // open sheet for a frame, leaving Enter on the disclosure instead.
+  await edit.locator('details').evaluate((details) => {
+    const observer = new MutationObserver(() => {
+      const firstCue = details.querySelector<HTMLButtonElement>('button[aria-label*="beat at 19 seconds"]');
+      if (!firstCue) return;
+      observer.disconnect();
+      firstCue.focus();
+    });
+    observer.observe(details, { childList: true, subtree: true });
+  });
+  await edit.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(cue).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(audio).toBeFocused();
   await expect(audio).toHaveJSProperty('paused', false);

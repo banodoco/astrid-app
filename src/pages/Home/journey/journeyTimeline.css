@@ -171,31 +171,6 @@
   }
 }
 
-/* Embed five 160 × 90 previews with the page. A late or unavailable
-   poster still leaves the same shoreline in the tray and on the timeline. */
-.astrid-public-site[data-journey] {
-  & :is(.j-shot[data-shot='1'], [data-action-id='lake-01']) {
-    --j-shot: url('/astrid/journey/lake-01-wide.webp');
-    --j-lake-preview: url('./lake-previews/01.webp?inline');
-  }
-  & :is(.j-shot[data-shot='2'], [data-action-id='lake-02']) {
-    --j-shot: url('/astrid/journey/lake-02-wide.webp');
-    --j-lake-preview: url('./lake-previews/02.webp?inline');
-  }
-  & :is(.j-shot[data-shot='3'], [data-action-id='lake-03']) {
-    --j-shot: url('/astrid/journey/lake-03-wide.webp');
-    --j-lake-preview: url('./lake-previews/03.webp?inline');
-  }
-  & :is(.j-shot[data-shot='4'], [data-action-id='lake-04']) {
-    --j-shot: url('/astrid/journey/lake-04-wide.webp');
-    --j-lake-preview: url('./lake-previews/04.webp?inline');
-  }
-  & :is(.j-shot[data-shot='5'], [data-action-id='lake-05']) {
-    --j-shot: url('/astrid/journey/lake-05-wide.webp');
-    --j-lake-preview: url('./lake-previews/05.webp?inline');
-  }
-}
-
 /* The source row uses wide posters at these thumbnail proportions. The
    imported clips themselves remain portrait in both the registry and tray. */
 .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))

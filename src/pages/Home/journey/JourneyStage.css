@@ -323,6 +323,32 @@
 }
 /* Both dimensions interpolate from the wide frame to the portrait.
    Container units keep the crop correct even on a short landscape screen. */
+/* Keep these 160 × 90 fallbacks with the tray. On a direct visit the
+   lazy editor and its timeline stylesheet may still be loading. The same
+   shoreline appears in the tray and its Source cell if a poster fails. */
+.astrid-public-site[data-journey] {
+  & :is(.j-shot[data-shot='1'], [data-action-id='lake-01']) {
+    --j-shot: url('/astrid/journey/lake-01-wide.webp');
+    --j-lake-preview: url('./lake-previews/01.webp?inline');
+  }
+  & :is(.j-shot[data-shot='2'], [data-action-id='lake-02']) {
+    --j-shot: url('/astrid/journey/lake-02-wide.webp');
+    --j-lake-preview: url('./lake-previews/02.webp?inline');
+  }
+  & :is(.j-shot[data-shot='3'], [data-action-id='lake-03']) {
+    --j-shot: url('/astrid/journey/lake-03-wide.webp');
+    --j-lake-preview: url('./lake-previews/03.webp?inline');
+  }
+  & :is(.j-shot[data-shot='4'], [data-action-id='lake-04']) {
+    --j-shot: url('/astrid/journey/lake-04-wide.webp');
+    --j-lake-preview: url('./lake-previews/04.webp?inline');
+  }
+  & :is(.j-shot[data-shot='5'], [data-action-id='lake-05']) {
+    --j-shot: url('/astrid/journey/lake-05-wide.webp');
+    --j-lake-preview: url('./lake-previews/05.webp?inline');
+  }
+}
+
 .j-frame {
   display: grid;
   place-items: center;

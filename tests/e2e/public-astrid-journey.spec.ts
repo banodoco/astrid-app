@@ -1822,11 +1822,25 @@ test('the five lake previews survive missing stills and recover on return', asyn
     blocked.add(pathname);
     return route.fulfill({ status: 503, body: 'Temporarily unavailable' });
   });
-  await page.goto('/home#generate');
+  // A direct visit renders the gallery before it has an editor. Hold the
+  // separate editor module and its stylesheet until the backups have decoded.
+  const lazyEditor = /\/PublicAstridMountedEditor(?:\.tsx|-[\w-]+\.(?:js|css))(?:\?.*)?$/;
+  let releaseEditor!: () => void;
+  let waiting = false;
+  const gate = new Promise<void>((resolve) => {
+    releaseEditor = resolve;
+  });
+  await page.route(lazyEditor, async (route) => {
+    waiting = true;
+    await gate;
+    await route.continue();
+  });
+  await page.goto('/home#generate', { waitUntil: 'domcontentloaded' });
   const shots = page.locator('.j-shot .j-image');
   const originals = shots.locator('img:not(.j-shot-mink)');
   await expect(shots).toHaveCount(5, { timeout: 60000 });
   await expect.poll(() => blocked.size).toBe(10);
+  await expect.poll(() => waiting).toBe(true);
   // There must be a different decodable landscape behind each missing
   // image. Check the real fallback bytes, including the timeline's row.
   await expect(shots.locator('img:not(.j-shot-mink):visible')).toHaveCount(0);
@@ -1834,7 +1848,13 @@ test('the five lake previews survive missing stills and recover on return', asyn
     items.map((item) => getComputedStyle(item).backgroundImage),
   );
   expect(new Set(pictures).size).toBe(5);
-  for (const picture of pictures) expect(picture).toContain('data:image/webp');
+  // Vite serves source assets at their own URLs. The built site must
+  // include the fallbacks in the stylesheet, with no second request.
+  const dev = (await page.locator('script[src*="/@vite/client"]').count()) > 0;
+  pictures.forEach((picture, i) => {
+    if (dev) expect(picture).toContain(`/journey/lake-previews/0${i + 1}.webp?inline`);
+    else expect(picture).toContain('data:image/webp');
+  });
   expect(
     await page.evaluate(
       async (images) =>
@@ -1849,6 +1869,10 @@ test('the five lake previews survive missing stills and recover on return', asyn
       pictures,
     ),
   ).toEqual([160, 160, 160, 160, 160]);
+  releaseEditor();
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
 
   await go(page, 'edit', 4, 'fragment');
   const sources = page.locator('.astrid-timeline-surface [data-action-id^="lake-"]');

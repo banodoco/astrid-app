@@ -71,6 +71,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0, 0.2],
     side: 'right',
     phoneTitle: 'Open knowledge',
+    phoneBody: 'Astrid can use tips shared by other editors.',
     // On phones: straight down onto the top edge of the conversation window, above Astrid's avatar.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface [data-conversation-presentation] > div:first-child',
@@ -84,6 +85,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0, 0.68],
     side: 'right',
     phoneTitle: 'Agent workflows',
+    phoneBody: 'Reuse a plan for tasks like timing an edit.',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface .justify-end > .rounded-2xl',
@@ -97,9 +99,9 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [1, 0.42],
     side: 'left',
     phoneTitle: 'Leverage open source tools',
+    phoneBody: 'Use these or connect your own.',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
-    // the conversation and turns in to Astrid's reply, which stays clear of the chip when it unfolds
-    // upwards over the result and composer.
+    // the conversation and turns in to Astrid's reply as the footer tucks away.
     phoneSide: 'left',
     phoneTarget: '.astrid-chat-surface .justify-start > .rounded-2xl',
     phoneAt: [0, 0.6],
@@ -176,6 +178,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     // it rises from the label hanging below the timeline to the launcher's lower edge.
     phoneAt: [0, 0.5],
     phoneTitle: 'Your agent runs local models',
+    phoneBody: 'Astrid sets up the model and runs it on your machine.',
     tabletSide: 'top',
     tabletAt: [0.5, 1],
     side: 'bottom',
@@ -435,11 +438,24 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element) || !event.target.closest('.astrid-callout')) setOpenId(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpenId(null); };
+    const card = cardRefs.current.get(openId);
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !card?.contains(event.target)) setOpenId(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      // Return from an integration link before its list becomes inert.
+      if (card?.contains(document.activeElement)) {
+        card.querySelector<HTMLButtonElement>('.astrid-callout-toggle')?.focus({ preventScroll: true });
+      }
+      setOpenId(null);
+    };
+    document.addEventListener('focusin', onFocusIn);
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [openId]);
@@ -1096,7 +1112,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
                 <span className="astrid-callout-toggle-icon" aria-hidden="true" />
               </button>
             </h2>
-            <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`}>
+            <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
                 {callout.id === 'tools' && <IntegrationLinks />}
                 <p>{callout.phoneBody ?? callout.body}</p>

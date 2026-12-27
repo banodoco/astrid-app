@@ -2488,3 +2488,66 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     )
     .toEqual({ separate: true, onEdge: true });
 });
+
+test('phone notes make room for both speakers and keep the close button under the finger', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const control = (id: string) => page.locator(`article[data-callout="${id}"] .astrid-callout-toggle`);
+  const tools = control('tools');
+  const box = (await tools.boundingBox())!;
+  const tap = () => page.mouse.click(box.x + box.width - 16, box.y + box.height / 2);
+  const request = page.locator('.astrid-next');
+  const positions = () =>
+    page.evaluate(() => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const card = rect('.astrid-callout[data-open="true"]');
+      const chat = rect('.astrid-chat-surface');
+      const button = rect('article[data-callout="tools"] .astrid-callout-toggle');
+      const words = [...document.querySelectorAll('.astrid-callout .astrid-integration-logos span')].map(
+        (node) => node.getBoundingClientRect(),
+      );
+      return {
+        y: button.y,
+        separate: card.bottom < chat.top || chat.bottom < card.top,
+        legible: words.length === 4 && words.slice(1).every((word, i) => word.left > words[i].right),
+      };
+    });
+
+  await tap();
+  await expect(tools).toHaveAttribute('aria-expanded', 'true');
+  await expect.soft(request).toBeHidden({ timeout: 1500 });
+  await expect
+    .configure({ soft: true })
+    .poll(positions, { timeout: 1500 })
+    .toEqual({ y: box.y, separate: true, legible: true });
+  await tap();
+  await expect(tools).toHaveAttribute('aria-expanded', 'false');
+  await expect(request).toBeVisible();
+
+  await tools.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'ComfyUI on GitHub' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeFocused();
+  await expect(tools).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Tab');
+  await expect(control('workflows')).toBeFocused();
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const id of ['workflows', 'community']) {
+    await control(id).focus();
+    await page.keyboard.press('Enter');
+    await expect(control(id)).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(async () => (await positions()).separate).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(control(id)).toHaveAttribute('aria-expanded', 'false');
+    await expect(request).toBeVisible();
+  }
+});

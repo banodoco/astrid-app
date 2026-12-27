@@ -720,6 +720,26 @@ describe('bounded stage passes', () => {
   });
 });
 
+it('returns Escape to its phone button and closes the note when focus moves on', () => {
+  phone = true;
+  render(<Stage audience="agent" />);
+  const button = document.querySelector<HTMLButtonElement>('article[data-callout="tools"] button')!;
+  const link = document.querySelector<HTMLAnchorElement>('article[data-callout="tools"] a')!;
+  const other = document.querySelector<HTMLButtonElement>('article[data-callout="community"] button')!;
+  fireEvent.click(button);
+  act(() => link.focus());
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.keyDown(link, { key: 'Escape' });
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(link.closest('.astrid-callout-body')).toHaveAttribute('inert');
+  fireEvent.click(button);
+  expect(link.closest('.astrid-callout-body')).not.toHaveAttribute('inert');
+  act(() => other.focus());
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(other).toHaveFocus();
+});
+
 // Keep slot and connector identity, but not an unrelated subject's disclosure.
 it('owns mobile disclosure content by subject across audience changes', () => {
   phone = true;

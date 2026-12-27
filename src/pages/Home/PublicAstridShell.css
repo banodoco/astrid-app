@@ -2181,13 +2181,17 @@
   .astrid-callout:is([data-callout="timeline"], [data-callout="workflows"]) { top: var(--astrid-phone-gap); right: 12px; }
   .astrid-callout:is([data-callout="models"], [data-callout="tools"]) { bottom: var(--astrid-phone-gap); left: 12px; }
   /* The launcher hangs over the right edge of the timeline by 16px.
-     Leave the full corner clear even on a wide, short phone. Both chips
-     use the same measure while the lower label changes hands. */
+     Keep the full corner clear even on a wide, short phone. On narrow
+     phones give Tools enough room for four individually named links. */
   .astrid-callout:is([data-callout="models"], [data-callout="tools"]) {
     --astrid-launcher-room: max(72px, 100% * var(--astrid-phone-inset-ratio) + 40px);
     --astrid-callout-width: calc(100% - 24px - var(--astrid-launcher-room));
   }
-  .astrid-callout[data-callout="tools"] { left: calc(12px + var(--astrid-launcher-room) / 2); }
+  .astrid-callout[data-callout="tools"] {
+    --astrid-tools-room: clamp(0px, 100% - 266px, var(--astrid-launcher-room));
+    --astrid-callout-width: calc(100% - 24px - var(--astrid-tools-room));
+    left: calc(12px + var(--astrid-tools-room) / 2);
+  }
   .astrid-callout[data-open="true"] { z-index: 2; }
   /* Titles scale with the screen so the half-width chips never cut theirs off. */
   .astrid-callout h2 { font-size: clamp(10.5px, 3.45vw, 13.5px); line-height: 1.2; }
@@ -2211,7 +2215,11 @@
     -webkit-tap-highlight-color: transparent;
   }
   .astrid-callout-toggle > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .astrid-callout-toggle:focus-visible { outline: 2px solid #a94714; outline-offset: 2px; }
+  .astrid-callout-toggle:focus-visible {
+    outline: 2px solid color-mix(in oklab, #a94714, #f28a4e calc(var(--astrid-dusk, 0) * 100%));
+    outline-offset: -3px;
+    border-radius: 10px;
+  }
   .astrid-callout[data-layout-moving] .astrid-callout-toggle { overflow: clip; }
   .astrid-callout-outgoing .astrid-callout-toggle-icon { visibility: hidden; }
   /* A plus that turns into a close mark. */
@@ -2252,8 +2260,17 @@
     font-size: 12px;
     line-height: 1.35;
   }
+  /* The bottom button stays under the thumb. Unfold above it and keep
+     the links after the button in keyboard order. */
+  .astrid-callout:is([data-callout="tools"], [data-callout="models"]) > .astrid-callout-content {
+    display: flex;
+    flex-direction: column-reverse;
+    --astrid-note-start: 7px;
+  }
+  .astrid-callout[data-callout="models"] p { padding-block: 12px 3px; }
+  .astrid-callout[data-callout="tools"] p { padding-bottom: 4px; line-height: 1.28; text-align: center; text-wrap: balance; }
   .astrid-callout-body-inner > * {
-    translate: 0 -9px;
+    translate: 0 var(--astrid-note-start, -9px);
     transition: translate 260ms cubic-bezier(.22, .61, .36, 1);
   }
   .astrid-callout[data-open="true"] .astrid-callout-body-inner > * { translate: 0; }
@@ -2363,7 +2380,12 @@
    a stable layout and the lower label travels with its connector. */
 @media (max-width: 640px) {
   /* The unfolded Tools chip: the four integrations in one row, logos over names. */
-  .astrid-integration-logos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin: 0; padding: 0 9px 7px; }
+  .astrid-integration-logos {
+    grid-template-columns: minmax(44px, 1fr) minmax(44px, 1fr) minmax(65px, 1.38fr) minmax(46px, 1fr);
+    gap: 4px;
+    margin: 0;
+    padding: 9px 7px 5px;
+  }
   .astrid-integration-logos a { gap: 3px; min-height: 46px; padding: 0; font-size: 10px; letter-spacing: -.02em; }
   .astrid-integration-logos span { white-space: nowrap; overflow-wrap: normal; }
   .astrid-integration-logos img { width: 28px; height: 28px; }
@@ -2474,6 +2496,38 @@
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-example-result { border: 0; background: transparent; padding: 0 2px; }
   .astrid-public-site .astrid-inspector-surface .astrid-public-inspector-delete { display: none; }
   .astrid-public-site[data-audience="agent"] :is(.astrid-player-surface, .astrid-inspector-surface, .astrid-timeline-surface) { opacity: .38; }
+  /* An open note shares the available space with the exchange. Fold the
+     result and request into the reply and centre the two speakers in the
+     remaining room. The note can open from either rail. */
+  .astrid-public-site[data-audience="agent"][data-journey="1"]:not([data-phone-fold]) .astrid-editor-stage {
+    & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
+      display: grid;
+      grid-template-rows: 1fr;
+      overflow: clip;
+    }
+    & .astrid-conversation-footer { min-height: 0; }
+    &:has(.astrid-callout[data-open="true"]) {
+      & .astrid-chat-surface { translate: 0 42px; }
+      & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
+        grid-template-rows: 0fr;
+        padding-block: 0;
+        border-top-width: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+    }
+    &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface { translate: 0 -54px; }
+    @media (prefers-reduced-motion: no-preference) {
+      --astrid-note-roll: 260ms cubic-bezier(.22, .61, .36, 1);
+      & .astrid-chat-surface { transition: translate var(--astrid-note-roll); }
+      & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
+        transition: grid-template-rows var(--astrid-note-roll), padding-block var(--astrid-note-roll), visibility 0s;
+      }
+      &:has(.astrid-callout[data-open="true"]) .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
+        transition-delay: 0s, 0s, 260ms;
+      }
+    }
+  }
   /* Borrow a little space from the rails before wrapping either
      speaker under the result. Keep the entire request tappable. */
   @media (max-width: 360px), (max-height: 700px) {
@@ -2599,7 +2653,6 @@
   .astrid-audience-switch button { padding-inline: 12px; }
   .astrid-brand { gap: 5px; }
   .astrid-callout[data-callout="models"] { --astrid-callout-width: calc(100% - 24px - 56px); }
-  .astrid-callout[data-callout="tools"] { --astrid-callout-width: calc(100% - 24px - 56px); left: 40px; }
 }
 
 /* Agent pose of the inspector: a uniform scale and move of its App box, never a different layout box.

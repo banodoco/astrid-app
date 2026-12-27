@@ -21,7 +21,8 @@ function runtimeFetch(config: unknown, runtime = live) {
         : new Response(JSON.stringify(config), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     const body = path === '/api/runtime/v1/health'
-      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: runtime.runtimeInstanceId }
+      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST,
+          runtime_instance_id: runtime.runtimeInstanceId, runtime_session_id: `session-${runtime.runtimeInstanceId}` }
       : path === '/api/runtime/v1/handshake'
         ? { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, actor_id: runtime.actorId, realm_id: runtime.realmId, session_id: 'test', scopes, capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }
         : path === '/api/runtime/v1/projects'
@@ -67,25 +68,65 @@ describe('workspace Runtime launch binding', () => {
     expect(calls).not.toContain('/api/runtime/v1/projects/project');
   });
 
-  it('re-resolves discovery and retries a catalog read when the endpoint moves during a request', async () => {
+  it('does not replay a bound catalog read across a restart, but rediscovers on the next read', async () => {
     const { AstridRuntimeClient } = await import('./client.ts');
     const config = { schemaVersion: 1, endpoint: 'http://127.0.0.1:17890', ...live };
     const runtime = { ...live };
     runtimeFetch(config, runtime);
     const baseFetch = globalThis.fetch;
-    let moved = false;
+    const observed: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (!moved && String(input).includes('/v1/projects?')) {
-        moved = true;
-        config.endpoint = 'http://127.0.0.1:17891';
-        config.runtimeInstanceId = runtime.runtimeInstanceId = 'restarted-instance';
-        return new Response(JSON.stringify({ code: 'runtime_unavailable', message: 'old endpoint stopped' }), { status: 503 });
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname === '/api/runtime/v1/projects') {
+        observed.push(JSON.parse(url.searchParams.get('expected_authority') ?? 'null'));
+        if (observed.length === 1) {
+          config.endpoint = 'http://127.0.0.1:17891';
+          config.runtimeInstanceId = runtime.runtimeInstanceId = 'restarted-instance';
+          return new Response(JSON.stringify({ code: 'runtime_unavailable', message: 'old endpoint stopped' }), { status: 503 });
+        }
       }
       return baseFetch(input, init);
     }));
     const catalog = new AstridRuntimeClient({ readOnly: true });
+    await expect(catalog.listProjects()).rejects.toMatchObject({ status: 503, code: 'runtime_unavailable' });
+    const authority = (instance: string) => ({
+      actor_id: live.actorId, realm_id: live.realmId, runtime_instance_id: instance, runtime_session_id: `session-${instance}`,
+    });
+    expect(observed).toEqual([authority(live.runtimeInstanceId)]);
     await expect(catalog.listProjects()).resolves.toMatchObject([{ project_id: 'project' }]);
-    expect(moved).toBe(true);
+    expect(observed).toEqual([authority(live.runtimeInstanceId), authority('restarted-instance')]);
+    expect((await catalog.ensureSession()).health.runtime_instance_id).toBe('restarted-instance');
+  });
+
+  it('re-resolves discovery and retries the unbound workspace selection once after a move', async () => {
+    const { AstridRuntimeClient } = await import('./client.ts');
+    const config = { schemaVersion: 1, endpoint: 'http://127.0.0.1:17890', ...live };
+    const runtime = { ...live };
+    const calls = runtimeFetch(config, runtime);
+    const baseFetch = globalThis.fetch;
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input), window.location.origin).pathname !== '/api/runtime/v1/projects/selection') {
+        return baseFetch(input, init);
+      }
+      if (++attempts === 1) {
+        config.endpoint = 'http://127.0.0.1:17891';
+        config.runtimeInstanceId = runtime.runtimeInstanceId = 'restarted-instance';
+        return new Response(JSON.stringify({ code: 'runtime_unavailable', message: 'old endpoint stopped' }), { status: 503 });
+      }
+      const timestamp = '2026-01-01T00:00:00Z';
+      return Response.json({
+        scope: 'workspace', actor_id: runtime.actorId, updated_at: timestamp,
+        project: {
+          project_id: 'project', realm_id: runtime.realmId, slug: 'film', name: 'Film',
+          metadata: {}, version: 1, created_at: timestamp, updated_at: timestamp,
+        },
+      });
+    }));
+    const catalog = new AstridRuntimeClient({ readOnly: true });
+    await expect(catalog.currentWorkspaceProjectId()).resolves.toBe('project');
+    expect(attempts).toBe(2);
+    expect(calls.filter(path => path === '/api/runtime/v1/handshake')).toHaveLength(2);
     expect((await catalog.ensureSession()).health.runtime_instance_id).toBe('restarted-instance');
   });
 

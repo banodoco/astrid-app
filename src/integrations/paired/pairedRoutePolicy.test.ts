@@ -384,11 +384,11 @@ describe('paired route policy', () => {
 // from them, so every call the App makes (such as composition-revisions, inspect
 // and /v1/capabilities) must be on the allowlist. Operations come from the
 // generated client (method + path template per `async op(...)`); the ones the App
-// uses are the `this.client.<op>(` calls in the runtime provider/adapter code.
+// uses call this.client directly or the same client captured by a session callback.
 describe('paired route policy vs the App\'s Workspace v1 calls', () => {
   // AstridRuntimeClient is the one place that owns a WorkspaceClient; the providers
   // (dataProvider.ts etc.) reach the Runtime only through its wrappers.
-  const usedOperations = new Set([...runtimeClientSource.matchAll(/\bthis\.client\.(\w+)\(/g)].map((m) => m[1]));
+  const usedOperations = new Set([...runtimeClientSource.matchAll(/\bclient\.(\w+)\(/g)].map((m) => m[1]));
 
   /** Source text of a template literal starting after its opening backtick (nested `${ }` aware). */
   const templateAt = (source: string, start: number) => {
@@ -447,7 +447,12 @@ describe('paired route policy vs the App\'s Workspace v1 calls', () => {
   // Previously getProjectVerifiedMedia fell into pairedCalls, which expected
   // /api/runtime -> runtime and /api/astrid -> astrid; the explicit mapping below
   // replaces that with refusal through both aliases.
-  const localDoorOnly = new Set(['commitTimeline', 'listTimelineCommits', 'createTimeline', 'getProjectMediaSelection', 'getProjectVerifiedMedia']);
+  // Runtime's door also admits retained-document inputs and their objects.
+  // Neither verified read is on the paired relay allowlist. Check both aliases.
+  const localDoorOnly = new Set([
+    'commitTimeline', 'listTimelineCommits', 'createTimeline', 'getProjectMediaSelection', 'getProjectVerifiedMedia',
+    'getProjectVerifiedDocument', 'getProjectVerifiedDocumentObject',
+  ]);
   const pairedCalls = calls.filter(({ op }) => !localDoorOnly.has(op));
   const localDoorOnlyCalls = calls.filter(({ op }) => localDoorOnly.has(op));
 
@@ -463,7 +468,7 @@ describe('paired route policy vs the App\'s Workspace v1 calls', () => {
     expect(calls.every(({ path }) => path.startsWith('/v1/') && !path.includes('${'))).toBe(true);
     expect(calls.flatMap((call) => call.headers)).toEqual(expect.arrayContaining(['content-type', 'idempotency-key', 'x-original-name', 'range']));
     expect(new Set(localDoorOnlyCalls.map(({ op }) => op))).toEqual(localDoorOnly);
-    expect(localDoorOnlyCalls).toHaveLength(5);
+    expect(localDoorOnlyCalls).toHaveLength(7);
   });
 
   describe.each(pairedCalls)('$op: $method $path', ({ method, path, op }) => {

@@ -17,8 +17,9 @@ const PROJECT_ID = PLACEHOLDER_VALUES.project_id;
 const ERROR_CASES = ['not_found_404', 'validation_error_422', 'invalid_cursor_400'] as const;
 /** The event feed is a bound project-scoped read, so the recorded bytes are read under a frozen authority. */
 const RECORDED_AUTHORITY = Object.freeze({
-  actor_id: 'actor-recorded', realm_id: 'realm-recorded',
-  runtime_instance_id: 'instance-recorded', runtime_session_id: 'session-recorded',
+  actor_id: 'owner', realm_id: PLACEHOLDER_VALUES.realm_id,
+  runtime_instance_id: PLACEHOLDER_VALUES.runtime_instance_id,
+  runtime_session_id: PLACEHOLDER_VALUES.runtime_session_id,
 });
 
 /** A WorkspaceClient whose transport answers with `fixture`; `sent` records what the client asked for. */
@@ -87,7 +88,7 @@ describe('generated WorkspaceClient parses real success responses', () => {
 
     expect(sent[0]).toMatchObject({
       method: 'GET',
-      path: `${fixture.request.path}&expected_authority=${encodeURIComponent(JSON.stringify(RECORDED_AUTHORITY))}`,
+      path: fixture.request.path,
     });
     expect(page).toEqual(fixture.body);
     expect(page.items.length).toBeGreaterThan(0);

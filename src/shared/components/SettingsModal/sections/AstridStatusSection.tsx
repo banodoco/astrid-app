@@ -8,6 +8,7 @@ import { SetupStatusLine } from '@/shared/components/RuntimeConnection/SetupStat
 import { describeFailure, RUNTIME_CONNECTION_COPY } from '@/shared/components/RuntimeConnection/copy.ts';
 import { connectionStatus } from './ConnectionSection.tsx';
 import { ASTRID_HELP_URL } from '@/integrations/astrid/help.ts';
+import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection.ts';
 import { UPDATE_IN_PINOKIO_ACTION } from '@/shared/lib/updates/resolveUpdate.ts';
 import { useInstallerUpdate } from '@/shared/lib/updates/useInstallerUpdate.ts';
 import { ASTRID_STATUS_COPY as COPY, connectionStatusCopy } from './astridStatusCopy.ts';
@@ -135,6 +136,12 @@ export function AstridStatusSection({ isOpen }: { isOpen: boolean }) {
           </>
         )}
         {(loadFailed || !connected && status !== 'connecting' && status !== 'needs_permission') && <p>{getHelp}</p>}
+        {detectPlatform() === 'windows' && (
+          <p className="text-muted-foreground">
+            {COPY.windowsComfyUiNote}{' '}
+            <a className="underline underline-offset-4" href={COPY.windowsComfyUiDownloadUrl} target="_blank" rel="noreferrer">{COPY.windowsComfyUiLinkLabel}</a>
+          </p>
+        )}
       </SettingsRow>
 
       {connected && details && (

@@ -105,11 +105,13 @@ describe('SettingsModal Astrid status', () => {
     expect(within(section).queryByRole('button', { name: 'Details' })).toBeNull();
     expect(within(section).queryByRole('button', { name: 'Copy instructions for your agent' })).toBeNull();
     expect(readStatusMock).not.toHaveBeenCalled();
-    // The Updates section is the one place to act on it, even without a release reading.
+    // Without a release reading the Updates section cannot tell which side is newer, so it offers diagnosis
+    // rather than an update action for the schema mismatch.
     const updates = screen.getByRole('region', { name: 'Updates' });
-    expect(await within(updates).findByText(COPY.updateNeeded.sentence)).toBeTruthy();
-    // This test page has no separate Runtime origin, so its one path is a source checkout's.
-    expect(within(updates).getByText(SOURCE_SCHEMA_MISMATCH_ACTION)).toBeTruthy();
+    await waitFor(() => expect(within(updates).getByRole('status')).toHaveTextContent(/Could not check/i));
+    expect(within(updates).queryByText(COPY.updateNeeded.sentence)).toBeNull();
+    expect(within(updates).queryByText(SOURCE_SCHEMA_MISMATCH_ACTION)).toBeNull();
+    expect(within(updates).getByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
   });
 
   it('says Astrid is running but refused this page, while the marks keep looking', () => {

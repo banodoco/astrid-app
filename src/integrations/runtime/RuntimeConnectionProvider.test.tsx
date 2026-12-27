@@ -259,7 +259,7 @@ describe.each([
     expect(values.at(-1)?.schemaDigest).toBe(RUNTIME_SCHEMA_DIGEST);
   });
 
-  it('shows the Pinokio update sentence and no installer command for an incompatible Pinokio Runtime', async () => {
+  it('offers diagnosis, never an installer command or a Pinokio update, for an incompatible Pinokio Runtime whose direction is unknown', async () => {
     const gateway = fakeGateway();
     gateway.routes['/v1/health'] = () => json({ status: 'ok', schema_digest: 'sha256:old-runtime', identity: { managed_by: 'pinokio' } });
     const { RuntimeConnectionProvider: Provider, useRuntimeConnection: useConnection } = await loadProviderFor(origin);
@@ -276,7 +276,9 @@ describe.each([
       </Provider>,
     );
     await waitFor(() => expect(status()).toBe('update_needed'));
-    expect(await screen.findByText(CONNECTION_COPY.updateNeeded.pinokioSentence)).toBeInTheDocument();
+    // No release status resolves in this harness, so the direction is unknown: the card diagnoses and never claims "update".
+    expect(screen.queryByText(CONNECTION_COPY.updateNeeded.pinokioSentence)).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Copy command/ })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('astrid.haus/install');
   });
@@ -330,7 +332,7 @@ describe('granted', () => {
     expect(window.localStorage.getItem(PINOKIO_STORAGE_KEY)).toBe(expected ? '1' : '0');
   });
 
-  it('uses Pinokio update instructions when an incompatible Runtime reports Pinokio', async () => {
+  it('keeps Pinokio provenance and diagnoses, never claims an update, when an incompatible Runtime reports Pinokio', async () => {
     const gateway = fakeGateway();
     gateway.routes['/v1/health'] = () => json({ status: 'ok', schema_digest: 'sha256:old-runtime', identity: { managed_by: 'pinokio' } });
     // Simulate a changed install: this browser last saw a non-Pinokio Runtime.
@@ -343,7 +345,9 @@ describe('granted', () => {
     );
     await waitFor(() => expect(status()).toBe('update_needed'));
     expect(values.find((value) => value.state.status === 'update_needed')?.managedByPinokio).toBe(true);
-    expect(await screen.findByText(CONNECTION_COPY.updateNeeded.pinokioSentence)).toBeInTheDocument();
+    // Provenance reaches the panel; with no release status the direction is unknown, so no "update" is claimed.
+    expect(screen.queryByText(CONNECTION_COPY.updateNeeded.pinokioSentence)).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Download diagnostics' })).toBeInTheDocument();
     await waitFor(() => expect(window.localStorage.getItem(PINOKIO_STORAGE_KEY)).toBe('1'));
     expect(screen.queryByRole('button', { name: /Copy command/ })).not.toBeInTheDocument();
   });

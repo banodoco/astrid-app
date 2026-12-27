@@ -1,7 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentInstructions, autostartOffAgentBrief, ASTRID_COMMANDS, describeFailure, DIAGNOSTICS_FALLBACK_COPY, healthCheckCommand, installCommand, localSetupInstructions, localSetupSteps, LOCAL_SETUP, refusedAgentInstructions, RUNTIME_CONNECTION_COPY, withOrigin, RECOMMENDED_SETUP_CHOICES } from './copy.ts';
+import { agentInstructions, autostartOffAgentBrief, ASTRID_COMMANDS, describeFailure, DIAGNOSTICS_FALLBACK_COPY, healthCheckCommand, installCommand, localSetupInstructions, localSetupSteps, LOCAL_SETUP, refusedAgentInstructions, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, withOrigin, RECOMMENDED_SETUP_CHOICES } from './copy.ts';
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('update direction for a status', () => {
+  it('reads no status yet and an unknown installed release as unknown, never behind', () => {
+    expect(updateDirectionForStatus(null)).toBe('unknown');
+    expect(updateDirectionForStatus(undefined)).toBe('unknown');
+    expect(updateDirectionForStatus({ installedReleaseKnown: false, release: 0, servedRelease: 4, resolution: { servedRelease: 4 } })).toBe('unknown');
+  });
+
+  it('lets the raw resolution numbers decide over the display fallback fields', () => {
+    expect(updateDirectionForStatus({ release: 9, servedRelease: 9, resolution: { installedRelease: 3, servedRelease: 4 } })).toBe('behind');
+    expect(updateDirectionForStatus({ release: 3, servedRelease: 4, resolution: { installedRelease: 5, servedRelease: 4 } })).toBe('ahead');
+    expect(updateDirectionForStatus({ release: 3, servedRelease: 4, resolution: { installedRelease: 4, servedRelease: 4 } })).toBe('equal');
+  });
+
+  it('falls back to the status fields without a resolution and treats malformed numbers as unknown', () => {
+    expect(updateDirectionForStatus({ release: 3, servedRelease: 4 })).toBe('behind');
+    expect(updateDirectionForStatus({ release: 4, servedRelease: 4 })).toBe('equal');
+    expect(updateDirectionForStatus({ release: '3', servedRelease: 4 })).toBe('unknown');
+    expect(updateDirectionForStatus({ resolution: { installedRelease: '3', servedRelease: 4 } })).toBe('unknown');
+  });
+});
 
 describe('install commands', () => {
   it('uses the shared install command in the setup block and not a second local setup line', () => {
@@ -160,7 +181,7 @@ describe('refused card', () => {
   it('briefs an agent on the actual state: answering, refusing this origin, check it, do not reinstall', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
-    const text = refusedAgentInstructions('http://localhost:5190', BASE);
+    const text = refusedAgentInstructions('http://localhost:5190', BASE, false, 'behind');
     expect(text).toContain(`Astrid is running on this computer and answering at ${BASE}, but it refuses requests from the page at http://localhost:5190`);
     expect(text).toContain(`curl -s -H "Origin: http://localhost:5190" ${BASE}/v1/health`);
     expect(text).toContain(`curl -s -H "Origin: https://astrid.haus" ${BASE}/v1/health`);
@@ -176,9 +197,73 @@ describe('refused card', () => {
   it('gives the Windows update commands on Windows', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Windows');
-    const text = refusedAgentInstructions('https://astrid.haus', BASE);
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, 'behind');
     expect(text).toContain(ASTRID_COMMANDS.windowsUpdate);
     expect(text).toContain(ASTRID_COMMANDS.windowsAgentUpdate);
+  });
+
+  it('only tells an agent to update when the installed release is behind', () => {
+    const behind = refusedAgentInstructions('https://astrid.haus', BASE, false, 'behind');
+    expect(behind).toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(behind).toContain('out of date');
+  });
+
+  it.each(['ahead', 'equal'] as const)('does not offer an update for a %s installed release in the refused brief', (direction) => {
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, direction);
+    expect(text).not.toContain('probably out of date');
+    expect(text).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).toContain('--doctor');
+  });
+
+  it('asks for diagnosis with only the conditional update path when the refused direction is unknown', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
+    const text = refusedAgentInstructions('https://astrid.haus', BASE);
+    expect(text).not.toContain('probably out of date');
+    expect(text).toContain('https://astrid.haus/install-manifest.json');
+    expect(text).toContain('only if');
+    expect(text).toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).toContain('--doctor');
+  });
+
+  it.each(['ahead', 'equal', 'unknown'] as const)('keeps the conditional Pinokio update path for a %s direction', (direction) => {
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, true, direction === 'unknown' ? 'unknown' : direction);
+    expect(text).toContain("If it is behind, update it in Pinokio (Update button); don't run the Astrid installer or its update command over a Pinokio install.");
+    expect(text).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
+  });
+
+  it('gives the unknown non-Pinokio brief the conditional manifest comparison and update command', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh');
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, 'unknown');
+    expect(text).not.toContain('probably out of date');
+    expect(text).toContain('https://astrid.haus/install-manifest.json');
+    expect(text).toContain('only if');
+    expect(text).toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(text).toContain('--doctor');
+  });
+
+  it('gives the unknown non-Pinokio brief on Windows the PowerShell and Git Bash commands only if behind', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Windows');
+    const text = refusedAgentInstructions('https://astrid.haus', BASE, false, 'unknown');
+    expect(text).not.toContain('probably out of date');
+    expect(text).toContain('https://astrid.haus/install-manifest.json');
+    expect(text).toContain('only if');
+    expect(text).toContain(ASTRID_COMMANDS.windowsUpdate);
+    expect(text).toContain(ASTRID_COMMANDS.windowsAgentUpdate);
+    expect(text).toContain('install.ps1))) --doctor');
+    expect(text).toContain('Update from Windows, not inside WSL');
+    expect(text).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+  });
+
+  it('tells a behind Pinokio Astrid to update in Pinokio, and an unknown-direction one to diagnose instead', () => {
+    expect(refusedAgentInstructions('https://astrid.haus', BASE, true, 'behind')).toContain('open Pinokio and use the Update button for Astrid');
+    const unknown = refusedAgentInstructions('https://astrid.haus', BASE, true);
+    expect(unknown).not.toContain('open Pinokio and use the Update button for Astrid');
+    expect(unknown).toContain('diagnostics');
+    expect(unknown).not.toMatch(/install\s*\|\s*sh|install\.ps1/);
   });
 });
 

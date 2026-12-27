@@ -15,7 +15,7 @@ describe('installTypeOf', () => {
 
 describe('resolveUpdate', () => {
   it.each([
-    ['unsupported-service-manager', 'In-app updates require user systemd 254 or newer on Linux.'],
+    ['unsupported-service-manager', 'In-app updates require user systemd 249 or newer on Linux.'],
     ['self-update-unavailable', "Astrid can't update itself on this computer. Run the command below to update it."],
   ] as const)('maps the %s refusal reason to its exact explanation and the command when Update now is not offered', (updateReason, body) => {
     expect(resolveUpdate({ installType: 'installer', updateReason, releaseBehind: true, updateNowAvailable: false })).toMatchObject({

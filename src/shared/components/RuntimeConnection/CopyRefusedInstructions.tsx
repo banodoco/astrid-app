@@ -2,14 +2,15 @@ import { Check, Copy } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
 import { CopyFallback, useCopyAction } from './CopyInstallCommand.tsx';
-import { RUNTIME_CONNECTION_COPY as COPY, refusedAgentInstructions } from './copy.ts';
+import { RUNTIME_CONNECTION_COPY as COPY, refusedAgentInstructions, type UpdateDirection } from './copy.ts';
 
 /**
  * The one action of a refusal: hand a coding agent the check and the fix. Never an install, because Astrid is running;
- * a Pinokio Astrid's fix is Pinokio's own Update.
+ * a Pinokio Astrid's fix is Pinokio's own Update. The refused callers cannot read Astrid's release, so they pass no
+ * direction and the brief asks for diagnosis rather than assuming an update.
  */
-export function CopyRefusedInstructions({ pinokio = false }: { readonly pinokio?: boolean }) {
-  const instructions = refusedAgentInstructions(window.location.origin, runtimeApiBase(), pinokio);
+export function CopyRefusedInstructions({ pinokio = false, direction = 'unknown' }: { readonly pinokio?: boolean; readonly direction?: UpdateDirection }) {
+  const instructions = refusedAgentInstructions(window.location.origin, runtimeApiBase(), pinokio, direction);
   const copy = useCopyAction(instructions);
   const copied = copy.status === 'copied';
   return (

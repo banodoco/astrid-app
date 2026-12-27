@@ -1526,6 +1526,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
             openShotGroupMenu={openShotGroupMenu}
             onSelectShotGroup={handleSelectShotGroup}
             onShotGroupOpen={onShotGroupOpen}
+            onClipEdgeResizeEnd={readOnly ? undefined : onClipEdgeResizeEnd}
           />
           <ShotGroupContextMenu
             menu={shotGroupMenu}

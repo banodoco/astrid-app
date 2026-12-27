@@ -7,7 +7,7 @@ import { UpdateResolutionActions } from '@/shared/components/RuntimeConnection/U
 import { CopyCommandRow } from '@/shared/components/RuntimeConnection/CopyInstallCommand.tsx';
 import { DiagnosticsFallback } from '@/shared/components/RuntimeConnection/DownloadDiagnosticsButton.tsx';
 import { fetchDiagnosticsReport, saveDiagnosticsReport } from '@/shared/components/RuntimeConnection/diagnosticsDownload.ts';
-import { ASTRID_COMMANDS, installCommand, RUNTIME_CONNECTION_COPY, updateNeededSentence } from '@/shared/components/RuntimeConnection/copy.ts';
+import { ASTRID_COMMANDS, installCommand, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, updateNeededSentence, type UpdateDirection } from '@/shared/components/RuntimeConnection/copy.ts';
 import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection.ts';
 import { resolveUpdate, type UpdateResolution } from '@/shared/lib/updates/resolveUpdate.ts';
 import { loadLocalPageStatus, localUpdateStatus, pageInstallType } from '@/shared/lib/updates/pageUpdateStatus.ts';
@@ -72,12 +72,21 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
   };
 
   const installType = operation.installType;
-  // An Astrid older than this page is an update even when its release is current (a source checkout, or only chat is
-  // old): this section is the one place to act on it, so it becomes the update card with this install's one path.
   const outOfDate = astridOutOfDate(connection);
-  const compatibilityFor = (type: typeof installType) => outOfDate
-    ? { kind: 'schema' as const, detail: updateNeededSentence(type === 'pinokio', outOfDate === 'chat') }
-    : undefined;
+  // The raw resolution numbers decide direction; the display fallback release never does, so a missing or
+  // malformed installed number is unknown, not behind. A source checkout always reports release 0, so its
+  // numbers can never prove it behind; source keeps its "update your checkouts" path on the mismatch alone,
+  // whatever the release numbers say.
+  const directionForStatus = (value: UpdateStatus, type: typeof installType): UpdateDirection => type === 'source' ? 'behind' : updateDirectionForStatus(value);
+  // A digest mismatch alone must not produce an update: it can mean this Astrid is newer, not older. Only a known
+  // behind release turns the Runtime mismatch into the schema update `resolveUpdate` decides on; equal, ahead and
+  // unknown directions get no update offer there. The chat flag itself says chat is older than this page, so it
+  // keeps its update card even when the Runtime release is current.
+  const compatibilityFor = (type: typeof installType, direction: UpdateDirection) => {
+    if (!outOfDate) return undefined;
+    if (outOfDate === 'chat') return { kind: 'schema' as const, detail: updateNeededSentence(type === 'pinokio', true) };
+    return direction === 'behind' ? { kind: 'schema' as const, detail: updateNeededSentence(type === 'pinokio') } : undefined;
+  };
 
   const check = async () => {
     setState('checking');
@@ -101,14 +110,16 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
       setStatus(next);
       // On the same-origin page the install type comes from the identity this status was read with, not the operation's health.
       const reportedType = local ? pageInstallType(next.managedBy, connection.managedByPinokio) : installType;
-      setResolution(resolveUpdate({ ...next.resolution, versions: next.versions, compatibility: compatibilityFor(reportedType), installType: reportedType, updateNowAvailable: false, selfUpdate: operation.status?.self_update ?? next.selfUpdate, updateReason: operation.updateReason }, 'settings'));
+      setResolution(resolveUpdate({ ...next.resolution, versions: next.versions, compatibility: compatibilityFor(reportedType, directionForStatus(next, reportedType)), installType: reportedType, updateNowAvailable: false, selfUpdate: operation.status?.self_update ?? next.selfUpdate, updateReason: operation.updateReason }, 'settings'));
       setState('ready');
     } catch {
       setStatus(null);
-      // Without a release reading, an Astrid known to be older than this page still gets its update card.
-      const compatibility = compatibilityFor(installType);
-      if (compatibility) {
-        setResolution(resolveUpdate({ compatibility, installType, updateNowAvailable: false }, 'settings'));
+      // The chat flag itself is evidence that chat is older than this page, so an older chat service keeps
+      // its update card even when the release check fails. Every other failed check offers no update: the
+      // direction is unknown, so the error line and the Diagnostics row below are the diagnosis path.
+      if (outOfDate === 'chat') {
+        setResolution(resolveUpdate({ compatibility: compatibilityFor(installType, 'unknown'), installType, pageStale, updateNowAvailable: false }, 'settings'));
+        setError('');
         setState('ready');
         return;
       }
@@ -144,7 +155,8 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
   const currentStatus = operation.releaseStatus ?? status;
   // The status being shown carries the Runtime identity it was read from, so the install type does not wait for the operation's health.
   const statusInstallType = currentStatus ? pageInstallType(currentStatus.managedBy, connection.managedByPinokio) : installType;
-  const compatibility = compatibilityFor(statusInstallType);
+  const direction = currentStatus ? directionForStatus(currentStatus, statusInstallType) : 'unknown' satisfies UpdateDirection;
+  const compatibility = compatibilityFor(statusInstallType, direction);
   const currentResolution = currentStatus ? resolveUpdate({ ...currentStatus.resolution, versions: currentStatus.versions, pageStale, compatibility, installType: statusInstallType, updateNowAvailable: operation.available || statusInstallType === 'fully-local' && currentStatus.selfUpdate === true, selfUpdate: operation.status?.self_update ?? currentStatus.selfUpdate, updateReason: operation.updateReason }, 'settings') : resolution;
   // Settings reads one vocabulary: the live status. The report contributes only a finished operation's outcome, and only
   // when the live status has none. Recovery and an idle Astrid ("none") are never a result line.
@@ -169,9 +181,11 @@ export function AstridUpdatesSection({ isOpen }: { readonly isOpen: boolean }) {
     || (state === 'checking' ? 'Checking for updates…'
       : state === 'error' ? error
         : currentResolution?.card === 'newer' ? currentResolution.body
+          : outOfDate === 'runtime' && (direction === 'equal' || direction === 'unknown') && currentStatus ? 'Astrid versions differ and this page cannot connect. Download diagnostics under Diagnostics.'
           : updateAvailable && currentResolution?.updateReason === 'self-update-too-old' && currentResolution.title ? currentResolution.title
           : updateAvailable && currentStatus && releaseLine ? updateAvailableVersionLine(currentStatus.servedRelease, currentStatus.versions)
             : updateAvailable && currentResolution?.title ? currentResolution.title
+            : currentStatus && currentStatus.installedReleaseKnown === false ? 'The installed release could not be read. Download diagnostics under Diagnostics.'
             : currentStatus ? `Astrid is up to date (${versionLabel(currentStatus.release, currentStatus.versions)})` : 'Astrid is up to date');
   // A plain release notice only restates the status line; a required or schema reason, or a Runtime's update reason, is the detail.
   const releaseNotice = currentResolution?.card === 'notice' && !currentResolution.updateReason;

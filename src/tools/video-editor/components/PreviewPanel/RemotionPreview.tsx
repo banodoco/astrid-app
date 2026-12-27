@@ -24,6 +24,7 @@ import { PreviewTransport } from './PreviewTransport.tsx';
 import {DemoPreviewCaptureContext} from './demoCaptureContext.ts';
 import {getClipTimelineDuration} from '@/tools/video-editor/lib/config-utils.ts';
 import { PREVIEW_FULLSCREEN_ATTRIBUTE, usePreviewFullscreen } from './usePreviewFullscreen.ts';
+import { usePausedSeekHold } from './usePausedSeekHold.ts';
 import {
   getPreviewPlaybackPreferences,
   setPreviewPlaybackPreferences,
@@ -171,6 +172,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   const activeSeekFrameRef = useRef<number | null>(null);
   const pendingSeekRef = useRef<PendingSeek | null>(null);
   const seekFlushRafRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const seekHoldHostRef = useRef<HTMLDivElement>(null);
+  const { holdForPausedSeek, releaseHold: releaseSeekHold } = usePausedSeekHold(stageRef, seekHoldHostRef);
   const appliedConfigGenerationRef = useRef(0);
   const configIdentityRef = useRef(config);
   const configGenerationRef = useRef(0);
@@ -322,7 +326,10 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       lastFrameEvent.current=event.detail.frame;
       onTimeUpdate(event.detail.frame / metadata.fps);
     };
-    const onPlay = () => setIsPlaying(true);
+    const onPlay = () => {
+      releaseSeekHold();
+      setIsPlaying(true);
+    };
     const onPause = () => setIsPlaying(false);
 
     player.addEventListener('frameupdate', onFrameUpdate);
@@ -334,7 +341,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       player.removeEventListener('play', onPlay);
       player.removeEventListener('pause', onPause);
     };
-  }, [markEventsEffect, metadata.fps, onTimeUpdate]);
+  }, [markEventsEffect, metadata.fps, onTimeUpdate, releaseSeekHold]);
 
   // The optional bridge is owned by the demo host; absent provider means the
   // ordinary player, debounce and transport paths are completely unchanged.
@@ -396,6 +403,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       const wasPlaying = player.isPlaying() && playbackIntentRef.current !== 'paused';
       if (wasPlaying) {
         player.pause();
+      } else if (!player.isPlaying() && frame !== player.getCurrentFrame()) {
+        // Paused: keep the last picture up until the sought frame decodes (#1262).
+        holdForPausedSeek(frame);
       }
       player.seekTo(frame);
       if (wasPlaying && frame < lastFrame && playbackIntentRef.current !== 'paused') {
@@ -416,7 +426,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     };
 
     dispatchSeek({ frame: targetFrame, configGeneration });
-  }, []);
+  }, [holdForPausedSeek]);
 
   useEffect(() => {
     appliedConfigGenerationRef.current = delivery.generation;
@@ -456,8 +466,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 
   const play = useCallback(() => {
     playbackIntentRef.current = 'playing';
+    releaseSeekHold();
     playerRef.current?.play();
-  }, []);
+  }, [releaseSeekHold]);
 
   const pause = useCallback(() => {
     playbackIntentRef.current = 'paused';
@@ -733,7 +744,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           {previewUnavailableLabel(unavailableTarget)}
         </div>
       )}
-      <div className="h-full w-full">
+      <div ref={stageRef} className="h-full w-full">
         <Player
           ref={playerRef}
           component={PreviewComposition}
@@ -760,6 +771,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           playbackRate={playback.rate}
         />
       </div>
+      <div ref={seekHoldHostRef} aria-hidden className="pointer-events-none absolute inset-0" data-preview-seek-hold-host />
       {fullscreen && (
         <div
           aria-hidden

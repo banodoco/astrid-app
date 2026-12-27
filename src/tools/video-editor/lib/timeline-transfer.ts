@@ -19,8 +19,8 @@ type TaskClient = Pick<AstridRuntimeClient,
   | 'listProjectObjects' | 'importTimeline'> & Partial<Pick<AstridRuntimeClient, 'listCapabilities'>>;
 
 export type TransferProgress = { phase: string; loaded: number; total: number };
-export type TransferToast = { loading(message: string): unknown; update(id: unknown, message: string): void; success(message: string, id?: unknown, description?: string): void; warning(message: string, id?: unknown, description?: string): void; error(message: string, id?: unknown, description?: string): void };
-type TransferOptions = { saveAs?: boolean; client?: TaskClient; fetchImpl?: typeof fetch; xhrFactory?: () => XMLHttpRequest; onProgress?: (progress: TransferProgress) => void; toast?: TransferToast; existingNames?: readonly string[]; onImported?: (timelineId: string) => Promise<boolean> };
+export type TransferToast = { loading(message: string): unknown; update(id: unknown, message: string): void; success(message: string, id?: unknown, description?: string): void; warning(message: string, id?: unknown, description?: string): void; error(message: string, id?: unknown, description?: string): void; dismiss?(id: unknown): void };
+type TransferOptions = { saveAs?: boolean; client?: TaskClient; fetchImpl?: typeof fetch; xhrFactory?: () => XMLHttpRequest; onProgress?: (progress: TransferProgress) => void; toast?: TransferToast; existingNames?: readonly string[]; onImported?: (timelineId: string) => Promise<boolean>; confirmShareSelection?: (summary: ShareSelectionSummary) => Promise<ShareSelectionChoice | null> };
 
 /** "Name" if free, else "Name 2", "Name 3", … (same numbering as "Timeline N"). */
 export function uniqueTimelineName(name: string, existing: readonly string[]): string {
@@ -39,6 +39,198 @@ function randomKey(prefix: string): string {
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
   return value as Record<string, unknown>;
+}
+
+function transcriptEntryName(name: string): string {
+  return name.startsWith('transcripts/') ? name : `transcripts/${name}`;
+}
+
+const SHA256_HEX = /^[a-f0-9]{64}$/;
+
+/** The plan-only `selection` block the Agent's export_plan returns (ARC-3). Never written to the archive. */
+export type PlanSelection = {
+  mode: 'referenced' | 'backup';
+  referenced: string[];
+  extra: string[];
+  excluded: string[];
+  snapshot: { timeline: string; referenced: string; transcripts: Record<string, string> };
+};
+
+function documentIdList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string' && item !== '')) throw new Error(`Export plan selection ${label} must list transcript document ids.`);
+  return [...value] as string[];
+}
+
+/** Read the Agent's `selection` block: mode, referenced, extra, excluded and snapshot, and nothing else. */
+export function readPlanSelection(plan: Record<string, unknown>): PlanSelection {
+  const raw = plan.selection;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Runtime returned an export plan without its share selection. Update Astrid to share a reviewed selection.');
+  const selection = raw as Record<string, unknown>;
+  if (selection.mode !== 'referenced' && selection.mode !== 'backup') throw new Error('Export plan selection has an unknown mode.');
+  const snapshot = selection.snapshot && typeof selection.snapshot === 'object' && !Array.isArray(selection.snapshot) ? selection.snapshot as Record<string, unknown> : null;
+  const snapshotTranscripts = snapshot?.transcripts && typeof snapshot.transcripts === 'object' && !Array.isArray(snapshot.transcripts) ? snapshot.transcripts as Record<string, unknown> : null;
+  if (!snapshot || typeof snapshot.timeline !== 'string' || !SHA256_HEX.test(snapshot.timeline) || typeof snapshot.referenced !== 'string' || !SHA256_HEX.test(snapshot.referenced)
+    || !snapshotTranscripts || !Object.values(snapshotTranscripts).every((digest) => typeof digest === 'string' && SHA256_HEX.test(digest))) {
+    throw new Error('Export plan selection has an invalid dependency snapshot.');
+  }
+  return {
+    mode: selection.mode,
+    referenced: documentIdList(selection.referenced, 'referenced'),
+    extra: documentIdList(selection.extra, 'extra'),
+    excluded: documentIdList(selection.excluded, 'excluded'),
+    snapshot: { timeline: snapshot.timeline, referenced: snapshot.referenced, transcripts: { ...snapshotTranscripts } as Record<string, string> },
+  };
+}
+
+/** Each transcript entry in the plan's own list with its `document_id`; ids are never turned into entry names. */
+function planTranscriptDocuments(transcriptMap: Record<string, unknown>): Array<{ entry: string; documentId: string; content: Record<string, unknown> }> {
+  const seen = new Set<string>();
+  return Object.entries(transcriptMap).map(([rawName, rawRow]) => {
+    const row = rawRow && typeof rawRow === 'object' && !Array.isArray(rawRow) ? rawRow as Record<string, unknown> : {};
+    const documentId = row.document_id;
+    if (typeof documentId !== 'string' || documentId === '' || seen.has(documentId)) throw new Error(`Export plan transcript ${transcriptEntryName(rawName)} has no unique document id.`);
+    seen.add(documentId);
+    const content = row.content && typeof row.content === 'object' && !Array.isArray(row.content) ? row.content as Record<string, unknown> : {};
+    return { entry: transcriptEntryName(rawName), documentId, content };
+  }).sort((left, right) => left.entry.localeCompare(right.entry));
+}
+
+export type ShareTranscriptRow = { entry: string; documentId: string; sourceId: string; mediaSha256: string; referenced: boolean; selectedByDefault: boolean };
+export type ShareMediaRow ={ entry: string; sha256: string; size: number; name: string };
+export type ShareSelectionSummary = {
+  timelineName: string;
+  revisionId: string | null;
+  /** The plan's own `selection.mode`; an unselected plan is a complete backup. */
+  planMode: 'referenced' | 'backup';
+  referencedDocumentIds: string[];
+  /** Matching documents the plan itself left out (`selection.excluded`); they cannot be written from this plan. */
+  planExcludedDocumentIds: string[];
+  mediaCount: number;
+  mediaBytes: number;
+  media: ShareMediaRow[];
+  elementCount: number;
+  transcripts: ShareTranscriptRow[];
+  includedTranscriptCount: number;
+  excludedMatchingCount: number;
+};
+/** Mirrors the Agent's selection choice; this round the App applies it itself and sends nothing. */
+export type ShareSelectionChoice = { mode: 'referenced'; extra: readonly string[] } | { mode: 'backup' };
+
+/** Referenced documents checked, every other matching document listed unchecked. */
+export function deriveShareSelection(plan: Record<string, unknown>, timelineName: string): ShareSelectionSummary {
+  const { manifest, timeline, transcriptMap, media } = parseExportPlan(plan);
+  const selection = readPlanSelection(plan);
+  const documents = planTranscriptDocuments(transcriptMap);
+  const entries = documents.map((row) => row.entry);
+  const snapshotEntries = Object.keys(selection.snapshot.transcripts).map(transcriptEntryName).sort();
+  if (JSON.stringify(snapshotEntries) !== JSON.stringify([...entries].sort())) throw new Error('Export plan selection snapshot does not match its transcripts.');
+  const carried = new Set(documents.map((row) => row.documentId));
+  const missing = selection.referenced.filter((id) => !carried.has(id));
+  if (missing.length) throw new Error(`Export plan does not carry referenced transcript document(s): ${missing.join(', ')}.`);
+  const referenced = new Set(selection.referenced);
+  const parent = timeline.parent && typeof timeline.parent === 'object' && !Array.isArray(timeline.parent) ? timeline.parent as Record<string, unknown> : null;
+  const transcripts = documents.map((row) => ({
+    entry: row.entry,
+    documentId: row.documentId,
+    sourceId: typeof row.content.source_id === 'string' && row.content.source_id ? row.content.source_id : 'source',
+    mediaSha256: typeof row.content.media_id === 'string' ? row.content.media_id.replace(/^sha256:/, '') : '',
+    referenced: referenced.has(row.documentId),
+    selectedByDefault: referenced.has(row.documentId),
+  }));
+  const includedTranscriptCount = transcripts.filter((row) => row.selectedByDefault).length;
+  const mediaRows = media.map((row) => {
+    const sha256 = String(row.sha256 ?? '');
+    return { entry: `media/${sha256}`, sha256, size: Number(row.size), name: typeof row.original_name === 'string' && row.original_name ? row.original_name : sha256 };
+  });
+  return {
+    timelineName,
+    revisionId: typeof parent?.revision_id === 'string' ? parent.revision_id : null,
+    planMode: selection.mode,
+    referencedDocumentIds: [...selection.referenced],
+    planExcludedDocumentIds: [...selection.excluded],
+    mediaCount: mediaRows.length,
+    mediaBytes: mediaRows.reduce((sum, row) => sum + row.size, 0),
+    media: mediaRows,
+    elementCount: Array.isArray(manifest.elements) ? manifest.elements.length : 0,
+    transcripts,
+    includedTranscriptCount,
+    excludedMatchingCount: transcripts.length - includedTranscriptCount,
+  };
+}
+
+/** The dialog's opening choice: only the referenced documents. */
+export function initialShareChoice(): ShareSelectionChoice {
+  return { mode: 'referenced', extra: [] };
+}
+
+/** The complete-backup route: every matching document the plan carries. */
+export function backupShareChoice(): ShareSelectionChoice {
+  return { mode: 'backup' };
+}
+
+/** Document ids a choice writes, mapped through the plan's own transcript rows. */
+export function shareChoiceDocumentIds(summary: Pick<ShareSelectionSummary, 'transcripts'>, choice: ShareSelectionChoice): string[] {
+  if (choice.mode === 'backup') return summary.transcripts.map((row) => row.documentId);
+  const wanted = new Set(choice.extra);
+  return summary.transcripts.filter((row) => row.referenced || wanted.has(row.documentId)).map((row) => row.documentId);
+}
+
+/** Exactly the archive entries a choice writes, in archive order. */
+export function shareChoiceEntries(summary: Pick<ShareSelectionSummary, 'transcripts' | 'media'>, choice: ShareSelectionChoice): string[] {
+  const ids = new Set(shareChoiceDocumentIds(summary, choice));
+  return ['manifest.json', 'timeline.json', ...summary.transcripts.filter((row) => ids.has(row.documentId)).map((row) => row.entry), ...summary.media.map((row) => row.entry)];
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value as Record<string, unknown>).sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify((value as Record<string, unknown>)[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** Exact reviewed-plan identity; the per-plan export timestamp never makes a plan stale. */
+export function shareSelectionFingerprint(plan: Record<string, unknown>): string {
+  const manifest = plan.manifest && typeof plan.manifest === 'object' && !Array.isArray(plan.manifest)
+    ? { ...(plan.manifest as Record<string, unknown>) } : plan.manifest;
+  if (manifest && typeof manifest === 'object' && !Array.isArray(manifest)) delete (manifest as Record<string, unknown>).exported_at;
+  return stableStringify({ manifest, timeline: plan.timeline, transcripts: plan.transcripts, media: plan.media });
+}
+
+/** What moved between the reviewed plan and the plan read again before writing: the Agent's
+ * `selection.snapshot` and `referenced`, then the App's own fingerprint. Empty means unchanged. */
+export function shareSelectionChanges(reviewed: Record<string, unknown>, current: Record<string, unknown>): string[] {
+  const before = readPlanSelection(reviewed), after = readPlanSelection(current);
+  const changed: string[] = [];
+  if (before.snapshot.timeline !== after.snapshot.timeline) changed.push('timeline');
+  if (before.snapshot.referenced !== after.snapshot.referenced || JSON.stringify(before.referenced) !== JSON.stringify(after.referenced)) changed.push('transcript references');
+  for (const name of [...new Set([...Object.keys(before.snapshot.transcripts), ...Object.keys(after.snapshot.transcripts)])].sort()) {
+    if (before.snapshot.transcripts[name] !== after.snapshot.transcripts[name]) changed.push(`transcript ${name}`);
+  }
+  if (before.mode !== after.mode || JSON.stringify(before.excluded) !== JSON.stringify(after.excluded)) changed.push('matching transcripts');
+  if (!changed.length && shareSelectionFingerprint(reviewed) !== shareSelectionFingerprint(current)) changed.push('export plan');
+  return changed;
+}
+
+function parseExportPlan(plan: Record<string, unknown>) {
+  const manifest = asRecord(plan.manifest, 'Export manifest');
+  const timeline = asRecord(plan.timeline, 'Export timeline');
+  if (manifest.format !== 'astrid.timeline/1' || !Array.isArray(manifest.media) || !Array.isArray(manifest.transcripts) || !Array.isArray(plan.media)) throw new Error('Runtime returned an invalid timeline export plan.');
+  if (!plan.transcripts || typeof plan.transcripts !== 'object' || Array.isArray(plan.transcripts)) throw new Error('Runtime returned invalid transcript export data.');
+  const transcriptMap = plan.transcripts as Record<string, unknown>;
+  const media = plan.media.map((row, index) => asRecord(row, `Export media item ${index}`));
+  const mediaKeys = (rows: unknown[]) => rows.map((raw, index) => {
+    const row = asRecord(raw, `Manifest media item ${index}`);
+    const sha = String(row.sha256 ?? '');
+    if (!/^[a-f0-9]{64}$/.test(sha) || typeof row.size !== 'number' || !Number.isSafeInteger(row.size) || row.size < 0) throw new Error('Export plan contains invalid media metadata.');
+    return `${sha}:${row.size}`;
+  }).sort();
+  if (JSON.stringify(mediaKeys(manifest.media)) !== JSON.stringify(mediaKeys(media))) throw new Error('Export plan media does not match its manifest.');
+  const transcriptNames = Object.keys(transcriptMap).map((name) => name.startsWith('transcripts/') ? name : `transcripts/${name}`).sort();
+  const manifestTranscriptNames = (manifest.transcripts as unknown[]).filter((name): name is string => typeof name === 'string').sort();
+  if (manifestTranscriptNames.length !== manifest.transcripts.length || JSON.stringify(manifestTranscriptNames) !== JSON.stringify(transcriptNames)) throw new Error('Export plan transcripts do not match its manifest.');
+  return { manifest, timeline, transcriptMap, media };
 }
 
 function parseJson(text: string, label: string): Record<string, unknown> {
@@ -177,23 +369,37 @@ export async function exportTimelineArchive(input: { projectId: string; timeline
     const client = options.client ?? new AstridRuntimeClient();
     const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     options.toast?.update(toastId, 'Preparing timeline export…');
-    const { value: plan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', { project: input.projectId, timeline: input.timelineId }, 'plan', fetchImpl, options.client !== undefined);
-    const manifest = asRecord(plan.manifest, 'Export manifest');
-    const timeline = asRecord(plan.timeline, 'Export timeline');
-    if (manifest.format !== 'astrid.timeline/1' || !Array.isArray(manifest.media) || !Array.isArray(manifest.transcripts) || !Array.isArray(plan.media)) throw new Error('Runtime returned an invalid timeline export plan.');
-    if (!plan.transcripts || typeof plan.transcripts !== 'object' || Array.isArray(plan.transcripts)) throw new Error('Runtime returned invalid transcript export data.');
-    const transcriptMap = plan.transcripts as Record<string, unknown>;
-    const media = plan.media.map((row, index) => asRecord(row, `Export media item ${index}`));
-    const mediaKeys = (rows: unknown[]) => rows.map((raw, index) => {
-      const row = asRecord(raw, `Manifest media item ${index}`);
-      const sha = String(row.sha256 ?? '');
-      if (!/^[a-f0-9]{64}$/.test(sha) || typeof row.size !== 'number' || !Number.isSafeInteger(row.size) || row.size < 0) throw new Error('Export plan contains invalid media metadata.');
-      return `${sha}:${row.size}`;
-    }).sort();
-    if (JSON.stringify(mediaKeys(manifest.media)) !== JSON.stringify(mediaKeys(media))) throw new Error('Export plan media does not match its manifest.');
-    const transcriptNames = Object.keys(transcriptMap).map((name) => name.startsWith('transcripts/') ? name : `transcripts/${name}`).sort();
-    const manifestTranscriptNames = (manifest.transcripts as unknown[]).filter((name): name is string => typeof name === 'string').sort();
-    if (manifestTranscriptNames.length !== manifest.transcripts.length || JSON.stringify(manifestTranscriptNames) !== JSON.stringify(transcriptNames)) throw new Error('Export plan transcripts do not match its manifest.');
+    const planParams = { project: input.projectId, timeline: input.timelineId };
+    const { value: plan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', planParams, 'plan', fetchImpl, options.client !== undefined);
+    let parsed = parseExportPlan(plan);
+    if (options.confirmShareSelection) {
+      const summary = deriveShareSelection(plan, input.timelineName);
+      options.toast?.update(toastId, 'Review the share selection…');
+      const choice = await options.confirmShareSelection(summary);
+      if (!choice) { options.toast?.dismiss?.(toastId); return; }
+      // Read the plan again, unselected as before, and refuse before any destination is touched if it moved.
+      const { value: currentPlan } = await getActionJson(client, input.projectId, 'rendering.timeline_export_plan', planParams, 'plan', fetchImpl, options.client !== undefined);
+      const changes = shareSelectionChanges(plan, currentPlan);
+      if (changes.length) throw new Error(`Timeline changed since you reviewed it. No file was written — review the share selection again. Changed: ${changes.join(', ')}.`);
+      const current = parseExportPlan(currentPlan);
+      const currentSummary = deriveShareSelection(currentPlan, input.timelineName);
+      if (choice.mode === 'referenced') {
+        const known = new Set(currentSummary.transcripts.map((row) => row.documentId));
+        const unknown = choice.extra.filter((id) => !known.has(id));
+        if (unknown.length) throw new Error(`Selected transcript document(s) are not in this export plan: ${unknown.join(', ')}. No file was written.`);
+      }
+      const chosenIds = new Set(shareChoiceDocumentIds(currentSummary, choice));
+      const keep = new Set(currentSummary.transcripts.filter((row) => chosenIds.has(row.documentId)).map((row) => row.entry));
+      parsed = {
+        ...current,
+        manifest: {
+          ...current.manifest,
+          transcripts: (current.manifest.transcripts as string[]).filter((name) => keep.has(transcriptEntryName(name))),
+        },
+        transcriptMap: Object.fromEntries(Object.entries(current.transcriptMap).filter(([name]) => keep.has(transcriptEntryName(name)))),
+      };
+    }
+    const { manifest, timeline, transcriptMap, media } = parsed;
     const manifestBlob = jsonBlob(manifest), timelineBlob = jsonBlob(timeline);
     const transcriptBlobs = Object.entries(transcriptMap).map(([entryName, item]) => {
       const row = asRecord(item, 'Transcript');
@@ -247,6 +453,66 @@ function mediaObjectStream(digest: string, expectedSize: number, fetchImpl: type
   const controller = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let read = 0;
+  // Incremental SHA-256 over exactly the bytes enqueued below. Web Crypto's
+  // digest is one-shot, so hashing the stream as it passes keeps buffering
+  // bounded to one carried 64-byte block instead of the whole object. The
+  // digest is only settled at end-of-stream: a mismatch errors the stream,
+  // and the export aborts its destination before closing it or downloading.
+  const expectedDigest = digest.replace(/^sha256:/, '').toLowerCase();
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const state = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  const words = new Uint32Array(64);
+  const pending = new Uint8Array(64);
+  let pendingLength = 0;
+  const rotateRight = (value: number, bits: number) => (value >>> bits) | (value << (32 - bits));
+  const compress = (bytes: Uint8Array, offset: number) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 64);
+    for (let i = 0; i < 16; i += 1) words[i] = view.getUint32(i * 4);
+    for (let i = 16; i < 64; i += 1) {
+      const x = words[i - 15]!, y = words[i - 2]!;
+      const s0 = rotateRight(x, 7) ^ rotateRight(x, 18) ^ (x >>> 3);
+      const s1 = rotateRight(y, 17) ^ rotateRight(y, 19) ^ (y >>> 10);
+      words[i] = (words[i - 16]! + s0 + words[i - 7]! + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = state as unknown as [number, number, number, number, number, number, number, number];
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
+      const t1 = (h + s1 + ((e & f) ^ (~e & g)) + K[i]! + words[i]!) >>> 0;
+      const s0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22);
+      const t2 = (s0 + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    for (const [i, value] of [a, b, c, d, e, f, g, h].entries()) state[i] = (state[i]! + value) >>> 0;
+  };
+  const updateDigest = (chunk: Uint8Array) => {
+    let offset = 0;
+    if (pendingLength > 0) {
+      const take = Math.min(64 - pendingLength, chunk.byteLength);
+      pending.set(chunk.subarray(0, take), pendingLength);
+      pendingLength += take;
+      offset += take;
+      if (pendingLength === 64) { compress(pending, 0); pendingLength = 0; }
+    }
+    while (offset + 64 <= chunk.byteLength) { compress(chunk, offset); offset += 64; }
+    if (offset < chunk.byteLength) { pending.set(chunk.subarray(offset), 0); pendingLength = chunk.byteLength - offset; }
+  };
+  const finishDigest = (): string => {
+    const padded = new Uint8Array(pendingLength < 56 ? 64 : 128);
+    padded.set(pending.subarray(0, pendingLength));
+    padded[pendingLength] = 0x80;
+    new DataView(padded.buffer).setBigUint64(padded.length - 8, BigInt(read) * 8n);
+    for (let i = 0; i < padded.length; i += 64) compress(padded, i);
+    return Array.from(state, (value) => value.toString(16).padStart(8, '0')).join('');
+  };
   return new ReadableStream<Uint8Array>({
     async pull(streamController) {
       try {
@@ -258,11 +524,13 @@ function mediaObjectStream(digest: string, expectedSize: number, fetchImpl: type
         const next = await reader.read();
         if (next.done) {
           if (read !== expectedSize) throw new Error('Media object size did not match its export plan.');
+          if (finishDigest() !== expectedDigest) throw new Error('Media object SHA-256 digest did not match its export plan.');
           streamController.close();
           return;
         }
         read += next.value.byteLength;
         if (read > expectedSize) throw new Error('Media object exceeded its declared size.');
+        updateDigest(next.value);
         streamController.enqueue(next.value);
       } catch (error) {
         await reader?.cancel(error).catch(() => undefined);

@@ -1731,7 +1731,7 @@ function runtimeVersion(record: RuntimeRecord): number {
 }
 
 function normalizeDigest(value: string | undefined): string {
-  return value?.trim().replace(/^W\//, '').replace(/^"|"$/g, '') ?? '';
+  return value?.trim().replace(/^W\//, '').replace(/^"|"$/g, '').replace(/^sha256:/, '') ?? '';
 }
 
 function assertManagedObjectIdentity(
@@ -1743,7 +1743,7 @@ function assertManagedObjectIdentity(
   if (!actualDigest) {
     throw new Error(`Workspace Runtime object ${objectId} response omitted its strong ETag identity`);
   }
-  if (actualDigest !== expectedDigest) {
+  if (actualDigest !== normalizeDigest(expectedDigest)) {
     throw new Error(
       `Workspace Runtime object identity mismatch for ${objectId}: expected ${expectedDigest}, got ${actualDigest}`,
     );
@@ -1847,7 +1847,7 @@ async function toPreparedMediaImport(
   const entry: AssetRegistryEntry = {
     file: client.objectContentUrl(imported.asset_id),
     media_id: imported.asset_id,
-    content_sha256: imported.asset_id,
+    content_sha256: imported.asset_id.replace(/^sha256:/, ''),
     type: mediaType,
     ...(typeof duration === 'number' && duration > 0 ? { duration } : {}),
     generationId: imported.generation_id,

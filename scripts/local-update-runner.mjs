@@ -4,7 +4,7 @@ import {
   UpdateError, selectUpdateTarget, preflightUpdate, prepareUpdate,
   moveCheckout, restoreCheckout, releasePreparation,
 } from './local-update-checkout.mjs';
-import { journalSettled, readUpdateJournal } from './local-update-backend.mjs';
+import { journalSettled, readUpdateJournal, installedBackendRelease } from './local-update-backend.mjs';
 
 const exists = async (path) => lstat(path).then(() => true, (error) => { if (error.code === 'ENOENT') return false; throw error; });
 const containsPath = (parent, child) => {
@@ -82,7 +82,8 @@ function notUpdated({ outcome, lines, exitCode }) {
 /** All mutation callbacks execute under the backend's existing C2 journal. */
 export function createLocalUpdater({ cwd, backend, editor, session, backendUpdate,
   selectTarget = selectUpdateTarget, preflight = preflightUpdate, prepare = prepareUpdate,
-  move = moveCheckout, restore = restoreCheckout, release = releasePreparation }) {
+  move = moveCheckout, restore = restoreCheckout, release = releasePreparation,
+  backendRelease = installedBackendRelease }) {
   let retained;
   const hook = async (message) => {
     const app = validateAppContext(message.app, cwd);
@@ -127,7 +128,14 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
     if (settledNotUpdated(recovered)) return notUpdated(recovered);
     if (recovered.status === 'recovered') return { status: 'recovered', message: 'The interrupted update was restored and Astrid is running. Run npm run update again to check for a new release.' };
     const target = await selectTarget({ cwd });
-    if (target.upToDate) return { status: 'up-to-date', message: 'Astrid is up to date.' };
+    // Up to date only when both halves are: the App checkout contains the target
+    // AND the installed backend's release, read without preparing anything, has
+    // reached it. An older or unreadable backend takes the normal update path,
+    // whose backend transaction updates it or settles it as already current.
+    if (target.upToDate) {
+      const installed = await backendRelease(backend.root);
+      if (Number.isSafeInteger(installed) && installed >= target.release) return { status: 'up-to-date', message: 'Astrid is up to date.' };
+    }
     await preflight({ cwd, ...target });
     const prepared = await prepare({ cwd, target });
     let priorBuild;

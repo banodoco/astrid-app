@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import type { Plugin } from 'vite';
+import { isReleaseNumber } from '../../src/shared/lib/updates/installedRelease.ts';
 import { readVersionMetadata, type ReleaseVersionMetadata } from '../../src/shared/lib/updates/releaseVersion.ts';
 
 const execFileAsync = promisify(execFile);
@@ -48,8 +49,14 @@ function servedRequirement(raw: unknown, servedRelease: number): ReleaseVersionM
   return { ...metadata, requiredRelease: required.release as number, requiredReason: required.reason };
 }
 
-export function localUpdateBehind(servedRelease: number, checkoutRelease: number, servedAppIsAncestor: boolean): boolean {
-  return servedRelease > checkoutRelease || !servedAppIsAncestor;
+// Behind is judged by release numbers alone: the installed release (local manifest) against the
+// available release (served build.json, matched by install-manifest.json). Equal is current and
+// installed ahead of available is never behind, whatever App Git history says, so Git ancestry
+// is only a fallback detail for existing callers and never the reason to say behind. With either
+// release unknown the direction is unknown and this is not behind: callers offer diagnosis (the
+// middleware answers 503 on an unreadable release before reaching here), not an update.
+export function localUpdateBehind(servedRelease: number | undefined | null, checkoutRelease: number | undefined | null, _servedAppIsAncestor?: boolean): boolean {
+  return isReleaseNumber(servedRelease) && isReleaseNumber(checkoutRelease) && checkoutRelease < servedRelease;
 }
 
 async function boundedBody(url: string): Promise<string> {

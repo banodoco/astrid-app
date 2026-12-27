@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type { DataProvider } from '@/tools/video-editor/data/DataProvider.ts';
 import type { MediaSelection, VerifiedMedia } from '@/integrations/runtime/timeline-commit-types.ts';
 import { ApiError } from '@/integrations/runtime/generated.ts';
@@ -289,14 +289,27 @@ export function useAssetManagement({
     return store?.getState().ops.setSelectedTrackId ?? setSelectedTrackId;
   }, [setSelectedTrackId, store]);
 
-  const prepareGenerationAsset = useCallback((generationData: UploadedGenerationData | null): TimelineProvisionedAsset | null => {
+  // A refused generation asset must tell the user instead of vanishing into a
+  // null return. Callers often try prepare and then register for the same
+  // asset back to back, so the same refusal is noticed only once per second.
+  const lastRefusalNoticeRef = useRef<{ key: string; at: number } | null>(null);
+  const noticeRefusal = useCallback((generationData: UploadedGenerationData, message: string) => {
+    const key = `${generationData.generationId}|${generationData.variantId ?? ''}|${message}`;
+    const now = Date.now();
+    const last = lastRefusalNoticeRef.current;
+    if (last?.key === key && now - last.at < 1000) return;
+    lastRefusalNoticeRef.current = { key, at: now };
+    runtime.toast.error(message);
+  }, [runtime.toast]);
+
+  const prepareGenerationAssetCore = useCallback((generationData: UploadedGenerationData | null): { asset: TimelineProvisionedAsset | null; refusal?: string } => {
     if (!generationData) {
-      return null;
+      return { asset: null };
     }
 
     const imageUrl = getMediaUrl(generationData) ?? generationData.mediaImport?.entry.file;
     if (!imageUrl) {
-      return null;
+      return { asset: null, refusal: fileNotAddedMessage('missing_media_url') };
     }
     const plan = planGenerationAssetRegistration({
       generationId: generationData.generationId,
@@ -315,7 +328,7 @@ export function useAssetManagement({
         variantId: generationData.variantId,
         variantType: generationData.variantType,
       });
-      return null;
+      return { asset: null, refusal: fileNotAddedMessage('provisioned-asset') };
     }
 
     const assetEntry = generationData.mediaImport
@@ -327,24 +340,33 @@ export function useAssetManagement({
       : plan.assetEntry;
     const playableKind = getPlayableAssetKind(assetEntry);
     if (!playableKind) {
-      return null;
+      return { asset: null, refusal: 'Only image, video, and audio assets can be added to the timeline' };
     }
 
     return {
-      assetKey: plan.assetId,
-      mediaType: playableKind,
-      durationSeconds: assetEntry.duration ?? null,
-      entry: assetEntry,
-      source: 'registered',
-      ...(generationData.mediaImport?.mediaSelection
-        ? { mediaSelection: generationData.mediaImport.mediaSelection }
-        : {}),
+      asset: {
+        assetKey: plan.assetId,
+        mediaType: playableKind,
+        durationSeconds: assetEntry.duration ?? null,
+        entry: assetEntry,
+        source: 'registered',
+        ...(generationData.mediaImport?.mediaSelection
+          ? { mediaSelection: generationData.mediaImport.mediaSelection }
+          : {}),
+      },
     };
   }, []);
 
+  const prepareGenerationAsset = useCallback((generationData: UploadedGenerationData | null): TimelineProvisionedAsset | null => {
+    const { asset, refusal } = prepareGenerationAssetCore(generationData);
+    if (!asset && refusal && generationData) noticeRefusal(generationData, refusal);
+    return asset;
+  }, [noticeRefusal, prepareGenerationAssetCore]);
+
   const registerGenerationAsset = useCallback((generationData: UploadedGenerationData | null) => {
-    const prepared = prepareGenerationAsset(generationData);
+    const { asset: prepared, refusal } = prepareGenerationAssetCore(generationData);
     if (!prepared) {
+      if (refusal && generationData) noticeRefusal(generationData, refusal);
       return null;
     }
 
@@ -355,7 +377,7 @@ export function useAssetManagement({
     getPatchRegistry()(assetKey, prepared.entry, prepared.entry.file);
 
     return assetKey;
-  }, [getPatchRegistry, prepareGenerationAsset]);
+  }, [getPatchRegistry, noticeRefusal, prepareGenerationAssetCore]);
 
   const placePreparedAsset = useCallback((
     preparedInput: TimelineProvisionedAsset,

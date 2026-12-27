@@ -25,6 +25,9 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   // Release 17 Runtime 35a1cda7 adds an optional loaded_manifest to health.
   // Its generated timeline commit types and component manifest are unchanged.
   'sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22',
+  // Release 18 Runtime ee56b544 adds the R18 contract; the generated timeline commit
+  // types and component manifest are unchanged.
+  'sha256:d21fd2df12ae5dfee1c53095c22f882e51594ed2dc8720aac6b2df55d8c5f520',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

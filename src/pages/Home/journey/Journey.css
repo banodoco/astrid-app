@@ -156,6 +156,19 @@
     .astrid-surface {
     will-change: transform, opacity;
   }
+
+  /* In the desktop stack the film already fits inside its own player.
+     Keep the panel's rounded border, but avoid clipping the tilted film
+     twice more. The fallback picture still needs the outer corners. */
+  .astrid-public-site[data-journey]:not([data-journey='1'])
+    .astrid-editor-stage[data-astrid-media-ready='true']
+    .astrid-player-surface {
+    contain: layout style;
+    overflow: visible;
+    & > div {
+      overflow: visible;
+    }
+  }
 }
 /* A film strip always passes in front of the upper plates. Once
    covered, release their layers. Visibility reverses immediately. */

@@ -2126,7 +2126,10 @@ test('the last phone arrow releases the editor into Vision and Back returns to t
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe('auto');
 });
 
-test('the phone keeps the words, controls and keyboard focus together during a switch', async ({ page }) => {
+test('the phone keeps the words, controls and keyboard focus together during a switch', async ({
+  page,
+  browserName,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home?experience=app');
@@ -2181,4 +2184,23 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   await expect(state).not.toHaveAttribute('data-phone-fold', '');
   await expect(page.locator('.astrid-callout-outgoing')).toHaveCount(0);
   await expect(role('app')).toBeFocused();
+  await expect(role('app')).toHaveAccessibleName('App');
+  await expect(role('agent')).toHaveAccessibleName('Agent');
+
+  // Moving focus ahead of a press must leave the visible selection on App.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const unselected = await role('agent').evaluate((node) => getComputedStyle(node).backgroundColor);
+  await page.keyboard.press('Tab');
+  await expect(role('agent')).toBeFocused();
+  await expect(role('agent')).toHaveCSS('background-color', unselected);
+  await expect(role('agent')).toHaveCSS('outline-style', 'solid');
+  await expect(role('app')).toHaveAttribute('aria-pressed', 'true');
+  if (browserName === 'chromium') {
+    await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
+    await expect(role('app')).toHaveCSS('text-decoration-line', 'underline');
+    await expect(role('agent')).toHaveCSS('text-decoration-line', 'none');
+    await page.keyboard.press('Enter');
+    await expect(role('agent')).toHaveCSS('text-decoration-line', 'underline');
+    await expect(role('app')).toHaveCSS('text-decoration-line', 'none');
+  }
 });

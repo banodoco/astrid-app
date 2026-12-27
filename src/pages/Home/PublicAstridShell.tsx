@@ -35,6 +35,11 @@ import type { PublicAstridSkySession } from './publicAstridSkySession';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
 import { preloadPublicVisionContent } from './publicVisionContent';
 
+const AUDIENCE_CHOICES = [
+  { audience: 'app', label: 'App' },
+  { audience: 'agent', label: 'Agent' },
+] as const;
+
 const EDITOR_RELOAD_PENDING_KEY = 'astrid-public-editor-reload-pending';
 /** The editor stays hidden until its first frame and side panel are ready, so it assembles in one piece. */
 const EDITOR_REVEAL_TIMEOUT_MS = 2_500;
@@ -800,12 +805,18 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             </a>
           </div>
           <nav className="astrid-audience-switch" aria-label="Explore Astrid" {...heroControls}>
-            <button type="button" data-audience="app" aria-pressed={state.audience === 'app'} onClick={() => updateState({ audience: 'app' })}>
-              App
-            </button>
-            <button type="button" data-audience="agent" aria-pressed={state.audience === 'agent'} onClick={() => updateState({ audience: 'agent' })}>
-              Agent
-            </button>
+            {AUDIENCE_CHOICES.map(({ audience, label }) => (
+              <button
+                key={audience}
+                type="button"
+                data-audience={audience}
+                aria-label={label}
+                aria-pressed={state.audience === audience}
+                onClick={() => updateState({ audience })}
+              >
+                {label}
+              </button>
+            ))}
           </nav>
           <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
           <div className="astrid-hero-detail" {...heroControls}>

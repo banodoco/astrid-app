@@ -145,6 +145,10 @@
 }
 
 .astrid-audience-switch {
+  --astrid-selection: #ed6b23;
+  --astrid-selection-ink: #1d1914;
+  --astrid-selection-radius: 999px;
+  --astrid-option-ink: var(--astrid-ink);
   display: grid;
   grid-template-columns: 1fr 1fr;
   min-width: 176px;
@@ -157,16 +161,17 @@
   min-height: 34px;
   padding: 0 18px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--astrid-selection-radius);
   background: transparent;
-  color: var(--astrid-ink);
+  color: var(--astrid-option-ink);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
 }
-/* The selected side is marked in the brand orange, like the calls to action, the same day and night. */
-.astrid-audience-switch button[aria-pressed="true"],
-.astrid-public-site[data-dusk] .astrid-audience-switch button[aria-pressed="true"] { background: #ed6b23; color: #1d1914; }
+.astrid-audience-switch button[aria-pressed="true"] {
+  background: var(--astrid-selection);
+  color: var(--astrid-selection-ink);
+}
 .astrid-audience-phrase {
   margin: 0;
   padding: 0;
@@ -274,7 +279,6 @@
   cursor: pointer;
 }
 .astrid-button:focus-visible,
-.astrid-audience-switch button:focus-visible,
 .astrid-button-primary { border-color: #ed6b23; background: #ed6b23; color: #1d1914; }
 .astrid-button-primary:hover { background: #f17b35; }
 /* Agent CTA: a copyable install line in place of the app download, in the same orange as App's button
@@ -1435,11 +1439,9 @@
   color: color-mix(in oklab, color-mix(in oklab, rgb(51, 49, 44), rgb(221, 214, 201) calc(var(--astrid-dusk-ink) * 100%)), var(--astrid-ink) calc(var(--astrid-dusk-firm) * 100%));
 }
 .astrid-public-site[data-dusk] .astrid-audience-switch {
+  --astrid-option-ink: color-mix(in oklab, color-mix(in oklab, rgb(37, 36, 31), rgb(221, 214, 201) calc(var(--astrid-dusk-ink) * 100%)), var(--astrid-ink) calc(var(--astrid-dusk-firm) * 100%));
   border-color: color-mix(in oklab, rgb(201, 193, 181), rgb(56, 62, 88) calc(var(--astrid-dusk) * 100%));
   background-color: color-mix(in oklab, rgb(255, 254, 250), rgb(21, 24, 38) calc(var(--astrid-dusk) * 100%));
-}
-.astrid-public-site[data-dusk] .astrid-audience-switch button {
-  color: color-mix(in oklab, color-mix(in oklab, rgb(37, 36, 31), rgb(221, 214, 201) calc(var(--astrid-dusk-ink) * 100%)), var(--astrid-ink) calc(var(--astrid-dusk-firm) * 100%));
 }
 .astrid-public-site[data-dusk] .astrid-editor-stage {
   border-color: color-mix(in oklab, rgb(213, 208, 197), rgb(46, 51, 74) calc(var(--astrid-dusk) * 100%));
@@ -1575,30 +1577,44 @@
 ::view-transition-new(root) { animation-duration: 720ms; animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .astrid-audience-switch {
-    isolation: isolate;
-    --astrid-selection: #ed6b23;
-    --astrid-selection-radius: 999px;
-  }
-  .astrid-audience-switch::before {
-    content: "";
-    grid-area: 1 / 1;
-    z-index: -1;
-    pointer-events: none;
-    border-radius: var(--astrid-selection-radius);
-    background-color: var(--astrid-selection);
-    translate: 0 0;
-    transition: translate 400ms cubic-bezier(.4, 0, .2, 1);
-  }
-  .astrid-public-site[data-audience="agent"] .astrid-audience-switch::before { translate: 100% 0; }
-  .astrid-audience-switch button:first-child { grid-area: 1 / 1; }
-  .astrid-audience-switch button:last-child { grid-area: 1 / 2; }
-  /* The indicator crosses the label centres at 35% of this curve. */
-  .astrid-public-site[data-audience] .astrid-audience-switch button[data-audience][aria-pressed] {
+  /* Each button paints the part of the selection that passes over it.
+     Moving the same rounded window across both labels keeps the ink
+     and the fill together even when someone reverses halfway. */
+  .astrid-audience-switch button[aria-pressed] {
+    position: relative;
     background: transparent;
-    transition: color 0s linear 140ms;
+    color: var(--astrid-option-ink);
+    transition: none;
   }
-  .astrid-audience-switch button:focus-visible { outline: 2px solid var(--astrid-ink); outline-offset: 3px; }
+  .astrid-audience-switch button::after {
+    content: attr(aria-label);
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    background: var(--astrid-selection);
+    color: var(--astrid-selection-ink);
+    clip-path: inset(0 round var(--astrid-selection-radius));
+    transition: clip-path 400ms cubic-bezier(.4, 0, .2, 1);
+  }
+  .astrid-audience-switch [data-audience="app"][aria-pressed="false"]::after {
+    clip-path: inset(0 -100% 0 100% round var(--astrid-selection-radius));
+  }
+  .astrid-audience-switch [data-audience="agent"][aria-pressed="false"]::after {
+    clip-path: inset(0 100% 0 -100% round var(--astrid-selection-radius));
+  }
+}
+.astrid-audience-switch button:focus-visible {
+  outline: 2px solid var(--astrid-ink);
+  outline-offset: 3px;
+}
+@media (forced-colors: active) {
+  .astrid-audience-switch button[aria-pressed="true"] {
+    text-decoration: underline 2px;
+    text-underline-offset: .25em;
+  }
+  .astrid-audience-switch button:focus-visible { outline-color: Highlight; }
 }
 /* The editor keeps its own layer during the journey to Vision, so the tilted
    panels hold their depth throughout the capture. */
@@ -1811,14 +1827,13 @@
     margin-bottom: calc(var(--astrid-bar-control) + var(--astrid-bar-gap));
     border-radius: 12px;
   }
-  .astrid-audience-switch button { min-height: 0; height: 100%; border-radius: 9px; }
+  .astrid-audience-switch button { min-height: 0; height: 100%; }
   /* Beside the orange call to action the switch goes quiet, as on the phone. */
-  .astrid-audience-switch button[aria-pressed="true"],
-  .astrid-public-site[data-dusk] .astrid-audience-switch button[aria-pressed="true"] {
-    background: var(--astrid-ink);
-    color: var(--astrid-paper);
+  .astrid-audience-switch {
+    --astrid-selection: var(--astrid-ink);
+    --astrid-selection-ink: var(--astrid-paper);
+    --astrid-selection-radius: 9px;
   }
-  .astrid-audience-switch { --astrid-selection: var(--astrid-ink); --astrid-selection-radius: 9px; }
   .astrid-hero-actions { margin-top: calc(20px + var(--astrid-bar-control) + var(--astrid-bar-gap)); }
   .astrid-button { min-height: var(--astrid-bar-control); border-radius: 12px; }
   .astrid-hero-note { grid-area: note; justify-self: end; margin: 0; padding: 0; }
@@ -1926,12 +1941,7 @@
   /* Centred on the headline's two lines (its margin matches the headline's top padding). */
   .astrid-hero-copy .astrid-audience-switch { align-self: center; min-width: 0; margin-top: 12px; }
   .astrid-audience-switch button { min-height: 34px; padding-inline: 14px; }
-  .astrid-audience-switch button[aria-pressed="true"],
-  .astrid-public-site[data-dusk] .astrid-audience-switch button[aria-pressed="true"] {
-    background: var(--astrid-ink);
-    color: var(--astrid-paper);
-  }
-  .astrid-audience-switch { --astrid-selection: var(--astrid-ink); }
+  .astrid-audience-switch { --astrid-selection: var(--astrid-ink); --astrid-selection-ink: var(--astrid-paper); }
   .astrid-hero-copy h1 {
     align-self: center;
     max-width: none;

@@ -3358,14 +3358,16 @@ test('M2 mixed editing: accepted pointer move and rename survive lost ACK, reloa
   expect(position(independent.data.canonical_document, seed3.appClipId)).toBe(to);
   await expectImmutableClosure(harness, seed3, independent);
   await expectAgentRevision(astrid, harness, seed3, pinOf(independent).revision_id);
-  // REVIEW (#345): R13 showed the undo refusal inline only. R14 also opens the conflict dialog.
-  const conflict = page.getByRole('alertdialog', { name: CONFLICT_TITLE });
-  const useLatest = conflict.getByRole('button', { name: 'Use latest version' });
-  await expect(conflict).toBeVisible();
-  await expect(useLatest).toBeVisible();
-  await expect(conflict.getByRole('button', { name: 'Keep my changes' })).toBeVisible();
-  await useLatest.click();
-  await expect(conflict).toHaveCount(0, CEILING);
+  // The rejected inverse cannot be replayed against the new head. Only discard-to-latest
+  // is safe here. Ordinary save conflicts still exercise the two-choice dialog separately.
+  const refusedUndo = page.getByRole('alert').filter({ hasText: 'Undo could not be applied because the timeline changed.' });
+  await expect(refusedUndo).toBeVisible();
+  await expect(page.getByRole('alertdialog', { name: CONFLICT_TITLE })).toHaveCount(0);
+  await expect(refusedUndo.getByRole('button')).toHaveCount(1);
+  const discard = refusedUndo.getByRole('button', { name: 'Discard', exact: true });
+  await expect(discard).toBeEnabled();
+  await discard.click();
+  await expect(refusedUndo).toHaveCount(0, CEILING);
   await expect(firstTrackName(page)).toHaveValue(trackLabel);
   await expect(page.locator('[data-track-id="f2-mixed-independent"]')).toBeVisible();
   await expectOpaqueDataKept(harness, seed3);
@@ -3373,7 +3375,7 @@ test('M2 mixed editing: accepted pointer move and rename survive lost ACK, reloa
   journey.facts = { ...journey.facts, acceptedMove: pinOf(move), acceptedRename: pinOf(rename),
     retainedOwner: kept.ownerId, retryKey: wire.posts[0].key, refusedUndo: { status: 409, reason: 'intervening_write' }, renderer: 'not started' };
   await sniff.expectClean(page, seed3.timelineId);
-  expect(wire.observed, 'Use latest version sends no commit POST').toHaveLength(observedBeforeUndo + 1);
+  expect(wire.observed, 'Discarding the refused undo sends no commit POST').toHaveLength(observedBeforeUndo + 1);
 });
 
 // Separate worker seed: the original seven cases retain their ordinary fixture and bodies.
@@ -3884,7 +3886,8 @@ test('render R, publish R+1 before it runs: the render is R\'s, it plays, and it
     await expect(renderBlockers).toHaveCount(0);
 
     // f. Before the render can run, the agent puts the placeholder back and publishes R+1 on R. The App adopts R+1; its preview is the negative control.
-    const eventsBefore = await harness.runtimeJson('GET', '/v1/events?limit=200');
+    const eventsAuthority = await harness.historyAuthorityQuery();
+    const eventsBefore = await harness.runtimeJson('GET', `/v1/events?limit=200&${eventsAuthority}`);
     expect(eventsBefore.status, JSON.stringify(eventsBefore.body)).toBe(200);
     await agent.checkout();
     await agent.edit('--clip', render.slotClipId, '--swap-asset', `f2-render-grey=${render.placeholder.digest}`);
@@ -3916,7 +3919,7 @@ test('render R, publish R+1 before it runs: the render is R\'s, it plays, and it
     const history = (await allRevisions(harness, render)).map((revision) => revision.revision_id);
     expect(history.indexOf(revisionR1), 'R+1 is newer than R in the Runtime\'s history').toBeLessThan(history.indexOf(revisionR));
     expect(history.indexOf(revisionR), 'R is newer than the seed').toBeLessThan(history.indexOf(render.headRevisionId));
-    const feed = await harness.runtimeJson('GET', `/v1/events?aggregate_id=${encodeURIComponent(taskId)}&limit=200`);
+    const feed = await harness.runtimeJson('GET', `/v1/events?aggregate_id=${encodeURIComponent(taskId)}&limit=200&${eventsAuthority}`);
     expect(feed.status, JSON.stringify(feed.body)).toBe(200);
     const admissionSequence = Math.min(...((feed.body as any).items as Array<{ sequence: number }>).map((event) => event.sequence));
     const latestBeforeR1 = Math.max(...((eventsBefore.body as any).items as Array<{ sequence: number }>).map((event) => event.sequence));
@@ -4135,7 +4138,7 @@ test('M2 real gate 5 bootstrap actual consumer: production initializer uses the 
   // The editor was already open on the seeded project, so wait for the URL to move to the created project and its timeline.
   let createdProjectId: string | undefined;
   await expect.poll(async () => {
-    const projects = await harness.runtimeJson<any>('GET', '/v1/projects?limit=100');
+    const projects = await harness.runtimeJson<any>('GET', `/v1/projects?limit=100&${await harness.historyAuthorityQuery()}`);
     const items = (projects.body?.items ?? projects.body?.data?.items ?? []) as Array<{ project_id: string; name: string }>;
     createdProjectId = items.find((project) => project.name === projectName)?.project_id;
     return createdProjectId;

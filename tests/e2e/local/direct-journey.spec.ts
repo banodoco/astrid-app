@@ -463,7 +463,7 @@ test.describe('core journey', () => {
     await openHostedPage(page, harness);
     const call = (suffix: string, init?: Parameters<typeof pageFetch>[2]) => pageFetch(page, `${harness.doorBase}${suffix}`, init);
 
-    const projects = await call('/v1/projects?limit=100');
+    const projects = await call(`/v1/projects?limit=100&${await harness.historyAuthorityQuery()}`);
     expect(projects.status).toBe(200);
     expect(json(projects).items.map((item: any) => item.project_id)).toContain(projectId);
 
@@ -686,13 +686,17 @@ test.describe('restarts', () => {
   test.afterEach(async ({ harness }) => { await harness.resetToHealthy(); });
 
   test('the Runtime comes back on a new port with the same realm, data and credential', async ({ harness }) => {
+    const previous = await harness.historyAuthorityQuery();
     const { oldPort, oldInstanceId } = await harness.restartRuntime();
     expect(harness.runtimePort).not.toBe(oldPort);
     expect(harness.runtimeInstanceId).not.toBe(oldInstanceId);
     const realm = await harness.runtimeJson('GET', '/v1/realm');
     expect(realm.status).toBe(200);
     expect(JSON.stringify(realm.body)).toContain(harness.realmId);
-    const projects = await harness.runtimeJson('GET', '/v1/projects?limit=100');
+    const stale = await harness.runtimeJson('GET', `/v1/projects?limit=100&${previous}`);
+    expect(stale.status).toBe(409);
+    expect(stale.body.details.reason).toBe('generation_history_authority_mismatch');
+    const projects = await harness.runtimeJson('GET', `/v1/projects?limit=100&${await harness.historyAuthorityQuery()}`);
     expect(projects.body.items.map((item: any) => item.project_id)).toContain(harness.seed.projectId);
     const image = await harness.runtimeFetch(`/v1/objects/${encodeURIComponent(harness.seed.image.objectId)}`);
     expect(sha256Hex(Buffer.from(await image.arrayBuffer()))).toBe(harness.seed.image.digest);
@@ -850,7 +854,7 @@ test.describe('restarts', () => {
     const health = await pageFetch(page, `${before}/v1/health`);
     expect(health.status).toBe(200);
     expect(json(health).runtime_instance_id).toBe(harness.runtimeInstanceId);
-    const projects = await harness.doorRequest('/v1/projects?limit=100');
+    const projects = await harness.doorRequest(`/v1/projects?limit=100&${await harness.historyAuthorityQuery()}`);
     expect(projects.json().items.map((item: any) => item.project_id)).toContain(harness.seed.projectId);
   });
 });
@@ -860,24 +864,26 @@ test.describe('restarts', () => {
 
 test.describe('security', () => {
   test('another origin is refused by the door (Node) and cannot read anything from a page', async ({ page, harness }) => {
-    const refused = await harness.doorRequest('/v1/projects?limit=100', { origin: harness.otherOrigin });
+    const path = `/v1/projects?limit=100&${await harness.historyAuthorityQuery()}`;
+    expect((await harness.doorRequest(path)).status).toBe(200);
+    const refused = await harness.doorRequest(path, { origin: harness.otherOrigin });
     expect(refused.status).toBe(403);
     expect(refused.json().error).toBe('hosted_origin_required');
     expect(refused.headers['access-control-allow-origin']).toBeUndefined();
     expect(refused.text).not.toContain(harness.seed.projectId);
-    const sameSite = await harness.doorRequest('/v1/projects?limit=100', { origin: `https://${'astrid.test'}.evil.test:${harness.originPort}` });
+    const sameSite = await harness.doorRequest(path, { origin: `https://${'astrid.test'}.evil.test:${harness.originPort}` });
     expect(sameSite.status).toBe(403);
-    const plainHttp = await harness.doorRequest('/v1/projects?limit=100', { origin: harness.origin.replace('https:', 'http:') });
+    const plainHttp = await harness.doorRequest(path, { origin: harness.origin.replace('https:', 'http:') });
     expect(plainHttp.status).toBe(403);
 
     // A page on another origin: the browser may send the request, but the page can read nothing back.
     await page.goto(`${harness.otherOrigin}/__blank.html`);
-    const outcomes = await page.evaluate(async (base) => {
+    const outcomes = await page.evaluate(async (url) => {
       const results: Record<string, string> = {};
-      try { await fetch(`${base}/v1/projects?limit=100`); results.cors = 'responded'; } catch { results.cors = 'blocked'; }
-      try { const response = await fetch(`${base}/v1/projects?limit=100`, { mode: 'no-cors' }); results.noCors = `${response.type}/${response.status}`; } catch { results.noCors = 'blocked'; }
+      try { await fetch(url); results.cors = 'responded'; } catch { results.cors = 'blocked'; }
+      try { const response = await fetch(url, { mode: 'no-cors' }); results.noCors = `${response.type}/${response.status}`; } catch { results.noCors = 'blocked'; }
       return results;
-    }, harness.doorBase);
+    }, harness.doorBase + path);
     expect(outcomes.cors).toBe('blocked');
     expect(['blocked', 'opaque/0']).toContain(outcomes.noCors);
     const fromEvil = harness.audit().filter((entry) => entry.origin === harness.otherOrigin);
@@ -960,8 +966,9 @@ test.describe('security', () => {
       expect((await harness.doorRequest(requestPath, { ...init, origin: harness.otherOrigin })).status, `another origin ${method} ${requestPath}`).toBe(403);
     }
     // The door answered every one itself (404, 403 or 503) and still serves allowed routes.
-    expect((await harness.doorRequest('/v1/projects?limit=1')).status).toBe(200);
-    expect((await harness.runtimeJson('GET', '/v1/projects?limit=1')).status).toBe(200);
+    const projectsPath = `/v1/projects?limit=1&${await harness.historyAuthorityQuery()}`;
+    expect((await harness.doorRequest(projectsPath)).status).toBe(200);
+    expect((await harness.runtimeJson('GET', projectsPath)).status).toBe(200);
   });
 
   test('browser credentials, a foreign Referer and the Private Network preflight', async ({ harness }) => {
@@ -1295,6 +1302,7 @@ test('speed table: each step through the door against the Runtime directly', asy
   const viaRuntime = (pathUnderBase: string, init: { method?: string; headers?: Record<string, string>; body?: Buffer | string } = {}) =>
     rawRequest({ port: harness.runtimePort, path: pathUnderBase, method: init.method, headers: { Authorization: `Bearer ${harness.productToken}`, ...init.headers }, body: init.body });
   const sides = { runtime: viaRuntime, door: viaDoor } as const;
+  const projectsPath = `/v1/projects?limit=100&${await harness.historyAuthorityQuery()}`;
   const SMALL = 9;
   const jsonHeaders = { 'Content-Type': 'application/json' };
 
@@ -1304,7 +1312,7 @@ test('speed table: each step through the door against the Runtime directly', asy
       const response = await call('/v1/handshake', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ protocol: 'workspace.v1', client_name: 'journey', client_version: '1', requested_scopes: ['handshake'] }) });
       expect(response.status).toBe(200);
     });
-    await speed.time('list projects', via, SMALL, async () => { expect((await call('/v1/projects?limit=100')).status).toBe(200); });
+    await speed.time('list projects', via, SMALL, async () => { expect((await call(projectsPath)).status).toBe(200); });
     await speed.time('read timeline (inspect)', via, SMALL, async () => {
       expect((await call(`/v1/projects/${projectId}/timelines/${timelineId}/inspect`, { method: 'POST', headers: jsonHeaders, body: '{}' })).status).toBe(200);
     });

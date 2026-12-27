@@ -20,6 +20,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { DIST_DIR, RUNTIME_CHECKOUT, agentAuthoringUnavailableReason, authoringPythonPath, authoringPythonUnavailableReason, ffmpegUnavailableReason } from '../../../../config/testing/skipConditions.mjs';
+import { WorkspaceClient, type AppStateAuthority } from '../../../../src/integrations/runtime/generated.ts';
+import { RUNTIME_PROTOCOL, RUNTIME_SCHEMA_DIGEST } from '../../../../src/integrations/runtime/contract-metadata.ts';
 import { EDITOR_TOUR_VERSION } from '../../../../src/shared/lib/editorTourVersion.ts';
 import { loadQuickDescriptor, type QuickDescriptor } from './quick-descriptor.ts';
 import { attachPlaywrightRuntimeLifecycle, HungRequestStackCapture, linuxProcessInspector, type StackTarget } from './hung-request-stack.ts';
@@ -939,6 +941,26 @@ export class DirectHarness {
   }
 
   get runtimeUrl() { return this.attachment ? this.discovery().endpoint.replace(/\/$/, '') : `http://127.0.0.1:${this.runtimePort}`; }
+
+  /** Freeze the product identity shared by the direct and hosted paths for one comparison. */
+  async historyAuthorityQuery(): Promise<string> {
+    const client = new WorkspaceClient(this.runtimeUrl, this.productToken);
+    const health = await client.health();
+    const handshake = await client.handshake('journey', '1', ['handshake', 'projects:read', 'tasks:read']);
+    const actor = this.attachment
+      ? JSON.parse(readFileSync(this.attachment.productCredentialFile, 'utf8')).actor_id : PRODUCT_ACTOR;
+    const authority: AppStateAuthority = {
+      actor_id: handshake.actor_id, realm_id: handshake.realm_id,
+      runtime_instance_id: health.runtime_instance_id, runtime_session_id: health.runtime_session_id,
+    };
+    if (Object.values(authority).some(value => typeof value !== 'string' || !value.trim())
+        || authority.actor_id !== actor || authority.realm_id !== this.realmId
+        || authority.runtime_instance_id !== this.runtimeInstanceId
+        || [health, handshake].some(row => row.protocol !== RUNTIME_PROTOCOL || row.schema_digest !== RUNTIME_SCHEMA_DIGEST)) {
+      throw new Error('Runtime history authority does not match the selected product and workspace');
+    }
+    return `expected_authority=${encodeURIComponent(JSON.stringify(authority))}`;
+  }
 
   /** A request straight to the Runtime with the product credential (the "direct" side of every comparison). */
   async runtimeFetch(pathAndQuery: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<Response> {

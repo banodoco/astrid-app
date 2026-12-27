@@ -123,8 +123,16 @@ it('renders a real M1-installed effect in the open editor and retains the workin
       requests.push(url);
       if (url.startsWith('/api/runtime/')) {
         try {
+          // Keep the handshake and App-state writes intact. Only the proxy supplies authorization.
+          const headers: Record<string, string> = { ...runtimeProxy.headers as Record<string, string> };
+          for (const name of ['content-type', 'accept', 'idempotency-key']) {
+            const value = request.headers[name]; if (typeof value === 'string') headers[name] = value;
+          }
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(Buffer.from(chunk));
+          const body = Buffer.concat(chunks);
           const upstream = await fetch(runtime.endpoint + runtimeProxy.rewrite!(url), { method: request.method,
-            headers: runtimeProxy.headers as Record<string, string>, redirect: 'manual' });
+            headers, body: body.length ? body : undefined, redirect: 'manual' });
           response.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json', 'Cache-Control': 'no-store' });
           response.end(Buffer.from(await upstream.arrayBuffer()));
         } catch (error) { response.writeHead(502).end(String(error)); }

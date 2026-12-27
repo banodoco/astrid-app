@@ -2027,3 +2027,60 @@ test('the last phone arrow releases the editor into Vision and Back returns to t
   await expect(page).toHaveURL(/#vision$/);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe('auto');
 });
+
+test('the phone keeps the words, controls and keyboard focus together during a switch', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=app');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const phrase = page.locator('.astrid-subtitle-variant[data-active="true"] button');
+  const state = page.locator(main);
+  const title = page.locator('.astrid-hero-subtitle');
+  const role = (mode: string) => page.locator('.astrid-audience-switch [data-audience="' + mode + '"]');
+  const before = await title.boundingBox();
+  await phrase.focus();
+  await page.keyboard.press('Enter');
+  await expect(state).toHaveAttribute('data-audience', 'agent');
+  const frames = await page.evaluate(async () => {
+    const samples = [];
+    for (let n = 0; n < 45; n++) {
+      const article = document.querySelector<HTMLElement>('article[data-layout-moving]');
+      const sentence = document.querySelector('.astrid-subtitle-variant[data-active="true"]')!;
+      const opacity = Number(getComputedStyle(sentence).opacity);
+      const buttons = [...document.querySelectorAll('.astrid-callouts > article[data-compact]')].map(
+        (card) => {
+          const live = card.querySelector(':scope > .astrid-callout-content')!;
+          const label = live.querySelector('button > span')!;
+          const target = live.querySelector('button')!;
+          const b = target.getBoundingClientRect();
+          const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          return (
+            target.contains(hit) &&
+            Number(getComputedStyle(live).opacity) === 1 &&
+            Number(getComputedStyle(label).opacity) === 1
+          );
+        },
+      );
+      samples.push({ opacity, buttons });
+      if (!article) break;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+    return samples;
+  });
+  expect(
+    frames.filter((f) => f.opacity !== 1 || f.buttons.length !== 3 || f.buttons.some((v) => !v)),
+  ).toEqual([]);
+  await expect(phrase).toBeFocused();
+  await expect(phrase).toHaveText('editor-powered');
+  expect(await title.boundingBox()).toEqual(before);
+  await role('app').focus();
+  await page.keyboard.press('Space');
+  await expect(state).toHaveAttribute('data-audience', 'app');
+  await expect(role('app')).toBeFocused();
+  await expect(phrase).toHaveText('agent-powered');
+  await expect(state).not.toHaveAttribute('data-phone-fold', '');
+  await expect(page.locator('.astrid-callout-outgoing')).toHaveCount(0);
+  await expect(role('app')).toBeFocused();
+});

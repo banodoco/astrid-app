@@ -25,7 +25,8 @@ export const CALLOUT_VACUUM_RESIDUAL_RATIO = 0.2;
 // large fraction of a recomputed baseline on one compositor frame.
 export const CALLOUT_CURVE_HANDOFF_MS = 480;
 const CALLOUT_CONTENT_FADE_OUT_MS = 300;
-const PHONE_TITLE_SWAP_MS = 460;
+const PHONE_TITLE_SWAP_MS = 420;
+const PHONE_LABEL = '.astrid-callout-toggle > span:first-child';
 export type CalloutTransitionPhase = 'retracting' | 'waiting-for-layout' | 'extending' | 'canonicalizing';
 export interface CalloutMove {
   epoch: number;
@@ -181,10 +182,14 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         // last known curve so the next move still has a real retract origin.
         return current.length === 8 ? current : this.props.move.current?.curves[index] ?? [];
       }),
-      // Preserve the currently painted text blend too, including an interrupted crossfade.
+      // Freeze both layers of an interrupted label handoff.
       content: cards.map(card => [...card.querySelectorAll<HTMLElement>(':scope > .astrid-callout-content, :scope > .astrid-callout-outgoing')].map(layer => {
         const clone = layer.cloneNode(true) as HTMLElement;
         const style = getComputedStyle(layer);
+        if (layer.classList.contains('astrid-callout-content')) {
+          const label = layer.querySelector<HTMLElement>(PHONE_LABEL);
+          if (label) clone.querySelector<HTMLElement>(PHONE_LABEL)!.style.translate = getComputedStyle(label).translate;
+        }
         Object.assign(clone.style, { opacity: style.opacity, translate: style.translate, width: style.width, position: 'absolute', inset: '0 auto auto 0' });
         return clone;
       })),
@@ -402,26 +407,35 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         content.style.removeProperty('width');
         outgoing.remove();
       };
-      // Roll the next title into its own slot as the old one clears it.
-      // Reverse direction on the way home and leave the measured chip box alone.
-      // On wide screens the cards keep travelling after their old labels
-      // clear. Never print two labels on the same moving card.
-      const rise = phone ? (this.props.audience === 'agent' ? 8 : -8) : 4;
-      const release = phone ? PHONE_TITLE_SWAP_MS * .4 : CALLOUT_CONTENT_FADE_OUT_MS;
-      const swap = phone ? PHONE_TITLE_SWAP_MS : CALLOUT_MOVE_MS;
+      // Roll each label through its slot with the sentence below the editor.
+      // Moving just the type keeps the live plus and its whole hit area still.
+      const label = phone && content.querySelector<HTMLElement>(PHONE_LABEL);
+      if (label) {
+        const rise = this.props.audience === 'agent' ? to.height : -to.height;
+        const motion = { duration: PHONE_TITLE_SWAP_MS, easing: 'cubic-bezier(.44, 0, .2, 1)' };
+        // Clip any earlier roll at the edge where it was interrupted. Its
+        // translated copy must not reappear from behind the new label.
+        outgoing.style.height = `${to.height}px`;
+        outgoing.style.overflow = 'clip';
+        return [
+          animation,
+          label.animate([{ translate: `0 ${rise}px` }, { translate: '0 0' }], motion),
+          outgoing.animate([{ translate: '0 0' }, { translate: `0 ${-rise}px` }], { ...motion, fill: 'forwards' }),
+        ];
+      }
+
+      // On wide screens the cards keep travelling after the old copy clears.
       const fadeIn = content.animate([
-        { opacity: 0, translate: `0 ${rise}px` },
+        { opacity: 0, translate: '0 4px' },
         { opacity: 1, translate: '0 0' },
-      ], { duration: swap - release, delay: release, easing: 'cubic-bezier(.22,.61,.36,1)', fill: 'backwards' });
-      const fadeOut = phone
-        ? outgoing.animate([
-          { opacity: 1, translate: '0 0' },
-          { opacity: 0, translate: `0 ${-rise}px` },
-        ], { duration: release, easing: 'ease-in', fill: 'forwards' })
-        : outgoing.animate([
-          {opacity: 1, translate: '0 0', scale: '1'},
-          {opacity: 0, translate: '0 -4px', scale: `${outgoingScale}`},
-        ], {duration: CALLOUT_CONTENT_FADE_OUT_MS, easing: 'ease-in', fill: 'forwards'});
+      ], {
+        duration: CALLOUT_MOVE_MS - CALLOUT_CONTENT_FADE_OUT_MS, delay: CALLOUT_CONTENT_FADE_OUT_MS,
+        easing: 'cubic-bezier(.22,.61,.36,1)', fill: 'backwards',
+      });
+      const fadeOut = outgoing.animate([
+        {opacity: 1, translate: '0 0', scale: '1'},
+        {opacity: 0, translate: '0 -4px', scale: `${outgoingScale}`},
+      ], {duration: CALLOUT_CONTENT_FADE_OUT_MS, easing: 'ease-in', fill: 'forwards'});
       return [animation, fadeIn, fadeOut];
     });
   }

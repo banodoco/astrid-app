@@ -133,12 +133,22 @@ function routeAnnouncement(state: ExperienceState): string {
 }
 
 function HeroSubtitle({ audience, phone, onSwitch }: { audience: ExperienceState['audience']; phone: boolean; onSwitch: (audience: ExperienceState['audience']) => void }) {
+  const sentence = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // When the dashed phrase was used from the keyboard, keep its
+    // counterpart reachable without moving focus out of the sentence.
+    const copy = sentence.current;
+    if (copy && copy.contains(document.activeElement)) {
+      copy.querySelector<HTMLButtonElement>('[data-active="true"] button')?.focus({ preventScroll: true });
+    }
+  }, [audience]);
+
   return (
     <div className={phone ? 'astrid-mobile-hero-subtitles' : undefined}>
-      <p className="astrid-hero-subtitle">
-        <span className="astrid-subtitle-shared">An </span><span className="astrid-subtitle-swap">
-          {(['app', 'agent'] as const).map((mode) => (
-            <span key={mode} className="astrid-subtitle-variant" data-active={audience === mode} aria-hidden={audience !== mode}>
+      <p className="astrid-hero-subtitle" ref={sentence}>
+        {(['app', 'agent'] as const).map((mode) => (
+          <span key={mode} className="astrid-subtitle-variant" data-active={audience === mode} aria-hidden={audience !== mode}>
+            An <span className="astrid-subtitle-swap">
               <button
                 type="button"
                 className="astrid-audience-phrase"
@@ -147,9 +157,9 @@ function HeroSubtitle({ audience, phone, onSwitch }: { audience: ExperienceState
                 aria-label={mode === 'app' ? 'Switch to Agent' : 'Switch to App'}
               >{mode === 'app' ? 'agent-powered' : 'editor-powered'}</button>
               {mode === 'app' ? ' video editor' : ' creative agent'}
-            </span>
-          ))}
-        </span><span className="astrid-subtitle-shared"> built to unlock the artistic potential of open models.</span>
+            </span> built to unlock the artistic potential of open models.
+          </span>
+        ))}
       </p>
     </div>
   );
@@ -346,7 +356,11 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     motionClockRef.current = timing.duration ? { startedAt, duration: timing.duration, from: previous, to: state } : null;
     setMotionTiming(timing);
     stateRef.current = state;
-    pendingAudienceFocusRef.current = state.audience === 'agent' ? 'agent' : 'launcher';
+    // A keyboard user on the switch or the dashed phrase can reverse the
+    // change in place. The launcher still takes them into the conversation.
+    pendingAudienceFocusRef.current = document.activeElement?.closest('.astrid-audience-switch, .astrid-audience-phrase')
+      ? null
+      : state.audience === 'agent' ? 'agent' : 'launcher';
     queueRouteAnnouncement(state);
   }, [state, queueRouteAnnouncement]);
 
@@ -772,7 +786,10 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               onClick={playSkyDay}
             >
               {minkPose === 'focus' && <span className="astrid-brand-mink-psychic" aria-hidden="true" />}
-              <span className="astrid-brand-mink-frame">
+              <span
+                className="astrid-brand-mink-frame"
+                data-boot-mink-target={directEntry && visualActive && !window.location.hash ? '' : undefined}
+              >
                 <img className="astrid-brand-mink" src={minkSrc} alt="" />
                 {minkPose === 'profile' && <img className="astrid-brand-mink astrid-brand-mink-glint" src="/astrid-mink-glint.png" alt="" />}
               </span>

@@ -226,9 +226,18 @@ describe('bounded stage passes', () => {
       expect(animate).toHaveBeenCalledTimes(9);
       if (isPhone) {
         expect(animate).toHaveBeenCalledWith(
-          [{ opacity: 0, translate: '0 8px' }, { opacity: 1, translate: '0 0' }],
-          expect.objectContaining({ duration: 276, delay: 184, fill: 'backwards' }),
+          [{ translate: '0 80px' }, { translate: '0 0' }],
+          expect.objectContaining({ duration: 420 }),
         );
+        expect(animate).toHaveBeenCalledWith(
+          [{ translate: '0 0' }, { translate: '0 -80px' }],
+          expect.objectContaining({ duration: 420, fill: 'forwards' }),
+        );
+        for (const card of cards) {
+          const toggle = card.querySelector(':scope > .astrid-callout-content button');
+          expect(animate.mock.contexts).toContain(toggle?.firstElementChild);
+          expect(animate.mock.contexts).not.toContain(toggle);
+        }
       } else {
         expect(animate).toHaveBeenCalledWith(
           [{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }],
@@ -268,8 +277,12 @@ describe('bounded stage passes', () => {
       view.rerender(<Stage audience="app" />);
       if (isPhone) {
         expect(animate).toHaveBeenCalledWith(
-          [{ opacity: 0, translate: '0 -8px' }, { opacity: 1, translate: '0 0' }],
-          expect.objectContaining({ duration: 276, delay: 184, fill: 'backwards' }),
+          [{ translate: '0 -80px' }, { translate: '0 0' }],
+          expect.objectContaining({ duration: 420 }),
+        );
+        expect(animate).toHaveBeenCalledWith(
+          [{ translate: '0 0' }, { translate: '0 80px' }],
+          expect.objectContaining({ duration: 420, fill: 'forwards' }),
         );
       }
       expect(cancel).toHaveBeenCalledTimes(9);

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type Transport } from './generated.ts';
 import { AstridRuntimeClient } from './client.ts';
@@ -214,9 +217,19 @@ describe('the App update-status schema kept outside the versioned contract', () 
   });
 
   it('leaves the versioned contract schema_digest and the full-v2 ABI unchanged', () => {
-    // `SCHEMA_DIGEST` is mirrored from the Runtime contract; UR-16b adds this App-side schema without
-    // listing the route in the generated operation set, so neither the digest nor the ABI may move.
-    expect(SCHEMA_DIGEST).toBe('sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61');
+    // Pin the exact Runtime-produced metadata, including its digest and operation set.
+    // A separate Runtime upgrade can refresh the lock. App-only status parsing cannot.
+    const root = resolve(__dirname, '../../..');
+    const file = 'src/integrations/runtime/generated-contract-metadata.ts';
+    const metadata = readFileSync(resolve(root, file));
+    const lock = JSON.parse(readFileSync(resolve(root, 'runtime.lock.json'), 'utf8')) as {
+      files: Record<string, { from: string; sha256: string }>;
+    };
+    expect(lock.files[file]).toEqual({
+      from: 'packages/typescript/src/contract-metadata.ts',
+      sha256: `sha256:${createHash('sha256').update(metadata).digest('hex')}`,
+    });
+    expect(SCHEMA_DIGEST).toBe(/^export const SCHEMA_DIGEST = "(sha256:[0-9a-f]{64})";$/m.exec(metadata.toString())?.[1]);
     expect(RUNTIME_SCHEMA_DIGEST).toBe(SCHEMA_DIGEST);
     expect(supportsFullV2Commit()).toBe(true);
     expect(OPERATIONS as readonly string[]).not.toContain('updateStatus');

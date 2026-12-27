@@ -52,11 +52,6 @@ interface CalloutDefinition {
   phoneTarget?: string;
   /** Fraction along the card edge where the phone connector leaves. */
   phoneAnchor?: number;
-  /**
-   * On phones, leave the card at this fraction along its edge and swing in to the target from the side,
-   * so the connector runs down the conversation's margin instead of across its messages.
-   */
-  phoneSwing?: number;
   /** A shorter title for the phone's one-line chip, which unfolds to show the body when tapped. */
   phoneTitle: string;
   /** Body copy for the unfolded phone card, when the full sentence would cover the demo. */
@@ -104,10 +99,10 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
     // the conversation and turns in to Astrid's reply, which stays clear of the chip when it unfolds
     // upwards over the result and composer.
-    phoneSide: 'top',
+    phoneSide: 'left',
     phoneTarget: '.astrid-chat-surface .justify-start > .rounded-2xl',
     phoneAt: [0, 0.6],
-    phoneSwing: 0.03,
+    phoneAnchor: 0.5,
   },
 ];
 
@@ -294,7 +289,7 @@ function cardAnchor(card: DOMRect, side: CalloutSide, target: { x: number; y: nu
   const inset = 16;
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
   switch (side) {
-    case 'left': return { x: card.left, y: clamp(target.y, card.top + inset, card.bottom - inset) };
+    case 'left': return { x: card.left, y: fixedFraction === undefined ? clamp(target.y, card.top + inset, card.bottom - inset) : card.top + card.height * fixedFraction };
     case 'right': return { x: card.right, y: clamp(target.y, card.top + inset, card.bottom - inset) };
     case 'top': return { x: fixedFraction === undefined ? clamp(target.x, card.left + inset, card.right - inset) : card.left + card.width * fixedFraction, y: card.top };
     case 'bottom': return { x: fixedFraction === undefined ? clamp(target.x, card.left + inset, card.right - inset) : card.left + card.width * fixedFraction, y: card.bottom };
@@ -304,16 +299,17 @@ function cardAnchor(card: DOMRect, side: CalloutSide, target: { x: number; y: nu
 interface Point { x: number; y: number }
 interface CurveControls { c1: Point; c2: Point }
 
-function connectorControls(start: Point, end: Point, side: CalloutSide, swing?: number): CurveControls {
+function connectorControls(start: Point, end: Point, side: CalloutSide, phone: boolean): CurveControls {
+  // A phone's lower chip meets the reply on its left edge. Bend around
+  // both the result and the send button as the chip opens and closes.
+  if (phone && side === 'left') {
+    const reach = Math.min(38, Math.abs(end.y - start.y) * 0.32);
+    const x = Math.max(2, Math.min(start.x, end.x) - reach);
+    return { c1: { x, y: start.y }, c2: { x, y: end.y } };
+  }
   const horizontal = side === 'left' || side === 'right';
   const reach = horizontal ? Math.abs(end.x - start.x) * 0.5 : Math.abs(end.y - start.y) * 0.5;
   const direction = side === 'left' || side === 'top' ? -1 : 1;
-  if (swing !== undefined) {
-    return {
-      c1: { x: start.x, y: start.y + direction * Math.abs(end.y - start.y) * 0.9 },
-      c2: { x: end.x + Math.sign(start.x - end.x) * Math.abs(end.x - start.x) * 0.9, y: end.y },
-    };
-  }
   return horizontal
     ? { c1: { x: start.x + direction * reach, y: start.y }, c2: { x: end.x - direction * reach, y: end.y } }
     : { c1: { x: start.x, y: start.y + direction * reach }, c2: { x: end.x, y: end.y - direction * reach } };
@@ -413,7 +409,7 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
   // edge; a target on the window's own edge is left exactly there.
   if (clampBox && end.y < clampBox.top - 1) end.y = clampBox.top + 10;
   else if (clampBox && end.y > clampBox.bottom - 16) end.y = clampBox.bottom - 16;
-  return { end, side, swing: phone ? callout.phoneSwing : undefined };
+  return { end, side };
 }
 
 /**
@@ -614,7 +610,6 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const destination = incoming;
         if (move) move.targetReady[index] = !!destination;
         const side = destination?.side ?? (phone ? callout.phoneSide : tablet ? callout.tabletSide ?? callout.side : callout.side);
-        const swing = destination?.swing ?? (phone ? callout.phoneSwing : undefined);
         const cardBox = cardBoxes[index];
         if (!cardBox) continue;
         const staggerIndex = move?.staggerIndices[index] ?? calloutSequenceIndex(audience, callout.id, phone);
@@ -629,10 +624,8 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // endpoint as a temporary destination, then hold the retracted endpoint.
         const end = destination?.end ?? (oldEnd ? { x: oldEnd.x + originX, y: oldEnd.y + originY } : null);
         if (!end) continue;
-        const anchor = (box: DOMRect, geometry: { side: CalloutSide; swing?: number; end: Point }) => geometry.swing === undefined
-          ? cardAnchor(box, geometry.side, geometry.end, phone ? callout.phoneAnchor : undefined)
-          : { x: box.left + box.width * geometry.swing, y: geometry.side === 'top' ? box.top : box.bottom };
-        const start = anchor(cardBox, { side, swing, end });
+        const anchor = (box: DOMRect, point: Point) => cardAnchor(box, side, point, phone ? callout.phoneAnchor : undefined);
+        const start = anchor(cardBox, end);
         const sx = start.x - originX;
         const sy = start.y - originY;
         let ex = end.x - originX;
@@ -649,7 +642,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           const oldLength = move.retractLengths[index] ?? (move.retractLengths[index] = currentLength);
           const settledBox = move.destinations[index];
           const settledStart = destination && settledBox
-            ? anchor(settledBox, { side, swing, end: destination.end })
+            ? anchor(settledBox, destination.end)
             : currentStart;
           const settledStartLocal = { x: settledStart.x - originX, y: settledStart.y - originY };
           const finalDirection = destination
@@ -727,7 +720,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         }
         const effectiveEnd = { x: ex, y: ey };
         const curveStart = { x: sx, y: sy };
-        const baseControls = connectorControls(curveStart, effectiveEnd, side, swing);
+        const baseControls = connectorControls(curveStart, effectiveEnd, side, phone);
         const extensionAt = move?.extensionStartedAt[index] ?? slotExtendAt;
         const wave = move
           ? connectorSnakeWave(elapsed, retractUntil, extensionAt, extendDuration)

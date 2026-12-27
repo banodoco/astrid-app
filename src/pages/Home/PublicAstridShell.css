@@ -2008,7 +2008,7 @@
        frame, so it reads as a whole editor (or a whole chat window) rather than a few oversized
        controls. Panel heights below are in the miniature's own, unscaled pixels. */
     --astrid-phone-scale: .78;
-    --astrid-phone-chat-scale: .94;
+    --astrid-phone-chat-scale: 1;
     --astrid-phone-inset-ratio: .07;
     --astrid-phone-inspector: 46px;
     --astrid-phone-timeline: 104px;
@@ -2103,13 +2103,13 @@
   }
   /* Direct font and spacing sizes keep the conversation crisp without a zoomed text layer. */
   .astrid-public-site[data-audience] .astrid-scripted-conversation { zoom: 1; font-size: 12px; }
-  .astrid-scripted-conversation [data-conversation-presentation] .text-sm { font-size: 12px; line-height: 1.4; }
+  .astrid-scripted-conversation [data-conversation-presentation] .text-sm { font-size: clamp(14px, 3.85vw, 15px); line-height: 1.28; }
   .astrid-scripted-conversation [data-conversation-presentation] > div:first-child img { width: 20px; height: 20px; }
   .astrid-conversation-footer { gap: 6px; }
   .astrid-example-result { gap: 7px; padding: 6px; }
   .astrid-example-result img { width: 44px; height: 32px; flex-basis: 44px; }
-  .astrid-example-result strong { font-size: 11px; }
-  .astrid-example-result span { font-size: 10px; }
+  .astrid-example-result strong { font-size: 12px; }
+  .astrid-example-result span { font-size: 11px; }
   /* In the scaled phone example the whole request is a link. Compensate
      for both scales so even the smallest card has a full 44px target. */
   .astrid-composer:has(.astrid-next) > :is(.astrid-composer-field, .astrid-composer-note) { display: none; }
@@ -2129,7 +2129,7 @@
     text-align: left;
     text-decoration: none;
     font-weight: 500;
-    font-size: clamp(14px, 12.5px / var(--card-scale), 16px);
+    font-size: clamp(14px, 13px / var(--card-scale), 17px);
     line-height: 1.26;
     pointer-events: auto;
   }
@@ -2280,7 +2280,7 @@
   .astrid-brand { min-height: 36px; }
   .astrid-audience-switch button { min-height: 30px; }
   .astrid-showcase { padding: 4px 0 6px; }
-  .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 13px; --astrid-phone-chat-scale: .84; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
+  .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 13px; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
 }
 /* Tall screens have room to spare: give it to the headline, the chips and the panels. */
 @media (max-width: 640px) and (min-height: 780px) {
@@ -2439,8 +2439,7 @@
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-chat-surface {
     /* As tall as the exchange needs, centred between the chips, and never taller than the room there is:
        on a short screen the messages scroll inside it. */
-    /* Centred, and drawn smaller again: a chat window you recognise, not a transcript you read. */
-    inset: 0; width: 90%; height: fit-content; max-height: calc(100% / var(--astrid-phone-chat-scale)); margin: auto;
+    inset: 0; width: 99%; height: fit-content; max-height: calc(100% / var(--astrid-phone-chat-scale)); margin: auto;
     transform: none; scale: var(--astrid-phone-chat-scale);
     display: flex; flex-direction: column;
     border-color: color-mix(in srgb, var(--astrid-ink) 24%, var(--astrid-panel));
@@ -2452,9 +2451,9 @@
   }
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] { height: auto; min-height: 0; }
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) {
-    flex: 0 1 auto; min-height: 0; padding: 12px;
+    flex: 0 1 auto; min-height: 0; padding: 10px 12px;
   }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) > .flex-col { gap: 12px; }
+  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) > .flex-col { gap: 10px; }
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) .rounded-2xl { max-width: 85%; }
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation .justify-end > .rounded-2xl { border-bottom-right-radius: 4px; }
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-scripted-conversation .justify-start > .rounded-2xl { border-bottom-left-radius: 4px; }
@@ -2462,14 +2461,39 @@
     flex-shrink: 0;
     background: color-mix(in srgb, var(--astrid-ink) 5%, var(--astrid-panel));
     border-color: color-mix(in srgb, var(--astrid-ink) 16%, var(--astrid-panel));
-    padding: 10px;
+    padding: 8px 10px;
   }
-  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-conversation-footer { gap: 9px; }
+  .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-conversation-footer { gap: 7px; }
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-example-result { border: 0; background: transparent; padding: 0 2px; }
   .astrid-public-site .astrid-inspector-surface .astrid-public-inspector-delete { display: none; }
   .astrid-public-site[data-audience="agent"] :is(.astrid-player-surface, .astrid-inspector-surface, .astrid-timeline-surface) { opacity: .38; }
+  /* Borrow a little space from the rails before wrapping either
+     speaker under the result. Keep the entire request tappable. */
+  @media (max-width: 360px), (max-height: 700px) {
+    .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) {
+      & .astrid-chat-surface {
+        inset: -5px -10px;
+        width: calc(99% + 20px);
+        max-height: calc((100% + 10px) / var(--astrid-phone-chat-scale));
+      }
+      & .astrid-scripted-conversation [data-conversation-presentation] {
+        & > div:first-child { padding-block: 5px; }
+        & > div:nth-child(2) {
+          padding: 6px 10px;
+          & > .flex-col { gap: 7px; }
+          & .rounded-2xl { padding: 7px 9px; max-width: 90%; }
+        }
+      }
+    }
+  }
+  @media (max-height: 600px) {
+    .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) {
+      & .astrid-chat-surface { inset-inline: -24px; width: calc(99% + 48px); }
+      & .astrid-scripted-conversation [data-conversation-presentation] .text-sm { font-size: 16px; line-height: 1.24; }
+      & .astrid-next { font-size: clamp(17px, 12.5px / var(--card-scale), 19px); }
+    }
+  }
 }
-
 
 .astrid-workflows-title-line { display: block; white-space: nowrap; }
 
@@ -2562,6 +2586,7 @@
 
 /* Narrow phones: tighter chips and switch. */
 @media (max-width: 360px) {
+  .astrid-editor-stage { --astrid-phone-chat-scale: .96; }
   .astrid-callout-toggle { padding: 0 7px 0 9px; gap: 4px; }
   .astrid-callout-toggle-icon { flex-basis: 14px; width: 14px; }
   .astrid-audience-switch button { padding-inline: 12px; }

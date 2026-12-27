@@ -123,12 +123,15 @@ export function useJourneyDirector(
   const countdown = useRef<Countdown | null>(null);
   // A short landscape phone may need to scroll before the card can
   // open. Read the prompt's position on the final frame of that scroll.
-  const pendingRequest = useRef<() => SuggestedRequest>();
+  const pendingRequest = useRef<(() => SuggestedRequest) | 'restore'>();
   const pausedRef = useRef(false);
   pausedRef.current = paused;
 
   useLayoutEffect(() => {
-    if (!active || !root.current) return;
+    if (!active || !root.current) {
+      pendingRequest.current = undefined;
+      return;
+    }
     const sections = chapterIds.map((id) => root.current!.querySelector<HTMLElement>('#' + id)!);
     let frame = 0;
     let { tops, width, height, lastY } = bookmark.current ?? { tops: [], width: 0, height: 0, lastY: 0 };
@@ -143,6 +146,7 @@ export function useJourneyDirector(
     const page = root.current;
     const exposure = createJourneyExposure(page);
     let clearRequest: (() => void) | undefined;
+    let stoppedRequest: typeof pendingRequest.current;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function read() {
@@ -225,6 +229,17 @@ export function useJourneyDirector(
         lookingUp = atPeak;
         finale.toggleAttribute('data-peak', atPeak);
       }
+      // An interrupted scroll must not send a stale request on a later
+      // visit, especially from App where the card is no longer visible.
+      if (
+        pendingRequest.current &&
+        (page.dataset.audience !== 'agent' ||
+          location.hash !== '#extend' ||
+          (next === 1 && (stoppedRequest === pendingRequest.current || (heroOverflow && travel < -1))))
+      ) {
+        pendingRequest.current = undefined;
+      }
+      stoppedRequest = undefined;
       if (next === current.current) {
         setJourneySky(session, sky, boundary);
         return;
@@ -232,8 +247,10 @@ export function useJourneyDirector(
 
       clearRequest?.();
       clearRequest = undefined;
-      const request = next === 2 && current.current === 1 ? pendingRequest.current?.() : undefined;
+      const opening = next === 2 && current.current === 1 ? pendingRequest.current : undefined;
       pendingRequest.current = undefined;
+      const request = opening && opening !== 'restore' ? opening() : undefined;
+      if (request) history.replaceState({ ...history.state, astridRequest: true }, '');
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current === 2 && next === 1;
       page.dataset.journeyFrom = String(current.current);
@@ -248,8 +265,8 @@ export function useJourneyDirector(
         if (!turnPage) {
           // Following the explicit request always shows the first tool.
           // An ordinary scroll back keeps the last example as before.
-          const start = next !== 5 && (!revisit || !!request) && !reduced && !pausedRef.current;
-          setStep(start || request ? 0 : lastStep[next]);
+          const start = next !== 5 && (!revisit || !!opening) && !reduced && !pausedRef.current;
+          setStep(start || opening ? 0 : lastStep[next]);
           settle(false);
           play(start);
         }
@@ -343,6 +360,19 @@ export function useJourneyDirector(
       else syncPinnedEdge();
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
+    function finishScroll() {
+      if (!heroOverflow || reduced || typeof pendingRequest.current !== 'function') return;
+      // The final scroll and scrollend can arrive in the same frame.
+      // Let read() decide whether the request reached the editor.
+      stoppedRequest = pendingRequest.current;
+      queue();
+    }
+    function restoreRequest(event: PopStateEvent) {
+      // Forward restores the example, without replaying the send gesture.
+      if (event.state?.astridRequest && location.hash === '#extend' && current.current === 1) {
+        pendingRequest.current = 'restore';
+      }
+    }
     function navigate(event?: HashChangeEvent) {
       if (event?.oldURL && new URL(event.oldURL).pathname === '/vision') return;
       if (!location.hash) {
@@ -356,7 +386,10 @@ export function useJourneyDirector(
       // Let the phone finish its own scroll through a tall opening or
       // into the finale. Direct loads still go straight to the fragment.
       const opening =
-        target === sections[0] && current.current === 1 && heroOverflow > 0 && pendingRequest.current;
+        target === sections[0] &&
+        current.current === 1 &&
+        heroOverflow > 0 &&
+        typeof pendingRequest.current === 'function';
       const lifting = target === finale && current.current === 4 && window.innerWidth < 1100;
       if (!event || reduced || !(opening || lifting)) target?.scrollIntoView?.({ behavior: 'instant' });
       queue();
@@ -395,6 +428,8 @@ export function useJourneyDirector(
     window.addEventListener('scroll', queue, { passive: true });
     window.addEventListener('resize', measure);
     window.addEventListener('hashchange', navigate);
+    window.addEventListener('scrollend', finishScroll);
+    window.addEventListener('popstate', restoreRequest);
     return () => {
       if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
       exposure.clear();
@@ -403,6 +438,8 @@ export function useJourneyDirector(
       window.removeEventListener('scroll', queue);
       window.removeEventListener('resize', measure);
       window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('scrollend', finishScroll);
+      window.removeEventListener('popstate', restoreRequest);
       cancelAnimationFrame(frame);
       page.removeAttribute('data-twilight');
       setJourneySky(session, 0);

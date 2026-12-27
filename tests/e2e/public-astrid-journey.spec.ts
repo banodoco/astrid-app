@@ -54,6 +54,30 @@ test('the phone request opens the example it names even on a return visit', asyn
   await expect(send).toBeVisible();
   expect((await send.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
   await expect(page.getByRole('textbox', { name: 'Message Astrid' })).toHaveCount(0);
+  // Measure the rendered type. The conversation and editor are scaled
+  // together on phones, and the line to the lower label must go around
+  // both the result and the new action.
+  const layout = await send.evaluate((link) => {
+    const stage = link.closest('.astrid-editor-stage')!;
+    const reply = stage.querySelector<HTMLElement>('.astrid-scripted-conversation .justify-start .text-sm')!;
+    const type =
+      (parseFloat(getComputedStyle(reply).fontSize) * reply.getBoundingClientRect().height) /
+      reply.offsetHeight;
+    const wire = stage.querySelector<SVGPathElement>('path[data-callout="tools"]')!;
+    const length = wire.getTotalLength(),
+      matrix = wire.getScreenCTM()!;
+    const boxes = [link, stage.querySelector('.astrid-example-result')!].map((element) =>
+      element.getBoundingClientRect(),
+    );
+    for (let i = 0; i < length; i += 2) {
+      const { x, y } = wire.getPointAtLength(i).matrixTransform(matrix);
+      if (boxes.some((box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom))
+        return { type, crosses: true };
+    }
+    return { type, crosses: false };
+  });
+  expect(layout.type).toBeGreaterThan(11);
+  expect(layout.crosses).toBe(false);
   const title = page.locator('#extend .j-request');
   await page.evaluate(() => {
     window.addEventListener('animationstart', (event) => {
@@ -93,6 +117,13 @@ test('the phone request opens the example it names even on a return visit', asyn
   await page.goBack();
   await expect(root).toHaveAttribute('data-journey', '1');
   await expect(send).toBeInViewport();
+  // Forward restores the same example without a new send gesture.
+  await page.goForward();
+  await expect(root).toHaveAttribute('data-journey', '2');
+  await expect(page.locator('#example-0')).toHaveAttribute('aria-selected', 'true');
+  await expect(title).not.toHaveAttribute('data-sent');
+  await page.goBack();
+  await expect(root).toHaveAttribute('data-journey', '1');
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await expect(root).toHaveAttribute('data-journey', '1');
@@ -132,9 +163,36 @@ test('a short phone hands off the visible request from the end of its opening sc
   await expect(root).toHaveAttribute('data-journey', '2');
   await expect(root).toHaveAttribute('data-handoff-error', /\d/);
   expect(Number(await root.getAttribute('data-handoff-error'))).toBeLessThan(2);
+  // Only a settled first visit counts toward the ordinary scroll-back state.
+  await expect(root).toHaveAttribute('data-journey-settled', 'true');
   await page.goBack();
   await expect(root).toHaveAttribute('data-journey', '1');
   await expect(send).toBeInViewport();
+
+  // Interrupt a second request before the handoff. Its old departure
+  // point must never be used by a later scroll in App.
+  await send.evaluate(
+    (link) =>
+      new Promise<void>((done) => {
+        window.addEventListener('scroll', function interrupt() {
+          if (window.scrollY <= 0) return;
+          window.removeEventListener('scroll', interrupt);
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          done();
+        });
+        (link as HTMLElement).click();
+      }),
+  );
+  await expect(page).toHaveURL(/#extend$/);
+  await page.locator('.astrid-audience-switch [data-audience="app"]').evaluate((button) => {
+    (button as HTMLElement).click();
+  });
+  await expect(root).toHaveAttribute('data-audience', 'app');
+  await expect(root).toHaveAttribute('data-journey', '1');
+  await expect(root).not.toHaveAttribute('data-phone-fold');
+  await go(page, 'extend', 2);
+  expect(await root.getAttribute('data-journey-step')).toBe('2');
+  await expect(page.locator('#extend .j-request')).not.toHaveAttribute('data-sent');
 });
 
 test('a direct return from Vision brings the phone switch back in reach with its heading', async ({

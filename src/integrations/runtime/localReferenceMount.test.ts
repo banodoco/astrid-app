@@ -1,3 +1,6 @@
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useTimelineQueries } from '@/tools/video-editor/hooks/useTimelineQueries.ts';
+import { timelineQueryKey, assetRegistryQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RUNTIME_CLIENT_SCOPES } from './client.ts';
 import { RUNTIME_SCHEMA_DIGEST, RUNTIME_TARGETED_EXECUTION_CAPABILITY } from './contract-metadata.ts';
@@ -247,6 +250,46 @@ it('refuses invalid generations and a worker selection', () => {
   }
   expect(send).not.toHaveBeenCalled();
 });
+it('never seeds the next save owner from a retired timeline or registry query', async () => {
+  const send = start();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const providerWrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const first = mountLocalReferenceProvider(fresh())!;
+  const second = mountLocalReferenceProvider(fresh())!;
+  const ordinary = new RuntimeDataProvider({ projectId: 'p' });
+  const online = onlineManager.isOnline();
+  // Hold all fresh reads. A new editor must not see the previous head, even
+  // if the replacement request has not resolved yet.
+  onlineManager.setOnline(false);
+  const page = renderHook<ReturnType<typeof useTimelineQueries>, RuntimeDataProvider>(
+    provider => useTimelineQueries(provider, 't'), { initialProps: first.dataProvider, wrapper: providerWrapper },
+  );
+  try {
+    const active = (queryKey: readonly unknown[]) => client.getQueryCache()
+      .find({ queryKey, type: 'active', exact: false })!.queryKey;
+    await act(async () => {
+      client.setQueryData(active(timelineQueryKey('t')), { configVersion: 7 });
+      client.setQueryData(active(assetRegistryQueryKey('t')), { assets: { retired: {} } });
+    });
+    page.rerender(first.dataProvider);
+    expect(page.result.current.timelineQuery.data?.configVersion).toBe(7);
+    expect(page.result.current.assetRegistryQuery.data?.assets).toHaveProperty('retired');
+    first.unmount();
+    for (const replacement of [ordinary, second.dataProvider]) {
+      page.rerender(replacement);
+      expect(page.result.current.timelineQuery.data).toBeUndefined();
+      expect(page.result.current.assetRegistryQuery.data).toBeUndefined();
+    }
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    page.unmount();
+    first.unmount();
+    second.unmount();
+    client.clear();
+    onlineManager.setOnline(online);
+  }
+});
+
 it('a compiled gateway refuses even a local host selection', () => {
   const send = start();
   setRuntimeOrigin({VITE_RUNTIME_ORIGIN: 'http://127.0.0.1:17340'});

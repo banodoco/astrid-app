@@ -88,7 +88,11 @@ function openView(selection: LocalReferenceSelection, owner: object, onRuntimeEr
     controller.abort();
     return null;
   }
-  const dataProvider = new RuntimeDataProvider({ projectId, runtimeClient, onRuntimeError });
+  // The ordinary editor and a later approval must not bootstrap a save session
+  // from a cached publication or registry left by this retired view.
+  const dataProvider = Object.assign(new RuntimeDataProvider({ projectId, runtimeClient, onRuntimeError }), {
+    timelineQueryIdentity: 'local-reference:' + mountId,
+  });
   const view: ActiveView = { owner, scope, withdraw };
   generations.set(mountId, view);
   function withdraw() {

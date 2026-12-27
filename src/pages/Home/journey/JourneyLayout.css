@@ -222,11 +222,22 @@
     row-gap: 3px;
   }
 }
-/* Resize the panel, clip boxes and their annotations as a single frame. */
+/* Refit the editor and its annotations in one frame. The opening copy
+   parks below the portrait editor and above a short landscape editor.
+   Use the new edge immediately on rotation so it never crosses the film. */
 .astrid-public-site[data-journey] .astrid-landing-grid[data-journey-refit],
+.astrid-public-site[data-journey] .astrid-landing-grid[data-journey-refit]::after,
 .astrid-public-site[data-journey]
   [data-journey-refit]
-  :is(.astrid-surface, .astrid-editor-surfaces, [data-action-id], .j-edit-actors *) {
+  :is(
+    .astrid-hero-copy,
+    .astrid-hero-copy > *,
+    .astrid-hero-detail > *,
+    .astrid-surface,
+    .astrid-editor-surfaces,
+    [data-action-id],
+    .j-edit-actors *
+  ) {
   transition: none !important;
 }
 /* Stacked layouts */

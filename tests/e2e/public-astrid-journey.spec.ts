@@ -1257,7 +1257,29 @@ test('rotating a paused phone keeps the reply on the same frame as the lake pict
       return [print?.playState, print?.effect?.getComputedTiming().progress];
     });
   await expect.poll(held).toEqual(['paused', 0]);
-  await page.setViewportSize({ width: 844, height: 390 });
+  // The hero lives below the portrait editor and above the landscape editor.
+  // Its headline and button must never travel through the shot between them.
+  async function rotate(width: number, height: number) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+    const crossed = await root.evaluate(async (el) => {
+      const controls = el.querySelectorAll(
+        '.astrid-hero-copy h1, .astrid-audience-switch, .astrid-hero-actions',
+      );
+      const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const start = await frame();
+      while ((await frame()) - start < 400) {
+        for (const control of controls) {
+          const box = control.getBoundingClientRect();
+          if (box.height && box.bottom > 0 && box.top < innerHeight) return control.className || control.id;
+        }
+      }
+      return null;
+    });
+    expect(crossed).toBeNull();
+    await expect.poll(held).toEqual(['paused', 0]);
+  }
+  await rotate(844, 390);
   // The pending line and the reply share this horizontal space. A fresh
   // animation would finish the answer while its fifth picture was hidden.
   await expect(generate.locator('.j-thinking')).toBeVisible();
@@ -1265,7 +1287,7 @@ test('rotating a paused phone keeps the reply on the same frame as the lake pict
     .poll(() => reply.evaluate((p) => p.getAnimations().some((a) => a.playState === 'paused')))
     .toBe(true);
   await expect(reply).toBeHidden();
-  await expect.poll(held).toEqual(['paused', 0]);
+  await rotate(390, 844);
   await generate.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(reply).toBeVisible();
   await expect(reply).toHaveText('Here are five wide shots.');

@@ -3,12 +3,14 @@ import type { CanonicalShotOccurrence } from '@/tools/video-editor/data/shotComp
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
 import type { VideoEditorAssetResolver } from '@/tools/video-editor/lib/browser-runtime.ts';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
+import type { ReferenceInspector } from '../../data/referenceInspector.ts';
+import { ReferenceControls } from './ReferenceControls.tsx';
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : undefined;
 const rows = (value: unknown): RecordValue[] =>
-  Array.isArray(value) ? value.flatMap((item) => record(item) ?? []) : [];
+  Array.isArray(value) ? value.map(record).filter((item): item is RecordValue => !!item) : [];
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const words = (value: unknown): string => Array.isArray(value)
   ? value.filter((item): item is string => typeof item === 'string').join(', ') : text(value);
@@ -58,6 +60,9 @@ type CardProps = {
   occurrences?: readonly CanonicalShotOccurrence[];
   assetResolver?: VideoEditorAssetResolver;
   onAsk?: (prompt: string) => void;
+  references?: ReferenceInspector | null;
+  parentRevision?: string;
+  refresh?: () => void;
 };
 
 function findShot(occurrences: readonly CanonicalShotOccurrence[], ref: string) {
@@ -216,6 +221,10 @@ export function ShotPlanCard(props: CardProps) {
           </li>)}
         </ul>
       </div>}
+      {plan.version === 2 && occurrenceId && <ReferenceControls
+        key={JSON.stringify([occurrenceId, props.parentRevision])} inputs={inputs}
+        occurrenceId={occurrenceId} revision={props.parentRevision ?? ''} controls={plan.controls}
+        client={props.references} refresh={props.refresh} />}
       {takes.length > 0 && <div>
         <h4 className="mb-1 text-muted-foreground">Takes</h4>
         <ul className="space-y-1">

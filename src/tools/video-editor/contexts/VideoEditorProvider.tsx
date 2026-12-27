@@ -983,7 +983,7 @@ function VideoEditorProviderInstance({
   extensionOperationalEventSink = dispatchExtensionOperationalEvent,
   children,
 }: VideoEditorProviderProps) {
-  const shotsHost = useAstridShotsHost(projectId, timelineId, dataProvider.shotComposition);
+  const shotsHost = useAstridShotsHost(projectId, timelineId, dataProvider.shotComposition, dataProvider.timelineCommands);
   const effectiveTimelineEditability = useMemo(
     () => withCanonicalShotDraftLock(timelineEditability, Boolean(shotsHost.canonicalDraft)),
     [shotsHost.canonicalDraft, timelineEditability],

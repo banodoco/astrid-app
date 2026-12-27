@@ -9,6 +9,8 @@ import {
 } from '@/tools/video-editor/data/shotCompositionAdapter.ts';
 import { isProviderUnavailableError } from '@/tools/video-editor/data/DataProvider.ts';
 import { selectCanonicalShotViewModels } from '@/tools/video-editor/data/canonicalShotViewModel.ts';
+import type { TimelineCommitCapability } from '../../data/DataProvider.ts';
+import { bindReferenceInspector } from './referenceInspector.ts';
 
 const EMPTY_PENDING_OCCURRENCES: readonly ShotPlacement[] = [];
 
@@ -16,7 +18,13 @@ export function useAstridShotsHost(
   projectId: string | null,
   parentDocumentId: string,
   shotCompositionPort?: ShotCompositionPort,
+  history?: TimelineCommitCapability,
 ): VideoEditorShotsHost & { pendingOccurrences: readonly ShotPlacement[] } {
+  const referenceInspector = useMemo(() => {
+    if (!projectId || !parentDocumentId || !history || !shotCompositionPort?.referenceInspector) return null;
+    const port = shotCompositionPort.referenceInspector(projectId, parentDocumentId);
+    return port ? bindReferenceInspector(projectId, parentDocumentId, port, history) : null;
+  }, [projectId, parentDocumentId, shotCompositionPort, history]);
   const shotComposition = useMemo(
     () => shotCompositionPort ? createShotCompositionAdapter(shotCompositionPort) : null,
     [shotCompositionPort],
@@ -294,6 +302,7 @@ export function useAstridShotsHost(
     refetchShots,
     allImagesCount: shots.reduce((total, shot) => total + (shot.images?.length ?? 0), 0),
     noShotImagesCount: 0,
+    referenceInspector,
     shotComposition,
     canonicalOccurrences: activeCanonicalOccurrences,
     pendingOccurrences: scopedPendingOccurrences,
@@ -310,6 +319,7 @@ export function useAstridShotsHost(
     canonicalLoading,
     refetchShots,
     shots,
+    referenceInspector,
     shotComposition,
     scopedComposition,
     canonicalCompositionError,

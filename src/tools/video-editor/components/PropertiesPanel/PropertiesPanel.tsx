@@ -193,6 +193,11 @@ function ShotOccurrenceInspectorSection({ target, plan }: { target: NonNullable<
         occurrenceId={target.occurrenceId ?? undefined}
         config={resolvedConfig}
         occurrences={runtime?.shots?.canonicalOccurrences}
+        references={runtime?.shots?.canonicalDraft || runtime?.shots?.canonicalCompositionError
+          || runtime?.timelineEditability?.checkTimeline?.().allowed === false
+          ? null : runtime?.shots?.referenceInspector}
+        parentRevision={runtime?.shots?.canonicalComposition?.headRevisionId}
+        refresh={runtime?.shots?.refetchShots}
         assetResolver={runtime?.assetResolver}
         onAsk={chat?.requestComposerPrompt}
       />

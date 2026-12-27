@@ -98,6 +98,31 @@
   .j-copy :is(button, summary, audio) {
     scroll-margin: 0;
   }
+  /* When the browser aligns a focused control, bring the whole example
+     into view with it. Otherwise a single tap can leave its chapter.
+     Leave 4px of play for rounding and the tabs' small optical offset. */
+  .j-copy .j-tabs {
+    --j-button-y: calc(var(--j-window) - var(--j-foot) - var(--j-extra) / 2);
+  }
+  .j-story .j-controls {
+    --j-button-y: calc(var(--j-safe-top) + var(--j-head) / 2);
+  }
+  .j-page-links {
+    --j-link-height: var(--j-cap);
+    --j-button-y: calc(var(--j-window) - var(--j-foot) + var(--j-link-height) / 2);
+    --j-button-height: var(--j-control);
+  }
+  .astrid-public-site:not([data-reading])
+    :is(
+      .j-copy .j-tabs button,
+      .j-story .j-controls > button,
+      .j-story .j-controls summary,
+      .j-page-links a
+    ) {
+    --j-clearance: calc(var(--j-button-height, 44px) / 2 + 4px);
+    scroll-margin-top: max(0px, var(--j-button-y) - var(--j-clearance));
+    scroll-margin-bottom: max(0px, var(--j-window) - var(--j-button-y) - var(--j-clearance));
+  }
   .j-copy :is(.j-note, .j-example, .j-request, .j-answer, .j-controls, .j-tabs, .j-machines, .j-retry) {
     pointer-events: auto;
   }
@@ -1102,7 +1127,8 @@
     line-height: 1.2;
   }
   .j-story .j-page-links {
-    height: calc(var(--j-foot) - var(--j-base));
+    --j-link-height: calc(var(--j-foot) - var(--j-base));
+    height: var(--j-link-height);
     gap: 0;
   }
   .j-story .j-turn .j-request {

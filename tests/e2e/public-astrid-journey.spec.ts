@@ -1662,6 +1662,38 @@ test('a failed soundtrack request can be retried without leaving the transcript'
   await expect(edit.locator('audio')).toHaveCount(0);
 });
 
+test('bringing a phone control into view keeps the example in place', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home#extend');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const shifts = await page.evaluate(() => {
+    const controls = [
+      '#extend [role="tab"]',
+      '#extend .j-controls > button',
+      '#extend summary',
+      '.j-page-links a',
+    ];
+    // Model the scroll assistance used by keyboard and touch clients.
+    return controls.flatMap((selector) => {
+      const item = document.querySelector(selector)!;
+      const start = scrollY;
+      return (['start', 'end', 'center', 'nearest'] as const).map((block) => {
+        item.scrollIntoView({ block, behavior: 'instant' });
+        const distance = Math.abs(scrollY - start);
+        scrollTo({ top: start, behavior: 'instant' });
+        return { selector, block, distance };
+      });
+    });
+  });
+  expect(shifts.filter(({ block, distance }) => distance > (block === 'nearest' ? 1 : 9))).toEqual([]);
+  await page.getByRole('tab', { name: '3D view' }).click();
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '2');
+  await expect(page.getByRole('tab', { name: '3D view' })).toHaveAttribute('aria-selected', 'true');
+});
+
 test('3D starts once per chapter and releases the surface when leaving', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const sceneFiles: string[] = [];

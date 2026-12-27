@@ -17,7 +17,7 @@ concurrency:
 jobs:
   # `npm run test:checkout` (portableVisualSeamIntent, astridSceneAuthoring, localExtensions.catalog) and
   # `npm run test:astrid-composition`: the Runtime's visual-seam admission and Astrid's own scene code, as siblings.
-  # Siblings come from main, like the journeys: drift between the App and either one is exactly what these catch.
+  # The pack and renderer fixtures must exercise the same manifest-pinned siblings.
   checkout-lanes:
     # Not ubuntu-latest: it now resolves to Ubuntu 26.04, where Playwright 1.60.0 cannot install a browser
     # ("Playwright does not support chromium on ubuntu26.04-x64"). Same runner as the vitest job in test.yml.
@@ -68,11 +68,21 @@ jobs:
       - name: Install the Playwright browser for the checkout lane
         working-directory: astrid-app
         run: npx playwright install chromium
+      - name: Prepare the renderer pack's pinned Remotion and media tools
+        working-directory: astrid-agent
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          npm ci --prefix remotion
+          (cd remotion && npx remotion browser ensure)
+          # The Agent validates this exact executable in both host and worker contexts.
+          echo "ASTRID_NODE_EXECUTABLE=$(node -p process.execPath)" >> "$GITHUB_ENV"
       - name: Build the Agent venv for the checkout lane (with the sibling Runtime)
         working-directory: astrid-agent
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install -e .
+          # The renderer driver imports tests.helpers.runtime, which imports tests.lanes and pytest.
+          .venv/bin/python -m pip install -e . 'pytest==9.0.2'
           .venv/bin/python -m pip install --no-deps -e ../astrid-runtime -e ../astrid-runtime/packages/python
           echo "M4_TEST_PYTHON_SITE=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" >> "$GITHUB_ENV"
       - name: Checkout lane
@@ -80,6 +90,9 @@ jobs:
         env:
           ASTRID_CHECKOUT: ${{ github.workspace }}/astrid-agent
           ASTRID_RUNTIME_CHECKOUT: ${{ github.workspace }}/astrid-runtime
+          CR6_AGENT_ROOT: ${{ env.M4_TEST_AGENT_ROOT }}
+          CR6_RUNTIME_ROOT: ${{ env.M4_TEST_RUNTIME_ROOT }}
+          CR6_AGENT_PYTHON: ${{ env.M4_TEST_PYTHON }}
         run: npm run test:checkout
       - name: Astrid composition lane
         working-directory: astrid-app

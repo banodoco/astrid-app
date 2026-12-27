@@ -5,6 +5,7 @@ No ambient PYTHONPATH, installer journey, provider or GPU is involved.
 """
 import hashlib
 import json
+import secrets
 from pathlib import Path
 import subprocess
 import sys
@@ -84,7 +85,14 @@ export default defineExtension({manifest:MANIFEST,activate(ctx){
     return {'revision': snapshot.revision, 'admission': snapshot.admissions['native_effect']}
 
 
-print(json.dumps({'endpoint': daemon.endpoint, 'token': daemon.token}), flush=True)
+# The owner may provision the browser credential, but must never represent the App.
+browser_token = secrets.token_urlsafe(24)
+request = urllib.request.Request(daemon.endpoint + '/v1/credentials', method='POST',
+    data=json.dumps({'actor_id': 'm4-browser', 'credential': browser_token, 'scope': 'astrid'}).encode(),
+    headers={'Authorization': 'Bearer ' + daemon.token, 'Content-Type': 'application/json'})
+with urllib.request.urlopen(request, timeout=10) as response:
+    assert response.status == 201
+print(json.dumps({'endpoint': daemon.endpoint, 'token': browser_token}), flush=True)
 try:
     for line in sys.stdin:
         try:

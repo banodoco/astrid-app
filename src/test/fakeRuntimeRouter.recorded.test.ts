@@ -110,7 +110,8 @@ describe('fakeRuntimeRouter GET /v1/events reproduces the recorded real-daemon r
     const page1 = await send(router, page1Fixture);
     const cursor = (page1.body as { next_cursor: string | null }).next_cursor;
     expect(cursor, 'a page with more behind it carries a cursor').not.toBeNull();
-    const actual = await send(router, { ...fixture, request: { ...fixture.request, path: `/v1/events?limit=2&cursor=${cursor}` } });
+    const path = fixture.request.path.replace(`cursor=${PLACEHOLDER_VALUES.cursor}`, `cursor=${encodeURIComponent(cursor!)}`);
+    const actual = await send(router, { ...fixture, request: { ...fixture.request, path } });
 
     expect(actual.status).toBe(fixture.status);
     expect(jsonShape(actual.body)).toEqual(jsonShape(fixture.body));

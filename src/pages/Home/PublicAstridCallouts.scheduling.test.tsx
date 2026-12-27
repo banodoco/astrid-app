@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicAstridCallouts } from './PublicAstridCallouts';
+import { followPhoneLabel } from './publicAstridPhoneConnector';
 import {
   CALLOUT_VACUUM_EXTEND_MS,
   CALLOUT_VACUUM_CANONICALIZE_MS,
@@ -735,4 +736,46 @@ it('owns mobile disclosure content by subject across audience changes', () => {
   }
   view.rerender(<Stage audience="app" />);
   expect(document.querySelectorAll('article[data-open="true"]')).toHaveLength(0);
+});
+
+describe('the bottom phone connector', () => {
+  const box = new DOMRect(30, 520, 262, 44);
+  const old = [292, 536, 306, 536, 323, 495, 349, 495];
+  const next = [16, 462, -9, 462, -8, 262, 14, 262];
+  const travel = (time: number) => followPhoneLabel(time, old, next, box, box, 14, 80);
+
+  it('unwinds along the existing Bézier and takes the outside of the label', () => {
+    expect(travel(0)).toEqual([278, 456, 292, 456, 309, 415, 335, 415]);
+    const tip = travel(81).slice(6);
+    // De Casteljau at t=1/2, in the coordinates of the SVG.
+    expect(tip).toEqual([(292 + 3 * 306 + 3 * 323 + 349) / 8 - 14, 435.5]);
+    const stroke = Array.from({ length: 731 }, (_, t) => travel(t));
+    for (const [i, curve] of stroke.entries()) {
+      // Neither dot should ever run through the text. Leave a small
+      // allowance at the two rounded corners.
+      for (const j of [0, 6]) {
+        const x = curve[j];
+        const y = curve[j + 1];
+        if (x > 25 && x < 269) expect(y).toBeGreaterThan(479);
+        if (i > 0) expect(Math.hypot(x - stroke[i - 1][j], y - stroke[i - 1][j + 1])).toBeLessThan(3);
+      }
+    }
+    expect(stroke.at(-1)).toEqual(next);
+  });
+
+  it('can turn around on the rounded edge without snapping to either side', () => {
+    for (const ms of [33, 190, 267, 300, 372, 438, 490, 530, 622]) {
+      const current = travel(ms);
+      const screen = current.map((p, i) => p + (i % 2 ? 80 : 14));
+      const first = followPhoneLabel(0, screen, old, box, box, 14, 80);
+      first.forEach((v, i) => expect(v).toBeCloseTo(current[i], 6));
+    }
+  });
+
+  it('keeps the rolling point attached during a change of position and width', () => {
+    const moved = new DOMRect(40, 510, 250, 44);
+    const start = followPhoneLabel(0, old, next, box, moved, 14, 80);
+    expect(start.slice(0, 2)).toEqual([276, 446]);
+    expect(followPhoneLabel(20, old, next, new DOMRect(), moved, 14, 80)).toEqual(next);
+  });
 });

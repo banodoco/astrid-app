@@ -2322,7 +2322,8 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   await expect(state).toHaveAttribute('data-audience', 'agent');
   const frames = await page.evaluate(async () => {
     const samples = [];
-    for (let n = 0; n < 45; n++) {
+    const start = performance.now();
+    while (performance.now() - start < 3000) {
       const article = document.querySelector<HTMLElement>('article[data-layout-moving]');
       const sentence = document.querySelector('.astrid-subtitle-variant[data-active="true"]')!;
       const opacity = Number(getComputedStyle(sentence).opacity);
@@ -2340,14 +2341,32 @@ test('the phone keeps the words, controls and keyboard focus together during a s
           );
         },
       );
-      samples.push({ opacity, buttons });
-      if (!article) break;
+      const wire = document.querySelector<SVGPathElement>('path[data-callout="tools"]')!;
+      const visible = Number(getComputedStyle(wire.parentElement!).opacity) === 1;
+      const label = document.querySelector('article[data-callout="tools"]')!.getBoundingClientRect();
+      const length = wire.getTotalLength();
+      const matrix = wire.getScreenCTM()!;
+      const cards = [...document.querySelectorAll('.astrid-next, .astrid-example-result')].map((e) =>
+        e.getBoundingClientRect(),
+      );
+      const crosses = Array.from({ length: 17 }, (_, i) => i / 16).some((t) => {
+        const { x, y } = wire.getPointAtLength(t * length).matrixTransform(matrix);
+        return (
+          (x > label.left + 10 && x < label.right - 10 && y > label.top + 6 && y < label.bottom - 6) ||
+          cards.some((r) => x > r.left && x < r.right && y > r.top && y < r.bottom)
+        );
+      });
+      samples.push({ opacity, buttons, visible, crosses });
+      if (!article && wire.dataset.connectorTarget === 'tools') break;
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     }
     return samples;
   });
   expect(
-    frames.filter((f) => f.opacity !== 1 || f.buttons.length !== 3 || f.buttons.some((v) => !v)),
+    frames.filter(
+      (f) =>
+        f.opacity !== 1 || !f.visible || f.crosses || f.buttons.length !== 3 || f.buttons.some((v) => !v),
+    ),
   ).toEqual([]);
   await expect(phrase).toBeFocused();
   await expect(phrase).toHaveText('editor-powered');
@@ -2379,4 +2398,31 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     await expect(role('agent')).toHaveCSS('text-decoration-line', 'underline');
     await expect(role('app')).toHaveCSS('text-decoration-line', 'none');
   }
+
+  // A wide, short phone moves the timeline inward. Leave enough room for
+  // the launcher and aim at its outer edge before it becomes the reply.
+  await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'none' });
+  await role('app').focus();
+  await page.keyboard.press('Enter');
+  await page.setViewportSize({ width: 640, height: 360 });
+  await expect(state).toHaveAttribute('data-audience', 'app');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const curve = document.querySelector<SVGPathElement>('path[data-callout="models"]');
+        const matrix = curve?.getScreenCTM();
+        const label = document
+          .querySelector('.astrid-callout[data-callout="models"]')
+          ?.getBoundingClientRect();
+        const launcher = document.querySelector('[data-astrid-agent-launcher]')?.getBoundingClientRect();
+        if (!curve || !matrix || !label || !launcher) return null;
+        const tip = curve.getPointAtLength(curve.getTotalLength()).matrixTransform(matrix);
+        return {
+          separate: launcher.left - label.right >= 22,
+          onEdge:
+            Math.abs(launcher.left - tip.x) < 1 && Math.abs(launcher.top + launcher.height / 2 - tip.y) < 1,
+        };
+      }),
+    )
+    .toEqual({ separate: true, onEdge: true });
 });

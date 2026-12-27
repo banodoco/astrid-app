@@ -1,4 +1,5 @@
 import { Component, createRef, type MutableRefObject, type ReactNode } from 'react';
+import { PHONE_FOLD_MS, connectorPrefix, isLowerPhoneLabel } from './publicAstridPhoneConnector';
 
 export const CALLOUT_MOVE_MS = 720;
 // Alternate connector choreography: lead, partially retract at a controlled speed,
@@ -134,7 +135,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       { translate: `${dx}px ${dy}px`, scale: `${42 * open / box.width} ${42 * open / box.height}`, borderRadius: '50%' },
       { translate: '0 0', scale: String(open), borderRadius: '14px' },
     ], {
-      duration: 540, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
+      duration: PHONE_FOLD_MS, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
       direction: this.props.audience === 'app' ? 'reverse' : 'normal',
     });
     this.fold = fold;
@@ -169,6 +170,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       retractLengths: cards.map(() => undefined),
       targetReady: cards.map(() => false),
     };
+    const phone = typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
     const snapshot: Snapshot = {
       epoch,
       origin,
@@ -176,8 +178,13 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       cardCopies: cards.map(card => card.cloneNode(true) as HTMLElement),
       connectorCopies: [...root.querySelectorAll<SVGPathElement>(CONNECTOR_PATHS)]
         .map(path => path.parentElement!.cloneNode(true) as SVGGElement),
-      curves: [...root.querySelectorAll(CONNECTOR_PATHS)].map((path, index) => {
+      curves: [...root.querySelectorAll<SVGPathElement>(CONNECTOR_PATHS)].map((path, index) => {
         const current = (path.getAttribute('d')?.match(/-?\d+(?:\.\d+)?/g) ?? []).map((value, coordinate) => Number(value) + (coordinate % 2 ? origin.top : origin.left));
+        // A tap during the initial drawing must not reveal the rest of the line.
+        if (phone && current.length === 8 && isLowerPhoneLabel(path.dataset.callout)) {
+          const offset = parseFloat(getComputedStyle(path).strokeDashoffset);
+          if (offset > 0) return connectorPrefix(current, Math.max(0, 1 - offset));
+        }
         // A target can briefly be unavailable during a reversal. Preserve that slot's
         // last known curve so the next move still has a real retract origin.
         return current.length === 8 ? current : this.props.move.current?.curves[index] ?? [];
@@ -284,10 +291,13 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     move.canonicalizeStartedAt = cards.map(() => undefined);
     move.canonicalFramePainted = cards.map(() => false);
     // A mobile audience change can shift the stage origin. Rebase the captured SVG before paint;
-    // synchronously prime every path into a visibly retracted state so the new audience
-    // cannot paint beside a fully extended old connector.
-    root.querySelectorAll(CONNECTOR_PATHS).forEach((path, index) => {
-      const curve = primeRetractedCurve(sourceCurves[index]).map((value, coordinate) => value - (coordinate % 2 ? origin.top : origin.left));
+    // the upper paths and the desktop paths already start their contraction here.
+    root.querySelectorAll<SVGPathElement>(CONNECTOR_PATHS).forEach((path, index) => {
+      // The lower phone connection rolls to the other edge of the label.
+      // Keep that starting point intact for the first frame of the trip.
+      const roll = phone && isLowerPhoneLabel(path.dataset.callout);
+      const initial = roll ? sourceCurves[index] : primeRetractedCurve(sourceCurves[index]);
+      const curve = initial.map((value, coordinate) => value - (coordinate % 2 ? origin.top : origin.left));
       if (curve.length !== 8) return;
       move.primedCurves[index] = curve;
       move.paintedCurves[index] = curve.slice();

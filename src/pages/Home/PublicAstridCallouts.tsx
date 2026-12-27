@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
+import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel } from './publicAstridPhoneConnector';
 import { readPublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
 import {
   PublicAstridCalloutLayout,
@@ -173,7 +174,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0.5, 0],
     // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets
     // it rises from the label hanging below the timeline to the launcher's lower edge.
-    phoneAt: [0.04, 0.6],
+    phoneAt: [0, 0.5],
     phoneTitle: 'Your agent runs local models',
     tabletSide: 'top',
     tabletAt: [0.5, 1],
@@ -596,8 +597,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       // Both audiences use the natural extension duration after the same
       // final-geometry gate; retraction and the residual hold remain separate.
       const extendDuration = baseExtendDuration;
-      // An unfolded phone card lies over the demo. A connector whose endpoint it covers fades out
-      // rather than ending underneath it.
+      // Contract a connector when a phone card unfolds over its endpoint.
       const openBox = phone ? stageElement.querySelector<HTMLElement>('.astrid-callout[data-open="true"]')?.getBoundingClientRect() : undefined;
       // True while any connector is still being drawn by its entrance animation, which this loop follows.
       let introDrawing = false;
@@ -630,6 +630,8 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const sy = start.y - originY;
         let ex = end.x - originX;
         let ey = end.y - originY;
+        const followsLabel = phone && isLowerPhoneLabel(callout.id);
+        let visiblePart = 1;
         let slotTransitionEnd = slotExtendAt + extendDuration + CALLOUT_VACUUM_SETTLE_MS;
         if (move && !destination) slotTransitionEnd = Infinity;
         if (move && previous?.length === 8) {
@@ -714,6 +716,14 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
               y: partialEnd.y + (newEnd.y - partialEnd.y) * expandProgress,
             };
             slotTransitionEnd = move.extensionStartedAt[index]! + extendDuration + CALLOUT_VACUUM_SETTLE_MS;
+          }
+          if (followsLabel && destination) {
+            // Moving the tip straight to the reply would cut through the
+            // request. Unroll the measured path around its margin instead.
+            const started = move.extensionStartedAt[index];
+            const progress = started === undefined ? 0 : eased((elapsed - started) / extendDuration);
+            visiblePart = CALLOUT_VACUUM_RESIDUAL_RATIO + progress * (1 - CALLOUT_VACUUM_RESIDUAL_RATIO);
+            effectiveEnd = newEnd;
           }
           ex = effectiveEnd.x;
           ey = effectiveEnd.y;
@@ -869,7 +879,11 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // controls. Later frames store their actual painted controls for the next
         // frame's continuous handoff.
         const exactHandoffFrame = firstPaint;
-        const paintedCurve = exactHandoffFrame ? curve.slice() : curve.map(value => Number(value.toFixed(3)));
+        const stroke = visiblePart < 1 ? connectorPrefix(curve, visiblePart) : curve;
+        const displayed = move && previous && followsLabel
+          ? followPhoneLabel(elapsed, previous, stroke, move.boxes[index], cardBox, originX, originY)
+          : curve;
+        const paintedCurve = exactHandoffFrame ? displayed.slice() : displayed.map(value => Number(value.toFixed(3)));
         setAttribute(path, 'data-connector-target', move && elapsed < slotTransitionEnd ? 'transition' : callout.id);
         const pathValue = exactHandoffFrame
           ? `M${paintedCurve[0]} ${paintedCurve[1]} C${paintedCurve.slice(2).join(' ')}`
@@ -917,7 +931,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         }
         if (move) {
           move.curveVelocities[index] = canonicalizing && canonicalProgress >= 1 ? Array(8).fill(0) : nextVelocities;
-          move.paintedCurves[index] = paintedCurve;
+          // Keep the new curve's spring running behind the travelling dot.
+          // A reversal reads the displayed SVG directly from the stage.
+          move.paintedCurves[index] = displayed === curve ? paintedCurve : curve;
           move.curveLastPaintedAt[index] = elapsed;
         }
       }

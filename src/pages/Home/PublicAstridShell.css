@@ -2180,10 +2180,14 @@
   .astrid-callout:is([data-callout="effects"], [data-callout="community"]) { top: var(--astrid-phone-gap); left: 12px; }
   .astrid-callout:is([data-callout="timeline"], [data-callout="workflows"]) { top: var(--astrid-phone-gap); right: 12px; }
   .astrid-callout:is([data-callout="models"], [data-callout="tools"]) { bottom: var(--astrid-phone-gap); left: 12px; }
-  /* The Models chip stops short of the Agent launcher it points at. */
-  .astrid-callout[data-callout="models"] { --astrid-callout-width: calc(100% - 24px - 72px); }
-  /* Agent's bottom chip is the same width, centred under the conversation. */
-  .astrid-callout[data-callout="tools"] { --astrid-callout-width: calc(100% - 24px - 72px); left: 48px; }
+  /* The launcher hangs over the right edge of the timeline by 16px.
+     Leave the full corner clear even on a wide, short phone. Both chips
+     use the same measure while the lower label changes hands. */
+  .astrid-callout:is([data-callout="models"], [data-callout="tools"]) {
+    --astrid-launcher-room: max(72px, 100% * var(--astrid-phone-inset-ratio) + 40px);
+    --astrid-callout-width: calc(100% - 24px - var(--astrid-launcher-room));
+  }
+  .astrid-callout[data-callout="tools"] { left: calc(12px + var(--astrid-launcher-room) / 2); }
   .astrid-callout[data-open="true"] { z-index: 2; }
   /* Titles scale with the screen so the half-width chips never cut theirs off. */
   .astrid-callout h2 { font-size: clamp(10.5px, 3.45vw, 13.5px); line-height: 1.2; }
@@ -2253,8 +2257,11 @@
     transition: translate 260ms cubic-bezier(.22, .61, .36, 1);
   }
   .astrid-callout[data-open="true"] .astrid-callout-body-inner > * { translate: 0; }
-  .astrid-callout-connectors g { transition: opacity 200ms ease; }
-  .astrid-callout-connectors g[data-occluded="true"] { opacity: 0; }
+  .astrid-callout-connectors g { transform-box: fill-box; transform-origin: center; }
+  .astrid-callout-connectors g[data-occluded="true"] { scale: 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    .astrid-callout-connectors g { transition: scale 180ms cubic-bezier(.22, .61, .36, 1); }
+  }
   .astrid-result-handoff-button { min-height: 44px; }
   /* The Agent launcher perches on the miniature's lower right corner. */
   .astrid-agent-launcher { width: 42px; height: 42px; padding: 6px; }
@@ -2352,8 +2359,8 @@
   }
 }
 
-/* Phones switch geometry immediately; only opacity fades, avoiding reflowing the live editor
-   throughout a 720ms morph. */
+/* On phones, move the conversation with transforms while the panels keep
+   a stable layout and the lower label travels with its connector. */
 @media (max-width: 640px) {
   /* The unfolded Tools chip: the four integrations in one row, logos over names. */
   .astrid-integration-logos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin: 0; padding: 0 9px 7px; }
@@ -2640,16 +2647,4 @@
   }
   .astrid-inspector-surface { --astrid-tuck: clamp(4px, 1.55vw, 11px); }
   .astrid-timeline-surface { --astrid-tuck: clamp(-13px, -1.9vw, -6px); }
-}
-
-/* The bottom callout changes
-   sides from the left of the conversation to the right of the launcher.
-   Let the chat itself make that trip. Keep measuring the wire under the
-   fold so the existing 200ms group fade can reveal it as it reconnects. */
-@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey="1"][data-phone-fold]
-    .astrid-callout-connectors g:has(> path:is([data-callout="models"], [data-callout="tools"])) {
-    opacity: 0;
-    transition: none;
-  }
 }

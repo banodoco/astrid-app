@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { visionFixture } from '../fixtures/public-vision';
 
 
 async function openCatalog(page: import('@playwright/test').Page, kind: 'gaps' | 'projects', current = true) {
@@ -66,6 +67,13 @@ test('current gaps show a compact list; status filter reveals all and closed', a
 });
 
 test('pillars are numbered 01–04 and use deliberate mobile title wrapping', async ({ page }) => {
+  // The live feed's first pillar title now fits on one line at 390px, so it can no longer
+  // prove the mobile wrap. Keep this case on a fixture feed chosen only for this test (QG-5),
+  // with a title long enough to need the wrap; the fixture's own titles are asserted by name
+  // in other specs, so lengthen a copy here rather than the shared fixture.
+  const feed = visionFixture();
+  feed.pillars[0] = { ...feed.pillars[0], title: 'Artistic ambition for shared creative work' };
+  await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
   const numbers = page.locator('.astrid-vision-pillar-number');

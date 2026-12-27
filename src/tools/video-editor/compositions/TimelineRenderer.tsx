@@ -1,7 +1,7 @@
 import { resolveTrackTransform } from '@banodoco/timeline-composition';
 import { getAdmittedElementReadiness, admittedElementFailure, isLegacyElementRef, LEGACY_ELEMENT_REASON, getAdmittedElementSelection, subscribeAdmittedElements } from '../runtime/admitted-elements';
 import { AbsoluteFill, Sequence, useCurrentFrame, useRemotionEnvironment, useVideoConfig } from 'remotion';
-import { Component, createContext, memo, useContext, useMemo, useSyncExternalStore, type ComponentType, type FC, type ReactNode } from 'react';
+import { Component, memo, useContext, useMemo, useSyncExternalStore, type ComponentType, type FC, type ReactNode } from 'react';
 import type { DataProvider } from '@/tools/video-editor/data/DataProvider.ts';
 import { getAudioTracks, getVisualTracks } from '@/tools/video-editor/lib/editor-utils.ts';
 import { getClipDurationInFrames, getTimelineDurationInFrames, resolveTimelineConfig, secondsToFrames } from '@/tools/video-editor/lib/config-utils.ts';
@@ -24,7 +24,8 @@ import { TextClipSequence } from '@/tools/video-editor/compositions/TextClip.tsx
 import { wrapWithClipEffects } from '@/tools/video-editor/effects/index.tsx';
 import { useOptionalEffectRegistryContext } from '@/tools/video-editor/effects/registry/index.ts';
 import { AudioReactiveColourSequence } from '@/tools/video-editor/compositions/AudioReactiveColour.tsx';
-import { VisualClip, VisualClipSequence } from '@/tools/video-editor/compositions/VisualClip.tsx';
+import { RenderedClipSequence, VisualClip, VisualClipSequence } from '@/tools/video-editor/compositions/VisualClip.tsx';
+import { clipCopySelection } from '@/tools/video-editor/lib/clipCopyClient.ts';
 import { ClipTransition, clipSequenceTiming } from '@/tools/video-editor/compositions/ClipTransition.tsx';
 import { UnknownClipPlaceholderSequence } from '@/tools/video-editor/compositions/UnknownClipPlaceholder.tsx';
 import { resolveTimelineRenderTheme } from '@/tools/video-editor/compositions/installed-themes.ts';
@@ -38,7 +39,8 @@ import {
   useTheme,
   type RuntimeTheme,
 } from '@banodoco/timeline-composition/theme-api';
-import { requireAstridElementHost, type AstridElementHost, type AstridDynamicSequenceEntry as DynamicSequenceComponentEntry } from '@/tools/video-editor/runtime/astrid-element-host.ts';
+import { AstridElementHostContext, requireAstridElementHost, resolveHostComponent, type AstridElementHost, type AstridDynamicSequenceEntry as DynamicSequenceComponentEntry } from '@/tools/video-editor/runtime/astrid-element-host.ts';
+import { AgentToolBoundary } from '@/tools/video-editor/runtime/agentToolContainment.tsx';
 import { useSequenceComponentRegistrySnapshot } from '@/tools/video-editor/sequences/SequenceComponentRegistryContext.tsx';
 import { useClipTypeRegistrySnapshot } from '@/tools/video-editor/clip-types/ClipTypeRegistryContext.tsx';
 import type {
@@ -65,12 +67,7 @@ import { resolveEndSpanningLayerPreviewParams } from '@/tools/video-editor/seque
 import { projectOutputTimelineConfig } from '@/tools/video-editor/data/timelineOutputProjection.ts';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
 
-const AstridElementHostContext = createContext<AstridElementHost | null>(null);
 const useAstridElementHost = () => requireAstridElementHost(useContext(AstridElementHostContext));
-const resolveHostComponent = (host: AstridElementHost, ref: NonNullable<ResolvedTimelineClip['elementRef']>) => (
-  host.descriptors.some(entry => entry.id === ref.id && entry.kind === ref.kind && entry.packId === ref.packId && entry.revision === ref.revision)
-    ? host.resolveComponent(ref.id, ref.kind, ref.packId, ref.revision) : undefined
-);
 
 // EFFECT_REGISTRY dispatch.
 //
@@ -421,13 +418,23 @@ const AstridEffectPreviewSequence: FC<{
     >
       <ThemeProvider value={theme}>
         <ElementClipEffects clip={clip} fps={fps}>
-          <Component
-            clip={clip}
-            params={params}
-            theme={theme}
-            fps={fps}
-            assetEntry={resolveAstridComponentAssetEntry(assetEntry)}
-          />
+          {/* An admitted build that throws while rendering is contained here and reverted in one click. */}
+          {ref ? (
+            <AgentToolBoundary
+              toolRef={{ packId: ref.packId ?? '', kind: ref.kind, id: ref.id }}
+              revision={ref.revision}
+              Component={Component}
+              componentProps={{ clip, params, theme, fps, assetEntry: resolveAstridComponentAssetEntry(assetEntry) }}
+            />
+          ) : (
+            <Component
+              clip={clip}
+              params={params}
+              theme={theme}
+              fps={fps}
+              assetEntry={resolveAstridComponentAssetEntry(assetEntry)}
+            />
+          )}
         </ElementClipEffects>
       </ThemeProvider>
     </Sequence>
@@ -442,11 +449,12 @@ const AstridAnimationPreviewSequence: FC<{
   predecessor?: ResolvedTimelineClip | null;
 }> = ({ clip, track, fps, theme, predecessor }) => {
   const host = useAstridElementHost();
-  const Component = clip.elementRef
-    ? resolveHostComponent(host, clip.elementRef)
+  const ref = clip.elementRef;
+  const Component = ref
+    ? resolveHostComponent(host, ref)
     : undefined;
   const { from, effectiveDuration } = clipSequenceTiming(clip, fps, predecessor);
-  if (!Component) return null;
+  if (!ref || !Component) return null;
   return (
     <Sequence
       key={clip.id}
@@ -455,19 +463,25 @@ const AstridAnimationPreviewSequence: FC<{
       premountFor={previewPremountFor(fps)}
     >
       <ThemeProvider value={theme}>
-        <Component
-          clip={clip}
-          params={clip.params ?? {}}
-          theme={theme}
-          fps={fps}
-          children={(
-            <VisualClip
-              clip={clip}
-              track={track}
-              fps={fps}
-              predecessor={predecessor}
-            />
-          )}
+        {/* An admitted build that throws while rendering is contained here and reverted in one click. */}
+        <AgentToolBoundary
+          toolRef={{ packId: ref.packId ?? '', kind: ref.kind, id: ref.id }}
+          revision={ref.revision}
+          Component={Component}
+          componentProps={{
+            clip,
+            params: clip.params ?? {},
+            theme,
+            fps,
+            children: (
+              <VisualClip
+                clip={clip}
+                track={track}
+                fps={fps}
+                predecessor={predecessor}
+              />
+            ),
+          }}
         />
       </ThemeProvider>
     </Sequence>
@@ -1327,6 +1341,14 @@ const VisualTrack: FC<VisualTrackProps> = ({
   const host = useAstridElementHost();
   const { entries: dynamicEntries } = useSequenceComponentRegistrySnapshot();
   const clipTypeRegistry = useClipTypeRegistrySnapshot();
+  const runtime = useContext(VideoEditorRuntimeContext);
+  const copyPreviewEnabled = !!runtime && runtime.renderExportEnabled !== false
+    && runtime.provider?.persistenceEnabled !== false && !runtime.timelineSaveReadinessHeld
+    && !runtime.shots?.canonicalDraft && runtime.timelineEditability?.checkTimeline?.().allowed !== false;
+  const renderedPreview = (clip: ResolvedTimelineClip) => (
+    <RenderedClipSequence key={clip.id} clip={clip} fps={fps} enabled={copyPreviewEnabled}
+      selection={clipCopySelection(renderConfig, runtime?.project?.projectId, clip.id)} />
+  );
   const sortedClips = sortClipsByAt(clips);
   if (sortedClips.length === 0) {
     return null;
@@ -1392,7 +1414,15 @@ const VisualTrack: FC<VisualTrackProps> = ({
         const descriptor = host.describeClipCapability(clip, dynamicEntries);
 
         if (clip.elementRef && clip.elementRef.kind !== 'transition') {
-          const astridComponent = resolveHostComponent(host, clip.elementRef);
+          const owner = host.descriptors.find(entry => entry.id === clip.elementRef!.id && entry.kind === clip.elementRef!.kind
+            && entry.packId === clip.elementRef!.packId && entry.revision === clip.elementRef!.revision);
+          const preview = owner && 'renderability' in owner && isRecord(owner.renderability)
+            ? owner.renderability.preview : undefined;
+          const extension = clip.clipType ? clipTypeRegistry.get(clip.clipType) : undefined;
+          const disabled = extension && extension.status !== 'active';
+          if (!disabled && preview === 'rendered') return renderedPreview(clip);
+          const astridComponent = !disabled && preview !== 'blocked' && preview !== 'unknown'
+            ? resolveHostComponent(host, clip.elementRef) : undefined;
           if (astridComponent && clip.elementRef.kind === 'effect') {
             return (
               <AstridEffectPreviewSequence
@@ -1519,16 +1549,17 @@ const VisualTrack: FC<VisualTrackProps> = ({
         if (clip.clipType) {
           const extensionRecord = clipTypeRegistry.get(clip.clipType);
           if (extensionRecord) {
+            const previewCap = extensionRecord.renderability.capabilities.find(c => c.route === 'preview');
+            if (extensionRecord.status === 'active' && previewCap?.status === 'rendered') {
+              return renderedPreview(clip);
+            }
             if (
               extensionRecord.status === 'active' &&
               typeof extensionRecord.renderer === 'function'
             ) {
               // Check renderability: if preview route is explicitly blocked,
               // show the placeholder instead of attempting render.
-              const previewCap = extensionRecord.renderability.capabilities.find(
-                (c) => c.route === 'preview',
-              );
-              if (previewCap && previewCap.status === 'blocked') {
+              if (previewCap && (previewCap.status === 'blocked' || previewCap.status === 'unknown')) {
                 return (
                   <UnknownClipPlaceholderSequence
                     key={clip.id}

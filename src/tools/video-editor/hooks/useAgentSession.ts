@@ -97,6 +97,12 @@ function cloneAgentRequest(input: SendMessageInput, sessionId: string, context: 
       : typeof globalThis.location?.href === 'string' ? globalThis.location.href : null,
     ...(summary ? { timelineSummary: summary } : {}),
     ...(timelineSelected && context.elementContext ? { elementContext: structuredClone(context.elementContext) } : {}),
+    // Plan 24 `R1.12` — focus and the focused player's position survive the
+    // capture so the turn's own snapshot resolves them when the prompt is built,
+    // not from whatever the editor looked like when the click landed.
+    focusedPanelId: context.focusedPanelId ?? null,
+    focusedTimeReader: context.focusedTimeReader,
+    fpsReader: context.fpsReader,
   };
   return {
     input: {

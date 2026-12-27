@@ -179,10 +179,37 @@ export function verifyMotionProjection(vendorRoot, provenance) {
   return digest;
 }
 
+/** A core-only catalog has no Motion rows for the producer to replace.
+ * Compose only on explicit request. Preserve the core bytes, then pass the
+ * combined input through the producer's normal strict replacement checks. */
+export function composeExternalMotion(source, rows) {
+  const text = source.toString('utf8');
+  const marker = 'Object.freeze(\n[';
+  const start = text.indexOf(marker);
+  const end = text.indexOf('\n);\n', start);
+  if (start < 0 || end < 0 || start !== text.lastIndexOf(marker)) throw new Error('Invalid core catalog');
+  const insert = start + marker.length;
+  const core = JSON.parse(text.slice(insert - 1, end));
+  if (!Array.isArray(core) || !core.length || core.some(row => !row.packId || row.packId === 'astrid_motion')) {
+    throw new Error('Composition requires a nonempty Motion-free core catalog');
+  }
+  const key = row => JSON.stringify([row.kind, row.id]);
+  if (!Array.isArray(rows) || !rows.length || new Set(rows.map(key)).size !== rows.length
+      || rows.some(r => r.packId !== 'astrid_motion' || !r.id || !r.kind || !r.revision)) {
+    throw new Error('Expected unique generated Motion descriptors');
+  }
+  // Prepending an unqualified Motion lookup must never shadow an existing core lookup.
+  const coreKeys = new Set(core.map(key));
+  if (rows.some(row => coreKeys.has(key(row)))) {
+    throw new Error('Motion descriptor would shadow an existing core element');
+  }
+  return text.slice(0, insert) + '\n  ' + rows.map(row => JSON.stringify(row)).join(',\n  ') + ',' + text.slice(insert);
+}
+
 /** Run the producer's checked tool and product catalog algorithm, then consume
  * the same complete pack tree. No App-side rewrite of the pack or element hashes.
  */
-export function applyMotionProjection(out, commit, projection, agentRepo, { profile = 'legacy-projection', agentCommit } = {}) {
+export function applyMotionProjection(out, commit, projection, agentRepo, { profile = 'legacy-projection', agentCommit, composeExternal = false } = {}) {
   if (!['legacy-projection', 'direct-source'].includes(profile)) throw new Error('Unknown motion source profile: ' + profile);
   const selected = profile === 'direct-source' ? readMotionAgentSource(agentRepo, agentCommit) : undefined;
   const python = process.env.ASTRID_PROJECTION_PYTHON || 'python3';
@@ -210,7 +237,21 @@ export function applyMotionProjection(out, commit, projection, agentRepo, { prof
       fs.writeFileSync(target, bytes, { flag: 'wx' });
     }
     verifyRecord(record, commit, readMotionFiles(snapshot));
-    fs.writeFileSync(source, rawCatalog);
+    let input = rawCatalog;
+    if (composeExternal) {
+      if (!selected || agentCommit !== commit) throw new Error('Composition requires the same direct-source Agent commit');
+      const code = [
+        'import json, sys, pathlib',
+        'sys.path.insert(0, sys.argv[1])',
+        'from scripts.project_astrid_motion_catalog import motion_rows',
+        'print(json.dumps(motion_rows(pathlib.Path(sys.argv[2]), profile="direct-source")))',
+      ].join('\n');
+      const rows = execFileSync(python, ['-I', '-B', '-c', code, agentRepo, snapshot], {
+        encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+      });
+      input = composeExternalMotion(rawCatalog, JSON.parse(rows));
+    }
+    fs.writeFileSync(source, input);
     execFileSync(python, [catalogTool, ...profileArgs, '--projection', snapshot, '--source-catalog', source, '--output', generated], {
       stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024,
     });

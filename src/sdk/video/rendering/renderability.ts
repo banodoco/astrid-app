@@ -74,14 +74,15 @@ Object.freeze(RENDER_BLOCKER_REASONS);
 
 export type RenderCapabilityStatus = 'supported' | 'blocked' | 'unknown';
 
-/** Per-route capability advertised by a registry record or derived guard scan. */
-export interface RenderCapability {
-  readonly route: RenderRoute;
-  readonly status: RenderCapabilityStatus;
+/** Per-route capability; only preview can use a rendered clip copy. */
+export type RenderCapability = {
   readonly determinism: DeterminismStatus;
   readonly blockerReason?: RenderBlockerReason;
   readonly message?: string;
-}
+} & (
+  | { readonly route: 'preview'; readonly status: RenderCapabilityStatus | 'rendered' }
+  | { readonly route: Exclude<RenderRoute, 'preview'>; readonly status: RenderCapabilityStatus }
+);
 
 /** Renderability summary carried by provider-scoped registry records. */
 export interface ContributionRenderability {

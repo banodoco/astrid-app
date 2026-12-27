@@ -5,8 +5,8 @@ import {
 } from './shotComposition.ts';
 import { createShotCompositionAdapter } from './shotCompositionAdapter.ts';
 import { projectCanonicalComposition } from './shotCompositionProjection.ts';
-import { timelineContentExtentMs } from './shotCompositionTiming.ts';
-import { remapDeclaredVisualPauseEdges } from './visualSeamContract.ts';
+import { timelineContentExtentMs, timelineEditOccurrenceDurationMs } from './shotCompositionTiming.ts';
+import { remapDeclaredVisualPauseEdges, timecode, visualGapEdges } from './visualSeamContract.ts';
 
 type JsonObject = Record<string, unknown>;
 
@@ -274,9 +274,23 @@ export async function updateCanonicalShotRevision(
 
   const sourceRevision = next.shot_revisions[sourceRevisionIndex];
   const sourceInternal = record(sourceRevision.internal_timeline_revision);
-  const occurrenceDurationMs = patch.timeline
-    ? timelineContentExtentMs(patch.timeline)
-    : patch.occurrenceDurationMs ?? timelineContentExtentMs(sourceInternal?.timeline);
+  const authoredDurationMs = Number(sourceOccurrence.duration_ms);
+  const hasAuthoredWindow = Number.isInteger(authoredDurationMs) && authoredDurationMs > 0;
+  const oldContentExtentMs = timelineContentExtentMs(sourceInternal?.timeline);
+  let occurrenceDurationMs: number | undefined;
+  if (patch.timeline) {
+    occurrenceDurationMs = timelineEditOccurrenceDurationMs(
+      sourceOccurrence.duration_ms,
+      oldContentExtentMs,
+      timelineContentExtentMs(patch.timeline),
+    );
+  } else if (patch.occurrenceDurationMs !== undefined) {
+    occurrenceDurationMs = patch.occurrenceDurationMs;
+  } else if (hasAuthoredWindow) {
+    occurrenceDurationMs = authoredDurationMs;
+  } else {
+    occurrenceDurationMs = oldContentExtentMs;
+  }
   if (occurrenceDurationMs !== undefined) {
     requireNonNegativeInteger(occurrenceDurationMs, 'occurrenceDurationMs');
     const hardLimitMs = hardDurationMs(next, String(sourceOccurrence.occurrence_id));
@@ -489,9 +503,6 @@ export function updateCanonicalShotTimeline(
     const updated = await updateCanonicalShotRevision(graph, occurrenceId, {
       timeline,
       identitySeed,
-      // The child timeline is authoritative for duration. The next same-lane
-      // occurrence is checked as a hard wall inside updateCanonicalShotRevision.
-      occurrenceDurationMs: timelineContentExtentMs(timeline),
     });
     const currentContract = record(record(record(graph.parent_composition)?.config)?.app)?.visualSeamContract;
     const currentGaps = record(currentContract)?.gaps;
@@ -545,6 +556,134 @@ export function updateCanonicalShotTimeline(
       },
     } as ShotCompositionContract;
   })();
+}
+
+/** One declared pause moved from a use's uncut content end to its cut (SWN-11). */
+export type SeamPauseMove = Readonly<{
+  track: string;
+  occurrenceId: string;
+  fps: number;
+  /** The declared start, at the uncut content end. */
+  fromStartFrame: number;
+  /** The new start, at the cut (the occurrence row's end). */
+  toStartFrame: number;
+  /** Unchanged: the next picture still starts here. */
+  endFrame: number;
+}>;
+
+export type SeamPauseMoveResult = Readonly<{
+  graph: ShotCompositionContract;
+  moves: readonly SeamPauseMove[];
+}>;
+
+/** The non-blocking notice for a publish that moved pauses to the cut. */
+export function seamPauseMoveNotice(moves: readonly SeamPauseMove[]): string | null {
+  if (moves.length === 0) return null;
+  const times = moves.map((move) => timecode(move.toStartFrame / move.fps));
+  return `pause moved to the shot's end at ${times.join(', ')}`;
+}
+
+/**
+ * Publish-time repair for shots migrated from before Release 18 (SWN-11,
+ * Lead ruling option (b), narrowed). A use whose child content runs past its
+ * authored occurrence row is now cut at the row, so a declared pause that
+ * starts at the old, uncut content end no longer matches the gap seam
+ * admission sees. Move only such a pause back to the cut, keeping its end at
+ * the next picture. The row is never raised to the content, nothing else in
+ * the graph changes, and a graph with no such pause is returned as the same
+ * object (byte-identical publish). Not run on load.
+ */
+export async function moveContentEndPausesToCut(
+  graph: ShotCompositionContract,
+): Promise<SeamPauseMoveResult> {
+  const unchanged: SeamPauseMoveResult = { graph, moves: [] };
+  const parentComposition = record(graph.parent_composition);
+  const parentConfig = record(parentComposition?.config);
+  const app = record(parentConfig?.app);
+  const visualSeamContract = record(app?.visualSeamContract);
+  const gaps = visualSeamContract?.gaps;
+  if (!parentComposition || !parentConfig || !app || !visualSeamContract || !Array.isArray(gaps)) return unchanged;
+  const isPause = (gap: JsonObject | null): gap is JsonObject & { track: string; startFrame: number; endFrame: number } => (
+    gap?.kind === 'pause' && typeof gap.track === 'string'
+    && Number.isInteger(gap.startFrame) && Number.isInteger(gap.endFrame)
+  );
+  if (!gaps.some((gap) => isPause(record(gap)))) return unchanged;
+  const overrun = new Set(graph.occurrences.filter((occurrence) => {
+    const authored = Number(occurrence.duration_ms);
+    return Number.isInteger(authored) && authored > 0
+      && authored < occurrenceContentExtentMs(graph, occurrence as JsonObject);
+  }).map((occurrence) => String(occurrence.occurrence_id)));
+  if (overrun.size === 0) return unchanged;
+
+  let cutEdges: ReturnType<typeof visualGapEdges>;
+  let uncutEdges: ReturnType<typeof visualGapEdges>;
+  let fps: number;
+  try {
+    const prepared = createShotCompositionAdapter({ load: async () => graph }).prepare(graph);
+    const cut = projectCanonicalComposition(prepared).config;
+    const uncut = projectCanonicalComposition(prepared, null, { clampToOccurrenceDuration: false }).config;
+    cutEdges = visualGapEdges(cut);
+    uncutEdges = visualGapEdges(uncut);
+    fps = Number(cut.output.fps) > 0 ? Number(cut.output.fps) : 30;
+  } catch {
+    // A graph the projection refuses is left for admission to report as is.
+    return unchanged;
+  }
+
+  const moves: SeamPauseMove[] = [];
+  const nextGaps = gaps.map((rawGap) => {
+    const gap = record(rawGap);
+    if (!isPause(gap)) return rawGap;
+    // Already admissible: a pause inside or at the row is never touched.
+    if (cutEdges.some((edge) => edge.track === gap.track
+      && edge.startFrame === gap.startFrame && edge.endFrame === gap.endFrame)) return rawGap;
+    const uncutEdge = uncutEdges.find((edge) => edge.track === gap.track
+      && edge.startFrame === gap.startFrame && edge.endFrame === gap.endFrame
+      && overrun.has(edge.previousOccurrenceId));
+    if (!uncutEdge) return rawGap;
+    const cutCandidates = cutEdges.filter((edge) => edge.track === uncutEdge.track
+      && edge.previousOccurrenceId === uncutEdge.previousOccurrenceId
+      && edge.nextOccurrenceId === uncutEdge.nextOccurrenceId
+      && edge.endFrame === gap.endFrame
+      && edge.startFrame < gap.startFrame);
+    if (cutCandidates.length !== 1) return rawGap;
+    const toStartFrame = cutCandidates[0]!.startFrame;
+    moves.push(Object.freeze({
+      track: gap.track,
+      occurrenceId: uncutEdge.previousOccurrenceId,
+      fps,
+      fromStartFrame: gap.startFrame,
+      toStartFrame,
+      endFrame: gap.endFrame,
+    }));
+    return { ...gap, startFrame: toStartFrame };
+  });
+  if (moves.length === 0) return unchanged;
+
+  const nextParentComposition = {
+    ...parentComposition,
+    config: {
+      ...parentConfig,
+      app: {
+        ...app,
+        visualSeamContract: { ...visualSeamContract, gaps: nextGaps },
+      },
+    },
+  };
+  const primaryTimeline = record(graph.primary_timeline);
+  const head = record(primaryTimeline?.head);
+  if (!primaryTimeline || !head) return unchanged;
+  return {
+    graph: {
+      ...graph,
+      parent_composition: nextParentComposition,
+      primary_timeline: {
+        ...primaryTimeline,
+        head: { ...head, content_digest: await digestJson(nextParentComposition) },
+      },
+    } as ShotCompositionContract,
+    moves: Object.freeze(moves),
+  };
 }
 
 export function updateCanonicalShotName(

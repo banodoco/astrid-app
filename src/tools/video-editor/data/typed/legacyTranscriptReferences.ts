@@ -11,6 +11,8 @@ type UnknownRecord = Record<string, unknown>;
 const asObject = (value: unknown): UnknownRecord | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as UnknownRecord) : undefined;
 
+const hasOwn = (object: object, key: PropertyKey): boolean => Object.prototype.hasOwnProperty.call(object, key);
+
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
 const LEGACY_KEYS = ['documentId', 'mediaId', 'sourceId'] as const;
@@ -19,7 +21,7 @@ const LEGACY_KEYS = ['documentId', 'mediaId', 'sourceId'] as const;
 const isLegacyRow = (row: UnknownRecord): boolean => {
   const keys = Object.keys(row);
   return keys.length === LEGACY_KEYS.length
-    && LEGACY_KEYS.every((key) => Object.hasOwn(row, key) && nonEmpty(row[key]));
+    && LEGACY_KEYS.every((key) => hasOwn(row, key) && nonEmpty(row[key]));
 };
 
 /** Asset ids whose identity `media_id ?? content_sha256` (own properties) equals `mediaId`. */
@@ -27,8 +29,8 @@ function resolveAssetId(assets: UnknownRecord, mediaId: string): string | undefi
   const matches = Object.keys(assets).filter((key) => {
     const asset = asObject(assets[key]);
     if (!asset) return false;
-    const identity = (Object.hasOwn(asset, 'media_id') ? asset.media_id : undefined)
-      ?? (Object.hasOwn(asset, 'content_sha256') ? asset.content_sha256 : undefined);
+    const identity = (hasOwn(asset, 'media_id') ? asset.media_id : undefined)
+      ?? (hasOwn(asset, 'content_sha256') ? asset.content_sha256 : undefined);
     return identity === mediaId;
   });
   return matches.length === 1 ? matches[0] : undefined;
@@ -50,7 +52,7 @@ export function repairLegacyTranscriptReferences(bundle: unknown, registry: unkn
   if (rows.some((row) => row === undefined)) return bundle;
   if (!(rows as UnknownRecord[]).some(isLegacyRow)) return bundle;
 
-  const assets = asObject(Object.hasOwn(asObject(registry) ?? {}, 'assets') ? asObject(registry)?.assets : undefined) ?? {};
+  const assets = asObject(hasOwn(asObject(registry) ?? {}, 'assets') ? asObject(registry)?.assets : undefined) ?? {};
   const repaired: UnknownRecord[] = [];
   const used = new Set<string>(
     (rows as UnknownRecord[]).filter((row) => !isLegacyRow(row)).map((row) => String(row.assetId)),

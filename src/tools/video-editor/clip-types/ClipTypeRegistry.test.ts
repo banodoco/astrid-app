@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createClipTypeRegistry,
   resolveClipType,
+  resolveElementInspectionState,
   resolveSnapshotClipType,
   validateClipTypeParameterSchema,
   type ClipTypeRegistry,
   type ClipTypeRegistryRecord,
+  type PinnedElementReference,
 } from '@/tools/video-editor/clip-types/ClipTypeRegistry';
 
 // ---------------------------------------------------------------------------
@@ -510,5 +512,83 @@ describe('validateClipTypeParameterSchema', () => {
     ]);
     // Should have multiple errors
     expect(diags.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveElementInspectionState — PG-1 pinned examples
+// ---------------------------------------------------------------------------
+
+describe('resolveElementInspectionState', () => {
+  // Managed file (examples.json `managed-file`): no elementRef, no producer.
+  // Python descriptor mirrors the `py_fixture` adapter test fixture; it is a
+  // fixture, never an installed example (Lead ruling recorded in tasks.md).
+  const pythonReference: PinnedElementReference = {
+    id: 'py-square',
+    kind: 'effect',
+    packId: 'py_fixture',
+    revision: `sha256:${'0'.repeat(64)}`,
+  };
+  const remotionReference: PinnedElementReference = {
+    id: 'audio-reactive-colour',
+    kind: 'effect',
+    packId: 'rendering',
+    revision: `sha256:${'1'.repeat(64)}`,
+  };
+
+  it('managed file with no elementRef is source-only even when hosts are present', () => {
+    expect(resolveElementInspectionState(undefined, [pythonReference, remotionReference])).toBe('source-only');
+    expect(resolveElementInspectionState(null, [pythonReference])).toBe('source-only');
+  });
+
+  it('Python fixture pin is current only for the exact owner and revision', () => {
+    expect(resolveElementInspectionState(pythonReference, [pythonReference])).toBe('current');
+    expect(resolveElementInspectionState(pythonReference, [
+      { ...pythonReference, revision: `sha256:${'9'.repeat(64)}` },
+    ])).toBe('stale');
+    expect(resolveElementInspectionState(pythonReference, [])).toBe('unavailable');
+    expect(resolveElementInspectionState(pythonReference, [
+      { ...pythonReference, packId: 'rendering' },
+    ])).toBe('unavailable');
+  });
+
+  it('registered Remotion pin is current, stale or unavailable by descriptor revision', () => {
+    expect(resolveElementInspectionState(remotionReference, [remotionReference])).toBe('current');
+    expect(resolveElementInspectionState(remotionReference, [
+      { ...remotionReference, revision: `sha256:${'2'.repeat(64)}` },
+    ])).toBe('stale');
+    expect(resolveElementInspectionState(remotionReference, [])).toBe('unavailable');
+    // A different owner's descriptor at the same revision is not a match.
+    expect(resolveElementInspectionState(remotionReference, [pythonReference])).toBe('unavailable');
+  });
+
+  it('inspection resolution never invokes a registered renderer', () => {
+    const registry = createClipTypeRegistry();
+    const renderer = vi.fn(() => null);
+    registry.register(makeRecord({ clipTypeId: 'audio-reactive-colour', renderer }));
+
+    // The path a render would take: resolve the record from the registry and
+    // call the renderer it carries. The App has no render client yet, so spy on
+    // the registry method the render path resolves through — resolving the
+    // record is how a render reaches `renderer` — rather than leaving the spy
+    // on a registry `resolveElementInspectionState` never touches.
+    const resolveSpy = vi.spyOn(registry, 'resolve');
+
+    const record = resolveClipType(registry, 'audio-reactive-colour');
+    expect(record).toBeDefined();
+    // The render path is exercised here, so this spy can fail on its own code:
+    // stop resolving through the registry and this assertion goes red.
+    expect(resolveSpy).toHaveBeenCalledWith('audio-reactive-colour');
+    expect(record!.renderer).toBe(renderer);
+    resolveSpy.mockClear();
+
+    // Inspection resolution is a pure identity comparison over host
+    // descriptors: it never resolves the record, so it cannot reach the
+    // renderer the render path would call.
+    expect(resolveElementInspectionState(remotionReference, [remotionReference])).toBe('current');
+    expect(resolveSpy).not.toHaveBeenCalled();
+    expect(renderer).not.toHaveBeenCalled();
+
+    registry.dispose();
   });
 });

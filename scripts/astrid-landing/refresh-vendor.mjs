@@ -11,6 +11,7 @@
  *          --motion-tool-repo <dir>   Agent checkout containing RN-5b-min tools
  *          --motion-profile direct-source --motion-agent-commit <exact SHA>
  *
+ * For a core-only catalog, add --motion-catalog compose-external to the direct-source command.
  * It reads the declared file set straight from git objects at the commit (the
  * Astrid checkout is never modified), keeps Astrid-relative paths, derives
  * public-catalog.ts by filtering the commit's catalog.ts, vendors
@@ -64,7 +65,13 @@ const out = new Map(); // destination-relative path -> Buffer
 const add = (p, bytes) => out.set(p, bytes);
 
 add('LICENSE', blob(declared.license));
+if (pathSet.has('NOTICE')) add('NOTICE', blob('NOTICE'));
 const includesMotion = declared.directories.some(dir => dir.path.startsWith(MOTION_ROOT + '/'));
+const composeExternal = Object.hasOwn(args, 'motion-catalog');
+if (composeExternal && (args['motion-catalog'] !== 'compose-external' || !includesMotion
+    || args['motion-profile'] !== 'direct-source' || args['motion-agent-commit'] !== commit)) {
+  throw new Error('Expected --motion-catalog compose-external with the same direct-source Agent commit');
+}
 if (includesMotion && (!args['motion-projection'] || !args['motion-tool-repo'])) {
   throw new Error('Motion vendoring requires --motion-projection and --motion-tool-repo; never vendor the raw upstream pack');
 }
@@ -93,7 +100,7 @@ for (const tool of JSON.parse(toolCatalogBytes.toString('utf8')).tools) {
 
 const motionProjection = includesMotion ? applyMotionProjection(
   out, commit, path.resolve(args['motion-projection']), path.resolve(args['motion-tool-repo']),
-  { profile: args['motion-profile'] ?? 'legacy-projection', agentCommit: args['motion-agent-commit'] },
+  { profile: args['motion-profile'] ?? 'legacy-projection', agentCommit: args['motion-agent-commit'], composeExternal },
 ) : undefined;
 const motionAgentSource = includesMotion && args['motion-profile'] === 'direct-source'
   ? readMotionAgentSource(path.resolve(args['motion-tool-repo']), args['motion-agent-commit']).record : undefined;
@@ -143,7 +150,7 @@ for (const p of [...out.keys()].sort()) {
 const provenance = {
   astrid_commit: commit,
   astrid_tree: tree,
-  refresh_command: `node scripts/astrid-landing/refresh-vendor.mjs --astrid-repo <Astrid checkout> --commit ${commit}${motionProjection ? ' --motion-projection <verified pack> --motion-tool-repo <Agent checkout>' : ''}${motionAgentSource ? ` --motion-profile direct-source --motion-agent-commit ${args['motion-agent-commit']}` : ''}`,
+  refresh_command: `node scripts/astrid-landing/refresh-vendor.mjs --astrid-repo <Astrid checkout> --commit ${commit}${motionProjection ? ' --motion-projection <verified pack> --motion-tool-repo <Agent checkout>' : ''}${motionAgentSource ? ` --motion-profile direct-source --motion-agent-commit ${args['motion-agent-commit']}` : ''}${composeExternal ? ' --motion-catalog compose-external' : ''}`,
   ...(motionProjection ? { motion_projection: motionProjection } : {}),
   ...(motionAgentSource ? { motion_agent_source: motionAgentSource } : {}),
   declared_files: path.relative(appRoot, declaredPath),

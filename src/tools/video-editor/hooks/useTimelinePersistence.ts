@@ -35,7 +35,7 @@ import {
   saveTimelineDraft,
 } from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
 import { recordShotTimelinePhase } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
-import { recordTimelineSaveMark } from '@/tools/video-editor/lib/timeline-save-marks.ts';
+import { recordTimelineSaveMark, timelineSaveJsonBytes } from '@/tools/video-editor/lib/timeline-save-marks.ts';
 import { canonicalJsonStringify, type TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import type { AssetRegistry, TimelineConfig } from '@/tools/video-editor/types/index.ts';
 import type { CommitDataOptions, ScheduleSaveFn } from '@/tools/video-editor/hooks/useTimelineCommit.ts';
@@ -1220,10 +1220,9 @@ export function useTimelinePersistence({
     const captures = session.captures ??= new Set();
     let localCapture: Promise<void> | undefined;
     if (session.localDocumentSave) {
+      const localWrite = { ...snapshot.draft, bundle: snapshot.wireBundle, head: snapshot.baseHead };
       try {
-        localCapture = session.localDocumentSave.capture({
-          ...snapshot.draft, bundle: snapshot.wireBundle, head: snapshot.baseHead,
-        }, gestureBasis);
+        localCapture = session.localDocumentSave.capture(localWrite, gestureBasis);
       } catch (error) { localCapture = Promise.reject(error); }
       // An edit can be reverted only to the screen state it was authored on;
       // consume that state so a later unrelated schedule cannot reuse it. The
@@ -1243,6 +1242,12 @@ export function useTimelinePersistence({
         throw error;
       }).finally(() => { captures.delete(localCapture!); });
       captures.add(localCapture);
+      // The browser store now keeps this edit, distinct from `gesture-end`
+      // (still local to the editor) and `post-sent` (dispatched to the Runtime).
+      void localCapture.then(
+        () => recordTimelineSaveMark(snapshot.traceId, 'browser-kept', { browserWriteBytes: timelineSaveJsonBytes(localWrite) }),
+        () => {},
+      );
     }
     void localCapture?.catch(() => {});
     const scheduledSave: ScheduledSave = { ...snapshot, draftWrite, localCapture };

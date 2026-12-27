@@ -278,8 +278,11 @@ export interface TimelineChromeContextValue {
 
 export interface TimelinePlaybackContextValue {
   currentTime: number;
-  previewRef: TimelinePlaybackHook['previewRef'];
-  playerContainerRef: TimelinePlaybackHook['playerContainerRef'];
+  /**
+   * The panel whose player whole-player commands address (Plan 24 `LW-2`).
+   * Player handles live in the App-local panel registry, not here.
+   */
+  focusedPanelId: string | null;
   onPreviewTimeUpdate: TimelinePlaybackHook['onPreviewTimeUpdate'];
   formatTime: TimelinePlaybackHook['formatTime'];
 }

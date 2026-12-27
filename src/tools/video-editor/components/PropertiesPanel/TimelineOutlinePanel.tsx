@@ -6,6 +6,7 @@ import {
   useTimelineEditorOps,
   useTimelinePlaybackContext,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import { getConfigTimelineClipDuration } from '@/tools/video-editor/lib/timeline-domain.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types/index.ts';
 
@@ -57,7 +58,9 @@ export function formatOutlineTime(seconds: number): string {
 
 export function TimelineOutlinePanel() {
   const { resolvedConfig, selectedClip, selectedClipIds } = useTimelineEditorData();
-  const { currentTime, previewRef } = useTimelinePlaybackContext();
+  const { currentTime } = useTimelinePlaybackContext();
+  // Whole-player commands address the focused panel, never a store singleton.
+  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
   const { selectClip, setSelectedTrackId, setInspectorTarget, onDoubleClickAsset } = useTimelineEditorOps();
   const items = useMemo(() => buildTimelineOutlineItems(resolvedConfig), [resolvedConfig]);
   const selectedItem = selectedClip ? items.find((item) => item.id === selectedClip.id) : undefined;

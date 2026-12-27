@@ -23,6 +23,7 @@
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 
@@ -92,6 +93,19 @@ export interface ContributionErrorBoundaryProps {
   retryDisabled?: boolean;
   /** Number of retries remaining (shown in button text). */
   retriesRemaining?: number;
+  /**
+   * The DOM container the fallback renders into. A host that wraps a portal
+   * passes that portal's own container, so a caught panel's fallback occupies
+   * the failed panel's box in the layout instead of the host's position in the
+   * React tree (Plan 24 `R1.25`). Null renders the fallback in place.
+   */
+  fallbackContainer?: Element | DocumentFragment | null;
+  /**
+   * Invoked when the boundary clears a caught error and mounts a fresh attempt,
+   * so a host that mirrors the failure (Plan 24 `R1.23` mount truth) can drop
+   * its stale `false` instead of reporting a recovered panel as unmounted.
+   */
+  onRecover?: () => void;
   children: ReactNode;
 }
 
@@ -113,6 +127,19 @@ export interface HostContributionErrorBoundaryProps {
    * claim before the fallback is displayed.
    */
   onHostFailure?: (info: ContributionErrorInfo) => void;
+  /** Container the fallback renders into; see `ContributionErrorBoundaryProps`. */
+  fallbackContainer?: Element | DocumentFragment | null;
+  /**
+   * Host-owned recovery for a contribution the host itself owns — a built-in
+   * panel, which has no extension id to key the lifecycle recovery off. Shows
+   * the same bounded, debounced recovery control the extension path uses,
+   * anchored on the boundary's own attempt epoch (Plan 24 `R1.25`).
+   *
+   * @default false
+   */
+  hostRecovery?: boolean;
+  /** Invoked when the boundary clears a caught error; see `ContributionErrorBoundaryProps`. */
+  onRecover?: () => void;
   children: ReactNode;
   /**
    * Maximum number of user-initiated retry attempts when the owning extension
@@ -129,6 +156,7 @@ export interface HostContributionErrorBoundaryProps {
    * @default 5000
    */
   retryDebounceMs?: number;
+
 }
 
 interface ContributionErrorBoundaryState {
@@ -306,15 +334,18 @@ export class ContributionErrorBoundary extends Component<
 
     if (shouldReset) {
       this._lastRecoveryKey = this.props.recoveryKey;
+      // A fresh attempt is being mounted: tell the host, so a failure it
+      // mirrored (R1.23 mount truth) does not outlive the caught error.
+      this.props.onRecover?.();
       this.setState({ error: null });
     }
   }
 
   render(): ReactNode {
     if (this.state.error) {
-      const { kind, label, contributionId, onRetry, retryDisabled, retriesRemaining } = this.props;
+      const { kind, label, contributionId, onRetry, retryDisabled, retriesRemaining, fallbackContainer } = this.props;
       const displayLabel = label ?? contributionId;
-      return (
+      const fallback = (
         <ContributionErrorFallback
           kind={kind}
           label={displayLabel}
@@ -324,6 +355,10 @@ export class ContributionErrorBoundary extends Component<
           retriesRemaining={retriesRemaining}
         />
       );
+      // Plan 24 `R1.25` — a host that wrapped a portal renders the fallback
+      // into that portal's own container, so the failed panel's error appears
+      // in the panel's box instead of at the host's position in the shell.
+      return fallbackContainer ? createPortal(fallback, fallbackContainer) : fallback;
     }
 
     return this.props.children;
@@ -366,6 +401,9 @@ export function HostContributionErrorBoundary({
   label,
   onError,
   onHostFailure,
+  fallbackContainer,
+  hostRecovery = false,
+  onRecover,
   children,
   maxRetries = 3,
   retryDebounceMs = 5000,
@@ -404,12 +442,14 @@ export function HostContributionErrorBoundary({
     setLocalEpoch(0);
   }, [hostKey]);
 
-  // Composite recovery key: host key + local retry epoch.
-  // When either changes, the underlying boundary resets.
+  // Composite recovery key: host key + local retry epoch, or — for a built-in
+  // contribution the host itself owns — the host's own attempt epoch. Either
+  // way a defined key disables the legacy children-change auto-reset, so a
+  // persistently broken renderer cannot loop on its own.
   const recoveryKey = useMemo(() => {
-    if (!extensionId || !hostKey) return undefined;
-    return `${hostKey}:${localEpoch}`;
-  }, [extensionId, hostKey, localEpoch]);
+    if (extensionId && hostKey) return `${hostKey}:${localEpoch}`;
+    return hostRecovery ? `host:${localEpoch}` : undefined;
+  }, [extensionId, hostKey, hostRecovery, localEpoch]);
 
   // ── Error handler (no auto-retry — retry is user-initiated) ───────────
   const handleError = useCallback(
@@ -421,8 +461,10 @@ export function HostContributionErrorBoundary({
   );
 
   // ── Bounded, debounced retry handler for the visible button ───────────
+  // Plan 24 `R1.25`: a built-in panel has no extension to key recovery off, so
+  // the host owns the same bounded, debounced attempt the extension path gets.
   const handleRetry = useCallback(() => {
-    if (!extensionId || !runtime?.incrementRecoveryKey) return;
+    if (!extensionId && !hostRecovery) return;
 
     const now = Date.now();
     const elapsed = now - lastRetryTimeRef.current;
@@ -434,19 +476,23 @@ export function HostContributionErrorBoundary({
     lastRetryTimeRef.current = now;
 
     // Increment the host key so that other boundaries scoped to the
-    // same extension also see the recovery signal.
-    runtime.incrementRecoveryKey(extensionId);
+    // same extension also see the recovery signal. A built-in contribution has
+    // no extension: its own attempt epoch is the whole signal.
+    if (extensionId && runtime?.incrementRecoveryKey) {
+      runtime.incrementRecoveryKey(extensionId);
+    }
 
     // Bump our local epoch to trigger re-render with the new composite key.
     setLocalEpoch((prev) => prev + 1);
-  }, [extensionId, runtime, maxRetries, retryDebounceMs]);
+  }, [extensionId, hostRecovery, runtime, maxRetries, retryDebounceMs]);
 
   // ── Derived retry button state ────────────────────────────────────────
   const retriesRemaining = Math.max(0, maxRetries - retryCountRef.current);
   const retryDisabled = retryCountRef.current >= maxRetries;
 
-  // Only expose retry when the owning extension is known.
-  const onRetry = extensionId ? handleRetry : undefined;
+  // Expose the recovery control for an owning extension, or for a built-in
+  // contribution whose host asked to own its recovery.
+  const onRetry = extensionId || hostRecovery ? handleRetry : undefined;
 
   // ── Render ────────────────────────────────────────────────────────────
   return (
@@ -456,8 +502,10 @@ export function HostContributionErrorBoundary({
       kind={kind}
       label={label}
       recoveryKey={recoveryKey}
+      fallbackContainer={fallbackContainer}
       onError={handleError}
       onHostFailure={onHostFailure}
+      onRecover={onRecover}
       onRetry={onRetry}
       retryDisabled={retryDisabled}
       retriesRemaining={retriesRemaining}

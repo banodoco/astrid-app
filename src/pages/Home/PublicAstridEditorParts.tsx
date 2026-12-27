@@ -1,9 +1,11 @@
-import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, type ReactNode, type RefObject } from 'react';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
-import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 
 function usePublicAstridTimelineObservations() {
@@ -57,10 +59,19 @@ class InspectorChunkBoundary extends Component<{children: ReactNode; active: boo
  * Mount these siblings under one PublicAstridEditorProvider. The heavy parts are memoised: they read their
  * data from context, so switching App/Agent (which re-renders the mounted editor) doesn't re-render them.
  */
-export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet}: {transportOutlet: HTMLElement | null}) {
+export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet, previewRef, playerContainerRef}: {
+  transportOutlet: HTMLElement | null;
+  // The standalone public surface owns its player handles; the mount point creates them
+  // once and shares them with the playback coordinator.
+  previewRef: RefObject<PreviewHandle>;
+  playerContainerRef: RefObject<HTMLDivElement>;
+}) {
   const example = usePublicAstridExample();
   const {resolvedConfig} = useTimelineEditorData();
-  const {currentTime, previewRef, playerContainerRef, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  const {currentTime, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  // The staged homepage editor hosts one player: it is the focused panel, so its
+  // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
+  useStandalonePreviewPanelFocus();
   if (!resolvedConfig) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
   return (
     <RemotionPreview
@@ -68,7 +79,7 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
       config={resolvedConfig}
       initialTime={currentTime}
       currentTime={currentTime}
-      onTimeUpdate={onPreviewTimeUpdate}
+      onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
       playerContainerRef={playerContainerRef}
       transportOutlet={transportOutlet}
       touchChrome
@@ -105,8 +116,20 @@ export function PublicAstridInitialSelection() {
 }
 
 /** The preview stays live across App/Agent; only an inactive page lifecycle pauses it. */
-export function PublicAstridPlaybackCoordinator({active = true}: {audience: 'app' | 'agent'; active?: boolean}) {
-  const {previewRef} = useTimelinePlaybackContext();
+export function PublicAstridPlaybackCoordinator({active = true, previewRef}: {
+  audience: 'app' | 'agent';
+  active?: boolean;
+  previewRef: RefObject<PreviewHandle>;
+}) {
+  // Plan 24 RS1.5 — the public surface owns its player ref, so it publishes the
+  // timeline seek target itself; the synchroniser runs above this ref.
+  const store = useTimelineStoreApiSafe();
+  useEffect(() => {
+    if (!store) return;
+    const resolve = () => previewRef.current;
+    store.getState().setFocusedPreviewResolver(resolve);
+    return () => store.getState().setFocusedPreviewResolver(null);
+  }, [previewRef, store]);
   useLayoutEffect(() => {
     if (!active) previewRef.current?.pause();
   }, [active, previewRef]);

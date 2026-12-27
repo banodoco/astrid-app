@@ -40,6 +40,30 @@ function start() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('local reference binding', () => {
+  it('resolves exact unplaced references from the bound catalog without fetching bytes or local paths', async () => {
+    const { inspector, sent, posts } = start();
+    const id = 'sha256:' + 'b'.repeat(64);
+    const page = (items: unknown[], next_cursor: string | null) => new Response(JSON.stringify({ items, next_cursor }),
+      { headers: { 'Content-Type': 'application/json' } });
+    sent.mockResolvedValueOnce(page([{ object_id: id, digest: 'other', media_type: 'video/webm' }], 'next'))
+      .mockResolvedValueOnce(page([{ object_id: id, digest: id, media_type: 'image/png' }], null));
+    const signal = new AbortController().signal;
+    expect(await inspector.resolveMediaKinds!([id, id, 'bad-id'], signal)).toEqual(new Map([[id, 'image']]));
+    expect(posts.map(([url]) => url)).toEqual(['/api/runtime/v1/projects/p/objects?limit=200',
+      '/api/runtime/v1/projects/p/objects?limit=200&cursor=next']);
+  });
+
+  it('blocks stale instances and navigation before catalog reads', async () => {
+    const { inspector, posts, restart } = start();
+    const id = 'sha256:' + 'a'.repeat(64);
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(inspector.resolveMediaKinds!([id], cancelled.signal)).rejects.toThrow();
+    restart();
+    await expect(inspector.resolveMediaKinds!([id], new AbortController().signal)).rejects.toThrow();
+    expect(posts).toHaveLength(0);
+  });
+
   it('is absent by default, on read-only clients and outside the exact trusted scope', () => {
     const { options, client, serve } = start();
     for (const change of [{ localReferenceScope: undefined }, { readOnly: true },

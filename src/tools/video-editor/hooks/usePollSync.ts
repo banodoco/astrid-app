@@ -14,6 +14,13 @@ const TIMELINE_SYNC_LOG_TAG = '[TimelineSync]';
 type PollCheckPhase = 'preflight' | 'timeout';
 type ConfigVersionUpdateSource = 'poll';
 
+function sameTimelineHead(left?: TimelineHeadRevision | null, right?: TimelineHeadRevision | null) {
+  return left?.projectId === right?.projectId
+    && left?.timelineId === right?.timelineId
+    && left?.headRevisionId === right?.headRevisionId
+    && left?.headPublicationId === right?.headPublicationId;
+}
+
 export interface UsePollSyncQueries {
   timelineQuery: {
     data: TimelineData | undefined;
@@ -265,7 +272,11 @@ export function usePollSync({
       }
       // A same-payload remote publication still changes the CAS base. Local
       // counters have no ordering meaning across provider instances.
-      if (!currentHead || currentHead.headRevisionId !== polledData.head.headRevisionId) {
+      // Reset and Undo can reproduce an older revision byte-for-byte. The
+      // new publication still needs to become the editor's history basis.
+      const publishedAgain = currentHead?.headPublicationId && polledData.head.headPublicationId
+        && currentHead.headPublicationId !== polledData.head.headPublicationId;
+      if (!currentHead || currentHead.headRevisionId !== polledData.head.headRevisionId || publishedAgain) {
         // The numeric version is not the CAS authority, but it is still a
         // useful freshness fence within this live editor. A delayed response
         // from the old head must not roll back a newer acknowledged head.
@@ -365,11 +376,7 @@ export function usePollSync({
     const syncHandle = window.setTimeout(() => {
       if (getDataRef().current !== dataAtPreflight || editSeqRef.current !== seqAtPreflight) return;
       if (provider.saveTimelineAtHead && headRevisionRef) {
-        const currentHead = headRevisionRef.current;
-        const sameHead = currentHead?.projectId === headAtPreflight?.projectId
-          && currentHead?.timelineId === headAtPreflight?.timelineId
-          && currentHead?.headRevisionId === headAtPreflight?.headRevisionId;
-        if (!sameHead) {
+        if (!sameTimelineHead(headRevisionRef.current, headAtPreflight)) {
           logPollRejection('timeout', resolvedPolledData, 'editing head advanced');
           return;
         }
@@ -470,7 +477,7 @@ export function usePollSync({
 
       syncHandle = window.setTimeout(() => {
         if (cancelled || getDataRef().current !== current || editSeqRef.current !== seqAtBuild
-          || (provider.saveTimelineAtHead && headRevisionRef && (headRevisionRef.current?.headRevisionId !== headAtBuild?.headRevisionId))
+          || (provider.saveTimelineAtHead && headRevisionRef && !sameTimelineHead(headRevisionRef.current, headAtBuild))
           || isConflictExhaustedRef?.current || recoveryActiveRef?.current || canonicalReloadInProgressRef?.current
           || !isTimelinePollIdle({
           editSeq: editSeqRef.current,

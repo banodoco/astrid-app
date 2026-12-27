@@ -57,6 +57,7 @@ export function bindReferenceInspector(
   projectId: string, timelineId: string, transport: ReferenceTransport, history: History,
 ): ReferenceInspector {
   return {
+    resolveMediaKinds: transport.resolveMediaKinds,
     async preview(input) {
       try {
         const response = await transport.preview(input);

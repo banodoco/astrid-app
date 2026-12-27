@@ -1010,6 +1010,37 @@ export class AstridRuntimeClient {
       return result;
     };
     return {
+      // A reference can live only in plan.inputs. Read media types from this
+      // authenticated project's catalog without fetching bytes or local paths.
+      resolveMediaKinds: (digests, signal) => this.withSession(async () => {
+        const pending = new Set(digests.filter(id => /^sha256:[a-f0-9]{64}$/.test(id)));
+        const types = new Map<string, string>();
+        if (!pending.size || !available()) return types;
+        signal.throwIfAborted();
+        await this.revalidateInstance();
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        while (pending.size) {
+          signal.throwIfAborted();
+          this.assertNotFenced();
+          if (!available()) throw new Error('The local reference scope is no longer active');
+          const page = await this.client.listProjectObjects(projectId, cursor, 200);
+          for (const row of page.items) {
+            if (row.digest !== row.object_id || !pending.has(row.object_id)) continue;
+            const kind = row.media_type?.split('/')[0];
+            if (kind === 'image' || kind === 'video' || kind === 'audio') types.set(row.object_id, kind);
+            pending.delete(row.object_id);
+          }
+          if (!page.next_cursor || !pending.size) break;
+          if (seen.has(page.next_cursor)) throw new Error('The project media cursor repeated');
+          cursor = page.next_cursor;
+          seen.add(cursor);
+        }
+        signal.throwIfAborted();
+        this.assertNotFenced();
+        if (!available()) throw new Error('The local reference scope is no longer active');
+        return types;
+      }),
       preview: async input => {
         const body = JSON.stringify(input);
         return this.withSession(async () => {

@@ -41,6 +41,102 @@ async function expectWorkflowRoute(page: Page) {
     .toBeLessThan(1.25);
 }
 
+test('the phone request opens the example it names even on a return visit', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent');
+  const root = page.locator(main);
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const question = 'Add a 3D view of the edit.';
+  const send = page.getByRole('link', { name: question, exact: true });
+  await expect(send).toBeVisible();
+  expect((await send.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
+  await expect(page.getByRole('textbox', { name: 'Message Astrid' })).toHaveCount(0);
+  const title = page.locator('#extend .j-request');
+  await page.evaluate(() => {
+    window.addEventListener('animationstart', (event) => {
+      if (
+        event.animationName === 'j-send-request' &&
+        event.target instanceof Element &&
+        event.target.matches('#extend .j-request')
+      ) {
+        event.target.setAttribute('data-received', '');
+      }
+    });
+  });
+  await send.click();
+  await expect(page).toHaveURL(/#extend$/);
+  await expect(title).toHaveAttribute('data-received', '');
+  await expect(title).toContainText(question);
+  await expect(page.locator('#example-0')).toHaveAttribute('aria-selected', 'true');
+  await expect(root).toHaveAttribute('data-journey-playing', 'true');
+  await go(page, 'edit', 4);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(send).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const count = await page.evaluate(() => history.length);
+  await send.focus();
+  await send.press('Enter');
+  await expect(root).toHaveAttribute('data-journey', '2');
+  await expect(root).toHaveAttribute('data-journey-playing', 'false');
+  await expect(page.locator('#example-0')).toHaveAttribute('aria-selected', 'true');
+  await expect(title).toContainText(question);
+  await expect(page.locator('#extend .j-controls > button').first()).toBeFocused();
+  expect(await title.evaluate((el) => el.getAnimations().map((anim) => anim.playState))).not.toContain(
+    'running',
+  );
+  // A swipe to the top left the earlier fragment in the address bar.
+  // Back should return to this use of the prompt.
+  await expect.poll(() => page.evaluate(() => history.length)).toBe(count + 1);
+  await page.goBack();
+  await expect(root).toHaveAttribute('data-journey', '1');
+  await expect(send).toBeInViewport();
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(root).toHaveAttribute('data-journey', '1');
+  await expect(send).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message Astrid' })).toBeVisible();
+});
+
+test('a short phone hands off the visible request from the end of its opening scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent');
+  const root = page.locator(main);
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const send = page.getByRole('link', { name: 'Add a 3D view of the edit.' });
+  await expect(send).toBeVisible();
+  // Check the first rendered position, before the words begin to move.
+  // The hero is taller than the viewport and scrolls under the header.
+  await send.evaluate((link) => {
+    const site = link.closest('main')!;
+    const measurement = new MutationObserver(() => {
+      if (site.dataset.journey !== '2') return;
+      measurement.disconnect();
+      const from = link.firstElementChild!.getBoundingClientRect();
+      const to = site.querySelector('#extend .j-request span:last-child')!.getBoundingClientRect();
+      site.dataset.handoffError = String(
+        Math.hypot(
+          from.left - to.left + (from.width - to.width) / 2,
+          from.top - to.top + (from.height - to.height) / 2,
+        ),
+      );
+    });
+    measurement.observe(site, { attributes: true, attributeFilter: ['data-journey'] });
+  });
+  await send.click();
+  await expect(root).toHaveAttribute('data-journey', '2');
+  await expect(root).toHaveAttribute('data-handoff-error', /\d/);
+  expect(Number(await root.getAttribute('data-handoff-error'))).toBeLessThan(2);
+  await page.goBack();
+  await expect(root).toHaveAttribute('data-journey', '1');
+  await expect(send).toBeInViewport();
+});
+
 test('a direct return from Vision brings the phone switch back in reach with its heading', async ({
   page,
 }) => {

@@ -65,6 +65,37 @@ function revealControl(target: HTMLElement) {
   return false;
 }
 
+interface SuggestedRequest {
+  from: DOMRect;
+  arrow: DOMRect;
+  keyboard: boolean;
+}
+
+// Measure the words on both sides of the phone's fold. Move the real
+// request from the tapped line, even when the editor is still loading.
+function deliverRequest(chapter: HTMLElement, { from, arrow, keyboard }: SuggestedRequest, reduced: boolean) {
+  if (keyboard) chapter.querySelector<HTMLElement>('.j-controls > button')?.focus({ preventScroll: true });
+  if (reduced || window.innerWidth > 640 || !from.width) return;
+  const bubble = chapter.querySelector<HTMLElement>('.j-request');
+  if (!bubble?.lastElementChild) return;
+  bubble.toggleAttribute('data-sent', true);
+  const to = bubble.lastElementChild.getBoundingClientRect();
+  if (to.width) {
+    const x = from.left - to.left + (from.width - to.width) / 2;
+    const y = from.top - to.top + (from.height - to.height) / 2;
+    const scale = Math.min(1, from.width / to.width);
+    const inset = bubble.getBoundingClientRect().right - to.right;
+    const tail = Math.max(0, (arrow.right - from.right) / scale - inset);
+    bubble.style.setProperty('--j-tail', tail + 'px');
+    bubble.style.setProperty('--j-departure', `translate(${x}px,${y}px) scale(${scale})`);
+  }
+  return () => {
+    bubble.removeAttribute('data-sent');
+    bubble.style.removeProperty('--j-departure');
+    bubble.style.removeProperty('--j-tail');
+  };
+}
+
 export function useJourneyDirector(
   root: RefObject<HTMLElement | null>,
   session: PublicAstridSkySession,
@@ -90,6 +121,9 @@ export function useJourneyDirector(
   const bookmark = useRef<{ tops: number[]; width: number; height: number; lastY: number }>();
   const focused = useRef<HTMLElement | null>(null);
   const countdown = useRef<Countdown | null>(null);
+  // A short landscape phone may need to scroll before the card can
+  // open. Read the prompt's position on the final frame of that scroll.
+  const pendingRequest = useRef<() => SuggestedRequest>();
   const pausedRef = useRef(false);
   pausedRef.current = paused;
 
@@ -108,6 +142,7 @@ export function useJourneyDirector(
     let resizing = false;
     const page = root.current;
     const exposure = createJourneyExposure(page);
+    let clearRequest: (() => void) | undefined;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function read() {
@@ -195,6 +230,10 @@ export function useJourneyDirector(
         return;
       }
 
+      clearRequest?.();
+      clearRequest = undefined;
+      const request = next === 2 && current.current === 1 ? pendingRequest.current?.() : undefined;
+      pendingRequest.current = undefined;
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current === 2 && next === 1;
       page.dataset.journeyFrom = String(current.current);
@@ -207,8 +246,10 @@ export function useJourneyDirector(
       function enter() {
         setSection(next);
         if (!turnPage) {
-          const start = next !== 5 && !revisit && !reduced && !pausedRef.current;
-          setStep(start ? 0 : lastStep[next]);
+          // Following the explicit request always shows the first tool.
+          // An ordinary scroll back keeps the last example as before.
+          const start = next !== 5 && (!revisit || !!request) && !reduced && !pausedRef.current;
+          setStep(start || request ? 0 : lastStep[next]);
           settle(false);
           play(start);
         }
@@ -218,8 +259,9 @@ export function useJourneyDirector(
       // frame, or the browser can repaint the old editor in the new colors.
       // On the way home, change the phone's held request and direction
       // together so its entrance doesn't restart for one frame.
-      if (betweenChapters || foldingBack) flushSync(enter);
+      if (betweenChapters || foldingBack || request) flushSync(enter);
       else enter();
+      if (request) clearRequest = deliverRequest(sections[0], request, reduced);
     }
     function queue() {
       if (!frame) frame = requestAnimationFrame(read);
@@ -227,6 +269,7 @@ export function useJourneyDirector(
     function syncPinnedEdge() {
       const gridHeight = grid?.offsetHeight ?? 0;
       heroOverflow = Math.max(0, gridHeight - window.innerHeight);
+      page.toggleAttribute('data-tall-opening', heroOverflow > 0);
       // Use the visible height for the scroll threshold, but keep the pinned
       // panels on the same small viewport as the stage when the toolbar moves.
       const offset = heroOverflow ? `max(0px, ${gridHeight}px - 100svh)` : '';
@@ -310,11 +353,12 @@ export function useJourneyDirector(
         location.hash === '#tour-start'
           ? page.querySelector<HTMLElement>('#tour-start')
           : sections.find((el) => '#' + el.id === location.hash);
-      // The final phone link is already travelling to its fragment. An
-      // instant correction here would cut off the browser's own scroll.
-      const lifting =
-        event && target === finale && current.current === 4 && window.innerWidth < 1100 && !reduced;
-      if (!lifting) target?.scrollIntoView?.({ behavior: 'instant' });
+      // Let the phone finish its own scroll through a tall opening or
+      // into the finale. Direct loads still go straight to the fragment.
+      const opening =
+        target === sections[0] && current.current === 1 && heroOverflow > 0 && pendingRequest.current;
+      const lifting = target === finale && current.current === 4 && window.innerWidth < 1100;
+      if (!event || reduced || !(opening || lifting)) target?.scrollIntoView?.({ behavior: 'instant' });
       queue();
     }
     // Even reading the viewport can force layout during the hero's first
@@ -354,6 +398,7 @@ export function useJourneyDirector(
     return () => {
       if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
       exposure.clear();
+      clearRequest?.();
       observer.disconnect();
       window.removeEventListener('scroll', queue);
       window.removeEventListener('resize', measure);
@@ -458,7 +503,9 @@ export function useJourneyDirector(
       // Their activity, reply, connection and progress still pause.
       if (
         'animationName' in animation &&
-        (animation.animationName === 'j-join' || animation.animationName === 'j-ask')
+        (animation.animationName === 'j-join' ||
+          animation.animationName === 'j-ask' ||
+          target.matches('.j-request[data-sent]'))
       )
         return false;
       // The reading palette must stay with the sky even when a visitor
@@ -599,6 +646,19 @@ export function useJourneyDirector(
 
     return {
       focusChapter,
+      prepareRequest(link: HTMLAnchorElement, keyboard: boolean) {
+        // A swipe home can leave #extend in the address bar. Record this
+        // departure as well, so Back returns to the card just pressed.
+        if (chapterIds.some((id) => location.hash === '#' + id)) {
+          history.replaceState(history.state, '', '#tour-start');
+        }
+        const [text, arrow] = link.children;
+        pendingRequest.current = () => ({
+          from: text.getBoundingClientRect(),
+          arrow: arrow.getBoundingClientRect(),
+          keyboard,
+        });
+      },
       compareEdit,
       reading,
       active,

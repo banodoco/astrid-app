@@ -7,6 +7,7 @@ export interface JourneyFrame {
   step: number;
   paused: boolean;
   reduced: boolean;
+  prepareRequest?: (link: HTMLAnchorElement, keyboard: boolean) => void;
 }
 
 export const JourneyContext = createContext<JourneyFrame>({

@@ -9,6 +9,8 @@ import {
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 import { formatPublicAstridExampleClipCount, formatPublicAstridExampleDuration } from './publicAstridExampleSelection.ts';
 import { createInitialScriptedReplayState, deriveScriptedReplayPresentation } from './replay/scriptedReplay.ts';
+import { useJourney } from './journey/JourneyContext';
+import { conversations } from './journey/journeyScript';
 
 const REQUEST_TIMESTAMP = '2026-09-01T10:00:00.000Z';
 const RESPONSE_TIMESTAMP = '2026-09-01T10:00:12.000Z';
@@ -18,6 +20,28 @@ const RESPONSE_TIMESTAMP = '2026-09-01T10:00:12.000Z';
  * message; it explains how to talk to the agent for real instead.
  */
 const COMPOSER_NOTE_MS = 3_500;
+
+function SuggestedRequest() {
+  const { prepareRequest } = useJourney();
+  if (!prepareRequest) return null;
+  return (
+    <a
+      className="astrid-next"
+      href="#extend"
+      aria-description="Open this scripted example"
+      onClick={(event) => {
+        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        // Firefox can send a click count of one for Enter after a mouse click.
+        const { nativeEvent } = event;
+        const keyboard = !event.detail || ('pointerType' in nativeEvent && nativeEvent.pointerType === '');
+        prepareRequest(event.currentTarget, keyboard);
+      }}
+    >
+      <span>{conversations[2][0][0]}</span>
+      <span aria-hidden="true"><ArrowUp /></span>
+    </a>
+  );
+}
 
 function ExampleComposer({ active }: { active: boolean }) {
   const [draft, setDraft] = useState('');
@@ -36,12 +60,13 @@ function ExampleComposer({ active }: { active: boolean }) {
     setDraft('');
     setExplained(true);
     setNoteVisible(true);
-    // The note floats above the field briefly, then fades away; sending again restarts it.
+    // A second submission restarts the time available to read the note.
     if (hideNoteRef.current !== null) window.clearTimeout(hideNoteRef.current);
     hideNoteRef.current = window.setTimeout(() => setNoteVisible(false), COMPOSER_NOTE_MS);
   };
   return (
     <form className="astrid-composer" onSubmit={submit}>
+      <SuggestedRequest />
       <div className="astrid-composer-field">
         <input
           type="text"

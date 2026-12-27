@@ -171,7 +171,7 @@ function Exchange({
       <Turn key={index + '-' + d.take} paused={d.section === chapter && d.paused && !d.playing}>
         <p className="j-request">
           <span className="astrid-visually-hidden">You · </span>
-          {request}
+          <span>{request}</span>
         </p>
         <div className="j-answer">
           {waiting === 'loading' && <span className="j-waiting">Preparing the editor…</span>}

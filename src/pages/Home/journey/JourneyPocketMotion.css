@@ -7,9 +7,10 @@
   font-size: 14px;
 }
 @media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
-  /* Only the last arrow releases the whole pinned stage. Use the same
-     scroll path as a swipe, with no motion on a direct load or in the
-     other parts of the site. The browser owns touch interruption. */
+  /* Use a swipe's natural scroll path where the stage itself moves.
+     On short phones the hero reaches its sticky position before the
+     request lifts out. The final arrow releases the whole stage. */
+  :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #extend:target),
   :root:has(.astrid-public-site[data-journey='4'] .j-finale:target) {
     scroll-behavior: smooth;
   }

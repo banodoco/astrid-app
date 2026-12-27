@@ -2913,7 +2913,7 @@ describe('EditorRuntimeProvider effect replay and Fast Refresh', () => {
   const sceneId = 'haus.astrid.liveScene';
 
   it('keeps the real scene renderer, import command, and sibling services usable after StrictMode replay, selection and disable/re-enable', async () => {
-    const { threejsLiveEditorExtension, LIVE_SCENE_IMPORT_COMMAND_ID } = await import('@astrid/packs/rendering/ui/threejs-live-editor/extension');
+    const { threejsLiveEditorExtension, LIVE_SCENE_IMPORT_COMMAND_ID } = await import('@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension');
     let latestRuntime!: ReturnType<typeof useVideoEditorRuntime>;
     let clips!: ReturnType<typeof useClipTypeRegistryContext>;
     const persistence = {
@@ -3036,7 +3036,7 @@ describe('EditorRuntimeProvider effect replay and Fast Refresh', () => {
 
   it('retains provider refs and real scene registration after an actual Fast Refresh family update', async () => {
     const { registerExportsForReactRefresh, validateRefreshBoundaryAndEnqueueUpdate } = await import('@test-react-refresh');
-    const { threejsLiveEditorExtension, LIVE_SCENE_IMPORT_COMMAND_ID } = await import('@astrid/packs/rendering/ui/threejs-live-editor/extension');
+    const { threejsLiveEditorExtension, LIVE_SCENE_IMPORT_COMMAND_ID } = await import('@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension');
     let latestRuntime!: ReturnType<typeof useVideoEditorRuntime>;
     let registry!: ReturnType<typeof useClipTypeRegistryContext>['registry'];
     function Capture() { latestRuntime = useVideoEditorRuntime(); registry = useClipTypeRegistryContext().registry; return null; }

@@ -9,7 +9,7 @@ import {
   LIVE_SCENE_CLIP_TYPE_ID,
   THREEJS_LIVE_EDITOR_EXTENSION_ID,
   threejsLiveEditorExtension,
-} from '@astrid/packs/rendering/ui/threejs-live-editor/extension';
+} from '@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension';
 import type {
   ExtensionContext,
   ExtensionDiagnostic,
@@ -284,7 +284,7 @@ describe('Astrid pack editor extension bridge', () => {
     const transcriptEntry = ASTRID_EDITOR_EXTENSION_CATALOG.find((entry) =>
       entry.entryPath === 'ui/transcript/extension.tsx');
     expect(liveSceneEntry).toMatchObject({
-      packId: 'rendering',
+      packId: 'threejs_worlds',
       entryPath: 'ui/threejs-live-editor/extension.tsx',
       extension: threejsLiveEditorExtension,
     });
@@ -351,19 +351,19 @@ describe('Astrid pack editor extension bridge', () => {
   it('keeps the authoring implementation out of extension-entry evaluation', async () => {
     let authoringEvaluated = false;
     vi.resetModules();
-    vi.doMock('@astrid/packs/rendering/ui/threejs-live-editor/authoring', () => {
+    vi.doMock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring', () => {
       authoringEvaluated = true;
       return {};
     });
     try {
-      const entry = await import('@astrid/packs/rendering/ui/threejs-live-editor/extension');
+      const entry = await import('@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension');
       expect(entry.threejsLiveEditorExtension.manifest.contributions).toEqual(expect.arrayContaining([
         expect.objectContaining({ kind: 'clipType', clipTypeId: LIVE_SCENE_CLIP_TYPE_ID }),
         expect.objectContaining({ kind: 'command', command: entry.LIVE_SCENE_IMPORT_COMMAND_ID }),
       ]));
       expect(authoringEvaluated).toBe(false);
     } finally {
-      vi.doUnmock('@astrid/packs/rendering/ui/threejs-live-editor/authoring');
+      vi.doUnmock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring');
       vi.resetModules();
     }
   });
@@ -386,7 +386,7 @@ describe('Astrid pack editor extension bridge', () => {
       })),
     };
     vi.resetModules();
-    vi.doMock('@astrid/packs/rendering/ui/threejs-live-editor/authoring', () => {
+    vi.doMock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring', () => {
       authoringEvaluated = true;
       return imported;
     });
@@ -399,7 +399,7 @@ describe('Astrid pack editor extension bridge', () => {
       this.dispatchEvent(new Event('change'));
     });
     try {
-      const entry = await import('@astrid/packs/rendering/ui/threejs-live-editor/extension');
+      const entry = await import('@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension');
       const diagnostics: ExtensionDiagnosticsService = { report: vi.fn(), diagnostics: [] };
       const context = {
         services: { diagnostics, i18n: { t: (key: string) => key } },
@@ -424,7 +424,7 @@ describe('Astrid pack editor extension bridge', () => {
       activation.dispose();
     } finally {
       click.mockRestore();
-      vi.doUnmock('@astrid/packs/rendering/ui/threejs-live-editor/authoring');
+      vi.doUnmock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring');
       vi.resetModules();
     }
   });
@@ -432,7 +432,7 @@ describe('Astrid pack editor extension bridge', () => {
   it('reports a lazy authoring chunk failure after the picker returns', async () => {
     let commandHandler: (() => Promise<void>) | undefined;
     vi.resetModules();
-    vi.doMock('@astrid/packs/rendering/ui/threejs-live-editor/authoring', async () => {
+    vi.doMock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring', async () => {
       throw new Error('authoring chunk unavailable');
     });
     const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function click(this: HTMLInputElement) {
@@ -443,7 +443,7 @@ describe('Astrid pack editor extension bridge', () => {
       this.dispatchEvent(new Event('change'));
     });
     try {
-      const entry = await import('@astrid/packs/rendering/ui/threejs-live-editor/extension');
+      const entry = await import('@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension');
       const diagnostics: ExtensionDiagnosticsService = { report: vi.fn(), diagnostics: [] };
       const context = {
         services: { diagnostics, i18n: { t: (key: string) => key } },
@@ -468,7 +468,7 @@ describe('Astrid pack editor extension bridge', () => {
       activation.dispose();
     } finally {
       click.mockRestore();
-      vi.doUnmock('@astrid/packs/rendering/ui/threejs-live-editor/authoring');
+      vi.doUnmock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring');
       vi.resetModules();
     }
   });
@@ -478,12 +478,12 @@ describe('Astrid pack editor extension bridge', () => {
     const loadGate = new Promise<void>((resolve) => { releaseLoad = resolve; });
     const executeLiveSceneAuthoring = vi.fn();
     vi.resetModules();
-    vi.doMock('@astrid/packs/rendering/ui/threejs-live-editor/authoring', async () => {
+    vi.doMock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring', async () => {
       await loadGate;
       return { executeLiveSceneAuthoring };
     });
     try {
-      const entry = await import('@astrid/packs/rendering/ui/threejs-live-editor/extension');
+      const entry = await import('@astrid/packs/threejs_worlds/ui/threejs-live-editor/extension');
       let registeredHandler: ((request: never, execution: { signal: AbortSignal; assertActive(): void }) => Promise<unknown>) | undefined;
       let active = true;
       const registration = {
@@ -514,7 +514,7 @@ describe('Astrid pack editor extension bridge', () => {
       await expect(pending).rejects.toThrow('cancelled or disposed');
       expect(executeLiveSceneAuthoring).not.toHaveBeenCalled();
     } finally {
-      vi.doUnmock('@astrid/packs/rendering/ui/threejs-live-editor/authoring');
+      vi.doUnmock('@astrid/packs/threejs_worlds/ui/threejs-live-editor/authoring');
       vi.resetModules();
     }
   });

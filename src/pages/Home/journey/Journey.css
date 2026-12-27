@@ -655,6 +655,9 @@
 }
 /* Vision */
 .j-finale {
+  /* During rotation the browser can anchor to this last panel while
+     the editor's height changes, carrying a paused cut to the end. */
+  overflow-anchor: none;
   min-height: 100vh;
   min-height: 100svh;
   display: grid;
@@ -681,11 +684,27 @@
   text-decoration: underline;
   text-underline-offset: 5px;
 }
-.j-finale a span {
-  transition: translate 320ms var(--j-rise);
+@media (prefers-reduced-motion: no-preference) {
+  .j-finale a span {
+    transition: translate 160ms var(--j-rise);
+  }
+  .j-finale a:focus-visible span {
+    translate: 6px 0;
+  }
+  @media (hover: hover) {
+    .j-finale a:hover span {
+      translate: 6px 0;
+    }
+  }
+  .j-finale a:active span {
+    translate: 4px 0;
+    transition-duration: 70ms;
+  }
 }
-.j-finale a:is(:hover, :focus-visible) span {
-  translate: 6px 0;
+@media (prefers-reduced-motion: reduce) {
+  .j-finale a:active {
+    text-decoration-thickness: 2px;
+  }
 }
 .j-lookup {
   position: absolute;

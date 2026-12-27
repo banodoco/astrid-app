@@ -14,6 +14,7 @@ function frame(section: Director['section'], state: Partial<Director> = {}): Dir
     settled: false,
     step: 0,
     readyStep: state.step ?? 0,
+    reading: false,
     repeatingMix: false,
     take: 0,
     select: vi.fn(),

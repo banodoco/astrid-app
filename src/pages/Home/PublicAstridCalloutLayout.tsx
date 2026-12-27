@@ -126,9 +126,12 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     // PublicAstridCallouts perches the 42px launcher at 62%, 56% of its box.
     const dx = (edge.right - 42 * .12 - box.left - box.width / 2) / scale;
     const dy = (edge.bottom - 42 * .06 - box.top - box.height / 2) / scale;
+    // Keep scale and translate separate from the editor's transform. A
+    // mid-fold scroll can then pull the card into the stack without a snap.
+    const open = Number.parseFloat(getComputedStyle(card).scale) || 1;
     const fold = card.animate([
-      { translate: `${dx}px ${dy}px`, transform: `scale(${42 / box.width}, ${42 / box.height})`, borderRadius: '50%' },
-      { translate: '0 0', transform: 'scale(1)', borderRadius: '14px' },
+      { translate: `${dx}px ${dy}px`, scale: `${42 * open / box.width} ${42 * open / box.height}`, borderRadius: '50%' },
+      { translate: '0 0', scale: String(open), borderRadius: '14px' },
     ], {
       duration: 540, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
       direction: this.props.audience === 'app' ? 'reverse' : 'normal',
@@ -198,11 +201,11 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     return snapshot;
   }
 
-  private stop = (clearMove = true) => {
+  private stop = (clearMove = true, finishFold = false) => {
     this.animations.forEach(animation => animation.cancel());
     this.animations = [];
     if (clearMove) {
-      this.clearFold();
+      if (!finishFold) this.clearFold();
       this.props.move.current = null;
     }
     this.root.current?.querySelectorAll<HTMLElement>('[data-layout-moving]').forEach(card => {
@@ -221,7 +224,14 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   };
 
   componentDidUpdate(previous: Props, _state: unknown, snapshot: Snapshot | null) {
-    if (!this.props.active || this.props.reducedMotion) { this.stop(); return; }
+    if (!this.props.active || this.props.reducedMotion) {
+      // Only a visible departure into the stack can finish in motion.
+      const home = this.fold && this.root.current?.closest<HTMLElement>('.astrid-public-site');
+      const finish = !this.props.reducedMotion && home?.dataset.journey === '2'
+        && home.dataset.astridVisualActive === 'true' && window.matchMedia(PHONE_QUERY).matches;
+      this.stop(true, finish);
+      return;
+    }
     if (this.fold && !window.matchMedia(PHONE_QUERY).matches) this.clearFold();
     if (previous.audience === this.props.audience || !snapshot) return;
     this.stop(false);

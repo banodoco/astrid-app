@@ -42,14 +42,15 @@ function revealControl(target: HTMLElement) {
   const rect = target.getBoundingClientRect();
   // The compact controls live in the sticky frame. Centering one at its
   // top edge would scroll the document to a different chapter. The
-  // transcript is the only independently scrolling part of that frame.
+  // transcript scrolls alone unless enlarged text needs the entire pane.
   if (window.innerWidth < 1100 && target.closest('.j-copy')) {
     const log = target.closest<HTMLElement>('.j-transcript');
-    if (log) {
-      const box = log.getBoundingClientRect();
-      const top = box.top + (log.querySelector<HTMLElement>('.j-log-head')?.offsetHeight ?? 0);
-      if (rect.bottom > box.bottom) log.scrollTop += rect.bottom - box.bottom + 5;
-      else if (rect.top < top && !target.closest('.j-log-head')) log.scrollTop -= top - rect.top + 5;
+    const pane = target.closest<HTMLElement>('.j-copy[tabindex="0"]') ?? log;
+    if (pane && pane !== target) {
+      const box = pane.getBoundingClientRect();
+      const top = box.top + (log?.querySelector<HTMLElement>('.j-log-head')?.offsetHeight ?? 0);
+      if (rect.bottom > box.bottom) pane.scrollTop += rect.bottom - box.bottom + 5;
+      else if (rect.top < top && !target.closest('.j-log-head')) pane.scrollTop -= top - rect.top + 5;
     }
     return false;
   }
@@ -72,6 +73,7 @@ export function useJourneyDirector(
   ready: boolean,
 ) {
   const [section, setSection] = useState<Section>(1);
+  const [reading, setReading] = useState(false);
   const [{ step, repeatingMix, delivering }, setStep] = useReducer(changeFrame, {
     step: 0,
     repeatingMix: false,
@@ -194,6 +196,7 @@ export function useJourneyDirector(
       }
 
       const betweenChapters = current.current > 1 && next > 1;
+      const foldingBack = phone && current.current === 2 && next === 1;
       page.dataset.journeyFrom = String(current.current);
       page.dataset.journeyDirection = next < current.current ? 'up' : 'down';
       const turnPage = sharesEdit(current.current, next);
@@ -213,8 +216,9 @@ export function useJourneyDirector(
       }
       // The sky writes its palette directly. Start the new pose in the same
       // frame, or the browser can repaint the old editor in the new colors.
-      // Keep ordinary scrolling and initial editor loading asynchronous.
-      if (betweenChapters) flushSync(enter);
+      // On the way home, change the phone's held request and direction
+      // together so its entrance doesn't restart for one frame.
+      if (betweenChapters || foldingBack) flushSync(enter);
       else enter();
     }
     function queue() {
@@ -318,14 +322,24 @@ export function useJourneyDirector(
       initial.current = false;
       navigate();
     }
+    // Measure one line that is outside both phone layouts. Using the
+    // chapter text itself as a probe would cause a resize feedback loop.
+    const line = page.querySelector('.j-home-link');
+    let lineHeight = 0;
     const observer = new ResizeObserver((entries) => {
       // WebKit can deliver empty boxes while styles are still loading.
       // Reading offsetHeight then forces layout inside that same delivery.
       // Wait for the first actual size and keep later resizes synchronous.
       if (!tops.length && entries.every(({ contentRect }) => !contentRect.width && !contentRect.height))
         return;
+      const sample = entries.find(({ target }) => target === line);
+      if (sample?.contentRect.height) lineHeight = sample.contentRect.height;
+      const width = window.innerWidth;
+      const short = width < 275 || (width < 540 && window.innerHeight < 380);
+      setReading(width < 1100 && (short || lineHeight > 28));
       measure();
     });
+    if (line) observer.observe(line);
     observer.observe(root.current);
     if (grid) observer.observe(grid);
     sections.forEach((section) => observer.observe(section));
@@ -558,6 +572,7 @@ export function useJourneyDirector(
     return {
       focusChapter,
       compareEdit,
+      reading,
       active,
       section,
       step,
@@ -575,7 +590,20 @@ export function useJourneyDirector(
       replay,
       select,
     };
-  }, [root, active, section, step, readyStep, repeatingMix, stopped, playing, settled, reduced, take]);
+  }, [
+    root,
+    active,
+    section,
+    step,
+    readyStep,
+    repeatingMix,
+    stopped,
+    playing,
+    settled,
+    reduced,
+    take,
+    reading,
+  ]);
 }
 
 export type Director = ReturnType<typeof useJourneyDirector>;

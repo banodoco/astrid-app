@@ -48,6 +48,7 @@ import './JourneyPocket.css';
 import './JourneyMotion.css';
 import './JourneyPocketMotion.css';
 import './JourneyOpening.css';
+import './JourneyReading.css';
 
 export { JourneyStage } from './JourneyStage';
 
@@ -222,7 +223,14 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
     const details = transcript.current;
     if (!details) return;
     details.open = false;
-    details.querySelector('summary')?.focus({ preventScroll: true });
+    const summary = details.querySelector('summary');
+    summary?.focus({ preventScroll: true });
+    // The pinned sheet remains reachable as the last chapter lifts.
+    // Escape should also put its button back within reach.
+    if (window.innerWidth < 1100 && summary && summary.getBoundingClientRect().top < 0) {
+      const top = details.closest('.j-copy')?.getBoundingClientRect().top;
+      if (top && top < 0) window.scrollBy({ top, behavior: 'instant' });
+    }
   }, []);
 
   useEffect(() => {
@@ -244,7 +252,19 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
     // to this chapter only and must not reopen when coming back up.
     const details = transcript.current;
     if (!details) return;
-    if (chapter !== d.section && details.open && window.innerWidth < 1100) details.open = false;
+    if (chapter !== d.section && details.open) {
+      // A wide column may keep an earlier transcript open. Close it
+      // when the next resize would turn it into a hidden phone sheet.
+      const phone = window.matchMedia('(max-width: 1099px)');
+      if (!phone.matches) {
+        const close = () => {
+          if (phone.matches) details.open = false;
+        };
+        phone.addEventListener('change', close);
+        return () => phone.removeEventListener('change', close);
+      }
+      details.open = false;
+    }
     if (!canSlide && !details.open && closeTimer.current !== undefined) {
       window.clearTimeout(closeTimer.current);
       closeTimer.current = undefined;
@@ -322,6 +342,11 @@ function Controls({ chapter, d }: { chapter: Chapter; d: Director }) {
           if (details.open) {
             setOpen(true);
             d.pause(true);
+            // Large text and its transcript share one scroll pane.
+            // Keep the summary at its upper edge as the log opens.
+            const pane = details.closest<HTMLElement>('.j-copy[tabindex="0"]');
+            if (pane)
+              pane.scrollTop += details.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
             return;
           }
           // Stop immediately, retaining the score controls only while the
@@ -424,6 +449,7 @@ function ChapterLinks({ d }: { d: Director }) {
         <nav
           className="j-page-links"
           aria-label="Chapters"
+          data-title={d.reading ? '0' + page + ' / ' + stops[page - 1] : undefined}
           onFocusCapture={(event) => {
             if (d.section === 5 && event.target.matches(':focus-visible'))
               document.getElementById('edit')?.scrollIntoView?.({ behavior: 'instant' });
@@ -539,7 +565,12 @@ export const JourneyStory = memo(function JourneyStory({
             aria-labelledby={id + '-title'}
           >
             <div className="j-page-range">
-              <div className="j-copy">
+              <div
+                className="j-copy"
+                role={d.reading ? 'group' : undefined}
+                aria-labelledby={d.reading ? id + '-title' : undefined}
+                tabIndex={d.reading && active ? 0 : undefined}
+              >
                 <div className="j-note">
                   <div className="j-eyebrow">
                     <span>0</span>

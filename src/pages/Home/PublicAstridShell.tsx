@@ -717,6 +717,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       ref={mainRef}
       className="astrid-public-site"
       data-journey={journey.section}
+      data-reading={journey.reading || undefined}
       data-journey-step={journey.step}
       data-journey-paused={journey.paused}
       data-journey-playing={journey.playing}

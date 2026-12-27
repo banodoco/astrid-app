@@ -105,7 +105,8 @@
     position: fixed;
     top: max(8px, var(--j-safe-top));
   }
-  .j-story:has(details[open]) :is(.j-tabs, .j-note, .j-page-links, .j-machines, .j-answer) {
+  .j-story:has(.j-chapter[data-present='true'] details[open])
+    :is(.j-tabs, .j-note, .j-page-links, .j-machines, .j-answer) {
     visibility: hidden;
   }
   .j-chapter .j-copy .j-retry {
@@ -187,10 +188,14 @@
     flex-basis: auto;
     color: inherit;
   }
+  /* Use the viewport as the sheet's containing block. Bringing an
+     offscreen control into view must scroll the transcript alone. */
   .j-transcript {
-    position: absolute;
+    position: fixed;
     z-index: 5;
-    inset: auto 0 0;
+    inset: auto var(--astrid-page-inset) 0;
+    max-width: 670px;
+    margin-inline: auto;
     background: var(--astrid-panel);
     color: var(--astrid-ink);
     padding: 0 clamp(14px, 4vw, 27px) calc(16px + var(--j-base));
@@ -1245,5 +1250,38 @@
     .j-copy
     :is(.j-eyebrow, .j-example, .j-chip) {
     color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
+  }
+}
+
+@media (width < 1100px) {
+  /* Keep the setup label and its subtitle on separate, unbroken lines. */
+  @container illustration (width < 330px) {
+    .j-stack[data-example='2'] .j-extension-title strong svg {
+      display: none;
+    }
+    .j-stack[data-example='2'] .j-extension-title small {
+      font-size: 10px;
+    }
+  }
+
+  /* The stamp already names the agent. Collapse the third entry without
+   restarting its animation if a toolbar resize exposes it again. */
+  @container illustration (141px <= height < 230px) {
+    .j-install-log span:nth-child(3) {
+      height: 0;
+      visibility: hidden;
+      overflow: hidden;
+    }
+  }
+  @container illustration (141px <= height < 278px) {
+    .j-stack[data-example='2'] .j-window code {
+      font-size: clamp(10px, min(4cqw, 6.7cqh), 11px);
+      line-height: min(8cqh, 14px);
+    }
+  }
+  @container illustration (141px <= height < 200px) {
+    .j-stack[data-example='2'] .j-window {
+      padding: 2px clamp(6px, 3cqw, 12px);
+    }
   }
 }

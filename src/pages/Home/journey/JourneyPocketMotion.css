@@ -201,8 +201,11 @@
     translate: none;
     transition: none;
   }
-  .astrid-public-site[data-journey-from='1'] .j-chapter[data-present='true'] .j-controls,
-  .astrid-public-site[data-journey-from='1'] .j-chapter[data-present='true'] .j-example {
+  /* Animate the controls, never the ancestor of the fixed transcript.
+     Enabling motion with the sheet open must leave it in the viewport. */
+  .astrid-public-site[data-journey-from='1'][data-journey-settled='false']
+    .j-chapter[data-present='true']
+    :is(.j-controls > button, .j-controls summary, .j-example) {
     animation: j-join 450ms var(--j-rise) 270ms backwards;
   }
 }

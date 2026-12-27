@@ -1046,6 +1046,134 @@ test('a short landscape hero scrolls naturally and its Agent panels stay sharp',
   await expect(page.locator('.j-stage')).toBeInViewport({ ratio: 0.99 });
 });
 
+test('the transcript and chapter arrows survive motion and layout changes', async ({ page }) => {
+  const phone = { width: 390, height: 844 };
+  await page.setViewportSize(phone);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const edit = await openEditTranscript(page);
+  const close = edit.getByRole('button', { name: 'Close transcript' });
+  await expect(close).toBeInViewport({ ratio: 0.99 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // A transform on the toolbar used to cut off the entire fixed sheet.
+  const hidden = await close.evaluate(async (button) => {
+    const sheet = button.closest('.j-transcript')!;
+    const start = performance.now();
+    let missed = 0;
+    do {
+      await new Promise<void>((done) => requestAnimationFrame(() => done()));
+      const { x, y, width, height } = button.getBoundingClientRect();
+      if (
+        Math.abs(sheet.getBoundingClientRect().bottom - innerHeight) > 1 ||
+        !button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      )
+        missed++;
+    } while (performance.now() - start < 800);
+    return missed;
+  });
+  expect(hidden).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page
+    .locator('#vision')
+    .evaluate((vision) =>
+      scrollBy({ top: vision.getBoundingClientRect().top - innerHeight * 0.87, behavior: 'instant' }),
+    );
+  await expect(edit.locator('summary')).not.toBeInViewport();
+  await expect(close).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(edit.locator('summary')).toBeFocused();
+  await expect(edit.locator('summary')).toBeInViewport({ ratio: 0.99 });
+
+  // An earlier desktop disclosure should not hide the current phone note.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await go(page, 'extend', 2);
+  await page.locator('#extend summary').click();
+  await expect(page.locator('#extend details')).toHaveJSProperty('open', true);
+  await go(page, 'generate', 3);
+  await page.setViewportSize(phone);
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '3');
+  await expect(page.locator('#extend details')).toHaveJSProperty('open', false);
+  await expect(page.locator('#generate h2')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Next chapter/ })).toBeInViewport({ ratio: 0.99 });
+});
+
+test('enlarged phone text keeps the whole transcript, picture and navigation reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home#edit');
+  const root = page.locator(main);
+  const edit = page.locator('#edit');
+  const pane = edit.locator('.j-copy');
+  await expect(root).toHaveAttribute('data-journey', '4', { timeout: 60000 });
+  await expect(root).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  await expect(pane).not.toHaveAttribute('tabindex', '0');
+  await page.evaluate(() => (document.documentElement.style.fontSize = '32px'));
+  await expect(pane).toHaveAttribute('tabindex', '0');
+  await expect(edit.locator('h2')).toBeInViewport({ ratio: 0.99 });
+  const start = await page.evaluate(() => window.scrollY);
+  await pane.focus();
+  await page.keyboard.press('End');
+  await expect(edit.locator('summary')).toBeInViewport({ ratio: 0.99 });
+  await edit.locator('summary').press('Enter');
+  await expect(edit.locator('.j-soundtrack')).toBeVisible();
+  await expect(edit.locator('.j-log-head')).toBeInViewport();
+  await pane.evaluate((node) => (node.scrollTop = node.scrollHeight));
+  await expect(edit.locator('.j-log-head button')).toBeInViewport({ ratio: 0.99 });
+  expect(await pane.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThan(2);
+  await expect(page.locator('.j-stage')).toBeInViewport({ ratio: 0.99 });
+  await expect(page.getByRole('link', { name: /Next chapter/ })).toBeInViewport({ ratio: 0.99 });
+  await page.keyboard.press('Escape');
+  await expect(edit.locator('summary')).toBeFocused();
+  await expect(edit.locator('summary')).toBeInViewport({ ratio: 0.99 });
+  await expect(root).toHaveAttribute('data-journey', '4');
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - start)).toBeLessThan(2);
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  await expect(pane).not.toHaveAttribute('tabindex', '0');
+  await expect(edit.locator('h2')).toBeInViewport({ ratio: 0.99 });
+});
+
+test('rotating a paused phone keeps the reply on the same frame as the lake pictures', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#generate');
+  const root = page.locator(main);
+  const generate = page.locator('#generate');
+  await expect(root).toHaveAttribute('data-journey', '3', { timeout: 60000 });
+  await expect(root).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  await generate.getByRole('button', { name: /Replay/ }).click();
+  const fifth = page.locator('.j-shot[data-shot="5"] .j-frame');
+  const reply = generate.locator('.j-reply p');
+  // Pause between two prints at a paint boundary, without the round trip
+  // to the test driver letting the fifth frame finish on a slow device.
+  await page.waitForFunction(() => {
+    const fifth = document.querySelector('.j-shot[data-shot="5"] .j-frame');
+    const print = fifth?.getAnimations().find((a) => 'animationName' in a && a.animationName === 'j-print');
+    if (!print || Number(print.currentTime) < 730) return false;
+    document.querySelector<HTMLButtonElement>('#generate [title="Pause"]')?.click();
+    return true;
+  });
+  await expect(root).toHaveAttribute('data-journey-paused', 'true');
+  await expect(reply).toBeHidden();
+  const held = () =>
+    fifth.evaluate((el) => {
+      const print = el.getAnimations().find((a) => 'animationName' in a && a.animationName === 'j-print');
+      return [print?.playState, print?.effect?.getComputedTiming().progress];
+    });
+  await expect.poll(held).toEqual(['paused', 0]);
+  await page.setViewportSize({ width: 844, height: 390 });
+  // The pending line and the reply share this horizontal space. A fresh
+  // animation would finish the answer while its fifth picture was hidden.
+  await expect(generate.locator('.j-thinking')).toBeVisible();
+  await expect
+    .poll(() => reply.evaluate((p) => p.getAnimations().some((a) => a.playState === 'paused')))
+    .toBe(true);
+  await expect(reply).toBeHidden();
+  await expect.poll(held).toEqual(['paused', 0]);
+  await generate.getByRole('button', { name: 'Resume', exact: true }).click();
+  await expect(reply).toBeVisible();
+  await expect(reply).toHaveText('Here are five wide shots.');
+  await expect(fifth).toHaveCSS('clip-path', 'none');
+});
+
 test('a tab hidden during rotation keeps its paused cut and transcript', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

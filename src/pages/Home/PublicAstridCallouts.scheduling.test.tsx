@@ -305,6 +305,35 @@ describe('bounded stage passes', () => {
     } finally { HTMLElement.prototype.animate = original; }
   });
 
+  it('lets a phone fold finish on the way into the stack while the editor takes over its transform', () => {
+    phone = true;
+    const original = HTMLElement.prototype.animate;
+    let poses: Keyframe[] = [];
+    const fold = { cancel: vi.fn(), reverse: vi.fn(), onfinish: null as (() => void) | null };
+    HTMLElement.prototype.animate = function (this: HTMLElement, keys) {
+      if (!this.classList.contains('astrid-chat-surface')) return { cancel: vi.fn() } as unknown as Animation;
+      poses = keys as Keyframe[];
+      return fold as unknown as Animation;
+    };
+    try {
+      const view = render(<Stage />);
+      view.container.classList.add('astrid-public-site');
+      view.container.dataset.astridVisualActive = 'true';
+      view.container.dataset.journey = '1';
+      settle();
+      view.rerender(<Stage audience="agent" />);
+      expect(poses[0]).toHaveProperty('scale');
+      expect(poses[0]).not.toHaveProperty('transform');
+      view.container.dataset.journey = '2';
+      view.rerender(<Stage audience="agent" active={false} />);
+      expect(fold.cancel).not.toHaveBeenCalled();
+      expect(view.container.hasAttribute('data-phone-fold')).toBe(true);
+      fold.onfinish!();
+      expect(fold.cancel).toHaveBeenCalledTimes(1);
+      expect(view.container.hasAttribute('data-phone-fold')).toBe(false);
+    } finally { HTMLElement.prototype.animate = original; }
+  });
+
   it('holds a visible fifth-length residual before Agent extension', () => {
     phone = false;
     const original = HTMLElement.prototype.animate;

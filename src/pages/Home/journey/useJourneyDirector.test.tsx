@@ -48,6 +48,57 @@ describe('chapter playback time', () => {
     vi.unstubAllGlobals();
   });
 
+  it('lets the film strip land before the example starts when the browser misses paints', () => {
+    const { root, session } = setupDirector();
+    const strip = root.current.appendChild(document.createElement('div'));
+    strip.className = 'astrid-timeline-surface';
+    const pose = { transitionProperty: 'transform', playState: 'running' };
+    const animations = vi.fn(() => [pose, { transitionProperty: 'color', playState: 'running' }]);
+    Object.defineProperty(strip, 'getAnimations', { value: animations });
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    advance(settleDelay - 64);
+    expect(animations).not.toHaveBeenCalled();
+    advance(exampleDelay + 600);
+    expect(view.result.current).toMatchObject({ section: 2, settled: false, step: 0 });
+    pose.playState = 'finished';
+    advance(32);
+    expect(view.result.current.settled).toBe(true);
+    advance(exampleDelay - 1);
+    expect(view.result.current.step).toBe(0);
+    advance(1);
+    expect(view.result.current.step).toBe(1);
+    view.unmount();
+  });
+
+  it('drops a pending arrival on reversal and skips the wait with reduced motion', () => {
+    const { root, session } = setupDirector();
+    const strip = root.current.appendChild(document.createElement('div'));
+    strip.className = 'astrid-timeline-surface';
+    const motions = vi.fn(() => [{ transitionProperty: 'transform', playState: 'running' }]);
+    Object.defineProperty(strip, 'getAnimations', { value: motions });
+    const view = renderHook(({ reduced }) => useJourneyDirector(root, session, true, reduced, true), {
+      initialProps: { reduced: false },
+    });
+    advance(32);
+    advance(settleDelay + 320);
+    expect(view.result.current.settled).toBe(false);
+    vi.stubGlobal('scrollY', 0);
+    act(() => window.dispatchEvent(new Event('scroll')));
+    advance(32);
+    expect(view.result.current.section).toBe(1);
+    motions.mockClear();
+    advance(settleDelay);
+    view.rerender({ reduced: true });
+    vi.stubGlobal('scrollY', 1200);
+    act(() => window.dispatchEvent(new Event('scroll')));
+    advance(32);
+    advance(1);
+    expect(view.result.current).toMatchObject({ section: 3, settled: true });
+    expect(motions).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   it('holds the first five shots equally long on entry and replay, including a pause', () => {
     vi.stubGlobal('scrollY', 1200);
     const { root, session } = setupDirector();

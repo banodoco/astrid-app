@@ -386,16 +386,36 @@ export function useJourneyDirector(
 
   useEffect(() => {
     if (!active || !ready || section === 1 || section === 5 || settled) return;
-    const timer = window.setTimeout(
-      () => {
-        if (current.current !== section) return;
-        if (section === 2 && furthest.current === 1) furthest.current = 2;
-        settle(true);
-      },
-      reduced ? 0 : settleDelay,
-    );
-    return () => clearTimeout(timer);
-  }, [section, active, ready, reduced, settled]);
+    // On a busy first visit the timer can fire before WebKit paints
+    // even the first frame of the move. Keep the usual reading beat, then
+    // wait only for the strip's own transform, including a restarted one.
+    let frame = 0;
+    const arrive = () => {
+      if (current.current !== section) return;
+      const strip = !reduced && root.current?.querySelector('.astrid-timeline-surface');
+      if (
+        strip &&
+        strip
+          .getAnimations?.()
+          .some(
+            (move) =>
+              'transitionProperty' in move &&
+              move.transitionProperty === 'transform' &&
+              move.playState === 'running',
+          )
+      ) {
+        frame = requestAnimationFrame(arrive);
+        return;
+      }
+      if (section === 2 && furthest.current === 1) furthest.current = 2;
+      settle(true);
+    };
+    const timer = window.setTimeout(arrive, reduced ? 0 : settleDelay);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
+  }, [root, section, active, ready, reduced, settled]);
 
   const stopped = paused || !active;
   // The actual print, the Source slot and the reply share an arrival.

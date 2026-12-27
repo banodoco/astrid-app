@@ -4169,8 +4169,9 @@ test('M2 real gate 5 bootstrap actual consumer: production initializer uses the 
     return owner === undefined || (!owner.pending && owner.intents.length === 0);
   }, CEILING).toBe(true);
   let list!: { status: number; body: TimelineListPage };
+  const authority = await harness.historyAuthorityQuery();
   await expect.poll(async () => {
-    list = await harness.runtimeJson<TimelineListPage>('GET', `/v1/projects/${projectId}/timelines`);
+    list = await harness.runtimeJson<TimelineListPage>('GET', `/v1/projects/${projectId}/timelines?${authority}`);
     return list.status === 200 && Boolean(timelineFromList(list.body, selectedTimelineId!));
   }, CEILING).toBe(true);
   expect(list.status, JSON.stringify(list.body)).toBe(200);
@@ -4280,7 +4281,8 @@ test('M2 real gate 5 bootstrap actual consumer: production initializer uses the 
 test('empty bootstrap: creating the first timeline in a fresh project then dropping an image records one App-source commit', async ({ page, harness }) => {
   const fresh = await harness.createFreshProject();
   const catalogPath = `/v1/projects/${fresh.projectId}/timelines`;
-  const before = await harness.runtimeJson<any>('GET', `${catalogPath}?limit=50`);
+  const catalogRead = `${catalogPath}?limit=50&${await harness.historyAuthorityQuery()}`;
+  const before = await harness.runtimeJson<any>('GET', catalogRead);
   expect(before.status, JSON.stringify(before.body)).toBe(200);
   expect(before.body.items).toEqual([]);
 
@@ -4304,12 +4306,12 @@ test('empty bootstrap: creating the first timeline in a fresh project then dropp
   const createFirst = page.getByRole('button', { name: 'Create first timeline' });
   await expect.poll(() => automaticAttempt).toBe(false);
   await expect(createFirst).toBeEnabled();
-  expect((await harness.runtimeJson<any>('GET', `${catalogPath}?limit=50`)).body.items).toEqual([]);
+  expect((await harness.runtimeJson<any>('GET', catalogRead)).body.items).toEqual([]);
   await createFirst.click();
   await expect(page.getByRole('combobox', { name: 'Select timeline' })).toContainText('Main');
   await expect(createFirst).toHaveCount(0);
   expect(retiredWrites).toEqual([]);
-  const catalog = await harness.runtimeJson<any>('GET', `${catalogPath}?limit=50`);
+  const catalog = await harness.runtimeJson<any>('GET', catalogRead);
   expect(catalog.body.items).toHaveLength(1);
   const empty = catalog.body.items[0];
   const base = `${catalogPath}/${empty.timeline_id}`;

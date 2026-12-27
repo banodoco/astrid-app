@@ -71,6 +71,7 @@ jobs:
       - name: Prepare the renderer pack's pinned Remotion and media tools
         working-directory: astrid-agent
         run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get install -y --no-install-recommends ffmpeg
           npm ci --prefix remotion
           (cd remotion && npx remotion browser ensure)

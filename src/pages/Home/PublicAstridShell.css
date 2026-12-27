@@ -2625,22 +2625,57 @@
   }
 }
 
-@keyframes astrid-phone-chip-in { from { opacity: 0; translate: 0 5px; } }
-/* On phones, direct entry uses the same slot clock for each card and its connector. */
+/* Open the editor in place. Masking the ink leaves every hit area live
+   from the first frame. The mask goes away when the motion ends. */
+@keyframes astrid-phone-uncover {
+  from { mask: var(--astrid-edge) / var(--astrid-start, 0 0) no-repeat no-clip; }
+  to { mask: var(--astrid-edge) / var(--astrid-end) no-repeat no-clip; }
+}
+@keyframes astrid-phone-lift { from { box-shadow: none; } }
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-  /* Everything arrives together: the panels, the conversation, the launcher and all three chips share
-     one short fade with a few pixels of drift, so no part of the demo shows before another (in Agent,
-     the editor never appears ahead of the conversation in front of it). Only then do the connectors
-     draw, one after another, each out of its own chip, with the end dot landing as the line arrives. */
-  .astrid-public-site[data-astrid-direct-entry] :is(.astrid-callout, .astrid-callout-connectors g) {
-    --astrid-phone-arrive: 520ms;
-    --astrid-phone-line-start: calc(var(--astrid-phone-arrive) + 60ms + var(--astrid-mobile-callout-index, 0) * 260ms);
-    --astrid-phone-line-duration: 900ms;
+  .astrid-public-site[data-astrid-direct-entry="app"] .astrid-editor-stage[data-revealed="true"] {
+    --astrid-iris: radial-gradient(circle closest-side, black calc(100% - 1.5px), transparent 100%);
+    /* The film sits between two unequal rows. Centre the opening circle
+       on the first frame of the film, including the editor's phone scale. */
+    & .astrid-editor-tilt {
+      --film-y: calc(50% + (var(--astrid-phone-inspector) - var(--astrid-phone-timeline)) * var(--astrid-phone-scale) / 2);
+      --astrid-edge: var(--astrid-iris) 50% var(--film-y);
+      --astrid-end: 170vw 170vw;
+      animation: astrid-phone-uncover 538ms cubic-bezier(.44, .03, .17, 1) backwards;
+    }
+    & .astrid-agent-launcher {
+      --astrid-edge: var(--astrid-iris) center;
+      --astrid-end: 122px 122px;
+      animation: astrid-phone-uncover 265ms cubic-bezier(.2, .22, .34, 1.05) 225ms backwards;
+    }
   }
-  .astrid-public-site[data-astrid-direct-entry] .astrid-callout,
-  .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] :is(.astrid-surface, .astrid-player-surface, .astrid-timeline-surface, .astrid-inspector-surface, .astrid-chat-surface),
-  .astrid-public-site[data-astrid-direct-entry] .astrid-agent-launcher {
-    animation: astrid-phone-chip-in 520ms cubic-bezier(.22, .61, .36, 1) 0ms backwards;
+  /* Read the conversation from the name and request down to the reply. */
+  .astrid-public-site[data-astrid-direct-entry="agent"] .astrid-editor-stage[data-revealed="true"] .astrid-editor-tilt {
+    --astrid-edge: linear-gradient(black calc(100% - 11px), transparent) 50% -36px;
+    --astrid-start: 180% 0%;
+    --astrid-end: 180% 158%;
+    animation: astrid-phone-uncover 487ms cubic-bezier(.31, .03, .22, 1) backwards;
+  }
+  .astrid-public-site[data-astrid-direct-entry] .astrid-editor-stage[data-revealed="true"] .astrid-surface {
+    animation: astrid-phone-lift 255ms cubic-bezier(.27, 0, .28, 1) 218ms backwards;
+  }
+  /* Each note opens from the edge nearest its example. */
+  .astrid-public-site[data-astrid-direct-entry] .astrid-callout {
+    --astrid-edge: linear-gradient(transparent, black 8px) 50% calc(100% + 15px);
+    --astrid-start: 150% 0%;
+    --astrid-end: 150% 225%;
+    animation: astrid-phone-uncover 308ms cubic-bezier(.42, 0, .22, 1) calc(110ms + 38ms * var(--astrid-mobile-callout-index, 0)) backwards;
+
+    &:is([data-callout="models"], [data-callout="tools"]) {
+      --astrid-edge: linear-gradient(black calc(100% - 8px), transparent) 50% -15px;
+    }
+  }
+  .astrid-public-site[data-astrid-direct-entry] :is(.astrid-editor-tilt, .astrid-callout, .astrid-agent-launcher):focus-within {
+    mask: none !important;
+  }
+  .astrid-public-site[data-astrid-direct-entry] .astrid-callout-connectors g {
+    --astrid-phone-line-start: calc(580ms + var(--astrid-mobile-callout-index, 0) * 260ms);
+    --astrid-phone-line-duration: 900ms;
   }
   .astrid-public-site[data-astrid-direct-entry] .astrid-callout-connectors path {
     animation-duration: var(--astrid-phone-line-duration);

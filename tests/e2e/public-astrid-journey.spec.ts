@@ -2489,6 +2489,59 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     .toEqual({ separate: true, onEdge: true });
 });
 
+test('the opening phone editor reveals a live picture with solid ink', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const stage = document.querySelector('.astrid-editor-stage[data-revealed="true"]');
+      if (!stage) return;
+      const agent = stage.getAttribute('data-audience') === 'agent';
+      const action = stage.querySelector(agent ? '.astrid-next' : '.astrid-preview-transport-outlet button');
+      const screen = stage.querySelector(agent ? '.astrid-chat-surface' : '.astrid-player-surface');
+      const assembly = stage.querySelector('.astrid-editor-tilt');
+      const labels = [...stage.querySelectorAll('.astrid-callout-toggle')];
+      if (!action || !screen || !assembly || labels.length !== 3) return;
+      observer.disconnect();
+      const hit = (element: Element) => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      };
+      // Inspect a real moment before the moving edge has cleared the phone.
+      // Keep clicks on the buttons, including at the far end of the card.
+      const moving = stage
+        .getAnimations({ subtree: true })
+        .filter((motion) => motion instanceof CSSAnimation && motion.animationName.startsWith('astrid-'));
+      moving.forEach((motion) => {
+        motion.pause();
+        motion.currentTime = 120;
+      });
+      const pose = {
+        ink: Number(getComputedStyle(screen).opacity),
+        opening: getComputedStyle(assembly).maskImage !== 'none',
+        action: hit(action),
+        labels: labels.every(hit),
+      };
+      Object.assign(window, { firstPose: pose });
+      moving.forEach((motion) => motion.play());
+    });
+    observer.observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-revealed'],
+    });
+  });
+  for (const audience of ['app', 'agent']) {
+    await page.goto(audience === 'app' ? '/home' : '/home?experience=agent');
+    const pose = await page.waitForFunction(() => (window as Window & { firstPose?: object }).firstPose);
+    expect
+      .soft(await pose.jsonValue(), audience)
+      .toEqual({ ink: 1, opening: true, action: true, labels: true });
+    await expect(page.locator('.astrid-editor-tilt')).toHaveCSS('mask-image', 'none');
+  }
+});
+
 test('a tap near a phone note never switches the whole page to App', async ({ page, hasTouch }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

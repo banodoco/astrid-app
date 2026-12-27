@@ -449,14 +449,14 @@ describe('room scroll snapshot ownership', () => {
     deferTransitions();
     const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(427);
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('crossfade');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('sheet');
     await update(transitions[0]);
     expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: 'instant' });
     scrollY.mockReturnValue(1500);
     historyAt('/home?experience=app');
     const returning = transitions[1];
     await finish(transitions[0]);
-    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('crossfade');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('sheet');
     await update(returning);
     expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 427, behavior: 'instant' });
     expect(document.querySelector('.astrid-public-site')).toHaveFocus();

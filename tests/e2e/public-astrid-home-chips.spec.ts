@@ -153,7 +153,7 @@ test.describe('desktop player projection', () => {
         }
         const before = await stablePlayerProjection(page);
         if (hovered) expect(before.tilt, 'ordinary pointer parallax remains available').not.toBe(neutral.tilt);
-        for (const mode of ['brand', 'crossfade']) {
+        for (const mode of ['brand', 'sheet']) {
           await page.evaluate(mode => {
             document.documentElement.dataset.astridPageTransition = 'home';
             document.documentElement.dataset.astridPageTransitionStyle = mode;

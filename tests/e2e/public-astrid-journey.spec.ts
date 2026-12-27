@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixJourneyTime } from './support/journeyTime';
+import { visionFixture } from '../fixtures/public-vision';
 
 // Allow the cold editor to load and one complete, real-time generation sequence to run.
 test.describe.configure({ timeout: 100_000 });
@@ -376,6 +377,67 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
     expect(geometry.height).toBeGreaterThan(100);
     expect(geometry.left).toBeGreaterThan(0);
     expect(Math.abs(geometry.left - geometry.right)).toBeLessThan(2);
+  }
+});
+
+test('returning from scrolled Vision reveals Home without mixing the two pages of type', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route(
+    'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json',
+    (route) => route.fulfill({ json: visionFixture() }),
+  );
+  await page.goto('/home');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const html = page.locator('html');
+  await page.getByRole('link', { name: 'Vision', exact: true }).first().click();
+  await expect(page.locator('.astrid-vision')).toBeVisible();
+  await expect(page.locator('.astrid-vision-principles > li').first()).toBeAttached();
+  await expect(html).not.toHaveAttribute('data-astrid-page-transition');
+  await page.evaluate(() => window.scrollTo({ top: 1400, behavior: 'instant' }));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(500);
+  // Sample the real capture before the browser discards the pseudo-elements.
+  const supported = await page.evaluate(() => {
+    if (!document.startViewTransition) return false;
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = ((update: () => void) => {
+      const root = document.documentElement;
+      const snapshot = (selector: string) =>
+        getComputedStyle(document.querySelector(selector)!).viewTransitionName;
+      root.dataset.departMink = snapshot('.astrid-vision-brand img');
+      const transition = start(update);
+      void transition.ready.then(
+        () => {
+          const frame = getComputedStyle(root, '::view-transition-new(root)');
+          root.dataset.returnMink = snapshot('.astrid-brand-mink:not(.astrid-brand-mink-glint)');
+          root.dataset.returnBeta = snapshot('.astrid-beta');
+          root.dataset.returnLinks = snapshot('.astrid-hero-note .astrid-social-links');
+          root.dataset.returnClip = frame.clipPath;
+          root.dataset.returnOpacity = frame.opacity;
+        },
+        () => {},
+      );
+      return transition;
+    }) as typeof document.startViewTransition;
+    return true;
+  });
+  // Keep the sticky link in place while the header condenses.
+  const brand = page.getByRole('link', { name: 'Astrid home', exact: true });
+  await expect(brand.locator('img')).toBeInViewport();
+  await brand.evaluate((link) => (link as HTMLElement).click());
+  await expect(page.locator('.astrid-vision')).toHaveCount(0);
+  await expect(html).not.toHaveAttribute('data-astrid-page-transition');
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  if (supported) {
+    await expect(html).toHaveAttribute('data-return-clip', /^inset\(/);
+    await expect(html).toHaveAttribute('data-return-opacity', '1');
+    const phone = await page.evaluate(() => matchMedia('(max-width: 640px)').matches);
+    expect(await html.getAttribute('data-depart-mink')).toBe('astrid-brand-mink');
+    expect(await html.getAttribute('data-return-mink')).toBe('astrid-brand-mink');
+    expect(await html.getAttribute('data-return-beta')).toBe('astrid-brand-beta');
+    expect(await html.getAttribute('data-return-links')).toBe(phone ? 'astrid-home-links' : 'none');
   }
 });
 

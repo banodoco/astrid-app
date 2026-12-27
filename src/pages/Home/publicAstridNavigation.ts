@@ -101,7 +101,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     }
   }, [clearMarker]);
 
-  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: 'shared' | 'brand' | 'crossfade' = 'shared') => {
+  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: 'shared' | 'brand' | 'sheet' = 'shared') => {
     invalidate();
     const id = operationRef.current;
     let wordmarkOrigin: DOMRect | null = null;
@@ -127,7 +127,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     markerOwnerRef.current = id;
     document.documentElement.dataset.astridPageTransition = page;
     document.documentElement.dataset.astridPageTransitionStyle = presentation;
-    if (page === 'home' && presentation === 'brand') {
+    if (page === 'home' && presentation === 'brand' && !inputs.phone) {
       // The marker gives the hidden wordmark its nonzero capture box.
       wordmarkOrigin = document.querySelector('.astrid-vision-brand-name')?.getBoundingClientRect() ?? null;
       minkOrigin = document.querySelector('.astrid-vision-brand img')?.getBoundingClientRect() ?? null;

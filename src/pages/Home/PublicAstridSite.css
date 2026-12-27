@@ -85,80 +85,88 @@
 :root:has(:is(.astrid-public-site, .astrid-vision)) body { background-color: var(--astrid-root-paper, #f7f4ed); }
 
 /* Scrolled switches use one snapshot pair, not off-screen moving anchors. */
-:root:is([data-astrid-page-transition-style="crossfade"], [data-astrid-page-transition-style="brand"]) :is(.astrid-public-site, .astrid-vision),
-:root:is([data-astrid-page-transition-style="crossfade"], [data-astrid-page-transition-style="brand"]) :is(.astrid-public-site, .astrid-vision) * {
+:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"]) :is(.astrid-public-site, .astrid-vision),
+:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"]) :is(.astrid-public-site, .astrid-vision) * {
   view-transition-name: none !important;
 }
 /* The usual astrid-panels capture name implicitly flattens the tilt boundary.
    These modes remove that name, so preserve its projection explicitly: otherwise
    the nested Z offsets enlarge the player until the transition marker clears.
    Keep the child composition's 3D transforms and pointer rotation unchanged. */
-:root:is([data-astrid-page-transition-style="crossfade"], [data-astrid-page-transition-style="brand"]) .astrid-editor-tilt {
+:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"]) .astrid-editor-tilt {
   transform-style: flat;
 }
-@keyframes astrid-room-fade-in { from { opacity: 0; } }
-:root:is([data-astrid-page-transition-style="crossfade"], [data-astrid-page-transition-style="brand"])::view-transition-group(root) { animation: none; }
-:root:is([data-astrid-page-transition-style="crossfade"], [data-astrid-page-transition-style="brand"])::view-transition-old(root) {
+:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-group(root) { animation: none; }
+:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-old(root) {
   animation: none; opacity: 1; mix-blend-mode: normal;
 }
-:root:is([data-astrid-page-transition-style="crossfade"], [data-astrid-page-transition-style="brand"])::view-transition-new(root) {
-  animation: astrid-room-fade-in 220ms ease-out both; mix-blend-mode: normal;
+:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-new(root) {
+  animation: none; mix-blend-mode: normal;
 }
 
-/* The last sheet of Home remains mounted behind /vision. Use that
-   visible chapter as the cue on both trips, keeping the hero's own
-   shared captures and the saved scroll and focus entirely independent. */
+/* When the two pages are at different reading positions, reveal the
+   destination from the edge the reader is travelling toward. Only the
+   last sheet shares the extra lift of the pinned editor. */
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes astrid-finale-turn {
+  @keyframes astrid-page-turn {
     from {
-      clip-path: var(--astrid-finale-edge, inset(100% 0 0 round 50% 50% 0 0 / 6% 6% 0 0));
-      translate: 0 var(--astrid-finale-lift, 18px);
+      clip-path: var(--astrid-page-edge, inset(100% 0 0 round 50% 50% 0 0 / 6% 6% 0 0));
+      translate: 0 var(--astrid-page-lift, 0px);
     }
     to {
       clip-path: inset(0 round 0);
       translate: 0 0;
     }
   }
-  :root[data-astrid-page-transition-style="crossfade"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
-    animation: astrid-finale-turn 520ms cubic-bezier(.5, 0, .15, 1) both;
+  :root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-new(root) {
+    animation: astrid-page-turn 520ms cubic-bezier(.5, 0, .15, 1) both;
   }
-  :root[data-astrid-page-transition="home"][data-astrid-page-transition-style="crossfade"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
-    --astrid-finale-edge: inset(0 0 100% round 0 0 50% 50% / 0 0 6% 6%);
-    --astrid-finale-lift: -18px;
+  :root[data-astrid-page-transition="home"]:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-new(root) {
+    --astrid-page-edge: inset(0 0 100% round 0 0 50% 50% / 0 0 6% 6%);
+  }
+  :root[data-astrid-page-transition="vision"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
+    --astrid-page-lift: 18px;
+  }
+  :root[data-astrid-page-transition="home"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
+    --astrid-page-lift: -18px;
   }
 }
 
-/* Keep just the visible mink shared on a scrolled desktop return. Retained
+/* Keep the visible mink shared on a scrolled return. Retained
    Home must not acquire the same name before the navigation commit. */
 :root[data-astrid-page-transition-style="brand"] .astrid-vision .astrid-vision-brand img,
 :root[data-astrid-page-transition-style="brand"] .astrid-public-site[data-astrid-lifecycle="active"] .astrid-brand-mink:not(.astrid-brand-mink-glint) {
   view-transition-name: astrid-brand-mink !important;
 }
 
-/* The wordmark travels with the mink on scrolled desktop returns too.
-   Name only active Home, never the retained copy behind Vision. */
-:root[data-astrid-page-transition-style="brand"] .astrid-vision .astrid-vision-brand-name,
+/* The condensed desktop header has a zero-width name. Lend its capture
+   the natural width without moving the live navigation. On a phone the
+   mink moves on its own and the letters arrive after the old menu folds. */
 :root[data-astrid-page-transition-style="brand"] .astrid-public-site[data-astrid-lifecycle="active"] .astrid-brand-name {
   view-transition-name: astrid-brand-name !important;
 }
-/* The condensed header has a zero-width, transparent name. Give its capture
-   a natural-sized origin beside the mink without widening or revealing the
-   live header. A zero-width origin would squash the arriving wordmark. */
-:root[data-astrid-page-transition-style="brand"] .astrid-vision-bar[data-condensed] .astrid-vision-brand {
-  position: relative;
+@media (min-width: 641px) {
+  :root[data-astrid-page-transition-style="brand"] .astrid-vision .astrid-vision-brand-name {
+    view-transition-name: astrid-brand-name !important;
+  }
+  :root[data-astrid-page-transition-style="brand"] .astrid-vision-bar[data-condensed] .astrid-vision-brand {
+    position: relative;
+  }
+  :root[data-astrid-page-transition-style="brand"] .astrid-vision-bar[data-condensed] .astrid-vision-brand-name {
+    position: absolute;
+    left: calc(100% + 12px);
+    max-width: none;
+    opacity: 0;
+    transition: none;
+  }
 }
-:root[data-astrid-page-transition-style="brand"] .astrid-vision-bar[data-condensed] .astrid-vision-brand-name {
-  position: absolute;
-  left: calc(100% + 12px);
-  max-width: none;
-  opacity: 0;
-  transition: none;
+/* Reveal the name next to the mink as it moves. */
+@keyframes astrid-brand-name-emerge {
+  from { clip-path: inset(-8px 100% -8px -8px); }
+  to { clip-path: inset(-8px); }
 }
-/* Reveal beside the moving mink, not in Home's already-settled root snapshot.
-   Position and size keep the same 900ms curve as the mink's shared group. */
-@keyframes astrid-brand-name-emerge { from { opacity: 0; } to { opacity: 1; } }
 :root[data-astrid-page-transition-style="brand"]::view-transition-new(astrid-brand-name) {
-  animation: astrid-brand-name-emerge 160ms ease-out both;
+  animation: astrid-brand-name-emerge 260ms cubic-bezier(.35, 0, .22, 1) both;
 }
 
 /* Beta and its Vision link share the wordmark's journey on scrolled
@@ -171,12 +179,12 @@
   from { transform: var(--astrid-brand-beta-from); }
   to { transform: var(--astrid-brand-beta-to); }
 }
-:root[data-astrid-page-transition-style="brand"]::view-transition-group(astrid-brand-beta) {
+:root[data-astrid-page-transition-style="brand"][data-astrid-brand-beta-follow]::view-transition-group(astrid-brand-beta) {
   transform-origin: 0 0;
   animation: astrid-brand-beta-follow 900ms cubic-bezier(.65, 0, .35, 1) both;
 }
 :root[data-astrid-page-transition-style="brand"]::view-transition-new(astrid-brand-beta) {
-  animation: astrid-brand-name-emerge 160ms ease-out both;
+  animation: astrid-brand-name-emerge 210ms cubic-bezier(.35, 0, .22, 1) 165ms both;
 }
 
 @keyframes astrid-brand-word-follow {
@@ -199,4 +207,41 @@
   width: var(--astrid-brand-mink-width);
   height: var(--astrid-brand-mink-height);
   animation: astrid-brand-mink-follow 900ms cubic-bezier(.65, 0, .35, 1) both;
+}
+
+/* The two phone menus occupy the same narrow space. Pull the Vision
+   links up first. The name, stamp and social links open behind the edge
+   of the page, keeping the mink in view through the whole turn. */
+@keyframes astrid-pocket-nav {
+  from { translate: 0 0; clip-path: inset(-8px); }
+  to { translate: 0 -7px; clip-path: inset(-8px -8px 120%); }
+}
+@media (max-width: 640px) {
+  :root[data-astrid-page-transition-style="brand"] {
+    & .astrid-vision .astrid-vision-section-nav {
+      view-transition-name: astrid-vision-sections !important;
+    }
+    & .astrid-public-site[data-astrid-lifecycle="active"] .astrid-social-links {
+      view-transition-name: astrid-home-links !important;
+    }
+    &::view-transition-old(astrid-vision-sections) {
+      animation: astrid-pocket-nav 138ms cubic-bezier(.45, 0, .7, 1) both;
+    }
+    &::view-transition-new(astrid-home-links) {
+      animation: astrid-pocket-nav 224ms cubic-bezier(.7, 0, .8, .5) 135ms reverse both;
+    }
+    & .astrid-public-site[data-astrid-lifecycle="active"] .astrid-beta {
+      view-transition-name: astrid-brand-beta !important;
+    }
+    &::view-transition-group(astrid-brand-mink) {
+      animation-duration: 440ms;
+      animation-timing-function: cubic-bezier(.5, 0, .15, 1);
+    }
+    &::view-transition-new(astrid-brand-name) {
+      animation: astrid-brand-name-emerge 240ms cubic-bezier(.35, 0, .22, 1) 124ms both;
+    }
+    &::view-transition-new(astrid-brand-beta) {
+      animation-delay: 228ms;
+    }
+  }
 }

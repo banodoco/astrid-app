@@ -883,9 +883,8 @@ test.describe('paired scrolled desktop brand', () => {
     for (const [audience, fraction] of [['App', 1], ['App', .5], ['Agent', 1], ['Agent', .5]] as const) {
       await page.locator('.astrid-public-site').getByRole('button', { name: audience, exact: true }).click();
       await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-audience', audience.toLowerCase());
-      // The audience crossfade can still own pointer events after the new
-      // audience commits. A click retry would scroll the sticky hero to
-      // align its link with the top, taking us into the next chapter.
+      // Check the actual hit point. An automatic click retry can scroll
+      // the sticky hero into the next chapter.
       const vision = page.getByRole('link', { name: 'Vision', exact: true });
       await expect.poll(() => vision.evaluate(link => {
         const box = link.getBoundingClientRect();

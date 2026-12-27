@@ -48,7 +48,7 @@ function pageAtLocation(): PublicAstridPage {
  * Home and Vision & Issues are two rooms of one page rather than two page loads, so moving between them is
  * a single View Transition: the brand glides between the hero and Vision's header, the BETA stamp opens
  * out into Vision's "Vision & Issues" label (and folds back into the stamp on the way home), and the rest
- * crossfades with the home page receding behind Vision. The sky is the same on both, so it holds still.
+ * follows as the home page recedes behind Vision. Both pages share one sky.
  * Home stays mounted while Vision is open, so coming back keeps App/Agent, the editor and the scroll
  * position exactly as they were.
  */
@@ -87,12 +87,12 @@ export function PublicAstridSite() {
     const nextExperience = next === 'home' ? readPublicAstridExperience() : null;
     const outgoingScroll = window.scrollY;
     const incomingScroll = next === 'vision' ? 0 : homeScrollRef.current?.y ?? 0;
-    // A scrolled Vision header is still a visible brand anchor. On desktop,
-    // glide that mink home while the off-screen document content crossfades.
+    // The mink stays visible in the scrolled Vision header. Carry it
+    // back to the opening while the page rolls in beneath it.
     // Do not restore off-screen hero/label morphs or change scroll ownership.
     const scrolled = outgoingScroll > 72 || incomingScroll > 72;
     const presentation = !scrolled ? 'shared'
-      : next === 'home' && incomingScroll <= 72 && !environment.phone ? 'brand' : 'crossfade';
+      : next === 'home' && incomingScroll <= 72 ? 'brand' : 'sheet';
     const commit = () => {
       const previous = pageRef.current;
       if (previous === 'home' && next === 'vision') homeScrollRef.current = saveHomeScroll(outgoingScroll);
@@ -109,7 +109,7 @@ export function PublicAstridSite() {
       pendingFocusRef.current = next;
     };
     run(commit, pageRef.current !== next ? next : undefined, presentation);
-  }, [run, environment.phone]);
+  }, [run]);
   const pendingFocusRef = useRef<PublicAstridPage | null>(null);
 
   // run() flushes React inside the update callback. Settle focus and scroll

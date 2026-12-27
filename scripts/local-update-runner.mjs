@@ -129,11 +129,12 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
     if (recovered.status === 'recovered') return { status: 'recovered', message: 'The interrupted update was restored and Astrid is running. Run npm run update again to check for a new release.' };
     const target = await selectTarget({ cwd });
     // Up to date only when both halves are: the App checkout contains the target
-    // AND the installed backend's release, read without preparing anything, has
-    // reached it. An older or unreadable backend takes the normal update path,
-    // whose backend transaction updates it or settles it as already current.
+    // AND the installed backend's release, as the Agent's resolver answers for it
+    // without preparing anything, has reached it. An older or unreadable backend
+    // takes the normal update path, whose backend transaction updates it or
+    // settles it as already current.
     if (target.upToDate) {
-      const installed = await backendRelease(backend.root);
+      const installed = await backendRelease(backend);
       if (Number.isSafeInteger(installed) && installed >= target.release) return { status: 'up-to-date', message: 'Astrid is up to date.' };
     }
     await preflight({ cwd, ...target });

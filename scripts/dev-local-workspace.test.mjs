@@ -1142,6 +1142,11 @@ test('normal launch auto-starts with the selected Runtime, Astrid, data root and
   writeFileSync(sourceManifest, '{}\n');
   writeFileSync(join(runtimeCheckout, '.venv', 'bin', 'python'), `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
+// This checkout Python owns no installed backend: the Agent's resolver (astrid.installer.installation --json) refuses it.
+if (process.argv.includes('astrid.installer.installation')) {
+  process.stdout.write(JSON.stringify({ error: 'No installed backend owns this Python; this Astrid runs from source checkouts.', step: 'select-backend', code: 'source-checkout' }) + '\\n');
+  process.exit(3);
+}
 const result = spawnSync('astrid-runtime', process.argv.slice(4), { stdio: 'inherit', env: process.env });
 process.exit(result.status ?? 1);
 `, { mode: 0o700 });
@@ -1189,6 +1194,11 @@ test('Runtime environment selectors choose temporary data, checkout, Python, sou
   writeFileSync(sourceManifest, '{}\n');
   writeFileSync(runtimePython, `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
+// This checkout Python owns no installed backend: the Agent's resolver (astrid.installer.installation --json) refuses it.
+if (process.argv.includes('astrid.installer.installation')) {
+  process.stdout.write(JSON.stringify({ error: 'No installed backend owns this Python; this Astrid runs from source checkouts.', step: 'select-backend', code: 'source-checkout' }) + '\\n');
+  process.exit(3);
+}
 const result = spawnSync('astrid-runtime', process.argv.slice(4), { stdio: 'inherit', env: process.env });
 process.exit(result.status ?? 1);
 `, { mode: 0o700 });

@@ -1,23 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, symlink, rm, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { installedBackend, runBackendUpdate } from './local-update-backend.mjs';
+import { installedBackend, installedBackendRelease, runBackendUpdate } from './local-update-backend.mjs';
 
-test('installed backend resolution follows selected venv path rather than system Python symlink', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'astrid-backend-test-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const bin = join(root, 'versions/old/py/bin');
-  await mkdir(bin, { recursive: true });
-  await writeFile(join(root, 'install.json'), '{"owner":"haus.astrid.runtime"}');
-  await writeFile(join(root, 'current'), 'old');
-  if (process.platform === 'win32') await copyFile(process.execPath, join(bin, 'python'));
-  else await symlink(process.execPath, join(bin, 'python'));
-  await writeFile(join(root, 'versions/old/version.json'), JSON.stringify({ root: join(root, 'versions/old'), python: join(bin, 'python'), profile: join(root, 'versions/old/profile.json') }));
-  assert.equal(installedBackend(join(bin, 'python')).root, root);
-  assert.throws(() => installedBackend(process.execPath), /source checkouts/);
+// The Agent's resolver answer (astrid-agent installation.main) for an installed backend.
+const python = '/astrid/versions/r19/py/bin/python';
+const answer = { program_root: '/astrid', version_root: '/astrid/versions/r19', python,
+  profile: '/astrid/versions/r19/profile.json', release: 19, owner: 'haus.astrid.runtime', managed_by: null };
+const refusal = { error: `No installed backend owns ${python}; this Astrid runs from source checkouts.`,
+  step: 'select-backend', code: 'source-checkout' };
+/** A stand-in for the launcher's interpreter: `reply` on stdout with `status`, or nothing at all. */
+const interpreter = (reply, status = 0) => (_command, args, options) => {
+  assert.deepEqual(args, ['-I', '-m', 'astrid.installer.installation', '--json']);
+  assert.equal(options.stdio[0], 'ignore');
+  assert.equal(options.env.PYTHONPATH, '');
+  return { status, stdout: reply === undefined ? '' : `${JSON.stringify(reply)}\n`, stderr: '' };
+};
+const sourceCheckouts = (error) => error.step === 'select-backend'
+  && error.message === 'This Astrid runs from source checkouts; update those checkouts and restart Astrid before updating the local App. An installed backend is required for npm run update.';
+
+test('an installed backend is found: the one the Agent resolver answers for the launcher Python, with its release', async () => {
+  const spawnProcess = interpreter(answer);
+  assert.deepEqual(installedBackend(python, { spawnProcess }), {
+    root: '/astrid', python, profile: '/astrid/versions/r19/profile.json', managedBy: undefined, release: 19 });
+  assert.equal(await installedBackendRelease({ python }, { spawnProcess }), 19);
+  assert.equal(installedBackend(python, { spawnProcess: interpreter({ ...answer, managed_by: 'pinokio' }) }).managedBy, 'pinokio');
+});
+
+test('a source checkout is refused with the same sentence: by the resolver, or by an interpreter that is no installed backend', async () => {
+  const silent = () => ({ status: null, stdout: '', stderr: '', error: new Error('spawnSync python ENOENT') });
+  const noAgent = () => ({ status: 1, stdout: '', stderr: "No module named 'astrid'" });
+  for (const spawnProcess of [interpreter(refusal, 3), silent, noAgent]) {
+    assert.throws(() => installedBackend(python, { spawnProcess }), sourceCheckouts);
+    assert.equal(await installedBackendRelease({ python }, { spawnProcess }), undefined);
+  }
+  assert.throws(() => installedBackend('astrid-runtime'), sourceCheckouts); // the PATH shim is no Python to ask
+});
+
+test('an invalid installation or an off-protocol reply is reported, never read as a source checkout', async () => {
+  const invalid = { error: "The installed backend's selection is invalid: Invalid installation version identifier.",
+    step: 'select-backend', code: 'invalid-backend' };
+  assert.throws(() => installedBackend(python, { spawnProcess: interpreter(invalid, 1) }),
+    (error) => error.code === 'invalid-backend' && error.step === undefined && /selection is invalid/.test(error.message));
+  assert.throws(() => installedBackend(python, { spawnProcess: interpreter({ status: 'ok' }) }), /backend resolver returned invalid data/);
+  assert.equal(await installedBackendRelease({ python }, { spawnProcess: interpreter(invalid, 1) }), undefined);
 });
 
 const fixture = `

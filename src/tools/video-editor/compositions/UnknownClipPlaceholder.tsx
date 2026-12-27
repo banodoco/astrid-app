@@ -99,3 +99,39 @@ export const UnknownClipPlaceholderSequence: FC<{
     </Sequence>
   );
 };
+
+/** Copy state uses the editor's existing amber placeholder treatment. */
+export const ClipCopyNotice: FC<{
+  clipId: string;
+  message: string;
+  detail?: string | null;
+  hasCopy: boolean;
+  busy: boolean;
+  buttonLabel?: string;
+  onRender?: () => void;
+}> = ({ clipId, message, detail, hasCopy, busy, buttonLabel, onRender }) => (
+  <div
+    data-testid="clip-copy-notice"
+    data-clip-id={clipId}
+    role="status"
+    aria-live="polite"
+    aria-busy={busy}
+    style={{
+      position: 'absolute', left: 0, right: 0, bottom: 0,
+      ...(hasCopy ? {} : { top: 0 }),
+      ...STYLES.unsupported,
+      backgroundColor: hasCopy ? 'rgba(40, 28, 8, 0.88)' : STYLES.unsupported.backgroundColor,
+      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+      padding: 12, gap: 8, textAlign: 'center', fontFamily: 'ui-monospace, monospace', fontSize: 14,
+    }}
+  >
+    <span>{message}</span>
+    {detail && <span>{detail}</span>}
+    {buttonLabel && (
+      <button type="button" disabled={busy || !onRender} style={{ pointerEvents: 'auto' }}
+        onClick={event => { event.stopPropagation(); onRender?.(); }}>
+        {buttonLabel}
+      </button>
+    )}
+  </div>
+);

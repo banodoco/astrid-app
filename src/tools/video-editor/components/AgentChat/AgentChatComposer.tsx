@@ -1,7 +1,8 @@
-import { useRef, type KeyboardEvent, type Ref } from 'react';
+import { useCallback, useRef, type KeyboardEvent, type Ref } from 'react';
 import { Mic, Paperclip, Send, Square, X } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button.tsx';
 import { CHAT_VOICE_ENABLED } from '@/tools/video-editor/hooks/chatVoice.ts';
+import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
 import { EDITOR_TOUR_ANCHOR_ATTRIBUTE, EDITOR_TOUR_ANCHORS } from '@/tools/video-editor/tour/anchors.ts';
 
 export interface AgentChatComposerVoice {
@@ -47,6 +48,25 @@ export function AgentChatComposer({
   stopDisabled?: boolean;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const runtime = useOptionalVideoEditorRuntime();
+  // Plan 24 `R1.12` — the editor's transport keys are bound to the shell root
+  // (`isEditorKeyboardEvent`), so a composer that keeps the keyboard after Send
+  // or `Esc` swallows `Space`/arrows into the text field: the artist's next
+  // transport gesture addresses nothing. Handing focus back to the shell makes
+  // those keys reach the focused panel again. The runtime is optional, so the
+  // standalone surfaces that render this composer (the tour) simply have no
+  // shell to return to.
+  const returnFocusToEditorShell = useCallback(() => {
+    runtime?.shellRootRef?.current?.focus({ preventScroll: true });
+  }, [runtime?.shellRootRef]);
+  const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    onKeyDown?.(event);
+    // `Enter` is this composer's keyboard Send (the owner claims it by calling
+    // preventDefault); `Esc` leaves the chat. Both hand the keyboard to the shell.
+    if (event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey && event.defaultPrevented)) {
+      returnFocusToEditorShell();
+    }
+  };
   const hasAttach = Boolean(onAttachFiles);
   const rightPadding = hasAttach
     ? (onStop ? 'pr-32 [@media(pointer:coarse)]:pr-40' : 'pr-20 [@media(pointer:coarse)]:pr-28')
@@ -85,7 +105,7 @@ export function AgentChatComposer({
           // wrapper) hung past the box's bottom edge.
           className={`block min-h-10 w-full resize-none rounded-xl border border-border/70 bg-card px-3 py-2 ${rightPadding} [@media(pointer:coarse)]:min-h-[3.25rem] text-sm leading-5 [@media(pointer:coarse)]:text-base [@media(max-height:500px)]:max-h-[4.75rem] outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/50`}
           disabled={inputDisabled}
-          onKeyDown={onKeyDown}
+          onKeyDown={handleComposerKeyDown}
         />
 
         {onAttachFiles && (
@@ -171,7 +191,10 @@ export function AgentChatComposer({
               size="icon"
               variant="default"
               className={`h-full ${onStop || hasAttach ? 'min-w-0 flex-1' : 'w-full'} rounded-xl [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:rounded-[10px]`}
-              onClick={onSend}
+              onClick={() => {
+                onSend();
+                returnFocusToEditorShell();
+              }}
               disabled={sendDisabled}
               title="Send"
               {...{ [EDITOR_TOUR_ANCHOR_ATTRIBUTE]: EDITOR_TOUR_ANCHORS.chatSend }}

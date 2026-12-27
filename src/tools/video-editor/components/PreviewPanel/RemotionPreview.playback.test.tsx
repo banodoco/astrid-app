@@ -7,6 +7,7 @@ import {
   getPreviewPlaybackPreferences,
   resetPreviewPlaybackPreferencesForTests,
   setPreviewPlaybackPreferences,
+  STANDALONE_PREVIEW_PANEL_ID,
 } from '@/tools/video-editor/components/PreviewPanel/previewPlaybackPreferences.ts';
 import type { ResolvedTimelineConfig } from '@/tools/video-editor/types';
 
@@ -153,7 +154,7 @@ afterEach(() => {
 
 describe('RemotionPreview playback controls', () => {
   it('passes stored volume and mute into the Player initial props', () => {
-    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ volume: 0.4, muted: true }));
+    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ [STANDALONE_PREVIEW_PANEL_ID]: { volume: 0.4, muted: true } }));
     resetPreviewPlaybackPreferencesForTests();
 
     renderPreview();
@@ -184,7 +185,7 @@ describe('RemotionPreview playback controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mute preview' }));
     expect(handle.unmute).toHaveBeenCalledTimes(1);
 
-    act(() => setPreviewPlaybackPreferences({ volume: 0.3 }));
+    act(() => setPreviewPlaybackPreferences(STANDALONE_PREVIEW_PANEL_ID, { volume: 0.3 }));
 
     expect(handle.setVolume).toHaveBeenCalledWith(0.3);
     expect(playerPropsHistory.at(-1)!.inputProps).toBe(originalInputProps);
@@ -232,10 +233,10 @@ describe('RemotionPreview playback controls', () => {
     const speedControl = speedSelect.closest('label')!;
 
     expect(speedControl.querySelector('span')).toBeNull();
-    act(() => setPreviewPlaybackPreferences({ rate: 1.5 }));
+    act(() => setPreviewPlaybackPreferences(STANDALONE_PREVIEW_PANEL_ID, { rate: 1.5 }));
 
     expect(speedControl.querySelector('span')).toHaveTextContent('1.5×');
-    act(() => setPreviewPlaybackPreferences({ rate: 1 }));
+    act(() => setPreviewPlaybackPreferences(STANDALONE_PREVIEW_PANEL_ID, { rate: 1 }));
     expect(speedControl.querySelector('span')).toBeNull();
   });
 
@@ -339,7 +340,7 @@ describe('RemotionPreview playback controls', () => {
   });
 
   it('handles fullscreen playback, mute, and volume keyboard controls', () => {
-    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ volume: 0.5, muted: false }));
+    window.localStorage.setItem('astrid:previewPlayback', JSON.stringify({ [STANDALONE_PREVIEW_PANEL_ID]: { volume: 0.5, muted: false } }));
     resetPreviewPlaybackPreferencesForTests();
     overrideProperty(document, 'fullscreenEnabled', { value: false });
     renderPreview();
@@ -351,9 +352,9 @@ describe('RemotionPreview playback controls', () => {
 
     fireEvent.keyDown(window, { key: 'm' });
     expect(handle.mute).toHaveBeenCalledTimes(1);
-    expect(getPreviewPlaybackPreferences().muted).toBe(true);
+    expect(getPreviewPlaybackPreferences(STANDALONE_PREVIEW_PANEL_ID).muted).toBe(true);
 
-    act(() => setPreviewPlaybackPreferences({ volume: 0.5, muted: false }));
+    act(() => setPreviewPlaybackPreferences(STANDALONE_PREVIEW_PANEL_ID, { volume: 0.5, muted: false }));
     fireEvent.keyDown(window, { key: 'ArrowUp' });
     expect(handle.setVolume.mock.lastCall?.[0]).toBeCloseTo(0.55);
   });

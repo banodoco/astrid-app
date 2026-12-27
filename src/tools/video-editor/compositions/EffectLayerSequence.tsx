@@ -2,7 +2,6 @@ import type { FC, ReactNode } from 'react';
 import { Sequence, useCurrentFrame } from 'remotion';
 import {
   continuousEffects,
-  getEffectRegistry,
   lookupEffect,
   resolveSnapshotEffect,
   wrapWithEffect,
@@ -36,7 +35,7 @@ export const EffectLayerSequence: FC<EffectLayerSequenceProps> = ({
   const frame = useCurrentFrame();
   const providerRegistryContext = useOptionalEffectRegistryContext();
   const registrySnapshot = effectRegistrySnapshot ?? providerRegistryContext?.snapshot;
-  const shouldUseLegacyFallback = !effectRegistrySnapshot && !providerRegistryContext;
+  const shouldUseBuiltInFallback = !registrySnapshot;
   const startFrame = Math.max(0, secondsToFrames(clip.at, fps));
   const durationInFrames = getClipDurationInFrames(clip, fps);
 
@@ -48,7 +47,7 @@ export const EffectLayerSequence: FC<EffectLayerSequenceProps> = ({
     ? resolveSnapshotEffect(registrySnapshot, clip.continuous.type)
     : undefined;
   const Effect = registryRecord?.component
-    ?? (shouldUseLegacyFallback ? lookupEffect(continuousEffects, clip.continuous.type) : null);
+    ?? (shouldUseBuiltInFallback ? lookupEffect(continuousEffects, clip.continuous.type) : null);
   if (!Effect) {
     console.warn('[EffectLayer] effect NOT FOUND for clip=%s type=%s', clip.id, clip.continuous.type);
     return <>{children}</>;
@@ -75,8 +74,7 @@ export const EffectLayerSequence: FC<EffectLayerSequenceProps> = ({
           effectFrames: durationInFrames,
           intensity: clip.continuous.intensity ?? 0.5,
           params: clip.continuous.params,
-          schema: registryRecord?.schema
-            ?? (shouldUseLegacyFallback ? getEffectRegistry().getSchema(clip.continuous.type) : undefined),
+          schema: registryRecord?.schema,
         },
       )}
     </Sequence>

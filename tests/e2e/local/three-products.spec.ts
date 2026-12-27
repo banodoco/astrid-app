@@ -1528,9 +1528,11 @@ async function expectAgentRevision(astrid: AstridCli, harness: DirectHarness, se
     '--project', seed.projectSlug, '--revision-id', revision, '--json']);
   expect(shown.ok, JSON.stringify(shown)).toBe(true);
   expect(shown.data?.summary.revision_id).toBe(revision);
+  // No --mode: astrid-agent dropped it when visualize moved to view/layer flags
+  // (bf900dc8d); the Runtime's timeline.view is always the render-free declared read.
   const visualized = await astrid.json<{ outputs: { inspection: { revision_id: string }; evidence_kind: string;
     render_requested: boolean; artifacts: { md: { object_id: string } } } }>(['timelines', 'visualize', seed.timelineId,
-    '--project', seed.projectSlug, '--revision-id', revision, '--mode', 'inputs', '--format', 'md', '--json']);
+    '--project', seed.projectSlug, '--revision-id', revision, '--format', 'md', '--json']);
   expect(visualized.ok, JSON.stringify(visualized)).toBe(true);
   const outputs = visualized.data!.outputs;
   expect(outputs.inspection.revision_id).toBe(revision);
@@ -1541,7 +1543,7 @@ async function expectAgentRevision(astrid: AstridCli, harness: DirectHarness, se
   const markdown = await artifact.text();
   expect(markdown).toContain(`Parent revision: ${revision}`);
   expect(markdown).toContain('Source pixels, waveforms, and rendered output were not inspected.');
-  journey.facts.visualize = { revision, mode: 'inputs', renderer: 'not started', composedPixels: 'not run' };
+  journey.facts.visualize = { revision, mode: 'declared', renderer: 'not started', composedPixels: 'not run' };
 }
 
 async function expectPreviewRevision(page: Page, revision: string) {

@@ -37,6 +37,7 @@ import {
   useTimelineOpsSelector,
   useTimelinePlaybackContextSafe,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { NO_PREVIEW_REF, useFocusedPreviewHandle } from '@/tools/video-editor/hooks/useFocusedPreviewHandle.ts';
 import { planGenerationAssetRegistration } from '@/tools/video-editor/lib/timeline-asset-plans.ts';
 import { duplicateGenerationAsset } from '@/tools/video-editor/lib/generation-utils.ts';
 import {
@@ -129,7 +130,7 @@ function AstridTimelineEditorComponent({ onOpenSequenceCreator, onOpenElementCre
   }))?.pendingOccurrences ?? EMPTY_SHOT_PLACEMENTS;
   const hasCanonicalOccurrences = canonicalOccurrences.length > 0;
   // The Shots panel renders outside this runtime; hand it the occurrences and a seek.
-  const previewRef = useTimelinePlaybackContextSafe()?.previewRef;
+  const previewRef = useFocusedPreviewHandle()?.previewRef ?? NO_PREVIEW_REF;
   const publishedOccurrences = runtime.shots?.canonicalOccurrences;
   useEffect(() => {
     if (!runtime.shots?.shotComposition || !publishedOccurrences) return;

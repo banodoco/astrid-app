@@ -1,8 +1,8 @@
 /**
  * Export diagnostics model: pre-render scan that collects built-in known IDs
- * from clip registries, effect type arrays, the dynamic effect registry, and
- * transition types, then compares the resolved timeline config against those
- * known IDs to produce structured {@link ExportDiagnostic} entries.
+ * from clip registries, effect type arrays, and transition types, then compares
+ * the resolved timeline config against those known IDs to produce structured
+ * {@link ExportDiagnostic} entries.
  *
  * Extension-declared known IDs (from inactive reserved contributions) are
  * collected as metadata only — no extension render dispatch is added.
@@ -34,7 +34,6 @@ import {
   entranceEffectTypes,
   exitEffectTypes,
   continuousEffectTypes,
-  getEffectRegistry,
 } from '@/tools/video-editor/effects/index.tsx';
 import type {
   EffectRegistryRecord,
@@ -228,16 +227,6 @@ export function collectBuiltInKnownIds(): KnownIdCollection {
     ...exitEffectTypes,
     ...continuousEffectTypes,
   ]);
-
-  // Dynamic effect registry — merge any dynamically registered effects
-  try {
-    const registry = getEffectRegistry();
-    for (const id of registry.listAll()) {
-      effectTypes.add(id);
-    }
-  } catch {
-    // Effect registry not yet initialised — built-in set is sufficient
-  }
 
   // ---- transition types -----------------------------------------------------
   // Astrid's canonical transition identity is `cross-fade`; the browser

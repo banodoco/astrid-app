@@ -52,7 +52,10 @@ export function JourneyPublisher({ session }: { session: Session }) {
     refit.current?.();
   }, [device]);
 
-  useEffect(() => {
+  // Set the destination zoom in the same commit that moves the strip.
+  // Waiting for a passive effect can paint a clipped first frame on entry
+  // and a still-zoomed-out row on the way home.
+  useLayoutEffect(() => {
     if (!loaded || !inJourney) return;
     const surface = marker.current?.parentElement;
     if (!surface) return;

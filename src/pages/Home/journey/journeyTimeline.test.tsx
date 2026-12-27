@@ -148,13 +148,22 @@ describe('public timeline journey', () => {
     try {
       const row = view.container.querySelector<HTMLElement>('[data-timeline-row-layout]')!;
       const scale = () => Number(view.container.querySelector('output')!.textContent);
+      // Read the original zoom from the loaded editor. Neither change of
+      // chapter below gets an extra frame in which to correct the row.
+      await waitFor(
+        () =>
+          expect(view.container.querySelector('[data-journey-timeline]')?.getAttribute('data-version')).toBe(
+            '1',
+          ),
+        { timeout: 5000 },
+      );
       const original = scale();
       let width = 768;
       Object.defineProperty(row, 'clientWidth', { get: () => width });
       row.style.setProperty('--label-width', '40px');
       row.scrollLeft = 37;
       view.rerender(frame(4));
-      await waitFor(() => expect(scale()).toBe(130));
+      expect(scale()).toBe(130);
       expect(row.scrollLeft).toBe(0);
       act(() => {
         width = 320;
@@ -176,7 +185,7 @@ describe('public timeline journey', () => {
         expect(scale()).toBe(134);
       });
       view.rerender(frame(1));
-      await waitFor(() => expect(scale()).toBe(original));
+      expect(scale()).toBe(original);
       expect(row.scrollLeft).toBe(37);
       expect(observers.has(row)).toBe(false);
     } finally {

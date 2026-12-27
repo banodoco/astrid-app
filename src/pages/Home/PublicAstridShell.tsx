@@ -118,11 +118,6 @@ function useInactiveSurface<T extends HTMLElement = HTMLElement>(inactive: boole
 }
 
 
-/**
- * Switching audience also switches theme (light App, dark Agent). A root View Transition crossfades the
- * whole page in one piece — the old view stays frozen while the live new one fades in over it — so no
- * element can flash its new colour early. Without View Transitions the flat elements crossfade in CSS.
- */
 function drawnAt(element: Element, x: number, y: number) {
   const box = element.getBoundingClientRect();
   return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
@@ -673,9 +668,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     if (!visualActiveRef.current || window.location.pathname === VISION_PATH) return;
     const nextState = { ...stateRef.current, ...next };
     const current = readPublicAstridExperience();
-    // A transition over an unchanged hero still intercepts the next click.
-    // An in-flight switch updates the URL first, so a quick reversal must
-    // remain possible even when the previous audience is still on screen.
+    // A quick reversal can arrive before history and the current frame agree.
     if (sameExperience(nextState, stateRef.current) && sameExperience(nextState, current)) return;
     if (navigation) {
       navigation.onExperienceChange(nextState);
@@ -706,8 +699,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   };
   const returnToAppFromStageRef = useRef(returnToAppFromStage);
   returnToAppFromStageRef.current = returnToAppFromStage;
-  // While the side-switch colour fade runs, the browser hit-tests clicks to the document root instead of
-  // the stage, so a click on the stage during the switch would otherwise be lost.
+  // A natural twilight crossing can briefly place the sky's colour wash
+  // over the stage. Preserve the click through that remaining capture.
   useEffect(() => {
     if (!visualActive) return;
     const onDocumentClick = (event: MouseEvent) => {

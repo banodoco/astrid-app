@@ -1,5 +1,5 @@
-/* Home ⇄ Vision & Issues (see PublicAstridSite.tsx). The shared-element names only exist while this
-   transition runs, so the App/Agent colour fade keeps its single whole-page crossfade. */
+/* Home ⇄ Vision & Issues (see PublicAstridSite.tsx). The shared names
+   exist only during the trip between the two pages. */
 /* The mink morphs image to image (the same picture on both pages, only scaled), not via home's cropping
    frame, so it resizes in one move rather than overshooting. */
 :root[data-astrid-page-transition] :is(.astrid-brand-mink:not(.astrid-brand-mink-glint), .astrid-vision-brand img) { view-transition-name: astrid-brand-mink; }

@@ -227,7 +227,30 @@
 .astrid-hero-detail { max-width: 296px; }
 .astrid-hero-subtitle { max-width: 296px; margin: 0 0 22px; color: #33312c; font-size: 18px; line-height: 1.4; }
 .astrid-subtitle-swap { white-space: nowrap; }
-.astrid-subtitle-variant[data-active="false"] { display: none; }
+/* Roll a complete sentence with the labels above. A shared track keeps
+   the switch still when one version wraps a line earlier. */
+.astrid-hero-subtitle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: clip;
+}
+.astrid-subtitle-variant[data-active] {
+  grid-area: 1 / 1;
+  display: block;
+  translate: 0 0;
+  --astrid-sentence-roll: translate 420ms cubic-bezier(.44, 0, .2, 1);
+  transition: var(--astrid-sentence-roll);
+}
+.astrid-subtitle-variant[data-active="false"] {
+  translate: 0 100%;
+  pointer-events: none;
+  visibility: hidden;
+  transition: var(--astrid-sentence-roll), visibility 0s 420ms;
+}
+.astrid-subtitle-variant:first-child[data-active="false"] {
+  translate: 0 -100%;
+}
+.astrid-hero-subtitle .astrid-audience-phrase:focus-visible { outline-offset: 0; }
 @media (min-width: 1100px) {
   /* Use the font's natural spacing in the narrow desktop column. Inherited body
      tracking otherwise pushes "built" off App's first line with 40px left unused. */
@@ -1547,21 +1570,9 @@
   filter: blur(1.5px);
 }
 
-/* Theme switch: where View Transitions exist the whole page crossfades as one (see runThemeFade), so
-   nothing may crossfade underneath it. Elsewhere, flat elements crossfade on their own. */
+/* Shared page captures. An audience change runs entirely on the live page. */
 ::view-transition-old(root),
-::view-transition-new(root) { animation-duration: 720ms; animation-timing-function: cubic-bezier(.4, 0, .2, 1); } /* THEME_WASH_MS */
-/* Keep one live switch above the colour wash. A second press can reverse
-   the selection during travel. Vision and time-of-day transitions own their own layers. */
-:root:not([data-astrid-page-transition], [data-astrid-dusk-wash]) .astrid-audience-switch {
-  view-transition-name: astrid-switch;
-}
-::view-transition-old(astrid-switch) { display: none; }
-::view-transition-new(astrid-switch),
-::view-transition-group(astrid-switch) { animation: none; }
-:root:not([data-astrid-page-transition]):has(.astrid-public-site[data-journey="1"])::view-transition {
-  pointer-events: none;
-}
+::view-transition-new(root) { animation-duration: 720ms; animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .astrid-audience-switch {
@@ -1589,8 +1600,8 @@
   }
   .astrid-audience-switch button:focus-visible { outline: 2px solid var(--astrid-ink); outline-offset: 3px; }
 }
-/* The moving panels are left out of the page's colour crossfade: a snapshot of them would ghost over
-   their live selves as they travel. They show live throughout and change colour on their own. */
+/* The editor keeps its own layer during the journey to Vision, so the tilted
+   panels hold their depth throughout the capture. */
 .astrid-editor-tilt { view-transition-name: astrid-panels; }
 ::view-transition-old(astrid-panels) { display: none; }
 ::view-transition-new(astrid-panels) { animation: none; }
@@ -1938,31 +1949,6 @@
   .astrid-hero-detail { padding: 0; }
   .astrid-hero-subtitle { margin-bottom: 0; font-size: 14px; line-height: 1.35; }
   .astrid-mobile-hero-subtitles { display: grid; margin: 7px 0 11px; }
-  /* Roll a complete sentence with the labels above. A shared track keeps
-     the switch still when one version wraps a line earlier. */
-  .astrid-mobile-hero-subtitles .astrid-hero-subtitle {
-    margin: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    overflow: clip;
-  }
-  .astrid-subtitle-variant[data-active] {
-    grid-area: 1 / 1;
-    display: block;
-    translate: 0 0;
-    --astrid-sentence-roll: translate 420ms cubic-bezier(.44, 0, .2, 1);
-    transition: var(--astrid-sentence-roll);
-  }
-  .astrid-subtitle-variant[data-active="false"] {
-    translate: 0 100%;
-    pointer-events: none;
-    visibility: hidden;
-    transition: var(--astrid-sentence-roll), visibility 0s 420ms;
-  }
-  .astrid-subtitle-variant:first-child[data-active="false"] {
-    translate: 0 -100%;
-  }
-  .astrid-mobile-hero-subtitles .astrid-audience-phrase:focus-visible { outline-offset: 0; }
   /* The main action and quiet app-download option occupy separate rows. */
   .astrid-hero-cta { gap: 2px; }
   .astrid-hero-cta > .astrid-hero-cta-secondary { min-height: 36px; height: auto; }
@@ -2577,17 +2563,4 @@
     opacity: 0;
     transition: none;
   }
-}
-
-/* At the same instant
-   as the selected label changes ink, replace the whole sentence. Keeping
-   the two images out of the 720ms page blend avoids double printing. */
-@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
-  :root:not([data-astrid-page-transition], [data-astrid-dusk-wash], [data-journey-exposure])
-    .astrid-public-site[data-journey="1"] .astrid-hero-subtitle {
-    view-transition-name: astrid-switch-subtitle;
-  }
-  ::view-transition-group(astrid-switch-subtitle) { animation: none; }
-  ::view-transition-old(astrid-switch-subtitle) { animation: astrid-dusk-wash-out 140ms step-end both; }
-  ::view-transition-new(astrid-switch-subtitle) { animation: astrid-dusk-wash-in 140ms step-end both; }
 }

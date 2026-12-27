@@ -21,6 +21,7 @@ import {
 } from './publicAstridLocation';
 import { createPublicAstridSkyGeometry, type PublicAstridSkyFrame, type PublicAstridSkyGeometry, type PublicAstridSkyGeometrySnapshot } from './publicAstridSkyGeometry';
 import { createPublicAstridSkyRenderer, type PublicAstridSkyRenderer } from './publicAstridSkyRenderer';
+import { finishPublicTransition } from './publicAstridTransition';
 
 const DAY_MS = 864e5;
 const CLOCK_TICK_MS = 60_000;
@@ -263,7 +264,7 @@ function writePalette(target: HTMLElement | null, palette: PublicAstridSkyPalett
   target.dataset.theme = palette.theme;
 }
 
-type DuskWashDocument = Document & { startViewTransition?: (update: () => void) => { finished: Promise<void> } };
+type DuskWashDocument = Document & { startViewTransition?: (update: () => void) => { ready?: Promise<void>; finished: Promise<void> } };
 
 /**
  * When the sky itself carries the page across mid-twilight, its reading palette changes in one step (see
@@ -275,7 +276,7 @@ function washPalette(update: () => void): void {
   const done = () => { delete root.dataset.astridDuskWash; };
   root.dataset.astridDuskWash = '';
   try {
-    void (document as DuskWashDocument).startViewTransition!(update).finished.then(done, done);
+    finishPublicTransition((document as DuskWashDocument).startViewTransition!(update), done);
   } catch {
     update();
     done();

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
+import { finishPublicTransition } from './publicAstridTransition';
 import type { PublicAstridEnvironment } from './publicAstridLifecycle';
 import type { PublicAstridExperience } from './publicAstridMotion';
 
@@ -18,6 +19,7 @@ export function writePublicAstridExperience(next: PublicAstridExperience, replac
 }
 
 interface PublicViewTransition {
+  ready?: Promise<void>;
   finished: Promise<void>;
   skipTransition?: () => void;
 }
@@ -114,20 +116,21 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     };
     const doc = document as TransitionDocument;
     const inputs = environmentRef.current;
-    if (!inputs.visible || inputs.reducedMotion || (!page && inputs.phone) || !doc.startViewTransition) {
+    // The sky already supplies the same palette to App and Agent. A
+    // document capture for this switch freezes the controls until it
+    // ends. Keep the two views of the editor live, including on desktop.
+    if (!page || !inputs.visible || inputs.reducedMotion || !doc.startViewTransition) {
       apply();
       pendingRef.current = null;
       return;
     }
-    if (page) {
-      markerOwnerRef.current = id;
-      document.documentElement.dataset.astridPageTransition = page;
-      document.documentElement.dataset.astridPageTransitionStyle = presentation;
-      if (page === 'home' && presentation === 'brand') {
-        // The marker gives the hidden wordmark its nonzero capture box.
-        wordmarkOrigin = document.querySelector('.astrid-vision-brand-name')?.getBoundingClientRect() ?? null;
-        minkOrigin = document.querySelector('.astrid-vision-brand img')?.getBoundingClientRect() ?? null;
-      }
+    markerOwnerRef.current = id;
+    document.documentElement.dataset.astridPageTransition = page;
+    document.documentElement.dataset.astridPageTransitionStyle = presentation;
+    if (page === 'home' && presentation === 'brand') {
+      // The marker gives the hidden wordmark its nonzero capture box.
+      wordmarkOrigin = document.querySelector('.astrid-vision-brand-name')?.getBoundingClientRect() ?? null;
+      minkOrigin = document.querySelector('.astrid-vision-brand img')?.getBoundingClientRect() ?? null;
     }
     const finish = () => {
       // A rejected/skipped transition must still apply the current navigation exactly once.
@@ -150,7 +153,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
         window.clearTimeout(bound);
         finish();
       };
-      void transition.finished.then(settle, settle);
+      finishPublicTransition(transition, settle);
     } catch {
       finish();
     }

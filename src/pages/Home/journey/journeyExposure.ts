@@ -1,3 +1,5 @@
+import { finishPublicTransition } from '../publicAstridTransition';
+
 // Create once inside the active director's layout effect. Do not retain
 // the director's old section or scroll coordinates in an async callback.
 export function createJourneyExposure(page: HTMLElement) {
@@ -63,7 +65,7 @@ export function createJourneyExposure(page: HTMLElement) {
     try {
       const animation = doc.startViewTransition(apply);
       job.animation = animation;
-      void animation.finished.then(finish, finish);
+      finishPublicTransition(animation, finish);
       return true;
     } catch {
       clear();

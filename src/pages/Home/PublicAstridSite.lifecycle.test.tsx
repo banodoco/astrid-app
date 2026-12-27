@@ -56,9 +56,15 @@ function deferTransitions() {
     let resolve!: () => void;
     let reject!: (error: Error) => void;
     const finished = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
-    const skipTransition = vi.fn();
-    transitions.push({ update, resolve, reject, skipTransition });
-    return { finished, skipTransition };
+    let reveal!: () => void;
+    let cancel!: () => void;
+    const ready = new Promise<void>((ok, fail) => {
+      reveal = ok;
+      cancel = () => fail(new DOMException('Skipped before the first frame', 'AbortError'));
+    });
+    const skipTransition = vi.fn(cancel);
+    transitions.push({ update: () => { update(); reveal(); }, resolve, reject, skipTransition });
+    return { ready, finished, skipTransition };
   }) });
 }
 
@@ -248,21 +254,22 @@ describe('public Site lifecycle and navigation ownership', () => {
     for (const listeners of queries.values()) expect(listeners.size).toBe(0);
   });
 
-  it('rejects deferred audience/page commits and same-destination stale cleanup', async () => {
+  it('restores App immediately on a same-page return and rejects the deferred Vision commit', async () => {
     await mountedHome();
     deferTransitions();
+    const home = document.querySelector('.astrid-public-site');
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
-    const audience = transitions[0];
+    expect(home).toHaveAttribute('data-audience', 'agent');
+    expect(transitions).toHaveLength(0);
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    const oldVision = transitions[1];
+    const oldVision = transitions[0];
     historyAt('/home?experience=app');
-    const home = transitions[2];
+    expect(home).toHaveAttribute('data-audience', 'app');
+    expect(oldVision.skipTransition).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    const currentVision = transitions[3];
-    await update(audience);
+    const currentVision = transitions[1];
     await update(oldVision);
-    await update(home);
-    expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-audience', 'app');
+    expect(home).toHaveAttribute('data-audience', 'app');
     expect(document.querySelector('.astrid-vision')).toBeNull();
     await finish(oldVision, true);
     expect(document.documentElement.dataset.astridPageTransition).toBe('vision');
@@ -270,8 +277,6 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(document.querySelector('.astrid-vision')).not.toBeNull();
     await finish(currentVision);
     expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
-    await finish(audience);
-    await finish(home);
     expect(document.title).toBe(PUBLIC_ASTRID_SHARE_PAGES.vision.title);
   });
 
@@ -283,28 +288,27 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(transitions).toHaveLength(0);
     expect(push).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
-    await update(transitions[0]);
-    await finish(transitions[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
-    expect(transitions).toHaveLength(1);
+    expect(transitions).toHaveLength(0);
     expect(push).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
-    expect(transitions).toHaveLength(2);
-    await update(transitions[1]);
-    await finish(transitions[1]);
+    expect(transitions).toHaveLength(1);
+    await update(transitions[0]);
+    await finish(transitions[0]);
     expect(document.querySelector('.astrid-vision')).not.toBeNull();
   });
 
-  it('allows a same-rendered-audience reversal to invalidate a deferred audience request', async () => {
+  it('handles a second press before the next paint without a document capture', async () => {
     await mountedHome();
     deferTransitions();
+    const home = document.querySelector('.astrid-public-site');
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+    expect(home).toHaveAttribute('data-audience', 'agent');
+    expect(window.location.search).toBe('?experience=agent');
     fireEvent.click(screen.getByRole('button', { name: 'App' }));
-    await update(transitions[1]);
-    await update(transitions[0]);
-    await finish(transitions[0], true);
-    expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-audience', 'app');
+    expect(home).toHaveAttribute('data-audience', 'app');
     expect(window.location.search).toBe('');
+    expect(transitions).toHaveLength(0);
   });
 
   it('deduplicates Vision links and invalidates pending commits at disposal', async () => {

@@ -83,6 +83,37 @@ test('a direct return from Vision brings the phone switch back in reach with its
   await expect(root).toHaveAttribute('data-audience', 'agent');
 });
 
+test('the first press can be reversed while the desktop editor is still moving', async ({ page }) => {
+  await page.setViewportSize({ width: 1160, height: 768 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=app');
+  const site = page.locator(main);
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const control = (mode: string) => site.locator('.astrid-audience-switch [data-audience="' + mode + '"]');
+  await control('agent').click();
+  await expect(site).toHaveAttribute('data-audience', 'agent');
+  // A locator click waits for an overlay to clear. Aim at the visible App
+  // button right now, as a second physical press would.
+  const point = await control('app').evaluate(async (button) => {
+    await new Promise<void>((done) => requestAnimationFrame(() => done()));
+    const r = button.getBoundingClientRect();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    return { x, y, receives: button.contains(document.elementFromPoint(x, y)) };
+  });
+  expect(point.receives).toBe(true);
+  await page.mouse.click(point.x, point.y);
+  await expect(site).toHaveAttribute('data-audience', 'app');
+  await expect(control('app')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).not.toHaveURL(/experience=agent/);
+  const play = site.locator('.astrid-preview-transport-outlet button[aria-label="Play"]');
+  await expect(play).toBeEnabled();
+  await play.focus();
+  await expect(play).toBeFocused();
+});
+
 test('phone playback keeps its frame and the reduced-motion hero fits after returning', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

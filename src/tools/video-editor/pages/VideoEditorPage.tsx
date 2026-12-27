@@ -1,3 +1,4 @@
+import { useLocalReferenceProvider, type LocalReferenceSelection } from '@/integrations/runtime/localReferenceMount.ts';
 import { useRecoveryCardShowing } from '@/integrations/runtime/recoveryCard.ts';
 import { RUNTIME_CONNECTION_COPY } from '@/shared/components/RuntimeConnection/copy.ts';
 import { EmptyWorkspaceGuidance } from '@/shared/components/RuntimeConnection/EmptyWorkspaceGuidance.tsx';
@@ -289,21 +290,23 @@ function mostRecentlyCreatedProject(
 }
 
 function useVideoEditorProviderSelection({
-  projectId, projectSlug, timelineId, timelineName, onRuntimeError,
+  projectId, projectSlug, timelineId, timelineName, onRuntimeError, localReferenceSelection,
 }: {
+  localReferenceSelection?: LocalReferenceSelection;
   projectId: string | null;
   projectSlug: string | null;
   timelineId: string | null;
   timelineName: string | null;
   onRuntimeError: (error: RuntimeConnectorError) => void;
 }): ProviderSelection | null {
-  // Only a document identity change replaces the stateful provider. Display
+  const selectedProvider = useLocalReferenceProvider(localReferenceSelection, projectId, timelineId, onRuntimeError);
+  // An explicit grant change or document identity change replaces the stateful provider. Display
   // metadata and connection recovery must leave pending reads and drafts mounted.
   const connection = useMemo(() => {
-    if (!projectId || !timelineId) return null;
-    const dataProvider = new RuntimeDataProvider({ projectId, onRuntimeError });
+    if (!projectId || !timelineId || selectedProvider === undefined) return null;
+    const dataProvider = selectedProvider ?? new RuntimeDataProvider({ projectId, onRuntimeError });
     return { dataProvider, runtimeReconnect: () => dataProvider.reconnect() };
-  }, [projectId, timelineId, onRuntimeError]);
+  }, [projectId, timelineId, onRuntimeError, selectedProvider]);
   return useMemo(() => connection && projectId && timelineId ? {
     ...connection, projectId, projectSlug, timelineId, timelineName,
     userId: null,
@@ -333,7 +336,7 @@ function useEditorTourSelection(): ProviderSelection | null {
 // A new editor in this document must see writes already started by the editor it replaced.
 let pendingRuntimeProjectSelection: Promise<void> | undefined;
 
-export default function VideoEditorPage() {
+export default function VideoEditorPage({ localReferenceSelection }: { localReferenceSelection?: LocalReferenceSelection } = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   // ---- Reviewed extension bundle + smoke wiring ----------------------------
   // Production defaults closed and can only be enabled by the deployment-owned
@@ -509,6 +512,7 @@ export default function VideoEditorPage() {
     reportNativeFailure.current();
   }, [connectorScope]);
   const userProviderSelection = useVideoEditorProviderSelection({
+    localReferenceSelection,
     projectId: selectionVerified ? projectId : null,
     projectSlug: selectedProject?.slug ?? projectId,
     timelineId: selectionVerified ? timelineId : null,

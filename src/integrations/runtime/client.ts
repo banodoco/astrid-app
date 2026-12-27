@@ -387,7 +387,7 @@ export function isRuntimeCanonicalPayloadConflict(error: unknown): error is ApiE
     && error.details?.reason === 'canonical_payload_mismatch';
 }
 
-type LocalReferenceScope = Readonly<{ origin: string; projectId: string; timelineId: string }>;
+type LocalReferenceScope = Readonly<{ origin: string; projectId: string; timelineId: string; mountId?: string }>;
 
 export class AstridRuntimeClient {
   private readonly localReferenceScope?: LocalReferenceScope;
@@ -983,6 +983,7 @@ export class AstridRuntimeClient {
       && this.expectedIdentity && !this.signal?.aborted
       && !runtimeOrigin() && this.baseUrl === runtimeApiBase()
       && /^http:\/\/(?:127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(scope.origin)
+      && (scope.mountId === undefined || /^[0-9a-f]{32}$/.test(scope.mountId))
       && globalThis.location?.origin === scope.origin
       && projectId === scope.projectId && timelineId === scope.timelineId
       && [projectId, timelineId].every(value => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value));
@@ -997,6 +998,7 @@ export class AstridRuntimeClient {
         signal: this.signal ? AbortSignal.any([deadline, this.signal]) : deadline,
         headers: {
           Accept: 'application/json', 'Content-Type': 'application/json',
+          ...(scope?.mountId ? { 'X-Astrid-Reference-Mount': scope.mountId } : {}),
           ...(!preview && key ? { 'Idempotency-Key': key } : {}),
         },
         body,

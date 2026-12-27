@@ -1,6 +1,6 @@
 import React from "react";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { ExtensionsSection, PackManagementSection } from "./ExtensionsSection";
 import type { PackManagementClient } from "./ExtensionsSection";
 import type { ExtensionDisplayInfo, SettingsFieldInfo, MigrationSummaryDisplayInfo } from "../types";
@@ -3797,7 +3797,7 @@ function makePackClient(overrides: Partial<PackManagementClient> = {}): PackMana
     readPackManagementView: vi.fn().mockResolvedValue(makeView()),
     previewPackManagement: vi.fn(),
     commitPackManagement: vi.fn(),
-    cancelPackManagement: vi.fn().mockResolvedValue({ version: 1, cancelled: true, attempt_id: "pack-attempt-1" }),
+    cancelPackManagement: vi.fn().mockResolvedValue({ version: 1, cancelled: true, attempt_id: "a".repeat(32) }),
     ...overrides,
   };
 }
@@ -3826,6 +3826,10 @@ const PREVIEW: PackManagementPreview = {
 };
 
 describe("ExtensionsSection pack management", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   it("groups the relationship view into its callers and extensions", async () => {
     const client = makePackClient({
       readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [CALLER_PACK, EXTENSION_PACK] })),
@@ -3900,7 +3904,7 @@ describe("ExtensionsSection pack management", () => {
       readPackManagementView: readView,
       previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
       commitPackManagement: vi.fn().mockResolvedValue({
-        attempt_id: "pack-attempt-1", preview_revision: 7, revision: 8, transaction_id: "tx-2",
+        attempt_id: "a".repeat(32), preview_revision: 7, revision: 8, transaction_id: "tx-2",
         changed_ids: ["ramp"], replayed: false,
       }),
     });
@@ -3943,6 +3947,147 @@ describe("ExtensionsSection pack management", () => {
     await waitFor(() => expect(commit).toHaveBeenCalledTimes(2));
     expect(attempts).toHaveLength(2);
     expect(attempts[0]).toBe(attempts[1]);
+  });
+
+  it("issues a distinct 32-lowercase-hex attempt id for each consent", async () => {
+    const attempts: string[] = [];
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+      commitPackManagement: vi.fn((next: PackManagementCommit) => {
+        attempts.push(next.attemptId);
+        return Promise.resolve({
+          attempt_id: next.attemptId, preview_revision: 7, revision: 8, transaction_id: "tx", changed_ids: [], replayed: false,
+        });
+      }),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    for (let consent = 1; consent <= 2; consent += 1) {
+      fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+      await waitFor(() => expect(client.commitPackManagement).toHaveBeenCalledTimes(consent));
+      await screen.findByRole("button", { name: /Preview changes/ });
+    }
+
+    expect(attempts).toHaveLength(2);
+    for (const attempt of attempts) expect(attempt).toMatch(/^[0-9a-f]{32}$/);
+    expect(attempts[0]).not.toBe(attempts[1]);
+    expect(window.localStorage.getItem("astrid.packManagement.unresolvedCommit")).toBeNull();
+  });
+
+  it("cancels the issued attempt without retaining anything", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(client.cancelPackManagement).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(client.cancelPackManagement).mock.calls[0]?.[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(window.localStorage.getItem("astrid.packManagement.unresolvedCommit")).toBeNull();
+  });
+
+  it("retries the exact lost request after the modal is closed, reopened and remounted", async () => {
+    const sent: PackManagementCommit[] = [];
+    let reply: "lost" | "ok" = "lost";
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+      commitPackManagement: vi.fn((next: PackManagementCommit) => {
+        sent.push(next);
+        return reply === "lost"
+          ? Promise.reject(new Error("network down"))
+          : Promise.resolve({
+            attempt_id: next.attemptId, preview_revision: 7, revision: 8, transaction_id: "tx", changed_ids: ["ramp"], replayed: true,
+          });
+      }),
+    });
+
+    const first = render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+    expect(await screen.findByText(/response was lost/)).toBeTruthy();
+
+    // Close and reopen on the same mounted section: the request is still the one to reconcile.
+    first.rerender(<PackManagementSection isMobile={false} isOpen={false} client={client} />);
+    first.rerender(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await waitFor(() => expect(client.readPackManagementView).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Preview changes/ })).toBeNull();
+
+    // A page reload loses all component state; only the retained request remains.
+    first.unmount();
+    reply = "ok";
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByRole("button", { name: /Preview changes/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Include nkd" })).toBeDisabled();
+    fireEvent.click(retry);
+
+    expect(await screen.findByText(/Applied 1 change at revision 8/)).toBeTruthy();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(client.previewPackManagement).toHaveBeenCalledTimes(1);
+    expect(client.cancelPackManagement).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("astrid.packManagement.unresolvedCommit")).toBeNull();
+    expect(await screen.findByRole("button", { name: /Preview changes/ })).toBeTruthy();
+  });
+
+  it("retains the request through a delayed publication until its outcome is known", async () => {
+    const sent: PackManagementCommit[] = [];
+    let delayed = true;
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+      commitPackManagement: vi.fn((next: PackManagementCommit) => {
+        sent.push(next);
+        if (!delayed) {
+          return Promise.resolve({
+            attempt_id: next.attemptId, preview_revision: 7, revision: 8, transaction_id: "tx", changed_ids: ["ramp"], replayed: true,
+          });
+        }
+        return Promise.withResolvers<never>().promise;
+      }),
+    });
+
+    const first = render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+    await waitFor(() => expect(client.commitPackManagement).toHaveBeenCalledTimes(1));
+
+    // Reload mid-flight: the in-flight attempt is unresolved from the next session's point of view.
+    first.unmount();
+    expect(JSON.parse(window.localStorage.getItem("astrid.packManagement.unresolvedCommit") ?? "null")).toEqual(sent[0]);
+    delayed = false;
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText(/Applied 1 change at revision 8/)).toBeTruthy();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(client.previewPackManagement).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem("astrid.packManagement.unresolvedCommit")).toBeNull();
+  });
+
+  it("discards a malformed retained request instead of sending it", async () => {
+    window.localStorage.setItem("astrid.packManagement.unresolvedCommit", JSON.stringify({
+      revision: 7, selected: ["nkd"], declined: [], identities: {}, attemptId: "pack-attempt-1",
+    }));
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    expect(await screen.findByRole("button", { name: /Preview changes/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(client.commitPackManagement).not.toHaveBeenCalled();
   });
 
   it("refuses to remove a pack another installed pack requires", async () => {

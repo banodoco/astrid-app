@@ -1617,6 +1617,64 @@ const PackRow: React.FC<{
   </div>
 );
 
+const UNRESOLVED_COMMIT_KEY = "astrid.packManagement.unresolvedCommit";
+const ATTEMPT_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+/** A fresh attempt id: 128 random bits as 32 lowercase hex digits, minted once per consent. */
+function newAttemptId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** The exact commit whose outcome is unknown, or null when none is retained or the record is malformed. */
+function loadUnresolvedCommit(): PackManagementCommit | null {
+  try {
+    const raw = window.localStorage.getItem(UNRESOLVED_COMMIT_KEY);
+    if (raw === null) return null;
+    const value = JSON.parse(raw) as Record<string, unknown> | null;
+    const identities = value?.identities as Record<string, unknown> | undefined;
+    if (
+      !value
+      || typeof value.attemptId !== "string" || !ATTEMPT_ID_PATTERN.test(value.attemptId)
+      || !Number.isSafeInteger(value.revision)
+      || !isStringList(value.selected) || !isStringList(value.declined)
+      || !identities || typeof identities !== "object" || Array.isArray(identities)
+      || !Object.values(identities).every((identity) => typeof identity === "string")
+    ) {
+      return null;
+    }
+    return {
+      revision: value.revision as number,
+      selected: value.selected,
+      declined: value.declined,
+      identities: identities as Record<string, string>,
+      attemptId: value.attemptId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveUnresolvedCommit(commit: PackManagementCommit): void {
+  try {
+    window.localStorage.setItem(UNRESOLVED_COMMIT_KEY, JSON.stringify(commit));
+  } catch {
+    // Storage can be unavailable; the in-memory attempt still guards this session.
+  }
+}
+
+function clearUnresolvedCommit(): void {
+  try {
+    window.localStorage.removeItem(UNRESOLVED_COMMIT_KEY);
+  } catch {
+    // Nothing retained to clear.
+  }
+}
+
 /**
  * The pack-management view and consent. It reads the negotiated availability
  * first, so an older Runtime or an installation without the helper is explained
@@ -1633,17 +1691,15 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
   const [declined, setDeclined] = useState<readonly string[]>([]);
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [preview, setPreview] = useState<PackManagementPreview | null>(null);
-  const [pending, setPending] = useState<PackManagementCommit | null>(null);
+  const [pending, setPending] = useState<PackManagementCommit | null>(() => loadUnresolvedCommit());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const attempts = useRef(0);
 
   const reload = useCallback(async () => {
     setState("loading");
     setError("");
     setPreview(null);
     setAttemptId(null);
-    setPending(null);
     try {
       const nextAvailability = await client.packManagementAvailability();
       setAvailability(nextAvailability);
@@ -1701,7 +1757,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
         declined: [...declined],
       });
       setPreview(next);
-      setAttemptId(`pack-attempt-${++attempts.current}`);
+      setAttemptId(newAttemptId());
     } catch (failure) {
       const reason = packManagementRefusalReason(failure);
       if (reason === "stale_preview") {
@@ -1718,8 +1774,12 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
   const runCommit = async (commit: PackManagementCommit) => {
     setBusy(true);
     setNotice("");
+    // Retained before sending: a lost reply, a closed modal or a page reload while the request
+    // is in flight must all reconcile this exact attempt before any other change is sent.
+    saveUnresolvedCommit(commit);
     try {
       const receipt = await client.commitPackManagement(commit);
+      clearUnresolvedCommit();
       setPending(null);
       setPreview(null);
       setAttemptId(null);
@@ -1730,13 +1790,17 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
     } catch (failure) {
       const reason = packManagementRefusalReason(failure);
       if (reason === "stale_preview") {
+        clearUnresolvedCommit();
         setPending(null);
         await reload();
         setNotice("The pack view was stale; it has been reloaded. Preview again.");
         return;
       }
       if (reason) {
+        clearUnresolvedCommit();
         setPending(null);
+        // A refused attempt is spent; the next consent carries a fresh one.
+        setAttemptId(newAttemptId());
         setNotice(reason);
         return;
       }
@@ -1769,6 +1833,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
     }
     setPreview(null);
     setAttemptId(null);
+    clearUnresolvedCommit();
     setPending(null);
     setNotice("Cancelled. Nothing was changed.");
     setBusy(false);

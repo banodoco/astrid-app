@@ -1207,6 +1207,7 @@ export class AstridRuntimeClient {
   /** Commit one approved selection; an identical retry reuses the committed Agent receipt. */
   async commitPackManagement(commit: PackManagementCommit): Promise<PackManagementReceipt> {
     if (this.readOnly) throw new RuntimeCompatibilityError('identity', 'A discovery client cannot commit pack management.', this.baseUrl);
+    this.requirePackAttemptId(commit.attemptId);
     const envelope = await this.packManagementRequest({
       version: 1, action: 'commit', revision: commit.revision,
       selected: [...commit.selected], declined: [...commit.declined],
@@ -1217,9 +1218,15 @@ export class AstridRuntimeClient {
 
   /** Acknowledge a local cancellation; the Runtime writes nothing. */
   async cancelPackManagement(attemptId: string): Promise<PackManagementCancellation> {
+    this.requirePackAttemptId(attemptId);
     const envelope = await this.packManagementRequest(
       { version: 1, action: 'cancel', attempt_id: attemptId }, 'Pack management cancel');
     return packManagementCancellation(envelope);
+  }
+
+  /** An attempt id is 32 lowercase hex digits; anything else is refused locally rather than sent. */
+  private requirePackAttemptId(attemptId: string): void {
+    if (!/^[0-9a-f]{32}$/.test(attemptId)) throw new Error('invalid pack management attempt id');
   }
 
   /**

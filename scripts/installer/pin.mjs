@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const agentRepo = 'banodoco/astrid-agent';
 const runtimeRepo = 'banodoco/astrid-runtime';
+export const CLI_VENDOR_LOCK_PATH = 'config/astrid-cli-surface/vendor.lock.json';
 let manifestPath = path.join(process.cwd(), 'public/install-manifest.json');
 const defaultPath = manifestPath;
 let outputPath = manifestPath;
@@ -166,8 +167,29 @@ export async function checkManifest(manifest, reader = readRaw) {
   return `Manifest pins agent ${agentSha}, Runtime ${runtimeSha}, and ${schemaDigest}.`;
 }
 
+// The boundary job checks the vendored CLI against the Agent selected by the
+// installer. A metadata mismatch still matters when the file hashes agree.
+export function checkCliVendorLock(manifest, lock) {
+  if (lock?.producer !== 'astrid-agent' || typeof lock.source_commit !== 'string' || !/^[0-9a-f]{40}$/.test(lock.source_commit)) {
+    throw new Error(`${CLI_VENDOR_LOCK_PATH} needs the astrid-agent producer and its full source_commit`);
+  }
+  const agentSha = manifest?.agent?.sha;
+  if (agentSha !== lock.source_commit) {
+    throw new Error(
+      `install-manifest.json agent.sha ${agentSha ?? '(missing)'} does not match ${CLI_VENDOR_LOCK_PATH} source_commit ${lock.source_commit}. ` +
+      'Re-vendor the CLI from the selected Agent with scripts/vendor-lock.mjs',
+    );
+  }
+}
+
 async function check() {
-  process.stdout.write(`${await checkManifest(JSON.parse(await readFile(manifestPath, 'utf8')))}\n`);
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  // astrid-release also checks isolated, generated --in manifests. Only the
+  // checkout's own public manifest selects its checked-in CLI artifacts.
+  if (manifestPath === defaultPath) {
+    checkCliVendorLock(manifest, JSON.parse(await readFile(CLI_VENDOR_LOCK_PATH, 'utf8')));
+  }
+  process.stdout.write(`${await checkManifest(manifest)}\n`);
 }
 
 async function main() {

@@ -28,3 +28,45 @@ export const INSTALLER_UPDATE_REASON_MESSAGES: Readonly<Record<InstallerUpdateRe
 
 /** Shown under the command for self-update-too-old. */
 export const SELF_UPDATE_TOO_OLD_STEPS = 'Open Terminal, paste the command, press Return. It takes a few minutes. When it says "Astrid updated", come back and select Check again.';
+
+/**
+ * The Agent's installer reason enum, by wire code. `astrid/installer/outcome.py` owns it as `REASONS` and exports
+ * it as `astrid-installer-reasons/v1`; its JSON Schema (`astrid/installer/reasons.schema.json`) is the shared
+ * contract. This table states which of those codes read as one of this page's `InstallerUpdateReason` values, so a
+ * page reason and an Agent reason can never be added on one side alone.
+ *
+ * `recovery-needed` and `self-update-unavailable` are the page's own: the Runtime reports a recovery as a status
+ * state, and a refusal the page does not recognise reads as the generic line. They have no Agent wire code (`null`).
+ */
+export const INSTALLER_REASON_WIRE_CODES: Readonly<Record<InstallerUpdateReason, string | null>> = Object.freeze({
+  busy: 'busy',
+  'autostart-off': 'autostart-off',
+  'unsupported-service-manager': 'unsupported-service-manager',
+  'recovery-needed': null,
+  'needs-repair': 'needs-repair',
+  'windows-upgrade-unsupported': 'windows-upgrade-unsupported',
+  source: 'source-checkout',
+  'self-update-too-old': 'self-update-too-old',
+  'self-update-unavailable': null,
+  'legacy-update-record': 'legacy-update-record',
+  'acknowledgement-unknown': 'acknowledgement-unknown',
+});
+
+/**
+ * Agent wire codes this page never turns into an `InstallerUpdateReason` of its own. Each is stated from stronger
+ * evidence than a line here: the install-type card (Pinokio, source), a bespoke card (disk space, two copies,
+ * repair, Windows, the support line) or the release numbers the page already has. Listing them keeps the mapping
+ * exhaustive, so a code the Agent adds must be classified here or in `INSTALLER_REASON_WIRE_CODES`.
+ */
+export const AGENT_REASON_CODES_SHOWN_ELSEWHERE: readonly string[] = Object.freeze([
+  'consent-required',
+  'declined',
+  'disk-space',
+  'error',
+  'installer-bug',
+  'other-runtime-running',
+  'pinokio-managed',
+  'recovered-previous-version',
+  'refused',
+  'runtime-not-running',
+]);

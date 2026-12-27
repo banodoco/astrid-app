@@ -62,6 +62,10 @@ const runtimeUpCommand = runtimeCli('up');
 const ENGINE_STOPPED = pinokioManaged
   ? "Astrid's engine isn't running. Start Astrid in Pinokio."
   : `Astrid's engine isn't running. Start it first: ${runtimeUpCommand}`;
+// A degraded Runtime is running, not mismatched: dev:local keeps it and the App shows one repair line. Restarting dev:local is the repair.
+const DEGRADED_REPAIR = pinokioManaged
+  ? 'Part of Astrid is not working. Stop and start Astrid in Pinokio to repair it.'
+  : `Part of Astrid is not working. Restart dev:local to repair it: ${startCommand}`;
 const DEFAULT_HOSTED_ORIGIN = 'https://astrid.haus';
 const engineWithoutDoor = (origin) => pinokioManaged
   ? `Astrid's engine isn't accepting ${origin}. Stop and start Astrid in Pinokio.`
@@ -94,6 +98,7 @@ let runtimeCliChild;
 let cleanupPromise;
 let interrupted = false;
 let updateControl;
+let degradedNoticeShown = false;
 
 function spawnService(command, args, { kind = 'bridge', ...options }) {
   if (interrupted) exit(130);
@@ -445,8 +450,14 @@ async function verifyRuntime(endpoint, token, expectedIdentity, allowStart = fal
         `Runtime ${actual?.protocol ?? 'unknown'} schema ${actual?.schema_digest ?? 'unknown'} is incompatible with App workspace.v1 schema ${expectedSchemaDigest}; ${reason}`,
       );
     };
-    if (health?.status !== 'ok' || health?.protocol !== 'workspace.v1') {
+    // A degraded Runtime is running, not mismatched: keep it so the App can show its one repair line. Only a
+    // non-workspace.v1 Runtime, or one reporting neither ok nor degraded, is a mismatch.
+    if (health?.protocol !== 'workspace.v1' || (health?.status !== 'ok' && health?.status !== 'degraded')) {
       return incompatible(health, 'runtime health check did not report workspace.v1/ok');
+    }
+    if (health?.status === 'degraded' && !degradedNoticeShown) {
+      degradedNoticeShown = true;
+      console.error(DEGRADED_REPAIR);
     }
     if (health?.runtime_instance_id !== expectedIdentity.runtimeInstanceId) {
       return fail(ENGINE_CHANGED, 'Runtime health instance does not match the selected Astrid profile');

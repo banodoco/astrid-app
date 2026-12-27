@@ -163,6 +163,16 @@ export const LOCAL_SETUP = {
   openUrl: 'http://127.0.0.1:5180/tools/video-editor?connect=1',
 } as const;
 
+/**
+ * A local dev workspace's repair: its launcher owns both halves, so a degraded Runtime is repaired by restarting
+ * dev:local, never with the installer line. The command is the launcher's own start command.
+ */
+export const LOCAL_REPAIR = {
+  title: 'Restart Astrid',
+  description: 'Part of Astrid is not working. Stop it with Ctrl+C, then run this command in the Astrid folder to start it again. Your workspace and saved setup choices stay as they are.',
+  command: LOCAL_SETUP.startCommand,
+} as const;
+
 /** Optional Pinokio route for installing the fully local app. */
 export const PINOKIO_INSTALL_COPY = {
   label: 'Or install with Pinokio',

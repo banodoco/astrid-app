@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentInstructions, autostartOffAgentBrief, ASTRID_COMMANDS, describeFailure, DIAGNOSTICS_FALLBACK_COPY, healthCheckCommand, installCommand, localSetupInstructions, localSetupSteps, LOCAL_SETUP, refusedAgentInstructions, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, withOrigin, RECOMMENDED_SETUP_CHOICES } from './copy.ts';
+import { agentInstructions, autostartOffAgentBrief, ASTRID_COMMANDS, describeFailure, DIAGNOSTICS_FALLBACK_COPY, healthCheckCommand, installCommand, localSetupInstructions, localSetupSteps, LOCAL_REPAIR, LOCAL_SETUP, refusedAgentInstructions, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, withOrigin, RECOMMENDED_SETUP_CHOICES } from './copy.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -336,5 +336,15 @@ describe('fully local brief for a set-up user', () => {
     expect(text).toContain(`Run this official installer command: \`${ASTRID_COMMANDS.macLinux}\``);
     expect(text).not.toMatch(/--(autostart|command|skills|skill-copies|yes)/);
     expect(text).not.toContain('Setup choices:');
+  });
+});
+
+describe('local repair', () => {
+  it('restarts the local workspace with its own start command, never the installer line', () => {
+    expect(LOCAL_REPAIR.command).toBe(LOCAL_SETUP.startCommand);
+    expect(LOCAL_REPAIR.command).toBe('npm run dev:local');
+    const repair = `${LOCAL_REPAIR.title} ${LOCAL_REPAIR.description}`;
+    expect(repair).not.toMatch(/curl|irm |install\s*\|\s*sh|install\.ps1/i);
+    expect(repair).not.toContain(ASTRID_COMMANDS.macLinux);
   });
 });

@@ -162,6 +162,30 @@ describe('RemotionPreview playback controls', () => {
     expect(playerPropsHistory.at(-1)).toMatchObject({ initialVolume: 0.4, initiallyMuted: true });
   });
 
+  it('plays silent examples without an audio clock and restores the viewer preference for other media', () => {
+    const props = {
+      config: makeConfig('silent-preview'),
+      onTimeUpdate: vi.fn(),
+      playerContainerRef: createRef<HTMLDivElement>(),
+      playerControls: false,
+    };
+    const view = render(<RemotionPreview {...props} silentPreview />);
+    const player = playerHandles.at(-1)!;
+    expect(playerPropsHistory.at(-1)?.initiallyMuted).toBe(true);
+    expect(player.unmute).not.toHaveBeenCalled();
+    view.rerender(<RemotionPreview {...props} />);
+    expect(player.unmute).toHaveBeenCalledTimes(1);
+    view.rerender(<RemotionPreview {...props} silentPreview />);
+    expect(player.mute).toHaveBeenCalledTimes(1);
+    expect(getPreviewPlaybackPreferences(STANDALONE_PREVIEW_PANEL_ID).muted).toBe(false);
+    expect(window.localStorage.getItem('astrid:previewPlayback')).toBeNull();
+    view.unmount();
+
+    const next = render(<RemotionPreview {...props} playerControls />);
+    expect(playerPropsHistory.at(-1)?.initiallyMuted).toBe(false);
+    next.unmount();
+  });
+
   it('updates the Player listening level without changing its timeline config', () => {
     const config = makeConfig('viewer-audio');
     config.tracks.push({ id: 'A1', kind: 'audio', label: 'A1', volume: 0.65 });

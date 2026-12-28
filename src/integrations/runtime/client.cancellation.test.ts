@@ -38,7 +38,7 @@ describe("Runtime client request cancellation", () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input)).pathname;
       const body = path === '/v1/health'
-        ? { status: 'ok', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: instance }
+        ? { status: 'ok', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: instance, runtime_session_id: 'session-a' }
         : path === '/v1/handshake'
           ? { actor_id: 'product', realm_id: 'realm', schema_digest: RUNTIME_SCHEMA_DIGEST,
               scopes: ['handshake', 'projects:read', 'projects:write', 'objects:read', 'objects:write', 'tasks:read', 'tasks:write'],

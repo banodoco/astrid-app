@@ -595,6 +595,8 @@ function moonPixel(nx: number, ny: number, distance: number, outline: number, ph
  *  whole high cloud and one whole low cloud, whatever the time. Each entry is a base height (fraction
  *  of the viewport) and a size. */
 const CLOUD_LOOP = 1.26;
+const CLOUD_UNIT = 0.06;
+const CLOUD_RIM = 0.3;
 const CLOUDS: ReadonlyArray<readonly [number, number]> = [
   [0.1, 1.0], [0.72, 0.85], [0.3, 0.8], [0.86, 1.0], [0.18, 0.75], [0.62, 0.9],
   [0.34, 0.85], [0.8, 0.8], [0.08, 0.9], [0.68, 1.0], [0.26, 0.75], [0.9, 0.85],
@@ -641,13 +643,107 @@ function cloudShapes(columns: number, rows: number, hours: number, layer: CloudL
   return layer.clouds.map(([fy, size], i) => ({
     x: (((i + layer.phase) * spacing + (hours / 24) * layer.loopsPerDay * span) % span) - columns * (CLOUD_LOOP - 1) / 2,
     base: fy * rows,
-    unit: size * layer.scale * rows * 0.06,
+    unit: size * layer.scale * rows * CLOUD_UNIT,
     mirror: i % 2 ? -1 : 1,
   }));
 }
 
+// One bit per cloud (12 near, 8 far). Keeping the individual silhouettes
+// means overlapping clouds can still soften independently behind the text.
+const NEAR_BITS = (1 << NEAR_CLOUDS.clouds.length) - 1;
+interface CloudFootprint {
+  bit: number;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  rim: number;
+}
+
+interface CloudMask {
+  columns: number;
+  rows: number;
+  hours: number;
+  pixels: Uint32Array;
+  offset: number;
+  near: CloudFootprint[];
+  far: CloudFootprint[];
+}
+
+function cloudMask(columns: number, rows: number, hours: number, cache: PublicAstridSkyRasterCache) {
+  // Include a few offscreen rows. A cloud that touches the viewport edge
+  // still needs its real top and underside when we choose the shading.
+  if (!cache.mask || cache.mask.columns !== columns || cache.mask.rows !== rows) {
+    const padding = Math.max(1, Math.ceil(rows * CLOUD_UNIT * CLOUD_RIM));
+    cache.mask = {
+      columns, rows, hours: NaN, offset: columns * padding,
+      pixels: new Uint32Array(columns * (rows + padding + 1)), near: [], far: [],
+    };
+  }
+  // Only the hour moves the outlines. Twinkling, palette and quiet-field
+  // changes can all reuse them at the current resolution.
+  const mask = cache.mask;
+  if (mask.hours === hours) return mask;
+  mask.hours = hours;
+  const { pixels, offset } = mask;
+  pixels.fill(0);
+  let bit = 1;
+  const trace = (layer: CloudLayer, footprints: CloudFootprint[]) => {
+    footprints.length = 0;
+    for (const cloud of cloudShapes(columns, rows, hours, layer)) {
+      const u = cloud.unit;
+      const bottom = cloud.base + 0.12 * u;
+      const rim = Math.max(1, Math.round(CLOUD_RIM * u));
+      const y0 = Math.max(0, Math.floor(cloud.base - 2.2 * u));
+      const y1 = Math.min(rows - 1, Math.floor(bottom));
+      const x0 = Math.max(0, Math.floor(cloud.x - 3 * u));
+      const x1 = Math.min(columns - 1, Math.ceil(cloud.x + 3 * u));
+      footprints.push({ bit, x0, x1, y0, y1, rim });
+      // Only test the small bounding box of each puff, once per pose.
+      for (const [dx, dy, r] of PUFFS) {
+        const cx = cloud.x + dx * u * cloud.mirror;
+        const cy = cloud.base + dy * u;
+        const radius = r * u;
+        const left = Math.max(x0, Math.floor(cx - radius));
+        const right = Math.min(x1, Math.ceil(cx + radius));
+        const top = Math.max(y0 - rim, Math.floor(cy - radius));
+        const last = Math.min(y1 + 1, Math.ceil(cy + radius));
+        for (let y = top; y <= last; y++) {
+          const oy = (y + 0.5 - cy) / radius;
+          const row = offset + y * columns;
+          for (let x = left; x <= right; x++) {
+            const ox = (x + 0.5 - cx) / radius;
+            if (ox * ox + oy * oy > 1) continue;
+            // Flat middle, with a base that curves up at each end.
+            const fromCentre = Math.max(0, Math.abs(x + 0.5 - cloud.x) - 1.1 * u) / u;
+            if (y + 0.5 <= bottom - 0.9 * u * fromCentre * fromCentre) pixels[row + x] |= bit;
+          }
+        }
+      }
+      bit <<= 1;
+    }
+  };
+  trace(NEAR_CLOUDS, mask.near);
+  trace(FAR_CLOUDS, mask.far);
+  return mask;
+}
+
+interface DiscCoverage {
+  columns: number;
+  rows: number;
+  centreX: number;
+  centreY: number;
+  radius: number;
+  share: number;
+}
+
 /** Share of the viewport the disc covers, sampled coarsely. */
-function discCoverage(columns: number, rows: number, centreX: number, centreY: number, radius: number): number {
+function discCoverage(columns: number, rows: number, centreX: number, centreY: number, radius: number, cache: PublicAstridSkyRasterCache): number {
+  const prior = cache.coverage;
+  if (prior?.columns === columns && prior.rows === rows && prior.centreX === centreX
+    && prior.centreY === centreY && prior.radius === radius) return prior.share;
+  // Share the sample across layers. Preserve hypot's rounding right at
+  // the circle's edge, where one sample can change a whole cloud's alpha.
   let inside = 0;
   let total = 0;
   for (let y = 0; y < rows; y += 3) {
@@ -656,7 +752,9 @@ function discCoverage(columns: number, rows: number, centreX: number, centreY: n
       if (Math.hypot(x - centreX, y - centreY) < radius) inside++;
     }
   }
-  return total ? inside / total : 0;
+  const share = total ? inside / total : 0;
+  cache.coverage = { columns, rows, centreX, centreY, radius, share };
+  return share;
 }
 
 /**
@@ -688,17 +786,18 @@ function moonFeature(nx: number, ny: number, distance: number, outline: number, 
   const mare = MARIA.findIndex(([mx, my, mr]) => Math.hypot(nx - mx, ny - my) < mr * wobble);
   return mare >= 0 ? MARE_FEATURE + mare : 0;
 }
-/** One current texture/field/scratch mask, owned by the Site's renderer, never a module singleton. */
+/** One current texture/field/mask, owned by the Site's renderer, never a module singleton. */
 export interface PublicAstridSkyRasterCache {
   moon: MoonTexture | null;
   stars: { key: string; stars: Star[] } | null;
-  mask: Uint8Array | null;
+  mask: CloudMask | null;
+  coverage: DiscCoverage | null;
   featureQuiet: Float32Array;
   featureSize: Float32Array;
 }
 
 export function createPublicAstridSkyRasterCache(): PublicAstridSkyRasterCache {
-  return { moon: null, stars: null, mask: null, featureQuiet: new Float32Array(MARE_FEATURE + MARIA.length), featureSize: new Float32Array(MARE_FEATURE + MARIA.length) };
+  return { moon: null, stars: null, mask: null, coverage: null, featureQuiet: new Float32Array(MARE_FEATURE + MARIA.length), featureSize: new Float32Array(MARE_FEATURE + MARIA.length) };
 }
 
 function moonTexture(radius: number, phase: number, cache: PublicAstridSkyRasterCache): MoonTexture {
@@ -813,6 +912,11 @@ function starField(columns: number, rows: number, cache: PublicAstridSkyRasterCa
 /** About one star in eight twinkles on its own slow cycle, stepping between a few flat levels rather
  *  than fading, so it reads as pixel animation. */
 const TWINKLE_LEVELS = [1, 1, 1, 1, 0.75, 0.45, 0.75, 1, 1, 1, 1, 1] as const;
+/** The visible disc also changes the amount of sky left for the clouds and stars. */
+export function skyBodyVisible({ state, showSun, showMoon }: PublicAstridSkyRenderInput): boolean {
+  return state.body === 'sun' ? showSun !== false : state.body === 'moon' && showMoon !== false;
+}
+
 /** How much darkening it takes a star to go from invisible to fully out. */
 const STAR_EMERGE = 0.25;
 
@@ -826,7 +930,9 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
   const tick = input.tick ?? 0;
   const out = output?.length === columns * rows * 4 ? output : new Uint8ClampedArray(columns * rows * 4);
   out.fill(0);
-  if (intensity <= 0) return out;
+  // The opening frame is transparent. Avoid generating an invisible moon
+  // texture and cloud masks before the first visible frame of the reveal.
+  if (intensity <= 0 || reveal === 0) return out;
 
   const palette = blendPalette(state.night);
   const arc = input.path === 'arc';
@@ -835,7 +941,7 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
   // 'rise': bigger than the viewport, so it fills the page and reads as sky rather than an ornament.
   // 'arc': a smaller disc that travels the sky east to west, like the real thing seen facing south.
   const radius = (input.size ?? (arc ? ARC_RADIUS : SKY_RADIUS)) * rows * (state.body === 'moon' ? input.moonScale ?? 1 : 1);
-  const bodyVisible = state.body === 'sun' ? input.showSun !== false : state.body === 'moon' ? input.showMoon !== false : false;
+  const bodyVisible = skyBodyVisible(input);
   // On the horizon the disc sits wholly below the viewport, so it rises up from the bottom edge and
   // sinks back out of view instead of vanishing. Positions are whole art pixels so edges never shimmer.
   const below = rows + radius;
@@ -861,76 +967,19 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
   const ambientAlpha = Math.round(255 * (AMBIENT_OPACITY.light + (AMBIENT_OPACITY.dark - AMBIENT_OPACITY.light) * state.night) * reveal);
 
   // Stars and clouds fill whatever the sun or moon leaves empty, so a low moon still has a full sky.
-  const empty = 1 - (bodyVisible ? discCoverage(columns, rows, centreX, centreY, radius) : 0);
+  const empty = 1 - (bodyVisible ? discCoverage(columns, rows, centreX, centreY, radius, cache) : 0);
   const starStrength = state.stars * (0.3 + 0.7 * empty) * (0.85 + 0.15 * state.night);
   const cloudStrength = state.clouds * (0.35 + 0.65 * empty);
 
   const layer = input.layer ?? 'all';
   const quietAt = (x: number, y: number) => (input.quiet ? input.quiet[y * columns + x] / QUIET_LEVELS : 0);
   const cloudOpacity = ambientAlpha * Math.min(1, 1.6 * cloudStrength);
-  const paintClouds = (cloudLayer: CloudLayer, paint: (x: number, y: number, tone: Rgb, share: number, quiet: number) => void) => {
-    for (const cloud of cloudShapes(columns, rows, state.hours, cloudLayer)) {
-      const u = cloud.unit;
-      const bottom = cloud.base + 0.12 * u;
-      const inside = (x: number, y: number) => {
-        // A flat middle whose ends curve up, so the underside is a soft rounded base, not a ruled line.
-        const fromCentre = Math.max(0, Math.abs(x + 0.5 - cloud.x) - 1.1 * u) / u;
-        if (y + 0.5 > bottom - 0.9 * u * fromCentre * fromCentre) return false;
-        return PUFFS.some(([dx, dy, r]) => {
-          const ox = (x + 0.5 - (cloud.x + dx * u * cloud.mirror)) / (r * u);
-          const oy = (y + 0.5 - (cloud.base + dy * u)) / (r * u);
-          return ox * ox + oy * oy <= 1;
-        });
-      };
-      const rim = Math.max(1, Math.round(0.3 * u));
-      const y0 = Math.max(0, Math.floor(cloud.base - 2.2 * u));
-      const y1 = Math.min(rows - 1, Math.floor(bottom));
-      const x0 = Math.max(0, Math.floor(cloud.x - 3 * u));
-      const x1 = Math.min(columns - 1, Math.ceil(cloud.x + 3 * u));
-      // A cloud thins evenly across its shape, by how much of it is behind the text.
-      let quiet = 0;
-      if (input.quiet) {
-        let sum = 0;
-        let count = 0;
-        for (let y = y0; y <= y1; y++) {
-          for (let x = x0; x <= x1; x++) if (inside(x, y)) { sum += quietAt(x, y); count += 1; }
-        }
-        quiet = quietShare(sum, count);
-      }
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) {
-          if (!inside(x, y)) continue;
-          // The same shape and shading by day and night; only the tones change with the light.
-          const underside = !inside(x, y + 1);
-          const top = !inside(x, y - rim);
-          paint(x, y, underside ? palette.cloudShade : top ? palette.cloudLight : palette.cloudBody, cloudLayer.opacity, quiet);
-        }
-      }
-    }
-  };
-  // Stars are left out wherever a cloud passes, so on their own canvas they still sit behind the clouds.
-  let cloudMask: Uint8Array | null = null;
-  const scratchMask = () => {
-    if (cache.mask?.length !== columns * rows) cache.mask = new Uint8Array(columns * rows);
-    cache.mask.fill(0);
-    return cache.mask;
-  };
-  if (layer === 'stars' && cloudStrength > 0 && starStrength > 0) {
-    const mask = scratchMask();
-    const mark = (x: number, y: number) => { if (x >= 0 && y >= 0 && x < columns && y < rows) mask[y * columns + x] = 1; };
-    paintClouds(FAR_CLOUDS, mark);
-    paintClouds(NEAR_CLOUDS, mark);
-    cloudMask = mask;
-  }
-  const clouded = (x: number, y: number) => cloudMask !== null && x >= 0 && y >= 0 && x < columns && y < rows && cloudMask[y * columns + x] === 1;
-  // Near clouds are in front: a far cloud is left out wherever a near one covers it, so where the two
-  // cross they read as one cloud in front of another rather than a see-through outline of the far one.
-  let nearMask: Uint8Array | null = null;
-  if (layer === 'far' && cloudStrength > 0) {
-    const mask = scratchMask();
-    paintClouds(NEAR_CLOUDS, (x, y) => { if (x >= 0 && y >= 0 && x < columns && y < rows) mask[y * columns + x] = 1; });
-    nearMask = mask;
-  }
+  const needsClouds = layer !== 'sky' && (layer !== 'stars' || starStrength > 0);
+  const clouds = input.showEnvironment !== false && cloudStrength > 0 && needsClouds
+    ? cloudMask(columns, rows, state.hours, cache)
+    : null;
+  const clouded = (x: number, y: number) =>
+    layer === 'stars' && clouds !== null && clouds.pixels[clouds.offset + y * columns + x] !== 0;
 
   const write = (x: number, y: number, color: Rgb, opacity: number) => {
     if (x < 0 || y < 0 || x >= columns || y >= rows) return;
@@ -985,6 +1034,9 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
         }
         for (let i = 0; i < featureQuiet.length; i++) featureQuiet[i] = QUIET_FEATURE_FADE * quietShare(featureQuiet[i], featureSize[i]);
       }
+      // A crater or sea can span hundreds of pixels. Mix each of its tones
+      // once per frame, even when the text changes how gently it is drawn.
+      const shades: Rgb[] = [];
       for (let y = y0; y < y1; y++) {
         const ty = y - centreY + offset;
         if (ty < 0 || ty >= texture.size) continue;
@@ -997,7 +1049,11 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
           // A crater or sea fades as a whole into the plain lit surface; everything else is as drawn.
           const feature = texture.features[index];
           const detail = palette[MOON_TONES[tone - 1]];
-          write(x, y, feature ? mix(detail, palette.moonLit, featureQuiet[feature]) : detail, alpha);
+          const key = feature * MOON_TONES.length + tone - 1;
+          const color = feature && featureQuiet[feature]
+            ? (shades[key] ??= mix(detail, palette.moonLit, featureQuiet[feature]))
+            : detail;
+          write(x, y, color, alpha);
         }
       }
     }
@@ -1032,12 +1088,40 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
   // 3. Clouds last, far layer then near, in front of the sun and moon. Shading follows each cloud's own
   //    outline, so the base never reads as a slab: a lit rim along the top and a shaded rim along the
   //    underside. After dusk the same clouds simply turn darker.
-  if (input.showEnvironment !== false && cloudStrength > 0) {
-    const paintCloud = (x: number, y: number, tone: Rgb, share: number, quiet: number) => write(x, y, tone, cloudOpacity * share * (1 - QUIET_CLOUD_THIN * quiet));
-    if (layer === 'all' || layer === 'far') {
-      paintClouds(FAR_CLOUDS, (x, y, tone, share, quiet) => { if (!nearMask?.[y * columns + x]) paintCloud(x, y, tone, share, quiet); });
-    }
-    if (layer === 'all' || layer === 'near') paintClouds(NEAR_CLOUDS, paintCloud);
+  if (clouds && layer !== 'stars') {
+    const { pixels, offset } = clouds;
+    const paint = (footprints: CloudFootprint[], opacity: number) => {
+      for (const { bit, x0, x1, y0, y1, rim } of footprints) {
+        // The text may move while the cloud stays still. Read the current
+        // quiet field without rebuilding the silhouettes.
+        let sum = 0;
+        let count = 0;
+        if (input.quiet) {
+          for (let y = y0; y <= y1; y++) {
+            const row = offset + y * columns;
+            for (let x = x0; x <= x1; x++) {
+              if (!(pixels[row + x] & bit)) continue;
+              sum += quietAt(x, y);
+              count++;
+            }
+          }
+        }
+        const opacityHere = cloudOpacity * opacity * (1 - QUIET_CLOUD_THIN * quietShare(sum, count));
+        for (let y = y0; y <= y1; y++) {
+          const row = offset + y * columns;
+          for (let x = x0; x <= x1; x++) {
+            const i = row + x;
+            if (!(pixels[i] & bit)) continue;
+            if (layer === 'far' && (pixels[i] & NEAR_BITS)) continue;
+            const underside = !(pixels[i + columns] & bit);
+            const top = !(pixels[i - rim * columns] & bit);
+            write(x, y, underside ? palette.cloudShade : top ? palette.cloudLight : palette.cloudBody, opacityHere);
+          }
+        }
+      }
+    };
+    if (layer === 'all' || layer === 'far') paint(clouds.far, FAR_CLOUDS.opacity);
+    if (layer === 'all' || layer === 'near') paint(clouds.near, NEAR_CLOUDS.opacity);
   }
   return out;
 }

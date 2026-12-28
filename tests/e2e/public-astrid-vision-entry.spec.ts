@@ -171,7 +171,7 @@ test('Home to Vision joins its pending preload and keeps headline line boxes sta
 });
 
 // Use tablet emulation explicitly rather than resizing a 3x phone context.
-test('iPad single-screen Home rejects document overflow and remains fitted', async ({ browser, baseURL, request }, info) => {
+test('iPad keeps the hero fitted and lets the journey scroll below it', async ({ browser, baseURL, request }, info) => {
   const response = await request.get(FEED); expect(response.ok()).toBe(true);
   const feed = await response.json() as PublicVisionContent;
   const context = await browser.newContext({ baseURL, viewport: { width: 820, height: 1180 },
@@ -194,19 +194,22 @@ test('iPad single-screen Home rejects document overflow and remains fitted', asy
       for (const audience of ['App', 'Agent']) {
         await home.getByRole('button', { name: audience, exact: true }).click();
         await expect(home).toHaveAttribute('data-audience', audience.toLowerCase());
-        await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).toBe('clip');
-        await page.evaluate(() => window.scrollTo({ left: 0, top: 3000, behavior: 'instant' }));
+        await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe('clip');
+        await page.locator('#generate').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
+        await expect(home).toHaveAttribute('data-journey', '3');
+        await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
+        await expect(home).toHaveAttribute('data-journey', '1');
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
         const geometry = await home.evaluate(node => ({
           height: innerHeight, y: scrollY, scrollHeight: document.documentElement.scrollHeight,
-          bodyHeight: document.body.scrollHeight, home: node.getBoundingClientRect().toJSON(),
+          hero: node.querySelector('.astrid-landing-grid')!.getBoundingClientRect().toJSON(), home: node.getBoundingClientRect().toJSON(),
           controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions'].map(selector => {
             const box = node.querySelector(selector)!.getBoundingClientRect();
             return { selector, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
           }),
         }));
-        expect(geometry.scrollHeight).toBeLessThanOrEqual(viewport.height + 1);
-        expect(geometry.bodyHeight).toBeLessThanOrEqual(viewport.height + 1);
+        expect(geometry.scrollHeight).toBeGreaterThan(viewport.height * 4);
+        expect(Math.abs(geometry.hero.height - viewport.height)).toBeLessThanOrEqual(1);
         expect(geometry.home.y).toBe(0);
         for (const box of geometry.controls) {
           expect(box.top).toBeGreaterThanOrEqual(-1);
@@ -251,7 +254,7 @@ test('iPad returns from scrolled Vision at the top without a second adjustment',
         const samples: { y: number; top: number; overflow: number }[] = [];
         const sample = () => {
           samples.push({ y: scrollY, top: document.querySelector('.astrid-public-site')!.getBoundingClientRect().top,
-            overflow: document.documentElement.scrollHeight - innerHeight });
+            overflow: document.querySelector('.astrid-landing-grid')!.getBoundingClientRect().height - innerHeight });
           if (samples.length < 16) requestAnimationFrame(sample); else resolve(samples);
         };
         sample();
@@ -880,7 +883,15 @@ test.describe('paired scrolled desktop brand', () => {
     for (const [audience, fraction] of [['App', 1], ['App', .5], ['Agent', 1], ['Agent', .5]] as const) {
       await page.locator('.astrid-public-site').getByRole('button', { name: audience, exact: true }).click();
       await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-audience', audience.toLowerCase());
-      await page.getByRole('link', { name: 'Vision', exact: true }).click();
+      // Check the actual hit point. An automatic click retry can scroll
+      // the sticky hero into the next chapter.
+      const vision = page.getByRole('link', { name: 'Vision', exact: true });
+      await expect.poll(() => vision.evaluate(link => {
+        const box = link.getBoundingClientRect();
+        return link.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      })).toBe(true);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await vision.click();
       await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4);
       await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
       await page.evaluate(fraction => window.scrollTo({ top: (document.documentElement.scrollHeight - innerHeight) * fraction,

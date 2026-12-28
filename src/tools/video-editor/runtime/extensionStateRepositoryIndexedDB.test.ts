@@ -1,5 +1,5 @@
 /**
- * Tests for IndexedDB-backed ExtensionStateRepository.
+ * Tests for Runtime-backed extension metadata and IndexedDB bundle content.
  *
  * Validates:
  *  - Records survive reinitialization (close + reopen)
@@ -10,7 +10,11 @@
  *  - Bundle content storage and retrieval
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
+import type { AppStateRecord } from '@/shared/settings/settingsStore';
+import type { RuntimeAppStateApi } from '@/shared/settings/runtimeAppStateApi';
+import { RuntimeProviderStore } from './extensionStateRepositoryProvider';
 import { createFakeIndexedDB, IDBKeyRange, resetFakeIndexedDB } from 'fake-indexeddb';
 
 // Install fake-indexeddb BEFORE importing the module under test
@@ -117,10 +121,40 @@ function makeLockEntry(extId: string, version: string = '1.2.3'): ExtensionLockE
 // Setup / teardown
 // ---------------------------------------------------------------------------
 
+const VERIFIED_AUTHORITY: AppStateAuthority = {
+  actor_id: 'actor', realm_id: 'realm',
+  runtime_instance_id: 'instance', runtime_session_id: 'session',
+};
+
+function runtimeFixture() {
+  const records = new Map<string, AppStateRecord>();
+  let authority = { ...VERIFIED_AUTHORITY };
+  const getAuthority = vi.fn(async () => authority);
+  const api: RuntimeAppStateApi = {
+    get: vi.fn(async (key: string) => structuredClone(records.get(key) ?? { version: 0, content: null })),
+    put: vi.fn(async (key: string, content: Record<string, unknown>, version: number, expected?: AppStateAuthority) => {
+      if (!expected || Object.keys(VERIFIED_AUTHORITY).some(key => expected[key as keyof AppStateAuthority] !== authority[key as keyof AppStateAuthority])) {
+        throw new Error('authority mismatch');
+      }
+      if ((records.get(key)?.version ?? 0) !== version) throw new Error('version conflict');
+      const record = { version: version + 1, content: structuredClone(content) };
+      records.set(key, record);
+      return structuredClone(record);
+    }),
+  };
+  return {
+    records, api, getAuthority,
+    store: new RuntimeProviderStore({ api, getAuthority }),
+    changeAuthority: (next: AppStateAuthority) => { authority = next; },
+  };
+}
+
 describe('IndexedDBExtensionStateRepository', () => {
   let repo: IndexedDBExtensionStateRepository;
+  let runtime: ReturnType<typeof runtimeFixture>;
 
   beforeEach(() => {
+    runtime = runtimeFixture();
     // Fresh IndexedDB for each test
     (globalThis as Record<string, unknown>).indexedDB = createFakeIndexedDB();
   });
@@ -133,45 +167,71 @@ describe('IndexedDBExtensionStateRepository', () => {
     resetFakeIndexedDB();
   });
 
+  it('writes metadata through the conditional Runtime PUT and not the bundle store', async () => {
+    repo = createIndexedDBExtensionStateRepository(runtime.store);
+    await repo.initialize();
+    await repo.putPackRecord(makePackRecord('ext.a'));
+    await repo.putBundleContent('bundle-001', 'bundle source');
+    expect(runtime.api.put).toHaveBeenCalledWith(
+      'ext.state.packs', expect.any(Object), 0, VERIFIED_AUTHORITY,
+    );
+    expect(runtime.records.size).toBe(1);
+    expect(JSON.stringify(runtime.records.get('ext.state.packs'))).not.toContain('bundle source');
+    expect(await repo.getBundleContent('bundle-001')).toBe('bundle source');
+  });
+
+  it('refuses a stale version without replacing Runtime metadata', async () => {
+    repo = createIndexedDBExtensionStateRepository(runtime.store);
+    await repo.initialize();
+    const existing = { version: 1, content: { value: '{}' } };
+    vi.mocked(runtime.api.get).mockImplementationOnce(async key => {
+      runtime.records.set(key, existing);
+      return { version: 0, content: null };
+    });
+    await expect(repo.putPackRecord(makePackRecord('ext.a'))).rejects.toThrow('version conflict');
+    expect(runtime.api.put).toHaveBeenCalledTimes(1);
+    expect(runtime.records.get('ext.state.packs')).toEqual(existing);
+  });
+
   // ---- lifecycle ----------------------------------------------------------
 
   describe('lifecycle', () => {
     it('initialize opens the database successfully', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       expect(repo.isDisposed).toBe(false);
     });
 
     it('initialize is idempotent', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.initialize(); // second call should be no-op
       expect(repo.isDisposed).toBe(false);
     });
 
     it('dispose closes the database', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.dispose();
       expect(repo.isDisposed).toBe(true);
     });
 
     it('dispose is idempotent', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.dispose();
       await repo.dispose(); // should not throw
     });
 
     it('operations reject after dispose', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.dispose();
       await expect(repo.getPackRecord('any')).rejects.toThrow('disposed');
     });
 
     it('initialize rejects after dispose', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.dispose();
       await expect(repo.initialize()).rejects.toThrow('disposed');
@@ -182,7 +242,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('pack records', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -242,13 +302,13 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('records survive reinitialization', () => {
     it('pack records persist across close + reopen', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.putPackRecord(makePackRecord('survive.ext', '1.0.0', 'ref-survive'));
       await repo.dispose();
 
       // Create new repository instance (simulating page reload)
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       const record = await repo.getPackRecord('survive.ext');
       expect(record).not.toBeNull();
@@ -256,12 +316,12 @@ describe('IndexedDBExtensionStateRepository', () => {
     });
 
     it('enablement states persist across close + reopen', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.putEnablementState(makeEnablementState('survive.ext', false));
       await repo.dispose();
 
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       const state = await repo.getEnablementState('survive.ext');
       expect(state).not.toBeNull();
@@ -269,12 +329,12 @@ describe('IndexedDBExtensionStateRepository', () => {
     });
 
     it('settings snapshots persist across close + reopen', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.putSettingsSnapshot(makeSettingsSnapshot('survive.ext', 2, { theme: 'dark' }));
       await repo.dispose();
 
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       const snapshot = await repo.getSettingsSnapshot('survive.ext');
       expect(snapshot).not.toBeNull();
@@ -283,13 +343,13 @@ describe('IndexedDBExtensionStateRepository', () => {
     });
 
     it('lifecycle events persist across close + reopen', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       const event = makeLifecycleEvent('survive.ext', 'install');
       await repo.appendLifecycleEvent(event);
       await repo.dispose();
 
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       const events = await repo.getLifecycleEvents('survive.ext');
       expect(events).toHaveLength(1);
@@ -297,12 +357,12 @@ describe('IndexedDBExtensionStateRepository', () => {
     });
 
     it('dev overrides persist across close + reopen', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.putDevOverride(makeDevOverride('survive.ext', true));
       await repo.dispose();
 
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       const override = await repo.getDevOverride('survive.ext');
       expect(override).not.toBeNull();
@@ -310,12 +370,12 @@ describe('IndexedDBExtensionStateRepository', () => {
     });
 
     it('lock entries persist across close + reopen', async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       await repo.putLockEntry(makeLockEntry('survive.ext'));
       await repo.dispose();
 
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
       const lock = await repo.getLock();
       expect(lock.entries['survive.ext']).not.toBeNull();
@@ -327,7 +387,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('enablement state', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -368,7 +428,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('dev overrides', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -394,7 +454,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('settings snapshots', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -428,7 +488,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('lifecycle events', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -503,7 +563,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('project lock metadata', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -543,7 +603,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('getFullExtensionState', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -575,7 +635,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('preserve-on-disable semantics', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -609,7 +669,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('delete-on-uninstall semantics', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 
@@ -649,7 +709,7 @@ describe('IndexedDBExtensionStateRepository', () => {
 
   describe('bundle content', () => {
     beforeEach(async () => {
-      repo = createIndexedDBExtensionStateRepository();
+      repo = createIndexedDBExtensionStateRepository(runtime.store);
       await repo.initialize();
     });
 

@@ -8,6 +8,8 @@ import {
   SCROLL_DEPTH,
   type PublicAstridSkySession,
 } from './publicAstridSkySession';
+import { createJourneyRaster } from './journey/journeyRaster';
+import { journeySkyOpacity } from './journey/journeySky';
 import './PublicAstridSky.css';
 import { PUBLIC_ASTRID_SKY_LAYERS as SKY_LAYERS, type PublicAstridSkyLayer as SkyLayer } from './publicAstridSkyRenderer';
 
@@ -33,12 +35,15 @@ export { quietField } from './publicAstridSkyGeometry';
 interface PublicAstridSkyProps {
   session: PublicAstridSkySession;
   reducedMotion?: boolean;
+  offloadRaster?: boolean;
   active?: boolean;
   geometryRoot?: { readonly current: HTMLElement | null };
   geometryOwner?: string;
   /** The page's reading text (a CSS selector). The sky quiets behind it so it stays crisp: the moon's
    *  craters and seas smooth out, its rim softens a little, and the stars and clouds thin. */
   quietBehind?: string;
+  /** A moving finale needs a reading mask only once its text comes to rest. */
+  quietAfterScroll?: boolean;
 }
 
 /** A huge pixel sun or moon far behind the page, following the visitor's clock. Decorative only. Drawn as
@@ -58,11 +63,32 @@ function useSkyGeometry(
   rootRef: { readonly current: HTMLElement | null } | undefined,
   selector: string | undefined,
   owner: string,
+  afterScroll = false,
 ) {
   useLayoutEffect(() => {
-    if (!active || !rootRef?.current || !selector) return undefined;
-    return session.registerGeometryRoot(rootRef.current, selector, owner);
-  }, [active, owner, rootRef, selector, session]);
+    const root = rootRef?.current;
+    if (!active || !root || !selector) return undefined;
+    const register = () => session.registerGeometryRoot(root, selector, owner);
+    if (!afterScroll) return register();
+
+    // A phone advances its sky once per chapter. Measuring moving text
+    // every frame would force all four layers to repaint on every scroll.
+    let release: (() => void) | undefined;
+    let timer: number;
+    const defer = () => {
+      clearTimeout(timer);
+      release?.();
+      release = undefined;
+      timer = window.setTimeout(() => { release = register(); }, 160);
+    };
+    window.addEventListener('scroll', defer, { passive: true });
+    defer();
+    return () => {
+      window.removeEventListener('scroll', defer);
+      clearTimeout(timer);
+      release?.();
+    };
+  }, [active, afterScroll, owner, rootRef, selector, session]);
 }
 
 interface SkySceneGeometry {
@@ -71,12 +97,12 @@ interface SkySceneGeometry {
   viewRows: number;
 }
 
-export function PublicAstridSky({ session, active = true, geometryRoot, geometryOwner = 'sky', quietBehind }: PublicAstridSkyProps) {
+export function PublicAstridSky({ session, active = true, offloadRaster = false, geometryRoot, geometryOwner = 'sky', quietBehind, quietAfterScroll }: PublicAstridSkyProps) {
   const canvasRefs = useRef<Record<SkyLayer, HTMLCanvasElement | null>>({ sky: null, stars: null, far: null, near: null });
   const skyRef = useRef<HTMLDivElement>(null);
   const sceneFrame = useRef<{ width: number; height: number; orientation: number; touch: boolean } | null>(null);
   const { settings } = useSkyControls(session, active);
-  useSkyGeometry(session, settings.enabled && active, geometryRoot, quietBehind, geometryOwner);
+  useSkyGeometry(session, settings.enabled && active, geometryRoot, quietBehind, geometryOwner, quietAfterScroll);
 
   // A single active-view pass consumes the latest values from the independent channels. Parallax
   // wakes only compositor writes; raster/geometry/resize signals coalesce without React frame renders.
@@ -85,6 +111,15 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
   // behind a dialog. Passive cleanup leaves a one-frame repaint window.
   useLayoutEffect(() => {
     if (!active || !settings.enabled) return undefined;
+    let displayedDarkness: number | undefined;
+    function publishTone(darkness: number) {
+      if (geometryOwner !== 'home' || !skyRef.current || displayedDarkness === darkness) return;
+      displayedDarkness = darkness;
+      const { onLight, onDark } = journeySkyOpacity(darkness);
+      skyRef.current.style.setProperty('--j-sky-on-light', String(onLight));
+      skyRef.current.style.setProperty('--j-sky-on-dark', String(onDark));
+    }
+    const background = offloadRaster ? createJourneyRaster(session.renderer, canvasRefs.current, publishTone) : null;
     let alive = true;
     let frame = 0;
     let rasterDirty = true;
@@ -148,23 +183,29 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       session.setGeometryViewport(columns, rows, { pixel: PUBLIC_ASTRID_SKY_PIXEL, left: PARALLAX_MARGIN, top: PARALLAX_MARGIN + (rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL });
       const geometry = session.getGeometrySnapshot();
       const quiet = geometry.columns === columns && geometry.rows === rows ? geometry.quiet : null;
-      if (rasterDirty) session.renderer.paint({
-        columns,
-        rows,
-        state: { ...snapshot.state, hours: snapshot.cloudHours },
-        phase: snapshot.phase,
-        // Strength is set for day and night; through twilight it moves between the two.
-        intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
-        // Vision's synchronous WebGL startup can skip most of the rising
-        // disc animation. Paint it in place from the first raster instead.
-        reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
-        tick: snapshot.tick,
-        path: settings.path,
-        size: settings.size[settings.path] * bodyScale,
-        lift: settings.lift[settings.path],
-        moonScale: settings.moonScale,
-        quiet: quiet ?? undefined,
-      }, canvasRefs.current);
+      if (rasterDirty) {
+        const input = {
+          columns,
+          rows,
+          state: { ...snapshot.state, hours: snapshot.cloudHours },
+          phase: snapshot.phase,
+          // Strength is set for day and night; through twilight it moves between the two.
+          intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
+          // The planet may delay the first paint. Start Vision with the disc in place.
+          reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
+          tick: snapshot.tick,
+          path: settings.path,
+          size: settings.size[settings.path] * bodyScale,
+          lift: settings.lift[settings.path],
+          moonScale: settings.moonScale,
+          quiet: quiet ?? undefined,
+        };
+        if (background) background.paint(input);
+        else {
+          session.renderer.paint(input, canvasRefs.current);
+          publishTone(input.state.night);
+        }
+      }
       rasterDirty = false;
       applyLayerSize({ columns, rows, viewRows });
       for (const layer of SKY_LAYERS) {
@@ -174,7 +215,7 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
         if (canvas.style.transform !== transform) canvas.style.transform = transform;
       }
       const nextMoonKey = [rows, snapshot.phase, settings.size[settings.path] * bodyScale, settings.moonScale].join('|');
-      if (nextMoonKey !== moonKey) {
+      if (!background && nextMoonKey !== moonKey) {
         moonKey = nextMoonKey;
         if (idleHandle !== null) cancelIdle(idleHandle);
         idleHandle = idle(() => {
@@ -191,13 +232,14 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
     schedule();
     return () => {
       alive = false;
+      background?.dispose();
       window.cancelAnimationFrame(frame);
       if (idleHandle !== null) cancelIdle(idleHandle);
       cleanups.forEach((cleanup) => cleanup());
       window.removeEventListener('resize', invalidate);
       session.renderer.invalidate();
     };
-  }, [active, geometryOwner, session, settings.enabled]);
+  }, [active, geometryOwner, offloadRaster, session, settings.enabled]);
 
   if (!settings.enabled) return null;
   const renderLayer = (layer: SkyLayer) => (

@@ -100,6 +100,34 @@ function healthProbe(harness: DirectHarness, options: { origin?: string | null; 
   return rawRequest({ port: harness.doorPort, path: options.path ?? '/api/runtime/v1/health', headers, host: options.host });
 }
 
+interface ReadAuthority { actor_id: string; realm_id: string; runtime_instance_id: string; runtime_session_id: string }
+
+/**
+ * The Runtime's frozen four-field read authority, read through the door exactly as the App client's
+ * `withDocumentSession` (`src/integrations/runtime/client.ts`) binds it: health names the Runtime instance and its
+ * current session, the handshake names the authenticated actor, and the realm names the realm. The door and the
+ * Runtime's own listener authenticate the same product actor, so one authority binds a read made on either path.
+ */
+async function workspaceAuthority(harness: DirectHarness): Promise<ReadAuthority> {
+  const health = await harness.doorRequest('/v1/health');
+  const handshake = await harness.doorRequest('/v1/handshake', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ protocol: 'workspace.v1', client_name: 'journey', client_version: '1', requested_scopes: ['handshake'] }),
+  });
+  const realm = await harness.doorRequest('/v1/realm');
+  return {
+    actor_id: handshake.json().actor_id,
+    realm_id: realm.json().realm_id,
+    runtime_instance_id: health.json().runtime_instance_id,
+    runtime_session_id: health.json().runtime_session_id,
+  };
+}
+
+/** `path` with the Runtime's required `expected_authority` field appended, URL-encoded JSON exactly as the client sends it. */
+function withAuthority(path: string, authority: ReadAuthority): string {
+  return `${path}${path.includes('?') ? '&' : '?'}expected_authority=${encodeURIComponent(JSON.stringify(authority))}`;
+}
+
 // ---------------------------------------------------------------------------------------------
 // 1. Zero-click connection
 
@@ -463,7 +491,8 @@ test.describe('core journey', () => {
     await openHostedPage(page, harness);
     const call = (suffix: string, init?: Parameters<typeof pageFetch>[2]) => pageFetch(page, `${harness.doorBase}${suffix}`, init);
 
-    const projects = await call('/v1/projects?limit=100');
+    const authority = await workspaceAuthority(harness);
+    const projects = await call(withAuthority('/v1/projects?limit=100', authority));
     expect(projects.status).toBe(200);
     expect(json(projects).items.map((item: any) => item.project_id)).toContain(projectId);
 
@@ -692,7 +721,8 @@ test.describe('restarts', () => {
     const realm = await harness.runtimeJson('GET', '/v1/realm');
     expect(realm.status).toBe(200);
     expect(JSON.stringify(realm.body)).toContain(harness.realmId);
-    const projects = await harness.runtimeJson('GET', '/v1/projects?limit=100');
+    const authority = await workspaceAuthority(harness);
+    const projects = await harness.runtimeJson('GET', withAuthority('/v1/projects?limit=100', authority));
     expect(projects.body.items.map((item: any) => item.project_id)).toContain(harness.seed.projectId);
     const image = await harness.runtimeFetch(`/v1/objects/${encodeURIComponent(harness.seed.image.objectId)}`);
     expect(sha256Hex(Buffer.from(await image.arrayBuffer()))).toBe(harness.seed.image.digest);
@@ -850,7 +880,8 @@ test.describe('restarts', () => {
     const health = await pageFetch(page, `${before}/v1/health`);
     expect(health.status).toBe(200);
     expect(json(health).runtime_instance_id).toBe(harness.runtimeInstanceId);
-    const projects = await harness.doorRequest('/v1/projects?limit=100');
+    const authority = await workspaceAuthority(harness);
+    const projects = await harness.doorRequest(withAuthority('/v1/projects?limit=100', authority));
     expect(projects.json().items.map((item: any) => item.project_id)).toContain(harness.seed.projectId);
   });
 });
@@ -960,8 +991,9 @@ test.describe('security', () => {
       expect((await harness.doorRequest(requestPath, { ...init, origin: harness.otherOrigin })).status, `another origin ${method} ${requestPath}`).toBe(403);
     }
     // The door answered every one itself (404, 403 or 503) and still serves allowed routes.
-    expect((await harness.doorRequest('/v1/projects?limit=1')).status).toBe(200);
-    expect((await harness.runtimeJson('GET', '/v1/projects?limit=1')).status).toBe(200);
+    const authority = await workspaceAuthority(harness);
+    expect((await harness.doorRequest(withAuthority('/v1/projects?limit=1', authority))).status).toBe(200);
+    expect((await harness.runtimeJson('GET', withAuthority('/v1/projects?limit=1', authority))).status).toBe(200);
   });
 
   test('browser credentials, a foreign Referer and the Private Network preflight', async ({ harness }) => {
@@ -1298,13 +1330,14 @@ test('speed table: each step through the door against the Runtime directly', asy
   const SMALL = 9;
   const jsonHeaders = { 'Content-Type': 'application/json' };
 
+  const authority = await workspaceAuthority(harness);
   for (const via of ['runtime', 'door'] as const) {
     const call = sides[via];
     await speed.time('handshake (POST)', via, SMALL, async () => {
       const response = await call('/v1/handshake', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ protocol: 'workspace.v1', client_name: 'journey', client_version: '1', requested_scopes: ['handshake'] }) });
       expect(response.status).toBe(200);
     });
-    await speed.time('list projects', via, SMALL, async () => { expect((await call('/v1/projects?limit=100')).status).toBe(200); });
+    await speed.time('list projects', via, SMALL, async () => { expect((await call(withAuthority('/v1/projects?limit=100', authority))).status).toBe(200); });
     await speed.time('read timeline (inspect)', via, SMALL, async () => {
       expect((await call(`/v1/projects/${projectId}/timelines/${timelineId}/inspect`, { method: 'POST', headers: jsonHeaders, body: '{}' })).status).toBe(200);
     });

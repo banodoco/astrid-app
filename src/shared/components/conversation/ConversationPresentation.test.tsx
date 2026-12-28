@@ -12,9 +12,17 @@ describe('ConversationPresentation', () => {
     ]);
 
     const { container } = render(
-      <ConversationPresentation items={items} label="Astrid" avatarSrc="/avatar.webp" footer={<button>Send</button>} />,
+      <ConversationPresentation
+        items={items}
+        label="Astrid"
+        avatarSrc="/avatar.webp"
+        headerAction={<button>All messages</button>}
+        footer={<button>Send</button>}
+      />,
     );
 
+    const button = screen.getByRole('button', { name: 'All messages' });
+    expect(button.parentElement).toContainElement(screen.getByText('Astrid'));
     expect(screen.getByText('Arrange these clips.')).toBeInTheDocument();
     expect(screen.getByText('I prepared a quiet sequence.')).toBeInTheDocument();
     expect(screen.getByText('Astrid').closest('[data-conversation-presentation]')).toHaveAttribute(

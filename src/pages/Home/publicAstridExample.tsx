@@ -80,6 +80,8 @@ export interface PublicAstridExampleBundle {
   resultTarget: Readonly<{ outputObjectId: string; assetId: string; clipId: string }> | null;
   /** Only proven-silent media is listed; unknown audio is never suppressed by default. */
   silentVideoWaveformAssetHashes: Readonly<Record<string, string>>;
+  /** Optional soundtrack drawn from measured peaks and auditioned outside the hero player. */
+  precomputedAudioWaveformAssetHashes?: Readonly<Record<string, string>>;
 }
 
 interface CreatePublicAstridDataProviderOptions {

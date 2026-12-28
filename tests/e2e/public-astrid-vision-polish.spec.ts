@@ -271,7 +271,7 @@ for (const width of [390, 1440]) {
         if (width === 390) expect(c.bodyOverSigilContrast).toBeGreaterThanOrEqual(4.5);
       }
       measurements.push({ mode, colours });
-      await control.evaluate(node => node.remove());
+      await control.evaluate(node => { node.parentNode?.removeChild(node); });
     }
     await expect(cards.locator('h3')).toHaveText(feed.principles.map(p => p.title));
     await expect(cards.locator('.astrid-vision-principle-statement')).toHaveText(feed.principles.map(p => p.statement!));
@@ -384,12 +384,14 @@ for (const width of [390, 1440]) {
       }).__roomTransitions.filter(r => r.destination === 'home').at(-1)!);
       mkdirSync(folder, { recursive: true });
       writeFileSync(`${folder}/room-transition-${info.project.name}-${width}.json`, JSON.stringify(record, null, 2));
-      const sharedBrand = width > 640 && expectedHomeY <= 72;
-      expect(record.presentation).toBe(sharedBrand ? 'brand' : 'crossfade');
+      const sharedBrand = expectedHomeY <= 72;
+      expect(record.presentation).toBe(sharedBrand ? 'brand' : 'sheet');
       expect(record.outgoing).toBeGreaterThan(500);
       expect(record.outgoing).toBeCloseTo(outgoing, 0);
       expect(record.snapshot.scroll).toBeCloseTo(expectedHomeY, 0);
-      expect(record.named).toEqual(sharedBrand ? ['astrid-brand-mink', 'astrid-brand-name', 'astrid-brand-beta'] : []);
+      const names = ['astrid-brand-mink', 'astrid-brand-name', 'astrid-brand-beta'];
+      if (width <= 640) names.push('astrid-home-links');
+      expect(record.named).toEqual(sharedBrand ? names : []);
       for (const frame of record.frames) {
         expect(frame.scroll).toBeCloseTo(expectedHomeY, 0);
         expect(Math.abs(frame.top - record.snapshot.top)).toBeLessThan(1);

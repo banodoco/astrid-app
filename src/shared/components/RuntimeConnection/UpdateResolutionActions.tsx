@@ -4,7 +4,7 @@ import { COPY_FOR_AGENT_ACTION, RELOAD_ACTION, RUN_IT_YOURSELF_ACTION, UPDATE_IN
 import { SOURCE_SCHEMA_MISMATCH_ACTION } from '@/integrations/runtime/runtime-update-contract.mjs';
 import { CopyCommandRow, CopyInstallCommand, useCopyAction } from './CopyInstallCommand.tsx';
 import { DownloadDiagnosticsButton } from './DownloadDiagnosticsButton.tsx';
-import { autostartOffAgentBrief, installCommand, PINOKIO_UPDATE_INSTRUCTION, RUNTIME_CONNECTION_COPY } from './copy.ts';
+import { autostartOffAgentBrief, installCommand, localLauncherAgentBrief, LOCAL_UPDATE_COMMAND, PINOKIO_UPDATE_INSTRUCTION, RUNTIME_CONNECTION_COPY } from './copy.ts';
 import { runtimeOrigin } from '@/integrations/runtime/connection.ts';
 import { detectPlatform } from '@/shared/hooks/platformInstall/platformDetection.ts';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents.ts';
@@ -84,9 +84,10 @@ export function UpdateResolutionActions({ resolution, operation, context = 'page
     {installSpecific && <p className="text-sm font-medium">{installSpecific.label}</p>}
     {/* The generic line only when no reason explains why this Astrid can't update itself. */}
     {commandOptions && installerPath && !execute && !resolution.updateReason && !reasonShown && <p className="text-sm">{INSTALLER_UPDATE_REASON_MESSAGES['self-update-unavailable']}</p>}
-    {commandOptions && resolution.updateReason !== 'autostart-off' && <CopyInstallCommand mode="update" agentLabel={COPY_FOR_AGENT_ACTION} plain={resolution.updateReason === 'needs-repair' || failedInstall} pinokio={pinokioInstall} />}
+    {commandOptions && resolution.updateReason !== 'autostart-off' && resolution.updateReason !== 'local-launcher' && <CopyInstallCommand mode="update" agentLabel={COPY_FOR_AGENT_ACTION} plain={resolution.updateReason === 'needs-repair' || failedInstall} pinokio={pinokioInstall} />}
     {commandOptions && resolution.updateReason === 'self-update-too-old' && <p className="text-sm">{SELF_UPDATE_TOO_OLD_STEPS}</p>}
     {resolution.updateReason === 'autostart-off' && <AutostartOffUpdate sentenceShown={reasonLineShown} pinokio={pinokioInstall} />}
+    {resolution.updateReason === 'local-launcher' && <LocalLauncherUpdate />}
     {operation?.pending && <p role="status">Update in progress. Astrid may disconnect while it restarts.</p>}
     {operation?.error && <p role="alert">{operation.error}</p>}
     {operation?.restartRequired && <p role="status">Astrid restarted. Reload when your drafts can be saved.</p>}
@@ -118,5 +119,20 @@ function AutostartOffUpdate({ sentenceShown, pinokio }: { readonly sentenceShown
     </Button>
     <p className="text-xs font-medium text-muted-foreground">Run it yourself</p>
     <CopyCommandRow command={installCommand('update', undefined, false, localBuild)} label={RUNTIME_CONNECTION_COPY.agent.commandCopy} copiedLabel={RUNTIME_CONNECTION_COPY.agent.commandCopied} />
+  </div>;
+}
+
+/**
+ * The local launcher owns this Astrid's update, whatever origin serves this page: its folder's own command and the
+ * agent brief, never the installer line. The reason sentence is already the status line beside these actions.
+ */
+function LocalLauncherUpdate() {
+  const agent = useCopyAction(localLauncherAgentBrief());
+  return <div className="space-y-2">
+    <Button type="button" className="h-11 w-full justify-between rounded-xl px-4 text-sm" onClick={() => void agent.copy()}>
+      <span aria-live="polite">{agent.status === 'copied' ? RUNTIME_CONNECTION_COPY.agent.copied : COPY_FOR_AGENT_ACTION}</span>
+    </Button>
+    <p className="text-xs font-medium text-muted-foreground">Run it yourself</p>
+    <CopyCommandRow command={LOCAL_UPDATE_COMMAND} label={RUNTIME_CONNECTION_COPY.agent.commandCopy} copiedLabel={RUNTIME_CONNECTION_COPY.agent.commandCopied} />
   </div>;
 }

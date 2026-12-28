@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentInstructions, autostartOffAgentBrief, ASTRID_COMMANDS, describeFailure, DIAGNOSTICS_FALLBACK_COPY, healthCheckCommand, installCommand, localSetupInstructions, localSetupSteps, LOCAL_REPAIR, LOCAL_SETUP, refusedAgentInstructions, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, withOrigin, RECOMMENDED_SETUP_CHOICES } from './copy.ts';
+import { agentInstructions, autostartOffAgentBrief, ASTRID_COMMANDS, describeFailure, DIAGNOSTICS_FALLBACK_COPY, healthCheckCommand, installCommand, localLauncherAgentBrief, localSetupInstructions, localSetupSteps, LOCAL_REPAIR, LOCAL_SETUP, LOCAL_UPDATE_COMMAND, refusedAgentInstructions, RUNTIME_CONNECTION_COPY, updateDirectionForStatus, withOrigin, RECOMMENDED_SETUP_CHOICES } from './copy.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -325,6 +325,16 @@ describe('autostart-off agent brief', () => {
     expect(brief).toContain('Run exactly this command: npm run update.');
     expect(brief).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
     expect(autostartOffAgentBrief(true, true)).not.toContain(ASTRID_COMMANDS.windowsUpdate);
+  });
+});
+
+describe('local launcher agent brief', () => {
+  it('names the launcher folder command, npm run update, and never an installer line', () => {
+    const brief = localLauncherAgentBrief();
+    expect(brief).toContain(`Run exactly this command in that folder: ${LOCAL_UPDATE_COMMAND}.`);
+    expect(brief).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(brief).not.toContain(ASTRID_COMMANDS.windowsUpdate);
+    expect(brief).toContain("don't run the installer over this installation");
   });
 });
 

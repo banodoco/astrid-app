@@ -132,8 +132,14 @@ test('mobile hero gets breathing room and the editorial cues and pillar numbers 
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     const hero = page.locator('#astrid-vision-manifesto');
     const heroPadding = await hero.evaluate(el => Number.parseFloat(getComputedStyle(el).paddingTop));
-    if (width === 390) expect(heroPadding).toBeGreaterThanOrEqual(34);
-    else expect(heroPadding).toBeLessThan(20);
+    // The phone hero clears the sticky bar by its own 26px pad, then the planet
+    // reserves a full row below the copy (PublicAstridPlanet.css, <=960px).
+    if (width === 390) {
+      expect(heroPadding).toBe(26);
+      const copyTop = await page.locator('.astrid-vision-hero-copy').evaluate(el => el.getBoundingClientRect().top);
+      const barBottom = await page.locator('.astrid-vision > .astrid-vision-bar').evaluate(el => el.getBoundingClientRect().bottom);
+      expect(copyTop - barBottom).toBeGreaterThanOrEqual(26);
+    } else expect(heroPadding).toBeLessThan(20);
     const pixelNumbers = page.locator('.astrid-vision-pillar-number');
     await expect(pixelNumbers).toHaveCount(4);
     await expect(pixelNumbers.first()).toHaveCSS('font-family', /Departure Mono/);
@@ -277,10 +283,10 @@ test('sticky header navigation tracks sections and folds the wordmark to its ico
   await expect(header.locator('nav')).toHaveCount(1);
   await expect(nav).toHaveCSS('position', 'relative');
   await expect(wordmark).toHaveCSS('max-width', '100px');
-  await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 5 : 4);
+  await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 4 : 3);
   expect(await nav.locator('a').evaluateAll(elements => elements.map(el => el.getAttribute('href'))))
     .toEqual([
-      '#astrid-vision-manifesto', '#astrid-vision-pillars', '#astrid-vision-standards',
+      '#astrid-vision-manifesto', '#astrid-vision-pillars',
       ...(content.roadmap ? ['#astrid-vision-roadmap'] : []), '#astrid-vision-contribute',
     ]);
   const brand = header.locator('.astrid-vision-brand');
@@ -292,8 +298,7 @@ test('sticky header navigation tracks sections and folds the wordmark to its ico
   await expect(nav.getByRole('link', { name: /Vision$/ })).toHaveAttribute('aria-current', 'location');
 
   for (const [label, id] of [
-    ['Pillars', 'astrid-vision-pillars'],
-    ['Principles', 'astrid-vision-standards'],
+    ['Goals', 'astrid-vision-pillars'],
     ...(content.roadmap ? [['Roadmap', 'astrid-vision-roadmap']] : []),
     ['Help', 'astrid-vision-contribute'],
   ]) {
@@ -396,8 +401,8 @@ test('the enlarged header spans the viewport while navigation stays aligned in o
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
     expect(bounds!.height).toBeGreaterThanOrEqual(width <= 760 ? 68 : 86);
     await expect(header).toHaveCSS('position', 'sticky');
-    await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 5 : 4);
-    const pillars = nav.getByRole('link', { name: /Pillars$/ });
+    await expect(nav.getByRole('link')).toHaveCount(content.roadmap ? 4 : 3);
+    const pillars = nav.getByRole('link', { name: /Goals$/ });
     await expect(pillars).toHaveAttribute('href', '#astrid-vision-pillars');
     await pillars.click();
     await expect(pillars).toHaveAttribute('aria-current', 'location');
@@ -519,7 +524,7 @@ test('phone header centers the active section when horizontal scroll bounds perm
   const nav = page.getByRole('navigation', { name: 'Vision page sections' });
   await expect(nav).toBeVisible();
 
-  for (const label of ['Pillars', 'Principles', 'Help']) {
+  for (const label of ['Goals', 'Help']) {
     const active = nav.getByRole('link', { name: new RegExp(label + '$') });
     await active.click();
     await expect(active).toHaveAttribute('aria-current', 'location');

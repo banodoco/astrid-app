@@ -65,6 +65,12 @@ function useSkyGeometry(
   }, [active, owner, rootRef, selector, session]);
 }
 
+interface SkySceneGeometry {
+  columns: number;
+  rows: number;
+  viewRows: number;
+}
+
 export function PublicAstridSky({ session, active = true, geometryRoot, geometryOwner = 'sky', quietBehind }: PublicAstridSkyProps) {
   const canvasRefs = useRef<Record<SkyLayer, HTMLCanvasElement | null>>({ sky: null, stars: null, far: null, near: null });
   const skyRef = useRef<HTMLDivElement>(null);
@@ -87,17 +93,12 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
     const idle = window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 400));
     const cancelIdle = window.cancelIdleCallback ?? window.clearTimeout;
     session.renderer.invalidate();
-    const schedule = () => {
-      if (alive && !frame) frame = window.requestAnimationFrame(paint);
-    };
-    const invalidate = () => { rasterDirty = true; schedule(); };
-    function paint() {
-      if (!alive) return;
-      frame = 0;
-      // Read: no DOM writes until all scene, viewport and geometry inputs have been captured.
-      const snapshot = session.getSnapshot();
-      if (!snapshot.visible || !snapshot.settings.enabled) return;
-      const settings = snapshot.settings;
+    // The scene geometry is known synchronously, so the layer canvases are sized in the
+    // mount commit instead of waiting for a frame. Vision mounts the Living Planet in a
+    // same-process iframe whose startup runs multi-second long tasks on this page's main
+    // thread; that starved the first `paint()`, leaving `.astrid-sky canvas` without a
+    // width. Only the raster stays on the frame loop.
+    const measureScene = () => {
       const bleed = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches ? TOUCH_SKY_BLEED : 0;
       const columns = Math.ceil((window.innerWidth + 2 * PARALLAX_MARGIN) / PUBLIC_ASTRID_SKY_PIXEL);
       // Read the CSS large-viewport frame, not toolbar-sensitive innerHeight.
@@ -114,6 +115,34 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       sceneFrame.current = { width: window.innerWidth, height: viewHeight, orientation, touch: bleed > 0 };
       const viewRows = Math.ceil((viewHeight + 2 * PARALLAX_MARGIN) / PUBLIC_ASTRID_SKY_PIXEL);
       const rows = viewRows + 2 * Math.ceil(bleed / PUBLIC_ASTRID_SKY_PIXEL);
+      return { bleed, columns, rows, viewRows };
+    };
+    const applyLayerSize = ({ columns, rows, viewRows }: SkySceneGeometry) => {
+      const bleedOffset = `${-(rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL}px`;
+      if (skyRef.current && skyRef.current.style.top !== bleedOffset) {
+        skyRef.current.style.top = bleedOffset;
+      }
+      for (const layer of SKY_LAYERS) {
+        const canvas = canvasRefs.current[layer];
+        if (!canvas) continue;
+        const width = `${columns * PUBLIC_ASTRID_SKY_PIXEL}px`;
+        const height = `${rows * PUBLIC_ASTRID_SKY_PIXEL}px`;
+        if (canvas.style.width !== width) canvas.style.width = width;
+        if (canvas.style.height !== height) canvas.style.height = height;
+      }
+    };
+    const schedule = () => {
+      if (alive && !frame) frame = window.requestAnimationFrame(paint);
+    };
+    const invalidate = () => { rasterDirty = true; schedule(); };
+    function paint() {
+      if (!alive) return;
+      frame = 0;
+      // Read: no DOM writes until all scene, viewport and geometry inputs have been captured.
+      const snapshot = session.getSnapshot();
+      if (!snapshot.visible || !snapshot.settings.enabled) return;
+      const settings = snapshot.settings;
+      const { columns, rows, viewRows } = measureScene();
       // The sun and moon are sized from the canvas height; keep them the size the window alone would give.
       const bodyScale = viewRows / rows;
       session.setGeometryViewport(columns, rows, { pixel: PUBLIC_ASTRID_SKY_PIXEL, left: PARALLAX_MARGIN, top: PARALLAX_MARGIN + (rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL });
@@ -126,7 +155,9 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
         phase: snapshot.phase,
         // Strength is set for day and night; through twilight it moves between the two.
         intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
-        reveal: snapshot.reveal,
+        // Vision's synchronous WebGL startup can skip most of the rising
+        // disc animation. Paint it in place from the first raster instead.
+        reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
         tick: snapshot.tick,
         path: settings.path,
         size: settings.size[settings.path] * bodyScale,
@@ -135,18 +166,11 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
         quiet: quiet ?? undefined,
       }, canvasRefs.current);
       rasterDirty = false;
-      const bleedOffset = `${-(rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL}px`;
-      if (skyRef.current && skyRef.current.style.top !== bleedOffset) {
-        skyRef.current.style.top = bleedOffset;
-      }
+      applyLayerSize({ columns, rows, viewRows });
       for (const layer of SKY_LAYERS) {
         const canvas = canvasRefs.current[layer];
         if (!canvas) continue;
-        const width = `${columns * PUBLIC_ASTRID_SKY_PIXEL}px`;
-        const height = `${rows * PUBLIC_ASTRID_SKY_PIXEL}px`;
         const transform = `translate3d(${snapshot.parallaxX * PARALLAX_DEPTH[layer]}px, ${snapshot.parallaxY * SCROLL_DEPTH[layer]}px, 0)`;
-        if (canvas.style.width !== width) canvas.style.width = width;
-        if (canvas.style.height !== height) canvas.style.height = height;
         if (canvas.style.transform !== transform) canvas.style.transform = transform;
       }
       const nextMoonKey = [rows, snapshot.phase, settings.size[settings.path] * bodyScale, settings.moonScale].join('|');
@@ -161,6 +185,9 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
     }
     const cleanups = [session.subscribeRaster(invalidate), session.subscribeGeometry(invalidate), session.subscribeParallax(schedule)];
     window.addEventListener('resize', invalidate);
+    // Size the layers now: the geometry is already known, and a starved first frame
+    // must not leave the sky undimensioned.
+    applyLayerSize(measureScene());
     schedule();
     return () => {
       alive = false;
@@ -170,7 +197,7 @@ export function PublicAstridSky({ session, active = true, geometryRoot, geometry
       window.removeEventListener('resize', invalidate);
       session.renderer.invalidate();
     };
-  }, [active, session, settings.enabled]);
+  }, [active, geometryOwner, session, settings.enabled]);
 
   if (!settings.enabled) return null;
   const renderLayer = (layer: SkyLayer) => (

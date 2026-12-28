@@ -48,6 +48,8 @@ export interface LocalSaveState {
   error?: OutboxJson;
   /** User-facing reason for a change that was removed from the queue; cleared by the next acknowledged save. */
   notice?: string;
+  /** A refused timeline.inverse whose guarded address changed intervening: no Keep choice exists. */
+  refusedUndo?: true;
 }
 
 interface Options {
@@ -82,6 +84,15 @@ const rejectionKind = (error: OutboxJson | undefined): string | undefined => err
   ? error.kind : undefined;
 const rejectionMessage = (error: OutboxJson | undefined): string => error && typeof error === 'object' && !Array.isArray(error) && typeof error.message === 'string'
   ? error.message : 'This change could not be saved.';
+const interveningWrite = (error: OutboxJson | undefined): boolean => {
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return false;
+  if (error.code === 'intervening_write') return true;
+  const details = error.details;
+  if (!details || typeof details !== 'object' || Array.isArray(details)) return false;
+  if (details.code === 'intervening_write' || details.reason === 'intervening_write') return true;
+  return Array.isArray(details.conflicts) && details.conflicts.some((conflict) =>
+    conflict && typeof conflict === 'object' && !Array.isArray(conflict) && conflict.kind === 'intervening_write');
+};
 const PERMANENT_REJECTION_KINDS = new Set([
   'too_large', 'validation', 'authorization', 'unsupported_route', 'rejected_request', 'refused',
 ]);
@@ -261,6 +272,10 @@ export async function createLocalSaveSession(options: Options) {
     // the user must reload history before another undo can be offered.
     const conflict = inverse || (failure.error && typeof failure.error === 'object' && !Array.isArray(failure.error)
       && failure.error.kind === 'conflict');
+    // A refused undo cannot be kept against a newer timeline: mark it so the
+    // save bar shows a notice on the latest version instead of a Keep choice.
+    if (inverse && interveningWrite(failure.error)) state.refusedUndo = true;
+    else delete state.refusedUndo;
     publish(conflict ? 'conflict' : 'error', failure.error);
     // Permanent 4xx: preserve both the original rejected change and all edits
     // on top, visually and in the outbox, across a reload. Never send it again.
@@ -373,6 +388,7 @@ export async function createLocalSaveSession(options: Options) {
           const result = record.accepted.value as unknown as TimelineCommitResult;
           basis = { head: result.accepted, canonicalDocument: result.canonicalDocument, graph: result.graph };
           delete state.notice;
+          delete state.refusedUndo;
           options.progress?.();
         }
         if (await rollback()) return;

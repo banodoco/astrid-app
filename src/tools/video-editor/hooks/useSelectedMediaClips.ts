@@ -36,7 +36,11 @@ export function isAttachableMediaClip(clip: { clipType?: string } | undefined): 
   return !clip?.clipType || ATTACHABLE_CLIP_TYPES.has(clip.clipType);
 }
 
-type SummaryMediaClip = Pick<SelectedMediaClip, 'mediaType' | 'shotId' | 'shotSelectionClipCount'>;
+type SummaryMediaClip = Pick<SelectedMediaClip, 'mediaType' | 'shotId' | 'shotSelectionClipCount' | 'isPlaceholder'>;
+
+function resolvedSummaryClips(clips: SummaryMediaClip[]) {
+  return clips.filter((clip) => !clip.isPlaceholder);
+}
 
 function formatMediaCount(count: number, mediaType: 'image' | 'video', more = false) {
   const noun = `${mediaType}${count === 1 ? '' : 's'}`;
@@ -131,13 +135,13 @@ export function buildSummary(
   videoCount = 0,
 ) {
   const body = Array.isArray(clipsOrImageCount)
-    ? buildSummaryBody(clipsOrImageCount)
+    ? buildSummaryBody(resolvedSummaryClips(clipsOrImageCount))
     : buildCountSummaryBody(clipsOrImageCount, videoCount);
-  return body ? `attaching ${body}` : '';
+  return body ? `${body} attached` : '';
 }
 
 export function buildAttachedSummary(clips: SummaryMediaClip[]) {
-  const body = buildSummaryBody(clips);
+  const body = buildSummaryBody(resolvedSummaryClips(clips));
   return body ? `${body} attached` : null;
 }
 

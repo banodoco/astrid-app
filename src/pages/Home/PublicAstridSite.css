@@ -52,6 +52,11 @@
 :root[data-astrid-page-transition="vision"]::view-transition-new(astrid-vision-content) { animation: astrid-page-rise 640ms cubic-bezier(.22, .61, .36, 1) 280ms both; }
 :root[data-astrid-page-transition="home"]::view-transition-old(astrid-vision-content) { animation: astrid-page-sink 320ms cubic-bezier(.4, 0, 1, 1) both; }
 :root[data-astrid-page-transition="home"]::view-transition-new(astrid-home-content) { animation: astrid-page-return 640ms cubic-bezier(.22, .61, .36, 1) 280ms both; }
+/* Vision's opening scene — the planet, its denoise canvases and its iframe — overflows
+   upward past the manifesto's box, and its captured layer paints above the page root,
+   which carries `.astrid-vision-bar`. Clip the scene to its own box for the length of
+   the room change, so nothing rising with Vision can ever cross the header. */
+:root[data-astrid-page-transition] .astrid-vision-manifesto { overflow-y: clip; }
 /* The editor's panels and labels keep their own layers (the tilted editor is drawn as one; taking its
    name away flattens it until the transition ends, so it would jump), and move with the rest of home. */
 /* The player controls and the Agent launcher float above the panels, so they get layers of their own too;

@@ -85,6 +85,18 @@ export interface RuntimeIdentityBinding {
   runtimeInstanceId: string;
 }
 
+/**
+ * The Runtime a caller believes it is writing to. Checked before the first mutation of a contact (and
+ * again after a reconnect): a mismatch is a wrong-first-target, refused without issuing a write.
+ */
+export interface RuntimeTargetExpectation {
+  realmId?: string;
+  runtimeInstanceId?: string;
+  actorId?: string;
+  /** When set, the target project must exist on the connected Runtime before a write is issued. */
+  projectId?: string;
+}
+
 /** Complete publication evidence read under one receiving authority. */
 export interface PublishedGenerationHistory {
   authority: Readonly<AppStateAuthority>;
@@ -417,6 +429,8 @@ export class AstridRuntimeClient {
   private readonly transport: Transport | undefined;
   private readonly workspaceClients = new Map<string, WorkspaceClient>();
   private expectedIdentity: RuntimeIdentityBinding | undefined;
+  /** The Runtime the caller selected; every mutation verifies it before the first write reaches the wire. */
+  private readonly expectedTarget: RuntimeTargetExpectation | undefined;
   /** A default client with no pinned launch binding adopts the page's runtime config on its first session. */
   private usesRuntimeConfig: boolean;
   private readonly readOnly: boolean;
@@ -430,6 +444,12 @@ export class AstridRuntimeClient {
 
   constructor(options: {
     baseUrl?: string; token?: string; transport?: Transport; expectedIdentity?: RuntimeIdentityBinding;
+    /**
+     * The Runtime instance/actor/realm (and optionally project) this client may write to. A mutation
+     * that reaches a different Runtime — the classic wrong-first-target — is refused before any
+     * mutation request is issued.
+     */
+    expectedTarget?: RuntimeTargetExpectation;
     /** Catalog reads may follow local discovery after a restart; this client cannot mutate. */
     readOnly?: boolean;
     /** Observation store; the browser shares one per page, an injected transport (tests/CLI) gets its own. */
@@ -441,6 +461,7 @@ export class AstridRuntimeClient {
     this.pinnedBaseUrl = options.baseUrl;
     this.readOnly = options.readOnly === true;
     this.expectedIdentity = options.expectedIdentity ?? configuredRuntimeIdentity();
+    this.expectedTarget = options.expectedTarget;
     this.usesRuntimeConfig = (options.baseUrl === undefined || this.readOnly)
       && !options.expectedIdentity && !options.transport && !options.token;
     // Browser credentials are supplied by the authenticated connector/proxy.
@@ -488,7 +509,7 @@ export class AstridRuntimeClient {
   withSignal(signal: AbortSignal): AstridRuntimeClient {
     const client = new AstridRuntimeClient({
       baseUrl: this.pinnedBaseUrl, token: this.token, transport: this.transport,
-      expectedIdentity: this.expectedIdentity, readOnly: this.readOnly,
+      expectedIdentity: this.expectedIdentity, expectedTarget: this.expectedTarget, readOnly: this.readOnly,
       identityStore: this.identityStore, signal,
     });
     client.usesRuntimeConfig = this.usesRuntimeConfig;
@@ -563,13 +584,52 @@ export class AstridRuntimeClient {
     }
   }
 
+  /**
+   * Refuses a session whose Runtime is not the one the caller selected. Pure identity comparison: it
+   * issues no request, so a wrong-first-target is caught before any mutation reaches the wire.
+   */
+  private checkExpectedTargetIdentity(health: Health, handshake: Handshake): void {
+    const target = this.expectedTarget;
+    if (!target) return;
+    if (target.runtimeInstanceId && target.runtimeInstanceId !== AstridRuntimeClient.instanceIdOf(health)) {
+      // A different Runtime process answered: fence the base so every later write stays blocked.
+      this.fence(RESTART_INSTANCE);
+    }
+    if (target.realmId && target.realmId !== handshake.realm_id) {
+      throw new RuntimeCompatibilityError('identity', RESTART_REALM, this.baseUrl);
+    }
+    if (target.actorId && target.actorId !== handshake.actor_id) {
+      throw new RuntimeCompatibilityError('identity', 'Runtime actor does not match the selected target', this.baseUrl);
+    }
+  }
+
+  /** The pre-write target guard: identity first (no request), then the optional target-project read. */
+  private async assertExpectedTarget(session: RuntimeSession): Promise<void> {
+    this.checkExpectedTargetIdentity(session.health, session.handshake);
+    const projectId = this.expectedTarget?.projectId;
+    if (!projectId) return;
+    let project: Project;
+    try {
+      project = await this.client.getProject(projectId);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        throw new RuntimeCompatibilityError('identity', `Target project ${projectId} does not exist on the connected Runtime`, this.baseUrl);
+      }
+      throw error;
+    }
+    if (project?.project_id && project.project_id !== projectId) {
+      throw new RuntimeCompatibilityError('identity', `Target project ${projectId} does not match the connected Runtime`, this.baseUrl);
+    }
+  }
+
   private async withMutation<T>(operation: () => Promise<T>): Promise<T> {
     if (this.readOnly) throw new Error('A read-only Runtime discovery client cannot mutate the workspace');
     // A read already in flight may predate this write; later readers must not join it.
     this.slot.inflight.clear();
     try {
-      return await this.withSession(async () => {
+      return await this.withSession(async (session) => {
         await this.revalidateInstance();
+        await this.assertExpectedTarget(session);
         return operation();
       });
     } finally {
@@ -746,6 +806,7 @@ export class AstridRuntimeClient {
           this.baseUrl,
         );
       }
+      this.checkExpectedTargetIdentity(health, handshake);
       if (!this.expectedIdentity) this.checkObservedIdentity(health, handshake);
       const realm = await this.client.getRealm();
       if (realm.realm_id !== handshake.realm_id) {

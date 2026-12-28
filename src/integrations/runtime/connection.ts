@@ -1,4 +1,5 @@
 import type { Realm } from './generated.ts';
+import { parseDirectDoorQueryPort } from '../../../scripts/hosted-build-origin.mjs';
 
 /**
  * Where the browser reaches the local Runtime. One origin, set once at boot:
@@ -16,6 +17,9 @@ import type { Realm } from './generated.ts';
 
 const RUNTIME_API_PATH = '/api/runtime';
 const ASTRID_API_PATH = '/api/astrid';
+
+/** The compiled switch that tells the page whether this build accepts a `?door=` Runtime selection. */
+export const DIRECT_DOOR_QUERY_ENV_KEY = 'VITE_DIRECT_DOOR_QUERY_ENABLED';
 
 /** The build-time Runtime identity `client.ts` binds to (`dev:local` compiles it in). */
 export const RUNTIME_IDENTITY_ENV_KEYS = [
@@ -49,16 +53,35 @@ function parseOrigin(raw: string): string {
 }
 
 /**
- * Resolves the origin from the build's environment. Call once at boot, before the first Runtime
- * request; calling again with the same value is a no-op (StrictMode, HMR), a different value throws.
+ * Resolves the origin from the build's environment and, when present, the page's own `?door=<port>`
+ * selection. Call once at boot, before the first Runtime request; calling again with the same value is
+ * a no-op (StrictMode, HMR), a different value throws.
+ *
+ * A `?door=` selection is a user-chosen loopback port between two Runtimes on the same machine, so it
+ * is only honoured by a build that was explicitly told a door port (`VITE_DIRECT_DOOR_QUERY_ENABLED`,
+ * set by `npm run build:hosted` from `ASTRID_APP_DIRECT_DOOR_PORT`) and only for a whitelisted port;
+ * everything else is refused before a single request is issued.
  *
  * A gateway origin with a compiled Runtime identity is refused: the hosted build binds to the first
  * healthy session it sees (`client.ts`), so a compiled identity would pin every visitor's browser to
  * one machine's Runtime instance and fence it on that Runtime's first restart.
  */
-export function setRuntimeOrigin(env: RuntimeOriginEnv = import.meta.env): string {
-  const raw = envString(env, 'VITE_RUNTIME_ORIGIN');
-  const origin = raw ? parseOrigin(raw) : '';
+export function setRuntimeOrigin(env: RuntimeOriginEnv = import.meta.env, search?: string): string {
+  const query = search ?? (typeof globalThis.location?.search === 'string' ? globalThis.location.search : '');
+  const door = parseDirectDoorQueryPort(query);
+  let origin: string;
+  if (door.present) {
+    if (envString(env, DIRECT_DOOR_QUERY_ENV_KEY) !== 'true') {
+      throw new Error(
+        `?door=${door.port} is refused by this build: it was made without ASTRID_APP_DIRECT_DOOR_PORT, so it `
+        + 'connects only to its compiled Runtime origin (rebuild with npm run build:hosted and that variable to enable it).',
+      );
+    }
+    origin = `http://127.0.0.1:${door.port}`;
+  } else {
+    const raw = envString(env, 'VITE_RUNTIME_ORIGIN');
+    origin = raw ? parseOrigin(raw) : '';
+  }
   if (origin) {
     const compiled = RUNTIME_IDENTITY_ENV_KEYS.filter((key) => envString(env, key));
     if (compiled.length > 0) {

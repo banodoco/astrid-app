@@ -207,3 +207,46 @@ describe('RUNTIME_QUERY_ROOTS', () => {
     expect(connection.isRuntimeQueryKey([])).toBe(false);
   });
 });
+
+describe('direct door query gate', () => {
+  const FLAGGED = { VITE_DIRECT_DOOR_QUERY_ENABLED: 'true' };
+
+  it('an unflagged build refuses ?door= without reading the compiled origin', () => {
+    expect(() => connection.setRuntimeOrigin({}, '?door=17341')).toThrow(/\?door=17341 is refused/);
+    expect(() => connection.setRuntimeOrigin({ VITE_RUNTIME_ORIGIN: GATEWAY }, '?door=17341'))
+      .toThrow(/\?door=17341 is refused/);
+    expectSameOrigin(connection);
+  });
+
+  it('a flagged build accepts every whitelisted door port', async () => {
+    for (const port of [17340, 17341, 17345, 17349]) {
+      // Module state (the origin) is set once per page, so each port needs its own module instance.
+      vi.resetModules();
+      const fresh: Connection = await import('./connection.ts');
+      expect(fresh.setRuntimeOrigin(FLAGGED, `?door=${port}`)).toBe(`http://127.0.0.1:${port}`);
+      expect(fresh.runtimeOrigin()).toBe(`http://127.0.0.1:${port}`);
+      expect(fresh.runtimeApiBase()).toBe(`http://127.0.0.1:${port}/api/runtime`);
+      expect(fresh.astridBase()).toBe(`http://127.0.0.1:${port}/api/astrid`);
+      expect(fresh.isGatewayUrl(`http://127.0.0.1:${port}/api/runtime/v1/health`)).toBe(true);
+    }
+  });
+
+  it('a flagged build refuses a disallowed, malformed or repeated ?door= port', () => {
+    for (const search of ['?door=17339', '?door=17350', '?door=8080', '?door=abc', '?door=',
+      '?door=17340.0', '?door=17341&door=17342']) {
+      expect(() => connection.setRuntimeOrigin(FLAGGED, search), search).toThrow(/\?door=/);
+    }
+    expectSameOrigin(connection);
+  });
+
+  it('refuses a door origin combined with a compiled Runtime identity', () => {
+    expect(() => connection.setRuntimeOrigin({ ...FLAGGED, ...IDENTITY }, '?door=17341'))
+      .toThrow(/compiled Runtime identity/);
+    expectSameOrigin(connection);
+  });
+
+  it('leaves an unrelated query string on the compiled origin path', () => {
+    expect(connection.setRuntimeOrigin({ VITE_RUNTIME_ORIGIN: GATEWAY }, '?utm=1')).toBe(GATEWAY);
+    expect(connection.runtimeApiBase()).toBe(`${GATEWAY}/api/runtime`);
+  });
+});

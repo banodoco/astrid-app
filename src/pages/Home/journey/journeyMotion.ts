@@ -55,7 +55,10 @@ export function delayFor(section: Chapter, step: number) {
 
 // The same pixel has the same reading position in both directions. The
 // chapter can change early or late inside the small reversal margin.
-export function readingPosition(tops: number[], y: number, height: number) {
+export function readingPosition(tops: number[], y: number, height: number, overflow = 0) {
+  // On a short screen the opening first scrolls into place. Only the
+  // distance from its pinned position to the first example advances the mark.
+  if (y < tops[0]) return (25 * Math.max(0, y - overflow)) / Math.max(1, tops[0] - overflow);
   const page = y < tops[1] ? 0 : y < tops[2] ? 1 : 2;
   const end = tops[page + 1] - (page === 2 ? height : 0);
   const fraction = (y - tops[page]) / Math.max(1, end - tops[page]);

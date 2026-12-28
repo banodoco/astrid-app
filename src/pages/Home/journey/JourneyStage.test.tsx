@@ -562,10 +562,18 @@ describe('changing illustrations', () => {
     advance(1);
     expect(latest()).toBe('Astrid · moved two shots left');
     rerender(view(3));
+    const caption = () => container.querySelector('.j-caption .j-pocket');
     advance(1999);
     expect(latest()).toBe('Astrid · moved two shots left');
+    expect(caption()).toHaveTextContent('5 alternate takes');
     advance(1);
     expect(latest()).toBe('Astrid · synced all 3 shots');
+    expect(caption()).toHaveTextContent('Beat-sync · last beat at 27 s');
+    rerender(view(6));
+    advance(599);
+    expect(caption()).not.toHaveTextContent('You · 28 s');
+    advance(1);
+    expect(caption()).toHaveTextContent('Beat-sync · 27 s → You · 28 s');
   });
 
   it('holds the previous entry as an unfinished move leaves the screen', () => {

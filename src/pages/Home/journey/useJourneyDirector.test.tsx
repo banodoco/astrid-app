@@ -292,6 +292,7 @@ describe('chapter playback time', () => {
   it('tracks a finger in both directions through the chapter margin and eases only anchor jumps', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 1000);
+    vi.stubGlobal('scrollY', 0);
     const { root, session } = setupDirector(true);
     const bar = document.createElement('div');
     bar.className = 'j-page-rule';
@@ -309,6 +310,11 @@ describe('chapter playback time', () => {
         pointer.hasAttribute('data-jump'),
       ];
     };
+    advance(32);
+    expect(scroll(200)).toEqual([2, '25%', true]);
+    expect(scroll(0)).toEqual([1, '0%', true]);
+    expect(scroll(80)).toEqual([1, '10%', false]);
+    expect(scroll(100)).toEqual([2, '12.5%', false]);
     expect(scroll(1140)).toEqual([2, '48.5%', false]);
     expect(scroll(1160)).toEqual([3, '49%', false]);
     expect(scroll(1140)).toEqual([3, '48.5%', false]);

@@ -7,10 +7,10 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react';
-import { AudioLines, Cpu, History, MousePointer2 } from 'lucide-react';
+import { AudioLines, Check, Cpu, History, MousePointer2 } from 'lucide-react';
 import { type Countdown, historyDelay, runCountdown } from './journeyMotion';
 import { icons, recentHistory } from './journeyScript';
-import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, waveformPath, mixAt } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, SCORE_SECONDS, waveformPath, mixAt } from './journeyTiming';
 import type { Director } from './useJourneyDirector';
 import './ExampleHandoff.css';
 import { useExampleHandoff } from './useExampleHandoff';
@@ -235,7 +235,7 @@ function Stack({ d, leaving }: { d: Director; leaving: boolean }) {
 
 // Keep the previous rows on screen until the move has finished. Delaying
 // only the new row's opacity leaves a one-line phone history empty.
-function EditHistory({ d }: { d: Director }) {
+function EditNotes({ d }: { d: Director }) {
   const { step, paused } = d;
   // An outgoing illustration keeps the last visible row as its panel closes.
   const live = d.playing && !d.reduced && (d.settled || paused);
@@ -253,23 +253,45 @@ function EditHistory({ d }: { d: Director }) {
 
   const shown = live ? record : step;
   return (
-    <div className="j-history">
-      <strong>
-        <History size={16} />
-        History
-      </strong>
-      {!shown && <p>Light study · 3 clips</p>}
-      {recentHistory(shown).map((row) => (
-        <p key={row}>
-          {row.startsWith('You') ? (
-            <MousePointer2 size={15} fill="currentColor" />
-          ) : (
-            <img alt="" src="/astrid-mink-provisional.webp" />
-          )}
-          {row}
-        </p>
-      ))}
-    </div>
+    <>
+      <div className="j-history">
+        <strong>
+          <History size={16} />
+          History
+        </strong>
+        {!shown && <p>Light study · 3 clips</p>}
+        {recentHistory(shown).map((row) => (
+          <p key={row}>
+            {row.startsWith('You') ? (
+              <MousePointer2 size={15} fill="currentColor" />
+            ) : (
+              <img alt="" src="/astrid-mink-provisional.webp" />
+            )}
+            {row}
+          </p>
+        ))}
+      </div>
+      <div className="j-caption">
+        {shown < 3 ? (
+          <span className="j-pocket">
+            <Check />5 alternate takes in Source
+          </span>
+        ) : (
+          <span className="j-pocket">
+            <AudioLines />
+            Beat-sync ·{' '}
+            {shown < 6
+              ? `last beat at ${JOURNEY_DOWNBEATS[2]} s`
+              : `${JOURNEY_DOWNBEATS[2]} s → You · ${SCORE_SECONDS} s`}
+          </span>
+        )}
+        <span className="j-full-caption">
+          {step < 5
+            ? 'Light study · 5 alternate takes in Source'
+            : `${MIDDLE_RETIME.speed}× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -279,9 +301,9 @@ function Edit({ d }: { d: Director }) {
     <div className="j-edit" data-edit={step}>
       <div className="j-project j-pocket">
         <strong>Light study</strong>
-        <span>3 clips · 28 s</span>
+        <span>3 clips · {SCORE_SECONDS} s</span>
       </div>
-      <EditHistory key={d.take} d={d} />
+      <EditNotes key={d.take} d={d} />
       <div className="j-rhythm">
         <strong>
           <AudioLines size={16} />
@@ -295,14 +317,6 @@ function Edit({ d }: { d: Director }) {
       {d.settled && (
         <EditActor key={'actor-' + d.take} step={step} reduced={d.reduced || !d.playing} paused={d.paused} />
       )}
-      <div className="j-caption">
-        <span className="j-pocket">5 alternate takes in Source</span>
-        <span className="j-full-caption">
-          {step < 5
-            ? 'Light study · 5 alternate takes in Source'
-            : `${MIDDLE_RETIME.speed}× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
-        </span>
-      </div>
     </div>
   );
 }

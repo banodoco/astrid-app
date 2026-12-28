@@ -251,27 +251,18 @@
 
   /* Keep the same offscreen endpoints when returning via Generate. */
   .astrid-public-site[data-journey]:not([data-journey='1']) {
-    --pull-foot: calc(300px + var(--j-base));
     --pull-head: calc(-100% - var(--j-safe-top) - 16px);
     --pull-chip: 0.96 0;
     --pull-wire: 1;
     --pull-pin: 0;
-    --pull-away: 295ms var(--j-ease);
     --pull-brand: 325ms cubic-bezier(0.52, 0, 0.21, 1);
     --pull-label: 185ms var(--j-ease);
     --pull-line: 110ms ease-in;
     --pull-hide: 200ms;
-    /* On a short, wide phone the title and switch are above the
-       editor while the social links sit below it. */
-    @media (640px < width) and (height < 600px) {
-      --pull-foot: -340px;
-      --pull-social: 90px;
-    }
   }
   /* A jump from any chapter should bring the controls back from under
      the editor's edge, just as a one-chapter swipe does. */
   .astrid-public-site[data-journey='1'][data-journey-from] {
-    --pull-away: 460ms var(--j-rise) 210ms;
     --pull-brand: 355ms var(--j-rise) 140ms;
     --pull-label: 270ms var(--j-rise) 480ms;
     --pull-line: 160ms ease-out 570ms;
@@ -283,25 +274,10 @@
       translate: none;
       transition: none;
     }
-    .astrid-hero-copy > *,
-    .astrid-landing-grid::after {
-      opacity: 1;
-      translate: 0 var(--pull-foot, 0px);
-      transition: translate var(--pull-away);
-    }
     .astrid-hero-copy > :is(.astrid-brand, .astrid-hero-note) {
+      opacity: 1;
       translate: 0 var(--pull-head, 0px);
       transition: translate var(--pull-brand);
-    }
-    .astrid-hero-copy > .astrid-hero-note {
-      translate: 0 var(--pull-social, var(--pull-head, 0px));
-    }
-    /* The tablet places the subtitle and action directly on the grid. */
-    @media (640px < width) and (height >= 600px) {
-      .astrid-hero-detail > * {
-        translate: 0 var(--pull-foot, 0px);
-        transition: translate var(--pull-away);
-      }
     }
     .astrid-callouts {
       opacity: 1;
@@ -428,11 +404,12 @@
       --j-close: 145ms;
     }
     .j-stack .j-work {
-      /* Open the inset at its real aspect ratio under the Agent plate. */
-      --fold: 0;
-      --hinge: 53.5% top;
-      --wait: 535ms;
-      --j-open: 365ms;
+      /* Unroll the selected tool from just below its tabs. */
+      --fold: 0.96 0.76;
+      --shut: inset(0 0 100% round 14px);
+      --hinge: center top;
+      --wait: 310ms;
+      --j-open: 425ms;
       --j-close: 205ms;
     }
   }
@@ -464,7 +441,7 @@
     .j-tabs {
       animation: none;
       transform-origin: center bottom;
-      transition: scale 305ms var(--j-rise) 540ms;
+      transition: scale 305ms var(--j-rise) 180ms;
       @starting-style {
         scale: 0.96 0;
       }

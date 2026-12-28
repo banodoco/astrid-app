@@ -250,10 +250,7 @@
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid {
     background: none;
   }
-  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:after {
-    opacity: 0;
-  }
-  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy > * {
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy > :not(.j-sheet) {
     opacity: 0;
     pointer-events: none;
   }
@@ -314,8 +311,8 @@
     transform: skewX(-18deg);
     width: 73%;
     left: 17%;
-    top: 37.5%;
-    height: 8%;
+    top: 64.65%;
+    height: 13.5%;
     font-size: 10px;
     padding: 2px;
     box-shadow:
@@ -323,7 +320,7 @@
       0 6px 12px #160a0033;
   }
   .j-runtime {
-    top: 47.1%;
+    top: 81.5%;
     width: 75%;
     left: 18%;
     white-space: nowrap;
@@ -340,7 +337,8 @@
     height: 14px;
   }
   .j-stack[data-example] .j-work {
-    inset: 58% 0 0;
+    inset: auto 0 calc(100% + 2cqh);
+    height: 40cqh;
     width: 100%;
   }
   .j-window {
@@ -508,19 +506,19 @@
 @media (max-width: 1099px) {
   .j-stack .j-label {
     transform: translateY(-50%);
-    top: calc(8.5% + var(--i) * 11%);
+    top: 71.4%;
   }
   .j-stack .j-label:first-child {
-    top: 9%;
+    top: 15%;
   }
   .j-stack .j-label:nth-child(2) {
-    top: 20%;
+    top: 34%;
   }
   .j-stack .j-label:nth-child(3) {
-    top: 30.7%;
+    top: 53%;
   }
   .j-stack .j-label:nth-child(5) {
-    top: 51.1%;
+    top: 88.25%;
   }
 
   /* Only the two recessed plates leave a gap beyond the dot. */
@@ -549,20 +547,9 @@
     }
   }
 }
-@media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
-  /* Follow the editor up instead of chopping off the bottom row at the
-     trigger. The grid already owns its own stacking context. */
-  .astrid-public-site[data-journey] .astrid-landing-grid {
-    clip-path: inset(0 -48px 0);
-    transition: clip-path 780ms var(--j-ease);
-  }
-}
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site[data-journey][data-audience] .astrid-editor-surfaces {
     transition: transform 840ms var(--j-ease);
-  }
-  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy > * {
-    transition: opacity 220ms ease-out;
   }
   .astrid-public-site[data-journey='2'][data-journey-step='0'][data-journey-settled='false']
     .astrid-surface.astrid-timeline-surface {
@@ -834,7 +821,9 @@
    only the first column holds the layers. Its result spans the other column. */
 .j-stage .j-stack {
   position: absolute;
-  inset: 0;
+  inset: auto auto 0 0;
+  width: var(--j-stack-width, 100%);
+  height: var(--j-stack-height, 100%);
 }
 
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-player-surface {
@@ -851,6 +840,15 @@
   }
 }
 @media (width < 1100px) {
+  /* The selected tool opens directly below its tabs. Keep the editor at
+     the centre of the screen and let the launcher sit on its last plate. */
+  .j-stage .j-illustration {
+    --j-stack-height: 58%;
+  }
+  .j-stage .j-stack .j-runtime {
+    padding-right: max(4px, 54px - 7cqw);
+  }
+
   /* Keep type upright on the sloping surface. The LTX connector takes
     the place of the last tab when the model is installed. */
   .astrid-public-site[data-journey='2'][data-audience]
@@ -933,9 +931,12 @@
     }
   }
   @container illustration (width >= 430px) and (aspect-ratio >= 3/2) {
-    .j-stage .j-stack {
-      width: 53%;
-      height: 178%;
+    .j-stage .j-illustration {
+      --j-stack-height: 100%;
+      --j-stack-width: 53%;
+    }
+    .j-stage .j-stack .j-runtime {
+      padding-right: 2px;
     }
     .j-stage .j-stack .j-label {
       font-size: clamp(9px, 1.9cqw, 11px);

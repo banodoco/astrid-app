@@ -5,7 +5,7 @@ import type { Section } from './JourneyContext';
 // the actual layout boxes (including the different Agent and phone layouts).
 type Pose = [x: number, y: number, w: number, h: number, pitch: number];
 function targets(section: Section, compact: boolean, height: number): Record<string, Pose> {
-  const player: Pose = compact ? [0.53, 0.09, 0.58, 0.228, 55] : [0.395, 0.174, 0.465, 0.37, 52];
+  const player: Pose = compact ? [0.53, 0.15, 0.58, 0.39, 55] : [0.395, 0.174, 0.465, 0.37, 52];
   if (section !== 2) {
     // Fold the real plates behind the film. On the way back, they fan
     // out from inside the very same strip, even after a direction change.
@@ -33,11 +33,11 @@ function targets(section: Section, compact: boolean, height: number): Record<str
   }
   return {
     player,
-    inspector: compact ? [0.53, 0.2, 0.64, 0.139, 51] : [0.395, 0.366, 0.52, 0.2, 55],
-    timeline: compact ? [0.53, 0.307, 0.71, 0.17, 52] : [0.395, 0.525, 0.56, 0.26, 54],
+    inspector: compact ? [0.53, 0.34, 0.64, 0.24, 51] : [0.395, 0.366, 0.52, 0.2, 55],
+    timeline: compact ? [0.53, 0.53, 0.71, 0.29, 52] : [0.395, 0.525, 0.56, 0.26, 54],
     // This plate is the actual Agent chat surface. Its flat legend lives
     // above it so that type remains crisp even from the 52px launcher.
-    chat: compact ? [0.535, 0.415, 0.73, 0.078, 0] : [0.4, 0.675, 0.58, 0.104, 0],
+    chat: compact ? [0.535, 0.714, 0.73, 0.135, 0] : [0.4, 0.675, 0.58, 0.104, 0],
   };
 }
 
@@ -127,14 +127,13 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
     const frame = host.querySelector<HTMLElement>('.j-stage');
     const assembly = host.querySelector<HTMLElement>('.astrid-editor-surfaces');
     if (!frame || !assembly) return;
-    const layout = (section === 2 && frame.querySelector<HTMLElement>('.j-stack')) || frame;
     const surfaces = Array.from(assembly.querySelectorAll<HTMLElement>('.astrid-surface'));
     let previous:
       { width: number; height: number; top: number; viewport: number; stripHeight: number } | undefined;
     const sameSize = () =>
       previous &&
-      layout.offsetWidth === previous.width &&
-      layout.offsetHeight === previous.height &&
+      frame.offsetWidth === previous.width &&
+      frame.offsetHeight === previous.height &&
       window.innerWidth === previous.viewport;
     let refit = 0;
     function position() {
@@ -142,8 +141,17 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       const compact = window.innerWidth < 1100;
       const origin = relativeOffset(assembly, host);
       const box = relativeOffset(frame, host);
-      const width = layout.offsetWidth,
-        height = layout.offsetHeight;
+      const stageWidth = frame.offsetWidth,
+        stageHeight = frame.offsetHeight;
+      // Use the same footprint for the hidden preview on the way out and
+      // back, including a direct link to a later chapter or a rotation.
+      const style = compact && frame.firstElementChild ? getComputedStyle(frame.firstElementChild) : null;
+      const stackWidth =
+        stageWidth * (parseFloat(style?.getPropertyValue('--j-stack-width') ?? '') / 100 || 1);
+      const stackHeight =
+        stageHeight * (parseFloat(style?.getPropertyValue('--j-stack-height') ?? '') / 100 || 1);
+      const width = section === 2 ? stackWidth : stageWidth;
+      const height = section === 2 ? stackHeight : stageHeight;
       const poses = targets(section, compact, height);
       // Measure every surface before touching any styles. Alternating these
       // reads with writes forces layout in the middle of the panel transition.
@@ -164,22 +172,21 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         // from that edge, including the angle of the stack.
         const topAligned = name === 'timeline' && window.innerWidth <= 640;
         const projected = topAligned ? height * h * Math.cos((pitch * Math.PI) / 180) : surface.offsetHeight;
-        const dy = box.y - origin.y + height * y - surface.offsetTop - projected / 2;
-        const sy = (height * h) / surface.offsetHeight;
-        const sx =
-          name === 'player' && compact && width > 480
-            ? Math.min((width * w) / surface.offsetWidth, sy * 1.65)
-            : (width * w) / surface.offsetWidth;
+        const dy = box.y - origin.y + (stageHeight - height) + height * y - surface.offsetTop - projected / 2;
+        const preview = name === 'player';
+        const sy = ((preview ? stackHeight : height) * h) / surface.offsetHeight;
+        const scale = ((preview ? stackWidth : width) * w) / surface.offsetWidth;
+        const sx = preview && compact && stackWidth > 480 ? Math.min(scale, sy * 1.65) : scale;
         const vertical = sy * Math.cos((pitch * Math.PI) / 180);
-        if (section === 2 && sx > 0 && vertical > 0) {
-          if (name === 'player') {
+        if (sx > 0 && vertical > 0) {
+          if (preview) {
             // Swap the two panel scales on the film. On every frame of
             // the pull their products are then equal in X and Y, not
             // just at rest. A separate uniform zoom controls its size.
             const fit = Math.min(sx, vertical * 1.35);
             previewFit = { axes: `${vertical} ${sx}`, zoom: fit / (sx * vertical) };
           }
-          if (name === 'inspector' && compact) {
+          if (section === 2 && name === 'inspector' && compact) {
             const phone = window.innerWidth <= 640;
             const tx = phone ? sx : (width * w) / 500;
             const ty = phone ? vertical : (vertical * surface.offsetHeight) / 44;
@@ -210,8 +217,18 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           // Compensate the film frames for the remaining unequal scales.
           if (Math.abs(vertical / sx - 1) > 0.02) stripFit = vertical / sx;
           // Fit the two row heights before the panels start to move.
-          const sources = rowHeight(targets(3, compact, height).timeline, width, height, surface.offsetWidth);
-          const edit = rowHeight(targets(4, compact, height).timeline, width, height, surface.offsetWidth);
+          const sources = rowHeight(
+            targets(3, compact, stageHeight).timeline,
+            stageWidth,
+            stageHeight,
+            surface.offsetWidth,
+          );
+          const edit = rowHeight(
+            targets(4, compact, stageHeight).timeline,
+            stageWidth,
+            stageHeight,
+            surface.offsetWidth,
+          );
           setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));
         }
         const angle =
@@ -242,7 +259,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           refit = requestAnimationFrame(() => host.removeAttribute('data-journey-refit'));
         });
       }
-      previous = { width, height, top, viewport: window.innerWidth, stripHeight };
+      previous = { width: stageWidth, height: stageHeight, top, viewport: window.innerWidth, stripHeight };
       if (strip) keepStripInPlace(lastStrip.current, strip);
       lastStrip.current = strip;
       for (const [surface, transform] of positions) {
@@ -264,7 +281,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       }
     }
     const observer = new ResizeObserver(position);
-    [host, frame, layout, assembly, ...surfaces].forEach((el) => observer.observe(el));
+    [host, frame, assembly, ...surfaces].forEach((el) => observer.observe(el));
     // At its minimum height the stage can move inside a tall, pinned grid
     // without changing size. Leave actual resizes to the observer so the
     // timeline can finish fitting its rows before transitions return.

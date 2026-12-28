@@ -2245,6 +2245,73 @@ test('the five lake previews survive missing stills and recover on return', asyn
   await expect(shots.locator('img[src$="lake-02-wide.webp?retry=2"]')).toHaveCount(1);
 });
 
+test('one sheet and one next arrow stay in place as the opening changes both ways', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const result = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const site = document.querySelector<HTMLElement>('.astrid-public-site')!;
+    const grid = site.querySelector('.astrid-landing-grid')!;
+    const ink = Array.from(site.querySelectorAll('.j-sheet, .j-note'));
+    const rule = site.querySelector('.j-page-rule')!;
+    const arrow = site.querySelector('.j-page-links a:last-child')!;
+    const edge = rule.getBoundingClientRect().top;
+    const pin = arrow.getBoundingClientRect();
+    let drift = 0,
+      uncovered = 0,
+      overlap = 0;
+    const chapters = [];
+    const sample = () => {
+      const paper = getComputedStyle(grid, '::after');
+      const bottom = grid.getBoundingClientRect().bottom;
+      const button = arrow.getBoundingClientRect();
+      if (paper.opacity !== '1' || paper.visibility === 'hidden' || paper.display === 'none')
+        throw Error('The paper disappeared');
+      drift = Math.max(
+        drift,
+        Math.abs(bottom - parseFloat(paper.height) - edge),
+        Math.abs(rule.getBoundingClientRect().top - edge),
+        Math.abs(button.left - pin.left),
+        Math.abs(button.top - pin.top),
+      );
+      // The visible parts of both groups of type must fill one sheet.
+      // An incoming paragraph should never collide with the previous one.
+      const pieces = ink
+        .filter((el) => getComputedStyle(el).visibility === 'visible')
+        .map((el) => el.getBoundingClientRect())
+        .filter((box) => box.bottom > edge && box.top < bottom)
+        .sort((a, b) => a.top - b.top);
+      let cursor = edge;
+      for (const box of pieces) {
+        overlap = Math.max(overlap, cursor - Math.max(box.top, edge));
+        uncovered = Math.max(uncovered, box.top - cursor);
+        cursor = Math.max(cursor, box.bottom);
+      }
+      uncovered = Math.max(uncovered, bottom - cursor);
+    };
+    sample();
+    for (const target of ['extend', 'generate', 'extend', 'tour-start']) {
+      document.getElementById(target)!.scrollIntoView({ behavior: 'instant' });
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        sample();
+      } while (performance.now() - start < 660);
+      chapters.push(site.dataset.journey);
+    }
+    return { connected: arrow.isConnected && rule.isConnected, drift, uncovered, overlap, chapters };
+  });
+  expect(result.connected).toBe(true);
+  expect(result.chapters).toEqual(['2', '3', '2', '1']);
+  expect(result.drift).toBeLessThan(1.5);
+  expect(result.uncovered).toBeLessThan(2);
+  expect(result.overlap).toBeLessThan(2);
+});
+
 test('the example, the floating conversation and the chapter note share a steady mobile layout', async ({
   page,
 }) => {
@@ -2272,7 +2339,7 @@ test('the example, the floating conversation and the chapter note share a steady
       const stage = rect('.j-stage'),
         bar = rect('.j-page-rule'),
         icon = rect('.j-chat-heading'),
-        example = rect(chapter.id === 'extend' ? '.j-window' : '.astrid-timeline-surface'),
+        example = rect(chapter.id === 'extend' ? '.j-runtime' : '.astrid-timeline-surface'),
         title = bounds('h2'),
         description = bounds('.j-deck');
       const detail = rect(
@@ -2327,6 +2394,18 @@ test('the example, the floating conversation and the chapter note share a steady
   await expect(site).toHaveAttribute('data-journey', '2');
   const initial = await verify('extend');
   expect(initial.button).toBe(still.button);
+  expect(initial.line).toBe(still.line);
+  const stack = page.locator('.j-stack');
+  const parked = await stack.boundingBox();
+  for (const tool of ['3D view', 'Beat-sync', 'New model']) {
+    await page.getByRole('tab', { name: tool }).click();
+    const tabs = await page.locator('.j-tabs').boundingBox();
+    const window = await page.locator('.j-window').boundingBox();
+    expect(window!.y).toBeGreaterThanOrEqual(tabs!.y + tabs!.height - 1);
+    expect(window!.y + window!.height).toBeLessThanOrEqual(parked!.y + 1);
+    expect(await stack.boundingBox()).toEqual(parked);
+  }
+  expect(Math.abs(parked!.y + parked!.height / 2 - 844 / 2)).toBeLessThan(24);
   await page.setViewportSize({ width: 320, height: 568 });
   await go(page, 'generate', 3);
   await verify('generate');

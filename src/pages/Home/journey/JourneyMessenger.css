@@ -416,6 +416,13 @@
       --chat-bottom: calc(var(--j-foot) + 9px);
     }
   }
+  /* Rest on the rim of a wide, shallow example. Keep the end of the
+     waveform in sight without detaching the launcher from the editor. */
+  @media (min-width: 540px) and (max-height: 565px) {
+    .j-messenger-pin {
+      --chat-right: max(1px, (100% - var(--j-width)) / 2 - 20px);
+    }
+  }
   .astrid-public-site[data-journey][data-reading] .j-messenger-pin {
     --chat-height: min(60dvh, var(--j-window) - var(--chat-bottom) - var(--j-safe-top) - 6px);
     --chat-bottom: calc(var(--j-foot) + 12px);

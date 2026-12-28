@@ -808,25 +808,27 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 </span>
               </a>
             </div>
-            <nav className="astrid-audience-switch" aria-label="Explore Astrid">
-              {AUDIENCE_CHOICES.map(({ audience, label }) => (
-                <button
-                  key={audience}
-                  type="button"
-                  data-audience={audience}
-                  aria-label={label}
-                  aria-pressed={state.audience === audience}
-                  onClick={() => updateState({ audience })}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
-            <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
-            <div className="astrid-hero-detail">
-              <HeroSubtitle audience={state.audience} phone={environment.phone} onSwitch={(audience) => updateState({ audience })} />
-              <div className="astrid-hero-actions">
-                <PublicAstridHeroCta active={visualActive} />
+            <div className="j-sheet">
+              <nav className="astrid-audience-switch" aria-label="Explore Astrid">
+                {AUDIENCE_CHOICES.map(({ audience, label }) => (
+                  <button
+                    key={audience}
+                    type="button"
+                    data-audience={audience}
+                    aria-label={label}
+                    aria-pressed={state.audience === audience}
+                    onClick={() => updateState({ audience })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
+              <div className="astrid-hero-detail">
+                <HeroSubtitle audience={state.audience} phone={environment.phone} onSwitch={(audience) => updateState({ audience })} />
+                <div className="astrid-hero-actions">
+                  <PublicAstridHeroCta active={visualActive} />
+                </div>
               </div>
             </div>
             <div className="astrid-hero-note">

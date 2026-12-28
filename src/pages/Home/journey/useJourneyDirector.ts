@@ -127,7 +127,10 @@ export function useJourneyDirector(
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function read() {
       frame = 0;
-      if (!tops.length && current.current === 1 && !location.hash && !window.scrollY) return;
+      if (!tops.length && current.current === 1 && !location.hash && !window.scrollY) {
+        lastRead = 0;
+        return;
+      }
       const resized = tops.length > 0 && viewportChanged();
       // WebKit can report the new innerHeight one frame before it updates
       // svh. Never choose a chapter against that intermediate layout.
@@ -167,7 +170,7 @@ export function useJourneyDirector(
         sky = (2 + t * t * (3 - 2 * t)) / 3;
       }
       if (phone && playhead) {
-        const read = readingPosition(tops, y, height);
+        const read = readingPosition(tops, y, height, heroOverflow);
         if (read !== lastRead) {
           // A link travels to its mark. A moving finger owns the very
           // next pixel, even while a previous link is still travelling.
@@ -176,7 +179,7 @@ export function useJourneyDirector(
             !resized &&
             lastRead !== undefined &&
             Math.abs(read - lastRead) > 1 &&
-            tops.some((top) => Math.abs(top - y) < 1);
+            (Math.abs(y) < 1 || tops.some((top) => Math.abs(top - y) < 1));
           playhead.toggleAttribute('data-jump', jump);
           playhead.style.setProperty('--read', read + '%');
           lastRead = read;

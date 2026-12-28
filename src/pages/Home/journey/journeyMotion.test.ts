@@ -9,10 +9,15 @@ describe('chapter choreography', () => {
     expect(sectionAt([427, 427, 427, 427], 427, 760, false, 1)).toBe(1);
     expect(sectionAt([0, 0, 0, 0], 0, 844, true, 4)).toBe(4);
   });
-  it('tracks the three reading positions and stops when the whole sheet lifts', () => {
+  it('tracks the opening and all three examples and stops when the whole sheet lifts', () => {
     const anchors = [220, 1120, 2020, 3820];
     const sample = (y: number) => readingPosition(anchors, y, 1000);
-    expect(sample(110)).toBe(25);
+    expect(sample(-20)).toBe(0);
+    expect(sample(0)).toBe(0);
+    expect(sample(110)).toBe(12.5);
+    expect(sample(220)).toBe(25);
+    expect(readingPosition(anchors, 75, 1000, 100)).toBe(0);
+    expect(readingPosition(anchors, 160, 1000, 100)).toBe(12.5);
     expect(sample(670)).toBe(37.5);
     expect(sample(1120)).toBe(50);
     expect(sample(2020)).toBe(75);

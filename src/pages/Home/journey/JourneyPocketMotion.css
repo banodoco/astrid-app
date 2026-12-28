@@ -49,95 +49,65 @@
     --shut: inset(0 0 100% round 14px);
   }
 
-  /* Turn the printed words about an axis inside their own boxes. */
-  .j-story {
-    --turn: 1;
+  /* Park the next note below the paper and the previous one above.
+     Both edges then reverse from the current pixel, even in browsers
+     without @starting-style or transitions from display: none. */
+  .astrid-public-site[data-journey] {
+    --j-page-turn: 445ms cubic-bezier(0.44, 0, 0.18, 1);
+    --j-ink-shift: translate var(--j-page-turn), clip-path var(--j-page-turn);
   }
-  [data-journey-direction='up'] .j-story {
-    --turn: -1;
+  .astrid-public-site:not([data-reading]) .j-chapter[data-present='false'] > .j-page-range {
+    display: block;
+    visibility: hidden;
   }
-  /* Only retain the last chapter, even if three stops are crossed
-     before its lines finish travelling. */
+  .j-chapter[data-present='false'] .j-copy,
+  .j-chapter[data-present='false'] .j-copy * {
+    pointer-events: none;
+  }
+  .j-chapter[data-present='false']:not([data-held]) .j-copy > :not(.j-note) {
+    display: none;
+  }
+  .j-sheet,
+  .j-story .j-note {
+    translate: 0 0;
+    clip-path: inset(0 -8px);
+    visibility: visible;
+    transition: var(--j-ink-shift);
+  }
+  .j-chapter[data-present='false'] .j-note {
+    visibility: hidden;
+    translate: 0 100%;
+    clip-path: inset(0 -8px 100%);
+    transition: none;
+  }
+  .j-chapter[data-present='false']:has(~ [data-present='true']) .j-note,
+  .astrid-public-site[data-journey]:not([data-journey='1']) .j-sheet {
+    translate: 0 -100%;
+    clip-path: inset(100% -8px 0);
+  }
+  /* Only the last page may leave, even on a quick multi-chapter flick. */
   :is(
       [data-journey-from='2'] #extend,
       [data-journey-from='3'] #generate,
       :is([data-journey-from='4'], [data-journey-from='5']) #edit
     )[data-present='false']
-    > .j-page-range {
-    transition: display var(--j-retain, 480ms) allow-discrete;
+    .j-note,
+  .astrid-public-site[data-journey]:not([data-journey='1']) .j-sheet {
+    transition:
+      var(--j-ink-shift),
+      visibility 0s 445ms;
   }
-  .j-chapter[data-present='false'] .j-copy {
-    z-index: 1;
-    pointer-events: none;
+  /* The day/night wipe already includes the old and new ink. */
+  :root[data-journey-exposure] .j-story .j-chapter .j-note,
+  [data-reading] .j-story .j-note {
+    transition: none !important;
   }
-  .j-chapter[data-present='false'] .j-copy * {
-    pointer-events: none;
-  }
-  .j-chapter[data-present='false'] .j-copy > :not(.j-note),
-  [data-journey]:not([data-journey='1'])
-    .j-chapter[data-present='false']
-    .j-eyebrow
-    > :is(:first-child, .j-slash),
-  [data-journey]:not([data-journey='1']) .j-chapter[data-present='false'] .j-note:before {
-    visibility: hidden;
-  }
-  /* The zero, slash and two links stay put. Keep both lines of the
-     heading together and turn the paragraph at the same instant, even
-     when the incoming description wraps onto an extra line. */
-  .j-note .j-digit {
-    --j-roll: 300ms cubic-bezier(0.55, 0, 0.21, 1);
-  }
-  .j-note .j-tag {
-    --j-roll: 350ms cubic-bezier(0.6, 0, 0.24, 1);
-  }
-  .j-note :is(h2, .j-deck) {
-    --j-roll: 440ms cubic-bezier(0.66, 0, 0.25, 1);
-  }
-
-  /* Keep the same hidden angle on both faces. A reversal shortens both
-     turns together. Changing the pivot sets the direction without
-     sending a partly turned face back through its readable side. */
-  .j-note :is(.j-digit, .j-tag, h2, .j-deck) {
-    backface-visibility: hidden;
-    transform-origin: center calc(50% + 24% * var(--turn));
-    transition: transform var(--j-roll);
-    transform: rotateX(0deg);
-    @starting-style {
-      transform: rotateX(180deg);
-    }
-  }
-  [data-journey]:not([data-journey='1'])
-    .j-chapter[data-present='false']
-    .j-note
-    :is(.j-digit, .j-tag, h2, .j-deck) {
-    transform-origin: center calc(50% - 24% * var(--turn));
-    transform: rotateX(180deg);
-  }
-  /* The incoming paper carries its own text through the first pull and
-     the single exposure that changes the ink. Never reveal it twice. */
-  :root[data-journey-exposure] .j-note :is(.j-digit, .j-tag, h2, .j-deck),
-  [data-journey-from='1'] .j-note :is(.j-digit, .j-tag, h2, .j-deck) {
-    transition: none;
-  }
-  [data-journey-from='1'] .j-story .j-note {
-    transition: translate 480ms var(--j-rise) 220ms;
-    translate: 0 0;
-    @starting-style {
-      translate: 0 var(--j-foot);
-    }
-  }
-  [data-journey='1'] .j-story {
-    --j-retain: 210ms;
-  }
-  [data-journey='1'] .j-story .j-note {
-    transition: translate var(--j-retain) cubic-bezier(0.44, 0, 0.63, 0.53);
-    translate: 0 var(--j-foot);
-  }
+  /* Slide up from behind Next after the opening action clears the corner. */
   .j-page-links a:first-of-type {
     transition:
-      translate 320ms var(--j-rise),
-      scale 300ms var(--j-rise),
-      visibility 0s;
+      translate 300ms var(--j-rise) 150ms,
+      scale 280ms var(--j-rise) 150ms,
+      visibility 0s 150ms;
   }
   [data-journey='1'] .j-page-links a:first-of-type {
     translate: 75% 0;

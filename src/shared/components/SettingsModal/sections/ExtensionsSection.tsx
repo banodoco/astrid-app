@@ -1644,6 +1644,11 @@ function loadUnresolvedCommit(): PackManagementCommit | null {
       || !isStringList(value.selected) || !isStringList(value.declined)
       || !identities || typeof identities !== "object" || Array.isArray(identities)
       || !Object.values(identities).every((identity) => typeof identity === "string")
+      || value.selected.some((id) => (value.declined as string[]).includes(id))
+      || new Set([...value.selected, ...(value.declined as string[])]).size
+        !== Object.keys(identities).length
+      || !Object.keys(identities).every((id) =>
+        (value.selected as string[]).includes(id) || (value.declined as string[]).includes(id))
     ) {
       return null;
     }
@@ -1658,6 +1663,24 @@ function loadUnresolvedCommit(): PackManagementCommit | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The complete, disjoint decision a reviewed offer requires: every offered companion is confirmed
+ * (selected) or declined, none is both, and the staged identities cover exactly those ids. The
+ * selection also holds installed hosts and unrelated packs, which are not part of the offer and
+ * are never sent in a commit; an offered companion left unchecked is declined here, not before.
+ */
+function reviewedDecision(
+  preview: PackManagementPreview,
+  selected: readonly string[],
+): Pick<PackManagementCommit, "selected" | "declined" | "identities"> {
+  const confirmed = preview.offered.filter((id) => selected.includes(id));
+  return {
+    selected: confirmed,
+    declined: preview.offered.filter((id) => !confirmed.includes(id)),
+    identities: Object.fromEntries(preview.offered.map((id) => [id, preview.identities[id]])),
+  };
 }
 
 function saveUnresolvedCommit(commit: PackManagementCommit): void {
@@ -1817,9 +1840,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
     if (!view || !preview || !attemptId) return;
     void runCommit({
       revision: view.revision,
-      selected: [...selected],
-      declined: [...declined],
-      identities: preview.identities,
+      ...reviewedDecision(preview, selected),
       review: preview.review,
       attemptId,
     });

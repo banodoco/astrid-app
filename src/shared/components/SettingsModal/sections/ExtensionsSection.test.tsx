@@ -3892,6 +3892,69 @@ describe("ExtensionsSection pack management", () => {
     expect(client.commitPackManagement).not.toHaveBeenCalled();
   });
 
+  it("sends the complete disjoint decision for the offer and never the hosts or unrelated packs", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({
+        packs: [
+          CALLER_PACK,
+          makePack({ pack_id: "unrelated", installed: true }),
+          makePack({ pack_id: "nkd", installed: true }),
+          EXTENSION_PACK,
+        ],
+      })),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+      commitPackManagement: vi.fn().mockResolvedValue({
+        attempt_id: "a".repeat(32), preview_revision: 7, revision: 8, transaction_id: "tx", changed_ids: [], replayed: false,
+      }),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    // Every installed pack starts selected; an untouched unchecked choice is undecided.
+    for (const id of ["steerable_motion", "unrelated", "nkd"]) {
+      expect(await screen.findByRole("checkbox", { name: `Include ${id}` })).toBeChecked();
+    }
+    expect(screen.getByRole("checkbox", { name: "Include ramp" })).not.toBeChecked();
+
+    // Unchecking an installed companion is not a recorded decline.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include nkd" }));
+    fireEvent.click(screen.getByRole("button", { name: /Preview changes/ }));
+    await waitFor(() => expect(client.previewPackManagement).toHaveBeenCalledWith({
+      revision: 7, selected: ["steerable_motion", "unrelated"], declined: [],
+    }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+    await waitFor(() => expect(client.commitPackManagement).toHaveBeenCalledTimes(1));
+    const sent = vi.mocked(client.commitPackManagement).mock.calls[0][0];
+    expect(sent.selected).toEqual([]);
+    expect(sent.declined).toEqual(["nkd", "ramp"]);
+    expect(sent.identities).toEqual(PREVIEW.identities);
+  });
+
+  it("confirms a checked offered companion and declines only the rest of the offer", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(
+        makeView({ packs: [CALLER_PACK, makePack({ pack_id: "nkd", installed: true }), EXTENSION_PACK] }),
+      ),
+      previewPackManagement: vi.fn().mockResolvedValue(PREVIEW),
+      commitPackManagement: vi.fn().mockResolvedValue({
+        attempt_id: "a".repeat(32), preview_revision: 7, revision: 8, transaction_id: "tx", changed_ids: [], replayed: false,
+      }),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Include ramp" }));
+    fireEvent.click(screen.getByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+
+    await waitFor(() => expect(client.commitPackManagement).toHaveBeenCalledTimes(1));
+    const sent = vi.mocked(client.commitPackManagement).mock.calls[0][0];
+    expect(sent.selected).toEqual(["nkd", "ramp"]);
+    expect(sent.declined).toEqual([]);
+    expect(sent.identities).toEqual(PREVIEW.identities);
+  });
+
   it("cancels the preview without mutating", async () => {
     const client = makePackClient({
       readPackManagementView: vi.fn().mockResolvedValue(makeView({ packs: [makePack({ pack_id: "nkd", installed: true })] })),

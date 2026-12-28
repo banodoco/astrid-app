@@ -180,7 +180,11 @@ async function witness(page: Page, format: Format): Promise<Witness> {
     // Either CR-5's still fallback, or the notice for a copy this engine already refused.
     const still = page.locator('[data-testid="clip-copy-middle-still"] img');
     if (await still.count() === 0) return { state, videos, stillWidth: 0, decoded: false, frames: [] };
-    await page.getByText('Preview in Chrome or Firefox').waitFor();
+    // The still is CR-5 keeping this candidate away from an engine it was not proved in, and it
+    // names the browser that proxy needs: the HEVC-alpha MOV copy points at Safari off WebKit
+    // (`TimelineRenderer.rendered.test.tsx`, "keeps the middle still and names Safari"), the
+    // VP9-alpha WebM copy at Chrome and Firefox inside it.
+    await page.getByText(format === 'mov' ? 'Preview in Safari' : 'Preview in Chrome or Firefox').waitFor();
     await page.waitForFunction(() => (document.querySelector('[data-testid="clip-copy-middle-still"] img') as HTMLImageElement)?.naturalWidth === 960);
     return { state, videos, stillWidth: 960, decoded: false, frames: [] };
   }

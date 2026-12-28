@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { createServer, type Server } from 'node:http';
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -59,24 +60,132 @@ async function mediaFixtures() {
   await copyFile(path.join(fixtures, 'clip-copy-contact-sheet.png'), path.join(root, 'sheet.png'));
 }
 
+/** One ISO base media box: its four-character type, the offset of its payload and that payload. */
+type Box = { type: string; start: number; body: Buffer };
+
 /**
- * The sample-entry formats of the first `stsd` box. Apple's HEVC-with-alpha keeps the picture and
- * its alpha in one `hvc1` sample entry and marks the alpha with an `almo` (alpha mode) box inside
- * it, so the genuine file's layout is that entry plus that box; a libx265/ffmpeg MOV has neither.
+ * The boxes nested in `bytes[start, end)`. A box counts only when its own size field stays inside
+ * its parent, so a `stsd`- or `almo`-looking byte run inside a payload is never read as a box.
  */
-function sampleEntries(bytes: Buffer): string[] {
-  const at = bytes.indexOf('stsd');
-  if (at < 0) return [];
-  const count = bytes.readUInt32BE(at + 8);
-  const entries: string[] = [];
-  let cursor = at + 12;
-  for (let index = 0; index < count && cursor + 8 <= bytes.length; index += 1) {
-    const size = bytes.readUInt32BE(cursor);
-    if (size < 8 || cursor + size > bytes.length) break;
-    entries.push(bytes.toString('ascii', cursor + 4, cursor + 8));
+function childBoxes(bytes: Buffer, start: number, end: number): Box[] {
+  const boxes: Box[] = [];
+  let cursor = start;
+  while (cursor + 8 <= end) {
+    let size = bytes.readUInt32BE(cursor);
+    let header = 8;
+    if (size === 1) {
+      if (cursor + 16 > end) break;
+      size = Number(bytes.readBigUInt64BE(cursor + 8));
+      header = 16;
+    } else if (size === 0) {
+      size = end - cursor;
+    }
+    if (size < header || cursor + size > end) break;
+    boxes.push({ type: bytes.toString('latin1', cursor + 4, cursor + 8), start: cursor + header, body: bytes.subarray(cursor + header, cursor + size) });
     cursor += size;
   }
-  return entries;
+  return boxes;
+}
+
+/** The first box of each type along a container path, e.g. `moov/trak/mdia/minf/stbl/stsd`. */
+function boxAt(bytes: Buffer, path: string[]): Box | undefined {
+  let scope = childBoxes(bytes, 0, bytes.length);
+  let found: Box | undefined;
+  for (const type of path) {
+    found = scope.find((box) => box.type === type);
+    if (!found) return undefined;
+    scope = childBoxes(found.body, 0, found.body.length);
+  }
+  return found;
+}
+
+/** A visual sample entry's fixed fields come before the boxes nested inside it. */
+const VISUAL_SAMPLE_ENTRY_HEADER = 78;
+
+/**
+ * The sample entries of the `stsd` box inside `moov/trak/mdia/minf/stbl`, each with the boxes
+ * nested in it. Apple's HEVC-with-alpha keeps the picture and its alpha in one `hvc1` sample entry
+ * and marks the alpha with an `almo` (alpha mode) box inside it, so the genuine file's layout is
+ * that entry plus that box; a libx265/ffmpeg MOV has neither.
+ */
+function sampleEntries(bytes: Buffer): { type: string; children: Box[] }[] {
+  const stsd = boxAt(bytes, ['moov', 'trak', 'mdia', 'minf', 'stbl', 'stsd']);
+  if (!stsd) return [];
+  return childBoxes(stsd.body, 8, stsd.body.length).map((entry) => ({
+    type: entry.type,
+    children: childBoxes(entry.body, VISUAL_SAMPLE_ENTRY_HEADER, entry.body.length),
+  }));
+}
+
+/** The accepted bytes of the committed VideoToolbox alpha proxy, as recorded on astrid-dev#4080. */
+const ACCEPTED_SHA256 = '7a249cedd67cc346e8a72f04b4bf093be47eb4f78f4e455ee54961fe3b5481aa';
+
+type HevcAlphaGuard = {
+  sha256: string;
+  sampleEntry: string | null;
+  alphaMode: boolean;
+  codedPictures: Record<number, number>;
+};
+
+/**
+ * What the committed MOV proves about its own bytes, with no browser: the digest of the accepted
+ * fixture, the HEVC sample entry reached through the real box tree, the `almo` alpha-mode box
+ * nested inside that entry, and the coded pictures of each HEVC `nuh_layer_id` — layer 0 the
+ * picture, layer 1 its alpha auxiliary picture. An opaque `hvc1` file, or one whose `almo` bytes
+ * sit anywhere but inside the entry, fails this even though those tags are present.
+ */
+function hevcAlphaGuard(bytes: Buffer): HevcAlphaGuard {
+  const entry = sampleEntries(bytes).find(({ type }) => type === 'hvc1' || type === 'hev1');
+  const hvcC = entry?.children.find(({ type }) => type === 'hvcC');
+  const stbl = boxAt(bytes, ['moov', 'trak', 'mdia', 'minf', 'stbl']);
+  const stsz = stbl && boxAt(stbl.body, ['stsz']);
+  const stsc = stbl && boxAt(stbl.body, ['stsc']);
+  const stco = stbl && boxAt(stbl.body, ['stco']);
+  const codedPictures: Record<number, number> = {};
+  if (hvcC && stsz && stsc && stco) {
+    const lengthSize = (hvcC.body[21] & 3) + 1;
+    const uniform = stsz.body.readUInt32BE(4);
+    const sampleCount = stsz.body.readUInt32BE(8);
+    const sizes = Array.from({ length: sampleCount }, (_, index) => uniform || stsz.body.readUInt32BE(12 + 4 * index));
+    const runs = Array.from({ length: stsc.body.readUInt32BE(4) }, (_, index) => ({
+      first: stsc.body.readUInt32BE(8 + 12 * index),
+      perChunk: stsc.body.readUInt32BE(12 + 12 * index),
+    }));
+    const chunks = stco.body.readUInt32BE(4);
+    let sample = 0;
+    for (let chunk = 1; chunk <= chunks && sample < sampleCount; chunk += 1) {
+      const run = runs.filter((candidate) => candidate.first <= chunk).at(-1);
+      if (!run) break;
+      let cursor = stco.body.readUInt32BE(8 + 4 * (chunk - 1));
+      for (let index = 0; index < run.perChunk && sample < sampleCount; index += 1, sample += 1) {
+        const end = cursor + sizes[sample];
+        while (cursor + lengthSize <= end) {
+          let length = 0;
+          for (let byte = 0; byte < lengthSize; byte += 1) length = length * 256 + bytes[cursor + byte];
+          cursor += lengthSize;
+          if (length <= 0 || cursor + length > end) break;
+          if (bytes[cursor] >> 1 < 32) {
+            const layer = ((bytes[cursor] & 1) << 5) | ((bytes[cursor + 1] >> 3) & 0x1f);
+            codedPictures[layer] = (codedPictures[layer] ?? 0) + 1;
+          }
+          cursor += length;
+        }
+      }
+    }
+  }
+  return {
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    sampleEntry: entry?.type ?? null,
+    alphaMode: entry?.children.some(({ type }) => type === 'almo') ?? false,
+    codedPictures,
+  };
+}
+
+/** The guard's verdict: only the accepted bytes carry Apple's alpha, entry and layer together. */
+function acceptedHevcAlpha(bytes: Buffer): boolean {
+  const guard = hevcAlphaGuard(bytes);
+  return guard.sha256 === ACCEPTED_SHA256 && guard.sampleEntry === 'hvc1' && guard.alphaMode
+    && (guard.codedPictures[0] ?? 0) > 0 && guard.codedPictures[0] === guard.codedPictures[1];
 }
 
 beforeAll(async () => {
@@ -268,11 +377,83 @@ it(`witnesses the locked alpha proxy formats over a coloured underlay in ${engin
   } finally { await page.close(); }
 });
 
+/** A big-endian ISO base media box: 32-bit size, four-character type, payload. */
+function box(type: string, body: Buffer): Buffer {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(body.length + 8, 0);
+  header.write(type, 4, 'latin1');
+  return Buffer.concat([header, body]);
+}
+
+const u32 = (value: number): Buffer => { const buffer = Buffer.alloc(4); buffer.writeUInt32BE(value, 0); return buffer; };
+
+/** One length-prefixed HEVC NAL unit on `layer`: a coded picture (type 1) with a small payload. */
+function nalUnit(layer: number): Buffer {
+  const unit = Buffer.alloc(6);
+  unit.writeUInt32BE(unit.length - 4, 0);
+  unit[4] = (1 << 1) | ((layer >> 5) & 1);
+  unit[5] = ((layer & 0x1f) << 3) | 1;
+  return unit;
+}
+
+/**
+ * A hand-built opaque `hvc1` clip: the genuine file's sample-entry tag, `almo` bytes parked in a
+ * `free` box outside that entry, and base-layer pictures only, so nothing in it carries alpha.
+ */
+function opaqueHvc1StandIn(): Buffer {
+  const pictures = Buffer.concat([nalUnit(0), nalUnit(0), nalUnit(0)]);
+  const mdat = box('mdat', pictures);
+  const hvcC = box('hvcC', Buffer.concat([Buffer.alloc(21), Buffer.from([0x03, 0x00])]));
+  const hvc1 = box('hvc1', Buffer.concat([Buffer.alloc(VISUAL_SAMPLE_ENTRY_HEADER), hvcC]));
+  const stsd = box('stsd', Buffer.concat([Buffer.alloc(4), u32(1), hvc1]));
+  const stsz = box('stsz', Buffer.concat([Buffer.alloc(4), u32(0), u32(3), u32(pictures.length), u32(pictures.length), u32(pictures.length)]));
+  const stsc = box('stsc', Buffer.concat([Buffer.alloc(4), u32(1), u32(1), u32(3), u32(1)]));
+  const ftyp = box('ftyp', Buffer.from('69736f6d0000020069736f6d69736f32', 'hex'));
+  const stco = box('stco', Buffer.concat([Buffer.alloc(4), u32(1), u32(ftyp.length + 8)]));
+  const stbl = box('stbl', Buffer.concat([stsd, stsz, stsc, stco]));
+  const minf = box('minf', stbl);
+  const mdia = box('mdia', minf);
+  const trak = box('trak', mdia);
+  const unrelated = box('free', Buffer.from('almo'));
+  const moov = box('moov', Buffer.concat([trak, unrelated]));
+  return Buffer.concat([ftyp, mdat, moov]);
+}
+
+/** The byte guard reads the committed file only, so it is evidence about the fixture's bytes and
+ *  never about what a browser decodes. The decoded alpha evidence is the witness above. */
 it(`holds the committed HEVC-alpha MOV to Apple's own alpha sample entry in ${engine}`, async () => {
   const bytes = await readFile(path.join(app, 'src/tools/video-editor/compositions/fixtures/clip-copy-alpha-hevc.mov'));
-  const entries = sampleEntries(bytes);
-  expect(entries, 'the MOV fixture is not HEVC').toContain('hvc1');
-  expect(bytes.includes(Buffer.from('almo')), 'the MOV fixture is not Apple alpha (no almo box)').toBe(true);
+  const guard = hevcAlphaGuard(bytes);
+  expect(guard.sha256, 'the committed MOV is not the accepted fixture bytes').toBe(ACCEPTED_SHA256);
+  expect(guard.sampleEntry, 'the MOV fixture is not HEVC').toBe('hvc1');
+  expect(guard.alphaMode, 'the MOV fixture is not Apple alpha (no almo box inside the hvc1 entry)').toBe(true);
+  expect(guard.codedPictures, 'the MOV fixture carries no alpha auxiliary picture layer').toEqual({ 0: 30, 1: 30 });
+  expect(acceptedHevcAlpha(bytes), 'the accepted fixture must pass its own guard').toBe(true);
+});
+
+it(`refuses an opaque hvc1 stand-in that carries the same tags in ${engine}`, async () => {
+  const accepted = await readFile(path.join(app, 'src/tools/video-editor/compositions/fixtures/clip-copy-alpha-hevc.mov'));
+  const standIn = opaqueHvc1StandIn();
+  // Every tag the substring guard looked for is here: an hvc1 sample entry and `almo` bytes.
+  expect(sampleEntries(standIn).map((entry) => entry.type), 'the stand-in is not tagged hvc1').toContain('hvc1');
+  expect(standIn.includes(Buffer.from('almo')), 'the stand-in carries no almo bytes').toBe(true);
+  // The guard still refuses it: the almo box is not the entry's own and no alpha layer is coded.
+  const refused = hevcAlphaGuard(standIn);
+  expect(refused.alphaMode, "alpha mode is not the entry's own almo box").toBe(false);
+  expect(refused.codedPictures[1] ?? 0, 'the stand-in codes an alpha auxiliary picture layer').toBe(0);
+  expect(acceptedHevcAlpha(standIn), 'an opaque hvc1 stand-in must be refused').toBe(false);
+
+  // A changed payload under the same tags keeps the entry and both layers; only the digest moves.
+  const mdat = childBoxes(accepted, 0, accepted.length).find(({ type }) => type === 'mdat');
+  expect(mdat, 'the accepted fixture has no mdat').toBeDefined();
+  const altered = Buffer.from(accepted);
+  altered[mdat!.start + 6] ^= 0xff; // inside the first sample's first NAL payload, past its length and header
+  const changed = hevcAlphaGuard(altered);
+  expect(changed.sampleEntry, 'the changed payload lost its sample entry').toBe('hvc1');
+  expect(changed.alphaMode, 'the changed payload lost its almo box').toBe(true);
+  expect(changed.codedPictures, 'the changed payload lost its alpha layer').toEqual({ 0: 30, 1: 30 });
+  expect(changed.sha256, 'a changed payload kept the accepted digest').not.toBe(ACCEPTED_SHA256);
+  expect(acceptedHevcAlpha(altered), 'a changed payload must be refused').toBe(false);
 });
 
 it(`captures live, current, stale, never, progress, failure, disabled, blocked and unknown states in ${engine}`, async () => {

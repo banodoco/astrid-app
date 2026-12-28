@@ -21,6 +21,16 @@ const RECORDED_AUTHORITY = Object.freeze({
   runtime_instance_id: 'instance-recorded', runtime_session_id: 'session-recorded',
 });
 
+/**
+ * A recorded authority-bound request as the App sends it: the same route and parameters, with the
+ * daemon's recorded authority replaced by the frozen authority the client was given.
+ */
+function boundToRecordedAuthority(path: string): string {
+  const [route, query = ''] = path.split('?', 2);
+  const params = query.split('&').filter((param) => !param.startsWith('expected_authority='));
+  return `${route}?${[...params, `expected_authority=${encodeURIComponent(JSON.stringify(RECORDED_AUTHORITY))}`].join('&')}`;
+}
+
 /** A WorkspaceClient whose transport answers with `fixture`; `sent` records what the client asked for. */
 function clientAnswering(fixture: RecordedResponse) {
   const sent: { method: string; path: string; headers: Record<string, string>; body: unknown }[] = [];
@@ -85,10 +95,7 @@ describe('generated WorkspaceClient parses real success responses', () => {
 
     const page = await client.listEvents(cursor, 2, undefined, undefined, RECORDED_AUTHORITY);
 
-    expect(sent[0]).toMatchObject({
-      method: 'GET',
-      path: `${fixture.request.path}&expected_authority=${encodeURIComponent(JSON.stringify(RECORDED_AUTHORITY))}`,
-    });
+    expect(sent[0]).toMatchObject({ method: 'GET', path: boundToRecordedAuthority(fixture.request.path) });
     expect(page).toEqual(fixture.body);
     expect(page.items.length).toBeGreaterThan(0);
   });

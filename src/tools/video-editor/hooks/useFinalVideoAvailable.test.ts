@@ -23,7 +23,7 @@ const TIMELINE_ID = 'timeline-retained-output';
 const OBJECT_ID = `sha256:${'a'.repeat(64)}`;
 const ASSOCIATION_ID = 'managed-output-retained-output';
 
-// The vendored client binds `GET /v1/tasks/<id>` to the verified session authority.
+// The vendored client binds `GET /v1/tasks/<id>` and the project task list to the verified session authority.
 const EXPECTED_AUTHORITY_QUERY = `expected_authority=${encodeURIComponent(JSON.stringify({
   actor_id: 'astrid-product-connector',
   realm_id: 'realm-retained-output',
@@ -118,7 +118,7 @@ describe('Runtime final-video hydration boundary', () => {
       if (path === '/v1/realm') {
         return { status: 200, headers: {}, body: json({ realm_id: 'realm-retained-output', display_name: 'Retained output fixture', version: 1, created_at: '2026-09-13T00:00:00Z' }) };
       }
-      if (path === `/v1/projects/${PROJECT_ID}/tasks?limit=200`) {
+      if (path === `/v1/projects/${PROJECT_ID}/tasks?limit=200&${EXPECTED_AUTHORITY_QUERY}`) {
         return { status: 200, headers: {}, body: json({ items: [retainedTask], next_cursor: null }) };
       }
       if (path === `/v1/tasks/${TASK_ID}?${EXPECTED_AUTHORITY_QUERY}`) {
@@ -144,8 +144,9 @@ describe('Runtime final-video hydration boundary', () => {
       'GET /v1/health',
       'POST /v1/handshake',
       'GET /v1/realm',
-      `GET /v1/projects/${PROJECT_ID}/tasks?limit=200`,
-      // The vendored client re-reads health to fence the instance before an authority-bound read.
+      // The vendored client re-reads health to fence the instance before each authority-bound read.
+      'GET /v1/health',
+      `GET /v1/projects/${PROJECT_ID}/tasks?limit=200&${EXPECTED_AUTHORITY_QUERY}`,
       'GET /v1/health',
       `GET /v1/tasks/${TASK_ID}?${EXPECTED_AUTHORITY_QUERY}`,
       `GET /v1/tasks/${TASK_ID}/managed-outputs?limit=50`,

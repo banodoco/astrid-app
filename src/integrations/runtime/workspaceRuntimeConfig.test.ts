@@ -21,7 +21,7 @@ function runtimeFetch(config: unknown, runtime = live) {
         : new Response(JSON.stringify(config), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     const body = path === '/api/runtime/v1/health'
-      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: runtime.runtimeInstanceId }
+      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_instance_id: runtime.runtimeInstanceId, runtime_session_id: 'test-session' }
       : path === '/api/runtime/v1/handshake'
         ? { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, actor_id: runtime.actorId, realm_id: runtime.realmId, session_id: 'test', scopes, capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }
         : path === '/api/runtime/v1/projects'
@@ -67,7 +67,7 @@ describe('workspace Runtime launch binding', () => {
     expect(calls).not.toContain('/api/runtime/v1/projects/project');
   });
 
-  it('re-resolves discovery and retries a catalog read when the endpoint moves during a request', async () => {
+  it('refuses to follow a moved endpoint inside an authority-bound catalog read; the next read re-resolves discovery', async () => {
     const { AstridRuntimeClient } = await import('./client.ts');
     const config = { schemaVersion: 1, endpoint: 'http://127.0.0.1:17890', ...live };
     const runtime = { ...live };
@@ -84,8 +84,12 @@ describe('workspace Runtime launch binding', () => {
       return baseFetch(input, init);
     }));
     const catalog = new AstridRuntimeClient({ readOnly: true });
-    await expect(catalog.listProjects()).resolves.toMatchObject([{ project_id: 'project' }]);
+    // A document read is bound to the authority it verified. It never follows discovery to a
+    // replacement Runtime inside the same request: the daemon's own answer surfaces instead.
+    await expect(catalog.listProjects()).rejects.toMatchObject({ status: 503, code: 'runtime_unavailable', message: 'runtime_unavailable: old endpoint stopped' });
     expect(moved).toBe(true);
+    // The next read re-resolves discovery and verifies the moved Runtime before it answers.
+    await expect(catalog.listProjects()).resolves.toMatchObject([{ project_id: 'project' }]);
     expect((await catalog.ensureSession()).health.runtime_instance_id).toBe('restarted-instance');
   });
 

@@ -479,12 +479,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         currentVideo?.addEventListener('canplay', onMediaReady);
         currentVideo?.addEventListener('error', onMediaError);
       }
-      if (video) {
-        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) markMedia(false);
-      } else if (stageElement.querySelector('[data-astrid-preview-frame-ready="true"]')) {
-        // The Remotion preview is canvas-backed in the browser; wait for its
-        // first frame event rather than revealing the canvas while it still
-        // contains the composition's black clear.
+      // The preview reports a decoded frame and one paint through its own marker. A
+      // native preview video can rest at `metadata` (iOS Safari keeps `preload`
+      // there), so the marker is the signal, not the element's readyState; a
+      // canvas-backed preview has no <video> to check at all.
+      if (stageElement.querySelector('[data-astrid-preview-frame-ready="true"]')
+        || (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) {
         markMedia(false);
       }
     };

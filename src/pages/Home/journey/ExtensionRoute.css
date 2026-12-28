@@ -1,0 +1,189 @@
+/* Each route follows both ports through the desktop and phone poses. */
+.j-analysis-route,
+.j-model-route {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+}
+.j-model-route {
+  left: 57%;
+  width: 12%;
+  top: 36%;
+  height: 49%;
+}
+.j-analysis-route {
+  left: 60%;
+  width: 10.6%;
+  top: 60%;
+  height: 34%;
+}
+.j-workflow-slot,
+.j-model-slot {
+  position: relative;
+}
+.j-model-slot b {
+  display: block;
+}
+.j-workflow-slot i,
+.j-model-slot i {
+  position: absolute;
+  top: 50%;
+  right: 0;
+}
+.j-analysis-route svg,
+.j-model-route svg {
+  display: block;
+  overflow: visible;
+  stroke-linecap: round;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--j-orange);
+  stroke-width: 1.75px;
+}
+.j-model-route span {
+  position: absolute;
+  right: 44%;
+  top: 0;
+  translate: 0 -50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  color: #291807;
+  background: var(--j-orange);
+  box-shadow: 0 2px 6px #1c100622;
+  border-radius: 6px;
+  white-space: nowrap;
+  font: 12px var(--j-mono);
+}
+.j-model-route span::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  rotate: 45deg;
+  margin-bottom: 2px;
+}
+[data-example='1'] .j-agent .j-workflow-slot,
+.j-runtime b {
+  color: var(--j-receipt);
+  border-color: currentColor;
+}
+@media (min-width: 1100px) {
+  .j-runtime b {
+    white-space: nowrap;
+  }
+}
+@media (min-width: 1100px) and (max-height: 639px) {
+  .j-model-route span {
+    right: 24%;
+    font-size: 10px;
+    padding: 3px 6px;
+  }
+}
+@media (min-width: 1100px) and (max-height: 499px) {
+  .j-model-route {
+    top: 39%;
+    height: 46%;
+  }
+}
+@media (max-width: 1099px) {
+  .j-analysis-route {
+    left: 89%;
+    width: 7%;
+    height: 41%;
+    top: 56%;
+  }
+  .j-model-route {
+    left: 89%;
+    width: 5%;
+    height: 53%;
+    top: 34%;
+  }
+  .j-model-route span {
+    right: 45%;
+    font: 600 10px/1.1 system-ui;
+    padding: 3px 4px;
+    gap: 4px;
+  }
+}
+@media (max-height: 500px) and (max-width: 1099px) {
+  .j-model-route span {
+    font-size: 9px;
+    padding-block: 2px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-analysis-route path {
+    --j-wire-direction: -1;
+    animation: j-connect-port 440ms var(--j-ease) 110ms backwards;
+  }
+  [data-live='true'] [data-example='1'] .j-runtime b {
+    transform-origin: right center;
+    animation: j-socket 240ms var(--j-rise) 410ms backwards;
+  }
+  [data-live='true'] [data-example='2'] .j-runtime b {
+    animation: j-seat 480ms var(--j-ease) 520ms backwards;
+  }
+  [data-live='true'] .j-model-route path {
+    animation: j-connect-port 680ms var(--j-ease) 1020ms backwards;
+  }
+  [data-live='true'] .j-model-route span {
+    animation: j-socket 260ms var(--j-rise) 1650ms backwards;
+    transform-origin: right center;
+  }
+  [data-live='true'] .j-model-route span::after {
+    content: '';
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    top: -12px;
+    right: -8px;
+    image-rendering: pixelated;
+    background: center / contain no-repeat;
+    opacity: 0;
+    animation: j-model-spark 0.32s steps(1) 1.93s;
+  }
+}
+@keyframes j-seat {
+  from {
+    translate: 24px 0;
+    clip-path: inset(0 100% 0 0 round 5px);
+  }
+  to {
+    clip-path: inset(0 round 5px);
+  }
+}
+@keyframes j-socket {
+  from {
+    clip-path: inset(0 0 0 100% round 5px);
+    scale: 0.88 1;
+  }
+  to {
+    clip-path: inset(0 round 5px);
+  }
+}
+@keyframes j-connect-port {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: var(--j-wire-direction, 1);
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes j-model-spark {
+  0% {
+    opacity: 1;
+    background-image: url('/astrid-north-star-knowledge-spark0.png');
+  }
+  33% {
+    background-image: url('/astrid-north-star-knowledge-spark1.png');
+  }
+  66% {
+    background-image: url('/astrid-north-star-knowledge-spark2.png');
+  }
+}

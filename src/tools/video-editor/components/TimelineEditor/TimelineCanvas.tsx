@@ -548,7 +548,9 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
   const [retimeMode, setRetimeMode] = useState<ClipRetimeMode & { timelineId?: string }>();
   const [retimeOffer, setRetimeOffer] = useState<{ clipId: string; clientX: number; clientY: number }>();
   const retimeOfferButtonRef = useRef<HTMLButtonElement>(null);
-  const retimeData = mountedEditorData?.data ?? dataRef.current;
+  // A read-only view never retimes. Its cursor can outlive many revisions,
+  // so keep the retime callback independent of those snapshots.
+  const retimeData = readOnly ? null : (mountedEditorData?.data ?? dataRef.current);
   const { selectedClipIds: retimeSelection, selectedDataItems: retimeDataSelection } = timelineSelection;
   const retimeEnabled = !readOnly && Boolean(onClipEdgeResizeEnd)
     && retimeSelection.size < 2 && retimeDataSelection.length === 0;

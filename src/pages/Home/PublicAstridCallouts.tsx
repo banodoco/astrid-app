@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
-import type { PublicAstridAudience } from './publicAstridMotion';
+import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
+import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel } from './publicAstridPhoneConnector';
 import { readPublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
 import {
   PublicAstridCalloutLayout,
@@ -52,11 +53,6 @@ interface CalloutDefinition {
   phoneTarget?: string;
   /** Fraction along the card edge where the phone connector leaves. */
   phoneAnchor?: number;
-  /**
-   * On phones, leave the card at this fraction along its edge and swing in to the target from the side,
-   * so the connector runs down the conversation's margin instead of across its messages.
-   */
-  phoneSwing?: number;
   /** A shorter title for the phone's one-line chip, which unfolds to show the body when tapped. */
   phoneTitle: string;
   /** Body copy for the unfolded phone card, when the full sentence would cover the demo. */
@@ -75,6 +71,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0, 0.2],
     side: 'right',
     phoneTitle: 'Open knowledge',
+    phoneBody: 'Astrid can use tips shared by other editors.',
     // On phones: straight down onto the top edge of the conversation window, above Astrid's avatar.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface [data-conversation-presentation] > div:first-child',
@@ -88,6 +85,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0, 0.68],
     side: 'right',
     phoneTitle: 'Agent workflows',
+    phoneBody: 'Reuse a plan for tasks like timing an edit.',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface .justify-end > .rounded-2xl',
@@ -101,13 +99,13 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [1, 0.42],
     side: 'left',
     phoneTitle: 'Leverage open source tools',
+    phoneBody: 'Use these or connect your own.',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
-    // the conversation and turns in to Astrid's reply, which stays clear of the chip when it unfolds
-    // upwards over the result and composer.
-    phoneSide: 'top',
+    // the conversation and turns in to Astrid's reply as the footer tucks away.
+    phoneSide: 'left',
     phoneTarget: '.astrid-chat-surface .justify-start > .rounded-2xl',
     phoneAt: [0, 0.6],
-    phoneSwing: 0.03,
+    phoneAnchor: 0.5,
   },
 ];
 
@@ -136,8 +134,8 @@ function IntegrationLinks() {
 const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
-    title: 'Live vibe code effects and visuals',
-    body: 'Your agent codes the effects live.',
+    title: 'Live-code effects',
+    body: 'Describe an effect and watch Astrid build it.',
     // Target the whole card so the connector also works with no clip selected.
     target: '.astrid-inspector-surface',
     at: [0.5, 0.5],
@@ -178,14 +176,26 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0.5, 0],
     // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets
     // it rises from the label hanging below the timeline to the launcher's lower edge.
-    phoneAt: [0.04, 0.6],
+    phoneAt: [0, 0.5],
     phoneTitle: 'Your agent runs local models',
+    phoneBody: 'Astrid sets up the model and runs it on your machine.',
     tabletSide: 'top',
     tabletAt: [0.5, 1],
     side: 'bottom',
     phoneSide: 'right',
   },
 ];
+
+interface PointerTilt {
+  current: { x: number; y: number };
+  target: { x: number; y: number };
+  pointer?: { x: number; y: number; leaving: boolean };
+  lastFrame?: number;
+}
+
+function levelTilt(): PointerTilt {
+  return { current: { x: 0, y: 0 }, target: { x: 0, y: 0 } };
+}
 
 const PARALLAX_EASE = 0.1;
 const CALLOUT_RESTING_BEND_MIN_PX = 2;
@@ -283,7 +293,7 @@ function cardAnchor(card: DOMRect, side: CalloutSide, target: { x: number; y: nu
   const inset = 16;
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
   switch (side) {
-    case 'left': return { x: card.left, y: clamp(target.y, card.top + inset, card.bottom - inset) };
+    case 'left': return { x: card.left, y: fixedFraction === undefined ? clamp(target.y, card.top + inset, card.bottom - inset) : card.top + card.height * fixedFraction };
     case 'right': return { x: card.right, y: clamp(target.y, card.top + inset, card.bottom - inset) };
     case 'top': return { x: fixedFraction === undefined ? clamp(target.x, card.left + inset, card.right - inset) : card.left + card.width * fixedFraction, y: card.top };
     case 'bottom': return { x: fixedFraction === undefined ? clamp(target.x, card.left + inset, card.right - inset) : card.left + card.width * fixedFraction, y: card.bottom };
@@ -293,16 +303,17 @@ function cardAnchor(card: DOMRect, side: CalloutSide, target: { x: number; y: nu
 interface Point { x: number; y: number }
 interface CurveControls { c1: Point; c2: Point }
 
-function connectorControls(start: Point, end: Point, side: CalloutSide, swing?: number): CurveControls {
+function connectorControls(start: Point, end: Point, side: CalloutSide, phone: boolean): CurveControls {
+  // A phone's lower chip meets the reply on its left edge. Bend around
+  // both the result and the send button as the chip opens and closes.
+  if (phone && side === 'left') {
+    const reach = Math.min(38, Math.abs(end.y - start.y) * 0.32);
+    const x = Math.max(2, Math.min(start.x, end.x) - reach);
+    return { c1: { x, y: start.y }, c2: { x, y: end.y } };
+  }
   const horizontal = side === 'left' || side === 'right';
   const reach = horizontal ? Math.abs(end.x - start.x) * 0.5 : Math.abs(end.y - start.y) * 0.5;
   const direction = side === 'left' || side === 'top' ? -1 : 1;
-  if (swing !== undefined) {
-    return {
-      c1: { x: start.x, y: start.y + direction * Math.abs(end.y - start.y) * 0.9 },
-      c2: { x: end.x + Math.sign(start.x - end.x) * Math.abs(end.x - start.x) * 0.9, y: end.y },
-    };
-  }
   return horizontal
     ? { c1: { x: start.x + direction * reach, y: start.y }, c2: { x: end.x - direction * reach, y: end.y } }
     : { c1: { x: start.x, y: start.y + direction * reach }, c2: { x: end.x, y: end.y - direction * reach } };
@@ -402,7 +413,7 @@ function connectorGeometry(stage: HTMLElement, callout: CalloutDefinition, phone
   // edge; a target on the window's own edge is left exactly there.
   if (clampBox && end.y < clampBox.top - 1) end.y = clampBox.top + 10;
   else if (clampBox && end.y > clampBox.bottom - 16) end.y = clampBox.bottom - 16;
-  return { end, side, swing: phone ? callout.phoneSwing : undefined };
+  return { end, side };
 }
 
 /**
@@ -424,22 +435,42 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   useLayoutEffect(() => { setOpenId(null); }, [audience, phone]);
   useEffect(() => {
     if (!openId) return undefined;
-    const onPointerDown = (event: PointerEvent) => {
+    // A scroll can begin on the editor. Wait for a completed tap before
+    // closing the note. A cancelled gesture should leave it in place.
+    const onClick = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || !event.target.closest('.astrid-callout')) setOpenId(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpenId(null); };
-    document.addEventListener('pointerdown', onPointerDown);
+    const card = cardRefs.current.get(openId);
+    const onFocusIn = (event: FocusEvent) => {
+      // The preview takes focus on a press inside the note's plain text.
+      // Let the click choose what to do when that press is released.
+      if (event.target === stageRef.current) return;
+      if (event.target instanceof Node && !card?.contains(event.target)) setOpenId(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      // Return from an integration link before its list becomes inert.
+      if (card?.contains(document.activeElement)) {
+        card.querySelector<HTMLButtonElement>('.astrid-callout-toggle')?.focus({ preventScroll: true });
+      }
+      setOpenId(null);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('click', onClick);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('click', onClick);
+      document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [openId]);
+  }, [openId, stageRef]);
 
   // Connectors, plus the flat App controls that must follow tilted surfaces: the
   // transport rides the player, and the agent launcher sits on the conversation
   // once it has bundled itself into its corner circle.
   const appView = audience === 'app';
+  // The pointer belongs to the stage and survives a change of audience.
+  const tiltMotion = useRef(levelTilt());
   // This owns the measured SVG and tracked flat controls. It must switch in the
   // layout phase: a passive effect leaves one painted frame where the new cards
   // are committed but the old audience's connector loop is still alive.
@@ -448,20 +479,22 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     // The stage ref belongs to the parent shell and can still be assigned after
     // this child layout effect; the committed SVG gives us the same stable owner.
     const stage = stageRef.current ?? svg?.closest<HTMLDivElement>('.astrid-editor-stage, [data-testid="stage"]');
-    if (!active || !stage || !svg) return undefined;
+    if (!active || !stage || !svg) {
+      tiltMotion.current = levelTilt();
+      return undefined;
+    }
     const stageElement: HTMLDivElement = stage;
     const svgElement: SVGSVGElement = svg;
     let frame = 0;
     let alive = true;
-    let pointer: { x: number; y: number; leaving: boolean } | null = null;
-    const targetTilt = { x: 0, y: 0 };
-    const currentTilt = { x: 0, y: 0 };
+    const motion = tiltMotion.current;
+    const { target: targetTilt, current: currentTilt } = motion;
     const phoneQuery = window.matchMedia(PHONE_MEDIA_QUERY);
     const tabletQuery = window.matchMedia(TABLET_MEDIA_QUERY);
     const schedule = () => {
       if (alive && !frame) frame = window.requestAnimationFrame(draw);
     };
-    function draw() {
+    function draw(time?: number) {
       if (!alive) return;
       frame = 0;
       // Read every projected box before touching styles/SVG. Writes cannot force a later read in this
@@ -484,6 +517,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       const tablet = !phone && tabletQuery.matches;
       setStyle(stageElement, '--astrid-player-height', readPublicAstridPlayerHeight(stageElement, phone));
       const tilt = stageElement.querySelector<HTMLElement>('.astrid-editor-tilt');
+      const { pointer } = motion;
       if (pointer) {
         if (pointer.leaving) {
           // A View Transition overlay can take the pointer while it is still over the stage.
@@ -495,20 +529,32 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           targetTilt.x = Math.max(-1, Math.min(1, ((pointer.x - stageRect.left) / stageRect.width) * 2 - 1));
           targetTilt.y = Math.max(-1, Math.min(1, ((pointer.y - stageRect.top) / stageRect.height) * 2 - 1));
         }
-        pointer = null;
+        motion.pointer = undefined;
       }
-      if (phone || reducedMotion) { targetTilt.x = 0; targetTilt.y = 0; }
-      currentTilt.x += (targetTilt.x - currentTilt.x) * PARALLAX_EASE;
-      currentTilt.y += (targetTilt.y - currentTilt.y) * PARALLAX_EASE;
+      if (phone || reducedMotion) {
+        targetTilt.x = targetTilt.y = currentTilt.x = currentTilt.y = 0;
+      }
+      // A synchronous change of labels should reuse the last painted
+      // angle. Advance only when the browser supplies another frame.
+      if (time !== undefined) {
+        const weight = parallaxWeight(PARALLAX_EASE, time, motion.lastFrame);
+        currentTilt.x += (targetTilt.x - currentTilt.x) * weight;
+        currentTilt.y += (targetTilt.y - currentTilt.y) * weight;
+        motion.lastFrame = time;
+      }
       const settled = Math.abs(targetTilt.x - currentTilt.x) < 0.001 && Math.abs(targetTilt.y - currentTilt.y) < 0.001;
-      if (settled) { currentTilt.x = targetTilt.x; currentTilt.y = targetTilt.y; }
+      if (settled) {
+        currentTilt.x = targetTilt.x;
+        currentTilt.y = targetTilt.y;
+        motion.lastFrame = undefined;
+      }
       const transform = reducedMotion || phone ? '' : `rotateX(${(currentTilt.y * -PARALLAX_TILT_X_DEG).toFixed(3)}deg) rotateY(${(currentTilt.x * PARALLAX_TILT_Y_DEG).toFixed(3)}deg)`;
       const tiltChanged = !!tilt && tilt.style.transform !== transform;
       if (tiltChanged) setStyle(tilt!, 'transform', transform);
 
       // Riders (the transport) are glued to their host's rendered box on every frame, in both
       // audiences: the host's CSS transition runs through the whole journey, so the sampled box is
-      // the one it is painting right now. Their fade is CSS (see publicAstridRiders.ts).
+      // the one it is painting right now. The two controls unfold inside that same box.
       for (const rider of RIDERS) {
         const overlay = stageElement.querySelector<HTMLElement>(rider.overlay);
         const host = stageElement.querySelector<HTMLElement>(rider.host);
@@ -572,8 +618,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       // Both audiences use the natural extension duration after the same
       // final-geometry gate; retraction and the residual hold remain separate.
       const extendDuration = baseExtendDuration;
-      // An unfolded phone card lies over the demo. A connector whose endpoint it covers fades out
-      // rather than ending underneath it.
+      // Contract a connector when a phone card unfolds over its endpoint.
       const openBox = phone ? stageElement.querySelector<HTMLElement>('.astrid-callout[data-open="true"]')?.getBoundingClientRect() : undefined;
       // True while any connector is still being drawn by its entrance animation, which this loop follows.
       let introDrawing = false;
@@ -586,7 +631,6 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const destination = incoming;
         if (move) move.targetReady[index] = !!destination;
         const side = destination?.side ?? (phone ? callout.phoneSide : tablet ? callout.tabletSide ?? callout.side : callout.side);
-        const swing = destination?.swing ?? (phone ? callout.phoneSwing : undefined);
         const cardBox = cardBoxes[index];
         if (!cardBox) continue;
         const staggerIndex = move?.staggerIndices[index] ?? calloutSequenceIndex(audience, callout.id, phone);
@@ -601,14 +645,14 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // endpoint as a temporary destination, then hold the retracted endpoint.
         const end = destination?.end ?? (oldEnd ? { x: oldEnd.x + originX, y: oldEnd.y + originY } : null);
         if (!end) continue;
-        const anchor = (box: DOMRect, geometry: { side: CalloutSide; swing?: number; end: Point }) => geometry.swing === undefined
-          ? cardAnchor(box, geometry.side, geometry.end, phone ? callout.phoneAnchor : undefined)
-          : { x: box.left + box.width * geometry.swing, y: geometry.side === 'top' ? box.top : box.bottom };
-        const start = anchor(cardBox, { side, swing, end });
+        const anchor = (box: DOMRect, point: Point) => cardAnchor(box, side, point, phone ? callout.phoneAnchor : undefined);
+        const start = anchor(cardBox, end);
         const sx = start.x - originX;
         const sy = start.y - originY;
         let ex = end.x - originX;
         let ey = end.y - originY;
+        const followsLabel = phone && isLowerPhoneLabel(callout.id);
+        let visiblePart = 1;
         let slotTransitionEnd = slotExtendAt + extendDuration + CALLOUT_VACUUM_SETTLE_MS;
         if (move && !destination) slotTransitionEnd = Infinity;
         if (move && previous?.length === 8) {
@@ -621,7 +665,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           const oldLength = move.retractLengths[index] ?? (move.retractLengths[index] = currentLength);
           const settledBox = move.destinations[index];
           const settledStart = destination && settledBox
-            ? anchor(settledBox, { side, swing, end: destination.end })
+            ? anchor(settledBox, destination.end)
             : currentStart;
           const settledStartLocal = { x: settledStart.x - originX, y: settledStart.y - originY };
           const finalDirection = destination
@@ -694,12 +738,20 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             };
             slotTransitionEnd = move.extensionStartedAt[index]! + extendDuration + CALLOUT_VACUUM_SETTLE_MS;
           }
+          if (followsLabel && destination) {
+            // Moving the tip straight to the reply would cut through the
+            // request. Unroll the measured path around its margin instead.
+            const started = move.extensionStartedAt[index];
+            const progress = started === undefined ? 0 : eased((elapsed - started) / extendDuration);
+            visiblePart = CALLOUT_VACUUM_RESIDUAL_RATIO + progress * (1 - CALLOUT_VACUUM_RESIDUAL_RATIO);
+            effectiveEnd = newEnd;
+          }
           ex = effectiveEnd.x;
           ey = effectiveEnd.y;
         }
         const effectiveEnd = { x: ex, y: ey };
         const curveStart = { x: sx, y: sy };
-        const baseControls = connectorControls(curveStart, effectiveEnd, side, swing);
+        const baseControls = connectorControls(curveStart, effectiveEnd, side, phone);
         const extensionAt = move?.extensionStartedAt[index] ?? slotExtendAt;
         const wave = move
           ? connectorSnakeWave(elapsed, retractUntil, extensionAt, extendDuration)
@@ -848,7 +900,11 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // controls. Later frames store their actual painted controls for the next
         // frame's continuous handoff.
         const exactHandoffFrame = firstPaint;
-        const paintedCurve = exactHandoffFrame ? curve.slice() : curve.map(value => Number(value.toFixed(3)));
+        const stroke = visiblePart < 1 ? connectorPrefix(curve, visiblePart) : curve;
+        const displayed = move && previous && followsLabel
+          ? followPhoneLabel(elapsed, previous, stroke, move.boxes[index], cardBox, originX, originY)
+          : curve;
+        const paintedCurve = exactHandoffFrame ? displayed.slice() : displayed.map(value => Number(value.toFixed(3)));
         setAttribute(path, 'data-connector-target', move && elapsed < slotTransitionEnd ? 'transition' : callout.id);
         const pathValue = exactHandoffFrame
           ? `M${paintedCurve[0]} ${paintedCurve[1]} C${paintedCurve.slice(2).join(' ')}`
@@ -896,7 +952,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         }
         if (move) {
           move.curveVelocities[index] = canonicalizing && canonicalProgress >= 1 ? Array(8).fill(0) : nextVelocities;
-          move.paintedCurves[index] = paintedCurve;
+          // Keep the new curve's spring running behind the travelling dot.
+          // A reversal reads the displayed SVG directly from the stage.
+          move.paintedCurves[index] = displayed === curve ? paintedCurve : curve;
           move.curveLastPaintedAt[index] = elapsed;
         }
       }
@@ -973,12 +1031,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     observeGeometry();
     const onPointerMove = (event: PointerEvent) => {
       if (reducedMotion || phoneQuery.matches || event.pointerType !== 'mouse') return;
-      pointer = { x: event.clientX, y: event.clientY, leaving: false };
+      motion.pointer = { x: event.clientX, y: event.clientY, leaving: false };
       schedule();
     };
     const onPointerLeave = (event: PointerEvent) => {
       if (reducedMotion || phoneQuery.matches) return;
-      pointer = { x: event.clientX, y: event.clientY, leaving: true };
+      motion.pointer = { x: event.clientX, y: event.clientY, leaving: true };
       schedule();
     };
     stageElement.addEventListener('pointermove', onPointerMove);
@@ -1059,10 +1117,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
                 <span className="astrid-callout-toggle-icon" aria-hidden="true" />
               </button>
             </h2>
-            <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`}>
+            <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
                 {callout.id === 'tools' && <IntegrationLinks />}
-                <p>{callout.phoneBody ?? callout.body}</p>
+                {/* A real focus target keeps a touch on the text from being
+                    redirected to the nearby close button. Skip it on Tab. */}
+                <p tabIndex={-1}>{callout.phoneBody ?? callout.body}</p>
               </div>
             </div>
           </div>
@@ -1081,7 +1141,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           <div className="astrid-callout-content">
           <h2>{callout.id === 'workflows' ? <><span className="astrid-workflows-title-line">Leverages reusable</span>{' '}<span className="astrid-workflows-title-line">agent workflows</span></> : callout.title}</h2>
           {callout.id === 'tools' && <><p>For example:</p><IntegrationLinks /></>}
-          <p>{callout.body}</p>
+          <p>{callout.id === 'models' ? (
+            <>
+              <span className="astrid-wide-models">{callout.body}</span>
+              <span className="astrid-tablet-models">{callout.phoneBody}</span>
+            </>
+          ) : callout.body}</p>
           </div>
         </article>
       ))}

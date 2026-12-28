@@ -153,7 +153,7 @@ test.describe('desktop player projection', () => {
         }
         const before = await stablePlayerProjection(page);
         if (hovered) expect(before.tilt, 'ordinary pointer parallax remains available').not.toBe(neutral.tilt);
-        for (const mode of ['brand', 'crossfade']) {
+        for (const mode of ['brand', 'sheet']) {
           await page.evaluate(mode => {
             document.documentElement.dataset.astridPageTransition = 'home';
             document.documentElement.dataset.astridPageTransitionStyle = mode;
@@ -272,16 +272,21 @@ test.describe('landscape tablet visible viewport', () => {
       for (const height of [700, 820, 640]) {
         await page.setViewportSize({ width: 1180, height });
         await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-        await page.evaluate(() => scrollTo({ top: 10000, behavior: 'instant' }));
+        await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
         const geometry = await home.evaluate(node => ({
           viewport: innerHeight, scroll: scrollY, document: document.documentElement.scrollHeight,
+          // The hero band is the journey's first row (`.j-intro`, grid-area 1/1, min-height 100svh).
+          // `.astrid-landing-grid` spans both journey rows for the sticky showcase, so it is
+          // hero + story and can never fit the viewport.
+          heroHeight: node.querySelector('.j-intro')!.getBoundingClientRect().height,
           home: node.getBoundingClientRect().toJSON(), minimum: getComputedStyle(node).minHeight,
           controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions', '.astrid-hero-note'].map(selector => ({
             selector, rect: node.querySelector(selector)!.getBoundingClientRect().toJSON(),
           })),
         }));
         samples.push({ height, geometry }); save();
-        expect.soft(geometry.document, 'no page below the visible scene').toBeLessThanOrEqual(height + 1);
+        expect.soft(geometry.document, 'journey below the hero').toBeGreaterThan(height * 4);
+        expect.soft(geometry.heroHeight, 'hero fits the visible scene').toBeLessThanOrEqual(height + 1);
         expect.soft(geometry.scroll, 'no empty Home scroll offset to remember').toBe(0);
         for (const box of geometry.controls) {
           expect.soft(box.rect.top, box.selector).toBeGreaterThanOrEqual(-1);
@@ -301,7 +306,7 @@ test.describe('landscape tablet visible viewport', () => {
           const read = () => {
             const active = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
             if (active) trace.frames.push({ y: scrollY, top: active.getBoundingClientRect().top,
-              overflow: document.documentElement.scrollHeight - innerHeight });
+              overflow: active.querySelector('.j-intro')!.getBoundingClientRect().height - innerHeight });
           };
           const observer = new MutationObserver(read);
           observer.observe(document.documentElement, { subtree: true, attributes: true,

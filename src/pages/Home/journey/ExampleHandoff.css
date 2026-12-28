@@ -1,0 +1,73 @@
+/* The same sheet changes position on desktop. On phone its edges stay
+   put and only the contents turn over, between the request and reply. */
+.j-stack .j-window,
+.j-stack .j-extension-title {
+  transform-origin: left top;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* A cable drawn after arrival owns its reveal. Leave the chapter's
+     initial clipping and its reversible exit alone. */
+  [data-journey='2'][data-journey-settled='true'] .j-stack :is(.j-analysis-route, .j-model-route, .j-wires) {
+    --wait: 0ms;
+    --j-open: 0ms;
+  }
+  /* Close the view around its score. Reversing a selection before
+     it commits simply opens the same camera again. */
+  .j-stack .j-view {
+    clip-path: inset(0 round 8px);
+    transition: clip-path 260ms var(--j-rise);
+  }
+  .j-stack .j-wave {
+    transform-origin: center;
+    transition: scale 260ms var(--j-rise);
+  }
+  .j-stack[data-withdraw='true'] .j-view {
+    clip-path: inset(50% 0 24% round 8px);
+    transition: clip-path 150ms ease-in;
+  }
+  .j-stack[data-withdraw='true'] .j-wave {
+    scale: 0.8 0.34;
+    transition: scale 150ms ease-in;
+  }
+  .j-illustration
+    .j-stack[data-withdraw='true']
+    :is(.j-window > code, .j-stamp, .j-code, .j-model-slot, .j-model-route span) {
+    animation: j-put-away 150ms ease-in both;
+  }
+  .j-illustration .j-stack[data-withdraw='true'] :is(.j-wires, .j-model-route, .j-analysis-route) path {
+    animation: j-reel-in 150ms ease-in both;
+  }
+  .j-stack[data-withdraw='true'] .j-wires circle {
+    visibility: hidden;
+  }
+  .j-stack .j-label::after {
+    transition:
+      box-shadow 230ms var(--j-rise),
+      background-color 200ms;
+  }
+  /* Make room for the incoming model in the live inspector. */
+  @media (max-width: 1099px), (max-height: 499px) {
+    [data-journey='2'][data-journey-playing='true'] .astrid-inspector-surface [role='tablist'].grid-cols-4 {
+      transition: padding-inline-end 240ms var(--j-ease);
+    }
+  }
+}
+@keyframes j-put-away {
+  from {
+    clip-path: inset(-3px round 5px);
+  }
+  to {
+    translate: -8px 0;
+    clip-path: inset(0 100% 0 0 round 5px);
+  }
+}
+@keyframes j-reel-in {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: var(--j-wire-direction, 1);
+  }
+}

@@ -3,12 +3,14 @@ import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ReadinessImage} from '@astrid/packs/rendering/shared/readiness-image';
 import {ReadinessVideo} from './ReadinessVideo.tsx';
+import {PublicPreviewMediaFailureProvider} from './PreviewMediaFailureContext.tsx';
 
 const state = vi.hoisted(() => ({environment: {isRendering: false, isClientSideRendering: false}, timelineFrame: 0, imageProps: {} as any,
   videoProps: {} as any, unmounted: vi.fn(), throwVideo: false}));
 vi.mock('remotion', () => ({
   useRemotionEnvironment: () => state.environment,
   Internals: {useTimelinePosition: () => state.timelineFrame},
+  OffthreadVideo: (props: any) => {state.videoProps = props; return <video data-testid="managed-playback" />;},
   Img: (props: any) => {state.imageProps = props; return <img alt="owned still" src={props.src} onError={props.onError} />;},
 }));
 vi.mock('@remotion/media', () => ({Video: (props: any) => {
@@ -21,6 +23,28 @@ beforeEach(() => {vi.useFakeTimers();});
 afterEach(() => {cleanup(); state.environment = {isRendering: false, isClientSideRendering: false}; state.timelineFrame = 0; state.throwVideo = false; vi.clearAllMocks(); vi.useRealTimers();});
 
 describe('owned media preview and export policy', () => {
+  it('uses the public native path without claiming readiness early and preserves retry and trims', () => {
+    const renderPreview = (allow: boolean) => (
+      <PublicPreviewMediaFailureProvider enabled preferNativeVideo>
+        <ReadinessVideo clipId="video" src="/movie.mp4" trimBefore={15} trimAfter={55}
+          muted playbackRate={0.75} disallowFallbackToOffthreadVideo={!allow} />
+      </PublicPreviewMediaFailureProvider>
+    );
+    const view = render(renderPreview(true));
+    expect(screen.getByTestId('managed-playback')).toBeInTheDocument();
+    expect(state.videoProps).toMatchObject({src: '/movie.mp4', trimBefore: 15, trimAfter: 55, muted: true, playbackRate: 0.75});
+    expect(view.container.querySelector('[data-preview-decoded-frame="true"]')).toBeNull();
+    act(() => state.videoProps.onVideoFrame({}));
+    expect(view.container.querySelector('[data-preview-presented-frame="0"]')).not.toBeNull();
+    act(() => state.videoProps.onError(new Error('decode failure')));
+    expect(screen.queryByTestId('managed-playback')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Retry video'}));
+    expect(view.container.querySelector('[data-preview-decoded-frame="true"]')).toBeNull();
+    view.rerender(renderPreview(false));
+    expect(screen.queryByTestId('managed-playback')).toBeNull();
+    expect(screen.getByTestId('native-video')).toBeInTheDocument();
+  });
+
   it('reports readiness only after a decoded frame, resets it on source change, and forwards the callback', () => {
     const onVideoFrame = vi.fn();
     const view = render(<ReadinessVideo clipId="video" src="/movie.mp4" onVideoFrame={onVideoFrame} />);

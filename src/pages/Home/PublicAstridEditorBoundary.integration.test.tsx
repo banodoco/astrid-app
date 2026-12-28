@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import { LIGHT_STUDY_PUBLIC_EXAMPLE } from './content/light-study-v1/public-example.ts';
 import { REPLACEMENT_PUBLIC_EXAMPLE } from './__tests__/fixtures/replacementPublicAstridExample.ts';
@@ -16,6 +16,12 @@ import { useVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditor
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import type { TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
 import { useTimelineCommandsService } from '@/tools/video-editor/hooks/useTimelineCommandsService.ts';
+
+// The homepage must mount the real editor without loading the installed
+// editor's project, lightbox and chat UI into its initial module graph.
+vi.mock('@/tools/video-editor/contexts/VideoEditorProvider.tsx', () => {
+  throw new Error('Public Home imported the installed editor');
+});
 
 type MountedSnapshot = {
   runtime: ReturnType<typeof useVideoEditorRuntime> | null;

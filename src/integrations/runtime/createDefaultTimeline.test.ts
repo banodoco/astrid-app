@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AstridRuntimeClient } from './client.ts';
 import { ApiError } from './generated.ts';
-import { json, runtimeFixture } from '@/test/fakeWorkspaceRuntime.ts';
+import { json, runtimeFixture, withoutExpectedAuthority } from '@/test/fakeWorkspaceRuntime.ts';
 import { createCanonicalTimeline, ensureProjectHasTimeline } from './createDefaultTimeline.ts';
 
 function runtimeClient(timelines: Record<string, unknown>[]) {
@@ -140,7 +140,8 @@ describe('ensureProjectHasTimeline', () => {
     const creates: Array<{ path: string; key: string; body: unknown }> = [];
     const client = new AstridRuntimeClient({ baseUrl: 'http://runtime.test', transport: async (method, path, headers, body) => {
       // Simulate stale discovery after the lost create ACK; Runtime still owns exact-key replay.
-      if (method === 'GET' && path.endsWith('/timelines?limit=200')) return { status: 200, headers: {}, body: json({ items: [], next_cursor: null }) };
+      // The catalog list is an authority-bound read: match it on the path without the authority.
+      if (method === 'GET' && withoutExpectedAuthority(path).endsWith('/timelines?limit=200')) return { status: 200, headers: {}, body: json({ items: [], next_cursor: null }) };
       const response = await fixture.transport(method, path, headers, body);
       if (method === 'POST' && path.endsWith('/timelines')) {
         creates.push({ path, key: headers['Idempotency-Key'], body: JSON.parse(new TextDecoder().decode(body as Uint8Array)) });

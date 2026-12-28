@@ -101,10 +101,6 @@ type ProviderSelection = {
   runtimeReconnect?: () => Promise<void>;
 };
 
-/** Keep existing browser resume preferences; values are now canonical IDs. */
-export const LAST_OPENED_PROJECT_STORAGE_KEY =
-  "astrid:lastOpenedLocalProjectSlug";
-
 /** Root class that turns off Chrome's horizontal overscroll swipe-back while the editor is mounted (see index.css). */
 export const VIDEO_EDITOR_SWIPE_LOCK_CLASS = "video-editor-swipe-lock";
 
@@ -419,24 +415,31 @@ export default function VideoEditorPage() {
 
   useEffect(() => {
     if (projectId || !projects || runtimeDiscovery.projectsQuery.error) return;
-    let previous: string | null = null;
-    try { previous = window.localStorage.getItem(LAST_OPENED_PROJECT_STORAGE_KEY); } catch { /* Storage is optional. */ }
-    const project = projects.find(p => p.project_id === previous)
-      ?? projects.find(p => p.slug === previous)
-      ?? mostRecentlyCreatedProject(projects);
-    if (!project?.project_id) return;
-    setSearchParams(current => {
-      if (current.has("project")) return current;
-      const next = new URLSearchParams(current);
-      next.set("project", project.project_id!);
-      return next;
-    }, { replace: true });
+    let active = true;
+    const resume = async () => {
+      // A selection write already started can change the answer to this read.
+      const pending = pendingRuntimeProjectSelection;
+      if (pending) await pending;
+      let openProjectId: string | null = null;
+      try {
+        openProjectId = await new AstridRuntimeClient().currentWorkspaceProjectId();
+      } catch {
+        // An unreachable Runtime still opens the newest project.
+      }
+      if (!active) return;
+      const project = projects.find(p => p.project_id === openProjectId)
+        ?? mostRecentlyCreatedProject(projects);
+      if (!project?.project_id) return;
+      setSearchParams(current => {
+        if (current.has("project")) return current;
+        const next = new URLSearchParams(current);
+        next.set("project", project.project_id!);
+        return next;
+      }, { replace: true });
+    };
+    void resume();
+    return () => { active = false; };
   }, [projectId, projects, runtimeDiscovery.projectsQuery.error, setSearchParams]);
-
-  useEffect(() => {
-    if (!selectedProject) return;
-    try { window.localStorage.setItem(LAST_OPENED_PROJECT_STORAGE_KEY, selectedProject.project_id); } catch { /* Storage is optional. */ }
-  }, [selectedProject]);
 
   // Chat, the gallery and the editor all use the same canonical project,
   // including projects which have not created their first timeline yet.

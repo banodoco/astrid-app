@@ -4,16 +4,20 @@
  * Validates:
  *  - All CRUD operations through the ProviderBackedStore interface
  *  - Reserved keys are used for metadata only (no bundle bytes)
- *  - InMemoryProviderStore and LocalStorageProviderStore work correctly
+ *  - InMemoryProviderStore and RuntimeProviderStore work correctly
  *  - Preserve-on-disable and delete-on-uninstall semantics
  *  - JSON corruption produces fallback, not crash
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
+import type { AppStateRecord } from '@/shared/settings/settingsStore';
+import type { RuntimeAppStateApi } from '@/shared/settings/runtimeAppStateApi';
+
 import {
   ProviderBackedExtensionStateRepository,
   InMemoryProviderStore,
-  LocalStorageProviderStore,
+  RuntimeProviderStore,
   createProviderBackedExtensionStateRepository,
 } from './extensionStateRepositoryProvider';
 import type { ProviderBackedStore } from './extensionStateRepositoryProvider';
@@ -109,8 +113,36 @@ function makeLockEntry(extId: string, version: string = '1.2.3'): ExtensionLockE
 }
 
 // ---------------------------------------------------------------------------
-// Run tests against both InMemory and LocalStorage stores
+// Run tests against both explicit memory and Runtime stores
 // ---------------------------------------------------------------------------
+
+const VERIFIED_AUTHORITY: AppStateAuthority = {
+  actor_id: 'actor', realm_id: 'realm',
+  runtime_instance_id: 'instance', runtime_session_id: 'session',
+};
+
+function runtimeFixture() {
+  const records = new Map<string, AppStateRecord>();
+  let authority = { ...VERIFIED_AUTHORITY };
+  const getAuthority = vi.fn(async () => authority);
+  const api: RuntimeAppStateApi = {
+    get: vi.fn(async (key: string) => structuredClone(records.get(key) ?? { version: 0, content: null })),
+    put: vi.fn(async (key: string, content: Record<string, unknown>, version: number, expected?: AppStateAuthority) => {
+      if (!expected || Object.keys(VERIFIED_AUTHORITY).some(key => expected[key as keyof AppStateAuthority] !== authority[key as keyof AppStateAuthority])) {
+        throw new Error('authority mismatch');
+      }
+      if ((records.get(key)?.version ?? 0) !== version) throw new Error('version conflict');
+      const record = { version: version + 1, content: structuredClone(content) };
+      records.set(key, record);
+      return structuredClone(record);
+    }),
+  };
+  return {
+    records, api, getAuthority,
+    store: new RuntimeProviderStore({ api, getAuthority }),
+    changeAuthority: (next: AppStateAuthority) => { authority = next; },
+  };
+}
 
 function runTests(storeFactory: () => { store: ProviderBackedStore; cleanup: () => void | Promise<void> }, label: string) {
   describe(`ProviderBackedExtensionStateRepository with ${label}`, () => {
@@ -386,30 +418,8 @@ runTests(
 );
 
 runTests(
-  () => {
-    // Clear localStorage before test
-    const keysToClean: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith('astrid.ext.state.')) {
-        keysToClean.push(key);
-      }
-    }
-    keysToClean.forEach((k) => localStorage.removeItem(k));
-
-    return {
-      store: new LocalStorageProviderStore(),
-      cleanup: () => {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith('astrid.ext.state.')) {
-            localStorage.removeItem(key);
-          }
-        }
-      },
-    };
-  },
-  'LocalStorageProviderStore',
+  () => ({ store: runtimeFixture().store, cleanup: () => {} }),
+  'RuntimeProviderStore',
 );
 
 // ---------------------------------------------------------------------------
@@ -418,7 +428,7 @@ runTests(
 
 describe('Provider-backed store reserved key usage', () => {
   it('uses reserved tool-settings keys for metadata only', async () => {
-    const store = new InMemoryProviderStore();
+    const { store, records } = runtimeFixture();
     const repo = createProviderBackedExtensionStateRepository(store);
     await repo.initialize();
 
@@ -426,13 +436,13 @@ describe('Provider-backed store reserved key usage', () => {
     await repo.putEnablementState(makeEnablementState('ext.a'));
 
     // Verify keys are the reserved ones
-    const rawKeys = Array.from(store.raw.keys()).sort();
-    expect(rawKeys).toContain('astrid.ext.state.packs');
-    expect(rawKeys).toContain('astrid.ext.state.enablement');
+    const rawKeys = Array.from(records.keys()).sort();
+    expect(rawKeys).toContain('ext.state.packs');
+    expect(rawKeys).toContain('ext.state.enablement');
 
     // Verify no bundle bytes are stored in provider-backed keys
     for (const key of rawKeys) {
-      const value = store.raw.get(key) ?? '';
+      const value = JSON.stringify(records.get(key)?.content ?? {});
       // Bundle content should not appear in provider state
       expect(value).not.toContain('export default');
       expect(value).not.toContain('function(');
@@ -448,10 +458,10 @@ describe('Provider-backed store reserved key usage', () => {
 
 describe('Provider-backed store corruption handling', () => {
   it('recovers from corrupted JSON with empty fallback', async () => {
-    const store = new InMemoryProviderStore();
-    // Pre-populate with corrupted data
-    await store.set('astrid.ext.state.packs', 'not-valid-json{{{');
-    await store.set('astrid.ext.state.enablement', '{corrupt}');
+    const { store } = runtimeFixture();
+    // Pre-populate the Runtime record with corrupted data
+    await store.set('ext.state.packs', 'not-valid-json{{{');
+    await store.set('ext.state.enablement', '{corrupt}');
 
     const repo = createProviderBackedExtensionStateRepository(store);
     await repo.initialize();
@@ -470,5 +480,56 @@ describe('Provider-backed store corruption handling', () => {
     expect(retrieved!.extensionId).toBe('ext.a');
 
     await repo.dispose();
+  });
+});
+
+describe('Runtime extension state conditional writes', () => {
+  it('uses the verified frozen tuple and the read version on each PUT', async () => {
+    const { store, api, records } = runtimeFixture();
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await repo.putEnablementState(makeEnablementState('ext.a'));
+    await repo.putEnablementState(makeEnablementState('ext.b', false));
+    const calls = vi.mocked(api.put).mock.calls;
+    expect(calls.map(call => [call[0], call[2], call[3]])).toEqual([
+      ['ext.state.enablement', 0, VERIFIED_AUTHORITY],
+      ['ext.state.enablement', 1, VERIFIED_AUTHORITY],
+    ]);
+    expect(Object.isFrozen(calls[0][3])).toBe(true);
+    expect(records.get('ext.state.enablement')?.version).toBe(2);
+    expect(await repo.getAllEnablementStates()).toHaveLength(2);
+  });
+
+  it('refuses missing authority before reading or writing', async () => {
+    const { store, api, getAuthority } = runtimeFixture();
+    getAuthority.mockResolvedValueOnce({ ...VERIFIED_AUTHORITY, actor_id: '' });
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await expect(repo.putEnablementState(makeEnablementState('ext.a'))).rejects.toThrow('verified Runtime authority');
+    expect(api.get).not.toHaveBeenCalled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('refuses stale authority without retrying or publishing the mutation', async () => {
+    const { store, api, records, changeAuthority } = runtimeFixture();
+    vi.mocked(api.get).mockImplementationOnce(async () => {
+      changeAuthority({ ...VERIFIED_AUTHORITY, runtime_session_id: 'replacement' });
+      return { version: 0, content: null };
+    });
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await expect(repo.putEnablementState(makeEnablementState('ext.a'))).rejects.toThrow('authority mismatch');
+    expect(api.put).toHaveBeenCalledTimes(1);
+    expect(records.size).toBe(0);
+  });
+
+  it('refuses CAS conflict without rebasing over a concurrent write', async () => {
+    const { store, api, records } = runtimeFixture();
+    const concurrent = { version: 1, content: { value: '{}' } };
+    vi.mocked(api.get).mockImplementationOnce(async key => {
+      records.set(key, concurrent);
+      return { version: 0, content: null };
+    });
+    const repo = createProviderBackedExtensionStateRepository(store);
+    await expect(repo.putEnablementState(makeEnablementState('ext.a'))).rejects.toThrow('version conflict');
+    expect(api.put).toHaveBeenCalledTimes(1);
+    expect(records.get('ext.state.enablement')).toEqual(concurrent);
   });
 });

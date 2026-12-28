@@ -12,7 +12,7 @@ function stubRuntime(counts: Record<string, number>, instance = () => INSTANCE) 
     const path = new URL(String(input), 'http://localhost').pathname.replace(/^\/api\/[^/]+/, '');
     counts[path] = (counts[path] ?? 0) + 1;
     const body = path === '/v1/health'
-      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: instance() }
+      ? { status: 'ok', protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, runtime_epoch: 1, runtime_instance_id: instance(), runtime_session_id: 'session-shared' }
       : path === '/v1/handshake'
         ? { protocol: 'workspace.v1', schema_digest: RUNTIME_SCHEMA_DIGEST, session_id: 's', actor_id: 'astrid-product', realm_id: REALM, scopes: [...RUNTIME_CLIENT_SCOPES], capabilities: [RUNTIME_TARGETED_EXECUTION_CAPABILITY] }
         : path === '/v1/realm'
@@ -33,8 +33,10 @@ describe('shared Runtime session', () => {
     const clients = Array.from({ length: 6 }, () => new AstridRuntimeClient({ baseUrl: '/api/shared-a' }));
     await Promise.all(clients.map((client) => client.ensureSession()));
     await Promise.all(clients.map((client) => client.listProjects()));
+    // The catalog read is a document read: one shared request plus its own
+    // instance precheck, on top of the one negotiation the slot already did.
     expect(counts['/v1/handshake']).toBe(1);
-    expect(counts['/v1/health']).toBe(1);
+    expect(counts['/v1/health']).toBe(2);
     expect(counts['/v1/realm']).toBe(1);
   });
 
@@ -92,7 +94,7 @@ describe('coalesced reads', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const base = handler.getMockImplementation()!;
     handler.mockImplementation(async (input) => {
-      if (String(input).endsWith('/v1/projects?limit=200')) await gate;
+      if (String(input).includes('/v1/projects?limit=200')) await gate;
       return base(input);
     });
     const stale = first.listProjects();

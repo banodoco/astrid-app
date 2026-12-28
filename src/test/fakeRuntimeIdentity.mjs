@@ -5,3 +5,4 @@
 export const FAKE_RUNTIME_ACTOR_ID = 'astrid-product-connector';
 export const FAKE_RUNTIME_REALM_ID = 'realm-r1';
 export const FAKE_RUNTIME_INSTANCE_ID = 'runtime-instance-r1';
+export const FAKE_RUNTIME_SESSION_ID = 'runtime-session-r1';

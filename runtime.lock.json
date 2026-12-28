@@ -6,15 +6,15 @@
     },
     "src/integrations/runtime/fixtures/responses/events_page_1_200.json": {
       "from": "conformance/responses/events_page_1_200.json",
-      "sha256": "sha256:235b4de800c6a234d537c2607682f0ba9a03331af76c664e4bbf890acba285fb"
+      "sha256": "sha256:b1203ddba6d798ad6afb904ca5311120ec81bfea5237da6f89259fa6beb2b12c"
     },
     "src/integrations/runtime/fixtures/responses/events_page_2_200.json": {
       "from": "conformance/responses/events_page_2_200.json",
-      "sha256": "sha256:d5bffdc93e9939779c92a18c047e70df21711f12e16c345f43f3cbdec5b27eb2"
+      "sha256": "sha256:616383de6084cd1aa6f938cc6b6ec6409b5f619c679a7ca947437b0f1eb0d8c5"
     },
     "src/integrations/runtime/fixtures/responses/invalid_cursor_400.json": {
       "from": "conformance/responses/invalid_cursor_400.json",
-      "sha256": "sha256:16a1db399e06b8d059472f567a091b4bd579d13d8885595376f61835646bfbff"
+      "sha256": "sha256:2d7162a9d6beb8b5e85675bda4644d4c15df3ec8145aa7381d4d92c5d920608d"
     },
     "src/integrations/runtime/fixtures/responses/managed_outputs_200.json": {
       "from": "conformance/responses/managed_outputs_200.json",
@@ -42,11 +42,11 @@
     },
     "src/integrations/runtime/generated-contract-metadata.ts": {
       "from": "packages/typescript/src/contract-metadata.ts",
-      "sha256": "sha256:b28439e13487c3afe96e69ee9a583046df52f9bbb9e70be8c0c7a63bb2dbe70d"
+      "sha256": "sha256:dd479167e697e29809453a4b306b4c4796db72df3e4bc15f0b4f46216a63766f"
     },
     "src/integrations/runtime/generated.ts": {
       "from": "packages/typescript/src/generated.ts",
-      "sha256": "sha256:06f1ab6010a234d90a54eea38137c802ea4bb3b38c0ed4d2c3720d7f0e2a566e"
+      "sha256": "sha256:4ebb1a61669be42ce202d52dc38f773f6db0813a602a58d72252455a92753f86"
     },
     "src/integrations/runtime/timeline-commit-types.ts": {
       "from": "packages/typescript/src/timeline-commit-types.ts",
@@ -59,6 +59,6 @@
   },
   "manifest": "contract/artifacts.json",
   "producer": "astrid-runtime",
-  "producer_version": "sha256:02599beb6e02e31ea64811d32b561e8482d30de029ce969fcb0106bf54bd1e96",
-  "source_commit": "e0213fc22c659ac5731a58e756e0f6a55360b381"
+  "producer_version": "sha256:317a58d02c6e3b8dc346a0aeef0886068aec74e978e07d1f2bf1565585e58474",
+  "source_commit": "603972c9bdbd4001eb8cab32b4352b83fd481e0a"
 }

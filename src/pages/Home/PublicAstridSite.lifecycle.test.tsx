@@ -373,6 +373,23 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(document.querySelector('.astrid-vision')).not.toBeNull();
   });
 
+  it('retires the page marker even when the transition refuses to be skipped', async () => {
+    await mountedHome();
+    deferTransitions();
+    fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
+    expect(document.documentElement.dataset.astridPageTransition).toBe('vision');
+    // Engines throw InvalidStateError when skipTransition() reaches a
+    // transition that already settled. The bound must still settle the
+    // navigation and take the marker down on its own.
+    transitions[0].skipTransition.mockImplementation(() => {
+      throw new DOMException('The transition has already finished', 'InvalidStateError');
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(transitions[0].skipTransition).toHaveBeenCalledTimes(1);
+    expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
+    expect(document.querySelector('.astrid-vision')).not.toBeNull();
+  });
+
   it('keeps desktop geometry event-driven and quiescent when reduced motion is enabled', async () => {
     await mountedHome();
     // Idle geometry does not enqueue frames.

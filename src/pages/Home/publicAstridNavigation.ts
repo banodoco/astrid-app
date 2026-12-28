@@ -25,6 +25,17 @@ interface PublicViewTransition {
 }
 type TransitionDocument = Document & { startViewTransition?: (update: () => void) => PublicViewTransition };
 
+/** Skipping a transition that already settled throws on some engines. A refused
+ * skip must never abort the navigation replacing it, and must never leave the
+ * page marker behind: the caller's own cleanup still has to run. */
+function skipQuietly(transition: PublicViewTransition | undefined) {
+  try {
+    transition?.skipTransition?.();
+  } catch {
+    // Already finished or aborted; the marker's own cleanup still runs.
+  }
+}
+
 /** The badge has no counterpart in the scrolled header. Map its destination
  * offset through the wordmark's captured box so both travel as one lockup,
  * without inserting a duplicate badge or changing either page's layout. */
@@ -97,7 +108,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     pendingRef.current = null;
     if (pending) {
       clearMarker(pending.id);
-      pending.transition?.skipTransition?.();
+      skipQuietly(pending.transition);
     }
   }, [clearMarker]);
 
@@ -132,29 +143,36 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
       wordmarkOrigin = document.querySelector('.astrid-vision-brand-name')?.getBoundingClientRect() ?? null;
       minkOrigin = document.querySelector('.astrid-vision-brand img')?.getBoundingClientRect() ?? null;
     }
+    let settled = false;
     const finish = () => {
-      // A rejected/skipped transition must still apply the current navigation exactly once.
-      apply();
+      // A rejected, skipped or starved transition must still apply the current
+      // navigation exactly once, and must never leave the page marker behind:
+      // retire the marker before the commit below can hold the main thread for
+      // longer than the animation the marker names.
+      if (settled) return;
+      settled = true;
       clearMarker(id);
+      apply();
       if (pendingRef.current?.id === id) pendingRef.current = null;
     };
+    // Bound from the moment the marker is set rather than from the return of
+    // `startViewTransition`: that call holds the main thread through the
+    // old-state capture, so its time belongs to the marker's lifetime too.
+    // A starved host can still be setting the transition up when the bound
+    // elapses, which is why the skip below cannot be the only way out.
+    const bound = window.setTimeout(() => {
+      skipQuietly(pending.transition);
+      finish();
+    }, PUBLIC_PAGE_TRANSITION_BOUND_MS);
     try {
       const transition = doc.startViewTransition(apply);
       pending.transition = transition;
-      // A starved main thread can leave `finished` pending past the animation it
-      // guards, stranding the navigation marker the view-transition CSS keys off
-      // and leaving the page uncommitted. Settle on a bound just past the longest
-      // page animation so the marker never outlives the transition it belongs to.
-      const bound = window.setTimeout(() => {
-        transition.skipTransition?.();
-        finish();
-      }, PUBLIC_PAGE_TRANSITION_BOUND_MS);
-      const settle = () => {
+      finishPublicTransition(transition, () => {
         window.clearTimeout(bound);
         finish();
-      };
-      finishPublicTransition(transition, settle);
+      });
     } catch {
+      window.clearTimeout(bound);
       finish();
     }
   }, [clearMarker, invalidate]);

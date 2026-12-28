@@ -91,16 +91,18 @@
 .astrid-public-site[data-journey] .astrid-showcase {
   position: relative;
 }
-.astrid-public-site[data-journey] .astrid-hero-copy {
-  transition:
-    opacity 350ms ease 200ms,
-    translate 650ms var(--j-ease);
-}
-.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy {
-  opacity: 0;
-  transition-delay: 0ms;
-  translate: 0 -60px;
-  pointer-events: none;
+@media (width < 1100px) {
+  .astrid-public-site[data-journey] .astrid-hero-copy {
+    transition:
+      opacity 350ms ease 200ms,
+      translate 650ms var(--j-ease);
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy {
+    opacity: 0;
+    transition-delay: 0ms;
+    translate: 0 -60px;
+    pointer-events: none;
+  }
 }
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid {
   pointer-events: none;
@@ -629,19 +631,21 @@
   color: var(--astrid-ink);
   margin: 8px 0;
 }
-/* Bring the first heading into reading position with the pull-apart, so even
+@media (width < 1100px) {
+  /* Bring the first heading into reading position with the pull-apart, so even
    a small wheel gesture has a subject beside the editor. */
-.j-chapter:first-of-type .j-copy {
-  transition:
-    opacity 420ms ease 250ms,
-    translate 720ms var(--j-rise) 120ms;
-}
-[data-journey='1'] .j-chapter:first-of-type .j-copy {
-  opacity: 0;
-  translate: 0 40px;
-  pointer-events: none;
-  transition-delay: 0ms;
-  transition-duration: 220ms, 540ms;
+  .j-chapter:first-of-type .j-copy {
+    transition:
+      opacity 420ms ease 250ms,
+      translate 720ms var(--j-rise) 120ms;
+  }
+  [data-journey='1'] .j-chapter:first-of-type .j-copy {
+    opacity: 0;
+    translate: 0 40px;
+    pointer-events: none;
+    transition-delay: 0ms;
+    transition-duration: 220ms, 540ms;
+  }
 }
 .j-discover {
   position: absolute;

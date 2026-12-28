@@ -1,17 +1,5 @@
 /* The live editor pulls apart while the hero gives the chapter its place. */
 @media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
-  /* At 1440 × 900 the chapter starts at 252px, but its sticky title lives at
-     135px. Let the title reach that position even on a direct jump to Home.
-     Contain its margin so the chapter's actual link target stays at 28svh. */
-  @media (min-height: 741px) {
-    #extend {
-      display: flow-root;
-    }
-    #extend .j-copy {
-      margin-top: min(0px, 22svh - 315px);
-    }
-  }
-
   /* The launcher mink rides into the header at its original size. The
      name, conversation and attachment open in order, each around its
      own corner. Transfer the last frame to the real avatar. */
@@ -108,33 +96,6 @@
     > div:first-child
     img {
     visibility: hidden;
-  }
-
-  /* The two columns turn about their shared left margin. A reversal
-     shortens both transitions together, keeping each sentence whole. */
-  .astrid-public-site[data-journey][data-audience] :is(.astrid-hero-copy, #extend .j-copy) {
-    --j-leaf-depth: 1000px;
-    translate: none;
-    clip-path: none;
-    transform-origin: left center;
-    backface-visibility: hidden;
-    transition:
-      transform 740ms cubic-bezier(0.44, 0, 0.25, 1),
-      opacity 0s linear var(--j-leaf-hide, 0s);
-    @media (max-height: 740px) {
-      --j-leaf-depth: 4800px;
-    }
-  }
-
-  /* Preserve the existing hidden endpoints. The opacity step only
-     happens after the reverse of the sheet is already out of view. */
-  .astrid-public-site[data-journey][data-audience]:not([data-journey='1']) .astrid-hero-copy {
-    transform: perspective(var(--j-leaf-depth)) rotateY(180deg);
-    --j-leaf-hide: 740ms;
-  }
-  .astrid-public-site[data-journey='1'][data-audience] #extend .j-copy {
-    transform: perspective(var(--j-leaf-depth)) rotateY(-180deg);
-    --j-leaf-hide: 740ms;
   }
 
   /* Lead with the preview. By the time the inspector reaches the picture's
@@ -575,7 +536,7 @@
    request as the orange copy, then tuck the excess paper in on the way up. */
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site[data-journey='2'][data-journey-from='1'][data-journey-settled='false'] {
-    &:has(#extend .j-request[data-sent]) .astrid-next {
+    &:has(.j-sending) .astrid-next {
       animation: j-empty-field 210ms ease-out both;
       & span:first-child {
         visibility: hidden;
@@ -585,8 +546,17 @@
         visibility: hidden;
       }
     }
-    #extend .j-request[data-sent] {
-      position: relative;
+    .j-prompt[data-sent] {
+      visibility: hidden;
+    }
+    .j-prompt.j-sending {
+      position: absolute;
+      pointer-events: none;
+      margin: 0;
+      z-index: 1;
+      font-size: var(--chat-size);
+      line-height: 1.25;
+      letter-spacing: -0.012em;
       transition: none;
       transform-origin: center;
       animation:

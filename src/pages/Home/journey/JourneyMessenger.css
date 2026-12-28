@@ -1,0 +1,389 @@
+/* The editor's real chat surface still belongs to the stack. This is the one
+   conversation in front of it. Its pin ends at the same edge as the stack,
+   so the last scroll lifts both away without creating another viewport. */
+.j-messenger-track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  overflow-anchor: none;
+}
+.j-messenger-pin {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  --chat-right: calc(50% - 50vw + clamp(16px, 1.8vw, 40px));
+  --chat-bottom: clamp(16px, 2.4svh, 32px);
+  --chat-width: clamp(296px, 22.4vw, 352px);
+  --chat-height: clamp(184px, 50svh - 194px, 292px);
+  --chat-head: 48px;
+  --chat-size: 14px;
+  --chat-side: 14px;
+  --chat-gap: 9px;
+  --chat-in: 8px 13px;
+  --chat-dot: 48px;
+  --chat-radius: 21px;
+}
+.j-messenger {
+  position: absolute;
+  inset: auto var(--chat-right) var(--chat-bottom) auto;
+  width: var(--chat-width);
+  height: var(--chat-height);
+  color: var(--astrid-ink);
+  text-align: left;
+  isolation: isolate;
+}
+.j-inbox {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--chat-radius);
+  background: var(--astrid-panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--astrid-ink) 15%, transparent);
+  overflow: hidden;
+}
+.j-messenger {
+  filter: drop-shadow(0 3px 4px #27150c1a) drop-shadow(0 14px 25px #21160f29);
+}
+.j-messenger[data-visible='false'] {
+  visibility: hidden;
+}
+.j-messenger[data-visible='true'] .j-inbox {
+  pointer-events: auto;
+}
+.j-messenger[data-open='false'] .j-inbox {
+  clip-path: inset(calc(100% - var(--chat-dot)) 0 0 calc(100% - var(--chat-dot)) round 50px);
+}
+.j-messenger[data-open='true'] .j-inbox {
+  clip-path: inset(0 round var(--chat-radius));
+}
+.j-chat-dock {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: var(--chat-head) minmax(0, 1fr);
+  translate: 0 0;
+}
+.j-chat-heading {
+  position: relative;
+  pointer-events: auto;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  margin: 0;
+  width: 100%;
+  height: var(--chat-head);
+  padding: 0 var(--chat-side) 0 0;
+  border: none;
+  color: inherit;
+  background: var(--astrid-panel);
+  box-shadow: inset 0 -1px color-mix(in srgb, currentColor 11%, transparent);
+  transform-origin: top left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.j-chat-avatar {
+  height: var(--chat-head);
+  width: var(--chat-head);
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.j-chat-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.j-chat-heading strong {
+  margin-left: -6px;
+  font:
+    normal 22px/1 Georgia,
+    serif;
+  letter-spacing: -0.05em;
+}
+.j-chat-heading svg {
+  margin-left: auto;
+  margin-right: 4px;
+}
+.j-messenger[data-open='false'] .j-chat-dock {
+  translate: calc(100% - var(--chat-dot)) calc(100% - var(--chat-dot));
+}
+.j-messenger[data-open='false'] .j-chat-heading {
+  box-shadow: none;
+  width: var(--chat-dot);
+  height: var(--chat-dot);
+  background: var(--astrid-panel);
+}
+.j-messenger[data-open='false'] .j-chat-avatar {
+  width: var(--chat-dot);
+  height: var(--chat-dot);
+}
+.j-messenger[data-open='false'] .j-chat-heading :is(strong, svg) {
+  visibility: hidden;
+}
+.j-messenger[data-open='false'] .j-thread {
+  visibility: hidden;
+}
+.j-messenger[data-open='false'] .j-chat-heading::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--chat-dot) - 15px);
+  top: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--j-orange);
+}
+.j-chat-heading:focus-visible,
+.j-thread:focus-visible,
+.j-latest:focus-visible {
+  outline: 2px solid var(--j-accent);
+  outline-offset: -4px;
+}
+.j-messenger[data-open='false']:focus-within .j-chat-avatar {
+  outline: 2px solid var(--j-accent);
+  outline-offset: -4px;
+  border-radius: 50%;
+}
+.j-thread {
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent 1px, black 12px);
+  scroll-behavior: auto;
+}
+.j-thread::-webkit-scrollbar {
+  display: none;
+}
+/* Transformed messages must not add transient space to the scroller.
+   Otherwise the browser thinks a reader scrolled up during the delivery. */
+.j-thread-roll {
+  overflow: clip;
+}
+.j-thread-flow {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: calc(var(--chat-gap) + 2px);
+  padding: 12px var(--chat-side) var(--chat-side);
+  font-size: var(--chat-size);
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+  cursor: auto;
+}
+.j-exchange {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--chat-gap);
+  flex: none;
+}
+.j-messenger .j-prompt,
+.j-messenger .j-bubble {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  padding: var(--chat-in);
+  width: fit-content;
+  max-width: 91%;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--astrid-ink) 7%, var(--astrid-panel));
+  text-wrap: pretty;
+}
+.j-messenger .j-prompt {
+  margin-left: auto;
+  border-bottom-right-radius: 4px;
+  color: #251706;
+  background: var(--j-orange);
+  transform-origin: bottom right;
+}
+.j-messenger .j-bubble {
+  border-bottom-left-radius: 4px;
+  transform-origin: bottom left;
+}
+.j-pulse {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 6px;
+  gap: 3px;
+  white-space: nowrap;
+}
+.j-pulse i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.j-latest {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  position: absolute;
+  bottom: 8px;
+  right: 12px;
+  min-height: 36px;
+  color: var(--astrid-ink);
+  font-size: 13px;
+  padding: 0 12px;
+  border: var(--j-edge);
+  border-radius: 24px;
+  background: var(--astrid-panel);
+  cursor: pointer;
+  box-shadow: var(--j-shadow);
+}
+@media (min-width: 1100px) and (max-height: 776px) {
+  .j-messenger-pin {
+    --chat-in: 6px 11px;
+    --chat-side: 10px;
+    --chat-head: 42px;
+    --chat-gap: 6px;
+    --chat-bottom: 14px;
+  }
+}
+@media (min-width: 1100px) and (max-height: 660px) {
+  .j-messenger-pin {
+    --chat-height: clamp(132px, 28svh, 166px);
+    --chat-head: 36px;
+    --chat-size: 13px;
+    --chat-in: 5px 10px;
+    --chat-gap: 5px;
+    --chat-side: 7px;
+    --chat-bottom: 10px;
+  }
+}
+@media (width < 1100px) {
+  .astrid-public-site[data-journey]:not([data-reading]) {
+    --j-head: 0px;
+    --j-question: 0px;
+    --j-result: clamp(136px, 20svh, 216px);
+  }
+  .j-messenger-pin {
+    --chat-dot: 42px;
+    --chat-width: min(378px, var(--j-width) - 2 * var(--j-gutter) - 12px);
+    --chat-height: calc(var(--j-result) - 8px);
+    --chat-bottom: calc(var(--j-foot) + var(--j-extra) + 6px);
+    --chat-right: calc((100% - var(--j-width)) / 2 + var(--j-gutter));
+    --chat-head: clamp(36px, 5.1svh, 44px);
+    --chat-side: 9px;
+    --chat-in: 5px 10px;
+    --chat-gap: 6px;
+    --chat-size: clamp(13px, 3.55vw, 15px);
+    --chat-radius: 16px;
+  }
+  .j-messenger {
+    filter: drop-shadow(0 1px 2px #27150c14) drop-shadow(0 5px 10px #21160f21);
+  }
+  .j-thread-flow {
+    line-height: 1.25;
+  }
+  .j-chat-heading strong {
+    font-size: 19px;
+  }
+  .j-messenger :is(.j-prompt, .j-bubble) {
+    max-width: 96%;
+  }
+  @media (max-height: 700px) {
+    .j-messenger-pin {
+      --chat-side: 6px;
+      --chat-in: 4px 9px;
+      --chat-gap: 4px;
+      --chat-size: 13px;
+    }
+  }
+  @media (min-width: 540px) and (max-height: 565px) {
+    .j-messenger-pin {
+      --chat-bottom: calc(var(--j-foot) + var(--j-extra) + 9px);
+      --chat-height: min(242px, var(--j-window) - var(--chat-bottom) - var(--j-safe-top) - 6px);
+      --chat-width: calc(100% - var(--j-left) - 12px);
+      --chat-right: 4px;
+    }
+  }
+  .astrid-public-site[data-journey][data-reading] .j-messenger-pin {
+    --chat-height: min(48dvh, 310px);
+    --chat-bottom: calc(var(--j-foot) + 6px);
+    --chat-right: 4px;
+    --chat-size: 1rem;
+    --chat-head: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-messenger {
+    transition: visibility 0s;
+  }
+  .j-messenger[data-visible='false'] {
+    transition-delay: 460ms;
+  }
+  .j-messenger[data-visible='false'] .j-inbox {
+    translate: var(--j-launch, 0 0);
+  }
+  .j-inbox {
+    translate: 0 0;
+    transition:
+      clip-path 460ms var(--j-ease),
+      translate 460ms var(--j-ease);
+  }
+  .j-chat-dock {
+    transition: translate 460ms var(--j-ease);
+  }
+  .j-chat-heading {
+    transition: height 460ms var(--j-ease);
+  }
+  .j-chat-avatar {
+    transition:
+      width 460ms var(--j-ease),
+      height 460ms var(--j-ease);
+  }
+  .j-chat-heading svg {
+    transition: translate 180ms ease-out;
+  }
+  .j-chat-heading:hover svg {
+    translate: 0 2px;
+  }
+  .j-messenger[data-open='false'] .j-thread {
+    transition: visibility 0s 430ms;
+  }
+  .j-messenger[data-open='true'] .j-exchange:last-child .j-bubble {
+    animation: j-receive 300ms var(--j-rise) backwards;
+  }
+  .j-messenger .j-pulse i {
+    animation: j-type 960ms ease-in-out infinite;
+  }
+  .j-pulse i:nth-child(2) {
+    animation-delay: 130ms;
+  }
+  .j-pulse i:nth-child(3) {
+    animation-delay: 260ms;
+  }
+  .j-latest {
+    animation: j-receive 260ms var(--j-rise) backwards;
+  }
+}
+@keyframes j-receive {
+  from {
+    translate: 0 10px;
+    scale: 0.84 0.88;
+    clip-path: inset(0 75% 0 0 round 14px);
+  }
+  to {
+    translate: 0 0;
+    scale: 1;
+    clip-path: inset(0 round 14px);
+  }
+}
+@keyframes j-type {
+  0%,
+  60%,
+  100% {
+    translate: 0 0;
+  }
+  30% {
+    translate: 0 -3px;
+  }
+}

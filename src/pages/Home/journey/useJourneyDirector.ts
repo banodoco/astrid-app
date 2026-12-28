@@ -16,6 +16,7 @@ import {
   slideshowDelay,
 } from './journeyMotion';
 import { setJourneySky } from './journeySky';
+import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
 import { createJourneyExposure } from './journeyExposure';
 
 // A direct jump (enter, replay or compare) starts a new history. Only
@@ -40,17 +41,14 @@ function sharesEdit(from: Section, to: Section) {
 
 function revealControl(target: HTMLElement) {
   const rect = target.getBoundingClientRect();
-  // The compact controls live in the sticky frame. Centering one at its
-  // top edge would scroll the document to a different chapter. The
-  // transcript scrolls alone unless enlarged text needs the entire pane.
+  // Sticky controls are already in view. Only the enlarged text pane
+  // needs an independent adjustment for keyboard users.
   if (window.innerWidth < 1100 && target.closest('.j-copy')) {
-    const log = target.closest<HTMLElement>('.j-transcript');
-    const pane = target.closest<HTMLElement>('.j-copy[tabindex="0"]') ?? log;
+    const pane = target.closest<HTMLElement>('.j-copy[tabindex="0"]');
     if (pane && pane !== target) {
       const box = pane.getBoundingClientRect();
-      const top = box.top + (log?.querySelector<HTMLElement>('.j-log-head')?.offsetHeight ?? 0);
       if (rect.bottom > box.bottom) pane.scrollTop += rect.bottom - box.bottom + 5;
-      else if (rect.top < top && !target.closest('.j-log-head')) pane.scrollTop -= top - rect.top + 5;
+      else if (rect.top < box.top) pane.scrollTop -= box.top - rect.top + 5;
     }
     return false;
   }
@@ -63,37 +61,6 @@ function revealControl(target: HTMLElement) {
     return true;
   }
   return false;
-}
-
-interface SuggestedRequest {
-  from: DOMRect;
-  arrow: DOMRect;
-  keyboard: boolean;
-}
-
-// Measure the words on both sides of the phone's fold. Move the real
-// request from the tapped line, even when the editor is still loading.
-function deliverRequest(chapter: HTMLElement, { from, arrow, keyboard }: SuggestedRequest, reduced: boolean) {
-  if (keyboard) chapter.querySelector<HTMLElement>('.j-controls > button')?.focus({ preventScroll: true });
-  if (reduced || window.innerWidth > 640 || !from.width) return;
-  const bubble = chapter.querySelector<HTMLElement>('.j-request');
-  if (!bubble?.lastElementChild) return;
-  bubble.toggleAttribute('data-sent', true);
-  const to = bubble.lastElementChild.getBoundingClientRect();
-  if (to.width) {
-    const x = from.left - to.left + (from.width - to.width) / 2;
-    const y = from.top - to.top + (from.height - to.height) / 2;
-    const scale = Math.min(1, from.width / to.width);
-    const inset = bubble.getBoundingClientRect().right - to.right;
-    const tail = Math.max(0, (arrow.right - from.right) / scale - inset);
-    bubble.style.setProperty('--j-tail', tail + 'px');
-    bubble.style.setProperty('--j-departure', `translate(${x}px,${y}px) scale(${scale})`);
-  }
-  return () => {
-    bubble.removeAttribute('data-sent');
-    bubble.style.removeProperty('--j-departure');
-    bubble.style.removeProperty('--j-tail');
-  };
 }
 
 export function useJourneyDirector(
@@ -148,6 +115,7 @@ export function useJourneyDirector(
     let clearRequest: (() => void) | undefined;
     let stoppedRequest: typeof pendingRequest.current;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
+    const intro = grid?.querySelector<HTMLElement>('.j-intro');
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function read() {
       frame = 0;
@@ -169,6 +137,9 @@ export function useJourneyDirector(
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = window.innerWidth < 1100;
       const next = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow);
+      // Desktop copy can still be in sight while the editor has moved on.
+      const hideIntro = phone && next !== 1;
+      if (intro && intro.inert !== hideIntro) intro.inert = hideIntro;
       const progress = Math.max(0, Math.min(1, (y - tops[0]) / Math.max(1, tops[3] - tops[0])));
       const boundary = Math.max(0, next - 2) / 3;
       if (next !== current.current) {
@@ -251,6 +222,7 @@ export function useJourneyDirector(
       pendingRequest.current = undefined;
       const request = opening && opening !== 'restore' ? opening() : undefined;
       if (request) history.replaceState({ ...history.state, astridRequest: true }, '');
+      if (!reduced && current.current === 1 && next === 2) locateConversation(page);
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current === 2 && next === 1;
       page.dataset.journeyFrom = String(current.current);
@@ -278,13 +250,14 @@ export function useJourneyDirector(
       // together so its entrance doesn't restart for one frame.
       if (betweenChapters || foldingBack || request) flushSync(enter);
       else enter();
-      if (request) clearRequest = deliverRequest(sections[0], request, reduced);
+      if (request) clearRequest = deliverRequest(page, request, reduced);
     }
     function queue() {
       if (!frame) frame = requestAnimationFrame(read);
     }
     function syncPinnedEdge() {
-      const gridHeight = grid?.offsetHeight ?? 0;
+      // Desktop pins the showcase alone. Its containing grid spans the story.
+      const gridHeight = intro?.offsetHeight || grid?.offsetHeight || 0;
       heroOverflow = Math.max(0, gridHeight - window.innerHeight);
       page.toggleAttribute('data-tall-opening', heroOverflow > 0);
       // Use the visible height for the scroll threshold, but keep the pinned
@@ -424,6 +397,7 @@ export function useJourneyDirector(
     // The pinned edge changes the page height. Watch its inputs only,
     // or WebKit has to deliver the resulting page resize in the same pass.
     if (grid) observer.observe(grid);
+    if (intro) observer.observe(intro);
     sections.forEach((section) => observer.observe(section));
     window.addEventListener('scroll', queue, { passive: true });
     window.addEventListener('resize', measure);
@@ -538,13 +512,7 @@ export function useJourneyDirector(
       if (!(target instanceof Element) || animation.playState !== 'running') return false;
       // Keep the request and its machine strip readable even at frame one.
       // Their activity, reply, connection and progress still pause.
-      if (
-        'animationName' in animation &&
-        (animation.animationName === 'j-join' ||
-          animation.animationName === 'j-ask' ||
-          target.matches('.j-request[data-sent]'))
-      )
-        return false;
+      if ('animationName' in animation && animation.animationName === 'j-join') return false;
       // The reading palette must stay with the sky even when a visitor
       // presses Pause during the transition between day and night.
       if ('transitionProperty' in animation) {
@@ -566,9 +534,9 @@ export function useJourneyDirector(
           return false;
       }
       // Freeze the trim in the original editor with its pointer. Keep
-      // the transcript, chapter controls and explanation available.
+      // the thread, chapter controls and explanation available.
       return target.closest(
-        '.j-stage, .j-dialog, .j-progress, .j-machines, .astrid-timeline-surface [data-action-id]',
+        '.j-stage, .j-pulse, .j-progress, .j-machines, .astrid-timeline-surface [data-action-id]',
       );
     });
     animations.forEach((animation) => animation.pause());
@@ -630,7 +598,7 @@ export function useJourneyDirector(
   }, [active, section, step, playing]);
 
   // Hero readiness and playback updates do not change the story. Keep its
-  // context stable so those updates leave the editor and transcripts alone.
+  // context stable so those updates leave the editor and conversation alone.
   return useMemo(() => {
     function focusChapter(chapter: Chapter, target: HTMLElement) {
       if (current.current !== chapter) {

@@ -256,7 +256,7 @@ function Edit({ d }: { d: Director }) {
     <div className="j-edit" data-edit={step}>
       <div className="j-project j-pocket">
         <strong>Light study</strong>
-        <span>3 clips · 28 s score</span>
+        <span>3 clips · 28 s</span>
       </div>
       <EditHistory key={d.take} d={d} />
       <div className="j-rhythm">

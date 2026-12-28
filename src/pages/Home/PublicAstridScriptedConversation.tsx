@@ -28,7 +28,7 @@ function SuggestedRequest() {
     <a
       className="astrid-next"
       href="#extend"
-      aria-description="Open this scripted example"
+      aria-description="See the edit in three dimensions"
       onClick={(event) => {
         if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         // Firefox can send a click count of one for Enter after a mouse click.
@@ -80,7 +80,7 @@ function ExampleComposer({ active }: { active: boolean }) {
         </button>
       </div>
       <p className="astrid-composer-note" role="status" data-visible={noteVisible}>
-        {explained ? 'This conversation is a scripted example. Install the agent to try your own.' : ''}
+        {explained ? 'Install the agent to send your own requests.' : ''}
       </p>
     </form>
   );
@@ -129,7 +129,7 @@ export function PublicAstridScriptedConversation({
   }, [onOpenVerifiedResult, verifiedResultTarget]);
 
   return (
-    <section className="astrid-scripted-conversation" aria-label="Scripted example conversation" tabIndex={-1}>
+    <section className="astrid-scripted-conversation" aria-label="Light study conversation" tabIndex={-1}>
       <ConversationPresentation
         items={items}
         label="Astrid"

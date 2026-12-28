@@ -561,7 +561,7 @@ describe('chapter playback time', () => {
       motion(lakes, { transitionProperty: 'scale' }),
       motion(lakes, { transitionProperty: 'translate' }),
       motion(machines, { animationName: 'j-join' }),
-      motion(element(element(root.current, 'j-dialog'), 'j-request'), { animationName: 'j-ask' }),
+      motion(element(element(root.current, 'j-messenger'), 'j-sending'), { animationName: 'j-send-request' }),
       motion(element(root.current, 'j-page-rule'), { transitionProperty: 'transform' }),
     ];
     const action = [
@@ -570,7 +570,7 @@ describe('chapter playback time', () => {
         transitionProperty: 'clip-path',
       }),
       motion(machines.appendChild(document.createElement('i')), { animationName: 'j-connect' }),
-      motion(element(element(root.current, 'j-dialog'), 'j-thinking'), { animationName: 'j-think' }),
+      motion(element(element(root.current, 'j-pulse'), 'dot'), { animationName: 'j-type' }),
     ];
     root.current.getAnimations = () => [...opening, ...action] as unknown as Animation[];
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));

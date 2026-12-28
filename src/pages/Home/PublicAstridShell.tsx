@@ -775,62 +775,63 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       <JourneyContext.Provider value={journey}>
       <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">
-        <div className="astrid-hero-copy" ref={heroCopyRef}>
-          <div className="astrid-brand" {...heroControls}>
-            <button
-              type="button"
-              className="astrid-brand-mink-button"
-              aria-label="Watch a day go by"
-              data-pose={minkPose}
-              onClick={playSkyDay}
-            >
-              {minkPose === 'focus' && <span className="astrid-brand-mink-psychic" aria-hidden="true" />}
-              <span
-                className="astrid-brand-mink-frame"
-                data-boot-mink-target={directEntry && visualActive && !window.location.hash ? '' : undefined}
-              >
-                <img className="astrid-brand-mink" src={minkSrc} alt="" />
-                {minkPose === 'profile' && <img className="astrid-brand-mink astrid-brand-mink-glint" src="/astrid-mink-glint.png" alt="" />}
-              </span>
-            </button>
-            <span className="astrid-brand-name">Astrid</span>
-            <span className="astrid-visually-hidden">(beta)</span>
-            {/* The beta stamp doubles as the way into the Vision page: what we're building
-                toward, and what's still open, is the natural companion to "this is a beta". */}
-            <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" onClick={(event) => followInPage(event, onOpenVision)}>
-              <span className="astrid-beta-tag" aria-hidden="true">BETA</span>
-              <span className="astrid-beta-link">
-                <span className="astrid-beta-link-text">Vision</span>
-                <ArrowUpRight size={10} strokeWidth={2.2} aria-hidden="true" />
-              </span>
-            </a>
-          </div>
-          <nav className="astrid-audience-switch" aria-label="Explore Astrid" {...heroControls}>
-            {AUDIENCE_CHOICES.map(({ audience, label }) => (
+        <div className="j-intro">
+          <div className="astrid-hero-copy" ref={heroCopyRef}>
+            <div className="astrid-brand">
               <button
-                key={audience}
                 type="button"
-                data-audience={audience}
-                aria-label={label}
-                aria-pressed={state.audience === audience}
-                onClick={() => updateState({ audience })}
+                className="astrid-brand-mink-button"
+                aria-label="Watch a day go by"
+                data-pose={minkPose}
+                onClick={playSkyDay}
               >
-                {label}
+                {minkPose === 'focus' && <span className="astrid-brand-mink-psychic" aria-hidden="true" />}
+                <span
+                  className="astrid-brand-mink-frame"
+                  data-boot-mink-target={directEntry && visualActive && !window.location.hash ? '' : undefined}
+                >
+                  <img className="astrid-brand-mink" src={minkSrc} alt="" />
+                  {minkPose === 'profile' && <img className="astrid-brand-mink astrid-brand-mink-glint" src="/astrid-mink-glint.png" alt="" />}
+                </span>
               </button>
-            ))}
-          </nav>
-          <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
-          <div className="astrid-hero-detail" {...heroControls}>
-            <HeroSubtitle audience={state.audience} phone={environment.phone} onSwitch={(audience) => updateState({ audience })} />
-            <div className="astrid-hero-actions">
-              <PublicAstridHeroCta active={visualActive} />
+              <span className="astrid-brand-name">Astrid</span>
+              <span className="astrid-visually-hidden">(beta)</span>
+              {/* The beta stamp doubles as the way into the Vision page: what we're building
+                  toward, and what's still open, is the natural companion to "this is a beta". */}
+              <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" onClick={(event) => followInPage(event, onOpenVision)}>
+                <span className="astrid-beta-tag" aria-hidden="true">BETA</span>
+                <span className="astrid-beta-link">
+                  <span className="astrid-beta-link-text">Vision</span>
+                  <ArrowUpRight size={10} strokeWidth={2.2} aria-hidden="true" />
+                </span>
+              </a>
+            </div>
+            <nav className="astrid-audience-switch" aria-label="Explore Astrid">
+              {AUDIENCE_CHOICES.map(({ audience, label }) => (
+                <button
+                  key={audience}
+                  type="button"
+                  data-audience={audience}
+                  aria-label={label}
+                  aria-pressed={state.audience === audience}
+                  onClick={() => updateState({ audience })}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <h1 id="astrid-hero-title">Push local AI to its <span className="astrid-hero-emphasis">creative limits.</span></h1>
+            <div className="astrid-hero-detail">
+              <HeroSubtitle audience={state.audience} phone={environment.phone} onSwitch={(audience) => updateState({ audience })} />
+              <div className="astrid-hero-actions">
+                <PublicAstridHeroCta active={visualActive} />
+              </div>
+            </div>
+            <div className="astrid-hero-note">
+              <PublicAstridSocialLinks />
             </div>
           </div>
-          <div className="astrid-hero-note" {...heroControls}>
-            <PublicAstridSocialLinks />
-          </div>
         </div>
-
         <section className="astrid-showcase" {...heroControls} aria-hidden={!atHero} aria-label={state.audience === 'app' ? 'App' : 'Agent'}>
           <div
             className="astrid-editor-stage"
@@ -948,7 +949,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 disabled={!appView}
                 type="button"
                 data-astrid-agent-launcher
-                aria-label={hasViewedAgent ? 'Open Agent' : 'Open Agent — 1 scripted conversation'}
+                aria-label={hasViewedAgent ? 'Open Agent' : 'Open Agent — 1 conversation'}
                 title="Open Agent conversation"
                 onClick={() => updateState({ audience: 'agent' })}
               >

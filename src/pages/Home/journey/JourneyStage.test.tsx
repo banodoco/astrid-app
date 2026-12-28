@@ -85,45 +85,44 @@ describe('changing illustrations', () => {
     fireEvent.keyDown(first, { key: 'ArrowRight' });
     expect(beat).toHaveFocus();
     // Focus precedes the render of the new panel. Never read the previous example.
-    expect(beat).toHaveAccessibleDescription(
-      'Simulated result · Saved Beat-sync. It found beats at 7, 19 and 27s.',
-    );
+    expect(beat).toHaveAccessibleDescription('Saved Beat-sync. It found beats at 7, 19 and 27s.');
     view.rerender(<JourneyStory director={frame(2, { step: 1, playing: false })} />);
     expect(beat).toHaveFocus();
-    expect(view.getByRole('tabpanel', { name: 'Beat-sync' })).not.toHaveAttribute('aria-live');
+    expect(view.getByRole('tabpanel', { name: 'Beat-sync' })).toHaveAttribute('aria-live', 'off');
   });
 
-  it('folds away the actual selected tab and request on returning home', () => {
+  it('keeps the active tab and the same thread while the phone returns home', () => {
     const view = render(<JourneyStory director={frame(2, { step: 2, playing: false, settled: true })} />);
-    const request = view.container.querySelector('#extend .j-request');
+    const request = view.container.querySelector('.j-exchange:last-child .j-prompt');
     const chapter = view.container.querySelector('#extend');
     expect(request).toHaveTextContent('Set up LTX-Video');
     view.rerender(<JourneyStory director={frame(1, { playing: false })} />);
     expect(chapter).toHaveAttribute('inert');
-    expect(chapter?.querySelector('.j-request')).toBe(request);
+    expect(view.container.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
+    expect(view.container.querySelector('.j-messenger-track')).toHaveAttribute('inert');
     expect(chapter?.querySelector('[aria-selected=true]')).toHaveTextContent('New model');
     act(() => vi.advanceTimersByTime(725));
     expect(chapter).not.toHaveAttribute('inert');
     expect(chapter?.querySelector('[aria-selected=true]')).toHaveTextContent('3D view');
-    view.unmount();
   });
 
-  it('returns keyboard focus when a reduced-motion slideshow finishes', () => {
-    const running = frame(2, { reduced: true, step: 1 });
-    const done = { ...running, playing: false, step: 2 };
-    const screen = render(<JourneyStory director={running} />);
-    const pause = screen.getByRole('button', { name: 'Pause' });
-    pause.focus();
-    expect(pause).toHaveFocus();
-    screen.rerender(<JourneyStory director={done} />);
-    expect(screen.getByRole('button', { name: 'Show the steps · Make it yours' })).toHaveFocus();
-
-    screen.rerender(<JourneyStory director={running} />);
-    screen.getByRole('button', { name: 'Pause' }).focus();
-    const transcript = screen.getAllByText('Transcript')[0];
-    transcript.focus();
-    screen.rerender(<JourneyStory director={done} />);
-    expect(transcript).toHaveFocus();
+  it('keeps a minimized conversation minimized across examples and gives Escape a return target', () => {
+    const view = render(<JourneyStory director={frame(2)} />);
+    const header = view.getByRole('button', { name: 'Minimize conversation' });
+    const panel = view.getByRole('tabpanel');
+    panel.focus();
+    fireEvent.keyDown(panel, { key: 'Escape' });
+    expect(header).toHaveFocus();
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(panel).toHaveAttribute('inert');
+    view.rerender(<JourneyStory director={frame(3)} />);
+    expect(view.getByRole('button', { name: 'Open conversation' })).toBe(header);
+    expect(header).toHaveFocus();
+    fireEvent.click(header);
+    expect(view.getByRole('log')).toBe(panel);
+    expect(panel).not.toHaveAttribute('inert');
+    expect(panel).toHaveTextContent('Use Flux on my GPU');
+    expect(view.queryByText(/Replay|Pause|Transcript|Scripted demo|Simulated result/)).toBeNull();
   });
 
   describe('switching examples', () => {
@@ -235,73 +234,92 @@ describe('changing illustrations', () => {
     });
   });
 
-  it('keeps the incoming request in place without previewing a future result', () => {
-    const view = (chapter: Director['section']) => <JourneyStory director={frame(chapter)} />;
-    const { container, rerender } = render(view(2));
-    for (const [id, chapter] of [
-      ['generate', 3],
-      ['edit', 4],
-    ] as const) {
-      const dialog = container.querySelector('#' + id + ' .j-dialog')!;
-      const request = dialog.querySelector('.j-request');
-      expect(request).toBeTruthy();
-      expect(dialog).toHaveAttribute('data-upcoming', 'true');
-      expect(dialog.querySelector('.j-reply')).toHaveAttribute('aria-hidden', 'true');
-      rerender(view(chapter));
-      expect(dialog.querySelector('.j-request')).toBe(request);
-      expect(dialog).toHaveAttribute('data-upcoming', 'false');
-      expect(dialog.querySelector('.j-reply')).toHaveAttribute('aria-hidden', String(chapter === 4));
-    }
-  });
-
-  it('holds the same question through a failed load and retry without promising a result', () => {
-    const d = frame(2);
-    const screen = render(<JourneyStory director={d} ready={false} />);
-    const request = screen.container.querySelector('#extend .j-request');
-    const reply = screen.container.querySelector('#extend .j-reply');
-    expect(screen.container.querySelector('#extend .j-waiting')).toBeTruthy();
-    expect(reply).toHaveAttribute('aria-hidden', 'true');
-    screen.rerender(<JourneyStory director={d} ready={false} retry={vi.fn()} />);
-    expect(screen.container.querySelector('#extend .j-waiting')).toBeNull();
-    expect(screen.container.querySelector('#extend .j-thinking')).toBeNull();
-    expect(reply).toHaveAttribute('aria-hidden', 'true');
-    screen.rerender(<JourneyStory director={d} />);
-    expect(screen.container.querySelector('#extend .j-request')).toBe(request);
-    expect(screen.container.querySelector('#extend .j-thinking')).toBeTruthy();
-    expect(reply).toHaveAttribute('aria-hidden', 'false');
-  });
-
-  it('keeps a paused tab choice still after Resume without interrupting an earlier animation', () => {
-    const view = (step: number, paused: boolean) => (
-      <JourneyStory director={frame(2, { step, paused, playing: step === 0 })} />
+  it('delivers only visited examples into a single scrollable conversation', () => {
+    const view = (chapter: Director['section'], step = 0) => (
+      <JourneyStory director={frame(chapter, { step })} />
     );
-    const screen = render(view(0, false));
-    const turn = () => screen.container.querySelector('#extend .j-turn');
-    screen.rerender(view(0, true));
-    expect(turn()).toHaveAttribute('data-still', 'false');
-    screen.rerender(view(2, true));
-    expect(turn()).toHaveAttribute('data-still', 'true');
-    screen.rerender(view(2, false));
-    expect(turn()).toHaveAttribute('data-still', 'true');
-    screen.rerender(view(1, false));
-    expect(turn()).toHaveAttribute('data-still', 'false');
+    const { container, rerender } = render(view(2));
+    const thread = container.querySelector('.j-thread');
+    const prompts = () => [...container.querySelectorAll('.j-thread .j-prompt')].map((e) => e.textContent);
+    expect(prompts()).toHaveLength(2);
+    expect(thread).not.toHaveTextContent('Build me a beat-sync tool.');
+    act(() => vi.advanceTimersByTime(2520));
+    const first = thread?.querySelector('.j-exchange:last-child');
+    rerender(view(3));
+    expect(container.querySelector('.j-thread')).toBe(thread);
+    expect(first?.isConnected).toBe(true);
+    expect(prompts()).toHaveLength(3);
+    expect(thread).not.toHaveTextContent('Here are five wide shots.');
+    rerender(view(4));
+    act(() => vi.advanceTimersByTime(6000));
+    expect(thread).not.toHaveTextContent('Here are five wide shots.');
+    expect(thread).not.toHaveTextContent('Use Flux');
+    expect(thread).toHaveTextContent('Close the gap');
+    rerender(view(2, 1));
+    expect(thread).not.toHaveTextContent('Close the gap');
+    expect(prompts()).toHaveLength(3);
+    expect(new Set(prompts()).size).toBe(3);
   });
 
-  it('lets the trim and the slide answer the first request before Astrid speaks', () => {
+  it('keeps the same request through retry and waits for the editor before starting the reply clock', () => {
+    const d = frame(2);
+    const retry = vi.fn();
+    const screen = render(<JourneyStory director={d} ready={false} />);
+    const thread = screen.container.querySelector('.j-thread')!;
+    const request = thread.querySelector('.j-exchange:last-child .j-prompt');
+    expect(thread).toHaveTextContent('Preparing the editor');
+    act(() => vi.advanceTimersByTime(4000));
+    screen.rerender(<JourneyStory director={d} ready={false} retry={retry} />);
+    expect(thread).toHaveTextContent('Waiting for the editor');
+    fireEvent.click(screen.getByRole('button', { name: /Retry editor/ }));
+    expect(retry).toHaveBeenCalledOnce();
+    screen.rerender(<JourneyStory director={d} />);
+    expect(thread.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
+    expect(thread).toHaveTextContent('Building the view');
+    act(() => vi.advanceTimersByTime(2519));
+    expect(thread).not.toHaveTextContent('Here are all three shots');
+    act(() => vi.advanceTimersByTime(1));
+    expect(thread).toHaveTextContent('Here are all three shots');
+  });
+
+  it('preserves the reply clock when the page is hidden and settles manual choices immediately', () => {
+    const view = (step: number, active: boolean) => (
+      <JourneyStory director={frame(2, { step, active, paused: !active, playing: step === 0 })} />
+    );
+    const screen = render(view(0, true));
+    const thread = screen.container.querySelector('.j-thread');
+    act(() => vi.advanceTimersByTime(2500));
+    screen.rerender(view(0, false));
+    act(() => vi.advanceTimersByTime(9000));
+    expect(thread).toHaveTextContent('Building the view');
+    screen.rerender(view(0, true));
+    act(() => vi.advanceTimersByTime(19));
+    expect(thread).toHaveTextContent('Building the view');
+    act(() => vi.advanceTimersByTime(1));
+    expect(thread).toHaveTextContent('Here are all three shots');
+    screen.rerender(view(2, true));
+    expect(thread).toHaveTextContent('LTX-Video is ready');
+    expect(thread).not.toHaveTextContent('Installing LTX-Video');
+  });
+
+  it('holds the original request until the cut closes, then waits for all three beats', () => {
     const view = (step: number) => <JourneyStory director={frame(4, { step, settled: true })} />;
     const { container, rerender } = render(view(0));
-    const reply = () => container.querySelector('#edit .j-reply');
-    const request = container.querySelector('#edit .j-request');
-    for (const step of [0, 1, 2]) {
+    const thread = container.querySelector('.j-thread');
+    const request = container.querySelector('.j-exchange:last-child .j-prompt');
+    for (const step of [0, 1]) {
       rerender(view(step));
-      expect(container.querySelector('#edit .j-request')).toBe(request);
-      expect(container.querySelector('#edit .j-thinking')).toBeNull();
-      // Reserve exactly the same reply space throughout the handoff.
-      expect(reply()).toHaveTextContent('Closed the gap. That’s 26s of video.');
-      expect(reply()).toHaveAttribute('aria-hidden', String(step < 2));
+      expect(container.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
+      expect(thread).not.toHaveTextContent('Closed the gap.');
     }
+    rerender(view(2));
+    expect(container.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
+    expect(thread).toHaveTextContent('Closed the gap. That’s 26s of video.');
     rerender(view(3));
-    expect(container.querySelector('#edit .j-thinking')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1999));
+    expect(thread).toHaveTextContent('Lining up the cuts');
+    act(() => vi.advanceTimersByTime(1));
+    expect(thread).toHaveTextContent('Every cut lands on a beat.');
   });
 
   it('makes the retime legible alongside the speed on the timeline', () => {
@@ -312,8 +330,11 @@ describe('changing illustrations', () => {
         <JourneyStage director={director} />
       </>,
     );
-    expect(container.querySelector('#edit .j-reply')).toHaveTextContent('I stretched 9s of footage to 15s.');
-    expect(container.querySelector('#edit .j-chip')).toHaveTextContent('0.6× · 1.5s crossfade');
+    act(() => vi.advanceTimersByTime(820));
+    expect(container.querySelector('.j-exchange:last-child .j-bubble')).toHaveTextContent(
+      'I stretched 9s of footage to 15s.',
+    );
+
     expect(container.querySelector('.j-edit .j-caption')).toHaveTextContent('0.6× Passing shapes');
   });
 
@@ -553,7 +574,7 @@ describe('lake playback', () => {
     expect(container.querySelectorAll('.j-shot[data-landed=true]')).toHaveLength(4);
     expect(container.querySelector('.j-tray .j-readouts')).toHaveTextContent('4/5 ready');
     expect(container.querySelector('.j-machines')).toHaveTextContent('4/5 ready');
-    expect(container.querySelector('#generate .j-reply')).toHaveTextContent('Animating');
+    expect(container.querySelector('.j-exchange:last-child .j-bubble')).toHaveTextContent('Animating');
     const movie = container.querySelector('video');
     rerender(scene(7));
     expect(container.querySelector('video')).toBe(movie);
@@ -561,7 +582,7 @@ describe('lake playback', () => {
     expect(container.querySelector('.j-tray .j-readouts')).toHaveTextContent('5 clips');
     expect(container.querySelector('.j-machines')).toHaveTextContent('Wan2GP');
     expect(container.querySelector('.j-machines')).toHaveTextContent('5/5 ready');
-    expect(container.querySelector('#generate .j-reply')).toHaveTextContent(
+    expect(container.querySelector('.j-exchange:last-child .j-bubble')).toHaveTextContent(
       'Five 9:16 clips added to Source.',
     );
   });

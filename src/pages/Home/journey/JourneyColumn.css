@@ -1,0 +1,78 @@
+/* The two sides share a document, not a scroll animation. The left column
+   starts with the existing hero. Only the editor spans both grid rows. */
+.j-intro {
+  display: contents;
+}
+
+@media (min-width: 1100px) {
+  .j-track {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  .astrid-public-site[data-journey] .astrid-landing-grid {
+    position: relative;
+    grid-area: 1 / 1 / 3;
+    grid-template-rows: subgrid;
+    align-content: stretch;
+    margin-block: 0;
+    padding-block: 0;
+    top: auto;
+  }
+
+  .j-intro {
+    display: grid;
+    align-content: center;
+    grid-area: 1 / 1;
+    min-height: 100svh;
+    padding-block: 20px;
+    pointer-events: auto;
+  }
+
+  .j-intro .astrid-hero-copy {
+    min-height: clamp(520px, 100svh - 40px, 680px);
+  }
+
+  .astrid-public-site[data-journey] .astrid-showcase {
+    position: sticky;
+    top: calc(max(20px, 50svh - 340px) - var(--j-hero-overflow, 0px));
+    grid-area: 1 / 2 / 3;
+    align-self: start;
+    margin-block: 20px;
+  }
+
+  .astrid-public-site[data-journey][data-tall-opening] .astrid-showcase {
+    min-height: calc(100svh + var(--j-hero-overflow, 0px) - 40px);
+  }
+
+  .j-story {
+    grid-area: 2 / 1;
+    margin-block: 0;
+    overflow-anchor: none;
+  }
+
+  .j-story .j-chapter {
+    min-height: max(460px, min(84svh, 900px));
+    display: flow-root;
+  }
+
+  .j-story .j-chapter:last-of-type {
+    min-height: 120svh;
+  }
+
+  .j-story .j-chapter .j-copy {
+    position: relative;
+    top: auto;
+    padding-block: clamp(32px, 9svh, 96px) 48px;
+  }
+
+  .j-story .j-tabs {
+    margin-top: clamp(20px, 3svh, 32px);
+  }
+
+  .j-track .j-discover {
+    top: calc(100svh + var(--j-hero-overflow, 0px) - 58px);
+    bottom: auto;
+  }
+}

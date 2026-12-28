@@ -335,7 +335,17 @@ export function useJourneyDirector(
       if (!restoring && jumped && Math.abs(y - lastY) > 1) return;
       const top = anchors[index] + progress * track(anchors, window.innerWidth, window.innerHeight);
       if (!provisional) lastY = top;
-      if (Math.abs(top - y) >= 1) window.scrollTo({ top, behavior: 'instant' });
+      // When the opening grows on rotation, WebKit can stop an instant
+      // restore at the first new snap point. Finish the same move before
+      // reading the chapter, only while each stop brings us closer.
+      let from = y;
+      for (let i = 0; i < anchors.length && Math.abs(top - from) >= 1; i++) {
+        window.scrollTo({ top, behavior: 'instant' });
+        if (!snap || progress !== 0) break;
+        const reached = window.scrollY;
+        if (reached <= Math.min(from, top) || reached >= Math.max(from, top)) break;
+        from = reached;
+      }
       // Keep the keyboard's place when a shorter screen can no longer
       // show the selected control at the same reading position.
       const control = document.activeElement;

@@ -979,6 +979,43 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it('keeps Generate when a landscape snap stops the restore at Extend', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 1519);
+    const { root, session } = setupDirector(true);
+    let anchors = [760, 1519, 2279, 3038];
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, anchors[i] - window.scrollY, window.innerWidth, window.innerHeight);
+    });
+    const style = document.documentElement.style;
+    const original = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      advance(48);
+      expect(view.result.current.section).toBe(3);
+
+      // WebKit re-snaps before the extra height of the opening has been measured.
+      // The new Extend stop then falls between the viewport and Generate.
+      vi.stubGlobal('innerWidth', 844);
+      vi.stubGlobal('innerHeight', 390);
+      vi.stubGlobal('scrollY', 702);
+      anchors = [718, 1069, 1420, 1771];
+      vi.stubGlobal('scrollTo', ({ top = 0 }: ScrollToOptions) => {
+        vi.stubGlobal('scrollY', window.scrollY < anchors[0] && top > anchors[0] ? anchors[0] : top);
+      });
+      window.dispatchEvent(new Event('resize'));
+      advance(80);
+      expect(window.scrollY).toBe(1069);
+      expect(view.result.current.section).toBe(3);
+    } finally {
+      view.unmount();
+      style.scrollSnapType = original;
+    }
+  });
+
   it('distinguishes a browser clamping to the new page bottom from a fresh jump', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);

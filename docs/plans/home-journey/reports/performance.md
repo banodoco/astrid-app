@@ -2,9 +2,9 @@
 
 The test machine ran Chromium 156 on Linux with four virtual CPUs and software graphics. These numbers describe a local production build in this environment. A real iPhone, a hardware GPU and a typical internet connection will give different results.
 
-The new page painted its main content sooner in 11 of the 16 paired launches. The median paired advantage was 300 ms on desktop and 208 ms on phone. Total blocking time increased by 107 ms and 74 ms respectively, also by paired median. The browser could still be busy after the headline appeared.
+The revised homepage used 228,133 fewer bytes of JavaScript on the first visit, a 15.3% reduction. Total blocking time fell in all 16 matched launches. The median drop was 269 ms on desktop and 140 ms in the phone layout.
 
-Initial transfer grew by about 50 KB on both layouts. The five lake movies, 3D module and score stay out of that first load. The [3D startup measurements](#starting-the-3d-view) show how much work moved off the page when the reader reached Extend. The frame intervals below still warrant testing on a physical phone.
+The browser painted the largest piece of content earlier in eight pairs and later in eight. The median paired change was about a millisecond on both screen sizes. The full opening transfer fell by 187,597 bytes, or 7.1%. None of the 16 launches requested the 3D scene, the five lake shots or the score.
 
 ## Cold entry
 
@@ -12,70 +12,94 @@ Lighthouse 12.8.2 measured eight fresh browser launches per row. Each pair used 
 
 | Profile | Build | Largest contentful paint | Total blocking time | JavaScript transfer |
 | --- | --- | --- | --- | --- |
-| Desktop | Main | 1,809 (1,510–1,929) | 1,350 (532–1,613) | 1,488,785 B |
-| Desktop | Journey | 1,457 (1,050–2,333) | 1,493 (647–2,615) | 1,514,059 B |
-| Phone | Main | 1,341 (887–1,930) | 1,080 (417–1,506) | 1,488,785 B |
-| Phone | Journey | 1,318 (781–1,680) | 1,387 (335–1,635) | 1,514,059 B |
+| Desktop | Main | 495 (458–1,593) | 422 (288–1,498) | 1,488,785 B |
+| Desktop | Journey | 549 (444–809) | 219 (57–514) | 1,260,652 B |
+| Phone | Main | 486 (379–621) | 265 (216–369) | 1,488,785 B |
+| Phone | Journey | 495 (401–660) | 134 (89–192) | 1,260,652 B |
 
-The change adds 25,274 bytes of initial script transfer (1.7%). This measure includes HTTP headers and the worker correction below. The production bundle budget passed. None of the 16 Journey loads requested a lake asset, the soundtrack or the separate 3D module. Cumulative layout shift stayed below 0.000001 on all 16 Journey launches. Lighthouse attributed the six nonzero readings to the small arrow below the desktop hero. The highest reading on the starting build was 0.00033, on the phone.
+On all 16 launches of the new homepage, Lighthouse counted only the 302 bytes of HTTP headers for the sky worker. I added the 4,996 compressed body bytes once to the script and page totals for each affected launch. I checked the decompressed bytes against the worker in the build. The CSV includes the original and corrected sizes.
 
-For the sky worker, Lighthouse counted only the 301 bytes of HTTP headers on all 16 loads. I requested the same script directly from the preview server with compression enabled. It returned 301 bytes of headers and a 4,615-byte gzip body. The body expanded to the identical 9,760-byte build output. Both transfer tables include those extra 4,615 bytes in the Journey rows.
-
-The full opening also includes styles, the editor, fonts, stills and the original media requests. The following medians cover all requests recorded by Lighthouse for that launch and include the worker correction. The videos, comparisons and player for the separate review room are never part of a homepage load.
+The opening also includes styles, the editor, fonts and the original media. These are medians for the full initial visit.
 
 | Profile | Build | Requests | Style sheets | Images | Full transfer |
 | --- | --- | --- | --- | --- | --- |
-| Desktop | Main | 53 | 78,791 B | 453,684 B | 2,649,228 B |
-| Desktop | Journey | 56 | 101,667 B | 455,320 B | 2,699,013 B |
-| Phone | Main | 53 | 78,791 B | 453,684 B | 2,649,227 B |
-| Phone | Journey | 56 | 101,667 B | 455,320 B | 2,699,013 B |
+| Desktop | Main | 53 | 78,791 B | 453,684 B | 2,649,079 B |
+| Desktop | Journey | 58 | 117,693 B | 455,320 B | 2,461,483 B |
+| Phone | Main | 53 | 78,791 B | 453,684 B | 2,649,080 B |
+| Phone | Journey | 58 | 117,693 B | 455,320 B | 2,461,483 B |
 
-Median transfer increased by 1.9% in both layouts. Styles account for 22,876 of the extra bytes.
-
-These differences compare each new load with the neighboring load of the original site. A positive value means the new build took longer. These are medians of the eight paired differences. The table above summarizes each build on its own.
+Each pair uses neighboring launches. The following differences are Journey minus Main. Taking the median of the paired changes can give a different result from subtracting the two medians above.
 
 | Profile | Paired difference in paint | Paired difference in blocking time |
 | --- | --- | --- |
-| Desktop | -300 ms (-856 to +515) | +107 ms (-965 to +1366) |
-| Phone | -208 ms (-412 to +201) | +74 ms (-322 to +760) |
+| Desktop | +1 ms (−784 to +121) | −269 ms (−983 to −101) |
+| Phone | +0 ms (−82 to +239) | −140 ms (−237 to −44) |
 
-The virtual machine varied in speed. The Lighthouse benchmark index spanned 874–2,016. During these 32 launches Linux attributed 14–25% of CPU time to the host running other work, measured from the change in the steal field of `/proc/stat`. All 32 loads are included. Treat small time differences as inconclusive.
+The Lighthouse CPU benchmark ranged from 1,519 to 2,601. The highest cumulative layout shift in the 32 launches was 0.00033. Treat small timing differences on this machine with caution.
 
-I also checked where the browser spent its time. In the main-thread breakdown, script evaluation took less time in 15 pairs. Style and layout took more time in 13 pairs, with a paired increase of 190 ms on desktop and 126 ms on phone. These categories cover the full trace. Blocking time only counts the part of each long task past 50 ms during the measurement window. Reducing the total time spent in scripts can still leave longer interruptions.
+Script evaluation took less time in 15 pairs. The browser spent less time calculating styles and layout in 2 pairs. The following medians cover the Lighthouse main-thread breakdown.
+
+| Profile | Build | Script evaluation | Style and layout | Paint and compositing |
+| --- | --- | --- | --- | --- |
+| Desktop | Main | 1,720 ms | 322 ms | 82 ms |
+| Desktop | Journey | 1,356 ms | 392 ms | 98 ms |
+| Phone | Main | 1,568 ms | 327 ms | 79 ms |
+| Phone | Journey | 1,296 ms | 394 ms | 96 ms |
 
 <details>
 <summary>See all 16 pairs in milliseconds</summary>
 
 | Profile | Round | First | Main paint | Journey paint | Main blocking | Journey blocking |
 | --- | --- | --- | --- | --- | --- | --- |
-| Desktop | 1 | Main | 1878 | 2333 | 1520 | 2615 |
-| Desktop | 2 | Journey | 1648 | 2163 | 1521 | 1584 |
-| Desktop | 3 | Main | 1801 | 1426 | 1167 | 1233 |
-| Desktop | 4 | Journey | 1929 | 1405 | 1203 | 1834 |
-| Desktop | 5 | Main | 1693 | 1156 | 1498 | 1402 |
-| Desktop | 6 | Journey | 1906 | 1050 | 1613 | 647 |
-| Desktop | 7 | Main | 1817 | 1592 | 1123 | 1270 |
-| Desktop | 8 | Journey | 1510 | 1489 | 532 | 1898 |
-| Phone | 1 | Main | 1930 | 1680 | 1506 | 1391 |
-| Phone | 2 | Journey | 1312 | 1442 | 1217 | 1245 |
-| Phone | 3 | Main | 1331 | 1532 | 1044 | 1424 |
-| Phone | 4 | Journey | 1712 | 1387 | 1117 | 1531 |
-| Phone | 5 | Main | 947 | 781 | 657 | 335 |
-| Phone | 6 | Journey | 1661 | 1249 | 875 | 1635 |
-| Phone | 7 | Main | 887 | 1061 | 417 | 434 |
-| Phone | 8 | Journey | 1352 | 1026 | 1262 | 1383 |
+| Desktop | 1 | Main | 822 | 718 | 615 | 319 |
+| Desktop | 2 | Journey | 668 | 481 | 378 | 252 |
+| Desktop | 3 | Main | 490 | 513 | 438 | 110 |
+| Desktop | 4 | Journey | 464 | 585 | 393 | 151 |
+| Desktop | 5 | Main | 1,593 | 809 | 1,498 | 514 |
+| Desktop | 6 | Journey | 488 | 504 | 288 | 187 |
+| Desktop | 7 | Main | 500 | 612 | 407 | 57 |
+| Desktop | 8 | Journey | 458 | 444 | 489 | 360 |
+| Phone | 1 | Main | 489 | 482 | 254 | 106 |
+| Phone | 2 | Journey | 380 | 595 | 348 | 137 |
+| Phone | 3 | Main | 520 | 452 | 225 | 180 |
+| Phone | 4 | Journey | 483 | 401 | 369 | 132 |
+| Phone | 5 | Main | 621 | 546 | 254 | 124 |
+| Phone | 6 | Journey | 379 | 463 | 345 | 136 |
+| Phone | 7 | Main | 501 | 509 | 216 | 89 |
+| Phone | 8 | Journey | 421 | 660 | 275 | 192 |
 
 </details>
 
-## What appears first
+## When the editor is ready
+
+The public homepage needs the editor surface, the inspector and the timeline. It used to load project services for the installed editor alongside them. The homepage now imports the surface directly. The installed editor retains its original entry point.
+
+A second experiment compares an earlier homepage that still loaded those services with the finished build. Each screen size had six new browser contexts per version in alternating order. Times in this table are milliseconds. JavaScript is the sum of decoded script bodies. It is larger than the transfer figure in the Lighthouse table.
+
+| Width | Measurement | Earlier homepage | Current homepage | Paired change |
+| --- | --- | --- | --- | --- |
+| 1440 px | JavaScript, decoded bytes | 5,117,278 | 4,226,642 | −890,636 |
+| 1440 px | Largest contentful paint | 658 | 572 | −30 |
+| 1440 px | First sky pixels | 1,027 | 948 | −112 |
+| 1440 px | Editor reveal | 1,502 | 1,318 | −168 |
+| 1440 px | Editor settled | 2,043 | 1,849 | −194 |
+| 390 px | JavaScript, decoded bytes | 5,117,278 | 4,226,642 | −890,636 |
+| 390 px | Largest contentful paint | 578 | 576 | −20 |
+| 390 px | First sky pixels | 885 | 838 | −110 |
+| 390 px | Editor reveal | 1,476 | 1,344 | −174 |
+| 390 px | Editor settled | 1,971 | 1,814 | −196 |
+
+The editor reveal is the first frame in which the site exposes its controls. Settled is the end of the editor’s reveal transition. These observations include other changes since the earlier build, including the scroll performance work below.
+
+## Earlier experiment on the first frame
 
 The first sky frame is transparent. The earlier journey build still drew the moon’s surface for that frame. The first scroll position check could also force the browser to lay out the document before it had painted the title.
 
 The new build waits until the first animation frame to check a normal arrival at the top. It measures immediately for a deep link or a known return position. It clears an empty sky without calculating its texture. A single worker now draws the moving sky from the beginning of Home through the last chapter, with a fallback if the worker fails.
 
-I compared the original site, the earlier journey build and the updated build in 36 fresh Chromium contexts. Six rounds at each size rotated which build loaded first. The clock read 20:30 UTC on 20 October 2026. The table shows medians in milliseconds. The last column pairs the two journey builds within each round. The Lighthouse runs above use separate browser launches and compare against the original site.
+I compared the original site, the earlier journey build and the build after the first-frame change in 36 fresh Chromium contexts. Six rounds at each size rotated which build loaded first. The clock read 20:30 UTC on 20 October 2026. The table shows medians in milliseconds. The last column pairs the two journey builds within each round. The Lighthouse runs above use separate browser launches and compare against the original site.
 
-| Screen | Milestone | Main | Earlier journey | Updated journey | Paired change from earlier journey |
+| Screen | Milestone | Main | Earlier journey | After the change | Paired change from earlier journey |
 | --- | --- | ---: | ---: | ---: | ---: |
 | 1440 × 900 | Largest contentful paint | 1,670 | 1,696 | 1,306 | −428 |
 | 1440 × 900 | First nontransparent sky pixels | 1,902.5 | 1,851.5 | 2,188.5 | +78.5 |
@@ -96,24 +120,85 @@ Each pass starts on the live hero and scrolls to the next chapter over a nominal
 
 | Viewport | CPU | Arrival | Frames | Slow | Missed intervals | p95 interval | Longest task |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Desktop | 1× | Extend | 39 | 34 | 71 | 133 ms | 134 ms |
-| Desktop | 1× | Generate | 22 | 17 | 95 | 283 ms | 183 ms |
-| Desktop | 1× | Edit | 34 | 26 | 76 | 217 ms | 261 ms |
-| Desktop | 1× | Vision | 76 | 16 | 33 | 50 ms | 142 ms |
-| Desktop | 4× | Extend | 10 | 8 | 99 | 783 ms | 541 ms |
-| Desktop | 4× | Generate | 18 | 16 | 93 | 833 ms | 847 ms |
-| Desktop | 4× | Edit | 28 | 22 | 122 | 700 ms | 759 ms |
-| Desktop | 4× | Vision | 36 | 24 | 76 | 150 ms | 633 ms |
-| Phone | 1× | Extend | 57 | 25 | 53 | 117 ms | 122 ms |
-| Phone | 1× | Generate | 63 | 17 | 46 | 67 ms | 134 ms |
-| Phone | 1× | Edit | 77 | 17 | 32 | 50 ms | 115 ms |
-| Phone | 1× | Vision | 105 | 2 | 4 | 17 ms | 68 ms |
-| Phone | 4× | Extend | 19 | 14 | 90 | 850 ms | 596 ms |
-| Phone | 4× | Generate | 36 | 19 | 74 | 217 ms | 584 ms |
-| Phone | 4× | Edit | 57 | 6 | 58 | 150 ms | 862 ms |
-| Phone | 4× | Vision | 47 | 4 | 64 | 33 ms | 780 ms |
+| Desktop | 1× | Extend | 49 | 34 | 60 | 100 ms | 100 ms |
+| Desktop | 1× | Generate | 43 | 32 | 66 | 133 ms | 139 ms |
+| Desktop | 1× | Edit | 79 | 12 | 30 | 33 ms | 172 ms |
+| Desktop | 1× | Vision | 103 | 4 | 6 | 17 ms | 62 ms |
+| Desktop | 4× | Extend | 30 | 21 | 79 | 300 ms | 375 ms |
+| Desktop | 4× | Generate | 28 | 16 | 92 | 233 ms | 816 ms |
+| Desktop | 4× | Edit | 64 | 6 | 47 | 50 ms | 413 ms |
+| Desktop | 4× | Vision | 71 | 8 | 38 | 50 ms | 379 ms |
+| Phone | 1× | Extend | 101 | 4 | 8 | 17 ms | 68 ms |
+| Phone | 1× | Generate | 99 | 5 | 12 | 33 ms | 135 ms |
+| Phone | 1× | Edit | 105 | 2 | 4 | 17 ms | 71 ms |
+| Phone | 1× | Vision | 105 | 2 | 4 | 17 ms | 0 ms |
+| Phone | 4× | Extend | 49 | 10 | 63 | 83 ms | 456 ms |
+| Phone | 4× | Generate | 104 | 1 | 32 | 17 ms | 565 ms |
+| Phone | 4× | Edit | 101 | 4 | 30 | 17 ms | 455 ms |
+| Phone | 4× | Vision | 86 | 5 | 23 | 33 ms | 284 ms |
 
-The interval columns cover the scroll. The longest main-thread task covers the scroll plus 19.2 s in Extend, 16.1 s in Generate, 28.2 s in Edit or 2.1 s in Vision. These samples include editor updates, code loading and first paints. The transitions still miss frames in the software renderer, especially with CPU throttling.
+The interval columns cover the scroll. The longest main-thread task covers the scroll plus 19.2 s in Extend, 16.1 s in Generate, 28.2 s in Edit or 2.1 s in Vision. These samples include editor updates, code loading and first paints.
+
+**The desktop scroll into Extend and Generate is the clearest remaining performance issue.** In this software renderer the 95th percentile frame intervals there were 100 ms and 133 ms at normal CPU speed. In the 390-pixel layout they were 17 ms and 33 ms. The longest single task was 816 ms during the visit to Generate with 4× CPU throttling. Controlled-clock films cannot measure this behavior. The repeated trials under [Moving the live editor](#moving-the-live-editor) isolate the effect of preparing the panels for animation.
+
+## Drawing the sky once per position
+
+The renderer used to test the same cloud shapes when hiding stars, checking overlaps and painting the two cloud layers. It now stores one bit for each of the 20 clouds at each sky pixel. The next layer can use the same outlines, and a star can twinkle without drawing any of them again. A small margin retains the shading of a cloud that extends past the screen. The moon reuses the color for each of its features.
+
+The tradeoff is one larger grid per renderer. For the 248 × 158 grid in the desktop test, the cloud mask grows from 38 KiB to 157 KiB including padding. Changing width or height replaces the grid, even if the area stays the same. Disposing of the site releases it.
+
+The tester compared the original renderer at `58ff05d36` with the candidate before timing. A reviewer also found a case outside the original test set. Replacing `Math.hypot` with a square root rounded a sample onto the edge of a 185-pixel sun. This shifted the alpha of 3,582 cloud pixels by one. The final version shares the original coverage calculation. It matched every byte in 5,400 separate comparisons (739,567,680 bytes), including the exact-radius case, and the 720 layers checked in the browsers.
+
+Each time below is the median cost of drawing one frame in eight matched rounds. Each browser first ran an untimed warmup. The order alternated. A full redraw paints four layers at 24 positions, twice. A twinkle updates the stars alone for 240 frames under a fixed sky.
+
+| Browser | Grid modeled on | Four layers before | Four layers after | Stars before | Stars after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Chromium | 1440 × 900 | 4.144 ms | 0.781 ms | 1.251 ms | 0.022 ms |
+| Chromium | 390 × 844 | 5.279 ms | 0.757 ms | 1.840 ms | 0.007 ms |
+| WebKit | 1440 × 900 | 5.198 ms | 0.854 ms | 1.925 ms | 0.071 ms |
+| WebKit | 390 × 844 | 8.448 ms | 0.948 ms | 2.310 ms | 0.023 ms |
+| Firefox | 1440 × 900 | 5.344 ms | 0.927 ms | 1.888 ms | 0.025 ms |
+| Firefox | 390 × 844 | 7.229 ms | 0.906 ms | 2.310 ms | 0.008 ms |
+
+These numbers cover the rasterizer alone. The real phone layout changes the sky at chapter boundaries. The full redraw benchmark deliberately makes it paint all 24 positions so that the two sizes can be compared on the same work.
+
+### When the whole page moves
+
+I compared production builds in 32 fresh Chromium visits, with eight pairs per viewport and the order reversed each round. Each visit scrolled to four chapters in turn. Each movement took 1.8 seconds and the full observation window per chapter was 3.46 seconds. Both versions ran with the real editor, the sky clock set to 15:10 UTC and graphics rendered in software.
+
+The comparison starts at `58ff05d36` and ends at the build that shares the sky calculations, keeps the Edit layout observer through the Vision fade and measures the music row before setting its background. The subsequent guard for a jump during rotation and the optional sky visibility flags were outside this experiment.
+
+| Viewport | Measurement | Before | After | Median paired change |
+| --- | --- | ---: | ---: | ---: |
+| Desktop | Sky worker round trip | 5.75 ms | 3.17 ms | −2.67 ms |
+| Desktop | 95th percentile frame interval while scrolling | 50.10 ms | 66.65 ms | −0.10 ms |
+| Desktop | Longest frame interval during arrival | 108.35 ms | 116.60 ms | +8.20 ms |
+| Desktop | Style and layout | 123.45 ms | 134.80 ms | −0.55 ms |
+| Phone | Sky worker round trip | 35.00 ms | 25.05 ms | −5.75 ms |
+| Phone | 95th percentile frame interval while scrolling | 16.80 ms | 16.80 ms | 0.00 ms |
+| Phone | Longest frame interval during arrival | 83.30 ms | 66.70 ms | −16.60 ms |
+| Phone | Style and layout | 124.70 ms | 114.40 ms | −4.80 ms |
+
+Each column summarizes 32 chapter observations per viewport and build. The last column pairs the same chapter in the same round before taking the median. That can differ from subtracting the first two columns. The worker number includes the wait for the UI thread to handle a reply. This matters on the phone, where sky updates coincide with chapter changes.
+
+The sky work got faster in both layouts. The longest gap fell by about one display interval on phones. Desktop results were mixed. The longest interval grew by 8.20 ms overall even though the median for Edit fell from 133 to 100 ms. This machine cannot establish smooth playback on a visitor’s graphics hardware.
+
+## Moving the live editor
+
+I measured eight pairs of desktop visits at 1440 × 900. Each visit scrolled to four chapters. The builds used the same JavaScript source. The previous CSS at `fe8d24bd0` prepared the surfaces for transforms in Extend. The new CSS tells the browser which surfaces are about to move and fade. The hint is limited to the desktop stack and the transitions into Generate and Edit. It clears when these two scenes settle. Visitors using reduced motion skip it.
+
+| Chapter | Intervals in 1.8 s | Pauses over 50 ms | Main thread in ms | Longest pause in ms |
+| --- | ---: | ---: | ---: | ---: |
+| Extend | 53.5 → 55 | 8.5 → 6 | 697 → 649 | 108 → 133 |
+| Generate | 50.5 → 56 | 9 → 4.5 | 1,221 → 659 | 125 → 117 |
+| Edit | 79.5 → 90.5 | 8 → 2 | 1,013 → 491 | 92 → 83 |
+| Vision | 105 → 103 | 0 → 0 | 360 → 383 | 42 → 42 |
+
+Each cell gives the median of eight runs per build. The intervals count animation callbacks during scrolling. The remaining columns cover the full 3.46-second observation window. The order alternated every round. The browser used software graphics. These numbers cannot predict hardware frame rates.
+
+The three editor moves had fewer pauses over 50 ms in 20 of the 24 pairs. The median fell from 8.5 to 4. Allowing an extra half millisecond for rounding changed the medians to 8 and 3. The first move is still uneven. The longest pause in Extend grew by 25 ms at the median. Vision, where the editor is fading away, saw little change.
+
+I also tried leaving the panels prepared after arrival. Chromium then kept seven more drawing layers in both Generate and Edit. Releasing them restored the original counts of 36 and 41. A separate still-image check applied the hints to six settled views for each of App and Agent. All twelve matched the unmodified page. The review kit includes the 64 observations in `measurements/panels.csv`.
 
 ## Starting the 3D view
 
@@ -157,22 +242,22 @@ The sky renderer keeps one job in flight and the latest destination. UI time bel
 
 | Viewport | CPU | Arrival | Sky paints/s | UI p95 | Worker p95 | JS heap peak | Video / 3D |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Desktop | 1× | Extend | 2.7 | 1.1 ms | 9.6 ms | 34.6 MiB | 0 / 1 |
-| Desktop | 1× | Generate | 6.1 | 2.2 ms | 136.1 ms | 30.1 MiB | 1 / 1 |
-| Desktop | 1× | Edit | 7.0 | 2.7 ms | 28.2 ms | 34.2 MiB | 1 / 0 |
-| Desktop | 1× | Vision | 10.0 | 0.9 ms | 43.9 ms | 32.1 MiB | 0 / 0 |
-| Desktop | 4× | Extend | 1.3 | 12.1 ms | 139 ms | 33.3 MiB | 0 / 1 |
-| Desktop | 4× | Generate | 5.6 | 8.6 ms | 380.6 ms | 38.9 MiB | 1 / 1 |
-| Desktop | 4× | Edit | 5.3 | 11.8 ms | 89.4 ms | 37.1 MiB | 1 / 0 |
-| Desktop | 4× | Vision | 7.4 | 16.3 ms | 630.1 ms | 35.1 MiB | 0 / 0 |
-| Phone | 1× | Extend | 0.5 | 0.2 ms | 60.9 ms | 31.7 MiB | 0 / 1 |
-| Phone | 1× | Generate | 0.5 | 2.4 ms | 116.3 ms | 29.2 MiB | 1 / 1 |
-| Phone | 1× | Edit | 0.5 | 0.2 ms | 123.5 ms | 28.5 MiB | 1 / 0 |
-| Phone | 1× | Vision | 0.6 | 0.1 ms | 16.4 ms | 29.2 MiB | 0 / 0 |
-| Phone | 4× | Extend | 0.5 | 0.1 ms | 337.6 ms | 31.6 MiB | 0 / 1 |
-| Phone | 4× | Generate | 0.5 | 0.2 ms | 74.9 ms | 32.9 MiB | 1 / 1 |
-| Phone | 4× | Edit | 0.5 | 0.9 ms | 81.3 ms | 34.1 MiB | 1 / 0 |
-| Phone | 4× | Vision | 0.0 | 0.1 ms | 131 ms | 27.8 MiB | 0 / 0 |
+| Desktop | 1× | Extend | 2.3 | 2.2 ms | 9.4 ms | 30.6 MiB | 0 / 1 |
+| Desktop | 1× | Generate | 3.0 | 0.6 ms | 18.8 ms | 29.2 MiB | 1 / 1 |
+| Desktop | 1× | Edit | 2.7 | 0.5 ms | 5.1 ms | 30.8 MiB | 1 / 0 |
+| Desktop | 1× | Vision | 6.4 | 0.7 ms | 8.7 ms | 28.5 MiB | 0 / 0 |
+| Desktop | 4× | Extend | 2.2 | 3.8 ms | 55.3 ms | 31.7 MiB | 0 / 1 |
+| Desktop | 4× | Generate | 2.5 | 2.8 ms | 113.0 ms | 39.1 MiB | 1 / 1 |
+| Desktop | 4× | Edit | 2.6 | 2.2 ms | 27.4 ms | 34.1 MiB | 1 / 0 |
+| Desktop | 4× | Vision | 5.9 | 4.1 ms | 79.0 ms | 29.0 MiB | 0 / 0 |
+| Phone | 1× | Extend | 0.0 | 0.3 ms | 24.2 ms | 31.2 MiB | 0 / 1 |
+| Phone | 1× | Generate | 0.1 | 0.2 ms | 62.4 ms | 27.8 MiB | 1 / 1 |
+| Phone | 1× | Edit | 0.0 | 0.2 ms | 181.9 ms | 27.1 MiB | 1 / 0 |
+| Phone | 1× | Vision | 0.5 | 3.4 ms | 13.4 ms | 28.5 MiB | 0 / 0 |
+| Phone | 4× | Extend | 0.0 | 0.8 ms | 209.0 ms | 30.8 MiB | 0 / 1 |
+| Phone | 4× | Generate | 0.1 | 1.1 ms | 38.0 ms | 31.9 MiB | 1 / 1 |
+| Phone | 4× | Edit | 0.1 | 0.8 ms | 208.2 ms | 30.7 MiB | 1 / 0 |
+| Phone | 4× | Vision | 0.5 | 6.2 ms | 7.7 ms | 26.8 MiB | 0 / 0 |
 
 Video counts refer to playing video elements. The 3D count is the number of canvases in the illustrative stage. Counts and heap samples are taken every 350 ms. Adjacent chapters share a transition window, so a row may include the outgoing scene. JS heap excludes video decoder memory and graphics allocations.
 
@@ -182,13 +267,13 @@ These observations use normal CPU speed. Transfer is the sum of Resource Timing 
 
 | Viewport | Arrival | Encoded | Transfer | Idle transfer | Idle main thread | Idle tasks ≥50 ms | Idle video |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Desktop | Extend | 133,877 B | 135,677 B | 0 B | 1,497 ms | 1 | 0 |
-| Desktop | Generate | 1,780,467 B | 1,784,967 B | 0 B | 406 ms | 0 | 1 |
-| Desktop | Edit | 616 B | 684 B | 0 B | 789 ms | 2 | 0 |
+| Desktop | Extend | 133,877 B | 135,677 B | 0 B | 1,701 ms | 3 | 0 |
+| Desktop | Generate | 1,780,467 B | 1,784,967 B | 0 B | 441 ms | 0 | 1 |
+| Desktop | Edit | 616 B | 684 B | 0 B | 536 ms | 1 | 0 |
 | Desktop | Vision | 0 B | 0 B | — | — | — | — |
-| Phone | Extend | 133,877 B | 135,677 B | 0 B | 938 ms | 0 | 0 |
-| Phone | Generate | 1,780,467 B | 1,784,967 B | 0 B | 200 ms | 0 | 1 |
-| Phone | Edit | 616 B | 684 B | 0 B | 467 ms | 2 | 0 |
+| Phone | Extend | 133,877 B | 135,677 B | 0 B | 1,176 ms | 2 | 0 |
+| Phone | Generate | 1,780,467 B | 1,784,967 B | 0 B | 181 ms | 0 | 1 |
+| Phone | Edit | 616 B | 684 B | 0 B | 297 ms | 0 | 0 |
 | Phone | Vision | 0 B | 0 B | — | — | — | — |
 
 Playback never exceeded one active lake clip. The soundtrack had zero requests in the scroll and idle runs. Separate browser tests confirmed that a playback gesture loads it, leaving the chapter stops it, and a new gesture recovers from a temporary error.
@@ -206,6 +291,25 @@ Chromium had been revalidating the clips. The server returned 304 with no body. 
 
 This favors repeat playback at the cost of waiting for a complete file before the first frame. A still remains visible while the file arrives. Both engines were tested with a stalled first request, an 800 ms delay on the next one, a pause of more than eight seconds and a simulated tab visibility change. The stalled request was canceled on exit, the delayed movie stayed still until resumed and the same frame survived the pause.
 
+## Returning to the original project
+
+I kept one Chromium tab open for 19 full tours at 1440 × 900. On each pass I opened the 3D view, played a lake clip, waited for all five sources and started the score at 19 seconds. I went to the finale, visited Vision on even trips and returned to the original editor. I repeated the test with the fix, then ran nine trips at 390 × 844.
+
+Earlier, the playhead, retime and drag handlers kept older timeline revisions alive. Cutting only the link from the playhead left a second path through the controls for scrolling. The read-only view now skips the retime snapshot. The editor’s permission check has its own function scope so drag and overlay handlers can keep using it without retaining other handlers from an earlier edit.
+
+| Desktop after two collections | Trip 3 | Trip 7 | Trip 13 | Trip 19 |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScript closures before | 87,127 | 88,783 | 91,267 | 93,751 |
+| JavaScript closures after | 86,306 | 86,306 | 86,306 | 86,306 |
+| Map objects before | 1,102 | 1,134 | 1,182 | 1,230 |
+| Map objects after | 1,086 | 1,086 | 1,086 | 1,086 |
+| Heap before in MiB | 21.96 | 23.59 | 24.94 | 26.97 |
+| Heap after in MiB | 21.89 | 23.04 | 23.77 | 24.98 |
+
+The earlier count grew by 414 closures per trip. In the revised build the counts held steady, including ten large strings matching the sample’s timeline data. I grouped the pairs of `signature` and `stableSignature` by the object that held them. That gave five objects at each checkpoint. Four of the five changed between consecutive checkpoints. The heap still grew by 3.09 MiB. Over the same interval, entries Chromium classifies as code grew from 10.26 to 13.16 MiB. These are measurements of one tab with explicit garbage collection. They do not measure total process or graphics memory.
+
+On the phone, closures went from 83,897 at trip three to 83,893 at trip nine. There were 1,066 Map objects and ten timeline strings at every checkpoint. The desktop and phone returned to one editor with the original three clips on all 28 trips. The browser released all 23 temporary URLs on desktop and all 13 on the phone. The 3D worker had closed, the lake previews were gone and the score was silent. The review kit includes the 47 before and after rows in `measurements/returns.csv`.
+
 ## WebKit at phone resolution
 
 A separate stress check used Linux WebKit at 390 × 664 CSS pixels and 3× device scale. The original hero never settled in a 60-second run. The updated build decoded the three shots. Drawing the page was slow on this software renderer. A full color transition can finish between two animation frames here. In a separate run with frame timing only, the first move from Generate to Edit supplied three frame callbacks in roughly three seconds. Removing the sky, video surfaces or backdrop blur individually did not resolve the slowdown. The phone timings in the Chromium tables above use a different rendering engine and pixel density.
@@ -222,12 +326,12 @@ The contrast test measures every available frame, with a 20-second limit per dir
 
 ## Reproduce
 
-The offline kit includes the 32 individual launches, the 36 first-paint measurements and all 16 3D arrivals as CSV files. Running `python3 measurements/check.py` from the extracted kit recalculates the medians, including the paired differences. The check also covers the reading contrast and clip-edge samples.
+The offline kit includes the 32 individual launches, 24 editor arrivals, 36 first-paint measurements, 16 chapter visits and 16 3D arrivals as CSV files. Running `python3 measurements/check.py` from the extracted kit recalculates the medians, including the paired differences. The check also covers the reading contrast, clip edges, edit history and the 60 offline comparisons.
 
-Build the branch and the starting commit `c53bbbb7869a61ab17748fb1ad1aa4678dd47c5c`. Serve both outputs with Vite preview. In this run the branch was on port 3000 and the starting build was on 4174. Run the following in a quiet environment from the product repository.
+Build the branch and the starting commit `c53bbbb7869a61ab17748fb1ad1aa4678dd47c5c`. Serve both outputs with Vite preview. In this run the branch was on port 5221 and the starting build was on 4174. Run the following in a quiet environment from the product repository.
 
 ```sh
-PLAYWRIGHT_BASE_URL=http://localhost:3000 BASELINE_URL=http://localhost:4174 \
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:5221 BASELINE_URL=http://127.0.0.1:4174 \
   node scripts/capture/journey-performance.mjs > h0/measurements.jsonl
 ```
 

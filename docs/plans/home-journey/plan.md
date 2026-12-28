@@ -3,7 +3,7 @@
 The Astrid website project is implemented locally on `feat/home-journey` at `/home`. The branch starts at `banodoco/astrid-app` commit `c53bbbb7869a61ab17748fb1ad1aa4678dd47c5c`. Main and the public site are unchanged.
 
 - [Implementation, evidence and open decisions](reports/implementation.md)
-- [Design decisions from two rounds of 30 reviews](reports/design-review.md)
+- [Design decisions from 30 concept reviews, 30 build reviews, 30 follow-ups and 66 reviews of mobile and motion](reports/design-review.md)
 - [Load time, motion and network measurements](reports/performance.md)
 - [Craft notes](notes/opus-craft.md)
 

@@ -107,7 +107,11 @@ async function checkHeadlineEntry(browser, content) {
         node.getBoundingClientRect().width - node.closest('.astrid-vision-hero-copy').getBoundingClientRect().width
       ))).toBeLessThan(1);
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
-      await expect(page.locator('.astrid-vision')).toHaveCount(0);
+      // Vision is parked, not removed, on return: it keeps its DOM as a hidden, inert page.
+      const parkedVision = page.locator('.astrid-vision');
+      await expect(parkedVision).toHaveCount(1);
+      await expect(parkedVision).toHaveAttribute('hidden', '');
+      await expect(parkedVision).toHaveAttribute('inert', '');
     }
     console.log('Production Home → Vision uses full-column, non-balanced heading flow on first entry and cached return at 390px.');
   } finally {
@@ -212,7 +216,11 @@ async function checkPlayerReturn(browser) {
       await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
       expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
-      await expect(page.locator('.astrid-vision')).toHaveCount(0);
+      // Vision is parked, not removed, on return: it keeps its DOM as a hidden, inert page.
+      const parkedVision = page.locator('.astrid-vision');
+      await expect(parkedVision).toHaveCount(1);
+      await expect(parkedVision).toHaveAttribute('hidden', '');
+      await expect(parkedVision).toHaveAttribute('inert', '');
       await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
       const fit = await page.locator('.astrid-public-site').evaluate(node => ({ y: scrollY, top: node.getBoundingClientRect().top,
         overflow: document.documentElement.scrollHeight - innerHeight }));

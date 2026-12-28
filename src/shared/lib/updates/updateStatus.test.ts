@@ -176,4 +176,28 @@ describe('update status queries', () => {
     expect((await read({ self_update: true })).resolution.updateReason).toBeUndefined();
     expect((await read({})).selfUpdate).toBe(false);
   });
+
+  it('derives behind from the release numbers on the local path exactly as on the hosted path', async () => {
+    // The launcher's `behind` is a derived field: the page never trusts it over the releases it carries,
+    // so one rule decides direction for hosted and local alike.
+    for (const [installed, served, behind] of [[4, 4, false], [3, 4, true], [5, 4, false]] as const) {
+      const read = (reportedBehind: boolean) => checkLocalUpdate(vi.fn<typeof fetch>().mockResolvedValueOnce(response({
+        app: 'local-head', servedApp: 'served-head', release: installed, servedRelease: served, behind: reportedBehind,
+      })));
+      for (const reported of [true, false]) {
+        const status = await read(reported);
+        expect(status.behind, `${installed}<${served} reported ${reported}`).toBe(behind);
+        expect(status.resolution.releaseBehind).toBe(behind);
+      }
+    }
+  });
+
+  it('treats an absent installed release as unknown on the local path as on the hosted path', async () => {
+    // A launcher with no release for the checkout gives no basis to say behind: the direction is unknown,
+    // never 0/behind, and the resolution carries no installed release.
+    const status = await checkLocalUpdate(vi.fn<typeof fetch>().mockResolvedValueOnce(response({ app: 'local-head', servedApp: 'served-head', servedRelease: 4, behind: true })));
+    expect(status).toMatchObject({ release: 0, servedRelease: 4, behind: false, installedReleaseKnown: false });
+    expect(status.resolution.installedRelease).toBeUndefined();
+    expect(status.resolution.releaseBehind).toBe(false);
+  });
 });

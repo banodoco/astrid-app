@@ -10,6 +10,7 @@ import {
   restorePreparedResources,
   validateAppContext,
 } from './local-update-runner.mjs';
+import { APP_UPDATE_LOG_NAME } from './local-update-checkout.mjs';
 
 const OLD_SHA = '1'.repeat(40);
 const TARGET_SHA = '2'.repeat(40);
@@ -373,4 +374,32 @@ test('App current but the backend release cannot be read: never a false up to da
     reply: { status: 'complete', exitCode: 0, lines: ['Astrid is already up to date (Release 2). Nothing was changed.'], outcome: { kind: 'already-current', exit_code: 0 } } })();
   assert.equal(settled.status, 'up-to-date');
   assert.equal(settled.message, 'Astrid is already up to date (Release 2). Nothing was changed.');
+});
+
+test('the App half logs the run outcome beside the selected install', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const prepared = await createApp(t, root.cwd);
+  const updater = createLocalUpdater({
+    cwd: root.cwd, backend: { root: root.cwd }, editor: { mode: 'local' }, session: { end: async () => {} },
+    backendUpdate: async ({ action }) => (action.action === 'recover' ? { status: 'clean' }
+      : { status: 'complete', exitCode: 0, lines: ['Astrid updated: Release 1 → Release 2.'], outcome: { kind: 'updated', exit_code: 0 } }),
+    selectTarget: async () => ({ manifest, oldSha: OLD_SHA, targetSha: TARGET_SHA, release: 2, upToDate: false }),
+    preflight: async () => {}, prepare: async () => prepared, release: async () => {},
+  });
+  const result = await updater();
+  assert.equal(result.status, 'updated');
+  assert.match(await readFile(join(root.cwd, APP_UPDATE_LOG_NAME), 'utf8'), /^update: updated$/m);
+});
+
+test('the App half logs a failed prepare under its own label', async (t) => {
+  const root = await tempRoot(); t.after(root.close);
+  const updater = createLocalUpdater({
+    cwd: root.cwd, backend: { root: root.cwd }, editor: { mode: 'local' }, session: {},
+    backendUpdate: async ({ action }) => (action.action === 'recover' ? { status: 'clean' } : { status: 'complete' }),
+    selectTarget: async () => ({ manifest, oldSha: OLD_SHA, targetSha: TARGET_SHA, release: 2, upToDate: false }),
+    preflight: async () => {},
+    prepare: async () => { throw Object.assign(new Error('npm ci failed'), { step: 'prepare-install' }); },
+  });
+  await assert.rejects(updater(), /npm ci failed/);
+  assert.match(await readFile(join(root.cwd, APP_UPDATE_LOG_NAME), 'utf8'), /^update: failed: npm ci failed$/m);
 });

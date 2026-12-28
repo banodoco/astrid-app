@@ -28,6 +28,10 @@ describe('Runtime compatibility metadata', () => {
     expect(CONTRACT_VERSION).toBe('0.2.15');
     expect(OPERATIONS as readonly string[]).toContain('commitTimeline');
     expect(OPERATIONS as readonly string[]).toContain('listTimelineCommits');
+    expect(LEGACY_RUNTIME_SCHEMA_DIGESTS as readonly string[]).toContain(
+      'sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22',
+    );
+    expect(OPERATIONS as readonly string[]).toContain('requestClipRender');
     expect(supportsFullV2Commit()).toBe(true);
   });
 });

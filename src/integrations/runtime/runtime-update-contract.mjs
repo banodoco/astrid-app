@@ -3,6 +3,8 @@
  * Every consumer (the browser client, the source resolver and the local launcher) imports it from here.
  */
 export const LEGACY_RUNTIME_SCHEMA_DIGESTS = Object.freeze([
+  // The preceding generated contract, before the additive clip render operation.
+  'sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22',
   // The current public installer pins this pre-Release-16 Runtime contract.
   'sha256:2c6a76e17b4441398ab91e3e9d6283a719fd5b08807447db9dbf2ecc5e1339a2',
   // Public App baseline (release identity absent, interpreted as release 0) remains compatible during migration.

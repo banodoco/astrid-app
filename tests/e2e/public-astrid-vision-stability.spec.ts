@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { FEED, test } from './fixtures/publishedVision';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 
-const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
 test.use({ hasTouch: true, isMobile: true });
 
@@ -18,10 +18,7 @@ async function holdLivingPlanet(page: Page) {
 test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
 test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
 
-async function live(page: Page) {
-  const response = await page.request.get(FEED);
-  expect(response.ok()).toBeTruthy();
-  const feed = await response.json() as PublicVisionContent;
+async function live(page: Page, feed: PublicVisionContent) {
   await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -30,11 +27,10 @@ async function live(page: Page) {
   await feedLoaded;
   await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4);
   await page.evaluate(() => document.fonts.ready);
-  return feed;
 }
 
-test('mobile sky keeps its raster size when browser controls change innerHeight', async ({ page }, info) => {
-  const feed = await live(page);
+test('mobile sky keeps its raster size when browser controls change innerHeight', async ({ page, feed }, info) => {
+  await live(page, feed);
   const canvases = page.locator('.astrid-vision .astrid-sky canvas');
   // A canvas defaults to 300×150 before paint; buffer height alone is not readiness.
   await expect.poll(() => canvases.evaluateAll(nodes => nodes.length === 4 && nodes.every(node => {
@@ -77,8 +73,8 @@ test('mobile sky keeps its raster size when browser controls change innerHeight'
   writeFileSync(`${folder}/stable-sky-${info.project.name}.json`, JSON.stringify({ source: feed.source, initial, samples }, null, 2));
 });
 
-test('partially visible first-row pillars show on arrival without scrolling', async ({ page }, info) => {
-  const feed = await live(page);
+test('partially visible first-row pillars show on arrival without scrolling', async ({ page, feed }, info) => {
+  await live(page, feed);
   const card = page.locator('.astrid-vision-principles > li').first();
   const top = (await card.boundingBox())!.y;
   // Put a small but clearly visible part of the card above the browser edge.
@@ -103,8 +99,8 @@ test('partially visible first-row pillars show on arrival without scrolling', as
   writeFileSync(`${folder}/arrival-pillars-${info.project.name}.json`, JSON.stringify({ source: feed.source, height, visible }, null, 2));
 });
 
-test('deep-scrolled catalogs open once with no internal reveal or vertical slide', async ({ page }, info) => {
-  const feed = await live(page);
+test('deep-scrolled catalogs open once with no internal reveal or vertical slide', async ({ page, feed }, info) => {
+  await live(page, feed);
   await page.evaluate(() => {
     type Sample = { y: number; height: number; scroll: number; rowY: number; rowOpacity: string; rowTranslate: string; rowPositions: number[] };
     const state = window as typeof window & { __catalogOpenings: Sample[][] };
@@ -158,8 +154,8 @@ test('deep-scrolled catalogs open once with no internal reveal or vertical slide
   writeFileSync(`${folder}/catalog-stability-${info.project.name}.json`, JSON.stringify({ source: feed.source, openings }, null, 2));
 });
 
-test('bottom mink sparks animate in view without an entrance and pause when hidden', async ({ page }, info) => {
-  const feed = await live(page);
+test('bottom mink sparks animate in view without an entrance and pause when hidden', async ({ page, feed }, info) => {
+  await live(page, feed);
   const visual = page.locator('.astrid-vision-tinkerer');
   const sparks = visual.locator('.astrid-vision-sparks');
   await visual.scrollIntoViewIfNeeded();
@@ -189,8 +185,8 @@ test('bottom mink sparks animate in view without an entrance and pause when hidd
   writeFileSync(`${folder}/working-mink-${info.project.name}.json`, JSON.stringify({ source: feed.source, sampledFrame: first }));
 });
 
-test('latest wording, quiet empty previews, straight faded underline and optical sigil offsets', async ({ page }, info) => {
-  const feed = await live(page);
+test('latest wording, quiet empty previews, straight faded underline and optical sigil offsets', async ({ page, feed }, info) => {
+  await live(page, feed);
   await expect(page.locator('#astrid-vision-north-star-title')).toHaveText('What we’re building');
   const underline = page.locator('#astrid-vision-title .pixel-underline');
   await expect(underline.locator('path')).toHaveAttribute('d', 'M1 7H99');

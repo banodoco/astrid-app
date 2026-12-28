@@ -1,10 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { FEED, test } from './fixtures/publishedVision';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 
 test.setTimeout(90_000);
 
-const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
 function record(name: string, value: unknown) {
   mkdirSync(folder, { recursive: true });
@@ -35,9 +34,7 @@ for (const width of [390, 1440]) {
     // A desktop-sized WebKit window should not retain an iPhone's 3x raster
     // and mobile screen. Phone coverage keeps the project's real device profile.
     if (width === 1440) test.use({ isMobile: false, deviceScaleFactor: 1, hasTouch: false });
-    test(`opening every popup keeps the header and background stationary at ${width}px`, async ({ page, request }, info) => {
-      const response = await request.get(FEED); expect(response.ok()).toBe(true);
-      const feed = await response.json() as PublicVisionContent;
+    test(`opening every popup keeps the header and background stationary at ${width}px`, async ({ page, feed }, info) => {
       await page.route(FEED, route => route.fulfill({ json: feed }));
       await page.setViewportSize({ width, height: 844 });
       await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -90,9 +87,7 @@ for (const width of [390, 1440]) {
   });
 }
 
-test('cold skeleton and loaded hero share layout without restarting a text entrance', async ({ page, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('cold skeleton and loaded hero share layout without restarting a text entrance', async ({ page, feed }, info) => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route(FEED, async route => { await gate; await route.fulfill({ json: feed }); });
@@ -111,9 +106,7 @@ test('cold skeleton and loaded hero share layout without restarting a text entra
   expect.soft(motion.filter(animation => animation.playState === 'running')).toHaveLength(0);
 });
 
-test('Home to Vision joins its pending preload and keeps headline line boxes stable', async ({ page, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('Home to Vision joins its pending preload and keeps headline line boxes stable', async ({ page, feed }, info) => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let requests = 0;
@@ -171,9 +164,7 @@ test('Home to Vision joins its pending preload and keeps headline line boxes sta
 });
 
 // Use tablet emulation explicitly rather than resizing a 3x phone context.
-test('iPad single-screen Home rejects document overflow and remains fitted', async ({ browser, baseURL, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('iPad single-screen Home rejects document overflow and remains fitted', async ({ browser, baseURL, feed }, info) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 820, height: 1180 },
     screen: { width: 820, height: 1180 }, isMobile: true, hasTouch: true,
     deviceScaleFactor: 1, reducedMotion: 'reduce' });
@@ -223,9 +214,7 @@ test('iPad single-screen Home rejects document overflow and remains fitted', asy
   } finally { await context.close(); }
 });
 
-test('iPad returns from scrolled Vision at the top without a second adjustment', async ({ browser, baseURL, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('iPad returns from scrolled Vision at the top without a second adjustment', async ({ browser, baseURL, feed }, info) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 820, height: 1180 },
     screen: { width: 820, height: 1180 }, isMobile: true, hasTouch: true,
     deviceScaleFactor: 1, reducedMotion: 'no-preference' });
@@ -315,11 +304,9 @@ async function beginHeadlineTrace(page: Page) {
 }
 
 for (const width of [375, 390, 414]) {
-  test(`ready Home entry keeps full-width headline word lines at ${width}px`, async ({ page, request }, info) => {
+  test(`ready Home entry keeps full-width headline word lines at ${width}px`, async ({ page, feed }, info) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.setViewportSize({ width, height: 844 });
-    const response = await request.get(FEED); expect(response.ok()).toBe(true);
-    const feed = await response.json() as PublicVisionContent;
     await page.route(FEED, route => route.fulfill({ json: feed }));
     // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
     // loop on the host thread in WebKit, starving this trace: 23 frame samples
@@ -363,9 +350,7 @@ for (const width of [375, 390, 414]) {
   });
 }
 
-test('headline remains normal full-column flow on cold entry, reload and viewport changes', async ({ page, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('headline remains normal full-column flow on cold entry, reload and viewport changes', async ({ page, feed }, info) => {
   await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -405,7 +390,7 @@ for (const scenario of [
   test.describe(`backdrop continuity ${scenario.label}`, () => {
     test.use({ timezoneId: 'Europe/Berlin', ...(scenario.width === 1440
       ? { isMobile: false, deviceScaleFactor: 1, hasTouch: false } : scenario.touch ? { isMobile: true, hasTouch: true } : {}) });
-    test('popup shading never reverses or repaints the underlying page', async ({ page, request }, info) => {
+    test('popup shading never reverses or repaints the underlying page', async ({ page, feed }, info) => {
       test.setTimeout(150000);
       await page.setViewportSize({ width: scenario.width, height: 844 });
       await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -418,8 +403,6 @@ for (const scenario of [
       const planetGate = new Promise<void>(resolve => { releasePlanet = resolve; });
       await page.route('**/living-planet/**', async route => { await planetGate; await route.continue(); });
       await page.clock.setFixedTime(new Date(`2026-11-15T${scenario.hour}:00:00Z`));
-      const response = await request.get(FEED); expect(response.ok()).toBe(true);
-      const feed = await response.json() as PublicVisionContent;
       await page.route(FEED, route => route.fulfill({ json: feed }));
       await page.goto('/vision', { waitUntil: 'domcontentloaded' });
       await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4, { timeout: 30000 });
@@ -543,9 +526,7 @@ for (const scenario of [
 }
 
 
-test('shared popup reveal respects reduced motion and cancels on early close', async ({ page, request }) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('shared popup reveal respects reduced motion and cancels on early close', async ({ page, feed }) => {
   await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -584,9 +565,7 @@ test('shared popup reveal respects reduced motion and cancels on early close', a
 // navigation and explicit Goals counts. Sample motion, not just its end state.
 test.describe('feedback follow-up desktop navigation', () => {
   test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
-  test('scrolled Vision return keeps a visible shared mink without shifting Home', async ({ page, request }, info) => {
-    const response = await request.get(FEED); expect(response.ok()).toBe(true);
-    const feed = await response.json() as PublicVisionContent;
+  test('scrolled Vision return keeps a visible shared mink without shifting Home', { tag: '@native-desktop-brand' }, async ({ page, feed }, info) => {
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -618,10 +597,13 @@ test.describe('feedback follow-up desktop navigation', () => {
         void transition.ready.then(() => {
           trace.ready = true;
           const sample = () => {
+            // A queued callback can outlive the native transition. Its default
+            // transform ('none') must not count as another frame or position.
+            if (trace.done) return;
             const css = getComputedStyle(document.documentElement, '::view-transition-group(astrid-brand-mink)');
             (trace.frames as unknown[]).push({ scroll: scrollY, transform: css.transform, duration: css.animationDuration,
               homeTop: document.querySelector('.astrid-public-site')!.getBoundingClientRect().top });
-            if (!trace.done) requestAnimationFrame(sample);
+            requestAnimationFrame(sample);
           };
           sample();
         }, error => { trace.error = String(error); });
@@ -651,9 +633,7 @@ test.describe('feedback follow-up desktop navigation', () => {
   });
 });
 
-test('feedback follow-up arrows use free gutters and fall back on narrow screens', async ({ page, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('feedback follow-up arrows use free gutters and fall back on narrow screens', async ({ page, feed }, info) => {
   await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -705,9 +685,7 @@ test('feedback follow-up arrows use free gutters and fall back on narrow screens
   await expect(dialog).toHaveCount(0);
 });
 
-test('feedback follow-up every pillar and principle counts Goals and labels the popup', async ({ page, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('feedback follow-up every pillar and principle counts Goals and labels the popup', async ({ page, feed }, info) => {
   await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -733,9 +711,7 @@ test('feedback follow-up every pillar and principle counts Goals and labels the 
 });
 
 
-test('closing native dialog preserves a subsequent explicit focus handoff', async ({ page, request }, info) => {
-  const response = await request.get(FEED); expect(response.ok()).toBe(true);
-  const feed = await response.json() as PublicVisionContent;
+test('closing native dialog preserves a subsequent explicit focus handoff', async ({ page, feed }, info) => {
   await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -769,12 +745,10 @@ for (const width of [390, 1440]) {
   test.describe(`steady shade at ${width}px`, () => {
     test.use(width === 1440 ? { isMobile: false, hasTouch: false, deviceScaleFactor: 1 }
       : { isMobile: true, hasTouch: true });
-    test('shade is independent of popup readiness and surface progress', async ({ page, request }, info) => {
+    test('shade is independent of popup readiness and surface progress', async ({ page, feed }, info) => {
       test.setTimeout(150000);
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: 'no-preference' });
-      const response = await request.get(FEED); expect(response.ok()).toBe(true);
-      const feed = await response.json() as PublicVisionContent;
       await page.route(FEED, route => route.fulfill({ json: feed }));
       await page.goto('/vision', { waitUntil: 'domcontentloaded' });
       await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4, { timeout: 30000 });
@@ -867,17 +841,16 @@ type BrandFollowTrace = { ready: boolean; done: boolean; error?: string; frames:
   incoming?: { names: string[]; word: BrandFollowBox; mink: BrandFollowBox; beta: BrandFollowBox } };
 test.describe('paired scrolled desktop brand', () => {
   test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
-  test('wordmark accompanies the mink from the condensed Vision header', async ({ page, request }, info) => {
+  test('wordmark accompanies the mink from the condensed Vision header', { tag: '@native-desktop-brand' }, async ({ page, feed }, info) => {
     test.setTimeout(120000);
-    const response = await request.get(FEED); expect(response.ok()).toBe(true);
-    const feed = await response.json();
     await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('link', { name: 'Vision', exact: true })).toBeVisible({ timeout: 30000 });
     const records = [];
-    for (const [audience, fraction] of [['App', 1], ['App', .5], ['Agent', 1], ['Agent', .5]] as const) {
+    const scenarios = [['App', 1], ['App', .5], ['Agent', 1], ['Agent', .5]] as const;
+    const startReturn = async (audience: 'App' | 'Agent', fraction: number) => {
       await page.locator('.astrid-public-site').getByRole('button', { name: audience, exact: true }).click();
       await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-audience', audience.toLowerCase());
       await page.getByRole('link', { name: 'Vision', exact: true }).click();
@@ -952,10 +925,19 @@ test.describe('paired scrolled desktop brand', () => {
       });
       await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
       await expect.poll(() => page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow.ready)).toBe(true);
-      await page.waitForTimeout(350);
-      await page.screenshot({ path: `${folder}/wordmark-moving-${info.project.name}-${audience}-${fraction}.png` });
+      return before;
+    };
+    const finishReturn = async () => {
       await expect.poll(() => page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow.done), { timeout: 15000 }).toBe(true);
-      const trace = await page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow);
+      return page.evaluate(() => (window as unknown as { brandFollow: BrandFollowTrace }).brandFollow);
+    };
+
+    // Measure the real, uninterrupted 900 ms transition. WebKit shares the
+    // renderer with the full-page PNG capture, so do not take a screenshot
+    // while collecting the frame count and geometry used for assertions.
+    for (const [audience, fraction] of scenarios) {
+      const before = await startReturn(audience, fraction);
+      const trace = await finishReturn();
       records.push({ audience, fraction, before, trace });
       record(`wordmark-follow-${info.project.name}`, records);
       expect(trace.error).toBeUndefined();
@@ -1016,6 +998,17 @@ test.describe('paired scrolled desktop brand', () => {
       expect(await page.evaluate(() => Array.from(document.documentElement.style)
         .filter(property => property.startsWith('--astrid-brand-word-') || property.startsWith('--astrid-brand-mink-')))).toEqual([]);
       await expect(page.locator('.astrid-beta-tag')).toHaveText('BETA');
+    }
+
+    // Collect the same four moving screenshots separately. These returns
+    // never contribute samples to, or retry, the measured transitions.
+    for (const [audience, fraction] of scenarios) {
+      await startReturn(audience, fraction);
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: `${folder}/wordmark-moving-${info.project.name}-${audience}-${fraction}.png` });
+      const trace = await finishReturn();
+      expect(trace.error).toBeUndefined();
+      await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
     }
   });
 });

@@ -1,23 +1,14 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { FEED, test } from './fixtures/publishedVision';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 import { visionFixture } from '../fixtures/public-vision';
 
-const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
-
-async function pinLive(page: Page) {
-  const response = await page.request.get(FEED);
-  expect(response.ok()).toBeTruthy();
-  const feed = await response.json() as PublicVisionContent;
-  await page.route(FEED, route => route.fulfill({ json: feed }));
-  return feed;
-}
 
 // This also runs against the previous source in the focused baseline reproduction.
 // It measures real native-dialog opening; it is not an iPhone toolbar simulation.
-test('opening prepares viewport before the native top layer and never double-opens', async ({ page }, info) => {
-  const feed = await pinLive(page);
+test('opening prepares viewport before the native top layer and never double-opens', async ({ page, feed }, info) => {
+  await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.addInitScript(() => {
@@ -97,8 +88,8 @@ test('opening prepares viewport before the native top layer and never double-ope
 });
 
 for (const width of [390, 1440]) {
-  test(`quiet arrows, intro rule and direct project links at ${width}px`, async ({ page }, info) => {
-    const feed = await pinLive(page);
+  test(`quiet arrows, intro rule and direct project links at ${width}px`, async ({ page, feed }, info) => {
+    await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -178,8 +169,8 @@ test('optional aspiration commitments are separately collapsed and empty project
   await page.screenshot({ path: `${folder}/fixture-optional-guidance-${info.project.name}.png` });
 });
 
-test('mobile sigils share full-height alignment and the footer illustration needs no entrance', async ({ page }, info) => {
-  const feed = await pinLive(page);
+test('mobile sigils share full-height alignment and the footer illustration needs no entrance', async ({ page, feed }, info) => {
+  await page.route(FEED, route => route.fulfill({ json: feed }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -219,8 +210,8 @@ test('mobile sigils share full-height alignment and the footer illustration need
 
 
 for (const width of [390, 1440]) {
-  test(`principles retain four translucent colour identities and readable text at ${width}px`, async ({ page }, info) => {
-    const feed = await pinLive(page);
+  test(`principles retain four translucent colour identities and readable text at ${width}px`, async ({ page, feed }, info) => {
+    await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -271,7 +262,10 @@ for (const width of [390, 1440]) {
         if (width === 390) expect(c.bodyOverSigilContrast).toBeGreaterThanOrEqual(4.5);
       }
       measurements.push({ mode, colours });
-      await control.evaluate(node => node.remove());
+      await control.evaluate(node => {
+        if (!(node instanceof HTMLStyleElement)) throw new Error('Missing test style element');
+        node.remove();
+      });
     }
     await expect(cards.locator('h3')).toHaveText(feed.principles.map(p => p.title));
     await expect(cards.locator('.astrid-vision-principle-statement')).toHaveText(feed.principles.map(p => p.statement!));
@@ -285,8 +279,8 @@ for (const width of [390, 1440]) {
     // Match the desktop case to a desktop raster/input context. The 390px
     // case retains the project's iPhone profile and all frame assertions.
     if (width === 1440) test.use({ isMobile: false, deviceScaleFactor: 1, hasTouch: false });
-  test(`scrolled Vision returns to the retained main page without moving its snapshot at ${width}px`, async ({ page }, info) => {
-    await pinLive(page);
+  test(`scrolled Vision returns to the retained main page without moving its snapshot at ${width}px`, async ({ page, feed }, info) => {
+    await page.route(FEED, route => route.fulfill({ json: feed }));
     // The vendored Living Planet iframe (public/living-planet/) runs its WebGL
     // loop on the host thread in WebKit and starves both the page-transition
     // marker clear and the frame sampling below. Defer the embed past this
@@ -375,15 +369,30 @@ for (const width of [390, 1440]) {
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(expectedHomeY, 0);
     const supported = await page.evaluate(() => typeof document.startViewTransition === 'function');
     if (supported) {
-      await expect.poll(() => page.evaluate(() => (window as typeof window & {
-        __roomTransitions: { destination?: string; frames: unknown[] }[];
-      }).__roomTransitions.filter(r => r.destination === 'home').at(-1)?.frames.length ?? 0)).toBe(12);
-      const record = await page.evaluate(() => (window as typeof window & {
+      // The sample already runs on the page. Observe the same twelve frames
+      // there on the same five-second budget. Keep a partial trace on failure.
+      const lastHome = () => (window as typeof window & {
         __roomTransitions: { destination?: string; presentation?: string; outgoing: number;
           snapshot: { scroll: number; top: number }; frames: { scroll: number; top: number }[]; named: string[] }[];
-      }).__roomTransitions.filter(r => r.destination === 'home').at(-1)!);
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(`${folder}/room-transition-${info.project.name}-${width}.json`, JSON.stringify(record, null, 2));
+      }).__roomTransitions.filter(r => r.destination === 'home').at(-1);
+      const save = async () => {
+        const record = await page.evaluate(lastHome);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(`${folder}/room-transition-${info.project.name}-${width}.json`, JSON.stringify(record ?? null, null, 2));
+        return record;
+      };
+      try {
+        await page.waitForFunction(() => (window as typeof window & {
+          __roomTransitions: { destination?: string; frames: unknown[] }[];
+        }).__roomTransitions.filter(r => r.destination === 'home').at(-1)?.frames.length === 12,
+        undefined, { polling: 'raf', timeout: 5_000 });
+      } catch (error) {
+        await save();
+        throw error;
+      }
+      const record = await save();
+      if (!record) throw new Error('Missing Home return transition');
+      expect(record.frames).toHaveLength(12);
       const sharedBrand = width > 640 && expectedHomeY <= 72;
       expect(record.presentation).toBe(sharedBrand ? 'brand' : 'crossfade');
       expect(record.outgoing).toBeGreaterThan(500);

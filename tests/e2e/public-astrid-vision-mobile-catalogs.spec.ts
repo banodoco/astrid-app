@@ -1,9 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { FEED, test } from './fixtures/publishedVision';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 import { aspirationsForSubject } from '../../src/pages/Home/visionHierarchy';
 
-const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
 
 // R306.1: the vendored Living Planet iframe (public/living-planet/) runs its
@@ -15,7 +14,10 @@ async function holdLivingPlanet(page: Page) {
   const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
   await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
 }
-test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.beforeEach(async ({ page, feed }) => {
+  await holdLivingPlanet(page);
+  await page.route(FEED, route => route.fulfill({ json: feed }));
+});
 test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
 
 async function expectContained(page: Page, width: number) {
@@ -35,11 +37,7 @@ async function expectContained(page: Page, width: number) {
 }
 
 for (const width of [320, 390, 760, 1440]) {
-  test(`real vision grid, counts and on-demand catalogs at ${width}px`, async ({ page, request }, info) => {
-    const response = await request.get(FEED);
-    expect(response.ok()).toBeTruthy();
-    const feed = await response.json() as PublicVisionContent;
-    await page.route(FEED, route => route.fulfill({ json: feed }));
+  test(`real vision grid, counts and on-demand catalogs at ${width}px`, async ({ page, feed }, info) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -117,6 +115,9 @@ for (const width of [320, 390, 760, 1440]) {
 test('legacy section bookmarks open the right dialog and leave no dead hash on dismissal', async ({ page }) => {
   for (const [hash, label] of [['astrid-vision-parts', 'All gaps'], ['astrid-vision-projects', 'All projects']]) {
     await page.goto('/vision#' + hash, { waitUntil: 'domcontentloaded' });
+    // The hash effect runs when the published content mounts. Check startup
+    // separately so the dialog budget measures the actual bookmark response.
+    await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4, { timeout: 20_000 });
     await expect(page.getByRole('dialog', { name: label })).toBeVisible();
     await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -126,10 +127,11 @@ test('legacy section bookmarks open the right dialog and leave no dead hash on d
   }
 });
 
-test('catalog backdrop consumes the closing tap without activating the button beneath', async ({ browser }) => {
+test('catalog backdrop consumes the closing tap without activating the button beneath', async ({ browser, feed }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   await holdLivingPlanet(page);
+  await page.route(FEED, route => route.fulfill({ json: feed }));
   try {
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'See all gaps', exact: true }).tap();
@@ -183,11 +185,7 @@ async function expectReachableFrame(page: Page, width: number) {
 }
 
 for (const width of [320, 390]) {
-  test(`compact principles, text catalogs and reachable bottom controls at ${width}px`, async ({ page, request }, info) => {
-    const response = await request.get(FEED);
-    expect(response.ok()).toBeTruthy();
-    const feed = await response.json() as PublicVisionContent;
-    await page.route(FEED, route => route.fulfill({ json: feed }));
+  test(`compact principles, text catalogs and reachable bottom controls at ${width}px`, async ({ page, feed }, info) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -291,11 +289,7 @@ for (const width of [320, 390]) {
 // settles (the ordering the compact case can hit under load). The late
 // recenter must not pull the last link off the right edge while the
 // active link is already in view.
-test('320px vision nav stays flush at the right edge after the scroll spy settles', async ({ page, request }) => {
-  const response = await request.get(FEED);
-  expect(response.ok()).toBeTruthy();
-  const feed = await response.json() as PublicVisionContent;
-  await page.route(FEED, route => route.fulfill({ json: feed }));
+test('320px vision nav stays flush at the right edge after the scroll spy settles', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -391,12 +385,8 @@ test('mobile panel retains viewport bounds without the VisualViewport API', asyn
 });
 
 for (const width of [390, 1440]) {
-  test(`next subject cycles inside one modal with reset content at ${width}px`, async ({ page, request }, info) => {
+  test(`next subject cycles inside one modal with reset content at ${width}px`, async ({ page, feed }, info) => {
     // Same regression case, now with the owner's bounded back/forward contract.
-    const response = await request.get(FEED);
-    expect(response.ok()).toBeTruthy();
-    const feed = await response.json() as PublicVisionContent;
-    await page.route(FEED, route => route.fulfill({ json: feed }));
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -479,11 +469,7 @@ for (const width of [390, 1440]) {
   });
 }
 
-test('two-column mobile pillars animate in reading order as scroll advances and reverses', async ({ page, request }, info) => {
-  const response = await request.get(FEED);
-  expect(response.ok()).toBeTruthy();
-  const feed = await response.json() as PublicVisionContent;
-  await page.route(FEED, route => route.fulfill({ json: feed }));
+test('two-column mobile pillars animate in reading order as scroll advances and reverses', async ({ page, feed }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });

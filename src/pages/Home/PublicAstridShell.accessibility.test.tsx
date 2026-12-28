@@ -27,6 +27,8 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
       return (
         <>
           <div data-astrid-preview-frame-ready="true" />
+          <div className="astrid-timeline-surface" />
+          <div data-astrid-inspector-ready="true" />
           <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
           {exposeTestHandoff && (
             <button type="button" onClick={() => {
@@ -296,7 +298,8 @@ describe('PublicAstridShell route announcements', () => {
     const stage = screen.getByRole('group', { name: /editor preview/ });
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }, {}, { timeout: 4_500 }));
     expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'agent');
-    fireEvent.click(stage);
+    // The default click at (0, 0) hits every zero-sized callout in jsdom.
+    fireEvent.click(stage, { clientX: 120, clientY: 80 });
     expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'app');
     expect(new URL(window.location.href).searchParams.get('experience')).toBeNull();
   });

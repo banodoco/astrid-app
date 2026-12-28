@@ -49,7 +49,7 @@ import {
   spawnGroup,
   stopGroup,
 } from './support/harness.ts';
-import { APP_ENTRY_ROUTE, UI, expectConnected, openApp, openSeededTimeline, test } from './support/app.ts';
+import { APP_ENTRY_ROUTE, UI, editFirstTrackName, expectConnected, holdTimelineSaves, openApp, openSeededTimeline, test } from './support/app.ts';
 import { skipWhen } from '../support/declaredSkip.ts';
 
 /** The laptop's own door: the Runtime the machine runs for itself. */
@@ -561,13 +561,32 @@ machineTest.describe('runtime restart and tunnel recovery', () => {
     await expectConnected(page);
     await openSeededTimeline(page, harness);
 
+    // An unsaved draft is what keeps the App's own reload waiting, so the card is a state a reader can see rather
+    // than the few milliseconds between the replacement answering and `window.location.reload()`
+    // (`RuntimeConnectionPill.tsx` reloads at once when nothing is dirty; `draftSafeReload.ts` holds the page while a
+    // draft is flushed). Held exactly as `direct-journey.spec.ts` holds it for the same restart.
+    const hold = await holdTimelineSaves(page);
+    await editFirstTrackName(page, 'Draft kept across the restart');
+    await expect.poll(() => hold.requests.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    // A mark on this page: the App's own reload replaces the document and clears it; a silent rebind would keep it.
+    await page.evaluate(() => { (window as unknown as { __pc2RestartMark: boolean }).__pc2RestartMark = true; });
+
     const instanceBefore = harness.runtimeInstanceId;
     await harness.restartRuntime();
     expect(harness.runtimeInstanceId).not.toBe(instanceBefore);
 
     // The App never silently rebinds to the replacement: it says so and waits for a reload.
     await expect(page.getByRole('heading', { name: 'Astrid restarted' })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByRole('status').getByRole('button', { name: 'Reload' })).toBeVisible();
+    await expect(page.locator(UI.status).getByRole('button', { name: 'Reload' })).toBeVisible();
+    // Waits, rather than carrying the old document on against the replacement: nothing here was replaced under it.
+    expect(await page.evaluate(() => (window as unknown as { __pc2RestartMark?: boolean }).__pc2RestartMark)).toBe(true);
+
+    // The draft settles into durable storage, and the App reloads its own page onto the replacement Runtime; the
+    // fresh document is the one that binds to it, and the card is gone.
+    await hold.abortHeld();
+    await page.waitForFunction(() => !(window as unknown as { __pc2RestartMark?: boolean }).__pc2RestartMark, undefined, { timeout: 60_000 });
+    await expectConnected(page);
+    await expect(page.getByRole('heading', { name: 'Astrid restarted' })).toHaveCount(0);
   });
 
   machineTest('a transient tunnel drop recovers on the replaced Runtime, and the other Runtime stays live', async ({ page, harness, laptop }) => {

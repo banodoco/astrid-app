@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { AstridRuntimeClient } from './client.ts';
 import { ApiError } from './generated.ts';
 import { json, runtimeFixture } from '@/test/fakeWorkspaceRuntime.ts';
+import {
+  FAKE_RUNTIME_ACTOR_ID, FAKE_RUNTIME_INSTANCE_ID, FAKE_RUNTIME_REALM_ID, FAKE_RUNTIME_SESSION_ID,
+} from '@/test/fakeRuntimeIdentity.mjs';
 import { createCanonicalTimeline, ensureProjectHasTimeline } from './createDefaultTimeline.ts';
 
 function runtimeClient(timelines: Record<string, unknown>[]) {
@@ -136,11 +139,17 @@ describe('ensureProjectHasTimeline', () => {
 
   it('retries catalog creation with the exact key and body after a lost response', async () => {
     const fixture = runtimeFixture({ projectId: 'project-id', timelineExists: false });
+    const authority = encodeURIComponent(JSON.stringify({
+      actor_id: FAKE_RUNTIME_ACTOR_ID, realm_id: FAKE_RUNTIME_REALM_ID,
+      runtime_instance_id: FAKE_RUNTIME_INSTANCE_ID, runtime_session_id: FAKE_RUNTIME_SESSION_ID,
+    }));
     let lost = false;
     const creates: Array<{ path: string; key: string; body: unknown }> = [];
     const client = new AstridRuntimeClient({ baseUrl: 'http://runtime.test', transport: async (method, path, headers, body) => {
       // Simulate stale discovery after the lost create ACK; Runtime still owns exact-key replay.
-      if (method === 'GET' && path.endsWith('/timelines?limit=200')) return { status: 200, headers: {}, body: json({ items: [], next_cursor: null }) };
+      if (method === 'GET' && path === `/v1/projects/project-id/timelines?limit=200&expected_authority=${authority}`) {
+        return { status: 200, headers: {}, body: json({ items: [], next_cursor: null }) };
+      }
       const response = await fixture.transport(method, path, headers, body);
       if (method === 'POST' && path.endsWith('/timelines')) {
         creates.push({ path, key: headers['Idempotency-Key'], body: JSON.parse(new TextDecoder().decode(body as Uint8Array)) });

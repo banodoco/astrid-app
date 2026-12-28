@@ -326,12 +326,13 @@ export function useJourneyDirector(
         snap = width < 1100 && getComputedStyle(document.documentElement).scrollSnapType === 'y mandatory';
       }
       if (progress === null || (provisional && start === anchors[index])) return;
-      // A link or keyboard jump can land between the two resize frames.
-      // Honor an exact new destination, except when the shorter document
-      // has simply clamped the old scroll position to its bottom.
       const target = anchors.findIndex((top) => Math.abs(top - y) < 1);
+      // WebKit can preserve the snap index when rotation removes the tall
+      // opening's extra stops. Restore the chapter on the first measurement.
+      // A link or keyboard jump between the two frames still wins.
+      const resnapped = provisional && !resizing && snap && progress === 0 && width !== window.innerWidth;
       const clamped = target === anchors.length - 1 && y < lastY;
-      const jumped = y < 1 || (target >= 0 && target !== index && !clamped);
+      const jumped = y < 1 || (target >= 0 && target !== index && !clamped && !resnapped);
       if (!restoring && jumped && Math.abs(y - lastY) > 1) return;
       const top = anchors[index] + progress * track(anchors, window.innerWidth, window.innerHeight);
       if (!provisional) lastY = top;

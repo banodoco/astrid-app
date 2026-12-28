@@ -979,7 +979,7 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('keeps Generate when a landscape snap stops the restore at Extend', () => {
+  it('keeps the active chapter when WebKit re-snaps in both directions on rotation', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
     vi.stubGlobal('scrollY', 1519);
@@ -1010,6 +1010,21 @@ describe('chapter playback time', () => {
       advance(80);
       expect(window.scrollY).toBe(1069);
       expect(view.result.current.section).toBe(3);
+
+      // Previous now leads to Extend. Removing the two landscape opening
+      // stops can put the browser on Edit before the first portrait frame.
+      vi.stubGlobal('scrollY', 718);
+      window.dispatchEvent(new Event('scroll'));
+      advance(48);
+      expect(view.result.current.section).toBe(2);
+      vi.stubGlobal('innerWidth', 390);
+      vi.stubGlobal('innerHeight', 844);
+      anchors = [760, 1519, 2279, 3038];
+      vi.stubGlobal('scrollY', anchors[2]);
+      window.dispatchEvent(new Event('resize'));
+      advance(80);
+      expect(window.scrollY).toBe(760);
+      expect(view.result.current.section).toBe(2);
     } finally {
       view.unmount();
       style.scrollSnapType = original;

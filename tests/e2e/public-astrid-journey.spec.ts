@@ -1827,7 +1827,9 @@ test('the chapter arrows stay tappable while the overlay is open and closed', as
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(async () => Math.abs((await down.boundingBox())!.y - position!.y)).toBeLessThan(1.5);
+  await expect(down).toHaveAttribute('href', '#generate');
   await press(down);
+  await expect(page).toHaveURL(/#generate$/);
   await expect(site).toHaveAttribute('data-journey', '3');
   await expect(header).toHaveAttribute('aria-expanded', 'false');
 });

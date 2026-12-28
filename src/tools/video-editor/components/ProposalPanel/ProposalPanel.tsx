@@ -18,6 +18,7 @@
 import { formatClockTime } from '@/shared/lib/timeFormatting';
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -289,78 +290,74 @@ export function ProposalPanel({
     [proposalRuntime],
   );
 
-  // Auto-clear action status after 4s
-  const actionStatusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const setTimedStatus = useCallback(
-    (status: { proposalId: string; message: string; severity: 'error' | 'info' }) => {
-      setActionStatus(status);
-      if (actionStatusTimeoutRef.current) {
-        clearTimeout(actionStatusTimeoutRef.current);
-      }
-      actionStatusTimeoutRef.current = setTimeout(() => setActionStatus(null), 4000);
-    },
-    [],
-  );
+  // The committed message owns its timer. Replacing it or unmounting the
+  // panel cancels the expiry, and a queued expiry cannot erase newer feedback.
+  useEffect(() => {
+    if (!actionStatus) return;
+    const timeout = setTimeout(() => {
+      setActionStatus((current) => current === actionStatus ? null : current);
+    }, 4000);
+    return () => clearTimeout(timeout);
+  }, [actionStatus]);
 
-  // Wrap handlers with auto-clear
   const handlePreviewTimed = useCallback(
     (id: string) => {
       try {
         const result = proposalRuntime.preview(id);
-        setTimedStatus({
+        setActionStatus({
           proposalId: id,
           message: `Preview ${result.fullyPreviewable ? 'complete' : 'partial'} (${result.diff.entries.length} changes).`,
           severity: 'info',
         });
       } catch (err) {
-        setTimedStatus({
+        setActionStatus({
           proposalId: id,
           message: `Preview failed: ${err instanceof Error ? err.message : String(err)}`,
           severity: 'error',
         });
       }
     },
-    [proposalRuntime, setTimedStatus],
+    [proposalRuntime],
   );
 
   const handleAcceptTimed = useCallback(
     (id: string) => {
       try {
         const diff = proposalRuntime.accept(id);
-        setTimedStatus({
+        setActionStatus({
           proposalId: id,
           message: `Accepted — ${diff.entries.length} changes applied.`,
           severity: 'info',
         });
       } catch (err) {
-        setTimedStatus({
+        setActionStatus({
           proposalId: id,
           message: `Accept failed: ${err instanceof Error ? err.message : String(err)}`,
           severity: 'error',
         });
       }
     },
-    [proposalRuntime, setTimedStatus],
+    [proposalRuntime],
   );
 
   const handleRejectTimed = useCallback(
     (id: string) => {
       try {
         proposalRuntime.reject(id, 'Rejected by user');
-        setTimedStatus({
+        setActionStatus({
           proposalId: id,
           message: 'Proposal rejected.',
           severity: 'info',
         });
       } catch (err) {
-        setTimedStatus({
+        setActionStatus({
           proposalId: id,
           message: `Reject failed: ${err instanceof Error ? err.message : String(err)}`,
           severity: 'error',
         });
       }
     },
-    [proposalRuntime, setTimedStatus],
+    [proposalRuntime],
   );
 
   // ---- Render ---------------------------------------------------------

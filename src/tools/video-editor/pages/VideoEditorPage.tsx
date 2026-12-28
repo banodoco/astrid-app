@@ -920,7 +920,9 @@ export default function VideoEditorPage() {
       })
       .filter((row, index) => {
         const timeline = runtimeDiscovery.timelinesQuery.data?.[index];
-        return !!timeline && (!timeline.is_shot || timeline.timeline_id === timelineId);
+        return !!timeline
+          && (!timeline.is_shot || timeline.timeline_id === timelineId)
+          && (!timeline.archived || timeline.timeline_id === timelineId);
       })
       .sort((a, b) => {
         if (a.editTime === null && b.editTime !== null) return 1;

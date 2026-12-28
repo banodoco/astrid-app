@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ProposalPanel } from '@/tools/video-editor/components/ProposalPanel/ProposalPanel';
 import type {
@@ -522,6 +522,48 @@ describe('ProposalPanel', () => {
   });
 
   describe('actions', () => {
+    it('cancels a pending status timeout when the panel unmounts', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const runtime = createMockProposalRuntime({
+          proposals: [mockProposal({ id: 'p1', source: 'ext', state: 'pending' })],
+        });
+        const panel = render(<ProposalPanel proposalRuntime={runtime} />);
+        fireEvent.click(screen.getByRole('button', { name: /ext/ }));
+        const before = vi.getTimerCount();
+        fireEvent.click(screen.getByRole('button', { name: /Preview proposal from ext/ }));
+        expect(screen.getByRole('status').textContent).toContain('Preview');
+        expect(vi.getTimerCount()).toBe(before + 1);
+
+        panel.unmount();
+        expect(vi.getTimerCount()).toBe(before);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('gives replacement feedback a full four seconds before clearing it', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const runtime = createMockProposalRuntime({
+          proposals: [mockProposal({ id: 'p1', source: 'ext', state: 'pending' })],
+          acceptError: new Error('Base version mismatch'),
+        });
+        render(<ProposalPanel proposalRuntime={runtime} />);
+        fireEvent.click(screen.getByRole('button', { name: /ext/ }));
+        fireEvent.click(screen.getByRole('button', { name: /Preview proposal from ext/ }));
+        act(() => { vi.advanceTimersByTime(3000); });
+        fireEvent.click(screen.getByRole('button', { name: /Accept proposal from ext/ }));
+
+        act(() => { vi.advanceTimersByTime(3999); });
+        expect(screen.getByRole('status').textContent).toContain('Base version mismatch');
+        act(() => { vi.advanceTimersByTime(1); });
+        expect(screen.queryByRole('status')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('shows preview/accept/reject buttons for pending proposals', () => {
       const runtime = createMockProposalRuntime({
         proposals: [

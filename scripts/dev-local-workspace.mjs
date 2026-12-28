@@ -16,7 +16,7 @@ import { createLocalUpdater, restorePreparedResources, updateFailureLines, valid
 import { restoreCheckout, releasePreparation, prepareUpdate, selectUpdateTarget } from './local-update-checkout.mjs';
 import { installedBackend, journalSettled, pinokioSession, readUpdateJournal, runBackendUpdate } from './local-update-backend.mjs';
 import { homedir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConnection } from 'node:net';
 import { readGeneratedSchemaDigest, schemaDigestMismatch } from './runtime-schema-guard.mjs';
@@ -27,6 +27,7 @@ import {
   validatePreviewOutputDirectory,
   viteChildArgs,
   resolveWorkspaceDiscoveryPath,
+  resolveRuntimeDataRoot,
   loadLocalRuntimeEnvironment,
   shellQuote,
   LOCAL_EDITOR_PORT,
@@ -209,13 +210,13 @@ const buildOnly = process.argv.includes('--build');
 const port = process.env.PORT ?? LOCAL_EDITOR_PORT;
 const editorUrl = `http://127.0.0.1:${port}/tools/video-editor`;
 runtimeSettings = {
-  dataRoot: selectedDataRoot || process.env.ASTRID_SUPPORT_ROOT?.trim()
-      || (basename(dirname(discoveryPath)) === 'runtime' ? dirname(dirname(discoveryPath)) : dirname(discoveryPath)),
+  dataRoot: selectedDataRoot || resolveRuntimeDataRoot({ home: homedir() }),
   runtimeCheckout: launcherOptions.runtimeCheckout || process.env.ASTRID_RUNTIME_CHECKOUT?.trim(),
   runtimePython: process.env.ASTRID_RUNTIME_PYTHON?.trim(),
   astridCheckout,
   sourceManifest: launcherOptions.sourceManifest || process.env.ASTRID_RUNTIME_SOURCE_MANIFEST?.trim(),
 };
+const dataRootLine = `Data root: ${runtimeSettings.dataRoot}`;
 if (runtimeSettings.runtimeCheckout) runtimeSettings.runtimeCheckout = resolve(runtimeSettings.runtimeCheckout);
 if (runtimeSettings.sourceManifest) runtimeSettings.sourceManifest = resolve(runtimeSettings.sourceManifest);
 const checkOnly = launcherOptions.checkOnly;
@@ -710,6 +711,7 @@ if (runtimeProxyPort) setRuntimeProxyPort(runtimeProxyPort);
 
 const healthyLine = `workspace.v1 runtime healthy at ${endpoint.origin}; Astrid App will use ${launcherOptions.preview ? `preview output ${previewDirectory} on port ${port}` : `port ${port}`}`;
 if (checkOnly) {
+  console.log(dataRootLine);
   if (verbose) console.log(healthyLine);
   console.log('Astrid is ready.');
   exit(0);
@@ -718,6 +720,7 @@ if (checkOnly) {
 // The build retains this identity for hosted/paired fallback. Local preview
 // serves a fresh discovery-backed binding on each page load.
 if (buildOnly) {
+  console.log(dataRootLine);
   if (verbose) console.log(healthyLine);
   const buildEnv = { ...env };
   const nodeOptions = (env.NODE_OPTIONS || '').trim();
@@ -742,6 +745,7 @@ const VITE_START_TIMEOUT_MS = 60_000;
 if (port !== '0' && await waitForPort(port, 0)) {
   const holder = await appPortHolder(port, expectedIdentity.realmId);
   if (holder === 'ours') {
+    console.log(dataRootLine);
     console.log('Astrid is already running in another window.');
     printOpenBlock(editorUrl);
     exit(0);
@@ -802,6 +806,7 @@ const serviceEnvironment = (extra = {}) => ({
 const piped = ['ignore', 'pipe', 'pipe'];
 const npmQuiet = showTechnical ? [] : ['--silent'];
 
+console.log(dataRootLine);
 if (hostedOrigin) console.log('Starting Astrid…');
 technical(healthyLine);
 

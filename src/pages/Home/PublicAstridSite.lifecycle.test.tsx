@@ -307,13 +307,28 @@ describe('public Site lifecycle and navigation ownership', () => {
     historyAt('/home');
     const returning = transitions[1];
     changeVisibility(true);
-    expect(document.querySelector('.astrid-vision')).toBeNull();
+    // Vision stays connected but parked while Home is visible, so returning to
+    // it never reloads the hero; a parked page must own no frames.
+    expect(document.querySelector('.astrid-vision')).toHaveAttribute('hidden', '');
     expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-astrid-visual-active', 'false');
     expect(frames.size).toBe(0);
     await update(returning);
     changeVisibility(false);
     await paint();
     expect(document.querySelector('.astrid-public-site')).toHaveAttribute('data-astrid-visual-active', 'true');
+  });
+
+  it('settles a starved view transition on a bound instead of stranding the page marker', async () => {
+    await mountedHome();
+    deferTransitions();
+    fireEvent.click(screen.getByRole('link', { name: 'Vision' }));
+    expect(document.documentElement.dataset.astridPageTransition).toBe('vision');
+    expect(document.querySelector('.astrid-vision')).toBeNull();
+    // The transition never resolves `finished`, as when the main thread is starved.
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(transitions[0].skipTransition).toHaveBeenCalledTimes(1);
+    expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
+    expect(document.querySelector('.astrid-vision')).not.toBeNull();
   });
 
   it('keeps desktop geometry event-driven and quiescent when reduced motion is enabled', async () => {

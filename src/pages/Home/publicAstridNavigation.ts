@@ -61,6 +61,9 @@ function prepareBrandBeta(origin: DOMRect, minkOrigin: DOMRect) {
   root.dataset.astridBrandBetaFollow = '';
 }
 
+/** Longest page animation is `astrid-page-rise`/`-return`: a 280ms delay plus a 640ms run. */
+const PUBLIC_PAGE_TRANSITION_BOUND_MS = 2000;
+
 /** Page and audience callbacks share this owner at Site; standalone Home has its own adapter. */
 export function usePublicAstridNavigation(environment: PublicAstridEnvironment) {
   const environmentRef = useRef(environment);
@@ -133,8 +136,21 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
       if (pendingRef.current?.id === id) pendingRef.current = null;
     };
     try {
-      pending.transition = doc.startViewTransition(apply);
-      void pending.transition.finished.then(finish, finish);
+      const transition = doc.startViewTransition(apply);
+      pending.transition = transition;
+      // A starved main thread can leave `finished` pending past the animation it
+      // guards, stranding the navigation marker the view-transition CSS keys off
+      // and leaving the page uncommitted. Settle on a bound just past the longest
+      // page animation so the marker never outlives the transition it belongs to.
+      const bound = window.setTimeout(() => {
+        transition.skipTransition?.();
+        finish();
+      }, PUBLIC_PAGE_TRANSITION_BOUND_MS);
+      const settle = () => {
+        window.clearTimeout(bound);
+        finish();
+      };
+      void transition.finished.then(settle, settle);
     } catch {
       finish();
     }

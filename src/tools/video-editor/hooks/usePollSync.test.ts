@@ -82,6 +82,48 @@ describe('usePollSync helpers', () => {
     }
   });
 
+  it('adopts a newer publication at the same revision with an identical config', async () => {
+    const headP1 = { projectId: 'project', timelineId: 'timeline', headRevisionId: 'r1', headPublicationId: 'p1' };
+    const headP2 = { ...headP1, headPublicationId: 'p2' };
+    const config = createDefaultTimelineConfig();
+    const registry = { assets: {} };
+    const mounted = await buildTimelineData(config, registry, undefined, 1, undefined, headP1);
+    const polled = await buildTimelineData(config, registry, undefined, 2, undefined, headP2);
+    expect(polled.stableSignature).toBe(mounted.stableSignature);
+    expect(polled.config).toEqual(mounted.config);
+    const commitData = vi.fn();
+    const provider: DataProvider = {
+      loadTimeline: vi.fn(), saveTimeline: vi.fn(), saveTimelineAtHead: vi.fn(),
+      loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn(),
+    };
+    const headRevisionRef = { current: headP1 };
+    const configVersionRef = { current: mounted.configVersion };
+    const hook = renderHook(() => usePollSync({
+      queries: { timelineQuery: { data: polled, isLoading: false }, assetRegistryQuery: { data: undefined } },
+      provider,
+      commitData,
+      dataRef: { current: mounted },
+      selectedClipIdRef: { current: null },
+      selectedTrackIdRef: { current: null },
+      editSeqRef: { current: 0 },
+      pendingOpsRef: { current: 0 },
+      savedSeqRef: { current: 0 },
+      configVersionRef,
+      headRevisionRef,
+      lastSavedSignatureRef: { current: mounted.stableSignature },
+      isSavingRef: { current: false },
+      interactionStateRef: { current: createInteractionState() },
+    }));
+    try {
+      await vi.waitFor(() => expect(commitData).toHaveBeenCalled());
+      expect(headRevisionRef.current).toEqual(headP2);
+      expect(commitData.mock.calls[0][0].head).toEqual(headP2);
+      expect(configVersionRef.current).toBe(polled.configVersion);
+    } finally {
+      hook.unmount();
+    }
+  });
+
   it('does not adopt a remote update checked while the recovery draft banner is active', async () => {
     const provider: DataProvider = {
       loadTimeline: vi.fn(),

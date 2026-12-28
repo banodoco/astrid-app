@@ -10,7 +10,10 @@ import { ClipTypeRegistryProvider, useClipTypeRegistryContext } from '../../clip
 import type { AstridElementHost } from '../../runtime/astrid-element-host.ts';
 import type { ResolvedTimelineConfig } from '../../types/index.ts';
 import type { ClipCopyClient } from '../../lib/clipCopyClient.ts';
-import { clipCopyFixtureResult } from './clipCopy.ts';
+import { clipCopyFixtureResult, type ClipCopyFormat } from './clipCopy.ts';
+
+/** `?copy=mov` points every tile at the HEVC-alpha candidate; the default is the VP9-alpha one. */
+const copyFormat: ClipCopyFormat = new URLSearchParams(location.search).get('copy') === 'mov' ? 'mov' : 'webm';
 
 const modes = ['live', 'current', 'out-of-date', 'never-rendered', 'in-progress', 'failed', 'disabled', 'blocked', 'unknown'];
 const ref = { id: 'python-card', kind: 'effect' as const, packId: 'fixture', revision: 'v1' };
@@ -51,11 +54,11 @@ function Tile({ mode }: { mode: string }) {
   const elementHost = useMemo(() => makeHost(mode), [mode]);
   const config = useMemo(() => makeConfig(mode), [mode]);
   const client = useMemo<ClipCopyClient>(() => ({
-    lookup: async () => clipCopyFixtureResult({ clip: mode, current: mode !== 'out-of-date',
+    lookup: async () => clipCopyFixtureResult({ clip: mode, format: copyFormat, current: mode !== 'out-of-date',
       copy: ['current', 'out-of-date'].includes(mode), state: mode === 'failed' ? 'failed' : 'succeeded',
       error: mode === 'failed' ? 'Renderer could not start' : undefined }),
     render: async () => mode === 'in-progress'
-      ? clipCopyFixtureResult({ clip: mode, phase: 'copy', state: 'running', copy: false }) : clipCopyFixtureResult({ clip: mode }),
+      ? clipCopyFixtureResult({ clip: mode, phase: 'copy', state: 'running', copy: false }) : clipCopyFixtureResult({ clip: mode, format: copyFormat }),
     objectUrl: id => `/objects/${id}`,
   }), [mode]);
   const runtime = useMemo(() => ({ project: { projectId: 'project' }, shots: {}, provider: { persistenceEnabled: true },

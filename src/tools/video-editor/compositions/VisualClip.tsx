@@ -23,15 +23,23 @@ import type { ResolvedTimelineClip, TrackDefinition } from '@/tools/video-editor
 import { getTimelineClipShader } from '@/tools/video-editor/lib/timeline-domain.ts';
 import { PendingMaterialPlaceholder } from '@/tools/video-editor/components/PendingMaterialPlaceholder.tsx';
 import type { CapabilityFinding, RenderMaterialRef } from '@astrid/editor-sdk';
-import type { RenderPlannerMaterialStatus } from '@/tools/video-editor/runtime/renderPlanner.ts';
+import { clipCopyPreviewStatus, type ClipCopyPreviewState, type RenderPlannerMaterialStatus } from '@/tools/video-editor/runtime/renderPlanner.ts';
 import { ClipShaderPreviewCanvas } from '@/tools/video-editor/shaders/preview/ClipShaderPreviewCanvas.tsx';
 import {
   useOptionalShaderEffectRegistryContext,
   type ShaderEffectRegistrySnapshot,
 } from '@/tools/video-editor/shaders/registry/index.ts';
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
-import { ClipCopyNotice } from './UnknownClipPlaceholder.tsx';
-import { clipCopyFailure, clipCopyRequestKey, createClipCopyClient, type ClipCopyClient, type ClipCopyResult, type ClipCopySelection } from '../lib/clipCopyClient.ts';
+import {
+  CLIP_COPY_PROXY_MEDIA_TYPES,
+  clipCopyFailure,
+  clipCopyPlayback,
+  clipCopyRequestKey,
+  createClipCopyClient,
+  type ClipCopyClient,
+  type ClipCopyResult,
+  type ClipCopySelection,
+} from '../lib/clipCopyClient.ts';
 
 export const ClipCopyClientContext = createContext<ClipCopyClient | null>(null);
 
@@ -43,11 +51,6 @@ type ClipCopyView = {
   error: string | null;
   retrySameRequest: boolean;
 };
-
-/** Native video preserves VP9 alpha; Safari uses the renderer's middle still. */
-export const usesClipCopyStill = (userAgent: string) => (
-  /AppleWebKit/i.test(userAgent) && /Safari\//i.test(userAgent) && !/(Chrome|Chromium|Edg|OPR|Firefox)\//i.test(userAgent)
-);
 
 export const RenderedClipSequence: FC<{
   clip: ResolvedTimelineClip;
@@ -116,35 +119,42 @@ export const RenderedClipSequence: FC<{
   const current = view.selectionKey === selectionKey ? view : empty();
   const copy = allowed ? current.result?.copy : null;
   const hasCopy = !!copy && !mediaFailed;
-  const safari = usesClipCopyStill(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+  // The Release 19 ruling locks the proxy format per browser: VP9-alpha WebM where CR-5 proved
+  // the decoder, HEVC-alpha MOV in Safari where EA-3b proved it, and CR-5's middle still for
+  // every copy that declares neither locked format or meets a browser it was not proved in.
+  const stillOnly = !!copy && clipCopyPlayback(typeof navigator === 'undefined' ? '' : navigator.userAgent, copy.managed_copy.media_type) === 'still';
+  const stillMessage = copy?.managed_copy.media_type === CLIP_COPY_PROXY_MEDIA_TYPES.mov ? 'Preview in Safari' : 'Preview in Chrome or Firefox';
   const state = !allowed ? 'unavailable' : current.error || mediaFailed ? 'failed' : current.busy
     ? current.rendering ? 'in-progress' : 'checking' : copy ? copy.current ? 'current' : 'out-of-date' : 'never-rendered';
   const message = !allowed ? 'Render to see this clip' : mediaFailed ? 'Clip preview failed to load'
     : current.error ? 'Clip render failed' : current.busy ? current.rendering
       ? current.result?.phase === 'copy' ? 'Rendering clip…' : 'Preparing clip render…' : 'Checking clip preview…'
-      : copy && !copy.current ? 'Out of date' : safari && copy ? 'Preview in Chrome or Firefox' : 'Render to see this clip';
+      : copy && !copy.current ? 'Out of date' : stillOnly ? stillMessage : 'Render to see this clip';
   const detail = !allowed ? 'Save the timeline in an editable workspace to render this clip.'
-    : current.error ?? (copy && !copy.current && current.busy ? 'Out of date' : safari && copy && message !== 'Preview in Chrome or Firefox' ? 'Preview in Chrome or Firefox' : null);
+    : current.error ?? (copy && !copy.current && current.busy ? 'Out of date' : stillOnly && message !== stillMessage ? stillMessage : null);
   const buttonLabel = current.busy ? undefined : current.retrySameRequest ? 'Check again'
     : current.error || mediaFailed || copy && !copy.current ? 'Render again' : !copy ? 'Render clip' : undefined;
+  // A current copy still needs the badge when this browser can only show its middle still.
+  const badgeStatus = state !== 'current' || stillOnly
+    ? clipCopyPreviewStatus(clip.id, state === 'current' ? 'preview-fallback' : state, message) : null;
   return (
     <Sequence from={Math.max(0, secondsToFrames(clip.at, fps))} durationInFrames={getClipDurationInFrames(clip, fps)}>
       <AbsoluteFill data-testid="rendered-clip" data-clip-id={clip.id} data-copy-state={state}>
-        {hasCopy && copy && (safari ? (
+        {hasCopy && copy && (!stillOnly ? (
+          <Video key={copy.outputs.clip_copy.object_id} data-testid="clip-copy-video"
+            src={client.objectUrl(copy.outputs.clip_copy.object_id)} crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.clip_copy.object_id))}
+            muted onError={() => setMediaFailed(true)} style={{ width: '100%', height: '100%', objectFit: 'fill' }} />
+        ) : (
           <div data-testid="clip-copy-middle-still" style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
             <img key={copy.outputs.contact_sheet.object_id} src={client.objectUrl(copy.outputs.contact_sheet.object_id)}
               crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.contact_sheet.object_id))} alt="Rendered clip, middle frame"
               onError={() => setMediaFailed(true)}
               style={{ position: 'absolute', width: '300%', maxWidth: 'none', height: '100%', left: '-100%', top: 0 }} />
           </div>
-        ) : (
-          <Video key={copy.outputs.clip_copy.object_id} data-testid="clip-copy-video"
-            src={client.objectUrl(copy.outputs.clip_copy.object_id)} crossOrigin={mediaCrossOrigin(client.objectUrl(copy.outputs.clip_copy.object_id))}
-            muted onError={() => setMediaFailed(true)} style={{ width: '100%', height: '100%', objectFit: 'fill' }} />
         ))}
-        {(state !== 'current' || safari) && (
-          <ClipCopyNotice clipId={clip.id} message={message} detail={detail} hasCopy={hasCopy} busy={current.busy}
-            buttonLabel={buttonLabel} onRender={allowed ? () => action.current?.(true) : undefined} />
+        {badgeStatus && (
+          <PendingMaterialPlaceholder clipId={clip.id} status={badgeStatus} overlay={hasCopy} detail={detail}
+            action={buttonLabel ? { label: buttonLabel, onAction: () => action.current?.(true), disabled: !allowed } : null} />
         )}
       </AbsoluteFill>
     </Sequence>

@@ -3,13 +3,17 @@ import type { PropsWithChildren } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TimelineRenderer } from './TimelineRenderer.tsx';
-import { ClipCopyClientContext, usesClipCopyStill } from './VisualClip.tsx';
+import { ClipCopyClientContext } from './VisualClip.tsx';
 import { VideoEditorRuntimeContext, type VideoEditorRuntimeContextValue } from '../contexts/VideoEditorRuntimeContext.tsx';
 import type { AstridElementHost } from '../runtime/astrid-element-host.ts';
 import type { ClipTypeRegistryRecord } from '../clip-types/ClipTypeRegistry.ts';
-import type { ClipCopyClient, ClipCopyResult } from '../lib/clipCopyClient.ts';
+import { clipCopyPlayback, type ClipCopyClient, type ClipCopyResult } from '../lib/clipCopyClient.ts';
 import type { ResolvedTimelineConfig } from '../types/index.ts';
-import { clipCopyFixtureResult as result } from './fixtures/clipCopy.ts';
+import { clipCopyFixtureResult as result, declaredClipCopyFixture } from './fixtures/clipCopy.ts';
+
+const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15';
+/** The declaring media type of the locked HEVC-alpha MOV the EA-3b witness proved in Safari. */
+const hevcMovCopy = () => result({ declared: { ...declaredClipCopyFixture(), media_type: 'video/quicktime' } });
 
 const state = vi.hoisted(() => ({ frame: 0, exporting: false, records: [] as ClipTypeRegistryRecord[] }));
 vi.mock('remotion', async importOriginal => ({
@@ -76,8 +80,9 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(video).not.toHaveAttribute('trimbefore'); expect(video).not.toHaveAttribute('playbackrate');
     expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
     expect(screen.getByTestId('rendered-clip').style.backgroundColor).toBe('');
-    expect(screen.queryByTestId('clip-copy-notice')).not.toBeInTheDocument();
-    expect(fake.lookup.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip' });
+    expect(screen.queryByTestId('pending-material-placeholder')).not.toBeInTheDocument();
+    // The Stage asks for the preview quality EA-2g admits automatically, never full.
+    expect(fake.lookup.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip', quality: 'preview' });
     expect(fake.render).not.toHaveBeenCalled();
   });
 
@@ -94,7 +99,7 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Render clip' }));
     await screen.findByTestId('clip-copy-video');
     expect(fake.render).toHaveBeenCalledTimes(1);
-    expect(fake.render.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip' });
+    expect(fake.render.mock.calls[0][0]).toEqual({ project: 'project', revision: 'revision-1', clip: 'clip', quality: 'preview' });
   });
 
   it('polls check and copy with one key, even while the playhead is outside the clip', async () => {
@@ -173,14 +178,38 @@ describe('CR-5 per-clip preview dispatch and states', () => {
   });
 
   it('uses the middle contact-sheet still in Safari with the supported-browser message', async () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(SAFARI);
     render(tree(client())); expect(await screen.findByText('Preview in Chrome or Firefox')).toBeInTheDocument();
     const still = screen.getByAltText('Rendered clip, middle frame');
     expect(still).toHaveAttribute('src', '/objects/sheet.png');
     expect(still).toHaveStyle({ width: '300%', left: '-100%' });
     expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
-    expect(usesClipCopyStill('Mozilla AppleWebKit/537.36 Chrome/130.0 Safari/537.36')).toBe(false);
-    expect(usesClipCopyStill('Mozilla Firefox/133.0')).toBe(false);
+    // The copy is current, but this browser cannot show the locked VP9-alpha proxy: the badge names the pair.
+    expect(screen.getByTestId('pending-material-placeholder'))
+      .toHaveAttribute('data-material-quality', 'route-incompatible');
+    expect(clipCopyPlayback('Mozilla AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'video/webm')).toBe('native-video');
+    expect(clipCopyPlayback('Mozilla Firefox/133.0', 'video/webm')).toBe('native-video');
+  });
+
+  it('plays the locked HEVC-alpha MOV copy natively in Safari, with no still and no badge', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(SAFARI);
+    render(tree(client(hevcMovCopy())));
+    const video = await screen.findByTestId('clip-copy-video');
+    expect(video).toHaveAttribute('src', '/objects/copy.webm');
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(screen.queryByTestId('clip-copy-middle-still')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-material-placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('keeps the middle still and names Safari for an HEVC-alpha MOV this browser was not proved in', async () => {
+    render(tree(client(hevcMovCopy())));
+    expect(await screen.findByText('Preview in Safari')).toBeInTheDocument();
+    expect(screen.getByTestId('clip-copy-middle-still')).toBeInTheDocument();
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pending-material-placeholder'))
+      .toHaveAttribute('data-material-quality', 'route-incompatible');
+    expect(clipCopyPlayback('Mozilla AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'video/quicktime')).toBe('still');
   });
 
   it.each(['unsaved', 'read-only', 'export'] as const)('does not admit tasks for %s playback', async mode => {

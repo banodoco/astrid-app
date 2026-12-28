@@ -10,6 +10,10 @@ from pathlib import Path
 
 KIND = 'app'
 
+VITEST_FILE = r"(?:src|config/vite|supabase/functions)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.tsx?"
+# These run under Node's built-in test runner (`node --test`), never under Vitest.
+NODE_TEST_FILE = r"scripts/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.mjs"
+
 def selectors(value):
     words = value.split()
     if not words:
@@ -18,7 +22,7 @@ def selectors(value):
         if KIND == "python":
             pattern = r"tests/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.py(?:::[A-Za-z0-9_][A-Za-z0-9_]*(?:\[[A-Za-z0-9_.-]+\])?)*"
         else:
-            pattern = r"(?:src|config/vite|supabase/functions)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.tsx?"
+            pattern = f"{VITEST_FILE}|{NODE_TEST_FILE}"
         if not re.fullmatch(pattern, word) or any(part in ('.', '..') for part in word.split('/')):
             raise ValueError(f"invalid selector: {word!r}")
     return words
@@ -31,6 +35,15 @@ def trailer(message):
         raise ValueError('expected exactly one Proof: trailer')
     return values[0]
 
+def command_for(selector, report):
+    """Return (command, extra_env) running one selector and writing its JUnit report."""
+    if KIND == 'python':
+        return [sys.executable, '-m', 'pytest', '-q', '-rA', selector, f'--junitxml={report}'], {}
+    if re.fullmatch(NODE_TEST_FILE, selector):
+        # Node 20.11+ ships the junit reporter; it emits one <testcase> per test.
+        return ['node', '--test', '--test-reporter=junit', f'--test-reporter-destination={report}', selector], {}
+    return ['./node_modules/.bin/vitest', 'run', '--config', '.github/focused-proof.config.ts', '--reporter=default', '--reporter=junit', f'--outputFile.junit={report}'], {'FOCUSED_PROOF_FILE': selector}
+
 def run():
     explicit = os.environ.get('PROOF_SELECTORS', '')
     message = subprocess.check_output(['git', 'show', '-s', '--format=%B', 'HEAD'], text=True)
@@ -40,12 +53,8 @@ def run():
     failed = False
     for index, selector in enumerate(chosen):
         report = reports / f'proof-{index + 1}.xml'
-        if KIND == 'python':
-            command = [sys.executable, '-m', 'pytest', '-q', '-rA', selector, f'--junitxml={report}']
-            env = os.environ.copy()
-        else:
-            env = dict(os.environ, FOCUSED_PROOF_FILE=selector)
-            command = ['./node_modules/.bin/vitest', 'run', '--config', '.github/focused-proof.config.ts', '--reporter=default', '--reporter=junit', f'--outputFile.junit={report}']
+        command, extra_env = command_for(selector, report)
+        env = dict(os.environ, **extra_env)
         print(f'Running {selector}', flush=True)
         result = subprocess.run(command, env=env)
         try:
@@ -64,9 +73,31 @@ class SelectorTests(unittest.TestCase):
     def test_valid(self):
         example = 'tests/test_example.py::TestThing::test_case[param-1]' if KIND == 'python' else 'src/example.test.tsx'
         self.assertEqual(selectors(example), [example])
+    def test_valid_node_test_files(self):
+        if KIND == 'python':
+            self.skipTest('app selectors only')
+        for value in ('scripts/check-before-push.test.mjs', 'scripts/quality/check-no-remote-hosts.test.mjs'):
+            self.assertEqual(selectors(value), [value])
     def test_reject(self):
         for value in ('', '--help', '../tests/test_a.py', 'tests/../test_x.py', 'src/a.test.ts;touch', 'src/a.test.ts\n--help'):
             with self.subTest(value=value), self.assertRaises(ValueError): selectors(value)
+    def test_reject_node_test_lookalikes(self):
+        if KIND == 'python':
+            self.skipTest('app selectors only')
+        for value in ('scripts/a.test.mjs;touch', 'scripts/a.test.mjs\n--help', 'scripts/../a.test.mjs', 'scripts/./a.test.mjs', 'scripts/a.test.js', 'scripts/a.test.mjs/extra', 'scripts/.test.mjs'):
+            with self.subTest(value=value), self.assertRaises(ValueError): selectors(value)
+    def test_command_for_routes_node_test_files_to_node(self):
+        if KIND == 'python':
+            self.skipTest('app selectors only')
+        command, env = command_for('scripts/quality/check-no-remote-hosts.test.mjs', 'report.xml')
+        self.assertEqual(command, ['node', '--test', '--test-reporter=junit', '--test-reporter-destination=report.xml', 'scripts/quality/check-no-remote-hosts.test.mjs'])
+        self.assertEqual(env, {})
+    def test_command_for_keeps_vitest_selectors_on_vitest(self):
+        if KIND == 'python':
+            self.skipTest('app selectors only')
+        command, env = command_for('src/example.test.tsx', 'report.xml')
+        self.assertEqual(command, ['./node_modules/.bin/vitest', 'run', '--config', '.github/focused-proof.config.ts', '--reporter=default', '--reporter=junit', '--outputFile.junit=report.xml'])
+        self.assertEqual(env, {'FOCUSED_PROOF_FILE': 'src/example.test.tsx'})
     def test_trailer(self):
         self.assertEqual(trailer('Subject\n\nProof: one two\n'), 'one two')
         for message in ('Subject\n\nbody Proof: nope\n', 'Subject\n\nProof: a\nProof: b\n'):

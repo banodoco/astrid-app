@@ -275,7 +275,10 @@ test.describe('landscape tablet visible viewport', () => {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
         const geometry = await home.evaluate(node => ({
           viewport: innerHeight, scroll: scrollY, document: document.documentElement.scrollHeight,
-          heroHeight: node.querySelector('.astrid-landing-grid')!.getBoundingClientRect().height,
+          // The hero band is the journey's first row (`.j-intro`, grid-area 1/1, min-height 100svh).
+          // `.astrid-landing-grid` spans both journey rows for the sticky showcase, so it is
+          // hero + story and can never fit the viewport.
+          heroHeight: node.querySelector('.j-intro')!.getBoundingClientRect().height,
           home: node.getBoundingClientRect().toJSON(), minimum: getComputedStyle(node).minHeight,
           controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions', '.astrid-hero-note'].map(selector => ({
             selector, rect: node.querySelector(selector)!.getBoundingClientRect().toJSON(),
@@ -303,7 +306,7 @@ test.describe('landscape tablet visible viewport', () => {
           const read = () => {
             const active = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
             if (active) trace.frames.push({ y: scrollY, top: active.getBoundingClientRect().top,
-              overflow: active.querySelector('.astrid-landing-grid')!.getBoundingClientRect().height - innerHeight });
+              overflow: active.querySelector('.j-intro')!.getBoundingClientRect().height - innerHeight });
           };
           const observer = new MutationObserver(read);
           observer.observe(document.documentElement, { subtree: true, attributes: true,

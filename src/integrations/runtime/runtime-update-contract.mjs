@@ -23,6 +23,8 @@ export const LEGACY_RUNTIME_SCHEMA_DIGESTS = Object.freeze([
   'sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61',
   // Release 17 Runtime 35a1cda7: accepted during the R17 -> R18 update/rollback handshake.
   'sha256:b34b4e1b7efeab23c7c85508a5b5249a0da496863babe7dd982bacd96b4abd22',
+  // Release 19 Runtime e0213fc2 (clip-render request/lookup) stays accepted across the R19 pin move.
+  'sha256:86801699731fb0f308b0bf575cfa09a94cec400205c77ef67beb9210cd4bbade',
 ]);
 
 /** A1's resolver action for a schema mismatch on a source checkout. */

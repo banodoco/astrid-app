@@ -28,6 +28,9 @@ const FULL_V2_SCHEMA_DIGESTS: ReadonlySet<string> = new Set([
   // Release 19 Runtime e0213fc2 adds the clip-render request/lookup operations.
   // Its generated timeline commit types and component manifest are unchanged.
   'sha256:86801699731fb0f308b0bf575cfa09a94cec400205c77ef67beb9210cd4bbade',
+  // Release 19 Runtime 7bc42ec2 adds the grant and clear-project-selection operations.
+  // Its generated timeline commit types and component manifest are unchanged.
+  'sha256:3b29649468d8f7efb220b45bf43798e0cfe39caa1f6eacd458a20fda3981a5f2',
 ]);
 
 /** Enable the full-v2 Timeline ABI only for verified Runtime contracts. */

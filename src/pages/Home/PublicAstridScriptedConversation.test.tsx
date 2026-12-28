@@ -29,7 +29,8 @@ describe('PublicAstridScriptedConversation', () => {
     expect(screen.queryByText(LIGHT_STUDY_SCRIPT.label)).not.toBeInTheDocument();
     expect(screen.getByText(LIGHT_STUDY_SCRIPT.request)).toBeInTheDocument();
     expect(screen.getByText(LIGHT_STUDY_SCRIPT.response)).toBeInTheDocument();
-    expect(screen.getByText('Example result unavailable until a verified render.')).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Light study project' })).toHaveTextContent('3 clips');
+    expect(screen.queryByText(/unavailable until|simulated result/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open in Workspace Preview' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Replay/ })).not.toBeInTheDocument();
   });
@@ -48,7 +49,8 @@ describe('PublicAstridScriptedConversation', () => {
     expect(input).toHaveValue('');
     expect(screen.queryByText('Make it warmer')).not.toBeInTheDocument();
     const note = screen.getByRole('status');
-    expect(note).toHaveTextContent('This conversation is a scripted example. Install the agent to try your own.');
+    expect(note).toHaveTextContent('Install the agent to send your own requests.');
+    expect(note).not.toHaveTextContent(/scripted example/i);
     expect(note).toHaveAttribute('data-visible', 'true');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3_500);
@@ -66,7 +68,7 @@ describe('PublicAstridScriptedConversation', () => {
     const expectCompletedExchange = () => {
       expect(screen.getByText(LIGHT_STUDY_SCRIPT.request)).toBeInTheDocument();
       expect(screen.getByText(LIGHT_STUDY_SCRIPT.response)).toBeInTheDocument();
-      expect(screen.getByText('Example result unavailable until a verified render.')).toBeInTheDocument();
+      expect(screen.getByRole('article', { name: 'Light study project' })).toHaveTextContent('3 clips');
       expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: 'Message Astrid' })).toBeInTheDocument();
     };

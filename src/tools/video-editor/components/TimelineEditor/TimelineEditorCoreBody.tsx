@@ -193,12 +193,20 @@ export function resolveWaveformAudioSrc(
   return undefined;
 }
 
-/** Installed hosts keep existing audio behavior; a public host may skip only hash-verified silent visual clips. */
+/** A host can opt out of decoding exact silent videos and audio it already draws. */
 export function resolveHostWaveformAudioSrc(
   clip: ResolvedTimelineClip | undefined,
   track: TrackDefinition | undefined,
   silentVideoAssetHashes?: Readonly<Record<string, string>>,
+  precomputedAudioAssetHashes?: Readonly<Record<string, string>>,
 ): string | undefined {
+  const peaksHash = clip?.asset && precomputedAudioAssetHashes?.[clip.asset];
+  if (
+    track?.kind === 'audio'
+    && clip?.assetEntry?.type?.startsWith('audio/')
+    && peaksHash
+    && clip.assetEntry.content_sha256 === peaksHash
+  ) return undefined;
   const silentHash = clip?.asset ? silentVideoAssetHashes?.[clip.asset] : undefined;
   if (
     track?.kind === 'visual'
@@ -444,6 +452,7 @@ function TimelineEditorCoreComponent({
     isAddingVariantAsGenerationPending,
     activeTaskAssetKeys,
     silentVideoWaveformAssetHashes,
+    precomputedAudioWaveformAssetHashes,
   } = hostObservations;
 
   useLayoutEffect(() => {
@@ -752,7 +761,9 @@ function TimelineEditorCoreComponent({
     const clipWidthPx = clipWidth;
     const thumbnailSrc = clipWidthPx >= 40 ? thumbnailMap[action.id] : undefined;
     const assetKey = clipMeta.asset;
-    const audioSrc = resolveHostWaveformAudioSrc(resolvedClip, track, silentVideoWaveformAssetHashes);
+    const audioSrc = resolveHostWaveformAudioSrc(
+      resolvedClip, track, silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes,
+    );
     const isStale = assetKey ? staleAssetKeys.has(assetKey) : false;
     const isDismissed = assetKey ? dismissedAssetKeys.has(assetKey) : false;
     const isGenAsset = assetKey ? generationAssetKeys.has(assetKey) : false;
@@ -856,6 +867,7 @@ function TimelineEditorCoreComponent({
     shotNameByClipId,
     shotGroupClipIds,
     silentVideoWaveformAssetHashes,
+    precomputedAudioWaveformAssetHashes,
     staleAssetKeys,
     thumbnailMap,
     trackMap,

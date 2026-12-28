@@ -28,6 +28,8 @@ export interface TimelineCoreHostObservations extends VariantObservations {
   activeTaskAssetKeys: Set<string>;
   /** Exact verified silent video bytes whose visual-track waveforms can be skipped by this host. */
   silentVideoWaveformAssetHashes?: Readonly<Record<string, string>>;
+  /** Exact audio bytes for which the host already supplies a waveform. */
+  precomputedAudioWaveformAssetHashes?: Readonly<Record<string, string>>;
 }
 
 function unavailable(): never {

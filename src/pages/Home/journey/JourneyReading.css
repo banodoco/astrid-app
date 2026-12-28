@@ -1,0 +1,154 @@
+/* Give the same words room to wrap when type outgrows the sticky frame. */
+@media (width < 1100px) {
+  .j-home-link {
+    font-size: 1rem;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+
+  .astrid-public-site[data-journey][data-reading]:not([data-journey='1']) {
+    --j-band: max(84px, min(29dvh, 60vw, 264px));
+    --j-opening: var(--j-safe-top);
+    --j-height: var(--j-band);
+    --j-start: calc(var(--j-safe-top) + var(--j-band));
+    --j-foot: calc(52px + var(--j-base));
+    --j-cap: 52px;
+
+    .j-stage {
+      width: min(100%, 520px);
+      margin: auto;
+    }
+    .j-stage :is(.j-history, .j-caption, .j-project, .j-shot > span) {
+      display: none;
+    }
+    .j-story .j-page-pin {
+      display: flex;
+      align-items: end;
+      padding-bottom: var(--j-base);
+    }
+    .j-story .j-page-links {
+      width: 100%;
+      height: var(--j-cap);
+      flex: none;
+      background: var(--astrid-panel);
+    }
+    .j-page-links::after {
+      content: attr(data-title);
+      order: -1;
+      margin-right: auto;
+      padding-left: 8px;
+      color: var(--astrid-ink);
+      font: clamp(11px, 4vw, 16px)/1.2 var(--j-mono);
+    }
+    .j-story .j-copy:focus-visible {
+      outline: 2px solid var(--j-accent);
+      outline-offset: -3px;
+    }
+
+    /* Keep the heading and actions scrollable between the picture and the arrows. */
+    .j-story .j-copy {
+      top: var(--j-start);
+      height: calc(100dvh - var(--j-start) - var(--j-foot));
+      padding: 16px 14px;
+      border-radius: 14px 14px 0 0;
+      pointer-events: auto;
+      overflow: auto;
+      overflow-wrap: anywhere;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: var(--astrid-panel);
+      scroll-padding-block: 10px;
+      font-size: 1rem;
+      line-height: 1.4;
+    }
+    .j-copy > * {
+      flex: none;
+      align-self: stretch;
+      min-width: 0;
+      height: auto;
+      margin: 0;
+    }
+    .j-copy .j-note {
+      container: none;
+      padding: 0 0 14px;
+      display: block;
+      border-bottom: var(--j-edge);
+    }
+    .j-readouts span {
+      white-space: normal;
+    }
+    .j-note::before,
+    .j-machines i,
+    .j-tabs button svg {
+      display: none;
+    }
+    .j-copy .j-note .j-eyebrow {
+      display: none;
+    }
+    .j-copy .j-note h2 {
+      display: block;
+      min-height: 0;
+      max-width: 100%;
+      padding: 0;
+      font-size: 1.4rem;
+      line-height: 1.12;
+    }
+    .j-copy .j-note h2 :is(span, em) {
+      display: inline;
+    }
+    .j-copy .j-note .j-deck {
+      margin: 8px 0 0;
+      font-size: 1rem;
+      line-height: 1.4;
+    }
+    .j-copy .j-tabs {
+      border-radius: 12px;
+      align-items: stretch;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .j-copy .j-tabs button {
+      font-size: 0.82rem;
+      padding: 8px 2px;
+      word-break: normal;
+      white-space: normal;
+      line-height: 1.16;
+    }
+    .j-copy .j-tabs::before {
+      border-radius: 10px;
+    }
+    .j-stage .j-stack :is(.j-label, .j-runtime, .j-agent, .j-analysis-route, .j-model-route) {
+      display: none;
+    }
+    .j-copy .j-machines {
+      border-radius: 12px;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      padding: 12px;
+    }
+    .j-copy .j-machines > div {
+      min-width: 0;
+      grid-template-columns: minmax(0, 1fr);
+      justify-self: stretch;
+    }
+    .j-machines > div:last-child > span {
+      inline-size: auto;
+      white-space: normal;
+    }
+    .j-machines strong,
+    .j-machines span {
+      font-size: 0.875rem;
+    }
+
+    .j-readouts :is(code, strong, .j-stamp, .j-sample, .j-standby) {
+      font-size: 0.8rem;
+    }
+    .j-readouts :is(.j-sample, .j-standby) {
+      position: static;
+      translate: none;
+    }
+    .j-readouts strong {
+      flex-wrap: wrap;
+    }
+  }
+}

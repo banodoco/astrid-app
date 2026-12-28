@@ -1,4 +1,4 @@
-import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, type ReactNode, type RefObject } from 'react';
+import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
@@ -9,11 +9,12 @@ import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegist
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 
 function usePublicAstridTimelineObservations() {
-  const {silentVideoWaveformAssetHashes} = usePublicAstridExample();
+  const {silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes} = usePublicAstridExample();
   return useMemo(() => Object.freeze({
     ...PUBLIC_TIMELINE_OBSERVATIONS,
     silentVideoWaveformAssetHashes,
-  }), [silentVideoWaveformAssetHashes]);
+    precomputedAudioWaveformAssetHashes,
+  }), [silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes]);
 }
 
 const LazyPropertiesPanelBody = lazy(async () => {
@@ -72,11 +73,29 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   // The staged homepage editor hosts one player: it is the focused panel, so its
   // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
   useStandalonePreviewPanelFocus();
-  if (!resolvedConfig) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
+  // Keep the paused player on its last hero frame while the same editor
+  // adopts the illustrated edits. The waveform needs no audio request.
+  const hero = useRef(resolvedConfig);
+  const hasSeparateSoundtrack = resolvedConfig?.clips.some((clip) => {
+    const hash = clip.asset && example.precomputedAudioWaveformAssetHashes?.[clip.asset];
+    return hash && clip.assetEntry?.content_sha256 === hash;
+  });
+  useLayoutEffect(() => {
+    if (resolvedConfig && !hasSeparateSoundtrack) hero.current = resolvedConfig;
+  }, [resolvedConfig, hasSeparateSoundtrack]);
+  const playback = hasSeparateSoundtrack ? hero.current : resolvedConfig;
+  if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
+  // A silent film should play even on a device with no audio output. Only
+  // opt in when every clip still matches the example's verified files.
+  const silentPreview = playback.clips.length > 0 && playback.clips.every((clip) => {
+    const hash = clip.asset && example.silentVideoWaveformAssetHashes[clip.asset];
+    return hash && clip.assetEntry?.type?.startsWith('video/') && clip.assetEntry.content_sha256 === hash;
+  });
   return (
     <RemotionPreview
       ref={previewRef}
-      config={resolvedConfig}
+      config={playback}
+      silentPreview={silentPreview}
       initialTime={currentTime}
       currentTime={currentTime}
       onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
@@ -89,14 +108,17 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   );
 });
 
-export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady}: {active: boolean; onReady: () => void}) {
+export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight}: {
+  active: boolean;
+  onReady: () => void;
+  rowHeight: number;
+}) {
   const hostObservations = usePublicAstridTimelineObservations();
   useEffect(() => {
     if (active) onReady();
   }, [active, onReady]);
-  // Public preview targets are touch sized; other app timelines retain the
-  // shared editor's existing 36px geometry.
-  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={52} />;
+  // Use real, taller rows for the close-up so the labels retain their proportions.
+  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={rowHeight} />;
 });
 
 /** Start with the first real asset selected so the App view opens on useful inspector data. */

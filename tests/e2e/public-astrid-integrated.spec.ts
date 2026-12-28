@@ -59,14 +59,14 @@ test.afterEach(async ({ page }, info) => {
 test('A01/A02/A03/A10/A13 production entries and repeated retained-state history', async ({ page }, info) => {
   // Four settled-editor entries plus twelve animated page transitions: more than the 30s default allows. Hang ceiling only.
   test.setTimeout(120_000);
+  // Match the actual lazy entries in both Vite dev and a production preview.
+  // publicAstridExampleSelection is lightweight metadata shared with the shell.
+  const editorModule = /\/(?:PublicAstridMountedEditor\.tsx|assets\/PublicAstridMountedEditor-[\w-]+\.js)$/;
+  const exampleModule = /\/(?:content\/light-study-v1\/public-example\.ts|assets\/public-example-[\w-]+\.js)$/;
   const editorRuntimeRequests: string[] = [];
   page.on('request', (request) => {
-    // `publicAstridExampleSelection.ts` is shell-safe metadata, statically used for
-    // the preview label. Only the lazy editor component and full example payload
-    // count as editor runtime on a page that does not mount Home.
-    if (/\/PublicAstridMountedEditor\.tsx(?:\?|$)|\/content\/light-study-v1\/public-example\.ts(?:\?|$)/.test(request.url())) {
-      editorRuntimeRequests.push(request.url());
-    }
+    const path = new URL(request.url()).pathname;
+    if (editorModule.test(path) || exampleModule.test(path)) editorRuntimeRequests.push(path);
   });
   await page.goto('/vision');
   await surface(page, 'vision');
@@ -85,18 +85,18 @@ test('A01/A02/A03/A10/A13 production entries and repeated retained-state history
     await page.goto(route);
     await surface(page, 'home');
     await expect(page.locator('main.astrid-public-site')).toHaveAttribute('data-audience', audience);
-    // Every entry is a cold load of the dev-served editor: module, media, inspector and timeline signals,
+    // Every entry is a cold load of the editor: module, media, inspector and timeline signals,
     // then the 850 ms loader retirement, take 4-5.5 s in order (module-ready, usable, presenting, settled)
     // and more under load. One hang ceiling for all audiences; it asserts that settling happens, not when.
     await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 30_000 });
     await shot(page, info, `entry-${label}`);
   }
-  expect(editorRuntimeRequests.some((url) => url.includes('/PublicAstridMountedEditor.tsx'))).toBe(true);
-  expect(editorRuntimeRequests.some((url) => url.includes('/content/light-study-v1/public-example.ts'))).toBe(true);
+  expect(editorRuntimeRequests.some((path) => editorModule.test(path))).toBe(true);
+  expect(editorRuntimeRequests.some((path) => exampleModule.test(path))).toBe(true);
   const editor = page.locator('.astrid-editor-stage');
   await editor.evaluate((element) => element.setAttribute('data-f08-identity', 'retained'));
   for (let trip = 0; trip < 3; trip += 1) {
-    await page.getByRole('link', { name: 'Vision' }).click();
+    await page.getByRole('link', { name: 'Vision', exact: true }).click();
     await surface(page, 'vision');
     await expect(page.locator('main.astrid-public-site')).toHaveAttribute('data-astrid-lifecycle', 'retained');
     await expect(page.locator('[data-astrid-page-away]')).toHaveAttribute('inert');
@@ -156,11 +156,14 @@ test('A04/A05/A06/A07/A08 daylight palettes, resize, disclosure and live motion'
     expect(dimensions[0].height).toBe(Math.ceil((size.height + 48) / 6) + bleedRows);
     await shot(page, info, `resize-${size.width}`);
   }
-  const issue = page.locator('.astrid-vision-part h3 button').first();
+  await page.getByRole('button', { name: 'See all gaps', exact: true }).click();
+  const catalog = page.getByRole('dialog', { name: 'All gaps' });
+  await expect(catalog).toBeVisible();
+  const issue = catalog.locator('.astrid-vision-part h3 button').first();
   await expect(issue).toHaveAttribute('aria-expanded', 'false');
   await issue.click();
   await expect(issue).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('.astrid-vision-part-body').first()).toBeVisible();
+  await expect(catalog.locator('.astrid-vision-part-body').first()).toBeVisible();
   await shot(page, info, 'disclosure');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 });
@@ -172,7 +175,7 @@ test('A03/A08/A11/A12 Visit demo entry, route focus and transition fallback', as
   await page.goto('/home?experience=app');
   await surface(page, 'home');
   await expect(page.locator('main.astrid-public-site')).toHaveAttribute('data-audience', 'app');
-  await page.getByRole('link', { name: 'Vision' }).click();
+  await page.getByRole('link', { name: 'Vision', exact: true }).click();
   await surface(page, 'vision');
   await page.getByRole('link', { name: 'Astrid home' }).click();
   await surface(page, 'home');

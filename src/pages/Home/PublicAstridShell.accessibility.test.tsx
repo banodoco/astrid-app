@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
+import { createPublicAstridSkySession } from './publicAstridSkySession';
 
 const motionPreferenceListeners = new Set<(event: MediaQueryListEvent) => void>();
 let prefersReducedMotion = false;
@@ -26,6 +27,8 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
       return (
         <>
           <div data-astrid-preview-frame-ready="true" />
+          <div className="astrid-timeline-surface" />
+          <div data-astrid-inspector-ready="true" />
           <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
           {exposeTestHandoff && (
             <button type="button" onClick={() => {
@@ -111,6 +114,22 @@ describe('PublicAstridShell route announcements', () => {
   configureMotionPreference(false);
   // Use an explicit App link for the shared setup.
   setRoute('?experience=app');
+  });
+
+  it('protects the heading from the sky on first render without observing the moving editor', () => {
+    const session = createPublicAstridSkySession({ environment: { visible: true, reducedMotion: false, phone: false } });
+    session.mount();
+    const view = render(<PublicAstridShell skySession={session} />);
+    try {
+      const { owner, root } = session.getGeometrySnapshot();
+      expect(owner).toBe('home');
+      expect(root).toContainElement(view.container.querySelector('h1'));
+      expect(root).toContainElement(view.container.querySelector('.astrid-hero-subtitle'));
+      expect(root).not.toContainElement(view.container.querySelector('.astrid-editor-stage'));
+    } finally {
+      view.unmount();
+      session.destroy();
+    }
   });
 
   it.each([
@@ -279,7 +298,8 @@ describe('PublicAstridShell route announcements', () => {
     const stage = screen.getByRole('group', { name: /editor preview/ });
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }, {}, { timeout: 4_500 }));
     expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'agent');
-    fireEvent.click(stage);
+    // The default click at (0, 0) hits every zero-sized callout in jsdom.
+    fireEvent.click(stage, { clientX: 120, clientY: 80 });
     expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'app');
     expect(new URL(window.location.href).searchParams.get('experience')).toBeNull();
   });

@@ -2186,7 +2186,10 @@
     border-radius: 11px;
     pointer-events: auto;
   }
-  .astrid-callout[data-callout] { top: auto; right: auto; bottom: auto; left: auto; }
+  /* The phone chip is the toggle alone: an empty box the 42px button fills. Reset the
+     per-subject padding the 1099px block gives Models too, or that one chip keeps 8px of
+     dead space top and bottom and stands 16px taller than the two beside it. */
+  .astrid-callout[data-callout] { top: auto; right: auto; bottom: auto; left: auto; padding: 0; }
   .astrid-callout:is([data-callout="effects"], [data-callout="community"]) { top: var(--astrid-phone-gap); left: 12px; }
   .astrid-callout:is([data-callout="timeline"], [data-callout="workflows"]) { top: var(--astrid-phone-gap); right: 12px; }
   .astrid-callout:is([data-callout="models"], [data-callout="tools"]) { bottom: var(--astrid-phone-gap); left: 12px; }

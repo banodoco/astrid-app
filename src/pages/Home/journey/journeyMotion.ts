@@ -1,4 +1,3 @@
-import { ambientMixes } from './journeyTiming';
 import type { Chapter, Section } from './JourneyContext';
 
 export const chapterIds = ['extend', 'generate', 'edit', 'vision'] as const;
@@ -12,7 +11,7 @@ const dwell = {
   2: [exampleDelay, exampleDelay, exampleDelay],
   // Print five pictures, then leave the full reply in view for two seconds.
   3: [settleDelay + 3600, 3200, 2700, 740, 740, 740, 740, 5100],
-  4: [2100, 2000, 3000, 3500, 2200, 3400, 8300, ...ambientMixes.map((m) => m.dwell)],
+  4: [2100, 2000, 3000, 3500, 2200, 3400],
 };
 
 export interface Countdown {
@@ -47,8 +46,7 @@ export function historyDelay(step: number) {
 
 export function nextStep(section: Chapter, step: number) {
   if (section === 2) return (step + 1) % 3;
-  if (section === 3) return Math.min(7, step + 1);
-  return step === dwell[4].length - 1 ? 7 : step + 1;
+  return Math.min(lastStep[section], step + 1);
 }
 
 export function delayFor(section: Chapter, step: number) {
@@ -80,18 +78,29 @@ export function sectionAt(
   phone: boolean,
   current: Section,
   heroOverflow = 0,
+  snap = false,
 ): Section {
   // A retained page can have no layout boxes yet. All four anchors then
   // report the same position, even when the previous scroll was nonzero.
   // Wait for real geometry instead of promoting the hero to the finale.
   if (tops.length > 1 && tops[0] === tops[tops.length - 1]) return current;
-  if (!tops.length || tops[0] <= 0 || y < heroOverflow + height * (current === 1 ? 0.1 : 0.04)) return 1;
+  if (!tops.length || tops[0] <= 0) return 1;
+  if (snap) {
+    // All four pinned screens share the same distance. Measure it from
+    // the stops themselves so a moving browser toolbar cannot shift them.
+    const stride = tops[1] - tops[0];
+    for (const candidate of [2, 3, 4] as const) {
+      const halfway = tops[candidate - 2] - stride * (current < candidate ? 0.46 : 0.54);
+      if (y < halfway) return (candidate - 1) as Section;
+    }
+  } else if (y < heroOverflow + height * (current === 1 ? 0.1 : 0.04)) return 1;
   // The first two pinned chapters each span 90svh. Keep their trigger
   // lines fixed when browser chrome moves. Vision uses the live sheet edge.
   const span = tops[1] - tops[0];
   const pinnedHeight = phone && span > 0 ? Math.min(height, span / 0.9) : height;
-  let section: Section = 2;
+  let section: Section = snap ? 4 : 2;
   for (const candidate of [3, 4, 5] as const) {
+    if (snap && candidate !== 5) continue;
     const line = entryLine(candidate, phone) + (candidate <= current ? 0.06 : 0);
     const viewport = candidate === 5 ? height : pinnedHeight;
     if (tops[candidate - 2] > y + viewport * line) break;

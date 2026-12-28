@@ -89,7 +89,7 @@
 [data-cue='6'] .j-pointer {
   --withdraw: 8px -20px;
 }
-.j-edit-actors:is([data-cue='2'], [data-ambient='true']) .j-hand,
+.j-edit-actors[data-cue='2'] .j-hand,
 .j-edit-actors[data-reduced='true']:is([data-cue='3'], [data-cue='5']) .j-hand {
   visibility: hidden;
 }
@@ -189,7 +189,7 @@
 .j-edit-actors:is([data-cue='0'], [data-cue='1']) {
   --perch: var(--edit-watch);
 }
-.j-edit-actors:is([data-cue='0'], [data-cue='1'], [data-cue='6'], [data-ambient='true']) .j-mink-anchor {
+.j-edit-actors:is([data-cue='0'], [data-cue='1'], [data-cue='6']) .j-mink-anchor {
   top: var(--edit-source);
 }
 [data-cue='0'] .j-mink-sit {
@@ -516,40 +516,59 @@
   }
 }
 
-/* Audition the original score over the current cut. The needle spans the
-   picture and the music, leaving the five sources untouched. */
-.j-score-head {
+/* The extra second is the last twenty-eighth of the actual score.
+   The orange fill grows with the same clock as the trim handle. */
+.j-tail {
   position: absolute;
   top: var(--edit-rail);
-  left: var(--edit-music);
-  height: var(--edit-score);
-  width: 2px;
-  margin-left: -1px;
-  transform: translateX(calc(var(--edit-span) * (var(--played) - 0.5)));
-  z-index: 4;
-  background: #d14303;
-  box-shadow: 0 0 0 1px #fff9eecc;
+  left: calc(var(--edit-last) - var(--edit-span) / var(--score-seconds));
+  width: calc(var(--edit-span) / var(--score-seconds));
+  height: var(--edit-depth);
+  background: linear-gradient(to right, #ff782b22, #ff782b66);
+  border-left: 1.5px dashed var(--j-orange);
+  border-right: 2px solid var(--j-orange);
+  border-radius: 0 6px 6px 0;
+  transform-origin: left center;
 }
-.j-score-head::before {
-  content: '';
+.j-tail span {
   position: absolute;
-  width: 12px;
-  height: 12px;
-  left: -5px;
-  top: -11px;
-  background: inherit;
-  clip-path: polygon(0 0, 100% 0, 100% 54%, 50% 100%, 0 54%);
+  top: -23px;
+  right: 0;
+  white-space: nowrap;
+  font: 600 12px/1.2 system-ui;
+  color: #271810;
+  background: var(--j-orange);
+  padding: 2px 7px;
+  border-radius: 10px 10px 2px 10px;
 }
-.j-score-head[data-hit] {
-  background: var(--astrid-ink);
-  box-shadow: 0 0 0 1px var(--j-orange);
+@media (width < 1100px) {
+  .j-tail span {
+    font-size: 10px;
+    top: -18px;
+    padding: 2px 6px;
+  }
 }
-.j-rhythm .j-beat[data-hit] path {
-  stroke: var(--j-accent);
-  fill: var(--j-orange);
+
+/* Follow the handle as the final second is added. The receipt appears
+   when the pointer leaves and stays put on the finished cut. */
+@media (prefers-reduced-motion: no-preference) {
+  .j-edit-actors[data-cue='6'][data-reduced='false'] .j-tail {
+    animation: j-overlap var(--drag) backwards;
+    span {
+      animation: j-trim-result 260ms var(--j-rise) 1140ms backwards;
+    }
+  }
 }
-.j-rhythm .j-beat[data-hit] circle {
-  fill: var(--j-orange);
-  stroke: var(--j-ink);
-  opacity: 1;
+@keyframes j-trim-result {
+  from {
+    translate: 0 6px;
+    clip-path: inset(100% 0 0 0 round 5px);
+  }
+  to {
+    translate: 0;
+    clip-path: inset(0 round 5px);
+  }
+}
+.j-edit-actors[data-cue='6'][data-reduced='true'] .j-pointer span {
+  display: none;
 }

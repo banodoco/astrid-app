@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -12,7 +13,7 @@ import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds, exampleDelay, lastStep } from './journeyMotion';
 import type { Director } from './useJourneyDirector';
 import { chapters, examples, icons, conversations } from './journeyScript';
-import { JourneyMessenger } from './JourneyMessenger';
+import { JourneyMessenger, type OpeningInbox } from './JourneyMessenger';
 import './Journey.css';
 import './JourneyStage.css';
 import './StackInspector.css';
@@ -31,63 +32,89 @@ export { JourneyStage } from './JourneyStage';
 
 function ExampleTabs({ d, ready }: { d: Director; ready: boolean }) {
   const tabs = useRef<HTMLDivElement>(null);
-  const selected = d.section === 2 ? d.step : d.section > 2 ? 2 : 0;
+  // The tabs can still be on screen as Generate comes into view. The
+  // highlight belongs to the last tool the visitor saw, even on a quick flick.
+  const [lastSelection, setLastSelection] = useState(0);
+  useEffect(() => {
+    if (d.section === 2) setLastSelection(d.step);
+  }, [d.section, d.step]);
+  const selected = d.section === 2 ? d.step : d.section > 2 ? lastSelection : 0;
   const automatic = d.section === 2 && d.settled && d.playing && !d.reduced;
+  const [, result, layer] = conversations[2][selected];
   return (
-    <div
-      ref={tabs}
-      className="j-tabs"
-      role="tablist"
-      aria-label="Extension examples"
-      style={
-        {
-          '--chosen': selected,
-          '--dwell': exampleDelay + 'ms',
-        } as CSSProperties
-      }
-    >
-      {examples.map((name, i) => {
-        const Icon = icons[i];
-        return (
-          <button
-            key={name}
-            role="tab"
-            id={'example-' + i}
-            aria-selected={selected === i}
-            aria-controls="j-response"
-            aria-description={ready ? conversations[2][i][1] : undefined}
-            tabIndex={selected === i ? 0 : -1}
-            onFocus={() => d.select(i)}
-            onClick={() => d.select(i)}
-            onKeyDown={(e) => {
-              const index = (
-                {
-                  ArrowRight: (i + 1) % 3,
-                  ArrowLeft: (i + 2) % 3,
-                  Home: 0,
-                  End: 2,
-                } as Record<string, number>
-              )[e.key];
-              if (index === undefined) return;
-              e.preventDefault();
-              tabs.current?.querySelectorAll('button')[index].focus();
-            }}
-          >
-            <Icon size={15} />
-            {name}
-            {automatic && selected === i && <span key={d.take} className="j-progress" aria-hidden="true" />}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      <div
+        ref={tabs}
+        className="j-tabs"
+        role="tablist"
+        aria-label="Extension examples"
+        style={
+          {
+            '--chosen': selected,
+            '--dwell': exampleDelay + 'ms',
+          } as CSSProperties
+        }
+      >
+        {examples.map((name, i) => {
+          const Icon = icons[i];
+          return (
+            <button
+              key={name}
+              role="tab"
+              id={'example-' + i}
+              aria-selected={selected === i}
+              aria-controls="j-example-result"
+              aria-description={ready ? conversations[2][i][1] : undefined}
+              tabIndex={selected === i ? 0 : -1}
+              onFocus={() => d.select(i)}
+              onClick={() => d.select(i)}
+              onKeyDown={(e) => {
+                const index = (
+                  {
+                    ArrowRight: (i + 1) % 3,
+                    ArrowLeft: (i + 2) % 3,
+                    Home: 0,
+                    End: 2,
+                  } as Record<string, number>
+                )[e.key];
+                if (index === undefined) return;
+                e.preventDefault();
+                tabs.current?.querySelectorAll('button')[index].focus();
+              }}
+            >
+              <Icon size={15} />
+              {name}
+              {automatic && selected === i && <span key={d.take} className="j-progress" aria-hidden="true" />}
+            </button>
+          );
+        })}
+      </div>
+      {/* The visual stack is decorative for screen readers. A tab still has
+        its own result even when the conversation is minimized. */}
+      <div
+        id="j-example-result"
+        className="astrid-visually-hidden"
+        role="tabpanel"
+        aria-live="off"
+        aria-labelledby={'example-' + selected}
+      >
+        {ready && layer + ' · ' + result}
+      </div>
+    </>
   );
 }
 
-const emphasis = ['agent can extend.', 'the setup pain.', 'with deep tools.'];
-const stops = ['Astrid', ...chapters.map(([name]) => name), 'The vision'];
+const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
 
 function ChapterLinks({ d }: { d: Director }) {
-  const page = Math.max(2, Math.min(4, d.section));
+  const page = Math.min(4, d.section);
+  const previous = useRef<HTMLAnchorElement>(null);
+  const next = useRef<HTMLAnchorElement>(null);
+  useLayoutEffect(() => {
+    if (page === 1 && previous.current === document.activeElement) {
+      next.current?.focus({ preventScroll: true });
+    }
+  }, [page]);
 
   function rememberChapter(event: MouseEvent<HTMLAnchorElement>) {
     if (
@@ -101,7 +128,10 @@ function ChapterLinks({ d }: { d: Director }) {
       return;
     // Swipes leave the URL alone. Correct the departure before the browser
     // follows the link, even when its destination is already in the URL.
-    const from = '#' + chapterIds[page - 2];
+    // A clean URL already points to the opening. A swipe back to it
+    // can leave a later chapter in the URL, including this link’s own target.
+    if (page === 1 && !chapterIds.some((id) => location.hash === '#' + id)) return;
+    const from = page === 1 ? '#tour-start' : '#' + chapterIds[page - 2];
     if (location.hash !== from) history.replaceState(history.state, '', from);
   }
 
@@ -121,13 +151,17 @@ function ChapterLinks({ d }: { d: Director }) {
             <i />
           </div>
           <a
-            href={'#' + (page === 2 ? 'tour-start' : chapterIds[page - 3])}
-            aria-label={'Previous chapter · ' + stops[page - 2]}
+            ref={previous}
+            aria-hidden={page === 1}
+            tabIndex={page === 1 ? -1 : undefined}
+            href={'#' + (page <= 2 ? 'tour-start' : chapterIds[page - 3])}
+            aria-label={page === 1 ? undefined : 'Previous chapter · ' + stops[page - 2]}
             onClick={rememberChapter}
           >
             <ArrowUp size={20} />
           </a>
           <a
+            ref={next}
             href={'#' + chapterIds[page - 1]}
             aria-label={'Next chapter · ' + stops[page]}
             onClick={rememberChapter}
@@ -171,10 +205,16 @@ export const JourneyStory = memo(function JourneyStory({
   director: d,
   ready = true,
   retry,
+  agentSeen,
+  onAgentRead,
+  inbox,
 }: {
   director: Director;
   ready?: boolean;
   retry?: () => void;
+  agentSeen?: boolean;
+  onAgentRead?: (seen: true) => void;
+  inbox?: OpeningInbox;
 }) {
   // Keep the selected tab in place until the editor is back at the top.
   const [previous, remember] = useState<Director>();
@@ -201,9 +241,8 @@ export const JourneyStory = memo(function JourneyStory({
           Back to Astrid
         </a>
         {([2, 3, 4] as const).map((chapter) => {
-          const [tag, title, description] = chapters[chapter - 2];
+          const { tag, title, accent, description } = chapters[chapter - 2];
           const id = chapterIds[chapter - 2];
-          const accent = emphasis[chapter - 2];
           const active = d.section === chapter;
           const held = chapter === 2 && d.section === 1 && d.active && !d.reduced ? previous : undefined;
           const step =
@@ -232,6 +271,22 @@ export const JourneyStory = memo(function JourneyStory({
                   role={d.reading ? 'group' : undefined}
                   aria-labelledby={d.reading ? id + '-title' : undefined}
                   tabIndex={d.reading && active ? 0 : undefined}
+                  onKeyDown={
+                    d.reading
+                      ? (event) => {
+                          // When a short note fits the large-text pane, native End
+                          // would jump the whole page to Vision instead.
+                          if (
+                            event.target !== event.currentTarget ||
+                            (event.key !== 'Home' && event.key !== 'End')
+                          )
+                            return;
+                          event.preventDefault();
+                          event.currentTarget.scrollTop =
+                            event.key === 'Home' ? 0 : event.currentTarget.scrollHeight;
+                        }
+                      : undefined
+                  }
                 >
                   <div className="j-note">
                     <div className="j-eyebrow">
@@ -240,8 +295,9 @@ export const JourneyStory = memo(function JourneyStory({
                       <span className="j-slash"> / </span>
                       <span className="j-tag">{tag}</span>
                     </div>
-                    <h2 id={id + '-title'}>
-                      <span>{title.slice(0, -accent.length).trimEnd()}</span> <em>{accent}</em>
+                    <h2 id={id + '-title'} aria-label={title + ' ' + accent}>
+                      <span>{title} </span>
+                      <em>{accent}</em>
                     </h2>
                     <p className="j-deck">{description}</p>
                   </div>
@@ -259,7 +315,13 @@ export const JourneyStory = memo(function JourneyStory({
         })}
         <ChapterLinks d={d} />
       </div>
-      <JourneyMessenger d={d} waiting={ready ? false : retry ? 'failed' : 'loading'} />
+      <JourneyMessenger
+        d={d}
+        waiting={ready ? false : retry ? 'failed' : 'loading'}
+        inbox={inbox}
+        agentSeen={agentSeen}
+        onAgentRead={onAgentRead}
+      />
     </>
   );
 });
@@ -275,8 +337,11 @@ export const JourneyFinale = memo(function JourneyFinale({
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
       <div ref={copyRef}>
         <div className="j-eyebrow">The vision</div>
-        <h2 id="j-vision-title">Unlocking the creative potential of the open‑source ecosystem.</h2>
-        <p>Everyone, with local models and agents, pushing the open-source movement forward together.</p>
+        <h2 id="j-vision-title">What if your tools could help the next artist?</h2>
+        <p>
+          We’re building Astrid around open models so another artist can take your beat-sync tool and make it
+          their own.
+        </p>
         <a href={VISION_PATH} onClick={(event) => followInPage(event, onOpenVision)}>
           Read the full vision <span aria-hidden="true">→</span>
         </a>

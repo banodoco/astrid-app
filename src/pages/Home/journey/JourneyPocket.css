@@ -14,20 +14,18 @@
 
 @media (max-width: 1099px) {
   .astrid-public-site[data-journey] {
-    --j-head: clamp(44px, 6.6svh, 78px);
-    --j-question: clamp(48px, 7.2svh, 78px);
-    --j-result: clamp(68px, 9.3svh, 106px);
+    --j-result: clamp(14px, 2.45svh, 26px);
     --j-extra: clamp(58px, 8.5svh, 96px);
     --j-base: env(safe-area-inset-bottom, 0px);
-    --j-foot: calc(clamp(184px, 27.7svh, 296px) + var(--j-base));
+    --j-foot: calc(clamp(210px, 28svh, 302px) + var(--j-base));
     --j-window: 100dvh;
-    --j-opening: calc(var(--j-safe-top) + var(--j-head) + var(--j-question));
-    --j-after: calc(var(--j-result) + var(--j-extra) + var(--j-foot));
+    --j-opening: calc(var(--j-safe-top) + var(--j-extra));
+    --j-after: calc(var(--j-result) + var(--j-foot));
     --j-height: calc(var(--j-window) - var(--j-opening) - var(--j-after));
     --j-width: min(100%, 670px);
     --j-gutter: clamp(6px, 1.9vw, 14px);
-    --j-cap: clamp(48px, 7.2svh, 84px);
-    --j-words: clamp(14px, 3.8vw, 18px);
+    --j-cap: clamp(60px, 8.5svh, 78px);
+    --j-pad: clamp(14px, 2.45svh, 28px);
     --j-control: 44px;
   }
   .j-track {
@@ -77,8 +75,17 @@
   [data-journey='2'] #extend .j-page-range,
   [data-journey='3'] #generate .j-page-range,
   :is([data-journey='4'], [data-journey='5']) #edit .j-page-range,
-  .astrid-public-site:not([data-journey='1']) .j-page-range.j-pocket {
+  .j-page-range.j-pocket {
     display: block;
+  }
+  /* The same forward link serves the opening and every example.
+     On a taller-than-screen hero it travels with the action row. */
+  .j-page-range.j-pocket {
+    top: var(--j-hero-overflow, 0px);
+  }
+  [data-journey='1'] .j-page-links :is(.j-page-rule, a:first-of-type) {
+    visibility: hidden;
+    pointer-events: none;
   }
   .j-story :is(.j-copy, .j-page-pin) {
     position: sticky;
@@ -88,366 +95,48 @@
     width: var(--j-width);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: var(--j-head) var(--j-question) minmax(0, 1fr) var(--j-result) var(--j-extra) var(
-        --j-foot
-      );
+    grid-template-rows: var(--j-extra) minmax(0, 1fr) var(--j-result) var(--j-foot);
     padding: var(--j-safe-top) 0 0;
     pointer-events: none;
     transition: none;
   }
-  .j-copy :is(button, summary, audio) {
+  .j-copy button {
     scroll-margin: 0;
   }
   /* When the browser aligns a focused control, bring the whole example
      into view with it. Otherwise a single tap can leave its chapter.
      Leave 4px of play for rounding and the tabs' small optical offset. */
   .j-copy .j-tabs {
-    --j-button-y: calc(var(--j-window) - var(--j-foot) - var(--j-extra) / 2);
-  }
-  .j-story .j-controls {
-    --j-button-y: calc(var(--j-safe-top) + var(--j-head) / 2);
+    --j-button-y: calc(var(--j-safe-top) + var(--j-extra) / 2);
   }
   .j-page-links {
-    --j-link-height: var(--j-cap);
-    --j-button-y: calc(var(--j-window) - var(--j-foot) + var(--j-link-height) / 2);
+    --j-button-y: calc(var(--j-window) - var(--j-base) - var(--j-cap) / 2);
     --j-button-height: var(--j-control);
   }
-  .astrid-public-site:not([data-reading])
-    :is(
-      .j-copy .j-tabs button,
-      .j-story .j-controls > button,
-      .j-story .j-controls summary,
-      .j-page-links a
-    ) {
+  .astrid-public-site:not([data-reading]) :is(.j-copy .j-tabs button, .j-page-links a) {
     --j-clearance: calc(var(--j-button-height, 44px) / 2 + 4px);
     scroll-margin-top: max(0px, var(--j-button-y) - var(--j-clearance));
     scroll-margin-bottom: max(0px, var(--j-window) - var(--j-button-y) - var(--j-clearance));
   }
-  .j-copy :is(.j-note, .j-example, .j-request, .j-answer, .j-controls, .j-tabs, .j-machines, .j-retry) {
+  .j-copy :is(.j-note, .j-tabs, .j-machines, .j-retry) {
     pointer-events: auto;
   }
   .j-home-link {
     position: fixed;
     top: max(8px, var(--j-safe-top));
   }
-  .j-story:has(.j-chapter[data-present='true'] details[open])
-    :is(.j-tabs, .j-note, .j-page-links, .j-machines, .j-answer) {
-    visibility: hidden;
-  }
   .j-chapter .j-copy .j-retry {
-    grid-area: 3/1;
+    grid-area: 2/1;
     place-self: center;
     position: relative;
     background: var(--astrid-panel);
     z-index: 3;
   }
 
-  /* Keep the actions within the example. Opening a transcript replaces
-     the space below the picture, with the editor still in view. */
-  .j-copy .j-example {
-    grid-area: 1/1;
-    align-self: center;
-    justify-self: start;
-    margin: 0 0 0 var(--j-gutter);
-    font-size: clamp(10px, 2.7vw, 12px);
-    letter-spacing: 0.09em;
-  }
-  .j-example .j-divider,
-  .j-transport-name {
-    display: none;
-  }
-  .j-example span:last-child {
-    display: block;
-    text-transform: none;
-    letter-spacing: 0;
-    color: var(--j-ink);
-    font:
-      500 11px/1.26 Inter,
-      system-ui,
-      sans-serif;
-  }
-  .j-story .j-controls {
-    grid-area: 1/1;
-    place-self: center end;
-    position: static;
-    margin: 0;
-    flex-wrap: nowrap;
-    gap: 0;
-    font: 500 12px system-ui;
-  }
-  .j-story .j-controls > button {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-    padding: 0;
-    border-radius: 50%;
-  }
-  .j-controls > button svg {
-    width: 17px;
-    height: 17px;
-  }
-  .j-story .j-controls summary {
-    /* Reserve the same space for Transcript and Transcript & score. */
-    position: relative;
-    width: calc(12em + var(--j-gutter));
-    padding-inline: 21px var(--j-gutter);
-    gap: 6px;
-    text-align: center;
-  }
-  .j-controls summary::before {
-    content: '';
-    position: absolute;
-    left: 10px;
-    width: 1px;
-    height: 14px;
-    background: currentColor;
-    opacity: 0.32;
-  }
-  .j-controls summary svg {
-    display: inline;
-  }
-  .j-story .j-controls details[open] {
-    background: none;
-    border: none;
-    padding: 0;
-    flex-basis: auto;
-    color: inherit;
-  }
-  /* Use the viewport as the sheet's containing block. Bringing an
-     offscreen control into view must scroll the transcript alone. */
-  .j-transcript {
-    position: fixed;
-    z-index: 5;
-    inset: auto var(--astrid-page-inset) 0;
-    max-width: 670px;
-    margin-inline: auto;
-    background: var(--astrid-panel);
-    color: var(--astrid-ink);
-    padding: 0 clamp(14px, 4vw, 27px) calc(16px + var(--j-base));
-    border: var(--j-edge);
-    border-radius: 18px 18px 0 0;
-    box-shadow: var(--j-shadow);
-    max-height: var(--j-after);
-    font:
-      14px/1.4 Inter,
-      system-ui,
-      sans-serif;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scroll-padding-top: 58px;
-  }
-  /* Expand just the distance between the cuts under the native player.
-     The whole row is a target, with room for a vertical scroll gesture. */
-  .j-scrub {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: 8px;
-    font: 12px var(--j-mono);
-  }
-  .j-scrub button {
-    min-width: 44px;
-    gap: 4px;
-    padding-inline: 3px;
-    border-radius: 6px;
-  }
-  .j-scrub button:active {
-    background: color-mix(in srgb, currentColor 12%, transparent);
-  }
-  .j-scrub > :is(svg, input) {
-    grid-area: 1/2;
-    width: 100%;
-    margin: 0;
-  }
-  .j-scrub > svg {
-    height: 24px;
-    color: var(--j-accent);
-    pointer-events: none;
-  }
-  .j-scrub input {
-    position: relative;
-    height: 44px;
-    touch-action: pan-y pinch-zoom;
-    cursor: ew-resize;
-    accent-color: var(--j-orange);
-  }
-  .j-scrub input:focus-visible {
-    outline: 2px solid var(--j-accent);
-    outline-offset: 1px;
-  }
-  @media (forced-colors: none) {
-    .j-scrub input {
-      appearance: none;
-      background: transparent;
-    }
-    .j-scrub input::-webkit-slider-thumb {
-      appearance: none;
-      width: 12px;
-      height: 30px;
-      border-radius: 6px;
-      border: 2px solid var(--astrid-panel);
-      background: var(--j-orange);
-    }
-    .j-scrub input::-moz-range-thumb {
-      width: 8px;
-      height: 26px;
-      border-radius: 6px;
-      border: 2px solid var(--astrid-panel);
-      background: var(--j-orange);
-    }
-  }
-  @media (forced-colors: active) {
-    .j-scrub > svg {
-      display: none;
-    }
-  }
-  .j-log-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    padding: 3px 0;
-    background: inherit;
-    border-bottom: var(--j-edge);
-    margin-bottom: 12px;
-  }
-  .j-log-head button {
-    width: 44px;
-  }
-  .j-log-head strong {
-    font-size: 17px;
-  }
-  /* Put both decisions within thumb reach while the entire edit is in
-     view. The explanation follows the controls in the same sheet. */
-  .j-log-head:has(+ .j-soundtrack) {
-    margin-bottom: 6px;
-  }
-  .j-controls .j-soundtrack {
-    display: flex;
-    flex-direction: column;
-    padding-top: 0;
-    border-top: 0;
-  }
-  .j-controls .j-soundtrack > p:first-of-type {
-    order: 1;
-    margin: 8px 0;
-    line-height: 1.45;
-  }
-  .j-controls .j-soundtrack .j-cuts {
-    margin-block: 4px 8px;
-  }
-  .j-controls .j-soundtrack .j-cuts + strong {
-    margin-bottom: 4px;
-  }
-  .j-controls .j-soundtrack .j-play-track {
-    flex: none;
-    color: #24190e;
-    background: var(--j-orange);
-    font-weight: 600;
-  }
-  .j-controls .j-soundtrack :is(audio, button):focus-visible {
-    outline-offset: -2px;
-    box-shadow: inset 0 0 0 5px #22180b;
-  }
-  .j-controls .j-log-head button {
-    border-radius: 50%;
-  }
-
-  /* The orange message points down into the working editor. The mink
-     and the receipt come back out of it. Neither pushes on a control. */
-  .j-story .j-dialog {
-    grid-area: 2/1/5;
-    min-height: 0;
-  }
-  .j-story .j-turn {
-    height: 100%;
-    gap: 0;
-    grid-template-rows: var(--j-question) minmax(0, 1fr) var(--j-result);
-    font-size: var(--j-words);
-    line-height: 1.28;
-    animation: none;
-  }
-  .j-turn .j-request {
-    grid-row: 1;
-    align-self: center;
-    padding: clamp(7px, 1.2svh, 13px) 15px;
-    margin-right: var(--j-gutter);
-    border-radius: 16px 16px 4px;
-    box-shadow: 0 4px 12px #51210010;
-    max-width: min(89%, 34em);
-    font-weight: 500;
-    text-wrap: pretty;
-  }
-  .j-dialog .j-answer {
-    --j-mink-space: 38px;
-    grid-row: 3;
-    padding: 0 var(--j-gutter);
-    align-items: center;
-  }
-  .astrid-public-site[data-journey] .j-dialog .j-answer .j-reply {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 2px 10px;
-    margin: 0;
-    position: relative;
-    border: none;
-    border-radius: 0;
-    padding: 0 0 0 var(--j-mink-space);
-    background: none;
-    box-shadow: none;
-    color: var(--j-ink);
-  }
-  .j-answer .j-reply strong {
-    margin: 0;
-    font:
-      600 clamp(13px, 3.5vw, 16px)/1.35 Inter,
-      system-ui,
-      sans-serif;
-  }
-  .j-answer .j-reply img {
-    position: absolute;
-    transform: scale(1.6);
-    width: 30px;
-    height: 30px;
-    left: 0;
-    top: 2px;
-  }
-  .j-answer .j-reply p {
-    grid-area: 2/1/3/-1;
-    text-wrap: pretty;
-    max-width: 40ch;
-  }
-  .j-answer .j-reply .j-chip {
-    grid-area: 1/2;
-    border: 0;
-    border-left: var(--j-edge);
-    border-radius: 0;
-    padding: 0 0 0 8px;
-    gap: 4px;
-    width: fit-content;
-    max-width: 100%;
-    margin: 0;
-    background: none;
-    color: var(--j-accent);
-    align-items: center;
-    line-height: 1.26;
-    font-size: clamp(10px, 2.7vw, 12px);
-  }
-  .j-chip .j-pocket {
-    display: block;
-  }
-  .j-story .j-thinking {
-    left: var(--j-gutter);
-    top: auto;
-    align-self: center;
-  }
-  /* Context tied to this example, immediately above the explanation. */
+  /* The editor controls take the place of the site header. */
   .j-copy :is(.j-tabs, .j-machines) {
-    grid-area: 5/1;
-    margin: 0 var(--j-gutter) 8px;
+    grid-area: 1/1;
+    margin: 6px var(--j-gutter) 0;
     align-self: center;
     height: clamp(50px, 7svh, 64px);
     background-color: var(--j-card);
@@ -488,7 +177,8 @@
   }
   /* Reserve the provider line through standby so the Cloud icon stays put. */
   .j-machines > div:last-child > span {
-    inline-size: 16ch;
+    inline-size: 17ch;
+    white-space: nowrap;
     max-inline-size: 100%;
   }
   .j-machines strong small {
@@ -528,7 +218,7 @@
     visibility: hidden;
   }
   .j-edit .j-history {
-    inset: calc(100% + var(--j-result) + 2px) var(--j-gutter) auto;
+    inset: auto var(--j-gutter) calc(100% + 9px);
     width: auto;
     height: calc(var(--j-extra) - 12px);
     padding: 4px clamp(8px, 2.6vw, 18px);
@@ -563,8 +253,10 @@
     margin-right: 5px;
   }
   .j-edit .j-caption {
-    font: 11px system-ui;
-    top: 90%;
+    font: clamp(11px, 3.3vw, 15px)/1.1 system-ui;
+    top: auto;
+    bottom: 0;
+    max-width: calc(100% - 65px);
     left: var(--j-gutter);
     text-align: left;
   }
@@ -632,11 +324,12 @@
   .j-note,
   .j-page-links {
     position: relative;
-    grid-area: 6/1;
+    grid-area: 4/1;
     padding: 0 calc(var(--j-gutter) + 4px) var(--j-base);
   }
   .j-copy .j-note {
     display: block;
+    padding-top: var(--j-pad);
   }
   .j-note:before {
     content: '';
@@ -648,6 +341,8 @@
     background: var(--astrid-panel);
   }
   .j-note .j-eyebrow {
+    position: absolute;
+    bottom: var(--j-base);
     height: var(--j-cap);
     display: flex;
     align-items: center;
@@ -677,17 +372,19 @@
     font-size: clamp(14px, min(4.1vw, 2.2svh), 19px);
     line-height: 1.37;
     letter-spacing: -0.012em;
-    margin-top: clamp(8px, 1.6svh, 17px);
+    margin-top: clamp(7px, 1.3svh, 15px);
     max-width: 46ch;
     text-wrap: balance;
   }
+  /* The chapter marker and buttons share the last baseline on the paper.
+     The progress line stays fixed at the top even as safe-area insets change. */
   .j-page-links {
     display: flex;
-    align-items: center;
+    align-items: end;
     justify-content: flex-end;
     gap: 6px;
-    height: var(--j-cap);
-    padding-bottom: 0;
+    height: 100%;
+    padding-bottom: calc(var(--j-base) + (var(--j-cap) - var(--j-control)) / 2);
   }
   .j-page-rule {
     display: block;
@@ -772,17 +469,8 @@
   [data-journey='5'] .j-page-pin {
     pointer-events: none;
   }
-  .astrid-public-site[data-journey='1'] .j-discover:not(:focus-visible) {
-    display: block;
-    clip-path: inset(100%);
-    pointer-events: none;
-  }
-  .astrid-public-site[data-journey='1'] .j-discover:focus-visible {
-    display: flex;
-    z-index: 12;
-    background: var(--astrid-panel);
-    border: var(--j-edge);
-    border-radius: 24px;
+  .astrid-public-site[data-journey='1'] .j-discover {
+    display: none;
   }
 }
 @media (max-width: 1099px) and (min-height: 920px) and (min-width: 600px) {
@@ -793,12 +481,11 @@
 }
 @media (max-width: 1099px) and (max-height: 700px) {
   .astrid-public-site[data-journey] {
-    --j-cap: 48px;
-    --j-foot: calc(clamp(165px, 100svh - 397px, 184px) + var(--j-base));
-    --j-words: 14px;
+    --j-cap: 60px;
+    --j-pad: 14px;
+    --j-foot: calc(198px + var(--j-base));
     --j-gutter: 4px;
     --j-extra: 58px;
-    --j-result: 68px;
   }
   .j-copy .j-note h2 {
     font-size: clamp(28px, 8.5vw, 32px);
@@ -808,40 +495,20 @@
     font-size: 14px;
   }
   .j-copy :is(.j-machines, .j-tabs) {
-    margin-bottom: 4px;
+    margin-top: 2px;
     height: 50px;
   }
   .j-edit .j-history {
     height: calc(var(--j-extra) - 6px);
-  }
-  .j-turn .j-request {
-    padding: 6px 12px;
+    bottom: calc(100% + 8px);
   }
   .j-edit .j-caption {
-    font: 10px/1.1 system-ui;
-    top: 91%;
+    font-size: 11px;
   }
 }
 @media (max-width: 374px) {
   .astrid-public-site[data-journey] {
-    --j-words: 13px;
     --j-gutter: 2px;
-  }
-  .j-story .j-controls summary {
-    font-size: 11px;
-    width: 7em;
-    padding-inline: 2px;
-    gap: 4px;
-  }
-  .j-story .j-controls summary svg,
-  .j-story .j-controls summary::before {
-    display: none;
-  }
-  .j-copy .j-example {
-    font-size: 9px;
-  }
-  .j-example span:last-child {
-    font-size: 10px;
   }
   .j-copy .j-tabs button {
     font-size: 11px;
@@ -862,13 +529,6 @@
   }
   .j-note .j-deck {
     font-size: 14px;
-  }
-  .j-dialog .j-answer {
-    --j-mink-space: 32px;
-  }
-  .j-answer .j-reply img {
-    width: 26px;
-    height: 26px;
   }
   .j-copy .j-machines {
     padding: 0 10px;
@@ -891,190 +551,71 @@
     display: none;
   }
 }
-@media (min-width: 540px) and (max-width: 1099px) and (max-height: 565px) {
+/* Give the title and description separate columns on a short screen. */
+@media (540px <= width < 1100px) and (height <= 565px) {
   .astrid-public-site[data-journey] {
-    --j-width: 100%;
-    --j-foot: calc(clamp(108px, 33svh, 148px) + var(--j-base));
-    --j-cap: 44px;
-    --j-opening: var(--j-safe-top);
-    --j-height: calc(var(--j-window) - var(--j-safe-top) - var(--j-foot) - 10px);
-    --j-left: 50%;
-    --j-after: calc(var(--j-window) - var(--j-safe-top) - var(--j-head));
-    --j-words: clamp(12.5px, 1.8vw, 15px);
-  }
-  .j-story :is(.j-copy, .j-page-pin) {
-    grid-template-columns: var(--j-left) minmax(0, 1fr);
-    grid-template-rows: 44px minmax(0, 1fr) minmax(0, 1.25fr) var(--j-extra) var(--j-foot);
-  }
-  .j-stage {
-    width: calc(var(--j-left) - 10px);
-    margin-inline: 0 auto;
-  }
-  .j-story :is(.j-example, .j-controls) {
-    grid-area: 1/2;
-  }
-  .j-story .j-dialog {
-    grid-area: 2/2/4;
-  }
-  .j-story .j-turn {
-    grid-template-rows: 1fr 0 1.25fr;
-  }
-  .j-story :is(.j-tabs, .j-machines) {
-    grid-area: 4/2;
-  }
-  .j-story :is(.j-note, .j-page-links) {
-    grid-area: 5/1/6/-1;
-  }
-  .j-edit .j-history {
-    inset: auto auto -5px calc(100% + 24px);
-    width: calc(100% - 2px);
+    --j-width: min(100%, 590px);
+    --j-extra: 58px;
+    --j-result: 10px;
+    --j-foot: calc(clamp(113px, 32svh, 146px) + var(--j-base));
+    --j-cap: 50px;
+    --j-pad: 10px;
+    --j-gutter: 6px;
   }
   .j-story .j-note {
     display: grid;
-    grid-template-columns: 51% minmax(0, 1fr);
-    grid-template-rows: 44px minmax(0, 1fr);
+    grid-template-columns: 44% minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     column-gap: 12px;
+    align-items: center;
+    padding-bottom: calc(var(--j-base) + var(--j-cap));
   }
   .j-note .j-eyebrow {
-    grid-area: 1/1;
+    left: calc(var(--j-gutter) + 4px);
   }
   .j-copy .j-note h2 {
-    grid-area: 2/1;
-    font-size: clamp(24px, 4.4vw, 36px);
+    font-size: clamp(22px, min(3.9vw, 7.6svh), 34px);
   }
   .j-note .j-deck {
-    grid-area: 2/2;
+    font-size: clamp(13px, min(2vw, 3.8svh), 17px);
+    line-height: 1.27;
     margin: 0;
-    font-size: clamp(13px, 1.8vw, 16px);
-    line-height: 1.28;
-  }
-  .j-controls .j-transcript {
-    left: var(--j-left);
-  }
-}
-@media (min-width: 540px) and (max-width: 740px) and (max-height: 565px) {
-  .j-story .j-controls summary svg,
-  .j-story .j-controls summary:before,
-  .j-tabs button svg,
-  .j-edit .j-history strong svg {
-    display: none;
-  }
-  .j-story .j-controls summary {
-    font-size: 11px;
-    width: 7em;
-    padding-inline: 0;
-  }
-  .j-copy .j-example,
-  .j-example span:last-child {
-    font-size: 9px;
-  }
-  .j-edit .j-history strong {
-    font-size: 11px;
-  }
-  .j-edit .j-history p {
-    font-size: 10px;
-  }
-  .j-copy .j-tabs button {
-    padding: 0 1px;
-    font-size: 11px;
-  }
-  .j-machines span {
-    font-size: 10px;
-  }
-  .j-machines i {
-    inset-inline: 47% 42%;
-  }
-  .j-machines strong {
-    gap: 3px;
-    font-size: 11px;
-  }
-  .j-machines span {
-    font-family: ui-monospace, monospace;
-  }
-  .j-stack .j-window .j-stamp {
-    gap: 2px;
-    letter-spacing: -0.03em;
-    padding: 1px 2px;
-    font: 10px/1.1 system-ui;
-  }
-  .j-copy .j-machines {
-    padding: 0 8px;
-  }
-  .j-turn .j-request {
-    max-width: 95%;
-  }
-  .j-copy .j-note h2 {
-    font-size: 24px;
-  }
-}
-/* On a shallow phone the title and controls share a line. */
-@media (width < 540px) and (height <= 555px) {
-  .astrid-public-site[data-journey] {
-    --j-head: 44px;
-    --j-question: 48px;
-    --j-result: 60px;
-    --j-extra: 52px;
-    --j-cap: 48px;
-    --j-words: 13px;
-  }
-  .j-copy :is(.j-machines, .j-tabs) {
-    margin-bottom: 2px;
-  }
-  .j-story .j-turn .j-request {
-    max-width: calc(100% - 22px);
-    padding: 5px 9px;
-  }
-  .j-controls .j-log-head:has(+ .j-soundtrack) {
-    margin-bottom: 3px;
-  }
-  .j-controls .j-soundtrack .j-cuts {
-    margin-block: 2px 4px;
   }
 }
 
-/* Use the space left by the two insets. A one-pixel change in the
-   browser toolbar must never take a whole row away from the editor. */
 @media (width < 540px) and (height <= 700px) {
   .astrid-public-site[data-journey] {
     --j-room: calc(100svh - var(--j-safe-top) - var(--j-base));
-    --j-result: clamp(60px, var(--j-room) - 426px, 68px);
+    --j-result: 14px;
     --j-extra: clamp(52px, var(--j-room) - 447px, 58px);
-    --j-foot: calc(clamp(96px, var(--j-room) - 397px, 184px) + var(--j-base));
+    --j-foot: calc(clamp(151px, var(--j-room) - 320px, 198px) + var(--j-base));
   }
   .j-copy .j-note {
     container: note / size;
   }
-  @container note (height < 161px) {
-    .j-copy .j-note .j-eyebrow {
-      /* Keep the tag for assistive technology. */
-      position: absolute;
-      clip-path: inset(100%);
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-    }
+  @container note (height < 180px) {
     .j-copy .j-note h2 {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      min-height: var(--j-cap);
-      max-width: none;
-      padding-top: clamp(4px, (100cqh - 87px) * 0.33, 22px);
-      padding-inline-end: 100px;
-      font-size: clamp(15px, (100vw - 125px) / 9.7, 23px);
-      line-height: 1.03;
+      font-size: clamp(18px, 14cqh, 25px);
     }
     .j-note .j-deck {
-      font-size: clamp(13px, min(12cqh, 4.7vw), 15px);
-      line-height: 1.23;
-      margin-top: clamp(3px, (100cqh - 98px) * 0.12, 8px);
+      font-size: 13px;
+      line-height: 1.22;
+      margin-top: 5px;
       max-width: none;
     }
   }
 }
 
-/* With less room above the receipt keep the live film and preview,
-   leaving the detailed labels in the transcript. */
+@media (width < 540px) and (height <= 520px) {
+  .astrid-public-site[data-journey] {
+    --j-cap: 48px;
+    --j-pad: 9px;
+  }
+  .j-copy :is(.j-machines, .j-tabs) {
+    margin-top: 2px;
+  }
+}
+
 @media (width < 1100px) {
   @container illustration (height < 136px) {
     .j-stage .j-stack :is(.j-label, .j-agent, .j-runtime, .j-analysis-route, .j-model-route),
@@ -1102,10 +643,10 @@
   .astrid-public-site[data-journey] {
     --j-extra: 52px;
     --j-foot: calc(clamp(60px, 100svh - var(--j-safe-top) - var(--j-base) - 224px, 86px) + var(--j-base));
-    --j-words: clamp(12.5px, 1.8vw, 14px);
   }
   .j-copy .j-note {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 88px;
+    padding-block: 0 var(--j-base);
     grid-template-rows: 1fr;
     column-gap: 8px;
     align-items: center;
@@ -1127,33 +668,12 @@
     line-height: 1.2;
   }
   .j-story .j-page-links {
-    --j-link-height: calc(var(--j-foot) - var(--j-base));
-    height: var(--j-link-height);
+    --j-cap: calc(var(--j-foot) - var(--j-base));
     gap: 0;
-  }
-  .j-story .j-turn .j-request {
-    padding: 4px 10px;
-    max-width: 95%;
-  }
-  .j-story .j-controls summary {
-    width: 7em;
-    padding-inline: 0;
-  }
-  .j-story .j-controls summary svg,
-  .j-story .j-controls summary::before {
-    display: none;
   }
 }
 
-@media (width <= 325px), (540px <= width <= 640px) and (height <= 565px) {
-  .j-copy .j-example {
-    letter-spacing: 0;
-    font-size: 9px;
-  }
-  .j-copy .j-example span:last-child {
-    font-size: 9px;
-  }
-  .j-controls summary::before,
+@media (width <= 325px) {
   .j-copy .j-tabs svg,
   .j-machines i {
     display: none;
@@ -1172,7 +692,20 @@
     line-height: 1.2;
   }
 }
-@media (max-width: 310px), (min-width: 540px) and (max-width: 620px) and (max-height: 565px) {
+@media (width < 300px) {
+  .j-note .j-eyebrow {
+    letter-spacing: 0;
+  }
+  .j-copy .j-machines {
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 5px;
+    padding-inline: 7px;
+  }
+  .j-machines > div:last-child > span {
+    inline-size: auto;
+  }
+}
+@media (max-width: 310px) {
   .j-edit .j-project {
     font-size: 10px;
     letter-spacing: -0.025em;
@@ -1180,15 +713,6 @@
   }
   .j-edit .j-project strong {
     font-size: 12px;
-  }
-  .j-answer .j-reply .j-chip {
-    font-size: 10px;
-    letter-spacing: -0.03em;
-    padding-left: 4px;
-    gap: 2px;
-  }
-  .j-answer .j-reply .j-chip svg {
-    display: none;
   }
   .j-stage .j-window .j-stamp {
     font: 10px/1.1 system-ui;
@@ -1204,7 +728,12 @@
 }
 /* The same five prints spread out to show the lake and then turn upright. */
 @media (max-width: 1099px) {
-  @container illustration (width >= 280px) and (height >= 150px) {
+  @container illustration (width < 280px) {
+    .j-shot > span::after {
+      display: none;
+    }
+  }
+  @container illustration (width >= 240px) and (height >= 150px) {
     .j-film {
       position: relative;
       container-type: size;
@@ -1271,10 +800,7 @@
    the sky is partway through twilight. Keep the fine print readable on
    either side of the horizon without depending on a starting transition. */
 @media (max-width: 1099px) {
-  .astrid-public-site[data-journey]:not([data-journey='1'])
-    .j-story
-    .j-copy
-    :is(.j-eyebrow, .j-example, .j-chip) {
+  .astrid-public-site[data-journey]:not([data-journey='1']) .j-story .j-copy .j-eyebrow {
     color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
   }
 }
@@ -1308,6 +834,148 @@
   @container illustration (141px <= height < 200px) {
     .j-stack[data-example='2'] .j-window {
       padding: 2px clamp(6px, 3cqw, 12px);
+    }
+  }
+}
+
+/* The first page shares its down arrow and footer baseline with 02–04.
+   Leave the existing demo link and its local install note together. */
+@media (max-width: 640px) {
+  .astrid-public-site[data-journey] .astrid-landing-grid {
+    --j-button: clamp(46px, 6.1svh, 52px);
+    --j-space: max(7px, (var(--j-cap) - var(--j-button)) / 2);
+    padding-block-end: calc(var(--j-space) + var(--j-base));
+  }
+  .astrid-public-site[data-journey] .astrid-landing-grid::after {
+    margin-bottom: calc(-1 * (var(--j-space) + var(--j-base)));
+    background: var(--astrid-panel);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .astrid-public-site[data-journey] .astrid-hero-actions {
+    margin-inline-end: calc(var(--j-control) + var(--j-gutter) + 15px);
+  }
+  .astrid-public-site[data-journey] .astrid-hero-cta > .astrid-button {
+    min-height: var(--j-button);
+  }
+}
+@media (641px <= width < 1100px) and (height >= 600px) {
+  .astrid-public-site[data-journey] .astrid-landing-grid {
+    --j-room-right: calc(14px + var(--j-control));
+    padding-bottom: calc(var(--j-base) + (var(--j-cap) - var(--astrid-bar-control)) / 2);
+  }
+  .astrid-public-site[data-journey] .astrid-landing-grid::after {
+    margin-bottom: calc(-1 * (var(--j-base) + (var(--j-cap) - var(--astrid-bar-control)) / 2));
+    background: var(--astrid-panel);
+  }
+  .astrid-public-site[data-journey] .astrid-hero-actions,
+  .astrid-public-site[data-journey] .astrid-audience-switch {
+    margin-right: var(--j-room-right);
+  }
+  .astrid-public-site[data-journey='1'] .j-page-pin {
+    width: 100%;
+  }
+  .astrid-public-site[data-journey='1'] .j-page-links {
+    padding-inline-end: 0;
+  }
+  .astrid-public-site[data-journey] .astrid-hero-actions {
+    align-self: end;
+  }
+  .astrid-public-site[data-journey] .astrid-audience-switch {
+    align-self: end;
+  }
+}
+@media (641px <= width < 1100px) and (height >= 600px) and (aspect-ratio >= 1/1) {
+  .astrid-public-site[data-journey] .astrid-audience-switch {
+    margin-right: 0;
+  }
+  .astrid-public-site[data-journey] .astrid-hero-copy h1 {
+    white-space: normal;
+  }
+}
+
+/* One native stop per example. A full-size chapter is taller than the
+   viewport in Edit, so its start is a point, not a second scrolling area. */
+@media (pointer: coarse) and (width < 1100px) {
+  :root:has(.astrid-public-site[data-astrid-lifecycle='active']:not([data-reading], [data-long-opening])) {
+    scroll-snap-type: y mandatory;
+  }
+  .astrid-public-site[data-journey]:not([data-reading], [data-long-opening]) {
+    .j-story {
+      padding-top: calc(var(--j-hero-overflow, 0px) + 90svh);
+    }
+    .j-track::before,
+    .j-chapter::before,
+    &[data-tall-opening] :is(.j-track, .j-story)::after {
+      content: '';
+      display: block;
+      pointer-events: none;
+      width: 1px;
+      height: 1px;
+      margin-bottom: -1px;
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+    }
+    .j-finale {
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+    }
+    .j-track::before {
+      position: absolute;
+      top: 0;
+    }
+    /* Land on the action row on a landscape phone, with an intermediate
+       stop if one screen cannot cover the distance back to the brand. */
+    &[data-tall-opening] .j-track::after {
+      position: absolute;
+      top: var(--j-hero-overflow);
+    }
+    &[data-tall-opening] .j-story::after {
+      position: absolute;
+      top: max(0px, var(--j-hero-overflow) - 83svh);
+    }
+  }
+  /* The embedded timeline still scrubs horizontally. Its clipped tracks
+     must not capture a vertical swipe meant for the page. */
+  .astrid-public-site[data-journey='1'] {
+    .astrid-timeline-surface .timeline-scroll {
+      overscroll-behavior-y: auto;
+      overflow-y: hidden;
+    }
+    .astrid-chat-surface [data-conversation-presentation] > .overscroll-contain,
+    .astrid-inspector-surface [role='tabpanel'] {
+      overscroll-behavior-y: auto;
+    }
+    :is(.astrid-timeline-surface, .astrid-player-surface, .astrid-preview-transport-outlet) .touch-none {
+      touch-action: pan-y pinch-zoom;
+    }
+  }
+}
+
+/* Let the story of these shots stay with the pictures. The machine route
+   is already visible above them. In landscape the film uses the whole tray. */
+.j-route span {
+  white-space: nowrap;
+}
+.j-route span:last-child {
+  color: var(--j-receipt);
+}
+.j-route span:first-child {
+  font: 600 clamp(12px, 3.8cqw, 15px)/1.2 system-ui;
+  letter-spacing: -0.03em;
+}
+@media (width<1100px) {
+  @container illustration (width>=260px) and (height>=290px) {
+    .j-stage .j-tray .j-lakes {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 6px;
+    }
+    .j-stage .j-tray .j-route {
+      display: flex;
+      justify-content: space-between;
+      font: clamp(10px, 2.9cqw, 12px)/1.35 var(--j-mono);
+      gap: 6px;
+      padding: 2px 3px 0;
     }
   }
 }

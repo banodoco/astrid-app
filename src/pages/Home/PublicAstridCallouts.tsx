@@ -134,8 +134,8 @@ function IntegrationLinks() {
 const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
-    title: 'Live vibe code effects and visuals',
-    body: 'Your agent codes the effects live.',
+    title: 'Live-code effects',
+    body: 'Describe an effect and watch Astrid build it.',
     // Target the whole card so the connector also works with no clip selected.
     target: '.astrid-inspector-surface',
     at: [0.5, 0.5],
@@ -1141,7 +1141,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           <div className="astrid-callout-content">
           <h2>{callout.id === 'workflows' ? <><span className="astrid-workflows-title-line">Leverages reusable</span>{' '}<span className="astrid-workflows-title-line">agent workflows</span></> : callout.title}</h2>
           {callout.id === 'tools' && <><p>For example:</p><IntegrationLinks /></>}
-          <p>{callout.body}</p>
+          <p>{callout.id === 'models' ? (
+            <>
+              <span className="astrid-wide-models">{callout.body}</span>
+              <span className="astrid-tablet-models">{callout.phoneBody}</span>
+            </>
+          ) : callout.body}</p>
           </div>
         </article>
       ))}

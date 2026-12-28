@@ -60,8 +60,11 @@ for (const [name, from, to] of [...moves, ...demos]) {
       await page.emulateMedia({
         reducedMotion: reduced ? 'reduce' : 'no-preference',
       });
+      const rest = name.startsWith('rest');
+      const demo = from === to;
+      const fresh = demo && !rest;
       const audience = name === 'pull-agent' ? 'agent' : 'app';
-      const anchor = ids[from] ? '#' + ids[from] : '';
+      const anchor = !fresh && ids[from] ? '#' + ids[from] : '';
       await page.goto('/home?experience=' + audience + anchor, {
         waitUntil: 'domcontentloaded',
       });
@@ -70,23 +73,11 @@ for (const [name, from, to] of [...moves, ...demos]) {
         timeout: 60_000,
       });
       await page.evaluate(() => document.fonts.ready);
-      await expect(main).toHaveAttribute('data-journey', String(from));
+      await expect(main).toHaveAttribute('data-journey', String(fresh ? 1 : from));
       await page.waitForTimeout(reduced ? 150 : 1650);
 
-      const rest = name.startsWith('rest');
-      const demo = from === to;
       const still = (ms: number) => page.screenshot({ path: file + '-' + ms + '.png', scale: 'device' });
-      const prefix = '#' + ids[from];
-      async function replay() {
-        await page
-          .locator(prefix + ' .j-controls button')
-          .first()
-          .click();
-        await page.locator(prefix).evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
-        await expect(main).toHaveAttribute('data-journey-step', '0');
-      }
       if (rest && !reduced) {
-        await replay();
         // Wait for the first complete edit or set of shots, including a full
         // dwell on the last extension example, before timing the idle loop.
         const finalStep = from === 2 ? '2' : from === 3 ? '7' : '6';
@@ -104,16 +95,13 @@ for (const [name, from, to] of [...moves, ...demos]) {
       });
       try {
         if (demo) {
-          if (!rest) await replay();
-          endMs = rest
-            ? 20_000
-            : reduced
-              ? 12_500
-              : from === 2
-                ? 19_000
-                : from === 3
-                  ? 16_000
-                  : 26_000;
+          // Start a real first visit after the recorder is ready. The
+          // conversation advances with the editor without a transport.
+          if (fresh) {
+            await page.locator('#' + ids[from]).evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+            await expect(main).toHaveAttribute('data-journey', String(from));
+          }
+          endMs = rest ? 20_000 : reduced ? 12_500 : from === 2 ? 19_000 : from === 3 ? 16_000 : 26_000;
           await page.waitForTimeout(endMs);
         } else {
           if (name === 'pull-interrupt') {

@@ -4,31 +4,40 @@ import type { Section } from './JourneyContext';
 // Express a pose as a centre and footprint in the illustration. The hero owns
 // the actual layout boxes (including the different Agent and phone layouts).
 type Pose = [x: number, y: number, w: number, h: number, pitch: number];
-function targets(section: Section, compact: boolean): Record<string, Pose> {
+function targets(section: Section, compact: boolean, height: number): Record<string, Pose> {
+  const player: Pose = compact ? [0.53, 0.09, 0.58, 0.228, 55] : [0.395, 0.174, 0.465, 0.37, 52];
   if (section !== 2) {
     // Fold the real plates behind the film. On the way back, they fan
     // out from inside the very same strip, even after a direction change.
     const sources = section === 3;
+    // Reserve just the status line below the edit. The lower edge then
+    // passes behind the launcher on short and tall touch screens alike.
+    const bottom = 1 - Math.min(0.12, 24 / Math.max(1, height));
+    const top = 0.141;
     const timeline: Pose = sources
       ? compact
         ? [0.5, 0.76, 0.98, 0.46, 0]
         : [0.5, 0.77, 0.98, 0.4, 0]
-      : [0.5, compact ? 0.511 : 0.65, 0.99, compact ? 0.74 : 0.53, 0];
+      : compact
+        ? [0.5, (top + bottom) / 2, 0.99, bottom - top, 0]
+        : [0.5, 0.6775, 0.99, 0.585, 0];
     const y = timeline[1];
     return {
-      player: [0.5, y, 0.47, 0.15, 64],
+      // Keep the preview's pitch and proportions until the timeline
+      // covers it. Changing either here flattens the sphere mid-flight.
+      player: [0.5, y, (player[2] * 2) / 3, (player[3] * 2) / 3, player[4]],
       inspector: [0.5, y, 0.5, 0.1, 62],
       timeline,
       chat: [0.5, y, 0.48, 0.07, 0],
     };
   }
   return {
-    player: compact ? [0.53, 0.113, 0.58, 0.26, 55] : [0.395, 0.174, 0.465, 0.37, 52],
-    inspector: compact ? [0.53, 0.227, 0.64, 0.16, 51] : [0.395, 0.366, 0.52, 0.2, 55],
-    timeline: compact ? [0.53, 0.33, 0.71, 0.19, 52] : [0.395, 0.525, 0.56, 0.26, 54],
+    player,
+    inspector: compact ? [0.53, 0.2, 0.64, 0.139, 51] : [0.395, 0.366, 0.52, 0.2, 55],
+    timeline: compact ? [0.53, 0.307, 0.71, 0.17, 52] : [0.395, 0.525, 0.56, 0.26, 54],
     // This plate is the actual Agent chat surface. Its flat legend lives
     // above it so that type remains crisp even from the 52px launcher.
-    chat: compact ? [0.535, 0.44, 0.73, 0.08, 0] : [0.4, 0.675, 0.58, 0.104, 0],
+    chat: compact ? [0.535, 0.415, 0.73, 0.078, 0] : [0.4, 0.675, 0.58, 0.104, 0],
   };
 }
 
@@ -118,28 +127,31 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
     const frame = host.querySelector<HTMLElement>('.j-stage');
     const assembly = host.querySelector<HTMLElement>('.astrid-editor-surfaces');
     if (!frame || !assembly) return;
+    const layout = (section === 2 && frame.querySelector<HTMLElement>('.j-stack')) || frame;
     const surfaces = Array.from(assembly.querySelectorAll<HTMLElement>('.astrid-surface'));
     let previous:
       { width: number; height: number; top: number; viewport: number; stripHeight: number } | undefined;
     const sameSize = () =>
       previous &&
-      frame.offsetWidth === previous.width &&
-      frame.offsetHeight === previous.height &&
+      layout.offsetWidth === previous.width &&
+      layout.offsetHeight === previous.height &&
       window.innerWidth === previous.viewport;
     let refit = 0;
     function position() {
       if (!host || !frame || !assembly) return;
       const compact = window.innerWidth < 1100;
-      const poses = targets(section, compact);
       const origin = relativeOffset(assembly, host);
       const box = relativeOffset(frame, host);
-      const width = frame.offsetWidth,
-        height = frame.offsetHeight;
+      const width = layout.offsetWidth,
+        height = layout.offsetHeight;
+      const poses = targets(section, compact, height);
       // Measure every surface before touching any styles. Alternating these
       // reads with writes forces layout in the middle of the panel transition.
       const positions: [HTMLElement, string][] = [];
       let inspectorFit: string | undefined;
-      let previewFit: string | undefined;
+      let previewFit: { axes: string; zoom: number } | undefined;
+      let tabFit = 1,
+        tabSize = 16;
       let stripFit = 1;
       let stripHeight = 0;
       let strip: StripBox | undefined;
@@ -158,9 +170,22 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           name === 'player' && compact && width > 480
             ? Math.min((width * w) / surface.offsetWidth, sy * 1.65)
             : (width * w) / surface.offsetWidth;
-        if (name === 'player' && section === 2 && window.innerWidth <= 640 && sx > 0 && sy > 0) {
-          const fit = Math.min(sx, sy);
-          previewFit = `${fit / sx} ${fit / sy}`;
+        const vertical = sy * Math.cos((pitch * Math.PI) / 180);
+        if (section === 2 && sx > 0 && vertical > 0) {
+          if (name === 'player') {
+            // Swap the two panel scales on the film. On every frame of
+            // the pull their products are then equal in X and Y, not
+            // just at rest. A separate uniform zoom controls its size.
+            const fit = Math.min(sx, vertical * 1.35);
+            previewFit = { axes: `${vertical} ${sx}`, zoom: fit / (sx * vertical) };
+          }
+          if (name === 'inspector' && compact) {
+            const phone = window.innerWidth <= 640;
+            const tx = phone ? sx : (width * w) / 500;
+            const ty = phone ? vertical : (vertical * surface.offsetHeight) / 44;
+            tabFit = tx / ty;
+            tabSize = Math.min(13, Math.max(10, width * w * 0.045)) / tx;
+          }
         }
         // The tall hero inspector folds into a short, wide set of tabs.
         // Fit its live contents separately so the labels keep their shape.
@@ -173,17 +198,20 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           strip = {
             surface,
             section,
-            x: origin.x + surface.offsetLeft + surface.offsetWidth / 2,
-            y: origin.y + surface.offsetTop + (topAligned ? 0 : stripHeight / 2),
+            // Save the pivot in stage coordinates. The sticky showcase moves
+            // through the page as the left column scrolls. Its page offset
+            // must never become part of the strip's next transition.
+            x: origin.x - box.x + surface.offsetLeft + surface.offsetWidth / 2,
+            y: origin.y - box.y + surface.offsetTop + (topAligned ? 0 : stripHeight / 2),
             width: surface.offsetWidth,
             height: stripHeight,
           };
           // On shallow phones the row height can reach its lower limit.
           // Compensate the film frames for the remaining unequal scales.
-          if (section >= 3 && Math.abs(sy / sx - 1) > 0.02) stripFit = sy / sx;
+          if (Math.abs(vertical / sx - 1) > 0.02) stripFit = vertical / sx;
           // Fit the two row heights before the panels start to move.
-          const sources = rowHeight(targets(3, compact).timeline, width, height, surface.offsetWidth);
-          const edit = rowHeight(targets(4, compact).timeline, width, height, surface.offsetWidth);
+          const sources = rowHeight(targets(3, compact, height).timeline, width, height, surface.offsetWidth);
+          const edit = rowHeight(targets(4, compact, height).timeline, width, height, surface.offsetWidth);
           setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));
         }
         const angle =
@@ -194,7 +222,14 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
             : pitch && !compact
               ? `rotateZ(6deg) skewX(-15deg) rotateX(${pitch}deg)`
               : `rotateX(${pitch}deg)`;
-        positions.push([surface, `translate3d(${dx}px,${dy}px,0) ${angle} scale(${sx},${sy})`]);
+        // In the orthographic stage the player's pitch projects to this
+        // height. Interpolate that height directly so the film and its
+        // counter-scale follow the same path out of the flat hero.
+        const pose =
+          name === 'player'
+            ? `${compact ? '' : 'rotateZ(6deg) skewX(-15deg) '}scale(${sx},${vertical})`
+            : `${angle} scale(${sx},${sy})`;
+        positions.push([surface, `translate3d(${dx}px,${dy}px,0) ${pose}`]);
       }
       // React may commit the new row height several frames after a rotation.
       // Fit that second change immediately too. A chapter change gets a new
@@ -213,7 +248,12 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       for (const [surface, transform] of positions) {
         surface.style.setProperty('--j-pose', transform);
         if (previewFit && surface.classList.contains('astrid-player-surface')) {
-          surface.style.setProperty('--j-preview-fit', previewFit);
+          surface.style.setProperty('--j-preview-fit', previewFit.axes);
+          surface.style.setProperty('--j-preview-zoom', String(previewFit.zoom));
+        }
+        if (compact && surface.classList.contains('astrid-inspector-surface')) {
+          surface.style.setProperty('--j-tab-fit', String(tabFit));
+          surface.style.setProperty('--j-tab-size', tabSize + 'px');
         }
         if (inspectorFit && surface.classList.contains('astrid-inspector-surface')) {
           surface.style.setProperty('--j-inspector-fit', inspectorFit);
@@ -224,7 +264,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       }
     }
     const observer = new ResizeObserver(position);
-    [host, frame, assembly, ...surfaces].forEach((el) => observer.observe(el));
+    [host, frame, layout, assembly, ...surfaces].forEach((el) => observer.observe(el));
     // At its minimum height the stage can move inside a tall, pinned grid
     // without changing size. Leave actual resizes to the observer so the
     // timeline can finish fitting its rows before transitions return.

@@ -33,6 +33,7 @@ export interface PublicAstridMountedEditorProps {
   preloadConversation: boolean;
   /** The conversation is on screen (Agent, once the editor has been revealed). */
   conversationActive: boolean;
+  conversationHeaderAction?: ReactNode;
   onOpenVerifiedResult: () => void;
 }
 
@@ -96,6 +97,7 @@ export function PublicAstridMountedEditor({
   onOpenVerifiedResult,
   preloadConversation,
   conversationActive,
+  conversationHeaderAction,
 }: PublicAstridMountedEditorProps) {
   const [session] = useState(() => createJourneySession(example));
   const { section, step } = useJourney();
@@ -173,6 +175,7 @@ export function PublicAstridMountedEditor({
                     onReady={markConversationReady}
                     onOpenVerifiedResult={onOpenVerifiedResult}
                     active={conversationActive}
+                    headerAction={conversationHeaderAction}
                   />
                 </Suspense>
               </ConversationErrorBoundary>

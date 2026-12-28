@@ -23,6 +23,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       ?.querySelector<HTMLElement>('.astrid-timeline-surface');
     if (!host || !timeline) return;
     cuts.current = cutting ? beatCuts(host) : null;
+    host.style.setProperty('--score-seconds', String(SCORE_SECONDS));
     host.style.setProperty('--edit-dwell', delayFor(4, step) + 'ms');
 
     // During a trim the actual clip edge is the cursor's anchor. A separate
@@ -146,11 +147,9 @@ export function EditActor({ step, paused, reduced }: Props) {
       className="j-edit-actors"
       aria-hidden="true"
       data-cue={step}
-      data-ambient={step > 6}
       data-paused={paused}
       data-reduced={reduced}
     >
-      <div className="j-score-head" hidden />
       {step >= 5 && (
         <>
           <div className="j-stretch">
@@ -158,6 +157,11 @@ export function EditActor({ step, paused, reduced }: Props) {
           </div>
           <div className="j-crossfade" />
         </>
+      )}
+      {step >= 6 && (
+        <div className="j-tail">
+          <span>You · +1 s</span>
+        </div>
       )}
       <div className="j-hand">
         <div key={step} className="j-pointer">

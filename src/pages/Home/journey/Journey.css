@@ -229,12 +229,9 @@
   .astrid-public-site[data-journey]
     :is(
       .j-eyebrow,
-      .j-example,
       .j-label,
-      .j-soundtrack button,
       .j-finale a,
       .j-tabs,
-      .j-reply,
       .j-history,
       .j-window,
       .j-readouts > div,
@@ -279,13 +276,12 @@
     background-color: var(--j-paper);
   }
   .astrid-public-site[data-journey]:not([data-journey='1'])
-    :is(.j-eyebrow, .j-example, .j-label[data-lit='true'], .j-soundtrack button[data-hit], .j-finale a) {
+    :is(.j-eyebrow, .j-label[data-lit='true'], .j-finale a) {
     color: color-mix(in oklab, var(--j-accent), var(--j-bold) calc(var(--j-twilight) * 100%));
   }
   .astrid-public-site[data-journey]:not([data-journey='1'])
     :is(
       .j-tabs,
-      .j-reply,
       .j-history,
       .j-window,
       .j-readouts > div,
@@ -327,33 +323,24 @@
   width: min(100%, 1312px);
   margin: auto;
   pointer-events: none;
-  margin-top: -72svh;
 }
 .j-chapter {
-  min-height: 145vh;
-  min-height: 145svh;
   width: 326px;
 }
 .j-copy {
-  position: sticky;
-  top: max(24px, calc(50svh - 315px));
-  padding: 20px 0 48px;
   pointer-events: auto;
 }
 .j-eyebrow,
-.j-example,
 .j-label,
 .j-caption,
 .j-shot span,
 .j-stamp,
-.j-chip,
 .j-stage small,
 .j-stage code,
 .j-readouts code {
   font: 400 12px/1.5 var(--j-mono);
 }
-.j-eyebrow,
-.j-example {
+.j-eyebrow {
   color: var(--j-accent);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -378,13 +365,7 @@
   margin: 20px 0 0;
   text-wrap: pretty;
 }
-.j-example {
-  margin: clamp(20px, 4vh, 44px) 0 12px;
-  color: inherit;
-  font-size: 11px;
-}
-.j-tabs,
-.j-controls {
+.j-tabs {
   display: flex;
   align-items: center;
   font-size: 13px;
@@ -410,19 +391,16 @@
   border-radius: 22px;
 }
 .j-copy button,
-.j-controls summary,
 .j-stage strong,
 .j-readouts strong,
 .j-stamp,
-.j-reply strong,
 .j-route span {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
-.j-copy button,
-.j-controls summary {
+.j-copy button {
   min-height: 44px;
   background: none;
   border: 0;
@@ -438,118 +416,26 @@
   font-size: 12px;
   padding: 0 5px;
 }
-.j-tabs button[aria-selected='true'],
-.j-request,
-.j-chip[data-highlight='true'] {
+.j-tabs button[aria-selected='true'] {
   color: #24190e;
-}
-.j-request,
-.j-chip[data-highlight='true'] {
-  background: var(--j-orange);
 }
 .j-tabs button[aria-selected='false']:hover {
   background: color-mix(in srgb, currentColor 7%, transparent);
 }
-.j-copy :is(button, summary):focus-visible,
+.j-copy button:focus-visible,
 .j-finale a:focus-visible {
   outline: 3px solid #ff7a2e;
   outline-offset: 3px;
   box-shadow: 0 0 0 7px #22180b;
 }
-.j-dialog {
-  position: relative;
-  min-height: 215px;
-}
-/* Keep one earlier exchange on wide screens. On phones it stays in
-   the transcript so it never displaces a request that is already visible. */
-.j-dialog[data-upcoming='true'] .j-memory {
-  visibility: hidden;
-}
-.j-memory {
-  display: none;
-  gap: 6px;
-  min-height: 84px;
-  align-content: center;
-  padding-bottom: 8px;
-  font-size: 13px;
-  font-weight: 450;
-  line-height: 1.28;
-}
-.j-memory p {
-  margin: 0;
-  display: flex;
-  gap: 9px;
-  color: color-mix(in srgb, currentColor 90%, transparent);
-}
-.j-memory :is(img, svg) {
-  flex: none;
-  margin-top: 1px;
-  width: 16px;
-  height: 16px;
-  image-rendering: pixelated;
-}
-@media (min-width: 1100px) and (min-height: 768px) {
-  :is(#generate, #edit) .j-copy {
-    top: max(18px, 50svh - 341px);
-  }
-  :is(#generate, #edit) .j-example {
-    margin: 26px 0 8px;
-  }
-  :is(#generate, #edit) .j-dialog {
-    min-height: calc(215px + 84px);
-  }
-  .j-memory {
-    display: grid;
-  }
-}
-.j-turn {
-  display: grid;
-  gap: 10px;
-  font-size: 15px;
-  line-height: 1.4;
-  animation: j-rise 0.55s var(--j-rise) both;
-}
-.j-turn p {
-  text-wrap: balance;
-}
-.j-turn p,
 .j-history p {
   margin: 0;
 }
-.j-request,
-.j-reply {
-  padding: 13px 16px;
-  border-radius: 16px;
-  box-shadow: var(--j-shadow);
-}
-.j-request {
-  margin-left: 18px !important;
-  border-bottom-right-radius: 4px;
-  justify-self: end;
-}
-.j-reply {
-  margin-right: 15px;
-  background: var(--j-card);
-  color: var(--astrid-ink);
-  border: var(--j-edge);
-  border-top-left-radius: 4px;
-  justify-self: start;
-}
-.j-reply[aria-hidden='true'] {
-  visibility: hidden;
-}
-.j-reply strong {
-  justify-content: start;
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-.j-reply img,
 .j-agent img {
   width: 22px;
   height: 22px;
   image-rendering: pixelated;
 }
-.j-chip,
 .j-stamp {
   display: inline-flex;
   border: 1px solid currentColor;
@@ -558,56 +444,6 @@
   padding: 3px 7px;
   margin-top: 8px;
   font-size: 11px;
-}
-.j-controls {
-  position: relative;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-}
-.j-controls button:hover,
-.j-controls summary:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.j-controls details {
-  margin-left: auto;
-}
-.j-controls details[open] {
-  flex-basis: 100%;
-  background: var(--j-card);
-  color: var(--astrid-ink);
-  padding: 0 14px;
-  border: var(--j-edge);
-  border-radius: 14px;
-}
-.j-controls details p {
-  margin: 0 0 14px;
-  line-height: 1.6;
-}
-/* Conversation timing */
-.j-answer {
-  position: relative;
-  display: grid;
-  justify-items: start;
-}
-.j-thinking {
-  position: absolute;
-  top: 10px;
-  left: 8px;
-  font: 13px var(--j-mono);
-  animation: j-think calc(var(--j-reply-delay, 820ms) - 260ms) 260ms both;
-}
-/* A stepped clip-path inside the scaling activity label can stall
-   Chromium's compositor and block taps. Reveal one mono glyph at a time
-   inside the absolutely positioned label, away from the editor grid. */
-.j-thinking span {
-  display: inline-block;
-  vertical-align: bottom;
-  width: 3ch;
-  overflow: hidden;
-  white-space: nowrap;
-  animation: j-dots calc((var(--j-reply-delay, 820ms) - 260ms) / 3) steps(3, jump-start) 260ms 3;
 }
 .j-home-link {
   position: absolute;
@@ -785,110 +621,4 @@
   color: inherit;
   text-underline-offset: 4px;
   padding: 8px;
-}
-/* Name the score before the transcript opens. Keep all three controls
-   on one row, preserving their touch height on small screens. */
-#edit .j-controls {
-  column-gap: 4px;
-}
-#edit .j-controls > button,
-#edit .j-controls summary {
-  padding-inline: 4px;
-  gap: 4px;
-}
-@media (max-width: 359px) {
-  #edit .j-controls > button,
-  #edit .j-controls summary {
-    font-size: 12px;
-  }
-}
-
-/* Opt-in soundtrack inside the edit transcript */
-.j-soundtrack {
-  border-block: var(--j-edge);
-  padding: 14px 0 8px;
-  margin-bottom: 16px;
-}
-.j-soundtrack strong {
-  font-weight: 600;
-}
-.j-controls .j-soundtrack p {
-  margin: 4px 0 12px;
-}
-.j-soundtrack audio {
-  display: block;
-  width: 100%;
-  height: 44px;
-}
-.j-soundtrack .j-play-track {
-  display: flex;
-  justify-content: center;
-  width: 100%;
-  min-height: 44px;
-  border: var(--j-edge);
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--astrid-panel), var(--j-orange) 12%);
-}
-.j-soundtrack audio:not([src]),
-.j-soundtrack audio[src] + .j-play-track[data-retry='false'] {
-  display: none;
-}
-.j-soundtrack > div {
-  display: flex;
-  justify-content: space-between;
-}
-.j-soundtrack button {
-  font: 12px var(--j-mono);
-  gap: 8px;
-  flex: 1;
-}
-
-.j-soundtrack button[data-hit] {
-  color: var(--j-accent);
-  background: color-mix(in srgb, var(--astrid-panel), var(--j-orange) 18%);
-  border-radius: 22px;
-}
-.j-soundtrack button[data-hit] svg {
-  fill: currentColor;
-}
-
-.j-soundtrack .j-cuts {
-  margin-bottom: 16px;
-  padding: 3px;
-  border: var(--j-edge);
-  border-radius: 12px;
-  background: color-mix(in srgb, currentColor 5%, transparent);
-}
-.j-cuts button {
-  min-width: 0;
-  border-radius: 8px;
-  gap: 6px;
-  padding-inline: 3px;
-  font:
-    600 13px system-ui,
-    sans-serif;
-}
-.j-cuts button span {
-  font: 11px var(--j-mono);
-  white-space: nowrap;
-}
-.j-cuts button[aria-pressed='true'] {
-  background: var(--j-orange);
-  color: #24190e;
-}
-.j-cuts + strong {
-  display: block;
-  margin-bottom: 8px;
-}
-@media (max-width: 359px), (min-width: 1100px) and (max-width: 1259px) {
-  .j-cuts button {
-    flex-direction: column;
-    gap: 1px;
-  }
-}
-@media (forced-colors: active) {
-  .j-cuts button[aria-pressed='true'] {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
-  }
 }

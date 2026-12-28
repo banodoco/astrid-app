@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import {
@@ -88,10 +88,12 @@ function ExampleComposer({ active }: { active: boolean }) {
 
 export function PublicAstridScriptedConversation({
   onReady,
+  headerAction,
   onOpenVerifiedResult,
   active = true,
 }: {
   onReady?: () => void;
+  headerAction?: ReactNode;
   onOpenVerifiedResult: () => void;
   /** Host visibility hint; the static transcript preserves its scroll position across entries. */
   active?: boolean;
@@ -121,7 +123,6 @@ export function PublicAstridScriptedConversation({
     && example.verifiedResult.state === 'verified'
     ? example.resultTarget
     : null;
-  const resultIsUnavailable = verifiedResultTarget === null;
   const openVerifiedResult = useCallback(() => {
     if (!verifiedResultTarget) return;
     userSelectTimelineClip(verifiedResultTarget.clipId, { additive: false });
@@ -133,16 +134,17 @@ export function PublicAstridScriptedConversation({
       <ConversationPresentation
         items={items}
         label="Astrid"
+        headerAction={headerAction}
         avatarSrc="/astrid-mink-provisional.webp"
         scrollContainerTabIndex={0}
         footer={(
           <div className="astrid-conversation-footer">
-            <article className="astrid-example-result" aria-label={`${example.metadata.title} example result status`}>
+            <article className="astrid-example-result" aria-label={`${example.metadata.title} project`}>
               <img src={example.metadata.posterUrl} alt="" />
               <div>
                 <strong>{example.metadata.title}</strong>
                 <span>{formatPublicAstridExampleDuration(example.timelineSummary.durationSeconds)} · {formatPublicAstridExampleClipCount(example.timelineSummary.clipCount)}</span>
-                <p>{resultIsUnavailable ? 'Example result unavailable until a verified render.' : `Verified ${example.metadata.title} result available.`}</p>
+                {verifiedResultTarget && <p>Verified {example.metadata.title} result available.</p>}
                 {verifiedResultTarget && (
                   <button
                     type="button"

@@ -72,15 +72,6 @@
   border-color: currentColor;
 }
 @media (min-width: 1100px) {
-  [data-example='2'] .j-worker {
-    right: 17%;
-  }
-  [data-example='1'] .j-work {
-    width: 30%;
-  }
-  [data-example='1'] .j-worker {
-    right: 39%;
-  }
   .j-runtime b {
     white-space: nowrap;
   }
@@ -103,13 +94,13 @@
     left: 89%;
     width: 7%;
     height: 24%;
-    top: 35%;
+    top: 32.5%;
   }
   .j-model-route {
     left: 89%;
     width: 5%;
     height: 31%;
-    top: 23%;
+    top: 20%;
   }
   .j-model-route span {
     right: 45%;

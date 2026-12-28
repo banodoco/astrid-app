@@ -10,6 +10,7 @@ import './PublicAstridShell.css';
 import { JourneyContext } from './journey/JourneyContext';
 import { useJourneyDirector } from './journey/useJourneyDirector';
 import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
+import { unreadLabel, useOpeningInbox } from './journey/JourneyMessenger';
 import { useJourneyPose } from './journey/useJourneyPose';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { usePublicAstridLayoutGlide } from './usePublicAstridLayoutGlide';
@@ -157,7 +158,7 @@ function HeroSubtitle({ audience, phone, onSwitch }: { audience: ExperienceState
                 aria-label={mode === 'app' ? 'Switch to Agent' : 'Switch to App'}
               >{mode === 'app' ? 'agent-powered' : 'editor-powered'}</button>
               {mode === 'app' ? ' video editor' : ' creative agent'}
-            </span> built to unlock the artistic potential of open models.
+            </span><span className="astrid-subtitle-tail"> for open models. You and Astrid share a timeline</span>.
           </span>
         ))}
       </p>
@@ -316,6 +317,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     labelDuration: 216,
   });
   const appView = state.audience === 'app';
+  const { inbox, count, reopen } = useOpeningInbox(atHero ? state.audience : null, hasViewedAgent);
   const agentView = state.audience === 'agent';
   const playerRef = useInactiveSurface(!appView);
   const transportRef = useInactiveSurface<HTMLDivElement>(!appView);
@@ -891,6 +893,20 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                   onTimelineReady={onEditorTimelineReady}
                   onOpenVerifiedResult={openVerifiedResult}
                   preloadConversation={editorRevealed}
+                  conversationHeaderAction={agentView && reopen && (
+                    <button
+                      type="button"
+                      className="astrid-resume"
+                      aria-expanded={inbox.open}
+                      aria-controls="j-response"
+                      aria-description={unreadLabel(count)}
+                      tabIndex={inbox.open ? -1 : undefined}
+                      onClick={reopen}
+                    >
+                      All messages
+                      {count > 0 && <span aria-hidden="true">{count}</span>}
+                    </button>
+                  )}
                   conversationActive={visualActive && atHero && agentView && editorRevealed}
                 />
                 <EditorChunkReady attempt={editorAttempt} active={visualActive} onReady={onEditorChunkReady} />
@@ -945,16 +961,18 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             {appView && editorRevealed && (
               <button
                 className="astrid-agent-launcher"
-                aria-hidden={!appView}
-                disabled={!appView}
                 type="button"
                 data-astrid-agent-launcher
-                aria-label={hasViewedAgent ? 'Open Agent' : 'Open Agent — 1 conversation'}
-                title="Open Agent conversation"
-                onClick={() => updateState({ audience: 'agent' })}
+                aria-label={reopen ? 'Open conversation' : hasViewedAgent ? 'Open Agent' : 'Open Agent — 1 conversation'}
+                aria-description={reopen ? unreadLabel(count) : undefined}
+                aria-controls={reopen ? 'j-response' : undefined}
+                aria-expanded={reopen ? inbox.open : undefined}
+                tabIndex={inbox.open ? -1 : undefined}
+                title={reopen ? 'Open conversation' : 'Open Agent conversation'}
+                onClick={reopen ?? (() => updateState({ audience: 'agent' }))}
               >
                 <img src="/astrid-mink-provisional.webp" alt="" />
-                {!hasViewedAgent && <span aria-hidden="true">1</span>}
+                {count > 0 && <span aria-hidden="true">{count}</span>}
               </button>
             )}
 
@@ -971,7 +989,14 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         </section>
         {atHero && <a className="j-discover" href="#extend">Explore the editor <span aria-hidden="true">↓</span></a>}
       </section>
-      <JourneyStory director={journey} ready={journeyReady} retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined} />
+      <JourneyStory
+        director={journey}
+        ready={journeyReady}
+        retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined}
+        inbox={inbox}
+        agentSeen={hasViewedAgent}
+        onAgentRead={setHasViewedAgent}
+      />
       </div>
       <JourneyFinale onOpenVision={onOpenVision} copyRef={finaleCopyRef} />
       </JourneyContext.Provider>

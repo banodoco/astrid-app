@@ -167,19 +167,17 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
       <Readouts step={d.readyStep} />
       <div className="j-lakes">
         <div className="j-route">
+          <span>Lake at dawn</span>
+          <i />
           <span>
-            <Monitor size={15} />
-            Local · Flux · ComfyUI
+            {d.readyStep < 2
+              ? d.readyStep === 0
+                ? 'Five wide stills'
+                : 'Five portrait stills'
+              : d.readyStep < 7
+                ? 'Animating takes'
+                : '5 takes in Source'}
           </span>
-          {d.step >= 2 && (
-            <>
-              <i />
-              <span>
-                <Cloud size={16} />
-                Cloud · Wan · Wan2GP
-              </span>
-            </>
-          )}
         </div>
         <div className="j-film">
           {shots.map(({ id, wide, portrait }, i) => (

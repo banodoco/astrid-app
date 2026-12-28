@@ -44,17 +44,8 @@ export function waveformPath({ count, x, y, spacing, amplitude, snap }: WaveGeom
   }).join('');
 }
 
-// Variations after the main edit. Each value drives both the snapshot and
-// the visible annotations. The last mix restores the finished edit.
-export const ambientMixes = [
-  { volume: 0.4, fade: 1.5, dwell: 10500 },
-  { volume: 0.6, fade: 1.5, dwell: 9300 },
-  { volume: 0.75, fade: 1.5, dwell: 11200 },
-  { volume: 0.75, fade: 0.75, dwell: 10200 },
-  { volume: 0.75, fade: 2, dwell: 9600 },
-  { volume: 0.6, fade: 1.5, dwell: 12100 },
-] as const;
-
+// The last decision belongs to the editor. The music level and crossfade
+// stay put while the last second of picture is extended.
 export function mixAt(step: number) {
-  return ambientMixes[step - 7] ?? { volume: step < 4 ? 1 : 0.6, fade: 1.5 };
+  return { volume: step < 4 ? 1 : 0.6, fade: 1.5 };
 }

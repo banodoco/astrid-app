@@ -15,14 +15,22 @@ import './journeyTimeline.css';
 
 // Precomputed from the registered track. Rendering the bars as one strip
 // keeps them legible while the real editor scales between chapters.
-function waveformStrip() {
-  const bars = waveformPath({ count: 280, x: 1, y: 30, spacing: 3, amplitude: 26, snap: true });
-  const ticks = JOURNEY_DOWNBEATS.map((t) => `M${30 * t} 0v60m-6 -60h12l-6 10z`).join('');
+function strip(path: string) {
   const illustration = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 60" preserveAspectRatio="none">
-  <path d="${bars}" stroke="#f47738" stroke-width="2"/>
-  <path d="${ticks}" stroke="#ff5c0b" fill="#ff5c0b" stroke-width="2" vector-effect="non-scaling-stroke"/>
+  ${path}
 </svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(illustration)}")`;
+}
+
+function waveformStrips() {
+  const bars = waveformPath({ count: 280, x: 1, y: 30, spacing: 3, amplitude: 26, snap: true });
+  const ticks = JOURNEY_DOWNBEATS.map((t) => `M${30 * t} 0v60m-6 -60h12l-6 10z`).join('');
+  return {
+    sound: strip(`<path d="${bars}" stroke="#f47738" stroke-width="2"/>`),
+    beats: strip(
+      `<path d="${ticks}" stroke="#ff5c0b" fill="#ff5c0b" stroke-width="2" vector-effect="non-scaling-stroke"/>`,
+    ),
+  };
 }
 
 type Session = ReturnType<typeof createJourneySession>;
@@ -82,7 +90,9 @@ export function JourneyPublisher({ session }: { session: Session }) {
     refit.current = fit;
     fit();
     // Read the original position and dimensions before invalidating row styles.
-    scroller.style.setProperty('--journey-waveform', waveformStrip());
+    const { sound, beats } = waveformStrips();
+    scroller.style.setProperty('--journey-waveform', sound);
+    scroller.style.setProperty('--journey-downbeats', beats);
     // On mobile WebKit the new viewport and the row's final bounds can
     // arrive in separate layout passes, especially on rotation.
     let frame = 0;
@@ -104,6 +114,7 @@ export function JourneyPublisher({ session }: { session: Session }) {
       zoom.current.setScaleWidth(original);
       scroller.scrollLeft = left;
       scroller.style.removeProperty('--journey-waveform');
+      scroller.style.removeProperty('--journey-downbeats');
     };
   }, [loaded, inJourney]);
   return (

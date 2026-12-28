@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JourneyStage, JourneyStory } from './Journey';
+import { useOpeningInbox } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
 
 function frame(section: Director['section'], state: Partial<Director> = {}): Director {
@@ -15,8 +16,8 @@ function frame(section: Director['section'], state: Partial<Director> = {}): Dir
     step: 0,
     readyStep: state.step ?? 0,
     reading: false,
-    repeatingMix: false,
     take: 0,
+    sends: 0,
     select: vi.fn(),
     focusChapter: vi.fn(),
     compareEdit: vi.fn(),
@@ -45,7 +46,7 @@ describe('changing illustrations', () => {
     expect(next).toHaveFocus();
     expect(next).toHaveAttribute('href', '#edit');
     expect(view.container.querySelector('#generate .j-eyebrow')).toHaveTextContent('03 / Generate anywhere');
-    expect(view.getByRole('heading', { name: 'Open models, without the setup pain.' })).toBeVisible();
+    expect(view.getByRole('heading', { name: 'One scene. Five takes.' })).toBeVisible();
   });
 
   it('records a departure only for plain chapter activations and leaves the link native', () => {
@@ -91,6 +92,15 @@ describe('changing illustrations', () => {
     expect(view.getByRole('tabpanel', { name: 'Beat-sync' })).toHaveAttribute('aria-live', 'off');
   });
 
+  it('holds the selected example as its tabs scroll out alongside the next chapter', () => {
+    const view = render(<JourneyStory director={frame(2, { step: 1, playing: false })} />);
+    const beat = view.getByRole('tab', { name: 'Beat-sync' });
+    for (const n of [3, 4, 5] as const) {
+      view.rerender(<JourneyStory director={frame(n)} />);
+      expect(beat).toHaveAttribute('aria-selected', 'true');
+    }
+  });
+
   it('keeps the active tab and the same thread while the phone returns home', () => {
     const view = render(<JourneyStory director={frame(2, { step: 2, playing: false, settled: true })} />);
     const request = view.container.querySelector('.j-exchange:last-child .j-prompt');
@@ -109,7 +119,7 @@ describe('changing illustrations', () => {
   it('keeps a minimized conversation minimized across examples and gives Escape a return target', () => {
     const view = render(<JourneyStory director={frame(2)} />);
     const header = view.getByRole('button', { name: 'Minimize conversation' });
-    const panel = view.getByRole('tabpanel');
+    const panel = view.getByRole('log');
     panel.focus();
     fireEvent.keyDown(panel, { key: 'Escape' });
     expect(header).toHaveFocus();
@@ -123,6 +133,192 @@ describe('changing illustrations', () => {
     expect(panel).not.toHaveAttribute('inert');
     expect(panel).toHaveTextContent('Use Flux on my GPU');
     expect(view.queryByText(/Replay|Pause|Transcript|Scripted demo|Simulated result/)).toBeNull();
+  });
+
+  describe('the pocket conversation', () => {
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    });
+
+    it('counts the first response to each request once even during a quick swipe', () => {
+      const read = vi.fn();
+      const page = (section: Director['section'], step = 0, playing = true) => (
+        <JourneyStory director={frame(section, { step, playing })} onAgentRead={read} />
+      );
+      const { getByRole, container, rerender } = render(page(2));
+      const button = getByRole('button', { name: 'Open conversation' });
+      const badge = () => container.querySelector('.j-unread')?.textContent;
+      const thread = container.querySelector('.j-thread');
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      expect(thread).toHaveAttribute('inert');
+      const result = getByRole('tabpanel', { name: '3D view' });
+      expect(result).not.toHaveAttribute('inert');
+      expect(result).toHaveTextContent('Panels · Here are all three shots in timeline order.');
+      expect(getByRole('tab', { name: '3D view' })).toHaveAttribute('aria-controls', result.id);
+      expect(button).toHaveAttribute('aria-controls', thread?.id);
+      expect(button).toHaveAttribute('aria-description', '2 unread messages');
+      expect(badge()).toBe('2');
+      expect(thread).toHaveTextContent('Building the view');
+      act(() => vi.advanceTimersByTime(2520));
+      expect(thread).toHaveTextContent('Here are all three shots');
+      expect(badge()).toBe('2');
+      rerender(page(3));
+      expect(badge()).toBe('3');
+      act(() => vi.advanceTimersByTime(2500));
+      rerender(page(2, 1, false));
+      act(() => vi.advanceTimersByTime(4000));
+      expect(thread).not.toHaveTextContent('Here are five wide shots');
+      expect(button).toHaveAttribute('aria-description', '4 unread messages');
+      expect(read).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      expect(read).toHaveBeenCalledWith(true);
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+      expect(getByRole('log')).toBe(thread);
+      expect(badge()).toBeUndefined();
+      expect(button).not.toHaveAttribute('aria-description');
+      fireEvent.click(button);
+      rerender(page(2, 0, false));
+      expect(badge()).toBeUndefined();
+      rerender(page(4, 6, false));
+      expect(badge()).toBe('1');
+      rerender(page(2, 1, false));
+      rerender(page(4, 6, false));
+      expect(badge()).toBe('1');
+    });
+
+    it('reopens the same unread history over the first screen and silences parked typing indicators', () => {
+      function Opening({ chapter }: { chapter: Director['section'] }) {
+        const { count, reopen, inbox } = useOpeningInbox(chapter === 1 ? 'app' : null, false);
+        return (
+          <main className="astrid-public-site" data-audience="app">
+            <button type="button" data-astrid-agent-launcher onClick={reopen}>
+              {count}
+            </button>
+            <JourneyStory director={frame(chapter)} inbox={inbox} />
+          </main>
+        );
+      }
+      const { rerender, container, getByRole } = render(<Opening chapter={1} />);
+      const button = getByRole('button', { name: '1' });
+      const thread = container.querySelector('.j-thread');
+      rerender(<Opening chapter={2} />);
+      rerender(<Opening chapter={3} />);
+      expect(thread?.querySelectorAll('.j-pulse')).toHaveLength(1);
+      rerender(<Opening chapter={1} />);
+      expect(button).toHaveTextContent('3');
+      fireEvent.click(button);
+      expect(getByRole('log')).toBe(thread);
+      expect(thread?.querySelector('.j-pulse')).toBeNull();
+      expect(thread?.querySelector('.j-exchange[data-current=true]')).toHaveTextContent('Making five stills');
+      expect(button).toHaveTextContent('0');
+      const header = getByRole('button', { name: 'Minimize conversation' });
+      expect(header).toHaveFocus();
+      fireEvent.keyDown(header, { key: 'Escape' });
+      expect(button).toHaveFocus();
+      expect(thread).toHaveAttribute('inert');
+      fireEvent.click(button);
+      rerender(<Opening chapter={3} />);
+      expect(header).toHaveAttribute('aria-expanded', 'true');
+      act(() => vi.advanceTimersByTime(2700));
+      expect(thread?.querySelectorAll('.j-exchange')).toHaveLength(3);
+      expect(thread?.querySelector('.j-exchange[data-current=true]')).toHaveTextContent(
+        'Here are five wide shots',
+      );
+    });
+
+    it('keeps quick reversals in order and excludes editor failures from unread replies', () => {
+      const view = (chapter: Director['section'], ready = true) => (
+        <JourneyStory director={frame(chapter)} ready={ready} />
+      );
+      const { rerender, container } = render(view(1));
+      const badge = () => container.querySelector('.j-unread')?.textContent;
+      expect(badge()).toBe('1');
+      rerender(view(2, false));
+      expect(badge()).toBe('1');
+      rerender(view(2));
+      expect(badge()).toBe('2');
+      rerender(view(3));
+      expect(badge()).toBe('3');
+      rerender(view(4));
+      expect(badge()).toBe('4');
+      const earlier = container.querySelectorAll('.j-prompt');
+      rerender(view(3));
+      act(() => vi.advanceTimersByTime(2700));
+      expect(badge()).toBe('4');
+      expect(container.querySelectorAll('.j-prompt')[2]).toBe(earlier[2]);
+      expect(container.querySelector('.j-exchange[data-current=true]')).toHaveTextContent(
+        'Here are five wide shots',
+      );
+      rerender(view(2));
+      rerender(view(1));
+      rerender(view(2));
+      expect(badge()).toBe('4');
+      expect(container.querySelectorAll('.j-exchange')).toHaveLength(4);
+    });
+
+    it('distinguishes an accepted send from swiping, restoring and replaying', () => {
+      const page = (section: Director['section'], take: number, sends: number) => (
+        <JourneyStory director={frame(section, { take, sends })} agentSeen />
+      );
+      const { getByRole, container, rerender } = render(page(2, 0, 0));
+      const button = getByRole('button', { name: 'Open conversation' });
+      expect(container.querySelector('.j-unread')).toHaveTextContent('1');
+      rerender(page(2, 1, 0));
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      rerender(page(1, 1, 0));
+      rerender(page(2, 2, 1));
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(button);
+      rerender(page(1, 2, 1));
+      rerender(page(2, 3, 1));
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      rerender(page(2, 4, 2));
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('keeps a pending edit parked in Vision and does not invent an unread edit on direct entry', () => {
+      const page = (section: Director['section']) => (
+        <JourneyStory director={frame(section, { step: section === 5 ? 6 : 3 })} agentSeen />
+      );
+      const { container, rerender } = render(page(5));
+      const unread = () => container.querySelector('.j-unread');
+      expect(unread()).toBeNull();
+      expect(container.querySelectorAll('.j-exchange')).toHaveLength(1);
+      rerender(page(4));
+      act(() => vi.advanceTimersByTime(1900));
+      rerender(page(5));
+      act(() => vi.advanceTimersByTime(5000));
+      expect(unread()).toHaveTextContent('1');
+      rerender(page(4));
+      act(() => vi.advanceTimersByTime(99));
+      expect(container.querySelector('.j-thread')).toHaveTextContent('Lining up the cuts');
+      act(() => vi.advanceTimersByTime(1));
+      expect(container.querySelector('.j-thread')).toHaveTextContent('Every cut lands on a beat');
+      expect(unread()).toHaveTextContent('1');
+    });
+
+    it('uses the screen default until a reader chooses, then respects their choice on resize', () => {
+      const media = Object.assign(new EventTarget(), { matches: true });
+      vi.stubGlobal('matchMedia', () => media);
+      const resize = (matches: boolean) =>
+        act(() => {
+          media.matches = matches;
+          media.dispatchEvent(new Event('change'));
+        });
+      const { getByRole } = render(<JourneyStory director={frame(2)} />);
+      const header = getByRole('button', { name: 'Open conversation' });
+      resize(false);
+      expect(header).toHaveAttribute('aria-expanded', 'true');
+      resize(true);
+      expect(header).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(header);
+      resize(false);
+      resize(true);
+      expect(header).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(header);
+      resize(false);
+      expect(header).toHaveAttribute('aria-expanded', 'false');
+    });
   });
 
   describe('switching examples', () => {
@@ -253,12 +449,13 @@ describe('changing illustrations', () => {
     rerender(view(4));
     act(() => vi.advanceTimersByTime(6000));
     expect(thread).not.toHaveTextContent('Here are five wide shots.');
-    expect(thread).not.toHaveTextContent('Use Flux');
+    expect(thread).toHaveTextContent('Use Flux');
+    expect(thread?.querySelectorAll('.j-pulse')).toHaveLength(1);
     expect(thread).toHaveTextContent('Close the gap');
     rerender(view(2, 1));
-    expect(thread).not.toHaveTextContent('Close the gap');
-    expect(prompts()).toHaveLength(3);
-    expect(new Set(prompts()).size).toBe(3);
+    expect(thread).toHaveTextContent('Close the gap');
+    expect(prompts()).toHaveLength(5);
+    expect(new Set(prompts()).size).toBe(5);
   });
 
   it('keeps the same request through retry and waits for the editor before starting the reply clock', () => {
@@ -434,14 +631,31 @@ describe('changing illustrations', () => {
     expect(container.querySelector('.j-pointer')).not.toBe(pointer);
   });
 
-  it('continues the last four edits when the mix repeats', () => {
-    const { container, rerender } = render(<JourneyStage director={frame(4, { step: 12 })} />);
+  it('holds the human decision and last reply when the edit settles', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const scene = (step: number) => {
+      const d = frame(4, { step, settled: true });
+      return (
+        <>
+          <JourneyStory director={d} />
+          <JourneyStage director={d} />
+        </>
+      );
+    };
+    const { container, rerender } = render(scene(5));
     const rows = () => Array.from(container.querySelectorAll('.j-history p'), (p) => p.textContent);
-    const before = rows();
-    rerender(<JourneyStage director={frame(4, { step: 7, repeatingMix: true })} />);
-    expect(rows()).toEqual([...before.slice(-3), 'Astrid · lowered the music']);
-    rerender(<JourneyStage director={frame(4, { step: 7 })} />);
-    expect(rows().at(-2)).toBe('You · extended A quiet finish');
+    act(() => vi.advanceTimersByTime(900));
+    const replies = container.querySelectorAll('.j-exchange');
+    const count = container.querySelector('.j-unread')?.textContent;
+    rerender(scene(6));
+    expect(rows().at(-1)).toBe('Astrid · slowed Passing shapes');
+    act(() => vi.advanceTimersByTime(600));
+    expect(rows().at(-1)).toBe('You · extended A quiet finish');
+    act(() => vi.advanceTimersByTime(90000));
+    expect(rows().slice(-2)).toEqual(['Astrid · slowed Passing shapes', 'You · extended A quiet finish']);
+    expect(container.querySelectorAll('.j-exchange')).toHaveLength(replies.length);
+    expect(container.querySelector('.j-unread')?.textContent).toBe(count);
+    expect(container.querySelector('.j-edit-actors[data-reduced=true]')).toBeNull();
   });
 
   it('folds the same tray closed but stops its player on the first frame', () => {

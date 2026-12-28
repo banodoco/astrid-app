@@ -134,9 +134,10 @@
     content: '';
     position: absolute;
     inset: 1px;
-    z-index: 11;
+    z-index: 13;
+    pointer-events: none;
     border-radius: 6px;
-    background: var(--astrid-panel);
+    background: var(--journey-downbeats) center / 100% 100% no-repeat;
   }
   [data-action-id='music']::after {
     inset: 1px;
@@ -160,12 +161,40 @@
   }
 }
 
+/* A beat becomes visible in the score at the instant its flag is planted
+   in the tool. Use the actual card, which can be a beat behind the tab
+   while it closes. Later chapters retain the finished timing marks. */
+.astrid-public-site[data-journey='2']:not(:has(.j-stack[data-example='1'])) [data-action-id='music']::before {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey='2']:where(
+      :has(.j-illustration[data-live='true'] .j-stack[data-example='1'])
+    )
+    [data-action-id='music']::before {
+    animation: j-find-beats var(--scan-duration) linear var(--scan-start) backwards;
+  }
+  .astrid-public-site[data-journey='2'][data-journey-paused='true'] [data-action-id='music']::before {
+    animation-play-state: paused;
+  }
+}
+@keyframes j-find-beats {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
 /* The strip follows the same mix as the published music clip. */
+:is([data-journey='4'], [data-journey='5']) [data-action-id='music']::before,
 :is([data-journey='4'], [data-journey='5']) [data-action-id='music']::after {
   transition: scale 480ms var(--j-ease);
   scale: 1 var(--j-volume, 1);
 }
 @media (prefers-reduced-motion: reduce) {
+  :is([data-journey='4'], [data-journey='5']) [data-action-id='music']::before,
   :is([data-journey='4'], [data-journey='5']) [data-action-id='music']::after {
     transition: none;
   }
@@ -217,5 +246,96 @@
     .astrid-timeline-surface:not([data-journey-origin])
     [data-action-id|='light-study']::after {
     transition: --j-visible-fit 1080ms var(--j-ease) var(--astrid-surface-stagger, 0ms);
+  }
+}
+
+/* In the second scene the timeline contains exactly two tracks. Give
+   the picture and sound their own full rows, even at the steepest angle.
+   The time ruler and clip captions return with the close-up. */
+.astrid-public-site[data-journey='2'] .astrid-timeline-surface:has([data-journey-timeline='2']) {
+  min-height: calc(2 * var(--j-row-height, 52px) + 8px);
+  max-height: calc(2 * var(--j-row-height, 52px) + 8px);
+  [data-testid='timeline-playhead'],
+  .clip-action > *,
+  .timeline-scroll .truncate {
+    visibility: hidden;
+  }
+  [data-testid='timeline-ruler'] {
+    display: none;
+  }
+  .timeline-scroll .z-20 > .group {
+    justify-content: center;
+    height: 100%;
+  }
+  .timeline-scroll .z-20 > .group > .truncate {
+    display: none;
+  }
+  .timeline-scroll .z-20 svg {
+    width: 22px;
+    height: 22px;
+  }
+  [data-action-id|='light-study']::after {
+    bottom: 2px;
+    border-radius: 6px;
+    background: var(--still) center / auto 100% no-repeat #f8f5ee;
+  }
+}
+
+/* Compact track headers work best with one complete icon for the
+   picture and sound rows. The third row is always labelled Source. */
+.astrid-public-site[data-journey]:not([data-journey='1'])
+  .astrid-timeline-surface
+  [data-action-id='music']
+  .clip-action
+  > * {
+  visibility: hidden;
+}
+@media (width < 1100px) {
+  .astrid-public-site:is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+    .astrid-timeline-surface {
+    .timeline-scroll .z-20 > .group {
+      justify-content: center;
+      height: 100%;
+      padding: 0;
+      gap: 0;
+      > .truncate {
+        display: none;
+      }
+    }
+    .timeline-scroll .z-20 > .group > span:first-of-type {
+      scale: 1 calc(1 / clamp(0.55, var(--j-strip-fit, 1), 1.6));
+    }
+  }
+}
+@media (width<1100px) and (height<550px) and (aspect-ratio>1.16) {
+  .astrid-public-site[data-journey]:not([data-journey='1'])
+    .astrid-timeline-surface
+    [data-action-id|='lake']::after {
+    color: transparent;
+    text-shadow: none;
+    background: var(--j-shot) center / cover no-repeat;
+  }
+  .astrid-public-site[data-journey='3'] .astrid-timeline-surface:has([data-journey-timeline='3']) {
+    min-height: calc(3 * var(--j-row-height, 52px) + 10px);
+    max-height: calc(3 * var(--j-row-height, 52px) + 10px);
+    [data-testid='timeline-ruler'] {
+      display: none;
+    }
+    [data-action-id] .clip-action > * {
+      visibility: hidden;
+    }
+    [data-action-id|='light-study']::after {
+      bottom: 2px;
+      border-radius: 6px;
+      background: var(--still) center / auto 100% no-repeat #f8f5ee;
+    }
+  }
+  .astrid-public-site:is([data-journey='4'], [data-journey='5'])
+    .astrid-timeline-surface:has([data-journey-timeline]) {
+    [data-testid='timeline-ruler-labels'] > div > span,
+    [data-action-id|='light-study'] .truncate {
+      scale: clamp(0.65, var(--j-strip-fit, 1), 1) 1.3;
+      transform-origin: left bottom;
+    }
   }
 }

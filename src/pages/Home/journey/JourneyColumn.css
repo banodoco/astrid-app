@@ -1,10 +1,39 @@
-/* The two sides share a document, not a scroll animation. The left column
-   starts with the existing hero. Only the editor spans both grid rows. */
+/* The existing hero starts the left column. Only the editor spans both grid rows. */
 .j-intro {
   display: contents;
 }
 
 @media (min-width: 1100px) {
+  /* The tool, Source and Edit share a lower edge at 97% of the stage.
+     Let the conversation cover 18px of that edge. Keep its extra height
+     outside the picture, with the same margin above and below the pair. */
+  .astrid-public-site[data-journey] {
+    --j-envelope: clamp(134px, 24.5svh, 244px);
+    --j-scene: min(680px, 100svh - var(--j-envelope) - 13px);
+    --j-margin: calc((100svh - 0.97 * var(--j-scene) - var(--j-envelope) + 18px) / 2);
+    --j-inset: 0px;
+  }
+  .j-stage {
+    height: var(--j-scene);
+    inset: calc(var(--j-hero-overflow, 0px) + var(--j-margin) - max(20px, 50svh - 340px)) 0 auto;
+  }
+  @media (height < 640px) {
+    .astrid-public-site[data-journey] {
+      /* Short screens centre a narrower stage within the right column. */
+      --j-inset: max(0px, (min(100% - 360px, 952px) - max(190svh, 630px)) / 2);
+    }
+    .j-stage {
+      width: clamp(630px, 190svh, 100%);
+      margin-inline: auto;
+    }
+  }
+  @media (height < 520px) {
+    .astrid-public-site[data-journey] {
+      --j-scene: calc(100svh - 40px);
+      --j-margin: 13px;
+    }
+  }
+
   .j-track {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -53,18 +82,29 @@
   }
 
   .j-story .j-chapter {
-    min-height: max(460px, min(84svh, 900px));
+    min-height: max(460px, 84svh);
     display: flow-root;
   }
 
   .j-story .j-chapter:last-of-type {
-    min-height: 120svh;
+    min-height: 108svh;
   }
 
   .j-story .j-chapter .j-copy {
     position: relative;
     top: auto;
     padding-block: clamp(32px, 9svh, 96px) 48px;
+  }
+
+  .j-copy h2 em {
+    display: block;
+    font-style: italic;
+  }
+
+  .j-stage .j-edit .j-caption {
+    top: calc(97% + 13px);
+    left: 1%;
+    right: auto;
   }
 
   .j-story .j-tabs {

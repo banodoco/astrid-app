@@ -140,6 +140,23 @@
     }
   }
 
+  .astrid-public-site[data-journey='2'][data-journey-from='1']
+    .astrid-landing-grid:not([data-journey-refit])
+    .astrid-player-surface
+    > div {
+    --j-pull-player: 850ms cubic-bezier(0.39, 0, 0.18, 1);
+    transition:
+      scale var(--j-pull-player),
+      transform var(--j-pull-player);
+  }
+  .astrid-public-site[data-journey='1'][data-journey-from='2'] .astrid-player-surface > div {
+    --j-reset-player: var(--astrid-surface-duration, 720ms) var(--astrid-surface-ease)
+      var(--astrid-surface-start);
+    transition:
+      scale var(--j-reset-player),
+      transform var(--j-reset-player);
+  }
+
   /* First retract the lines, then take the cards back towards their anchor.
      Leave their measured layout boxes in place. On return the existing SVG
      tip tracker follows the pathLength=1 stroke back out to the live panel. */
@@ -240,7 +257,7 @@
     --pull-wire: 1;
     --pull-pin: 0;
     --pull-away: 295ms var(--j-ease);
-    --pull-brand: 180ms ease-in;
+    --pull-brand: 325ms cubic-bezier(0.52, 0, 0.21, 1);
     --pull-label: 185ms var(--j-ease);
     --pull-line: 110ms ease-in;
     --pull-hide: 200ms;
@@ -255,7 +272,7 @@
      the editor's edge, just as a one-chapter swipe does. */
   .astrid-public-site[data-journey='1'][data-journey-from] {
     --pull-away: 460ms var(--j-rise) 210ms;
-    --pull-brand: 295ms var(--j-rise) 185ms;
+    --pull-brand: 355ms var(--j-rise) 140ms;
     --pull-label: 270ms var(--j-rise) 480ms;
     --pull-line: 160ms ease-out 570ms;
     --pull-hide: 0ms;
@@ -377,7 +394,9 @@
     }
     .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface > div,
     .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface::after {
-      transition: scale var(--pull-time);
+      transition:
+        scale var(--pull-time),
+        transform var(--pull-time);
     }
     .j-stage .j-stack .j-agent {
       /* Match the centre of the live chat under this skewed plate. */
@@ -437,21 +456,10 @@
      that touches the editor. Transitioning the geometry lets it reverse. */
   .astrid-public-site:is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
     #extend {
-    --off: calc(-1 * (var(--j-safe-top) + var(--j-head) + 10px));
     .j-copy {
       opacity: 1;
       transition: none;
       translate: none;
-    }
-    .j-controls :is(button, summary) {
-      animation: none;
-    }
-    :is(.j-controls, .j-example) {
-      animation: none;
-      transition: translate 335ms var(--j-rise) 190ms;
-      @starting-style {
-        translate: 0 var(--off);
-      }
     }
     .j-tabs {
       animation: none;
@@ -461,72 +469,17 @@
         scale: 0.96 0;
       }
     }
-    .j-request {
-      transform-origin: right bottom;
-      animation: none;
-      transition: scale 310ms var(--j-rise) var(--send, 0ms);
-      @starting-style {
-        scale: 0;
-      }
-    }
-    .j-answer {
-      transform-origin: left top;
-    }
-    .j-answer .j-reply[aria-hidden='false'] {
-      transform-origin: left top;
-      animation: j-pull-receive 305ms var(--j-rise) var(--reply, 140ms) backwards;
-    }
-    .j-thinking {
-      --span: calc(var(--j-reply-delay, 2520ms) - 625ms);
-      transform-origin: left center;
-      animation: j-pull-working var(--span) ease 625ms both;
-    }
-    .j-thinking span {
-      animation-duration: calc(var(--span) / 3);
-      animation-delay: 625ms;
-    }
-    .j-waiting {
-      animation: j-pull-receive 220ms var(--j-rise) 625ms backwards;
-    }
   }
-  .astrid-public-site[data-journey='2'][data-journey-from='1'][data-journey-settled='false'] #extend {
-    --send: 325ms;
-    [data-speaking='false'] .j-reply {
-      --reply: 685ms;
-    }
-  }
-  /* A paused tab change is still. Focused controls must always be visible
-     and a translated toolbar must never contain the open transcript. */
-  .astrid-public-site[data-journey] #extend :is(.j-controls, .j-tabs):focus-within,
-  .astrid-public-site[data-journey] #extend .j-controls:has(details[open]),
-  .astrid-public-site[data-journey='2'] #extend [data-still='true'] .j-request {
+  /* Make keyboard focus visible even during the tab entrance. */
+  .astrid-public-site[data-journey] #extend .j-tabs:focus-within {
     transition: none;
-  }
-
-  #extend[data-held] {
-    --j-reply-delay: 2520ms;
-  }
-  #extend[data-held='1'] {
-    --j-reply-delay: 2760ms;
-  }
-  #extend[data-held='2'] {
-    --j-reply-delay: 2810ms;
-  }
-  #extend[data-held] [data-speaking='false'] .j-reply {
-    --reply: 460ms;
   }
   /* Fold back the tab that was visible, even after the clock resets. */
   .astrid-public-site[data-journey='1'][data-journey-from='2'] #extend[data-held] .j-copy {
-    > :is(.j-dialog, .j-controls, .j-example, .j-tabs) {
+    > .j-tabs {
       visibility: visible;
     }
-    :is(.j-controls, .j-example) {
-      transition: translate 165ms ease-in;
-      translate: 0 var(--off);
-    }
-    .j-tabs,
-    .j-answer,
-    .j-request {
+    .j-tabs {
       transition: scale 160ms ease-in;
       scale: 0;
     }
@@ -546,16 +499,16 @@
         visibility: hidden;
       }
     }
-    .j-prompt[data-sent] {
+    .j-messenger[data-open='true'] .j-prompt[data-sent] {
       visibility: hidden;
     }
-    .j-prompt.j-sending {
+    .j-messenger[data-open='true'] .j-prompt.j-sending {
       position: absolute;
       pointer-events: none;
       margin: 0;
       z-index: 1;
       font-size: var(--chat-size);
-      line-height: 1.25;
+      line-height: 1.33;
       letter-spacing: -0.012em;
       transition: none;
       transform-origin: center;
@@ -615,107 +568,6 @@
     box-shadow:
       0 0 0 0 var(--astrid-panel),
       0 4px 12px #51210010;
-  }
-}
-@keyframes j-pull-working {
-  0%,
-  100% {
-    scale: 0;
-  }
-  10%,
-  92% {
-    scale: 1;
-  }
-}
-@keyframes j-pull-receive {
-  from {
-    scale: 0;
-  }
-}
-
-/* The pending line and the reply share a baseline. Keep the same animation
-   targets through rotation so a paused answer stays with its picture. */
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
-  @supports (grid-template-rows: subgrid) {
-    .astrid-public-site[data-journey] :is(#extend, #generate) .j-dialog .j-answer {
-      --acknowledge: 200ms;
-
-      /* The reply sizes both rows, including a wrapped answer on a small
-         phone. Position work in progress on its first line of text. */
-      &:has(> .j-thinking) {
-        align-content: center;
-        grid-template-rows: auto auto;
-        row-gap: 2px;
-      }
-      &:has(> .j-thinking) .j-reply {
-        grid-area: 1 / 1 / 3 / 2;
-        grid-template-rows: subgrid;
-        align-self: stretch;
-      }
-      .j-thinking {
-        position: static;
-        grid-area: 2 / 1;
-        align-self: start;
-        margin-left: var(--j-mink-space);
-        line-height: calc(1.28 * var(--j-words));
-        --span: calc(var(--j-reply-delay, 2520ms) - var(--acknowledge) - 35ms);
-        animation: j-pending-line var(--span) linear var(--acknowledge) both;
-      }
-      .j-thinking span {
-        animation-duration: calc(var(--span) / 3);
-        animation-delay: var(--acknowledge);
-      }
-      /* The cloud delivery keeps its single speaker through all five prints. */
-      .j-reply[aria-hidden='false'][data-wait='false'][data-delivered='false'] {
-        animation: none;
-        /* A transformed strong becomes the mascot’s containing block.
-           Retain that box before, during and after its movement. */
-        strong {
-          position: relative;
-          transform-origin: calc(-1 * var(--j-mink-space)) center;
-          img {
-            left: calc(-1 * var(--j-mink-space));
-          }
-          animation: j-answer-ink 220ms ease-out var(--acknowledge) backwards;
-        }
-        :is(p, .j-chip) {
-          transform-origin: left center;
-          animation: j-answer-ink 240ms ease-out var(--reply, 140ms) backwards;
-        }
-      }
-    }
-    /* Leave room for the first pull. Subsequent tabs acknowledge promptly. */
-    .astrid-public-site[data-journey='2'][data-journey-from='1'][data-journey-step='0']
-      #extend
-      .j-dialog
-      .j-answer {
-      --acknowledge: 625ms;
-    }
-    /* A deliberate selection opens the finished result, without a wait state. */
-    .astrid-public-site[data-journey] :is(#extend, #generate) .j-dialog[data-speaking='false'] .j-reply {
-      --acknowledge: var(--reply, 140ms);
-    }
-  }
-}
-@keyframes j-pending-line {
-  0%,
-  100% {
-    visibility: hidden;
-    translate: 0 -3px;
-    scale: 0.96 0;
-  }
-  9%,
-  91% {
-    visibility: visible;
-    translate: 0;
-    scale: 1;
-  }
-}
-@keyframes j-answer-ink {
-  from {
-    visibility: hidden;
-    translate: 0 3px;
-    scale: 0.96 0.16;
   }
 }
 

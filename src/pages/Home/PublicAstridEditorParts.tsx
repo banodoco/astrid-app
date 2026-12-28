@@ -63,7 +63,7 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   const {resolvedConfig} = useTimelineEditorData();
   const {currentTime, previewRef, playerContainerRef, onPreviewTimeUpdate} = useTimelinePlaybackContext();
   // Keep the paused player on its last hero frame while the same editor
-  // adopts the illustrated edits. Only the transcript can play their score.
+  // adopts the illustrated edits. The waveform needs no audio request.
   const hero = useRef(resolvedConfig);
   const hasSeparateSoundtrack = resolvedConfig?.clips.some((clip) => {
     const hash = clip.asset && example.precomputedAudioWaveformAssetHashes?.[clip.asset];

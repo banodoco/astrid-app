@@ -45,8 +45,7 @@
       outline-offset: -3px;
     }
 
-    /* Read the heading first, then the current conversation and its controls.
-       The editor remains visible above and the arrows remain below. */
+    /* Keep the heading and actions scrollable between the picture and the arrows. */
     .j-story .j-copy {
       top: var(--j-start);
       height: calc(100dvh - var(--j-start) - var(--j-foot));
@@ -76,23 +75,12 @@
       display: block;
       border-bottom: var(--j-edge);
     }
-    .j-copy .j-turn .j-waiting {
-      position: static;
-    }
     .j-readouts span {
-      white-space: normal;
-    }
-    .j-controls .j-scrub button {
-      font-size: 0.75rem;
-      white-space: normal;
-    }
-    .j-copy .j-reply .j-chip {
       white-space: normal;
     }
     .j-note::before,
     .j-machines i,
-    .j-tabs button svg,
-    .j-controls summary::before {
+    .j-tabs button svg {
       display: none;
     }
     .j-copy .j-note .j-eyebrow {
@@ -114,15 +102,6 @@
       font-size: 1rem;
       line-height: 1.4;
     }
-    .j-story .j-copy .j-example {
-      font-size: 0.75rem;
-    }
-    .j-example span:last-child {
-      font-size: 0.8rem;
-    }
-    .j-copy .j-dialog {
-      min-height: auto;
-    }
     .j-copy .j-tabs {
       border-radius: 12px;
       align-items: stretch;
@@ -137,32 +116,6 @@
     }
     .j-copy .j-tabs::before {
       border-radius: 10px;
-    }
-    .j-copy .j-turn {
-      display: flex;
-      height: auto;
-      flex-direction: column;
-      gap: 12px;
-      font-size: 1rem;
-    }
-    .j-copy .j-turn .j-request {
-      max-width: 95%;
-      align-self: end;
-      white-space: normal;
-    }
-    .j-copy .j-dialog .j-answer .j-reply {
-      display: flex;
-      flex-direction: column;
-      align-items: start;
-      gap: 4px;
-    }
-    .j-reply strong {
-      font-size: 0.95rem;
-    }
-    .j-answer .j-reply .j-chip {
-      padding: 0;
-      border: 0;
-      font-size: 0.8rem;
     }
     .j-stage .j-stack :is(.j-label, .j-runtime, .j-agent, .j-analysis-route, .j-model-route) {
       display: none;
@@ -187,108 +140,6 @@
       font-size: 0.875rem;
     }
 
-    /* Use the same scroller for the log. Re-enable the items the regular
-       overlay hides, and let the existing summary open in document order. */
-    .j-story .j-chapter[data-present='true'] :is(.j-tabs, .j-note, .j-machines, .j-answer),
-    .j-story .j-page-links {
-      visibility: visible;
-    }
-    .j-copy .j-controls {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      font-size: 0.875rem;
-      width: 100%;
-    }
-    .j-copy .j-controls .j-transport-name {
-      display: block;
-      font-size: 0.875rem;
-      white-space: normal;
-    }
-    .j-copy .j-controls > button {
-      width: auto;
-      height: auto;
-      min-width: 0;
-      flex: 1 1 auto;
-      gap: 5px;
-      line-height: 1.2;
-      padding: 5px 8px;
-    }
-    .j-copy .j-controls > button svg {
-      flex: none;
-    }
-    .j-copy .j-controls details {
-      min-width: 0;
-      flex-basis: 100%;
-      margin: 0;
-    }
-    .j-copy .j-controls summary {
-      width: auto;
-      font-size: 0.875rem;
-      white-space: normal;
-      padding: 0 6px;
-      justify-content: center;
-    }
-    .j-controls details::details-content {
-      transition: none;
-    }
-    .j-copy .j-controls details .j-transcript {
-      position: static;
-      line-height: 1.4;
-      max-height: none;
-      height: auto;
-      overflow: visible;
-      animation: none;
-      transition: none;
-      translate: none;
-      box-shadow: none;
-      padding: 8px;
-      font-size: 1rem;
-    }
-    .j-transcript .j-log-head {
-      top: -16px;
-      background: var(--astrid-panel);
-    }
-    .j-log-head button {
-      flex: none;
-    }
-    .j-copy .j-turn .j-answer {
-      padding: 0;
-      min-height: min-content;
-    }
-    .j-copy .j-turn .j-reply p {
-      margin: 0;
-      min-width: 0;
-    }
-    .j-copy .j-turn .j-reply {
-      min-width: 0;
-      width: 100%;
-    }
-    .j-copy .j-turn .j-thinking {
-      margin-left: 38px;
-      font-size: 0.9rem;
-      white-space: normal;
-    }
-    .j-log-head strong {
-      line-height: 1.2;
-    }
-    .j-transcript .j-log-head strong {
-      font-size: 0.9rem;
-    }
-    .j-transcript .j-soundtrack > div {
-      flex-wrap: wrap;
-    }
-    .j-transcript .j-soundtrack > div button {
-      flex: 1 1 7em;
-      font-size: 0.875rem;
-    }
-    .j-transcript .j-cuts button span {
-      font-size: 0.8rem;
-    }
-    .j-transcript .j-readouts {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-    }
     .j-readouts :is(code, strong, .j-stamp, .j-sample, .j-standby) {
       font-size: 0.8rem;
     }

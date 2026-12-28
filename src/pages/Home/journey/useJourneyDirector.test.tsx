@@ -48,6 +48,28 @@ describe('chapter playback time', () => {
     vi.unstubAllGlobals();
   });
 
+  it('keeps the chosen tool and the actual last generation on a round trip', () => {
+    const view = enterExamples();
+    const jump = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      act(() => window.dispatchEvent(new Event('scroll')));
+      advance(40);
+    };
+    act(() => view.result.current.select(1));
+    jump(1200);
+    expect(view.result.current).toMatchObject({ section: 3, step: 0, playing: true });
+    jump(2200);
+    expect(view.result.current).toMatchObject({ section: 4, step: 0 });
+    jump(1200);
+    expect(view.result.current).toMatchObject({ section: 3, step: 0, playing: true });
+    jump(200);
+    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    jump(0);
+    jump(200);
+    advance(settleDelay + exampleDelay + 250);
+    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+  });
+
   it('lets the film strip land before the example starts when the browser misses paints', () => {
     const { root, session } = setupDirector();
     const strip = root.current.appendChild(document.createElement('div'));
@@ -724,28 +746,28 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('carries the previous mix through multiple passes until a replay or comparison', () => {
+  it('holds the finished cut for 90 seconds and through Vision with the actor still live', () => {
     vi.stubGlobal('scrollY', 2200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     advance(settleDelay);
-    const advancePastMix = () => {
-      for (let step = view.result.current.step; step <= 12; step++) {
-        expect(view.result.current.step).toBe(step);
-        advance(delayFor(4, step));
-      }
-      expect(view.result.current).toMatchObject({ step: 7, repeatingMix: true });
-    };
-    expect(view.result.current.repeatingMix).toBe(false);
-    advancePastMix();
-    advancePastMix();
-    act(() => view.result.current.compareEdit(6));
-    expect(view.result.current).toMatchObject({ step: 6, repeatingMix: false });
-    act(() => view.result.current.pause(false));
-    advancePastMix();
-    act(() => view.result.current.replay(4));
-    expect(view.result.current).toMatchObject({ step: 0, repeatingMix: false });
+    for (let step = 0; step < 6; step++) {
+      expect(view.result.current.step).toBe(step);
+      advance(delayFor(4, step));
+    }
+    const final = { section: 4, step: 6, playing: true, settled: true };
+    expect(view.result.current).toMatchObject(final);
+    advance(90000);
+    expect(view.result.current).toMatchObject(final);
+    for (const y of [3200, 2200]) {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      expect(view.result.current).toMatchObject({ section: y === 3200 ? 5 : 4, step: 6 });
+      advance(90000);
+    }
+    expect(view.result.current).toMatchObject(final);
     view.unmount();
   });
 
@@ -1042,37 +1064,83 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('keeps the selected cut when the phone turns while the tab is hidden', () => {
-    vi.stubGlobal('innerWidth', 844);
-    vi.stubGlobal('innerHeight', 390);
-    vi.stubGlobal('scrollY', 1062);
-    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', Math.floor(top ?? 0)));
+  it('lets a new touch cancel a send even without scrollend', () => {
     const { root, session } = setupDirector(true);
-    let anchors = [360, 711, 1062, 1764];
-    chapterIds.forEach((id, i) => {
-      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
-        new DOMRect(0, anchors[i] - window.scrollY, window.innerWidth, window.innerHeight);
-    });
-    const view = renderHook(({ active }) => useJourneyDirector(root, session, active, true, true), {
-      initialProps: { active: true },
-    });
+    vi.stubGlobal('scrollY', 0);
+    root.current.dataset.audience = 'agent';
+    const oldURL = window.location.href;
+    const link = document.createElement('a');
+    link.append(document.createElement('span'), document.createElement('i'));
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(48);
-    act(() => view.result.current.compareEdit(4));
-    expect(view.result.current).toMatchObject({ section: 4, step: 4, paused: true });
+    act(() => view.result.current.prepareRequest(link, false));
+    window.history.replaceState(null, '', '#extend');
+    window.dispatchEvent(new Event('touchstart'));
+    vi.stubGlobal('scrollY', 200);
+    window.dispatchEvent(new Event('scroll'));
+    advance(48);
+    expect(view.result.current).toMatchObject({ section: 2, sends: 0 });
+    view.unmount();
+    window.history.replaceState(null, '', oldURL);
+  });
 
-    view.rerender({ active: false });
+  it('keeps a drag out of Vision even if its anchor moves with the toolbar', () => {
     vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 790);
+    vi.stubGlobal('scrollY', 3200);
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    vi.stubGlobal('scrollTo', scrollTo);
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(48);
+    expect(view.result.current.section).toBe(5);
+    root.current.querySelector('#vision')!.getBoundingClientRect = () =>
+      new DOMRect(0, 3254 - window.scrollY, 390, 844);
     vi.stubGlobal('innerHeight', 844);
-    anchors = [186, 945, 1705, 3224];
+    vi.stubGlobal('scrollY', 3142);
     window.dispatchEvent(new Event('resize'));
-    advance(1000);
-    expect(window.scrollY).toBe(1062);
-    view.rerender({ active: true });
+    window.dispatchEvent(new Event('scroll'));
     advance(80);
-    expect(window.scrollY).toBe(1705);
-    expect(view.result.current).toMatchObject({ section: 4, step: 4, paused: true });
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(window.scrollY).toBe(3142);
     view.unmount();
   });
+
+  it.each([false, true])(
+    'keeps the edit after a hidden rotation, including a native snap (%s)',
+    (snapped) => {
+      vi.stubGlobal('innerWidth', 844);
+      vi.stubGlobal('innerHeight', 390);
+      vi.stubGlobal('scrollY', 1062);
+      vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', Math.floor(top ?? 0)));
+      const { root, session } = setupDirector(true);
+      let anchors = [360, 711, 1062, 1764];
+      chapterIds.forEach((id, i) => {
+        root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+          new DOMRect(0, anchors[i] - window.scrollY, window.innerWidth, window.innerHeight);
+      });
+      const view = renderHook(({ active }) => useJourneyDirector(root, session, active, true, true), {
+        initialProps: { active: true },
+      });
+      advance(48);
+      act(() => view.result.current.compareEdit(4));
+      expect(view.result.current).toMatchObject({ section: 4, step: 4, paused: true });
+
+      view.rerender({ active: false });
+      vi.stubGlobal('innerWidth', 390);
+      vi.stubGlobal('innerHeight', 844);
+      anchors = [186, 945, 1705, 3224];
+      window.dispatchEvent(new Event('resize'));
+      advance(1000);
+      expect(window.scrollY).toBe(1062);
+      if (snapped) vi.stubGlobal('scrollY', anchors[1]);
+      view.rerender({ active: true });
+      advance(80);
+      expect(window.scrollY).toBe(1705);
+      expect(view.result.current).toMatchObject({ section: 4, step: 4, paused: true });
+      view.unmount();
+    },
+  );
 
   it('carries a manual choice through rotation without taking over ordinary scrolling', () => {
     vi.stubGlobal('innerWidth', 390);

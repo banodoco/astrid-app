@@ -19,17 +19,15 @@ import { setJourneySky } from './journeySky';
 import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
 import { createJourneyExposure } from './journeyExposure';
 
-// A direct jump (enter, replay or compare) starts a new history. Only
-// clock-driven edits can carry events over the end of the mix sequence.
-type Frame = { step: number; repeatingMix: boolean; delivering?: boolean };
+// Only a timed advance starts a delivery animation for the next shot.
+type Frame = { step: number; delivering?: boolean };
 function changeFrame(frame: Frame, action: number | { advance: Chapter } | 'received'): Frame {
-  if (typeof action === 'number') return { step: action, repeatingMix: false };
+  if (typeof action === 'number') return { step: action };
   if (action === 'received') return { ...frame, delivering: false };
   const step = nextStep(action.advance, frame.step);
   return {
     step,
     delivering: action.advance === 3 && step > 2,
-    repeatingMix: action.advance === 4 && (frame.repeatingMix || step < frame.step),
   };
 }
 
@@ -72,16 +70,22 @@ export function useJourneyDirector(
 ) {
   const [section, setSection] = useState<Section>(1);
   const [reading, setReading] = useState(false);
-  const [{ step, repeatingMix, delivering }, setStep] = useReducer(changeFrame, {
-    step: 0,
-    repeatingMix: false,
-  });
+  const [{ step, delivering }, setStep] = useReducer(changeFrame, { step: 0 });
   const [paused, setPaused] = useState(false);
   const [playing, play] = useState(false);
   const [settled, settle] = useState(false);
   const [take, setTake] = useState(0);
+  // Only an accepted send asks for chat. A replay or a history restore
+  // can restart the example without overriding the visitor’s choice.
+  const [sends, setSends] = useState(0);
   const current = useRef<Section>(1);
-  const furthest = useRef<Section>(1);
+  // Backtracking should show the tool and the cut the visitor actually
+  // saw. Jumping straight to a final frame could also invent an unread
+  // reply about a different tool while they were scrolling up.
+  const visits = useRef<Partial<Record<Chapter, { step: number; playing: boolean }>>>({});
+  useLayoutEffect(() => {
+    if (section !== 1 && section !== 5) visits.current[section] = { step, playing };
+  }, [section, step, playing]);
   const initial = useRef(true);
   // A phone can turn while this tab is asleep. Keep the last measured
   // anchors so the first frame back can map the old reading position.
@@ -101,9 +105,13 @@ export function useJourneyDirector(
     }
     const sections = chapterIds.map((id) => root.current!.querySelector<HTMLElement>('#' + id)!);
     let frame = 0;
+    // A native snap during a background rotation can already be at a
+    // different chapter by the time the tab becomes visible again.
+    const rotatedAway = bookmark.current !== undefined && bookmark.current.width !== window.innerWidth;
     let { tops, width, height, lastY } = bookmark.current ?? { tops: [], width: 0, height: 0, lastY: 0 };
     bookmark.current = undefined;
     let heroOverflow = 0;
+    let snap = false;
     const finale = sections[3];
     const playhead = root.current.querySelector<HTMLElement>('.j-page-rule i');
     let lastRead: number | undefined;
@@ -136,7 +144,7 @@ export function useJourneyDirector(
       const travel = y - lastY;
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = window.innerWidth < 1100;
-      const next = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow);
+      const next = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap);
       // Desktop copy can still be in sight while the editor has moved on.
       const hideIntro = phone && next !== 1;
       if (intro && intro.inert !== hideIntro) intro.inert = hideIntro;
@@ -182,7 +190,7 @@ export function useJourneyDirector(
         page.removeAttribute('data-twilight');
       } else if (!reduced && next > 1 && Math.abs(travel) >= 1) {
         const ahead = y + Math.sign(travel) * height * 0.42;
-        const target = sectionAt(tops, ahead, height, phone, next, heroOverflow);
+        const target = sectionAt(tops, ahead, height, phone, next, heroOverflow, snap);
         // A backward glance at this chapter's title is still inside it.
         // On a phone the preceding chapter sits within the look-ahead
         // distance even at the exact position of a deep link.
@@ -225,20 +233,23 @@ export function useJourneyDirector(
       if (!reduced && current.current === 1 && next === 2) locateConversation(page);
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current === 2 && next === 1;
+      const returnFocus = next === 1 && page.querySelector('.j-messenger:focus-within');
       page.dataset.journeyFrom = String(current.current);
       page.dataset.journeyDirection = next < current.current ? 'up' : 'down';
       const turnPage = sharesEdit(current.current, next);
-      const revisit = next <= furthest.current;
+      const visit = next === 1 || next === 5 || opening ? undefined : visits.current[next];
       current.current = next;
-      // A tentative tug on the hero should not consume the first demo.
-      if (next > 2) furthest.current = Math.max(next, furthest.current) as Section;
       function enter() {
         setSection(next);
+        if (opening) setTake((t) => t + 1);
+        if (request) setSends((n) => n + 1);
         if (!turnPage) {
-          // Following the explicit request always shows the first tool.
-          // An ordinary scroll back keeps the last example as before.
-          const start = next !== 5 && (!revisit || !!opening) && !reduced && !pausedRef.current;
-          setStep(start || opening ? 0 : lastStep[next]);
+          // Sending the opening prompt explicitly starts the first tool.
+          const animate = next !== 1 && next !== 5 && !reduced && !pausedRef.current;
+          const start = animate && (visit?.playing ?? true);
+          const frozen = next === 2 ? 0 : lastStep[next];
+          if (visit && (!visit.playing || animate)) setStep(visit.step);
+          else setStep(start || opening ? 0 : frozen);
           settle(false);
           play(start);
         }
@@ -248,8 +259,17 @@ export function useJourneyDirector(
       // frame, or the browser can repaint the old editor in the new colors.
       // On the way home, change the phone's held request and direction
       // together so its entrance doesn't restart for one frame.
-      if (betweenChapters || foldingBack || request) flushSync(enter);
+      if (betweenChapters || foldingBack || request || returnFocus) flushSync(enter);
       else enter();
+      if (returnFocus) {
+        const owner =
+          page.dataset.audience === 'app'
+            ? '.astrid-agent-launcher'
+            : window.innerWidth <= 640
+              ? '.astrid-next'
+              : '.astrid-audience-switch [aria-pressed="true"]';
+        page.querySelector<HTMLElement>(owner)?.focus({ preventScroll: true });
+      }
       if (request) clearRequest = deliverRequest(page, request, reduced);
     }
     function queue() {
@@ -260,6 +280,8 @@ export function useJourneyDirector(
       const gridHeight = intro?.offsetHeight || grid?.offsetHeight || 0;
       heroOverflow = Math.max(0, gridHeight - window.innerHeight);
       page.toggleAttribute('data-tall-opening', heroOverflow > 0);
+      // Free scrolling keeps even an unusually tall introduction reachable.
+      page.toggleAttribute('data-long-opening', gridHeight > 2.8 * window.innerHeight);
       // Use the visible height for the scroll threshold, but keep the pinned
       // panels on the same small viewport as the stage when the toolbar moves.
       const offset = heroOverflow ? `max(0px, ${gridHeight}px - 100svh)` : '';
@@ -267,7 +289,7 @@ export function useJourneyDirector(
       if (style && style.getPropertyValue('--j-hero-overflow') !== offset)
         style.setProperty('--j-hero-overflow', offset);
     }
-    function readBounds(provisional = false) {
+    function readBounds(provisional = false, restoring = false) {
       // A width change can reflow the chapter without changing orientation.
       // Ignore height-only toolbar changes unless we're at a chapter anchor.
       const index = current.current - 2;
@@ -291,14 +313,14 @@ export function useJourneyDirector(
       const y = window.scrollY;
       const anchors = sections.map((el) => el.getBoundingClientRect().top + y);
       // A phone toolbar can resize the viewport between two scroll frames.
-      // An unchanged chapter anchor needs no adjustment. Keep the new drag.
-      if (width < 1100 && width === window.innerWidth && start === anchors[index] && Math.abs(y - lastY) >= 1)
-        progress = null;
+      // Keep that first drag even if the finale moved with the toolbar.
+      if (width < 1100 && width === window.innerWidth && Math.abs(y - lastY) >= 1) progress = null;
       if (!provisional) {
         dirty = false;
         width = window.innerWidth;
         height = window.innerHeight;
         tops = anchors;
+        snap = width < 1100 && getComputedStyle(document.documentElement).scrollSnapType === 'y mandatory';
       }
       if (progress === null || (provisional && start === anchors[index])) return;
       // A link or keyboard jump can land between the two resize frames.
@@ -307,7 +329,7 @@ export function useJourneyDirector(
       const target = anchors.findIndex((top) => Math.abs(top - y) < 1);
       const clamped = target === anchors.length - 1 && y < lastY;
       const jumped = y < 1 || (target >= 0 && target !== index && !clamped);
-      if (jumped && Math.abs(y - lastY) > 1) return;
+      if (!restoring && jumped && Math.abs(y - lastY) > 1) return;
       const top = anchors[index] + progress * track(anchors, window.innerWidth, window.innerHeight);
       if (!provisional) lastY = top;
       if (Math.abs(top - y) >= 1) window.scrollTo({ top, behavior: 'instant' });
@@ -332,6 +354,13 @@ export function useJourneyDirector(
       if (current.current > 1 && viewportChanged()) readBounds(true);
       else syncPinnedEdge();
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
+    }
+    function interruptRequest() {
+      // A new touch can stop the smooth scroll without reversing it.
+      // Safari versions without scrollend would otherwise send the old
+      // request on the next visit. The originating click follows touchstart.
+      if (current.current === 1 && typeof pendingRequest.current === 'function')
+        pendingRequest.current = undefined;
     }
     function finishScroll() {
       if (!heroOverflow || reduced || typeof pendingRequest.current !== 'function') return;
@@ -370,7 +399,7 @@ export function useJourneyDirector(
     // Even reading the viewport can force layout during the hero's first
     // commit. Check for a restored scroll in the first frame instead.
     // An explicit chapter or a return from Vision needs its bounds now.
-    if (location.hash || current.current !== 1) readBounds();
+    if (location.hash || current.current !== 1) readBounds(false, rotatedAway);
     queue();
     if (initial.current) {
       initial.current = false;
@@ -403,6 +432,7 @@ export function useJourneyDirector(
     window.addEventListener('resize', measure);
     window.addEventListener('hashchange', navigate);
     window.addEventListener('scrollend', finishScroll);
+    window.addEventListener('touchstart', interruptRequest, { passive: true });
     window.addEventListener('popstate', restoreRequest);
     return () => {
       if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
@@ -413,6 +443,7 @@ export function useJourneyDirector(
       window.removeEventListener('resize', measure);
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('scrollend', finishScroll);
+      window.removeEventListener('touchstart', interruptRequest);
       window.removeEventListener('popstate', restoreRequest);
       cancelAnimationFrame(frame);
       page.removeAttribute('data-twilight');
@@ -463,7 +494,6 @@ export function useJourneyDirector(
         frame = requestAnimationFrame(arrive);
         return;
       }
-      if (section === 2 && furthest.current === 1) furthest.current = 2;
       settle(true);
     };
     const timer = window.setTimeout(arrive, reduced ? 0 : settleDelay);
@@ -580,8 +610,11 @@ export function useJourneyDirector(
       return;
     }
     if (stopped) return;
-    if ((reduced || section === 3) && step >= lastStep[section]) {
-      play(false);
+    if ((reduced || section !== 2) && step >= lastStep[section]) {
+      // Let the last drag, release and nod finish with the live actor.
+      // No more edits or messages follow the visitor's last second.
+      countdown.current = null;
+      if (reduced || section !== 4) play(false);
       return;
     }
     const key = [section, step, take, reduced].join('/');
@@ -608,7 +641,7 @@ export function useJourneyDirector(
         root.current?.querySelector('#' + chapterIds[chapter - 2])?.scrollIntoView?.({ behavior: 'instant' });
         focused.current = target;
         if (!sharesEdit(current.current, chapter)) {
-          setStep(lastStep[chapter]);
+          setStep(visits.current[chapter]?.step ?? (chapter === 2 ? 0 : lastStep[chapter]));
           play(false);
           settle(false);
         }
@@ -670,7 +703,6 @@ export function useJourneyDirector(
       section,
       step,
       readyStep,
-      repeatingMix,
       paused: stopped,
       pause(value: boolean) {
         if (!value && current.current === 4 && !reduced) play(true);
@@ -680,23 +712,11 @@ export function useJourneyDirector(
       settled,
       reduced,
       take,
+      sends,
       replay,
       select,
     };
-  }, [
-    root,
-    active,
-    section,
-    step,
-    readyStep,
-    repeatingMix,
-    stopped,
-    playing,
-    settled,
-    reduced,
-    take,
-    reading,
-  ]);
+  }, [root, active, section, step, readyStep, stopped, playing, settled, reduced, take, sends, reading]);
 }
 
 export type Director = ReturnType<typeof useJourneyDirector>;

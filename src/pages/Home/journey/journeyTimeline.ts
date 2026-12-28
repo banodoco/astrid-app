@@ -102,8 +102,7 @@ function snapshotKey(section: number, step: number) {
   // The wide, portrait and animation previews share an empty source track.
   if (section === 3) return 'sources-' + Math.max(0, step - 2);
   if (step === 0) return 'sources-5';
-  // The last variation restores the completed mix.
-  return 'edit-' + (step === 12 ? 6 : step);
+  return 'edit-' + step;
 }
 
 /** One read-only provider per mount. No editor mutation, history or save path is involved. */

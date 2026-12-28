@@ -109,6 +109,36 @@ function ExtensionRoute({
   );
 }
 
+// The code card can wrap or leave on a short screen. Follow the actual
+// edge of whatever is being built, even during a change of window size.
+// Measure the untransformed sheet, so a moving panel never bends the line.
+function ToolWire({ model }: { model: boolean }) {
+  const wire = useRef<SVGPathElement>(null);
+  useLayoutEffect(() => {
+    const path = wire.current;
+    const stack = path?.closest<HTMLElement>('.j-stack');
+    const sheet = stack?.querySelector<HTMLElement>('.j-work');
+    if (!path || !stack || !sheet || model) return;
+    function connect() {
+      if (!path || !stack?.offsetHeight || !sheet?.offsetWidth) return;
+      const y = ((sheet.offsetTop + 24) / stack.offsetHeight) * 100;
+      const radius = Math.max(-1.5, Math.min(1.5, (y - 39) / 2));
+      path.setAttribute('d', `M62 39 H66 Q68 39 68 ${39 + radius} V${y - radius} Q68 ${y} 69 ${y} H72`);
+    }
+    const observer = new ResizeObserver(connect);
+    observer.observe(stack);
+    observer.observe(sheet);
+    connect();
+    return () => observer.disconnect();
+  }, [model]);
+  return (
+    <svg viewBox="61 0 15 100" preserveAspectRatio="none" className="j-wires">
+      <path ref={wire} pathLength={1} d={model ? 'M71 75 H69' : undefined} />
+      {model && <circle cx="69" cy="75" r="0.33" fill="var(--j-orange)" />}
+    </svg>
+  );
+}
+
 function Stack({ d, leaving }: { d: Director; leaving: boolean }) {
   const { host, step: n, take, withdrawing } = useExampleHandoff(d, leaving);
   const cue = n + '-' + take;
@@ -147,12 +177,7 @@ function Stack({ d, leaving }: { d: Director; leaving: boolean }) {
         )}
       </div>
       {n !== 0 && <ExtensionRoute key={n} port={port} workflow={n === 1 ? workflow : undefined} />}
-      {n !== 1 && (
-        <svg viewBox="61 28 15 60" preserveAspectRatio="none" className="j-wires">
-          <path key={cue} pathLength={1} d={n === 0 ? 'M62 39 H66 Q68 39 68 37 V30 H72' : 'M71 60 H69'} />
-          {n === 2 && <circle cx="69" cy="60" r="0.33" fill="var(--j-orange)" />}
-        </svg>
-      )}
+      {n !== 1 && <ToolWire key={cue} model={n === 2} />}
       <div className="j-work">
         {n === 0 && (
           <div className="j-code" key={cue}>
@@ -164,7 +189,7 @@ function Stack({ d, leaving }: { d: Director; leaving: boolean }) {
           <div className="j-extension-title" key={'title-' + cue}>
             <strong>
               <Icon size={16} />
-              {['Structure of the edit', 'Beat-sync', 'LTX‑Video setup'][n]}
+              {['3D timeline', 'Beat-sync', 'LTX‑Video setup'][n]}
             </strong>
             {n === 1 && (
               <small>
@@ -196,9 +221,8 @@ function Stack({ d, leaving }: { d: Director; leaving: boolean }) {
           ) : (
             <code className="j-install-log">
               <span>✓ Model files ready</span>
-              <span>✓ Added to Runtime</span>
-              <span>✓ Available in Agent</span>
-              <span>✓ Ready on your GPU</span>
+              <span>✓ GPU connected</span>
+              <span>✓ Added to the editor</span>
             </code>
           )}
           <Stamp key={cue} verb={n === 2 ? 'installed' : 'built'} />
@@ -212,31 +236,30 @@ function Stack({ d, leaving }: { d: Director; leaving: boolean }) {
 // Keep the previous rows on screen until the move has finished. Delaying
 // only the new row's opacity leaves a one-line phone history empty.
 function EditHistory({ d }: { d: Director }) {
-  const { step, repeatingMix, paused } = d;
+  const { step, paused } = d;
   // An outgoing illustration keeps the last visible row as its panel closes.
   const live = d.playing && !d.reduced && (d.settled || paused);
-  const [record, publish] = useState({ step, repeatingMix });
+  const [record, publish] = useState(step);
   const held = useRef<Countdown | null>(null);
   useEffect(() => {
     if (!live) {
-      // The selected comparison becomes the starting point on Resume.
       held.current = null;
-      if (step !== record.step || repeatingMix !== record.repeatingMix) publish({ step, repeatingMix });
+      if (step !== record) publish(step);
       return;
     }
-    if (paused || step === record.step) return;
-    return runCountdown(held, step, historyDelay(step), () => publish({ step, repeatingMix }));
-  }, [live, paused, step, repeatingMix, record.step, record.repeatingMix]);
+    if (paused || step === record) return;
+    return runCountdown(held, step, historyDelay(step), () => publish(step));
+  }, [live, paused, step, record]);
 
-  const shown = live ? record : d;
+  const shown = live ? record : step;
   return (
     <div className="j-history">
       <strong>
         <History size={16} />
         History
       </strong>
-      {!shown.step && <p>Light study · 3 clips</p>}
-      {recentHistory(shown.step, shown.repeatingMix).map((row) => (
+      {!shown && <p>Light study · 3 clips</p>}
+      {recentHistory(shown).map((row) => (
         <p key={row}>
           {row.startsWith('You') ? (
             <MousePointer2 size={15} fill="currentColor" />
@@ -273,10 +296,10 @@ function Edit({ d }: { d: Director }) {
         <EditActor key={'actor-' + d.take} step={step} reduced={d.reduced || !d.playing} paused={d.paused} />
       )}
       <div className="j-caption">
-        <span className="j-pocket">5 lake clips saved in Source</span>
+        <span className="j-pocket">5 alternate takes in Source</span>
         <span className="j-full-caption">
           {step < 5
-            ? 'Editing Light study · 5 lake clips in Source'
+            ? 'Light study · 5 alternate takes in Source'
             : `${MIDDLE_RETIME.speed}× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
         </span>
       </div>

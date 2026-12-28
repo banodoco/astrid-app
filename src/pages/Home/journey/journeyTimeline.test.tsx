@@ -54,13 +54,11 @@ describe('public timeline journey', () => {
       [210, 660],
       [660, 810],
     ]);
-    for (let step = 6; step <= 12; step++) {
-      expect(cuts(step)).toEqual([
-        [0, 210],
-        [210, 660],
-        [660, 840],
-      ]);
-    }
+    expect(cuts(6)).toEqual([
+      [0, 210],
+      [210, 660],
+      [660, 840],
+    ]);
   });
 
   it('keeps nine source seconds for the fifteen-second middle shot without shortening the score', () => {
@@ -93,21 +91,18 @@ describe('public timeline journey', () => {
       expect(snapshot(3, step).clips).toHaveLength(4 + Math.max(0, step - 2));
     }
     const lakes = snapshot(3, 7).clips.slice(4);
-    for (let step = 0; step <= 12; step++) {
+    for (let step = 0; step <= 6; step++) {
       const config = snapshot(4, step);
       expect(config.clips.slice(4)).toEqual(lakes);
       expect(config.tracks).toContainEqual(expect.objectContaining({ id: 'V2', role: 'source', volume: 0 }));
     }
-    expect([4, 7, 8, 9].map((step) => snapshot(4, step).clips[3].volume)).toEqual([0.6, 0.4, 0.6, 0.75]);
+    expect([3, 4, 5, 6].map((step) => snapshot(4, step).clips[3].volume)).toEqual([1, 0.6, 0.6, 0.6]);
     // The part of Edit still visible on the way into Vision holds the
     // selected version, even in the middle of the opening trim.
-    for (let step = 0; step <= 12; step++) {
+    for (let step = 0; step <= 6; step++) {
       expect(snapshot(5, step)).toEqual(snapshot(4, step));
     }
-    expect(snapshot(4, 12)).toEqual(snapshot(4, 6));
-    expect([10, 11, 12].map((step) => snapshot(4, step).clips[2].transition?.duration)).toEqual([
-      0.75, 2, 1.5,
-    ]);
+    expect([5, 6].map((step) => snapshot(4, step).clips[2].transition?.duration)).toEqual([1.5, 1.5]);
     expect(snapshot(4, 6).clips[2]).toMatchObject({ at: 22, from: 2, to: 8 });
     expect(base.timeline.clips).toHaveLength(3);
   });

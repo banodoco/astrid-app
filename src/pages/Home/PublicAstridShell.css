@@ -1277,6 +1277,7 @@
 .astrid-callout { --astrid-callout-width: 210px; --astrid-callout-overhang: -42px; }
 .astrid-callout[data-callout="effects"] { right: var(--astrid-callout-overhang); top: 2.5%; }
 .astrid-callout[data-callout="models"] { right: var(--astrid-callout-overhang); bottom: 25%; }
+.astrid-tablet-models { display: none; }
 .astrid-callout[data-callout="timeline"] { left: var(--astrid-callout-overhang); bottom: 3%; }
 .astrid-callout[data-callout="community"] { left: var(--astrid-callout-overhang); top: 12%; }
 .astrid-callout[data-callout="workflows"] { left: var(--astrid-callout-overhang); bottom: 14%; }
@@ -1764,7 +1765,16 @@
   /* Labels sit in the corners, clear of the panels: effects over the inspector's top edge, the other two
      hanging below the timeline. */
   .astrid-callout[data-callout="effects"] { top: 2%; }
-  .astrid-callout[data-callout="models"] { bottom: -4%; }
+  /* The 48px launcher sits inside the timeline. Leave 16px of visible
+     connector below the button and keep the label clear of the footer. */
+  .astrid-callout[data-callout="models"] {
+    top: calc(89.2% - 15px);
+    bottom: auto;
+    --astrid-callout-width: min(242px, 45%);
+    padding: 8px 12px;
+  }
+  .astrid-tablet-models { display: inline; }
+  .astrid-wide-models { display: none; }
   .astrid-callout[data-callout="timeline"] { bottom: -4%; }
   .astrid-callout { --astrid-callout-width: 184px; --astrid-callout-overhang: -32px; padding: 10px 12px; }
   .astrid-callout p { font-size: 12px; }
@@ -1903,7 +1913,7 @@
 /* Narrow and on its side (a small tablet, a split screen): the sentence gives its room to the controls. */
 @media (min-width: 641px) and (max-width: 819px) and (min-height: 600px) and (min-aspect-ratio: 1/1) {
   .astrid-hero-detail > :first-child { display: none; }
-  .astrid-hero-copy h1 { grid-row: 3 / 5; align-self: center; }
+  .astrid-hero-copy h1 { grid-row: 3 / 5; align-self: center; white-space: normal; text-wrap: balance; }
 }
 
 /* Phone (≤640px): the hero occupies the first screen. A slim header holds the brand and social links.
@@ -2318,10 +2328,11 @@
   .astrid-showcase { padding: 6px 0 8px; }
   .astrid-editor-stage { --astrid-phone-chip: 36px; --astrid-phone-gap: 16px; }
 }
-/* The smallest screens keep headline and action only, and trim every panel a little more. */
+/* Keep the product name and the App / Agent shortcut on small screens. */
 @media (max-width: 640px) and (max-height: 600px) {
-  .astrid-hero-detail .astrid-mobile-hero-subtitles { display: none; }
-  .astrid-hero-copy h1 { padding-bottom: 8px; }
+  .astrid-mobile-hero-subtitles .astrid-subtitle-tail { display: none; }
+  .astrid-hero-detail .astrid-mobile-hero-subtitles { margin: 3px 0 7px; }
+  .astrid-hero-copy h1 { padding-bottom: 0; }
   .astrid-brand { min-height: 36px; }
   .astrid-audience-switch button { min-height: 30px; }
   .astrid-showcase { padding: 4px 0 6px; }

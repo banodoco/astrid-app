@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { Rotate3d } from 'lucide-react';
 import type { PublicAstridSkySceneSnapshot, PublicAstridSkySession } from '../publicAstridSkySession';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
 import './PublicAstridPlanet.css';
@@ -15,8 +16,11 @@ const sliders = [
 ] as const;
 
 const handoffCols = 104;
+// The still can be the final image on a phone. Keep its detail independent
+// of the deliberately coarse grid used during the desktop WebGL handoff.
+const stillCols = 416;
 const diffusion = [[64, 1.32, 12], [77, .96, 18], [90, .68, 24], [handoffCols, .48, 30]] as const;
-const calm = [[handoffCols, 0, 30]] as const;
+const calm = [[stillCols, 0, 30]] as const;
 const gridRows = (cols: number) => Math.round(cols * 8 / 9);
 
 // Cropped RGBA rows of the ungraded 64×57 poster sample (row, x, bytes).
@@ -88,7 +92,7 @@ let poster: ImageBitmap | undefined;
 let decoding: Promise<ImageBitmap> | undefined;
 function decodePoster() {
   return decoding ??= fetch(livingPlanetPoster).then(response => response.blob())
-    .then(blob => createImageBitmap(blob, { resizeWidth: handoffCols, resizeHeight: gridRows(handoffCols) }))
+    .then(blob => createImageBitmap(blob, { resizeWidth: stillCols, resizeHeight: gridRows(stillCols) }))
     .then(sample => poster = sample)
     .finally(() => { decoding = undefined; });
 }
@@ -130,17 +134,16 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   active?: boolean;
   session: PublicAstridSkySession;
 }) {
-  // Both hosts pass live=false for reduced motion. The embed does freeze after its
-  // resting frame in that mode, but on a software renderer that one WebGL frame
-  // starves the page's main thread (SwiftShader at 1440×900: three animation frames,
-  // then no timer for the next 30 s; held before its first frame, one 5 s stall).
-  // A software WebGL renderer starves the thread the same way even with live motion,
-  // so reduced motion and software renderers both keep the graded poster canvases and
-  // never boot the engine; hardware GPUs keep the live engine.
+  // Even the first WebGL frame can block the host thread for seconds in mobile
+  // WebKit. Decide once at entry so rotating a phone never starts it under a
+  // reader. Keep the sky-graded still until the visitor opts into the scene.
+  const [onDemand] = useState(() => window.matchMedia('(max-width: 960px), (pointer: coarse)').matches);
+  const [exploring, setExploring] = useState(false);
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const softwareRenderer = hasSoftwareWebGLRenderer();
-  const posterMode = reduced || softwareRenderer;
-  const canRender = live && typeof WebGL2RenderingContext !== 'undefined' && !softwareRenderer;
+  const supported = live && !reduced && typeof WebGL2RenderingContext !== 'undefined' && !softwareRenderer;
+  const posterMode = onDemand || reduced || softwareRenderer;
+  const canRender = supported && (!onDemand || exploring);
   const graded = canRender || posterMode;
   const stageRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<import('./planetEngine').PlanetEngineAPI | null>(null);
@@ -368,6 +371,11 @@ export function PublicAstridPlanet({ live, active = true, session }: {
             <img src={livingPlanetPoster} decoding="sync" alt="" />
           </div>}
       </div>
+      {onDemand && supported && <button type="button" className="planet-explore"
+        aria-label="Explore the globe in 3D" aria-pressed={exploring}
+        onClick={() => setExploring(value => !value)}>
+        <Rotate3d size={19} strokeWidth={1.7} aria-hidden="true" /> 3D
+      </button>}
       {showTuner && rendered && engine && <div className="planet-tuner">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Tune planet</button>
         {open && <section aria-label="Zoom & Orientation Tuner">

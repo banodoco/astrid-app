@@ -111,3 +111,4 @@ this.env
 # Playwright output (screenshots, traces, last-run state) — generated, never source
 test-results/
 playwright-report/
+/h0/

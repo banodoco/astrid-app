@@ -7,6 +7,7 @@ import type { ConversationItem } from './contracts.ts';
 
 export type ConversationPresentationProps = {
   items: readonly ConversationItem[];
+  headerAction?: ReactNode;
   footer?: ReactNode;
   scrollContainerTabIndex?: number;
   label: string;
@@ -16,6 +17,7 @@ export type ConversationPresentationProps = {
 /** A static, read-only transcript under a name-and-avatar header (the public scripted example). State and side effects stay with the host. */
 export function ConversationPresentation({
   items,
+  headerAction,
   footer,
   scrollContainerTabIndex,
   label,
@@ -31,6 +33,7 @@ export function ConversationPresentation({
           <img src={avatarSrc} alt="" aria-hidden="true" className="h-5 w-5 rounded-full object-cover" />
           <span className="text-sm font-medium">{label}</span>
         </div>
+        {headerAction}
       </div>
 
       <div tabIndex={scrollContainerTabIndex} className="flex-1 overflow-y-auto overscroll-contain px-4 py-3">

@@ -162,6 +162,8 @@ interface RemotionPreviewProps {
   currentTime?: number;
   /** Optional host-owned outlet for transport controls (e.g. public shells). */
   transportOutlet?: HTMLElement | null;
+  /** Skip the audio clock for verified silent examples, without changing viewer preferences. */
+  silentPreview?: boolean;
   /** Provenance of the config that is allowed to reach the Player. */
   previewRevision?: PreviewRevision;
   /** Volume, speed and fullscreen beside the transport (default). A staged shell that
@@ -194,7 +196,7 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, silentPreview = false, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
@@ -528,10 +530,10 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   // artist is working in. A non-focused live player stays silent (muted) while keeping
   // its decoder, frame and state, so two side-by-side players never both sound.
   const desiredVolume = audible ? playback.volume : 0;
-  const desiredMuted = !audible || playback.muted;
+  const desiredMuted = silentPreview || !audible || playback.muted;
   const [initialAudio] = useState(() => {
     const { volume, muted } = getPreviewPlaybackPreferences(panelId);
-    return { volume, muted };
+    return { volume, muted: silentPreview || muted };
   });
   const [initialAudible] = useState(audible);
   const appliedAudioRef = useRef(initialAudible ? initialAudio : { volume: 0, muted: true });

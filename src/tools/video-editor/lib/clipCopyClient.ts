@@ -78,6 +78,15 @@ export type ClipCopyView = {
  * and Firefox decoders CR-5's harness already proved, HEVC-alpha MOV for Safari.
  * CR-5's middle contact-sheet still stays the fallback for every other pair, so
  * no third format and no platform field on the copy request are introduced.
+ *
+ * Limitation: the selection above carries no format, and the Agent's `_encode_clip_copy`
+ * emits `clip.webm` (libvpx-vp9) only. A managed copy therefore declares `video/webm`, so
+ * Safari keeps CR-5's middle still for every copy the Runtime produces today. The
+ * `hevc-alpha-mov` branch plays natively in WebKit only for a copy that declares it, and
+ * the harness (`VisualClip.rendered.browser.test.ts`) proves that with the pinned fixture
+ * served as the managed output, not with a MOV a managed render produced. Safari's
+ * native playback of managed output is not claimed until the Agent emits and declares that
+ * variant and a real WebKit run decodes it through `TimelineRenderer`.
  */
 export const CLIP_COPY_PROXY_MEDIA_TYPES = { webm: 'video/webm', mov: 'video/quicktime' } as const;
 export const CLIP_COPY_PROXY_FORMATS = ['vp9-alpha-webm', 'hevc-alpha-mov', 'unproved'] as const;

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, firefox, webkit, type Browser, type Page } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { CLIP_COPY_PROXY_MEDIA_TYPES, clipCopyPlayback } from '../lib/clipCopyClient.ts';
 
 const exec = promisify(execFile);
 const app = process.cwd();
@@ -28,9 +29,12 @@ let server: Server | undefined;
  * alpha in MOV (`copy.mov`), whose transparency is Apple's own alpha signalling: one `hvc1` sample
  * entry carrying the `almo` alpha-mode box inside it.
  *
- * The MOV's own browser witness is the real-Safari macOS run accepted on astrid-dev#4080:
- * banodoco/astrid-agent run 52246401581, job 161567568925, int/proof-125-ea3b-macos@ce234a4dd,
- * which drove `tools/proof/ea3b/safari-ea3b.mjs` over exactly the VideoToolbox output committed
+ * The MOV's earlier browser witness is the real-Safari macOS run accepted on astrid-dev#4080:
+ * banodoco/astrid-agent run 52246401581, job 161567568925, int/proof-125-ea3b-macos@ce234a4dd.
+ * That run used a separate video and canvas page, not the editor Player, so it proves the bytes
+ * decode and not that the editor plays them; the editor claim is this harness under
+ * `CR5_BROWSER=webkit`, where the MOV must decode through TimelineRenderer. The earlier run drove
+ * `tools/proof/ea3b/safari-ea3b.mjs` over exactly the VideoToolbox output committed
  * here and recorded 320x180 at 15 fps, `hvc1`, alpha 0 outside the artwork and 255 inside it, and
  * 224.3 px of travel between its first and last frame.
  *
@@ -40,6 +44,24 @@ let server: Server | undefined;
  */
 const FORMATS = ['webm', 'mov'] as const;
 type Format = (typeof FORMATS)[number];
+
+/**
+ * What the editor must do with each locked format in each engine, stated here independently of the
+ * production rule so a drift in either shows. A pair the engine was proved on has to be decoded
+ * frame by frame through TimelineRenderer; any other pair has to keep CR-5's middle still. An engine
+ * refusing a pair it is expected to play is a failure, never an accepted outcome: the harness cannot
+ * pass without decoded MOV frames in WebKit, nor without decoded WebM frames in Chromium or Firefox.
+ *
+ * Limitation, until the Agent emits a MOV variant and the App can select it: the Agent's
+ * `_encode_clip_copy` writes `clip.webm` only, so a real managed copy reaches Safari as the middle
+ * still. The MOV rows below prove the App's playback of a *declared* HEVC-alpha copy (the pinned
+ * fixture served as the managed output); they do not show that any managed render produces one.
+ */
+const EXPECTED: Record<typeof engine, Record<Format, 'decoded' | 'still'>> = {
+  chromium: { webm: 'decoded', mov: 'still' },
+  firefox: { webm: 'decoded', mov: 'still' },
+  webkit: { webm: 'still', mov: 'decoded' },
+};
 
 /** The artwork each candidate carries, as fractions of its own duration. The WebM steps red,
  *  yellow, green in thirds of the clip; the VideoToolbox MOV is one red square travelling the
@@ -275,7 +297,12 @@ async function frameEvidence(page: Page, png: Buffer): Promise<FrameEvidence> {
   }, { base64: png.toString('base64'), underlay: UNDERLAY });
 }
 
-type Witness = { state: string | null; videos: number; stillWidth: number; decoded: boolean; frames: FrameEvidence[] };
+type Witness = {
+  state: string | null; videos: number; stillWidth: number; decoded: boolean; frames: FrameEvidence[];
+  /** The managed object the played video was served from, and the decoded picture size. */
+  src: string | null; size: [number, number] | null; insideClip: boolean;
+};
+const undecoded = { src: null, size: null, insideClip: false } as const;
 
 /** Play the declared copy the way the editor does and sample the two frames the witness needs. */
 async function witness(page: Page, format: Format): Promise<Witness> {
@@ -288,14 +315,14 @@ async function witness(page: Page, format: Format): Promise<Witness> {
   if (videos === 0) {
     // Either CR-5's still fallback, or the notice for a copy this engine already refused.
     const still = page.locator('[data-testid="clip-copy-middle-still"] img');
-    if (await still.count() === 0) return { state, videos, stillWidth: 0, decoded: false, frames: [] };
+    if (await still.count() === 0) return { state, videos, stillWidth: 0, decoded: false, frames: [], ...undecoded };
     // The still is CR-5 keeping this candidate away from an engine it was not proved in, and it
     // names the browser that proxy needs: the HEVC-alpha MOV copy points at Safari off WebKit
     // (`TimelineRenderer.rendered.test.tsx`, "keeps the middle still and names Safari"), the
     // VP9-alpha WebM copy at Chrome and Firefox inside it.
     await page.getByText(format === 'mov' ? 'Preview in Safari' : 'Preview in Chrome or Firefox').waitFor();
     await page.waitForFunction(() => (document.querySelector('[data-testid="clip-copy-middle-still"] img') as HTMLImageElement)?.naturalWidth === 960);
-    return { state, videos, stillWidth: 960, decoded: false, frames: [] };
+    return { state, videos, stillWidth: 960, decoded: false, frames: [], ...undecoded };
   }
   // Ask the engine to play the copy and read its own verdict: an engine without the format
   // reports the media error CR-5 surfaces, and one that has it advances the clock.
@@ -307,10 +334,16 @@ async function witness(page: Page, format: Format): Promise<Witness> {
   }, undefined, { timeout: 25_000 });
   if (await verdict.jsonValue() === 'unsupported') {
     await page.waitForFunction(() => document.querySelector('[data-testid="rendered-clip"]')?.getAttribute('data-copy-state') === 'failed');
-    return { state: 'failed', videos: 0, stillWidth: 0, decoded: false, frames: [] };
+    return { state: 'failed', videos: 0, stillWidth: 0, decoded: false, frames: [], ...undecoded };
   }
   await page.evaluate(() => (window as ProofWindow).proof.current.pause());
   expect(await page.locator('video').evaluate(video => (video as HTMLVideoElement).playbackRate)).toBe(1);
+  // The video is the managed copy itself, played inside the clip TimelineRenderer mounted.
+  const played = await page.locator('video').evaluate(video => {
+    const element = video as HTMLVideoElement;
+    return { src: new URL(element.currentSrc).pathname, size: [element.videoWidth, element.videoHeight] as [number, number],
+      insideClip: !!element.closest('[data-testid="rendered-clip"]') };
+  });
   const duration = await page.locator('video').evaluate(video => (video as HTMLVideoElement).duration);
   const frames: FrameEvidence[] = [];
   for (const fraction of ARTWORK[format].samples) {
@@ -323,7 +356,7 @@ async function witness(page: Page, format: Format): Promise<Witness> {
     }, expected);
     frames.push(await frameEvidence(page, await copy.screenshot()));
   }
-  return { state, videos, stillWidth: 0, decoded: true, frames };
+  return { state, videos, stillWidth: 0, decoded: true, frames, ...played };
 }
 
 const expectColour = (actual: number[], expected: number[], label: string) =>
@@ -352,26 +385,30 @@ it(`witnesses the locked alpha proxy formats over a coloured underlay in ${engin
       evidence.push(`format=${format} state=${verdict.state} videos=${verdict.videos} still=${verdict.stillWidth} `
         + verdict.frames.map(frame => `[underlay=${frame.underlay} artwork=${frame.artwork} `
           + `centroid-x=${frame.centroidX.toFixed(1)} rgb=${frame.dominant.join(',')}]`).join(' '));
-      if (verdict.decoded) {
-        // CR-5 handed this engine the declared copy and the engine played it: prove it, whichever
-        // format it is doing this for.
+      // The pair either plays here or keeps the still, exactly as `EXPECTED` says and as the
+      // production rule decides for this engine's own user agent and this copy's media type.
+      const expected = EXPECTED[engine][format];
+      const userAgent = await page.evaluate(() => navigator.userAgent);
+      expect(clipCopyPlayback(userAgent, CLIP_COPY_PROXY_MEDIA_TYPES[format]) === 'native-video' ? 'decoded' : 'still',
+        `${engine} ${format}: the production rule disagrees with the proved pairs`).toBe(expected);
+      if (expected === 'decoded') {
+        expect(verdict.state, `${engine} ${format}: the engine refused a copy it is proved to decode`).toBe('current');
+        expect(verdict.decoded, `${engine} did not decode the ${format} copy`).toBe(true);
+        expect(verdict.frames, `${engine} ${format}: two decoded frames are required`).toHaveLength(2);
+        expect(verdict.src, `${format}: the video is not the managed copy`).toBe(`/objects/copy.${format}`);
+        expect(verdict.insideClip, `${format}: the video is not inside the TimelineRenderer clip`).toBe(true);
+        expect(verdict.size, `${format}: the decoder produced no picture`).toEqual([320, 180]);
         expectProven(verdict.frames, format, ARTWORK[format].colours);
-      } else if (verdict.state === 'failed') {
-        // The engine refused the copy. CR-5 must report that rather than keep the copy looking
-        // played, and the format is simply not one this engine carries.
-        await page.getByText('Clip preview failed to load').waitFor();
-        expect(verdict.frames, `${format}: a refused copy carries no played frames`).toEqual([]);
       } else {
-        // CR-5 kept its still fallback for this candidate: the renderer's middle frame.
+        // CR-5 keeps its still fallback only for a pair this engine was not proved on: the
+        // renderer's middle frame, never a refused or silently dropped copy.
         expect(verdict.state, `${format}: the copy is not current`).toBe('current');
         expect(verdict.videos, `${format}: the still fallback renders no video`).toBe(0);
         expect(verdict.stillWidth, `${format}: the still fallback`).toBe(960);
         expect(verdict.frames, `${format}: the still fallback carries no played frames`).toEqual([]);
       }
     }
-    // The WebM candidate is the one Chromium and Firefox carry, so it has to be played and never
-    // quietly replaced; WebKit is the engine CR-5 keeps on the still for it.
-    expect(seen.webm?.decoded, `${engine} did not play the VP9-alpha WebM candidate`).toBe(engine !== 'webkit');
+    expect(Object.keys(seen), 'both locked formats are witnessed').toEqual([...FORMATS]);
     expect(errors).toEqual([]);
     console.log(evidence.join('\n'));
   } finally { await page.close(); }

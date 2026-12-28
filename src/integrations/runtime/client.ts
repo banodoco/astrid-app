@@ -327,7 +327,7 @@ export type PackManagementRequest =
   | { version: 1; action: 'view' }
   | { version: 1; action: 'preview'; revision: number; selected: string[]; declined: string[] }
   | { version: 1; action: 'commit'; revision: number; selected: string[]; declined: string[];
-      identities: Record<string, string>; attempt_id: string }
+      identities: Record<string, string>; review: PackManagementReview; attempt_id: string }
   | { version: 1; action: 'cancel'; attempt_id: string };
 
 /** One proposed companion selection, at the collection revision a confirmation must carry back. */
@@ -338,8 +338,21 @@ export interface PackManagementSelection {
   declined: string[];
 }
 
+/** The complete staged impact. Echo it unchanged, including on a lost-response retry. */
+export interface PackManagementReview {
+  commit: string;
+  source: string;
+  release: string;
+  decision: string;
+  roots: string[];
+  staged: Record<string, string>;
+  removed: string[];
+  dependents: string[];
+}
+
 /** One approved companion selection, bound to the staged identities it previewed. */
 export interface PackManagementCommit extends PackManagementSelection {
+  review: PackManagementReview;
   /** Staged identity per companion id; must cover exactly `selected ∪ declined`. */
   identities: Record<string, string>;
   /** The caller's attempt id; an identical retry reuses the committed Agent receipt. */
@@ -421,6 +434,7 @@ export interface PackManagementView {
 
 /** The lock-free add/remove impact of one proposed companion selection. */
 export interface PackManagementPreview {
+  review: PackManagementReview;
   /** The collection revision this preview was computed at. */
   revision: number;
   /** The source commit the staged release would pin. */
@@ -577,11 +591,46 @@ function packManagementView(value: unknown): PackManagementView {
   } as unknown as PackManagementView;
 }
 
+/** Decode both fresh previews and the exact review kept across a Settings reload. */
+export function packManagementReview(value: unknown): PackManagementReview {
+  const fields = ['commit', 'source', 'release', 'decision', 'roots', 'staged', 'removed', 'dependents'];
+  const hex = /^[a-f0-9]{64}$/;
+  const id = /^[A-Za-z0-9][A-Za-z0-9._~:-]{0,255}$/;
+  if (!objectValue(value) || Object.keys(value).length !== fields.length
+    || !fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+    || typeof value.commit !== 'string' || !/^[a-f0-9]{40}$/.test(value.commit)
+    || typeof value.release !== 'string' || !hex.test(value.release)
+    || typeof value.source !== 'string' || !hex.test(value.source)
+    || typeof value.decision !== 'string' || !hex.test(value.decision)) {
+    throw new Error('invalid pack management review');
+  }
+  const ids = (field: string) => {
+    const list = packManagementStrings(value[field], field);
+    if (list.length > 64 || new Set(list).size !== list.length || list.some((item) => !id.test(item))) {
+      throw new Error('invalid pack management review ids');
+    }
+    return list;
+  };
+  const roots = ids('roots');
+  const staged = packManagementIdentities(value.staged);
+  if (!roots.length || !roots.every((root) => Object.prototype.hasOwnProperty.call(staged, root))
+    || Object.keys(staged).length > 64
+    || Object.entries(staged).some(([key, digest]) => !id.test(key) || !hex.test(digest))) {
+    throw new Error('invalid pack management staged roots');
+  }
+  return {
+    commit: value.commit, source: value.source, release: value.release, decision: value.decision,
+    roots, staged, removed: ids('removed'), dependents: ids('dependents'),
+  };
+}
+
 function packManagementPreview(value: unknown): PackManagementPreview {
   if (!objectValue(value) || !Number.isSafeInteger(value.revision) || typeof value.commit !== 'string'
     || !Array.isArray(value.skipped)) {
     throw new Error('invalid pack management preview response');
   }
+  const review = packManagementReview(value.review);
+  if (review.commit !== value.commit) throw new Error('inconsistent pack management review');
   const skipped = value.skipped.map((row) => {
     if (!Array.isArray(row) || row.length !== 3 || row.some((item) => typeof item !== 'string')) {
       throw new Error('invalid pack management skipped companion');
@@ -590,6 +639,7 @@ function packManagementPreview(value: unknown): PackManagementPreview {
   });
   return {
     ...value,
+    review,
     offered: packManagementStrings(value.offered, 'offered'),
     identities: packManagementIdentities(value.identities),
     add: packManagementStrings(value.add, 'add'),
@@ -1211,7 +1261,7 @@ export class AstridRuntimeClient {
     const envelope = await this.packManagementRequest({
       version: 1, action: 'commit', revision: commit.revision,
       selected: [...commit.selected], declined: [...commit.declined],
-      identities: { ...commit.identities }, attempt_id: commit.attemptId,
+      identities: { ...commit.identities }, review: packManagementReview(commit.review), attempt_id: commit.attemptId,
     }, 'Pack management commit');
     return packManagementReceipt(envelope.receipt);
   }

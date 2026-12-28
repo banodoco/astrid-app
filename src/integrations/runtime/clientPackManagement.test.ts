@@ -60,6 +60,12 @@ const view = JSON.parse(`{
 const preview = JSON.parse(`{
   "revision": 7,
   "commit": "${'f'.repeat(40)}",
+  "review": {
+    "commit": "${'f'.repeat(40)}", "source": "${'1'.repeat(64)}", "release": "${'2'.repeat(64)}",
+    "decision": "${'3'.repeat(64)}", "roots": ["steerable_motion"],
+    "staged": { "steerable_motion": "${'b'.repeat(64)}", "nkd": "${'d'.repeat(64)}" },
+    "removed": ["ramp", "retired"], "dependents": ["retake"]
+  },
   "offered": ["dials", "nkd", "ramp"],
   "identities": { "dials": "sha256:${'c'.repeat(64)}", "nkd": "sha256:${'d'.repeat(64)}", "ramp": "sha256:${'e'.repeat(64)}" },
   "add": ["nkd"],
@@ -251,19 +257,32 @@ describe('AstridRuntimeClient pack management v1', () => {
       .rejects.toThrow('invalid pack management skipped companion');
   });
 
+  it.each([
+    undefined, { ...preview.review, source: undefined }, { ...preview.review, extra: true },
+    { ...preview.review, commit: 'a'.repeat(40) }, { ...preview.review, staged: {} },
+    { ...preview.review, removed: ['bad/path'] }, { ...preview.review, dependents: ['a', 'a'] },
+  ])('refuses incomplete or inconsistent staged impact %#', async (review) => {
+    const fixture = createFixture({
+      respond: () => ({ status: 200, headers: {}, body: json({ version: 1, preview: { ...preview, review } }) }),
+    });
+    await expect(clientFor(fixture.transport)
+      .previewPackManagement({ revision: 7, selected: ['nkd'], declined: ['ramp'] }))
+      .rejects.toThrow(/pack management/);
+  });
+
   it('forwards the approved selection and parses the commit receipt', async () => {
     const fixture = createFixture({ respond: () => ({ status: 200, headers: {}, body: json({ version: 1, receipt }) }) });
     const client = clientFor(fixture.transport);
 
     await expect(client.commitPackManagement({
       revision: 7, selected: ['nkd'], declined: ['ramp'],
-      identities: { nkd: preview.identities.nkd, ramp: preview.identities.ramp }, attemptId: ATTEMPT,
+      identities: { nkd: preview.identities.nkd, ramp: preview.identities.ramp }, review: preview.review, attemptId: ATTEMPT,
     })).resolves.toEqual(receipt);
 
     const [call] = packRequests(fixture.requests);
     expect(call?.body).toEqual({
       version: 1, action: 'commit', revision: 7, selected: ['nkd'], declined: ['ramp'],
-      identities: { nkd: preview.identities.nkd, ramp: preview.identities.ramp }, attempt_id: ATTEMPT,
+      identities: { nkd: preview.identities.nkd, ramp: preview.identities.ramp }, review: preview.review, attempt_id: ATTEMPT,
     });
   });
 
@@ -319,7 +338,7 @@ describe('AstridRuntimeClient pack management v1', () => {
     const client = clientFor(fixture.transport, true);
 
     await expect(client.commitPackManagement({
-      revision: 7, selected: [], declined: [], identities: {}, attemptId: ATTEMPT,
+      revision: 7, selected: [], declined: [], identities: {}, review: preview.review, attemptId: ATTEMPT,
     })).rejects.toThrow('A discovery client cannot commit pack management');
     expect(packRequests(fixture.requests)).toHaveLength(0);
   });

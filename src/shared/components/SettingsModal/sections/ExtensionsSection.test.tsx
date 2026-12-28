@@ -3820,6 +3820,11 @@ const EXTENSION_PACK = makePack({
   }],
 });
 const PREVIEW: PackManagementPreview = {
+  review: {
+    commit: "f".repeat(40), source: "1".repeat(64), release: "2".repeat(64), decision: "3".repeat(64),
+    roots: ["steerable_motion"], removed: ["retired"], dependents: ["retake"],
+    staged: { steerable_motion: "b".repeat(64), nkd: "c".repeat(64), ramp: "d".repeat(64) },
+  },
   revision: 7, commit: "f".repeat(40), offered: ["nkd", "ramp"],
   identities: { nkd: `sha256:${"c".repeat(64)}`, ramp: `sha256:${"d".repeat(64)}` },
   add: ["ramp"], remove: [], kept: ["nkd"], skipped: [["steerable_motion", "dials", "different_source"]],
@@ -3878,6 +3883,11 @@ describe("ExtensionsSection pack management", () => {
     }));
     expect(await screen.findByText("Add: ramp")).toBeTruthy();
     expect(screen.getByText("Kept: nkd")).toBeTruthy();
+    expect(screen.getByText("Release roots: steerable_motion")).toBeTruthy();
+    expect(screen.getByText("Remove: retired")).toBeTruthy();
+    expect(screen.getByText("Affected dependent: retake")).toBeTruthy();
+    expect(screen.getByText("Staged steerable_motion: " + "b".repeat(64))).toBeTruthy();
+    expect(screen.getByText("Source commit: " + PREVIEW.commit)).toBeTruthy();
     expect(screen.getByText("Skipped dials for steerable_motion: different_source")).toBeTruthy();
     expect(client.commitPackManagement).not.toHaveBeenCalled();
   });
@@ -4032,6 +4042,7 @@ describe("ExtensionsSection pack management", () => {
 
     expect(await screen.findByText(/Applied 1 change at revision 8/)).toBeTruthy();
     expect(sent).toHaveLength(2);
+    expect(sent[0].review).toEqual(PREVIEW.review);
     expect(sent[1]).toEqual(sent[0]);
     expect(client.previewPackManagement).toHaveBeenCalledTimes(1);
     expect(client.cancelPackManagement).not.toHaveBeenCalled();
@@ -4070,6 +4081,7 @@ describe("ExtensionsSection pack management", () => {
 
     expect(await screen.findByText(/Applied 1 change at revision 8/)).toBeTruthy();
     expect(sent).toHaveLength(2);
+    expect(sent[0].review).toEqual(PREVIEW.review);
     expect(sent[1]).toEqual(sent[0]);
     expect(client.previewPackManagement).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem("astrid.packManagement.unresolvedCommit")).toBeNull();

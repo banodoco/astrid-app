@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import type { ExtensionsSectionProps, ExtensionDisplayInfo, DependencySummary, DegradedContributionInfo, LifecycleEventDisplayInfo, SettingsFieldInfo, MigrationSummaryDisplayInfo } from "../types";
 import type { ExtensionReferenceReport, ExtensionReference, ReferenceKind } from "@/tools/video-editor/runtime/extensionReferenceReport";
-import { packManagementRefusalReason } from "@/integrations/runtime/client";
+import { packManagementRefusalReason, packManagementReview } from "@/integrations/runtime/client";
 import type {
   PackManagementAvailability,
   PackManagementCancellation,
@@ -1652,6 +1652,7 @@ function loadUnresolvedCommit(): PackManagementCommit | null {
       selected: value.selected,
       declined: value.declined,
       identities: identities as Record<string, string>,
+      review: packManagementReview(value.review),
       attemptId: value.attemptId,
     };
   } catch {
@@ -1819,6 +1820,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
       selected: [...selected],
       declined: [...declined],
       identities: preview.identities,
+      review: preview.review,
       attemptId,
     });
   };
@@ -1934,10 +1936,14 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
             <div className="space-y-2 rounded-lg border border-border/60 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Impact</p>
               <ul className="space-y-1 text-xs text-muted-foreground">
+                <li>Release roots: {preview.review.roots.join(", ")}</li>
+                {preview.review.dependents.map((id) => (
+                  <li key={`affected:${id}`}>Affected dependent: {id}</li>
+                ))}
                 {preview.add.map((id) => (
                   <li key={`add:${id}`}>Add: {id}</li>
                 ))}
-                {preview.remove.map((id) => (
+                {preview.review.removed.map((id) => (
                   <li key={`remove:${id}`}>Remove: {id}</li>
                 ))}
                 {preview.kept.map((id) => (
@@ -1948,12 +1954,22 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
                     Skipped {child} for {host}: {reason}
                   </li>
                 ))}
-                {Object.entries(preview.identities).map(([id, identity]) => (
-                  <li key={`identity:${id}`}>
-                    Identity {id}: {identity}
-                  </li>
-                ))}
               </ul>
+              <details className="break-all text-xs text-muted-foreground">
+                <summary className="cursor-pointer">Review source and pack identities</summary>
+                <p>Source commit: {preview.review.commit}</p>
+                <p>Release digest: {preview.review.release}</p>
+                <p>Source digest: {preview.review.source}</p>
+                <p>Decision digest: {preview.review.decision}</p>
+                <ul>
+                  {Object.entries(preview.review.staged).map(([id, digest]) => (
+                    <li key={`staged:${id}`}>Staged {id}: {digest}</li>
+                  ))}
+                  {Object.entries(preview.identities).map(([id, identity]) => (
+                    <li key={`identity:${id}`}>Identity {id}: {identity}</li>
+                  ))}
+                </ul>
+              </details>
               <div className="flex items-center gap-2">
                 <button
                   type="button"

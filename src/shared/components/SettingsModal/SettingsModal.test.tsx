@@ -8,13 +8,14 @@ import { SOURCE_SCHEMA_MISMATCH_ACTION } from '@/integrations/runtime/runtime-up
 
 const {
   connectionMock, readStatusMock, readHealthMock,
-  packAvailabilityMock, packViewMock, packPreviewMock, packCommitMock, packCancelMock,
+  packAvailabilityMock, packViewMock, packChoicesMock, packPreviewMock, packCommitMock, packCancelMock,
 } = vi.hoisted(() => ({
   connectionMock: { value: null as unknown },
   readStatusMock: vi.fn(),
   readHealthMock: vi.fn(),
   packAvailabilityMock: vi.fn(),
   packViewMock: vi.fn(),
+  packChoicesMock: vi.fn(),
   packPreviewMock: vi.fn(),
   packCommitMock: vi.fn(),
   packCancelMock: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock('@/integrations/runtime/client.ts', () => ({
     readInstallerUpdateHealth = readHealthMock;
     packManagementAvailability = packAvailabilityMock;
     readPackManagementView = packViewMock;
+    readPackManagementChoices = packChoicesMock;
     previewPackManagement = packPreviewMock;
     commitPackManagement = packCommitMock;
     cancelPackManagement = packCancelMock;
@@ -95,6 +97,7 @@ beforeEach(() => {
   });
   packAvailabilityMock.mockReset().mockResolvedValue({ available: true });
   packViewMock.mockReset().mockResolvedValue({ version: 1, revision: 1, transaction_id: null, packs: [], problems: [] });
+  packChoicesMock.mockReset();
   packPreviewMock.mockReset();
   packCommitMock.mockReset();
   packCancelMock.mockReset();
@@ -227,6 +230,14 @@ describe('SettingsModal pack management', () => {
     expect(await screen.findByText('nkd')).toBeInTheDocument();
     expect(packAvailabilityMock).toHaveBeenCalledTimes(1);
     expect(packViewMock).toHaveBeenCalledTimes(1);
+    expect(packChoicesMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole('checkbox', { name: 'Include nkd' })).toBeNull();
+
+    packChoicesMock.mockResolvedValue({ revision: 4, offered: ['ramp'], restorable: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose add-ons' }));
+    expect(await screen.findByRole('checkbox', { name: 'Include ramp' })).toBeInTheDocument();
+    expect(packChoicesMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('checkbox', { name: 'Include nkd' })).toBeNull();
   });
 
   it('explains unavailable pack management on an older Runtime instead of hiding it', async () => {

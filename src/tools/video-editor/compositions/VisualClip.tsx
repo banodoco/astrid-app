@@ -124,11 +124,14 @@ export const RenderedClipSequence: FC<{
   // every copy that declares neither locked format or meets a browser it was not proved in.
   const stillOnly = !!copy && clipCopyPlayback(typeof navigator === 'undefined' ? '' : navigator.userAgent, copy.managed_copy.media_type) === 'still';
   const stillMessage = copy?.managed_copy.media_type === CLIP_COPY_PROXY_MEDIA_TYPES.mov ? 'Preview in Safari' : 'Preview in Chrome or Firefox';
+  // The scheduled automatic attempt is observed through lookup: its copy phase reads as Rendering
+  // whether or not this browser pressed Render, while `rendering` only marks the manual operation.
+  const copyPhase = current.busy && current.result?.phase === 'copy';
   const state = !allowed ? 'unavailable' : current.error || mediaFailed ? 'failed' : current.busy
-    ? current.rendering ? 'in-progress' : 'checking' : copy ? copy.current ? 'current' : 'out-of-date' : 'never-rendered';
+    ? current.rendering || copyPhase ? 'in-progress' : 'checking' : copy ? copy.current ? 'current' : 'out-of-date' : 'never-rendered';
   const message = !allowed ? 'Render to see this clip' : mediaFailed ? 'Clip preview failed to load'
-    : current.error ? 'Clip render failed' : current.busy ? current.rendering
-      ? current.result?.phase === 'copy' ? 'Rendering clip…' : 'Preparing clip render…' : 'Checking clip preview…'
+    : current.error ? 'Clip render failed' : current.busy ? copyPhase ? 'Rendering clip…'
+      : current.rendering ? 'Preparing clip render…' : 'Checking clip preview…'
       : copy && !copy.current ? 'Out of date' : stillOnly ? stillMessage : 'Render to see this clip';
   const detail = !allowed ? 'Save the timeline in an editable workspace to render this clip.'
     : current.error ?? (copy && !copy.current && current.busy ? 'Out of date' : stillOnly && message !== stillMessage ? stillMessage : null);

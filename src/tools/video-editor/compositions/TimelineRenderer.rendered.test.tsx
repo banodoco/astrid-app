@@ -120,6 +120,80 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(new Set(fake.render.mock.calls.map(call => call[1])).size).toBe(1);
   });
 
+  it.each([
+    ['no prior copy', false],
+    ['an out-of-date prior copy', true],
+  ] as const)('follows the automatic check and copy to a current copy with %s and no click', async (_name, prior) => {
+    vi.useFakeTimers();
+    const running = (phase: 'check' | 'copy') => result({ copy: false, phase, state: 'running', ...(prior ? { current: false } : {}) });
+    const stale = (phase: 'check' | 'copy') => (prior ? result({ phase, state: 'running', current: false }) : running(phase));
+    const fake = client(stale('check'));
+    fake.lookup.mockResolvedValueOnce(stale('check')).mockResolvedValueOnce(stale('copy')).mockResolvedValueOnce(stale('copy'))
+      .mockResolvedValue(result());
+    render(tree(fake)); await act(async () => {});
+    expect(screen.getByText('Checking clip preview…')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'in-progress');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    if (prior) expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    else expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    expect(screen.queryByTestId('pending-material-placeholder')).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fake.lookup).toHaveBeenCalledTimes(4);
+    expect(new Set(fake.lookup.mock.calls.map(call => call[1])).size).toBe(1);
+    expect(fake.render).not.toHaveBeenCalled();
+  });
+
+  it('settles on complete with no copy or only an out-of-date copy and stops polling', async () => {
+    vi.useFakeTimers();
+    const fake = client(result({ copy: false, phase: 'copy', state: 'running' }));
+    fake.lookup.mockResolvedValueOnce(result({ copy: false, phase: 'copy', state: 'running' }))
+      .mockResolvedValue(result({ copy: false, phase: 'complete' }));
+    render(tree(fake)); await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByRole('button', { name: 'Render clip' })).toBeEnabled();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'never-rendered');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fake.lookup).toHaveBeenCalledTimes(2); expect(fake.render).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['failed', 'Renderer could not start', 'Renderer could not start'],
+    ['cancelled', undefined, 'Clip render cancelled.'],
+  ] as const)('shows the automatic attempt %s and retries only on a click', async (taskState, error, text) => {
+    vi.useFakeTimers();
+    const fake = client(result({ copy: false, phase: 'copy', state: 'running' }));
+    fake.lookup.mockResolvedValueOnce(result({ copy: false, phase: 'copy', state: 'running' }))
+      .mockResolvedValue(result({ copy: false, phase: 'copy', state: taskState, error }));
+    render(tree(fake)); await act(async () => {});
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'failed');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fake.lookup).toHaveBeenCalledTimes(2); expect(fake.render).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Render again' })); await act(async () => {});
+    expect(fake.render).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+  });
+
+  it('ignores an older automatic reply that lands after the revision changed', async () => {
+    let finish!: (value: ClipCopyResult) => void; const fake = client();
+    fake.lookup.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(result({ revision: 'revision-2', copy: false, phase: 'copy', state: 'running' }));
+    const view = render(tree(fake)); view.rerender(tree(fake, config('revision-2')));
+    expect(await screen.findByText('Rendering clip…')).toBeInTheDocument();
+    await act(async () => { finish(result()); });
+    expect(screen.getByText('Rendering clip…')).toBeInTheDocument();
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+  });
+
   it('shows a failed task and preserves a previously usable copy', async () => {
     const fake = client(result({ current: false }));
     fake.render.mockResolvedValue(result({ copy: false, phase: 'copy', state: 'failed', error: 'Renderer could not start' }));

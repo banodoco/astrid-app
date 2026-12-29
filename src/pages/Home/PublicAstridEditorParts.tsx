@@ -73,6 +73,13 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   // The staged homepage editor hosts one player: it is the focused panel, so its
   // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
   useStandalonePreviewPanelFocus();
+  // Native video and the poster can use different colour conversions.
+  // Keep the opening still until playback or a seek actually leaves zero.
+  // Never put it back over an already interactive player on rewind.
+  const advanced = currentTime > 0;
+  useLayoutEffect(() => {
+    if (advanced) playerContainerRef.current?.setAttribute('data-astrid-advanced', '');
+  }, [advanced, playerContainerRef]);
   // Keep the paused player on its last hero frame while the same editor
   // adopts the illustrated edits. The waveform needs no audio request.
   const hero = useRef(resolvedConfig);
@@ -97,6 +104,9 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
       config={playback}
       silentPreview={silentPreview}
       firstFrameCover="host"
+      // This embedded monitor is sized by the shell, including below the
+      // standalone editor's 220px minimum in the Agent background.
+      minHeightPx={0}
       initialTime={currentTime}
       currentTime={currentTime}
       onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}

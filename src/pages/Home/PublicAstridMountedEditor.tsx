@@ -6,6 +6,7 @@ import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { generationTrackHeights } from './journey/useJourneyPose.ts';
 import { mixAt } from './journey/journeyTiming.ts';
 import { EDIT, EXTEND, GENERATE, useJourney } from './journey/JourneyContext.ts';
+import { PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
   PublicAstridInitialSelection,
@@ -152,74 +153,67 @@ export function PublicAstridMountedEditor({
     <PublicAstridEditorProvider example={session.example} previewFailureEnabled>
       <PublicAstridInitialSelection />
       <PublicAstridPlaybackCoordinator audience={audience} active={active && section === 1} previewRef={previewRef} />
-      <div className="astrid-editor-tilt">
-        <div className="astrid-editor-surfaces" data-astrid-editor-root>
-          <section
-            className="astrid-surface astrid-player-surface"
-            ref={playerRef}
-            aria-label="Composition preview"
-            aria-hidden={!appView}
-            data-astrid-player-state={appView ? 'active' : 'background'}
-          >
-            <PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />
-          </section>
-          <aside
-            className="astrid-surface astrid-inspector-surface"
-            ref={inspectorRef}
-            id="astrid-public-inspector"
-            aria-label="Inspector"
-            aria-hidden={!appView}
-          >
-            <PublicAstridInspector active={active} onReady={markInspectorReady} />
-          </aside>
-          <section
-            className="astrid-surface astrid-timeline-surface"
-            ref={timelineRef}
-            onWheelCapture={(event) => {
-              // Keep pinch and browser zoom out of the editor's native zoom handler.
-              if (event.ctrlKey || event.metaKey) event.stopPropagation();
-            }}
-            style={section > 1 ? {
-              '--j-volume': mixAt(section === EDIT ? step : section >= EXTEND ? 6 : 0).volume,
-              '--j-picture-height': section === GENERATE ? `${generationTrackHeights.V1}px` : undefined,
-              '--j-row-height': `${timelineRowHeight}px`,
-            } as CSSProperties : undefined}
-            aria-label="Timeline"
-            aria-hidden={!appView}
-          >
-            <JourneyPublisher session={session} />
-            <PublicAstridTimeline
-              active={active}
-              onReady={markTimelineReady}
-              rowHeight={timelineRowHeight}
-              trackHeights={section === GENERATE ? generationTrackHeights : undefined}
-            />
-          </section>
-          <aside
-            className="astrid-surface astrid-chat-surface"
-            ref={chatRef}
-            aria-label="Agent conversation"
-            aria-hidden={!agentView}
-          >
-            {conversationRequested && (
-              <ConversationErrorBoundary
-                key={conversationAttempt}
-                onRetry={retryConversation}
-                onFailure={markConversationReady}
-              >
-                <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {example.metadata.title} conversation…</div>}>
-                  <LazyConversation
-                    onReady={markConversationReady}
-                    onOpenVerifiedResult={onOpenVerifiedResult}
-                    active={conversationActive}
-                    headerAction={conversationHeaderAction}
-                  />
-                </Suspense>
-              </ConversationErrorBoundary>
-            )}
-          </aside>
-        </div>
-      </div>
+      <PublicAstridEditorFrame
+        appView={appView}
+        playerRef={playerRef}
+        preview={<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />}
+      >
+        <aside
+          className="astrid-surface astrid-inspector-surface"
+          ref={inspectorRef}
+          id="astrid-public-inspector"
+          aria-label="Inspector"
+          aria-hidden={!appView}
+        >
+          <PublicAstridInspector active={active} onReady={markInspectorReady} />
+        </aside>
+        <section
+          className="astrid-surface astrid-timeline-surface"
+          ref={timelineRef}
+          onWheelCapture={(event) => {
+            // Keep pinch and browser zoom out of the editor's native zoom handler.
+            if (event.ctrlKey || event.metaKey) event.stopPropagation();
+          }}
+          style={section > 1 ? {
+            '--j-volume': mixAt(section === EDIT ? step : section >= EXTEND ? 6 : 0).volume,
+            '--j-picture-height': section === GENERATE ? `${generationTrackHeights.V1}px` : undefined,
+            '--j-row-height': `${timelineRowHeight}px`,
+          } as CSSProperties : undefined}
+          aria-label="Timeline"
+          aria-hidden={!appView}
+        >
+          <JourneyPublisher session={session} />
+          <PublicAstridTimeline
+            active={active}
+            onReady={markTimelineReady}
+            rowHeight={timelineRowHeight}
+            trackHeights={section === GENERATE ? generationTrackHeights : undefined}
+          />
+        </section>
+        <aside
+          className="astrid-surface astrid-chat-surface"
+          ref={chatRef}
+          aria-label="Agent conversation"
+          aria-hidden={!agentView}
+        >
+          {conversationRequested && (
+            <ConversationErrorBoundary
+              key={conversationAttempt}
+              onRetry={retryConversation}
+              onFailure={markConversationReady}
+            >
+              <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {example.metadata.title} conversation…</div>}>
+                <LazyConversation
+                  onReady={markConversationReady}
+                  onOpenVerifiedResult={onOpenVerifiedResult}
+                  active={conversationActive}
+                  headerAction={conversationHeaderAction}
+                />
+              </Suspense>
+            </ConversationErrorBoundary>
+          )}
+        </aside>
+      </PublicAstridEditorFrame>
       <div
         className="astrid-preview-transport-outlet"
         data-astrid-rider="app"

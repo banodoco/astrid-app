@@ -448,15 +448,7 @@
   place-items: center;
   overflow: hidden;
   border-radius: inherit;
-  background: #e8e2d7;
-}
-.astrid-editor-load-failure-poster {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
+  background: color-mix(in srgb, var(--astrid-panel) 74%, transparent);
 }
 .astrid-editor-load-failure-card {
   position: relative;
@@ -561,6 +553,7 @@
   transform: translateZ(35px);
 }
 .astrid-player-surface > div {
+  position: relative;
   width: 100% !important;
   height: 100%;
   min-height: 0;
@@ -1342,7 +1335,14 @@
 .astrid-hero-copy > .astrid-hero-detail,
 .astrid-hero-detail > .astrid-hero-actions { animation: none; }
 .astrid-editor-stage { animation: none; }
+/* Let the film occupy its final plane from first paint. The controls and
+   surrounding panels still wait for their own layout and hit targets. */
 .astrid-editor-stage:not([data-revealed="true"]) :is(.astrid-editor-tilt, .astrid-preview-transport-outlet) { opacity: 0; }
+.astrid-public-site[data-journey="1"][data-audience="app"] .astrid-editor-stage:not([data-revealed="true"]) {
+  .astrid-editor-tilt { opacity: 1; }
+  .astrid-surface:not(.astrid-player-surface) { visibility: hidden; }
+  .astrid-player-surface { pointer-events: none; }
+}
 .astrid-editor-stage[data-revealed="true"] .astrid-surface { animation: none; }
 .astrid-editor-stage[data-revealed="true"] .astrid-preview-transport-outlet { animation: none; }
 /* Present the editor in its working pose as soon as the panels are

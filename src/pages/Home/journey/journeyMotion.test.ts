@@ -77,6 +77,21 @@ describe('chapter choreography', () => {
       expect(sectionAt(stops, 1980, height, true, 2, 130, true)).toBe(5);
     }
   });
+  it('starts swipes early in both directions and keeps the reversal margin until landing', () => {
+    const stops = [760, 1520, 2280, 3190];
+    for (const height of [844, 913]) {
+      const swipe = (y: number, current: 2 | 3, from: 2 | 3) =>
+        sectionAt(stops, y, height, true, current, 0, true, from);
+      expect(swipe(1080, 2, 2)).toBe(2);
+      expect(swipe(1100, 2, 2)).toBe(3);
+      expect(swipe(1080, 3, 2)).toBe(3);
+      expect(swipe(1020, 3, 2)).toBe(2);
+      expect(swipe(1200, 3, 3)).toBe(3);
+      expect(swipe(1180, 3, 3)).toBe(2);
+      expect(swipe(1200, 2, 3)).toBe(2);
+      expect(swipe(1260, 2, 3)).toBe(3);
+    }
+  });
   it('keeps the requests in their original order when revisiting a completed turn', () => {
     const view = delivery(EXTEND, 0, false, false).message;
     const tool = delivery(EXTEND, 1, false, false).message;

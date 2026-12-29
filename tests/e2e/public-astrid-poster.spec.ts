@@ -87,3 +87,73 @@ test('the first player frame keeps the same width and framing through a delayed 
   expect(Math.abs(after.width - before.width)).toBeLessThan(1);
   expect(Math.abs(after.height - before.height)).toBeLessThan(1);
 });
+
+test('the opening shot stays in place from the shell through editor mount and video decode', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  let mount!: () => void;
+  let decode!: () => void;
+  const editor = new Promise<void>(resolve => { mount = resolve; });
+  const film = new Promise<void>(resolve => { decode = resolve; });
+  await page.route(/\/(?:preview-editor-[\da-f]+\.js|PublicAstridMountedEditor(?:\.tsx|-[\w-]+\.js))(?:\?.*)?$/, async route => {
+    await editor;
+    await route.continue().catch(() => undefined);
+  });
+  await page.route('**/astrid/light-study/first-light.mp4', async route => {
+    await film;
+    await route.continue().catch(() => undefined);
+  });
+
+  // Sampling the outer box alone misses a change of scale inside it. Measure
+  // both edges of the orange ball in the same scanline of the actual page.
+  const stage = page.locator('.astrid-editor-stage');
+  const monitor = stage.locator('.astrid-player-surface');
+  try {
+    await page.goto('/home', { waitUntil: 'domcontentloaded' });
+    await expect(monitor).toBeInViewport();
+    await expect(stage).toHaveAttribute('data-revealed', 'false');
+    const box = (await monitor.boundingBox())!;
+    const clip = { x: box.x, y: box.y + box.height / 2, width: box.width, height: 1 };
+    const edges = async () => {
+      const strip = await page.screenshot({ clip, scale: 'css' });
+      return page.evaluate(async (png) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(image, 0, 0);
+        const { data } = ctx.getImageData(0, 0, canvas.width, 1);
+        const orange = [];
+        for (let x = 0; x < canvas.width; x++) {
+          const i = x * 4;
+          if (data[i] > 145 && data[i] - data[i + 2] > 80) orange.push(x);
+        }
+        return [orange[0] ?? -1, orange.at(-1) ?? -1];
+      }, strip.toString('base64'));
+    };
+    const initial = await edges();
+    expect(initial[0]).toBeGreaterThan(0);
+    expect(initial[1] - initial[0]).toBeGreaterThan(box.width / 5);
+    const check = async () => {
+      const current = await edges();
+      expect(Math.abs(current[0] - initial[0])).toBeLessThanOrEqual(2);
+      expect(Math.abs(current[1] - initial[1])).toBeLessThanOrEqual(2);
+    };
+    mount();
+    await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
+    await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    await check();
+    decode();
+    await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15_000 });
+    await check();
+    // A native video has a slightly different colour profile in WebKit.
+    // Wait for a real advance before exchanging the two paused pictures.
+    const picture = monitor.locator(':scope > div').first();
+    await expect(picture).not.toHaveAttribute('data-astrid-advanced', '');
+    expect(await picture.evaluate(el => getComputedStyle(el, '::after').backgroundImage)).toContain('url(');
+  } finally {
+    mount();
+    decode();
+  }
+});

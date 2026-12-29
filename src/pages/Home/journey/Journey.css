@@ -643,7 +643,8 @@
 }
 /* Extend has its own lake poster and Amber orbit. Neither depends on the
    opening film decoding, so keep its fallback inside the hero player. */
-[data-journey='1'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface > div::after {
+[data-journey='1'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface > div::after,
+[data-journey='1'] .astrid-player-surface > div:not([data-astrid-advanced])::after {
   content: '';
   position: absolute;
   inset: 0;

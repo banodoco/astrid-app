@@ -137,6 +137,7 @@ export function useJourneyDirector(
     const sections = chapterIds.map((id) => root.current!.querySelector<HTMLElement>('#' + id)!);
     let frame = 0;
     let lastFrame: number | undefined;
+    let departure = current.current;
     let coastUntil = 0;
     let wheelUntil = 0;
     let edge: { section: 1 | 5; until: number } | undefined;
@@ -297,7 +298,7 @@ export function useJourneyDirector(
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = isStackedLayout();
       page.toggleAttribute('data-brand-pinned', !phone && y >= pinAt);
-      const visible = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap);
+      const visible = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap, departure);
       // A card can skip two chapters. Only its requested example should
       // run while the desktop column scrolls past the others.
       const card = directed?.card;
@@ -358,6 +359,12 @@ export function useJourneyDirector(
       const wheeling = !phone && !directed && timestamp < wheelUntil;
       const passing = timestamp < coastUntil || (crossing && (wheeling || edge || directed?.smoothHome));
       if (passing) queue();
+      // Only a chapter we actually opened can be the departure for the
+      // next handoff. A fast pass over a stop must not move its trigger.
+      if (!passing && next !== 5) {
+        const offset = next === 1 ? y - heroOverflow : y - tops[next - 2];
+        if (offset >= -height * (phone ? 0.10 : 0.17) && offset <= height * 0.10) departure = next;
+      }
       if (next === current.current || passing) {
         setJourneySky(session, sky);
         return;
@@ -522,13 +529,15 @@ export function useJourneyDirector(
     function interruptLanding(event?: Event) {
       if (event instanceof WheelEvent) pull?.wheel(event, lastY);
       else pull?.cancel();
-      // Ordinary wheel steps need less time than a trackpad flick. Small
-      // deltas, horizontal pans and pinch zoom need no hold at all.
+      // Only a large vertical burst needs a head start on WebKit's delayed
+      // scroll offset. Re-arming a hold on each ordinary wheel tick made
+      // the editor wait for the wheel to stop. Measured travel above still
+      // catches a flick made up of many small deltas.
       if (event instanceof WheelEvent) {
         const distance = Math.abs(event.deltaY);
-        if (!reduced && !event.ctrlKey && distance > window.innerHeight / 15) {
-          const hold = distance > window.innerHeight / 4 ? 128 : 64;
-          wheelUntil = Math.max(wheelUntil, performance.now() + hold);
+        if (!reduced && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+          distance > Math.abs(event.deltaX) && distance > window.innerHeight / 4) {
+          wheelUntil = performance.now() + 128;
         }
       } else wheelUntil = 0;
       // Native Home and End may pause for several paints between scroll

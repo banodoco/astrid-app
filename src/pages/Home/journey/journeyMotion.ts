@@ -132,19 +132,25 @@ export function sectionAt(
   current: Section,
   heroOverflow = 0,
   snap = false,
+  departure?: Section,
 ): Section {
   // A retained page can have no layout boxes yet. All four anchors then
   // report the same position, even when the previous scroll was nonzero.
   // Wait for real geometry instead of promoting the hero to the finale.
   if (tops.length > 1 && tops[0] === tops[tops.length - 1]) return current;
   if (!tops.length || tops[0] <= 0) return 1;
+  // Start the handoff a little before the usual line when leaving a stop.
+  // Keep the same offset through a small reversal. Using the last scroll
+  // delta here would change the threshold under a resting finger.
+  const lead = (candidate: number) =>
+    departure === candidate - 1 ? 1 : departure === candidate ? -1 : 0;
   if (snap) {
     // All four pinned screens share the same distance. Measure it from
     // the stops themselves so a moving browser toolbar cannot shift them.
     const stride = tops[1] - tops[0];
     for (const candidate of [2, 3, 4] as const) {
-      const halfway = tops[candidate - 2] - stride * (current < candidate ? 0.46 : 0.54);
-      if (y < halfway) return (candidate - 1) as Section;
+      const line = (current < candidate ? 0.46 : 0.54) + lead(candidate) * 0.10;
+      if (y < tops[candidate - 2] - stride * line) return (candidate - 1) as Section;
     }
   } else if (y < heroOverflow + height * (current === 1 ? 0.1 : 0.04)) return 1;
   // The first two pinned chapters each span 90svh. Keep their trigger
@@ -154,7 +160,10 @@ export function sectionAt(
   let section: Section = snap ? 4 : 2;
   for (const candidate of [3, 4, 5] as const) {
     if (snap && candidate !== 5) continue;
-    const line = entryLine(candidate, phone) + (candidate <= current ? 0.06 : 0);
+    // Vision stays tied to the sheet's real edge. Keep the reading
+    // layout's trigger in sync with its inline description.
+    const advance = candidate === 5 || phone ? 0 : lead(candidate) * 0.06;
+    const line = entryLine(candidate, phone) + advance + (candidate <= current ? 0.06 : 0);
     const viewport = candidate === 5 ? height : pinnedHeight;
     if (tops[candidate - 2] > y + viewport * line) break;
     section = candidate;

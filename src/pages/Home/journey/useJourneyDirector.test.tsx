@@ -72,9 +72,34 @@ describe('chapter playback time', () => {
     expect(root.current.dataset.journeyFrom).toBe('1');
     expect(scrollTo).not.toHaveBeenCalled();
     // Ordinary wheel travel takes effect on the first frame across the line.
-    for (let y = 1930; y >= 1570; y -= 30) frame(y);
+    for (let y = 1930; y >= 1630; y -= 30) frame(y);
     expect(view.result.current.section).toBe(EXTEND);
-    expect(frame(1540)).toBe(EDIT);
+    expect(frame(1600)).toBe(EDIT);
+    expect(frame(1630)).toBe(EDIT);
+    view.unmount();
+  });
+
+  it('hands off during ordinary wheel ticks without waiting for a quiet wheel', () => {
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(48);
+    const wheel = (y: number) => {
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: y - window.scrollY }));
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      return view.result.current.section;
+    };
+    expect([80, 160, 240, 320, 400, 480].map(wheel)).toEqual([1, 2, 2, 2, 2, 2]);
+    // The handoff begins before the next heading reaches the centre.
+    expect(wheel(560)).toBe(EDIT);
+    expect(root.current.dataset.journeyFrom).toBe('2');
+    expect(wheel(530)).toBe(EDIT);
+    expect(scrollTo).not.toHaveBeenCalled();
     view.unmount();
   });
 

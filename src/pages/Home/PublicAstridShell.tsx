@@ -7,6 +7,7 @@ import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor
 import { isEditorImportFailure, loadEditorPayload } from './publicEditorDelivery';
 import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
 import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
+import { PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
 import { MinkCircle } from './components/MinkCircle/MinkCircle';
 import './PublicAstridShell.css';
 import { chapterIds, sceneFor } from './journey/journeyMotion';
@@ -723,6 +724,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return () => document.removeEventListener('click', onDocumentClick);
   }, [visualActive]);
 
+  const openingFrame = atHero && appView ? <PublicAstridEditorFrame appView /> : null;
   const openVerifiedResult = () => {
     updateState({ audience: 'app' });
   };
@@ -884,16 +886,16 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
           >
             {!editorRevealed && editorLoadStatus !== 'failed' && editorLoadStatus !== 'loading' && (
               <div className="astrid-editor-loading" data-audience={state.audience} role="status">
-                {visualActive && atHero && <MinkCircle reducedMotion={prefersReducedMotion} />}
+                {visualActive && atHero && agentView && <MinkCircle reducedMotion={prefersReducedMotion} />}
                 <span className="astrid-visually-hidden">Loading the shared editor, preview and timeline…</span>
               </div>
             )}
             <EditorChunkBoundary
               attempt={editorAttempt}
               onChunkFailure={onEditorChunkFailure}
-              fallback={null}
+              fallback={openingFrame}
             >
-              <Suspense fallback={null}>
+              <Suspense fallback={openingFrame}>
                 <LazyPublicAstridMountedEditor
                   audience={state.audience}
                   timelineRowHeight={timelineRowHeight}
@@ -938,7 +940,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 aria-live="polite"
                 aria-atomic="true"
               >
-                <img className="astrid-editor-load-failure-poster" src={ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.posterUrl} alt="" />
                 <div className="astrid-editor-load-failure-card">
                   <strong>
                     {editorLoadStatus === 'loading' ? 'Loading editor…' : 'Editor preview couldn’t load'}

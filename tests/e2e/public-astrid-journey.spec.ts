@@ -1233,6 +1233,30 @@ test.describe('desktop scroll and editor geometry', () => {
     }
   });
 
+  test('minimizing from Agent keeps the thread visible inside the shrinking frame', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=agent#edit');
+    await expect(page.locator(main)).toHaveAttribute('data-journey', '4', { timeout: 60000 });
+    await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+    await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
+    const header = page.locator(conversationButton);
+    await expect(header).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.j-thread')).toBeVisible();
+    const midway = await header.evaluate(async (button) => {
+      (button as HTMLButtonElement).click();
+      await Promise.resolve();
+      const thread = document.querySelector('.j-thread')!;
+      for (const transition of thread.getAnimations()) {
+        if (transition instanceof CSSTransition) transition.currentTime = 140;
+      }
+      return [button.getAttribute('aria-expanded'), getComputedStyle(thread).visibility];
+    });
+    expect(midway).toEqual(['false', 'visible']);
+    await expect(page.locator('.j-thread')).toBeHidden();
+    await openConversation(page);
+  });
+
   test('the desktop request connects to a layer, then releases all five sources clear of chat', async ({
     page,
   }) => {

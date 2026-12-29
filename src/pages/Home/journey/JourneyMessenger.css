@@ -574,6 +574,34 @@
   .j-messenger[data-open='false'] :is(.j-thread, .j-composer) {
     transition: visibility 0s 370ms;
   }
+  @media (min-width: 1100px) {
+    /* Let the shrinking frame crop the still-visible conversation. The
+       Agent entrance below otherwise hides the log on the first frame. */
+    .astrid-public-site .j-messenger[data-visible='true'] {
+      &[data-open='false'] {
+        --chat-rim-delay: 180ms;
+        .j-thread {
+          transition: visibility 0s 370ms;
+        }
+        .j-chat-heading :is(strong, svg) {
+          transition: visibility 0s 190ms;
+        }
+      }
+      .j-chat-heading {
+        transition:
+          width 380ms var(--j-ease),
+          height 380ms var(--j-ease),
+          background-color 140ms ease var(--chat-rim-delay, 0ms),
+          color 140ms ease var(--chat-rim-delay, 0ms);
+      }
+      .j-chat-avatar {
+        transition:
+          width 380ms var(--j-ease),
+          height 380ms var(--j-ease),
+          background-color 140ms ease var(--chat-rim-delay, 0ms);
+      }
+    }
+  }
   .j-messenger .j-bubble {
     animation: j-reply-in 300ms var(--j-rise) backwards;
   }

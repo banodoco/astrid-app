@@ -3,7 +3,10 @@ import { flushSync } from 'react-dom';
 import { Cpu, Play } from 'lucide-react';
 import { LakeDiffusion, DENOISE_STEPS } from './LakeDiffusion';
 import type { Director } from './useJourneyDirector';
+import { stillTiming } from './journeyMotion';
 import './LakeTray.css';
+
+const previewSeconds = 2;
 
 // On WebKit a new media element can download the whole movie on every
 // rotation, even with immutable response headers. Keep up to five short
@@ -111,19 +114,19 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
       return { id, waterline, wide: still(path + '-wide.webp'), portrait: still(path + '.webp') };
     }),
   );
-  const [ambientClip, setClip] = useState(4);
+  // Rendering can finish several clips while we watch one. Keep the
+  // gallery count on the render clock and the previews on media time.
+  const [clip, setClip] = useState(() => Math.max(0, Math.min(4, d.step - 2)));
   // Each five-second clip is ready in Gallery as its render completes,
   // with one transfer onto the editable row when the chapter changes.
   const [developed, setDeveloped] = useState(0);
   const iteration = useRef<HTMLElement>(null);
   const denoising = d.step === 0 && d.playing && !d.reduced;
   const complete = d.step >= 2 ? d.step - 2 : denoising ? developed : 5;
-  const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
   const spotlight = d.step < 2 ? Math.min(4, complete) : clip;
   const video = useRef<HTMLVideoElement>(null);
   const duration = useRef<HTMLDivElement>(null);
   const rolling = d.step >= 2 && !d.reduced && d.settled;
-  const queueNext = d.step >= 2 && d.step < 6;
   const playlist = useRef<ReturnType<typeof lakePlaylist> | null>(null);
   const [failed, setFailed] = useState<number[]>([]);
   useEffect(() => {
@@ -136,26 +139,33 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
     };
   }, [rolling]);
   useEffect(() => {
-    if (!rolling || d.paused || d.step < 7 || failed.length === 5) return;
-    // WebKit can stop a nanosecond before the last frame without emitting
-    // ended. Give the native event priority, then move on at media time.
+    if (!rolling || d.paused || failed.length === 5) return;
     const player = video.current;
     const next = () => setClip((clip + 1) % 5);
+    // Start the excerpt on playback, never while the movie is fetching.
+    // A stalled decoder still has a bounded wait, even without an error.
     let timeout = window.setTimeout(next, failed.includes(clip) ? 1500 : 8000);
-    function playing() {
-      if (!player || !Number.isFinite(player.duration)) return;
+    function waiting() {
       clearTimeout(timeout);
-      timeout = window.setTimeout(next, (player.duration - player.currentTime) * 1000 + 150);
+      timeout = window.setTimeout(next, 8000);
+    }
+    function playing() {
+      if (!player) return;
+      clearTimeout(timeout);
+      const remaining = previewSeconds - player.currentTime;
+      timeout = window.setTimeout(next, Math.max(0, remaining) * 1000 / player.playbackRate);
     }
     if (player && !player.paused) playing();
     player?.addEventListener('playing', playing);
+    player?.addEventListener('waiting', waiting);
     player?.addEventListener('ended', next);
     return () => {
       clearTimeout(timeout);
       player?.removeEventListener('playing', playing);
+      player?.removeEventListener('waiting', waiting);
       player?.removeEventListener('ended', next);
     };
-  }, [clip, failed, rolling, d.paused, d.step]);
+  }, [clip, failed, rolling, d.paused]);
   useEffect(() => {
     const player = video.current;
     const sources = playlist.current;
@@ -166,10 +176,8 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
         if (!active) return;
         if (player.src !== url) player.src = url;
         void player.play().catch(() => {});
-        // During delivery, each middle shot has just 740ms on screen.
-        // Fetch its successor while this one plays. The normal get()
-        // handles any rejection when that shot actually becomes active.
-        if (queueNext) void sources.get(clip + 1).catch(() => {});
+        // Warm the next shot without restarting this one when a render lands.
+        if (clip < 4) void sources.get(clip + 1).catch(() => {});
       },
       () => {
         if (active) setFailed((list) => [...new Set([...list, clip])]);
@@ -179,10 +187,14 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
       active = false;
       player.pause();
     };
-  }, [rolling, clip, queueNext, d.paused]);
+  }, [rolling, clip, d.paused]);
   return (
     <div className="j-tray" data-portrait={d.step > 0} data-framing={d.step === 1}>
-      <div className="j-lakes" data-generating={denoising}>
+      <div
+        className="j-lakes"
+        data-generating={denoising}
+        style={{ '--begin': stillTiming.begin + 'ms', '--exposure': stillTiming.exposure + 'ms' } as CSSProperties}
+      >
         <div className="j-film">
           {shots.map(({ id, waterline, wide, portrait }, i) => (
             <div

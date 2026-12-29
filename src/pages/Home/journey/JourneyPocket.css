@@ -656,8 +656,8 @@
       .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-tray .j-lakes {
         --closed: inset(100% 0 0 round 14px);
       }
-      .j-tray[data-framing='true'] .j-image { transition: width 950ms var(--j-ease); }
-      .j-tray[data-framing='true'] .j-proof { transition: width 720ms var(--j-ease) calc(var(--i) * 70ms); }
+      .j-tray[data-framing='true'] .j-image { transition: width 1330ms var(--j-ease); }
+      .j-tray[data-framing='true'] .j-proof { transition: width 1008ms var(--j-ease) calc(var(--i) * 98ms); }
     }
   }
 }

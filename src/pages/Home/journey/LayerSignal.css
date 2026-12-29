@@ -37,16 +37,31 @@
   stroke: #fff8e9;
   stroke-width: 2;
 }
-.j-cable[data-return] .j-incoming {
-  visibility: hidden;
+/* Put the lamp on the cable side of each layer name. Reserve a
+   clear gutter on narrow phones, including 320px screens. */
+.j-stack:has(.j-cable[data-loop]) .j-layer-button span {
+  justify-content: flex-start;
+  font-size: clamp(9px, 2.67cqw, 14px);
+  gap: 5px;
+  &::after { order: -1; }
+}
+.j-cable[data-loop] .j-outgoing circle:last-of-type {
+  r: 3.75px;
+}
+@container illustration (width < 348px) {
+  /* Make room for the label and its new left socket on narrow phones. */
+  .j-stage .j-stack:has(.j-cable[data-loop]) .j-runtime {
+    left: calc(18% + 7px);
+    width: calc(75% - 7px);
+  }
 }
 
 /* Start the real timeline scan only once the signal has arrived. */
 .astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='2']) {
-  --scan-start: 1470ms;
+  --scan-start: 0ms;
   --scan-duration: 700ms;
   @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (min-height: 520px) {
-    --scan-start: 3920ms;
+    --scan-start: 90ms;
   }
 }
 
@@ -55,21 +70,21 @@
      The display frame never scales, so measuring it won't move the wire. */
   .j-stack {
     --j-connect: var(--j-live-connect);
-    --approach: 310ms;
-    --unfold: 505ms;
-    --flight: 455ms;
+    --approach: 445ms;
+    --unfold: 645ms;
+    --flight: 635ms;
     --contact: calc(var(--j-connect) + var(--approach));
-    --launch: calc(var(--contact) + var(--unfold) - 30ms);
+    --launch: calc(var(--contact) + var(--unfold) + 120ms);
     --arrival: calc(var(--launch) + var(--flight));
     &[data-brief] {
-      --approach: 210ms;
-      --unfold: 310ms;
-      --flight: 290ms;
+      --approach: 315ms;
+      --unfold: 455ms;
+      --flight: 420ms;
     }
     &:has(.j-cable[data-direct='true']) {
-      --approach: 255ms;
-      --unfold: 415ms;
-      --flight: 385ms;
+      --approach: 375ms;
+      --unfold: 535ms;
+      --flight: 535ms;
     }
     /* A saved choice is still an entrance. Let the messenger dock. */
     &:has(.j-cable[data-arriving]) {
@@ -159,6 +174,49 @@
       opacity: 0;
     }
   }
+  /* The first request unfolds a sheet. On subsequent phone requests,
+     leave the sheet and its dark aperture in place during the swap. */
+  .j-stage .j-stack:has(.j-cable[data-loop]) :is(.j-layer-scene, .j-layer-view:not([hidden])) {
+    clip-path: inset(0 round 5px);
+  }
+  .j-stage .j-stack:has(.j-cable[data-loop])[data-withdraw='true'] {
+    .j-layer-card {
+      scale: 1;
+      rotate: none;
+    }
+    .j-layer-card > .j-layer-media {
+      translate: none;
+      clip-path: none;
+    }
+    :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
+      translate: 0 -4px;
+      clip-path: inset(0 100% 0 0 round 5px);
+      transition: translate 115ms ease-in 115ms, clip-path 115ms ease-in 115ms;
+    }
+    .j-cable path:first-child {
+      transition-duration: 125ms;
+    }
+  }
+  .j-stage .j-stack[data-swap]:has(.j-cable[data-loop]:not([data-arriving]))[data-withdraw='false'] {
+    --j-connect: 45ms;
+    .j-layer-card {
+      animation: none;
+    }
+    &:is([data-live='true'] *, :has(.j-cable[data-direct='true']))
+      :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
+      animation: j-load-example var(--unfold) var(--j-rise) var(--contact) backwards;
+    }
+  }
+  @keyframes j-load-example {
+    from {
+      translate: 5px 0;
+      clip-path: inset(0 0 0 100% round 5px);
+    }
+    to {
+      translate: 0 0;
+      clip-path: inset(0 round 5px);
+    }
+  }
   /* A second pulse follows the same live cable when the work finishes. */
   [data-live='true'] .j-cable,
   .j-cable[data-direct='true'] {
@@ -179,24 +237,6 @@
     }
     .j-incoming circle:last-of-type {
       animation-delay: calc(var(--contact) - 30ms);
-    }
-    &[data-return] .j-incoming {
-      animation: j-unplug 1ms step-end calc(var(--contact) + 175ms) forwards;
-      path:first-child {
-        animation:
-          j-plug-in var(--approach) ease-in-out var(--j-connect) backwards,
-          j-gather-line 175ms ease-in var(--contact) forwards;
-      }
-      circle:first-of-type {
-        animation:
-          j-socket 255ms var(--j-rise) calc(var(--j-connect) - 70ms) backwards,
-          j-unplug 1ms step-end var(--contact) forwards;
-      }
-      polyline {
-        animation:
-          j-plug-mark 140ms ease calc(var(--j-connect) + var(--approach) / 2) backwards,
-          j-unplug 1ms step-end calc(var(--contact) + 115ms) forwards;
-      }
     }
     .j-outgoing path:first-child {
       animation: j-plug-in var(--flight) ease-in-out var(--launch) backwards;
@@ -219,24 +259,11 @@
     .j-outgoing circle:last-of-type {
       animation: j-light-socket 405ms ease-out calc(var(--arrival) - 35ms) backwards;
     }
-    &[data-return] .j-outgoing circle:first-of-type {
-      animation-delay: var(--contact);
-    }
   }
   [data-live='true'] .j-stack:not([data-brief]) .j-cable .j-outgoing .j-cable-pulse {
     animation:
       j-carry-result var(--flight) ease-in-out var(--launch),
       j-carry-result 355ms ease-in-out calc(var(--j-arrival) - 355ms);
-  }
-  @keyframes j-unplug {
-    to {
-      visibility: hidden;
-    }
-  }
-  @keyframes j-gather-line {
-    to {
-      stroke-dashoffset: -1;
-    }
   }
   @keyframes j-light-socket {
     from {
@@ -376,13 +403,6 @@
       .j-layer-loading span:nth-child(5) {
         animation-delay: calc(var(--j-connect) + 240ms);
       }
-      &[data-layer='1'] .j-tool-original {
-        visibility: visible;
-        animation: j-status-out 230ms ease calc(var(--j-receive) - 350ms) forwards;
-      }
-      &[data-layer='1'] .j-tool-installed {
-        animation: j-status-in 360ms var(--j-rise) var(--j-arrival) backwards;
-      }
     }
     [data-live='true'] .j-stack,
     .j-stack[data-runtime='repeat'] {
@@ -470,7 +490,7 @@
   background: radial-gradient(ellipse at center, #26142a73, #1811251a);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .j-orbit-film[data-timed='true'] {
+  .j-orbit-film {
     animation: j-install-preview 480ms var(--j-rise) backwards;
   }
   .j-layer-progress::before {

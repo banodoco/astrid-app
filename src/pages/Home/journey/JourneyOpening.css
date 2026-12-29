@@ -280,7 +280,7 @@
       }
       /* The tip is driven by the length of the painted path. Preserve
          the old, partially drawn curve on a mid-departure reversal. */
-      .astrid-callouts:not([data-note-reversal]) .astrid-callout-connectors g {
+      .astrid-callouts[data-note-return]:not([data-note-reversal]) .astrid-callout-connectors g {
         --j-wire-time: 0s;
         --j-replug: calc(var(--j-note-home) + 125ms + var(--order) * 78ms);
         path {

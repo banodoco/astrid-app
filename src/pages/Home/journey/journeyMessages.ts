@@ -1,4 +1,4 @@
-import { captionDelay, pocketResultAt, stillsReady } from './journeyMotion';
+import { captionDelay, pocketResultAt, stillsReady, stillTiming } from './journeyMotion';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 import { conversations, exchangeAt, layers } from './journeyScript';
 
@@ -52,7 +52,7 @@ export function delivery(
         ...message,
         pending: step ? 'Reframing' : 'Making five stills',
       },
-      delay: step ? 1550 : stillsReady,
+      delay: step ? stillTiming.crop : stillsReady,
     };
   if (chapter === EDIT) {
     // The user finishes the trim before Astrid slides the four later

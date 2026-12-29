@@ -13,7 +13,12 @@ test('Amber orbit appears over the lake on a phone even without decoded video', 
   await page.getByRole('tab', { name: 'Preview', exact: true }).tap();
   await expect(page.locator('.j-orbit')).toBeVisible();
   const preview = stage.locator('.astrid-player-surface .j-orbit-film');
+  const wire = page.locator('.j-stack[data-layer="4"] .j-cable');
+  await expect(wire).toHaveAttribute('data-routing', 'true');
+  await expect(preview).toHaveCount(0);
   await expect(preview.locator('canvas')).toBeVisible();
+  await expect(wire).not.toHaveAttribute('data-routing');
+  await preview.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {}));
   await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
 
   // A poster can cover a visible, fully painted canvas. Inspect the composited

@@ -1173,7 +1173,7 @@
 /* The inspector keeps the shared surface motion; only the collapse toggle times its visibility. */
 .astrid-public-site[data-audience="app"] .astrid-player-surface {
   /* Width is mirrored by PLAYER_WIDTH in PublicAstridShell.tsx. */
-  left: 1%; top: 2%; width: 70%; height: var(--astrid-player-height, auto); aspect-ratio: auto; padding: 8px;
+  left: 1%; top: 2%; width: 70%; height: var(--astrid-player-height, auto); aspect-ratio: 16 / 9; padding: 8px;
   transform: translate3d(0, 0, 55px) rotateY(3deg);
 }
 /* A compact inspector tucked into the corner; its panel scrolls rather than growing. */
@@ -2487,11 +2487,12 @@
   }
 }
 
-/* Audience switches reuse the same initial-connection ring. JS sets this per slot only after
-   that slot reaches its new target; clearing it at the next epoch prevents stale pulses. */
+/* Give contact its own animation identity. Reusing the opening's name
+   lets the browser inherit the already finished entrance animation. */
+@keyframes astrid-reconnect-ring { from { r: 4px; opacity: .76; } to { r: 18px; opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
-  .astrid-public-site:not([data-astrid-direct-entry]) .astrid-callout-connectors .astrid-callout-ping[data-astrid-reconnect-pulse="true"] {
-    animation: astrid-dot-ping 900ms cubic-bezier(.2, .7, .3, 1);
+  .astrid-public-site .astrid-callout-connectors .astrid-callout-ping[data-astrid-reconnect-pulse="true"] {
+    animation: astrid-reconnect-ring 900ms cubic-bezier(.2, .7, .3, 1);
   }
 }
 

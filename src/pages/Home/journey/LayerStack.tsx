@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useLayoutEffect, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming';
 import { EXTEND } from './JourneyContext';
@@ -108,7 +108,7 @@ function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
 }
 
 export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
-  const { host, step: n, take, withdrawing } = useExampleHandoff(d, leaving);
+  const { host, step: n, take, withdrawing, replaced } = useExampleHandoff(d, leaving);
   // Retain the real editor and its examples through a reversal. Only the
   // request wire belongs to a visit, including a return to a pinned tab.
   const [visit, setVisit] = useState({ leaving, id: 0 });
@@ -161,6 +161,14 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   // Confirm the job down the same cable that selected the layer.
   const arrival = receive - 100;
   const cue = n + '-' + take;
+  // A contact belongs only to its own visit. A rapid turn back must
+  // redraw the wire before the old projection can appear again.
+  const signal = cue + '-' + d.reduced + '-' + visit.id;
+  const [delivered, setDelivered] = useState<string>();
+  const onConnectionChange = useCallback((connected: boolean) => {
+    setDelivered(connected ? signal : undefined);
+  }, [signal]);
+  const connected = delivered === signal && !leaving;
   const timing = {
     '--j-live-connect': connect + 'ms',
     '--j-withdraw': layerTiming.withdraw + 'ms',
@@ -170,7 +178,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
     '--j-arrival': arrival + 'ms',
     '--j-job-start': intro + runtimeTiming.switchAt + 'ms',
     '--j-rewind': runtimeTiming.dwell - 350 + 'ms',
-    '--j-orbit-start': (desktop ? lead + layerTiming.reveal : 160) + 'ms',
+    '--j-orbit-start': (desktop && live ? lead + layerTiming.reveal : 350) + 'ms',
   } as CSSProperties;
   const active = !withdrawing && !d.paused && !d.reduced && d.settled;
   return (
@@ -181,6 +189,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
       data-layer={n}
       data-brief={brief || undefined}
       data-withdraw={withdrawing}
+      data-swap={(!desktop && replaced && d.settled) || undefined}
       data-runtime={runtime ? (pinned ? 'repeat' : 'once') : undefined}
     >
       <LayerButtons d={d} leaving={leaving} />
@@ -247,8 +256,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
                   <>
                     <Orbit
                       active={active}
-                      preview={leaving ? null : surfaces?.preview}
-                      timed={live ? arrival : 0}
+                      preview={connected ? surfaces?.preview : null}
                       motion={!d.reduced && d.settled}
                     />
                     <Markers />
@@ -278,14 +286,13 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
           <span className="sr-only">{conversations[EXTEND][n][1]}</span>
         </div>
       </div>
-      {n >= 3 &&
+      {(n > 3 || (n === 3 && connected)) &&
         !leaving &&
         surfaces?.tabs &&
         createPortal(
           <span
             className="j-installed-panel"
-            data-installing={live && n === 3}
-            style={{ animationDelay: arrival + 'ms' }}
+            data-installing={n === 3 && !d.reduced}
             aria-hidden="true"
           >
             3D
@@ -293,7 +300,8 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
           surfaces.tabs,
         )}
       <LayerSignal
-        key={cue + '-' + d.reduced + '-' + visit.id}
+        key={signal}
+        onConnectionChange={onConnectionChange}
         index={n}
         settled={d.settled}
         live={live}

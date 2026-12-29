@@ -162,7 +162,7 @@
         4px no-repeat;
     box-shadow: 0 0 0 220px #18101e91;
     opacity: 0;
-    animation: j-crop-matte 1100ms ease calc(var(--i) * 75ms);
+    animation: j-crop-matte 1540ms ease calc(var(--i) * 105ms);
   }
   /* A fast reader can leave during denoising. Clear the remaining
      grain in shot order just before each picture leaves the sheet. */
@@ -236,11 +236,7 @@
     transition: transform 125ms var(--j-rise);
   }
   /* The bar shows the entire batch. The active preview owns the
-     individual step counter. The fifth still is finished at 7700ms. */
-  .j-lakes[data-generating='true'] {
-    --exposure: 1350ms;
-    --begin: 950ms;
-  }
+     individual step counter. Both clocks come from stillTiming. */
   .j-lakes[data-generating='true'] .j-render-track i {
     animation: j-lake-progress calc(5 * var(--exposure)) linear var(--begin) both;
   }

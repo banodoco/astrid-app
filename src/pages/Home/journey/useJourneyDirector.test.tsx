@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import { EDIT, EXTEND, GENERATE } from './JourneyContext';
-import { chapterIds, delayFor, exampleDelay, settleDelay, slideshowDelay } from './journeyMotion';
+import { chapterIds, delayFor, exampleDelay, settleDelay, slideshowDelay, stillsReady } from './journeyMotion';
 import { useJourneyDirector } from './useJourneyDirector';
 
 function setupDirector(phone = false) {
@@ -361,7 +361,7 @@ describe('chapter playback time', () => {
     // The first timer begins with the print, up to one paint before
     // this check. Settling the editor must not restart that timer.
     const duration = delayFor(GENERATE, 0);
-    expect(duration - 7900 - 420).toBeGreaterThanOrEqual(2000);
+    expect(duration - stillsReady - 420).toBeGreaterThanOrEqual(2000);
     advance(settleDelay);
     advance(duration - settleDelay - 40);
     expect(view.result.current).toMatchObject({ section: GENERATE, step: 0, settled: true });

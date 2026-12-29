@@ -895,7 +895,7 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
     if (/\/lake-0\d\.mp4$/.test(request.url())) downloads.push(request.url());
   });
   await expect(page.locator('.j-shot[data-landed=true]')).toHaveCount(5, {
-    timeout: 24000,
+    timeout: 32000,
   });
   await expect(page.locator('.astrid-timeline-surface [data-action-id^="lake-"]')).toHaveCount(5);
   await expect(page.locator('.j-thread')).toContainText('Make them vertical.');
@@ -1024,6 +1024,12 @@ test('each lake shot leaves Gallery before exposing its own editable cell', asyn
   expect(transfers).toEqual({ seen: all, landed: all, errors: [], preserved: true });
   await expect(page.locator('.j-source-prints')).toHaveCount(0);
   await expect(page.locator('[data-action-id="lake-01"]')).toBeVisible();
+  // Back to an unfinished diffusion: the five editor clips clear in
+  // place. No fully formed images should fly up over the new batch.
+  await go(page, 'generate', 2);
+  await expect(page.locator('.j-lakes[data-generating="true"]')).toBeVisible();
+  await expect(page.locator('.j-source-prints')).toHaveCount(0);
+  await expect(page.locator('[data-action-id="lake-01"]')).toHaveCSS('background-image', 'none');
   await expect(page.locator('[data-action-id^="light-study-"]')).toHaveCount(0);
 });
 
@@ -3790,7 +3796,11 @@ test.describe('mobile chapter gestures', () => {
     await landed('edit', '3');
 
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(site).toHaveAttribute('data-journey', '3', { timeout: 60_000 });
+    await expect(site).toHaveAttribute('data-journey', '1', { timeout: 60_000 });
+    await expect(page).toHaveURL('/home');
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+    await go(page, 'edit', 3, 'fragment');
+    await landed('edit', '3');
     if (cdp) {
       // This release inside the button produces a native click in Chromium.
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [down] });

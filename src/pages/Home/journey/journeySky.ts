@@ -15,24 +15,37 @@ export function setJourneySky(session: PublicAstridSkySession, focus: number) {
   session.setJourneyFocus(Math.round(48 * Math.max(0, Math.min(1, focus))) / 48);
 }
 
+// The last sheet starts at the top of an arc, whatever the local hour.
+// Travel from there to the next horizon, follow the other body across
+// the sky, then finish the returning half-arc exactly where we started.
+// The session still owns the time, the star field and the colour changes.
+function closingProgress({ state, times, replayOffset }: PublicAstridSkySceneSnapshot) {
+  if (replayOffset <= 0 || replayOffset >= 24) return 0.5;
+  const sun = state.body === 'sun';
+  const daylight = times.sunset - times.sunrise;
+  const span = sun ? daylight : 24 - daylight;
+  const sinceRise = (state.hours - (sun ? times.sunrise : times.sunset) + 24) % 24;
+  const untilSet = Math.max(0, span - sinceRise);
+  if (sinceRise >= replayOffset) return 0.5 + 0.5 * replayOffset / (replayOffset + untilSet);
+  const remaining = 24 - replayOffset;
+  if (untilSet >= remaining) return 0.5 * sinceRise / (sinceRise + remaining);
+  return span > 0 ? Math.min(1, sinceRise / span) : 0.5;
+}
+
 // The sky normally fills the whole background. Pull back to frame a
 // complete disc on the final sheet, allowing for the phone's overscan.
 // Keep local light, cloud position and lunar phase throughout the move.
 export function journeySkyFrame(
-  { state, settings, journeyFocus: focus, cloudHours, replayOffset }: PublicAstridSkySceneSnapshot,
+  snapshot: PublicAstridSkySceneSnapshot,
   width: number,
   height: number,
   rows: number,
 ) {
+  const { state, settings, journeyFocus, cloudHours } = snapshot;
   const scale = height / rows;
   const path = settings.path;
   const size = settings.size[path] * scale;
   const lift = settings.lift[path];
-  // The closing panel frames the sun or moon at the centre. Ease back
-  // to the full arc for the day replay, then return to the current scroll
-  // position. The clock already eases at each end of the 24-hour loop.
-  const edge = Math.min(1, Math.max(0, Math.min(replayOffset, 24 - replayOffset) / 0.5));
-  const journeyFocus = focus * (1 - edge * edge * (3 - 2 * edge));
   if (!journeyFocus) {
     return {
       state: { ...state, hours: cloudHours },
@@ -49,7 +62,7 @@ export function journeySkyFrame(
   const start = state.body === 'none' ? Number(state.hours < 12) : state.progress;
   const radius = Math.min(0.39 * height, 0.41 * width) / rows;
   return {
-    state: { ...state, body, progress: mix(start, 0.5), hours: cloudHours },
+    state: { ...state, body, progress: mix(start, closingProgress(snapshot)), hours: cloudHours },
     size: mix(size * (body === 'moon' ? settings.moonScale : 1), radius),
     lift: mix(lift, ARC_PEAK - 0.5 + 0.05 * scale),
     path: 'arc' as const,

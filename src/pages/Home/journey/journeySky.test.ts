@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createPublicAstridSkySession } from '../publicAstridSkySession';
-import { DUSK_SWITCH } from '../publicAstridSkyRender';
+import { DUSK_SWITCH, skyState } from '../publicAstridSkyRender';
 import { journeySkyFrame, journeySkyOpacity, setJourneySky } from './journeySky';
 
 const environment = { visible: true, phone: false, reducedMotion: false };
@@ -88,18 +88,36 @@ describe('journey sky', () => {
     session.destroy();
   });
 
-  it('opens the full sky for the replay and brings the closing disc back at the same hour', () => {
+  it.each([2, 9, 15, 22])('carries the centred closing disc forward from %i:00 without a reframing', (hour) => {
     const session = createSession();
-    session.setManualHours(9);
+    session.setManualHours(hour);
     setJourneySky(session, 1);
     const sky = session.getSnapshot();
-    const frame = (replayOffset: number) =>
-      journeySkyFrame({ ...sky, replayOffset }, 180, 120, 120);
-    expect(frame(0).state.progress).toBe(0.5);
-    expect(frame(0.25).state.progress).toBeCloseTo((0.5 + sky.state.progress) / 2);
-    expect(frame(3).state.progress).toBe(sky.state.progress);
-    expect(frame(23.75)).toEqual(frame(0.25));
-    expect(frame(24)).toEqual(frame(0));
+    const frame = (replayOffset: number) => {
+      const state = skyState((hour + replayOffset) % 24, sky.times);
+      return journeySkyFrame({ ...sky, state, replayOffset }, 180, 120, 120);
+    };
+    const start = frame(0);
+    expect(start.state.progress).toBe(0.5);
+    expect(frame(0.25).state.progress).toBeGreaterThan(0.5);
+    expect(frame(23.75).state.progress).toBeLessThan(0.5);
+    const bodies = new Set<string>();
+    let prior = start;
+    for (let i = 1; i <= 240; i++) {
+      const current = frame(i / 10);
+      bodies.add(current.state.body);
+      expect(current.size).toBe(start.size);
+      expect(current.lift).toBe(start.lift);
+      if (current.state.body === prior.state.body) {
+        expect(current.state.progress).toBeGreaterThanOrEqual(prior.state.progress);
+      } else {
+        expect(prior.state.progress).toBeGreaterThan(0.94);
+        expect(current.state.progress).toBeLessThan(0.06);
+      }
+      prior = current;
+    }
+    expect(bodies).toEqual(new Set(['sun', 'moon']));
+    expect(frame(24)).toEqual(start);
     expect(session.getSnapshot().journeyFocus).toBe(1);
     session.destroy();
   });

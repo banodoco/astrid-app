@@ -210,6 +210,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   getSnapshotBeforeUpdate(previous: Props): Snapshot | null {
     if (!this.props.reducedMotion && previous.active !== this.props.active) {
       const root = this.root.current!;
+      root.toggleAttribute('data-note-return', this.props.active);
       if (!this.props.active) pinCallouts(root);
       // A quick turn should open from the visible size without waiting
       // for the editor's usual return delay.
@@ -218,6 +219,9 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     }
     if (previous.audience === this.props.audience || !this.props.active || this.props.reducedMotion) return null;
     const root = this.root.current!;
+    // The audience switch drives its own draw. Retire the chapter
+    // return animation before assigning a new endpoint to each slot.
+    root.removeAttribute('data-note-return');
     const origin = root.getBoundingClientRect();
     const cards = [...root.querySelectorAll<HTMLElement>('article')];
     const epoch = ++this.transitionEpoch;

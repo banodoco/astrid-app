@@ -649,5 +649,6 @@
   inset: 0;
   z-index: 20;
   pointer-events: none;
-  background: #fff9ef var(--astrid-preview-poster) center / cover;
+  /* Match the live composition, including the letterbox in Agent view. */
+  background: var(--astrid-preview-poster) center / contain no-repeat;
 }

@@ -214,8 +214,8 @@ const Illustration = memo(function Illustration({ d, still, leaving = false, fan
   );
 });
 
-function SourceHandoff({ editing }: { editing: boolean }) {
-  const carrier = useSourceHandoff(editing);
+function SourceHandoff() {
+  const carrier = useSourceHandoff();
   return (
     <div className="j-source-prints" ref={carrier} aria-hidden="true">
       {Array.from({ length: 5 }, (_, i) => (
@@ -252,8 +252,8 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
       keepPartner(undefined);
       return;
     }
-    // Keep both illustrations keyed through a reversal. The prints,
-    // plates and score can turn around wherever the scroll caught them.
+    // Keep both illustrations keyed so the plates and score can turn
+    // around wherever the scroll caught them.
     if ((splice || fan) && !partner) keepPartner(d);
   }, [animate, d, outgoing, partner, splice, fan]);
   useEffect(() => {
@@ -263,7 +263,7 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
         remember(undefined);
         keepPartner(undefined);
       },
-      splice ? spliceDuration : fan ? poseDuration : 720,
+      splice === 'edit' ? spliceDuration : fan || splice ? poseDuration : 720,
     );
     return () => clearTimeout(timer);
   }, [outgoing, splice, fan]);
@@ -271,7 +271,9 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
     <div className="j-stage" aria-hidden={d.section !== EXTEND} data-splice={splice} data-fan={fan || undefined}>
       {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving fan={fan} />}
       {d.section !== 1 && <Illustration key={scene} d={d} still={still} />}
-      {splice && <SourceHandoff key="handoff" editing={splice === 'edit'} />}
+      {/* Only import shots into Edit. Returning clears the lane without
+          flying finished pictures over a fresh diffusion. */}
+      {splice === 'edit' && <SourceHandoff />}
     </div>
   );
 });

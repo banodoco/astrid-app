@@ -28,13 +28,15 @@ describe('the last part of a desktop wheel gesture', () => {
       vi.advanceTimersByTime(330);
       vi.stubGlobal('scrollY', 578);
       pull.moved();
-      vi.advanceTimersByTime(100);
+      vi.advanceTimersByTime(25);
       vi.stubGlobal('scrollY', 689);
       pull.moved();
-      vi.advanceTimersByTime(100);
+      vi.advanceTimersByTime(32);
       expect(scroll).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(120);
-      expect(scrollY).toBeGreaterThan(689);
+      // Carry momentum on the first paints, before a second gesture
+      // would be perceptible. A fresh ease-in barely moves here.
+      vi.advanceTimersByTime(44);
+      expect(scrollY).toBeGreaterThan(700);
       expect(scrollY).toBeLessThan(801);
       pull.wheel(new WheelEvent('wheel', { deltaY: -10 }), scrollY);
       const interrupted = scrollY;

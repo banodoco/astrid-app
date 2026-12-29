@@ -15,7 +15,7 @@ export function chapterPullDistance(start: number, y: number, offset: number, he
 /** Native wheel / trackpad travel first, then a short, interruptible
  * finish. Touch snapping, links, focus and history own their own stops. */
 export function createChapterPull(page: HTMLElement) {
-  let intent: { start: number; direction: number } | undefined;
+  let intent: { start: number; direction: number; y: number; time: number; speed: number } | undefined;
   let timer: number | undefined;
   let frame: number | undefined;
   function cancel() {
@@ -45,8 +45,15 @@ export function createChapterPull(page: HTMLElement) {
       const dy = chapterPullDistance(gesture.start, y, offset, height);
       if (!dy) continue;
       intent = undefined;
-      let began: number | undefined;
-      const duration = 230 + Math.abs(dy) * 0.62;
+      // Hand native travel to a Hermite curve with a matching first
+      // tangent and zero exit speed. Bound large wheel deltas and start
+      // a short overshoot correction from rest, never in reverse.
+      const duration = 240 + Math.abs(dy) * 0.6;
+      const slope = dy * gesture.direction > 0
+        ? Math.min(1.65, (gesture.speed * duration) / Math.abs(dy))
+        : 0;
+      const began = performance.now();
+      let painted = false;
       let expected = y;
       const tick = (now: number) => {
         frame = undefined;
@@ -54,15 +61,16 @@ export function createChapterPull(page: HTMLElement) {
         if (document.hidden) return;
         if (Math.abs(window.scrollY - expected) > 1) {
           // A delayed native wheel sample landed before the first paint.
-          if (began === undefined && (window.scrollY - y) * gesture.direction > 0) {
+          if (!painted && (window.scrollY - y) * gesture.direction > 0) {
             intent = gesture;
             moved();
           }
           return;
         }
-        began ??= now;
+        painted = true;
         const t = Math.min(1, Math.max(0, (now - began) / duration));
-        expected = y + dy * t * t * (3 - 2 * t);
+        const progress = t * t * (3 - 2 * t) + slope * t * (1 - t) ** 2;
+        expected = y + dy * progress;
         window.scrollTo({ top: expected, behavior: 'instant' });
         if (t < 1) frame = requestAnimationFrame(tick);
       };
@@ -79,17 +87,26 @@ export function createChapterPull(page: HTMLElement) {
     // WebKit can deliver wheel well before its first scroll. Only time
     // the release once the document has moved. The next frame is then
     // free to paint the correction without racing a second timer.
-    const advanced = (window.scrollY - intent.start) * intent.direction > 0;
-    timer = advanced ? window.setTimeout(finish, 110) : window.setTimeout(cancel, 800);
+    const y = window.scrollY;
+    if (y !== intent.y) {
+      const now = performance.now();
+      const elapsed = Math.max(16, now - intent.time);
+      const speed = Math.max(0, ((y - intent.y) * intent.direction) / elapsed);
+      intent.speed = elapsed > 80 || !intent.speed ? speed : 0.35 * intent.speed + 0.65 * speed;
+      intent.time = now;
+      intent.y = y;
+    }
+    const advanced = (y - intent.start) * intent.direction > 0;
+    timer = advanced ? window.setTimeout(finish, 34) : window.setTimeout(cancel, 800);
   }
   function wheel(event: WheelEvent, previousY: number) {
     const direction = Math.sign(event.deltaY);
-    const start = intent?.direction === direction ? intent.start : previousY;
+    const prior = intent?.direction === direction ? intent : undefined;
     cancel();
     if (isStackedLayout() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
       Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
       (event.target instanceof Element && event.target.closest('.j-messenger'))) return;
-    intent = { start, direction };
+    intent = prior ?? { start: previousY, direction, y: previousY, time: performance.now(), speed: 0 };
     moved();
   }
   return { wheel, moved, cancel };

@@ -80,12 +80,15 @@
 /* A beat becomes visible in the score at the instant its flag is planted
    in the tool. Use the actual card, which can be a beat behind the tab
    while it closes. Later chapters retain the finished timing marks. */
-.astrid-public-site[data-journey-scene='extend']:has(.j-stack:is([data-layer='0'], [data-layer='1']))
+.astrid-public-site[data-journey-scene='extend']:has(
+    .j-stack:is([data-layer='0'], [data-layer='1']),
+    .j-stack[data-layer='2'] .j-cable[data-routing]
+  )
   [data-action-id='music']::before {
   visibility: hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* A manual pick has no timed handoff. Reveal the real markers as the card
+  /* After a manual connection reveal the real markers as the card
      lands them, clipping midway between the 7, 11 and 15 second flags. */
   .astrid-public-site[data-journey-scene='extend']:has(.j-illustration[data-live='false']) {
     &:has(.j-strip[data-planted='0']) [data-action-id='music']::before {
@@ -99,7 +102,7 @@
     }
   }
   .astrid-public-site[data-journey-scene='extend']:where(
-      :has(.j-illustration[data-live='true'] .j-stack[data-layer='2'])
+      :has(.j-illustration[data-live='true'] .j-stack[data-layer='2'] .j-cable:not([data-routing]))
     )
     [data-action-id='music']::before {
     animation: j-find-beats var(--scan-duration) linear var(--scan-start) backwards;

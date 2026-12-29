@@ -24,8 +24,8 @@ export const layerTiming = {
   withdraw: 230,
   send: 800,
   connect: 920,
-  load: 2040,
-  reveal: 2650,
+  load: 1560,
+  reveal: 2170,
   receive: 4000,
   dwell: 5950,
 } as const;
@@ -34,12 +34,14 @@ export const layerTiming = {
 export const runtimeTiming = { switchAt: 3800, receive: 5300, dwell: 8500 } as const;
 // Milliseconds from the request on a phone. After Runtime the incoming
 // card mounts one withdrawal later. Its local clock starts at that point.
-export const pocketResultAt = [runtimeTiming.receive, 2310, 1700, 1900, 1550] as const;
+export const pocketResultAt = [runtimeTiming.receive, 2590, 2470, 2410, 2380] as const;
 export const exampleDelay: number = layerTiming.dwell;
-export const stillsReady = 7900;
+// The CSS exposure clock and the reply must agree even after a pause.
+export const stillTiming = { begin: 1330, exposure: 1890, crop: 2170 } as const;
+export const stillsReady = stillTiming.begin + 5 * stillTiming.exposure + 280;
 const dwell = {
   // Print five pictures, then leave the full reply in view for two seconds.
-  [GENERATE]: [stillsReady + 2450, 3200, 2700, 740, 740, 740, 740, 5100],
+  [GENERATE]: [stillsReady + 3430, 4480, 2700, 740, 740, 740, 740, 5100],
   [EDIT]: [2100, 2000, 3000, 3500, 2200, 3400],
   [EXTEND]: [runtimeTiming.dwell, ...Array<number>(lastStep[EXTEND]).fill(exampleDelay)],
 };

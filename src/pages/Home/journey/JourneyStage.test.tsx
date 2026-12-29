@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JourneyFinale, JourneyStage, JourneyStory } from './Journey';
-import { layerTiming, poseDuration, runtimeTiming } from './journeyMotion';
+import { layerTiming, pocketResultAt, poseDuration, runtimeTiming, stillsReady } from './journeyMotion';
 import { spliceDuration } from './useExampleHandoff';
 import { useOpeningInbox } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
@@ -298,7 +298,7 @@ describe('changing illustrations', () => {
       fireEvent.pointerOut(log);
       expect(top).toBe(210);
       height += 20;
-      act(() => vi.advanceTimersByTime(7900));
+      act(() => vi.advanceTimersByTime(stillsReady));
       expect(top).toBe(230);
       log.scrollTop = 12;
       fireEvent.scroll(log);
@@ -465,7 +465,7 @@ describe('changing illustrations', () => {
       expect(badge()).toBe('4');
       const earlier = container.querySelectorAll('.j-prompt');
       rerender(view(GENERATE));
-      act(() => vi.advanceTimersByTime(7900));
+      act(() => vi.advanceTimersByTime(stillsReady));
       expect(badge()).toBe('4');
       expect(container.querySelectorAll('.j-prompt')[3]).toBe(earlier[2]);
       expect(container.querySelector('.j-exchange[data-current=true]')).toHaveTextContent(
@@ -507,7 +507,7 @@ describe('changing illustrations', () => {
       expect(unread()).toBeNull();
       expect(container.querySelectorAll('.j-exchange')).toHaveLength(1);
       rerender(page(EXTEND));
-      act(() => vi.advanceTimersByTime(1800));
+      act(() => vi.advanceTimersByTime(pocketResultAt[3] - 100));
       rerender(page(5));
       act(() => vi.advanceTimersByTime(5000));
       expect(unread()).toHaveTextContent('1');
@@ -1064,6 +1064,20 @@ describe('lake playback', () => {
     expect(container.querySelector('[data-source-arrival]')).toBeNull();
   });
 
+  it('clears the edit without flying completed clips into a fresh diffusion', () => {
+    const view = render(<JourneyStage director={frame(EDIT, { settled: true })} />);
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
+    expect(view.container.querySelector('.j-stage')).toHaveAttribute('data-splice', 'generate');
+    expect(view.container.querySelector('.j-source-prints')).toBeNull();
+    expect(view.container.querySelectorAll('.j-grain')).toHaveLength(5);
+    expect(view.container.querySelector('.j-render-count')).toHaveTextContent('0/10');
+    view.rerender(<JourneyStage director={frame(EDIT)} />);
+    expect(view.container.querySelectorAll('.j-source-prints i')).toHaveLength(5);
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
+    expect(view.container.querySelector('.j-source-prints')).toBeNull();
+    expect(view.container.querySelector('[data-departed]')).toBeNull();
+  });
+
   const request = vi.fn<typeof fetch>();
   const release = vi.fn();
   const create = vi.fn();
@@ -1224,7 +1238,8 @@ describe('lake playback', () => {
       const current = view.container.querySelectorAll('video');
       expect(current).toHaveLength(1);
       await waitFor(() => expect(current[0].src).toBe('blob:shot-' + ((i % 5) + 1)));
-      expect(request).toHaveBeenCalledTimes(Math.min(5, i + 1));
+      // One successor can warm while the current excerpt plays.
+      expect(request).toHaveBeenCalledTimes(i === 0 ? 1 : Math.min(5, i + 2));
       if (i !== 9) fireEvent.ended(current[0]);
     }
     expect(request.mock.calls.map(([path]) => path)).toEqual(
@@ -1289,17 +1304,20 @@ describe('lake playback', () => {
     expect(shot()).toBe('1');
   });
 
-  it('advances after the last frame even if WebKit never reports ended', async () => {
+  it('advances two seconds into a full clip, excluding buffering', async () => {
     vi.useFakeTimers();
     const view = render(<JourneyStage director={ready} />);
     const player = view.container.querySelector('video')!;
     Object.defineProperty(player, 'duration', { value: 5 });
-    player.currentTime = 3.5;
     fireEvent.playing(player);
-    await act(() => vi.advanceTimersByTimeAsync(1500));
-    player.currentTime = 4.999999999;
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    player.currentTime = 0.5;
+    fireEvent.waiting(player);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    fireEvent.playing(player);
+    await act(() => vi.advanceTimersByTimeAsync(1499));
     expect(player.isConnected).toBe(true);
-    await act(() => vi.advanceTimersByTimeAsync(150));
+    await act(() => vi.advanceTimersByTimeAsync(1));
     expect(player.isConnected).toBe(false);
     expect(view.container.querySelector('[data-shot="1"] video')).toBeTruthy();
   });

@@ -71,11 +71,11 @@
 }
 /* Keep the selected tab accessible throughout the request. Its lamp
    and the edge of the matching plate turn on when the signal lands. */
-.j-stack:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span {
+.j-stack[data-withdraw='false']:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span {
   color: var(--j-accent);
   font-weight: 650;
 }
-.j-stack:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span::after {
+.j-stack[data-withdraw='false']:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span::after {
   box-shadow: 0 0 0 4px #ff7a2e44;
   background: var(--j-orange);
 }
@@ -551,13 +551,17 @@
   [data-journey-paused='true'] :is(.j-installed-panel, .j-orbit-film) {
     animation-play-state: paused;
   }
-  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)), (height < 520px) {
-    [data-live='true'] .j-stack[data-layer='1'] .j-tool-original {
-      visibility: visible;
-      animation: j-swap-away 185ms ease-in calc(var(--j-receive) - 330ms) forwards;
+  .j-stack[data-layer='1'] {
+    &:has(.j-cable[data-routing]) {
+      .j-tool-original { visibility: visible; }
+      .j-tool-installed { visibility: hidden; }
     }
-    [data-live='true'] .j-stack[data-layer='1'] .j-tool-installed {
-      animation: j-swap-in 330ms var(--j-rise) var(--j-arrival) backwards;
+    &:has(.j-cable:not([data-routing])) {
+      .j-tool-original {
+        visibility: visible;
+        animation: j-swap-away 185ms ease-in forwards;
+      }
+      .j-tool-installed { animation: j-swap-in 330ms var(--j-rise) 95ms backwards; }
     }
   }
   @keyframes j-swap-away {

@@ -87,12 +87,10 @@ function pearl(stops: string[]) {
 export function Orbit({
   active,
   preview,
-  timed,
   motion,
 }: {
   active: boolean;
   preview?: Element | null;
-  timed: number;
   motion: boolean;
 }) {
   const view = useRef<HTMLCanvasElement>(null);
@@ -173,12 +171,7 @@ export function Orbit({
       <canvas className="j-orbit" ref={view} />
       {preview &&
         createPortal(
-          <span
-            className="j-orbit-film"
-            data-timed={timed > 0}
-            style={{ animationDelay: timed + 'ms' }}
-            aria-hidden="true"
-          >
+          <span className="j-orbit-film" aria-hidden="true">
             {motion && <LakeClip paused={!active} />}
             <canvas ref={projection} />
           </span>,

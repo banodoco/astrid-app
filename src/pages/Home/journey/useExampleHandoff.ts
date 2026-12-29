@@ -23,7 +23,7 @@ export function useLayerLead(d: Director) {
 
 export function useExampleHandoff(d: Director, leaving: boolean) {
   const host = useRef<HTMLDivElement>(null);
-  const [shown, show] = useState({ step: d.step, take: d.take });
+  const [shown, show] = useState({ step: d.step, take: d.take, replaced: false });
   const held = useRef<Countdown | null>(null);
   const pending = useRef<string>();
   const { step, take, reduced, paused, settled, playing } = d;
@@ -40,7 +40,7 @@ export function useExampleHandoff(d: Director, leaving: boolean) {
     // existing manual switch should hold the sheet where it is.
     const target = [step, take, playing].join('/');
     if (reduced || !settled || (paused && !playing && pending.current !== target) || !root?.animate) {
-      show({ step, take });
+      show({ step, take, replaced: true });
       return;
     }
     if (paused) return;
@@ -48,7 +48,7 @@ export function useExampleHandoff(d: Director, leaving: boolean) {
     // The real tabs respond immediately. One short withdrawal serves all
     // intervening keypresses, then we present just the latest selection.
     return runCountdown(held, 'withdraw', layerTiming.withdraw, () => {
-      show({ step, take });
+      show({ step, take, replaced: true });
     });
   }, [changing, step, take, reduced, paused, settled, playing, leaving]);
 
@@ -147,9 +147,8 @@ function project(print: HTMLElement, start: Aperture, end: Aperture, anchor: Ape
 
 // The video row moves underneath the prints on phones. Follow all five
 // real actions independently, including a return to a previously cut edit.
-export function useSourceHandoff(editing: boolean) {
+export function useSourceHandoff() {
   const carrier = useRef<HTMLDivElement>(null);
-  const playhead = useRef<number>();
   useLayoutEffect(() => {
     const host = carrier.current;
     const site = host?.closest('.astrid-public-site');
@@ -169,9 +168,6 @@ export function useSourceHandoff(editing: boolean) {
     let cells: HTMLElement[] = [];
     let anchors: Aperture[] = [];
     const total = lead + (prints.length - 1) * interval + flight;
-    // Keep progress across a change of direction, including shots that
-    // have already touched down or haven't yet left the contact sheet.
-    const from = playhead.current ?? (editing ? 0 : total);
     const mounted = performance.now();
     let firstPaint: number | undefined;
     let rate = 1;
@@ -228,27 +224,23 @@ export function useSourceHandoff(editing: boolean) {
         rate = total / Math.max(300, remaining);
       }
       const elapsed = firstPaint === undefined ? 0 : ((time ?? firstPaint) - firstPaint) * rate;
-      const at = Math.max(0, Math.min(total, from + (editing ? elapsed : -elapsed)));
-      playhead.current = at;
       prints.forEach((print, i) => {
-        const progress = Math.max(0, Math.min(1, (at - lead - i * interval) / flight));
+        const progress = Math.max(0, Math.min(1, (elapsed - lead - i * interval) / flight));
         images[i].toggleAttribute('data-departed', progress > 0);
         cells[i].toggleAttribute('data-awaiting-print', progress < 1);
-        // On the return the video row is empty, so even the shots still
-        // waiting in that row are carried by their own measured prints.
-        print.toggleAttribute('data-flying', progress > 0 && (!editing || progress < 1));
-        if (!editing || progress < 1) {
+        print.toggleAttribute('data-flying', progress > 0 && progress < 1);
+        if (progress < 1) {
           // Spend a frame in each exact aperture. Even on a phone still
           // moving the row, the last frame sits on the receiving action.
           const travel = Math.max(0, Math.min(1, (progress - 0.045) / 0.88));
           project(print, starts[i], ends[i], anchors[i], travel);
         }
       });
-      if (editing ? at === total : at === 0) cancelAnimationFrame(frame);
+      if (elapsed >= total) cancelAnimationFrame(frame);
     };
     window.addEventListener('resize', release);
     position();
     return release;
-  }, [editing]);
+  }, []);
   return carrier;
 }

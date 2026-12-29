@@ -11,6 +11,7 @@ function scene({ open = true, live = true, settled = false, leaving = false } = 
         </div>
       </aside>
       <div className="j-stack">
+        <button id="example-0" className="j-layer-button">Runtime</button>
         <div className="j-runtime" />
         <div className="j-work" />
         <LayerSignal index={0} settled={settled} live={live} direct={false} leaving={leaving} />
@@ -64,9 +65,10 @@ describe('the request wire', () => {
     expect(wire).toHaveAttribute('data-routing');
   });
 
-  it('leaves the closed launcher through the side gutter and returns through the same socket', () => {
+  it('routes the request up the right edge and returns down the left to the layer name', () => {
     layout({
       'j-cable': new DOMRect(0, 300, 390, 320),
+      'j-layer-button': new DOMRect(14, 562, 342, 48),
       'j-runtime': new DOMRect(60, 565, 300, 42),
       'j-work': new DOMRect(12, 50, 366, 240),
       'j-chat-heading': new DOMRect(330, 562, 48, 48),
@@ -78,7 +80,13 @@ describe('the request wire', () => {
     expect(wire.querySelector('.j-incoming path')).toHaveAttribute('d', expect.stringMatching(/^M378,286 /));
     const input = wire.querySelector('.j-incoming circle:last-of-type')!;
     const output = wire.querySelector('.j-outgoing circle:first-of-type')!;
-    for (const axis of ['cx', 'cy']) expect(output.getAttribute(axis)).toBe(input.getAttribute(axis));
+    expect(wire).toHaveAttribute('data-loop');
+    expect(input).toHaveAttribute('cx', '378');
+    expect(output).toHaveAttribute('cx', '12');
+    expect(output.getAttribute('cy')).toBe(input.getAttribute('cy'));
+    const lamp = wire.querySelector('.j-outgoing circle:last-of-type')!;
+    expect(lamp).toHaveAttribute('cx', '17');
+    expect(lamp).toHaveAttribute('cy', '286');
     expect(container.querySelector('.j-work')).toHaveStyle({
       transformOrigin: '366px 218px',
     });

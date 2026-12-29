@@ -7,7 +7,10 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
 
-import { controlReceiptPath, requestLocalUpdate, startLocalUpdateControl } from './local-update-control.mjs';
+import {
+  controlReceiptPath, requestLocalUpdate, startLocalUpdateControl,
+  EDITOR_RUNTIME_SKEW_STATES, resolveEditorRuntimeSkew, incompatibleRuntimeMessage,
+} from './local-update-control.mjs';
 
 const execFileAsync = promisify(execFile);
 async function gitRepo() {
@@ -262,4 +265,95 @@ test('page route maps busy, non-fast-forward and dirty-edit failures to 409 refu
   assert.deepEqual([busy.status, busy.body.code, busy.body.refusal], [409, 'update_busy', 'update_busy']);
   release();
   assert.equal((await running).status, 200);
+});
+
+const skewOrigin = 'http://127.0.0.1:4173';
+
+test('skew mode serves the CLI alone, records its mode, and never exposes the page route', async (t) => {
+  const repo = await gitRepo(); t.after(repo.close);
+  const control = await startLocalUpdateControl({ cwd: repo.cwd, origin: skewOrigin, page: true, mode: 'skew', update: async () => ({ status: 'updated' }) });
+  t.after(() => control.close());
+  assert.equal(control.mode, 'skew');
+  assert.equal(control.receipt.page, undefined);
+  assert.equal(JSON.parse(await readFile(await controlReceiptPath(repo.cwd), 'utf8')).mode, 'skew');
+  const refused = await rawRequest({ ...control.receipt, url: control.receipt.url.replace('/update', '/page-update') }, {}, 'a'.repeat(32));
+  assert.equal(refused.status, 403);
+  await control.rotatePageToken();
+  assert.equal(control.receipt.page, undefined);
+  assert.deepEqual(await requestLocalUpdate({ cwd: repo.cwd }), { status: 'updated' });
+});
+
+test('live mode keeps the receipt shape and an unknown mode is refused on both sides', async (t) => {
+  const repo = await gitRepo(); t.after(repo.close);
+  const control = await startLocalUpdateControl({ cwd: repo.cwd, origin: skewOrigin, mode: 'live', update: async () => ({ status: 'updated' }) });
+  t.after(() => control.close());
+  assert.equal(control.mode, 'live');
+  assert.equal('mode' in control.receipt, false);
+  assert.equal(JSON.parse(await readFile(await controlReceiptPath(repo.cwd), 'utf8')).mode, undefined);
+  await assert.rejects(startLocalUpdateControl({ cwd: repo.cwd, origin: skewOrigin, mode: 'skewed', update: async () => {} }), /"live" or "skew"/);
+
+  const other = await gitRepo(); t.after(other.close);
+  await writeFile(await controlReceiptPath(other.cwd), JSON.stringify({
+    format: 'astrid-local-update/v1', cwd: other.cwd, url: 'http://127.0.0.1:1/update', origin: skewOrigin, token: 'a'.repeat(64), mode: 'weird',
+  }));
+  await assert.rejects(requestLocalUpdate({ cwd: other.cwd }), (error) => error.step === 'connect-launcher' && /receipt is invalid/i.test(error.message));
+});
+
+test('resolveEditorRuntimeSkew names incompatible schema/protocol skew and its transition per backend', () => {
+  assert.deepEqual(resolveEditorRuntimeSkew({ backendKind: 'installed', compatibility: 'incompatible', editorRelease: 3, runtimeRelease: 5 }), {
+    state: 'runtime-ahead-incompatible', transition: 'local-update', canStartEditor: false, canUpdate: true, updateApp: true, updateRuntime: true });
+  assert.deepEqual(resolveEditorRuntimeSkew({ backendKind: 'installed', compatibility: 'incompatible', editorRelease: 5, runtimeRelease: 3 }), {
+    state: 'editor-ahead-incompatible', transition: 'local-update', canStartEditor: false, canUpdate: true, updateApp: true, updateRuntime: true });
+  assert.deepEqual(resolveEditorRuntimeSkew({ compatibility: 'incompatible', editorRelease: 4, runtimeRelease: 4 }), {
+    state: 'schema-incompatible', transition: 'update-checkouts', canStartEditor: false, canUpdate: false, updateApp: false, updateRuntime: false });
+  assert.deepEqual(resolveEditorRuntimeSkew({ backendKind: 'pinokio', compatibility: 'incompatible', editorRelease: 4, runtimeRelease: 4 }), {
+    state: 'schema-incompatible', transition: 'pinokio-restart', canStartEditor: false, canUpdate: false, updateApp: false, updateRuntime: false });
+  assert.deepEqual(resolveEditorRuntimeSkew({ backendKind: 'source', compatibility: 'incompatible' }), {
+    state: 'schema-incompatible', transition: 'update-checkouts', canStartEditor: false, canUpdate: false, updateApp: false, updateRuntime: false });
+});
+
+test('resolveEditorRuntimeSkew holds a degraded Runtime at restart and an interrupted editor at recovery', () => {
+  assert.deepEqual(resolveEditorRuntimeSkew({ backendKind: 'pinokio', compatibility: 'degraded' }), {
+    state: 'runtime-degraded', transition: 'pinokio-restart', canStartEditor: true, canUpdate: false, updateApp: false, updateRuntime: false });
+  assert.deepEqual(resolveEditorRuntimeSkew({ backendKind: 'installed', compatibility: 'degraded' }), {
+    state: 'runtime-degraded', transition: 'restart-launcher', canStartEditor: true, canUpdate: false, updateApp: false, updateRuntime: false });
+  assert.deepEqual(resolveEditorRuntimeSkew({ interrupted: true, backendKind: 'pinokio', compatibility: 'incompatible' }), {
+    state: 'interrupted', transition: 'recover', canStartEditor: false, canUpdate: true, updateApp: false, updateRuntime: false });
+});
+
+test('resolveEditorRuntimeSkew compares editor, Runtime and served releases for build skew', () => {
+  const installed = (input) => resolveEditorRuntimeSkew({ backendKind: 'installed', servedRelease: 2, ...input });
+  assert.deepEqual(installed({ editorRelease: 1, runtimeRelease: 1 }), {
+    state: 'both-behind', transition: 'update-both', canStartEditor: true, canUpdate: true, updateApp: true, updateRuntime: true });
+  assert.deepEqual(installed({ editorRelease: 1, runtimeRelease: 3 }), {
+    state: 'editor-behind', transition: 'update-app', canStartEditor: true, canUpdate: true, updateApp: true, updateRuntime: false });
+  assert.deepEqual(installed({ editorRelease: 2, runtimeRelease: 1 }), {
+    state: 'runtime-behind', transition: 'update-runtime', canStartEditor: true, canUpdate: true, updateApp: false, updateRuntime: true });
+  assert.deepEqual(installed({ editorRelease: 3, runtimeRelease: 1 }), {
+    state: 'editor-ahead-runtime-behind', transition: 'update-runtime', canStartEditor: true, canUpdate: true, updateApp: false, updateRuntime: true });
+  assert.deepEqual(installed({ editorRelease: 2, runtimeRelease: 2, appContainsTarget: false }), {
+    state: 'same-release-app-drift', transition: 'update-app', canStartEditor: true, canUpdate: true, updateApp: true, updateRuntime: false });
+  assert.equal(installed({ editorRelease: 2, runtimeRelease: 2 }).state, 'current');
+  assert.equal(installed({ editorRelease: 4, runtimeRelease: 4 }).state, 'both-ahead');
+  assert.equal(installed({ editorRelease: 3, runtimeRelease: 2 }).state, 'editor-ahead');
+  assert.equal(installed({ editorRelease: 2, runtimeRelease: 3 }).state, 'runtime-ahead');
+  assert.deepEqual(installed({ editorRelease: 2 }), {
+    state: 'runtime-release-unknown', transition: 'settle-backend', canStartEditor: true, canUpdate: true, updateApp: false, updateRuntime: true });
+  assert.equal(resolveEditorRuntimeSkew({ backendKind: 'installed' }).state, 'release-unknown');
+  assert.equal(resolveEditorRuntimeSkew({}).state, 'source-backend');
+});
+
+test('resolveEditorRuntimeSkew refuses unknown inputs and incompatibleRuntimeMessage is one plain line', () => {
+  assert.equal(EDITOR_RUNTIME_SKEW_STATES.length, 17);
+  assert.equal(new Set(EDITOR_RUNTIME_SKEW_STATES).size, 17);
+  assert.ok(Object.isFrozen(EDITOR_RUNTIME_SKEW_STATES));
+  assert.throws(() => resolveEditorRuntimeSkew({ backendKind: 'docker' }), RangeError);
+  assert.throws(() => resolveEditorRuntimeSkew({ compatibility: 'maybe' }), RangeError);
+  const pinokio = incompatibleRuntimeMessage({ backendKind: 'pinokio' });
+  const installed = incompatibleRuntimeMessage({ backendKind: 'installed' });
+  const source = incompatibleRuntimeMessage({ backendKind: 'source', sourceAction: 'update your checkouts', restartCommand: 'npm run dev' });
+  assert.equal(pinokio, "Astrid's engine doesn't match this App. Stop and start Astrid in Pinokio.");
+  assert.equal(installed, "Astrid's engine doesn't match this App. Run npm run update in this checkout to bring them in sync.");
+  assert.equal(source, "Astrid's engine doesn't match this App: update your checkouts, then restart its engine: npm run dev");
+  for (const line of [pinokio, installed, source]) assert.doesNotMatch(line, /sha256|schema|workspace\.v1/i);
 });

@@ -307,8 +307,20 @@
 .j-edit-actors[data-cue='5'][data-reduced='false'] .j-mink-anchor {
   left: var(--perch);
   top: var(--edit-source);
-  --across: 12em;
+  --across: calc(var(--edit-middle) - var(--perch));
   animation: j-vault 640ms linear calc(var(--edit-dwell) - 1480ms) reverse backwards;
+}
+@media (min-width: 1100px) {
+  /* The conversation overlaps the right end of Music and Source. Keep the
+     gain label to the left of the cursor and land back on the fifth shot. */
+  .j-edit-actors:is([data-cue='3'], [data-cue='4']) .j-pointer span {
+    left: auto;
+    right: 28px;
+    border-radius: 12px 3px 12px 12px;
+  }
+  .j-edit-actors:is([data-cue='5'], [data-cue='6']) {
+    --perch: var(--edit-watch);
+  }
 }
 @keyframes j-arrive {
   from {

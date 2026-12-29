@@ -8,6 +8,7 @@
      The last two scenes leave space for the overlapping conversation. */
   .astrid-public-site[data-journey] {
     --j-scene: min(680px, 82svh);
+    --j-fold-shift: calc(var(--j-scene) * var(--j-chat-overhang) / 2);
     --j-margin: calc((100svh - var(--j-scene)) / 2);
     --j-inset: 0px;
     --j-envelope: calc(var(--j-scene) * 0.435);
@@ -32,7 +33,7 @@
   @media (height < 520px) {
     .astrid-public-site[data-journey] {
       --j-scene: calc(100svh - 40px);
-      --j-margin: 13px;
+      --j-margin: 20px;
     }
   }
 
@@ -75,6 +76,20 @@
 
   .astrid-public-site[data-journey][data-tall-opening] .astrid-showcase {
     min-height: calc(100svh + var(--j-hero-overflow, 0px) - 40px);
+  }
+
+  /* When the conversation folds away, centre the two remaining panels.
+     Move their common parent so the live editor and its overlays stay
+     registered, even if a print or a cut is in flight. */
+  :is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+    .j-track:has(.j-messenger[data-open='false'])
+    .astrid-showcase {
+    translate: 0 var(--j-fold-shift);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .astrid-public-site[data-journey] .astrid-showcase {
+      transition: translate 460ms var(--j-ease);
+    }
   }
 
   .j-story {
@@ -127,7 +142,7 @@
   }
 
   .j-stage .j-edit .j-caption {
-    top: calc(71.5% + 13px);
+    top: calc(var(--j-film-end) * 100% + 13px);
     left: 1%;
     right: auto;
   }

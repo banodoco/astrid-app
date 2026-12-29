@@ -320,6 +320,22 @@
     transform: translateX(var(--drop-x));
   }
 }
+@media (min-width: 1100px) {
+  /* Carry the two rightmost prints across the video track before they
+     descend past the top of the conversation. */
+  .j-delivery[data-ready='true']:is([data-print='4'], [data-print='5']) i {
+    animation-name: j-toss-clear, j-drop;
+  }
+  @keyframes j-toss-clear {
+    from {
+      transform: translateX(var(--drop-x));
+    }
+    55%,
+    to {
+      transform: translateX(0);
+    }
+  }
+}
 @keyframes j-drop {
   from {
     visibility: visible;

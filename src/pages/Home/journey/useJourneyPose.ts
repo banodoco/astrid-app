@@ -4,6 +4,29 @@ import type { Section } from './JourneyContext';
 // Express a pose as a centre and footprint in the illustration. The hero owns
 // the actual layout boxes (including the different Agent and phone layouts).
 type Pose = [x: number, y: number, w: number, h: number, pitch: number];
+
+// Generate and Edit share one desktop arrangement. The card, gap and
+// timeline plus the exposed 30% of chat make up the centred silhouette.
+// Keep the full video lane above chat so a trim never disappears under it.
+const panel = 0.29;
+const gap = 0.018;
+const film = 0.602;
+const chat = 0.53;
+const overhang = chat * 0.3;
+const group = panel + gap + film + overhang;
+const panelTop = (1 - group) / 2;
+const filmTop = panelTop + panel + gap;
+const desktopTimeline: Pose = [0.5, filmTop + film / 2, 0.98, film, 0];
+
+export const desktopScene = {
+  '--j-panel-top': panelTop,
+  '--j-panel-height': panel,
+  '--j-film-end': filmTop + film,
+  '--j-scene-chat': chat,
+  '--j-chat-overhang': overhang,
+  '--j-group-height': group,
+};
+
 function targets(section: Section, compact: boolean, height: number): Record<string, Pose> {
   const player: Pose = compact ? [0.53, 0.15, 0.58, 0.39, 55] : [0.395, 0.174, 0.465, 0.37, 52];
   if (section !== 2) {
@@ -14,13 +37,11 @@ function targets(section: Section, compact: boolean, height: number): Record<str
     // passes behind the launcher on short and tall touch screens alike.
     const bottom = 1 - Math.min(0.12, 24 / Math.max(1, height));
     const top = 0.141;
-    const timeline: Pose = sources
-      ? compact
+    const timeline: Pose = !compact
+      ? desktopTimeline
+      : sources
         ? [0.5, 0.76, 0.98, 0.46, 0]
-        : [0.5, 0.533, 0.98, 0.364, 0]
-      : compact
-        ? [0.5, (top + bottom) / 2, 0.99, bottom - top, 0]
-        : [0.5, 0.464, 0.99, 0.502, 0];
+        : [0.5, (top + bottom) / 2, 0.99, bottom - top, 0];
     const y = timeline[1];
     return {
       // Keep the preview's pitch and proportions until the timeline

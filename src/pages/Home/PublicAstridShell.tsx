@@ -11,7 +11,7 @@ import { JourneyContext } from './journey/JourneyContext';
 import { useJourneyDirector } from './journey/useJourneyDirector';
 import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
 import { unreadLabel, useOpeningInbox } from './journey/JourneyMessenger';
-import { useJourneyPose } from './journey/useJourneyPose';
+import { desktopScene, useJourneyPose } from './journey/useJourneyPose';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { usePublicAstridLayoutGlide } from './usePublicAstridLayoutGlide';
 import { usePublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
@@ -744,6 +744,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       data-pixel-beta={sky.details.pixelBeta || undefined}
       data-motion-duration={motionTiming.duration}
       style={{
+        ...desktopScene,
         '--astrid-motion-duration': `${motionTiming.duration}ms`,
         '--astrid-assembly-delay': `${motionTiming.assemblyDelay}ms`,
         '--astrid-assembly-duration': `${motionTiming.assemblyDuration}ms`,

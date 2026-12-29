@@ -1180,6 +1180,59 @@ test.describe('desktop scroll and editor geometry', () => {
   // desktop density here. The touch tests exercise the device scale.
   test.use({ deviceScaleFactor: 1 });
 
+  test('the desktop editor recenters when chat is minimized and restores its overlap on reopen', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/home#generate');
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60000,
+    });
+    const header = page.locator(conversationButton);
+    for (const [width, height] of [[1440, 900], [1100, 580], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      for (const [id, section, panel] of [
+        ['generate', 3, '.j-lakes'],
+        ['edit', 4, '.j-rhythm'],
+      ] as const) {
+        await go(page, id, section);
+        await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
+        const measure = () =>
+          page.evaluate((selector) => {
+            const box = (query: string) => document.querySelector(query)!.getBoundingClientRect();
+            const top = box(selector).top;
+            const timeline = box('.astrid-timeline-surface');
+            const chat = box('.j-chat-frame');
+            const icon = box('.j-chat-heading');
+            return {
+              top,
+              editorCenter: (top + timeline.bottom) / 2,
+              groupCenter: (top + chat.bottom) / 2,
+              exposed: chat.bottom - timeline.bottom,
+              overlapError: timeline.bottom - chat.top - chat.height * 0.7,
+              corner: Math.abs(icon.bottom - timeline.bottom),
+              lastShotClear: box('[data-action-id="light-study-03"]').bottom <= chat.top,
+              sourcesClear: box('[data-action-id="lake-05"]').right <= chat.left,
+            };
+          }, panel);
+        await expect.poll(async () => Math.abs((await measure()).groupCenter - height / 2)).toBeLessThan(2);
+        const open = await measure();
+        expect(Math.abs(open.overlapError)).toBeLessThan(2);
+        expect(open.lastShotClear).toBe(true);
+        expect(open.sourcesClear).toBe(true);
+        await header.click();
+        await expect(header).toHaveAttribute('aria-expanded', 'false');
+        const closed = await measure();
+        expect(Math.abs(closed.editorCenter - height / 2)).toBeLessThan(2);
+        expect(Math.abs(closed.top - open.top - open.exposed / 2)).toBeLessThan(2);
+        expect(closed.corner).toBeLessThan(16);
+        await openConversation(page);
+        expect(Math.abs((await measure()).top - open.top)).toBeLessThan(1);
+      }
+    }
+  });
+
   test('the desktop request connects to a layer, then releases all five sources clear of chat', async ({
     page,
   }) => {

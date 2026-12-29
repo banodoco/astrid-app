@@ -357,8 +357,9 @@
 }
 @media (min-width: 1100px) {
   .j-messenger-pin {
+    --j-picture-width: calc(min(100% - 360px, 952px) - 2 * var(--j-inset));
     --chat-right: calc(max(0px, (100% - 1312px) / 2) + var(--j-inset));
-    --chat-width: clamp(231px, (min(100% - 360px, 952px) - 2 * var(--j-inset)) * 0.322, 310px);
+    --chat-width: clamp(231px, var(--j-picture-width) * 0.322, 310px);
     --chat-bottom: calc(50svh - var(--j-scene) * 0.533);
     --chat-height: var(--j-envelope);
     --chat-head: 44px;
@@ -371,18 +372,18 @@
     --chat-bottom: calc(50svh - var(--j-scene) * 0.46);
     --chat-return: 0px;
   }
-  @media (height >= 520px) {
-    /* The fifth source must still land clear of the conversation. Expand
-       towards the window edges, below the music and the active edit. */
-    [data-journey]:is([data-journey='3'], [data-journey='4'], [data-journey='5']) .j-messenger-pin {
-      --chat-width: clamp(250px, 42vw - 212px, 390px);
-      --chat-right: max(-40px, (100% - 100vw) / 2 + 14px);
-      --chat-bottom: max(10px, 50svh - var(--j-scene) * 0.616);
-      --chat-height: calc(50svh - var(--chat-bottom) - var(--j-scene) * 0.086);
-      --chat-size: clamp(13px, 1.1vw, 15px);
-      --chat-gap: 7px;
-      --chat-in: 7px 12px;
-    }
+  /* Follow the editor's right edge even on wide monitors. The launcher
+     stays on its corner when the full conversation is tucked away. */
+  [data-journey]:is([data-journey='3'], [data-journey='4'], [data-journey='5']) .j-messenger-pin {
+    --chat-width: min(clamp(250px, 42vw - 212px, 390px), var(--j-picture-width) * 0.41);
+    --chat-right: max((100% - 100vw) / 2 + 14px, max(0px, (100% - 1312px) / 2) + var(--j-inset) - 40px);
+    --chat-height: calc(var(--j-scene) * var(--j-scene-chat));
+    --chat-bottom: calc(50svh - var(--j-scene) * var(--j-group-height) / 2);
+    --chat-return-x: -32px;
+    --chat-return: calc(12px - var(--j-fold-shift));
+    --chat-size: clamp(13px, 1.1vw, 15px);
+    --chat-gap: 7px;
+    --chat-in: 7px 12px;
   }
   @media (prefers-reduced-motion: no-preference) and (height >= 520px) {
     .astrid-public-site:is([data-journey='2'], [data-journey='3'], [data-journey='4'])
@@ -398,7 +399,7 @@
   /* Keep the button on the corner even when the picture is centred on
      a wide monitor. The open panel wraps down around the same corner. */
   .j-messenger[data-visible='true'][data-open='false'] .j-inbox {
-    translate: -14px var(--chat-return);
+    translate: var(--chat-return-x, -14px) var(--chat-return);
   }
   @media (height < 777px) {
     .j-messenger-pin {

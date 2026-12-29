@@ -454,16 +454,15 @@
     width: max(231px, 37.27%);
     height: 43.5%;
   }
-  .j-stage .j-lakes {
-    inset: 0 1% 66.5%;
+  .j-stage :is(.j-lakes, .j-rhythm) {
+    inset: calc(var(--j-panel-top) * 100%) 1% auto;
+    height: calc(var(--j-panel-height) * 100%);
   }
   .j-stage .j-rhythm {
-    bottom: 80.25%;
-    height: 22.25%;
     padding-block: 8px;
   }
   .j-stage .j-rhythm .j-wave {
-    height: calc(var(--j-scene) * 0.18);
+    height: calc(var(--j-scene) * 0.22);
   }
   .j-stack .j-agent,
   .j-stack .j-runtime {

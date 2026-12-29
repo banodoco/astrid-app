@@ -46,7 +46,7 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   let extra = 0;
   Object.defineProperties(stage, {
     offsetWidth: { get: () => (expanded ? 952 : 460) },
-    offsetHeight: { get: () => (expanded ? 680 : 173) },
+    offsetHeight: { get: () => (expanded ? 580 : 173) },
   });
   Object.defineProperties(strip, {
     offsetWidth: { get: () => (expanded ? 902 : 610) },
@@ -66,8 +66,8 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   act(() => measure());
   // Edit and Source share a lower edge behind the floating conversation.
   // Fit three tracks into this strip, allowing 58px for its ruler and edges.
-  const projectedHeight = 680 * 0.502;
-  const xScale = (952 * 0.99) / 902;
+  const projectedHeight = 580 * 0.602;
+  const xScale = (952 * 0.98) / 902;
   expect(Number(strip.dataset.row)).toBe(Math.round((projectedHeight / xScale - 58) / 3));
   expect(host.dataset.journeyRefit).toBe('');
   const fitted = transform();
@@ -86,8 +86,10 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   act(() => measure());
   expect(host.dataset.journeyRefit).toBeUndefined();
 
-  // A real chapter change still animates its live surfaces.
+  // The desktop timeline holds still when the panel above it changes.
+  const editPose = transform();
   page.rerender(<Editor chapter={3} />);
+  expect(transform()).toBe(editPose);
   expect(host.dataset.journeyRefit).toBeUndefined();
   page.unmount();
 });

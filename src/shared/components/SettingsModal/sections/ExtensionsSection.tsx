@@ -1551,6 +1551,30 @@ function packField(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/**
+ * A labelled list of relationship targets, one line per target. A line carrying a state shows
+ * it as the Runtime reported it; any state other than "active" is called out.
+ */
+const RelationList: React.FC<{
+  label: string;
+  items: ReadonlyArray<{ key: string; text: string; state?: string }>;
+}> = ({ label, items }) =>
+  items.length === 0 ? null : (
+    <div className="w-full">
+      <span className="font-medium">{label}:</span>
+      <ul className="ml-4 list-disc">
+        {items.map((item) => (
+          <li
+            key={item.key}
+            className={item.state !== undefined && item.state !== "active" ? "text-amber-600 dark:text-amber-400" : undefined}
+          >
+            {item.text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
 
 /** One pack row: its relationship facts and the individual include choice. */
 const PackRow: React.FC<{
@@ -1613,6 +1637,44 @@ const PackRow: React.FC<{
           Required by: {pack.required_by.join(", ")}
         </span>
       )}
+      <RelationList
+        label="Recommends"
+        items={pack.recommends.map((id) => ({ key: id, text: id }))}
+      />
+      <RelationList
+        label="Recommended by"
+        items={pack.recommended_by.map((id) => ({ key: id, text: id }))}
+      />
+      <RelationList
+        label="Extends"
+        items={pack.extends.map((edge) => ({
+          key: `${edge.point}:${edge.contribution}:${edge.key}`,
+          text: `${edge.owner ?? "unowned"} · ${edge.point} · ${edge.contribution} (${edge.state})`,
+          state: edge.state,
+        }))}
+      />
+      <RelationList
+        label="Extended by"
+        items={pack.extended_by.map((edge) => ({
+          key: `${edge.pack_id}:${edge.point}:${edge.contribution}:${edge.key}`,
+          text: `${edge.pack_id} · ${edge.point} · ${edge.contribution} (${edge.state})`,
+          state: edge.state,
+        }))}
+      />
+      <RelationList
+        label="Calls"
+        items={pack.calls.map((call) => ({
+          key: `${call.host}:${call.entry}:${call.operation}:${call.version}`,
+          text: `${call.host}/${call.entry} ${call.operation} v${call.version}${call.summary ? ` — ${call.summary}` : ""}`,
+        }))}
+      />
+      <RelationList
+        label="Used by"
+        items={pack.used_by.map((use) => ({
+          key: `${use.pack_id}:${use.host}:${use.entry}:${use.operation}:${use.version}`,
+          text: `${use.pack_id} → ${use.host}/${use.entry} ${use.operation} v${use.version}`,
+        }))}
+      />
     </div>
   </div>
 );

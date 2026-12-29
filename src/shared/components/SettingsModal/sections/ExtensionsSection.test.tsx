@@ -3850,6 +3850,42 @@ describe("ExtensionsSection pack management", () => {
     expect(screen.getByText("Entries: h3 (active)")).toBeTruthy();
   });
 
+  it("shows each relationship target with its reported state instead of only grouping rows", async () => {
+    const client = makePackClient({
+      readPackManagementView: vi.fn().mockResolvedValue(makeView({
+        packs: [
+          CALLER_PACK,
+          makePack({
+            pack_id: "ramp",
+            extends: [
+              {
+                pack_id: "ramp", point: "steerable_motion.provider", owner: "steerable_motion",
+                contribution: "ramp.strength", key: "strength", state: "active",
+              },
+              {
+                pack_id: "ramp", point: "steerable_motion.provider", owner: "steerable_motion",
+                contribution: "ramp.old", key: "old", state: "incompatible",
+              },
+              {
+                pack_id: "ramp", point: "steerable_motion.provider", owner: "steerable_motion",
+                contribution: "ramp.off", key: "off", state: "disabled",
+              },
+            ],
+          }),
+        ],
+      })),
+    });
+
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+
+    expect(await screen.findByText("Extends:")).toBeTruthy();
+    expect(screen.getByText("steerable_motion · steerable_motion.provider · ramp.strength (active)")).toBeTruthy();
+    expect(screen.getByText("steerable_motion · steerable_motion.provider · ramp.old (incompatible)")).toBeTruthy();
+    expect(screen.getByText("steerable_motion · steerable_motion.provider · ramp.off (disabled)")).toBeTruthy();
+    expect(screen.getByText("Calls:")).toBeTruthy();
+    expect(screen.getByText("steerable_motion/h3 reference.strength v1 — Reference strength")).toBeTruthy();
+  });
+
   it("explains unavailable management on an older Runtime instead of hiding it", async () => {
     const client = makePackClient({
       packManagementAvailability: vi.fn().mockResolvedValue({

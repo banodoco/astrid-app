@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { repo } from './fixture.mjs';
 
 test('every production manifest download has its own exact SHA256 digest', async () => {
@@ -139,4 +140,111 @@ test('manifest pins the default motion pack to exact source and digest', async (
   assert.match(pin?.commit ?? '', /^[0-9a-f]{40}$/);
   assert.equal(pin?.digest_rule, 'pack-tree-v1');
   assert.match(pin?.digest ?? '', /^[0-9a-f]{64}$/);
+});
+
+async function motionFixture(t) {
+  const dir = await pinCheckout(t);
+  const base = path.join(dir, 'public/install-manifest.json');
+  const original = JSON.parse(await readFile(base, 'utf8'));
+  const source = path.join(dir, 'group.json');
+  const out = path.join(dir, 'scratch.json');
+  const ids = ['astrid_motion', 'steerable_motion', 'nkd', 'ramp', 'dials', 'context_smashing'];
+  const group = {
+    packs: Object.fromEntries(ids.map((id, i) => [id, {
+      ...original.packs.astrid_motion, commit: 'a'.repeat(40),
+      digest: i ? String(i).repeat(64) : original.packs.astrid_motion.digest,
+    }])),
+    requested_packs: ids.slice(0, 2),
+  };
+  await writeFile(source, JSON.stringify(group));
+  // Only serve the exact offline Agent and Runtime inputs used by the real CLI.
+  const agent = 'd'.repeat(40);
+  const runtime = 'c'.repeat(40);
+  const loader = path.join(dir, 'fetch.mjs');
+  const inputs = {
+    [`astrid-agent/${agent}/runtime.lock.json`]: { source_commit: runtime },
+    [`astrid-agent/${agent}/astrid/packs/runpod/pins.json`]: { sources: {
+      vibecomfy: { revision: 'e'.repeat(40) },
+      lifecycle: { repository: original.lifecycle.repo, revision: 'f'.repeat(40), version: '0.1.0' },
+    } },
+    [`astrid-runtime/${runtime}/contract/manifest.json`]: { openapi: 'openapi.json', schemas: [] },
+    [`astrid-runtime/${runtime}/contract/openapi.json`]: {},
+  };
+  await writeFile(loader, `
+    const inputs = ${JSON.stringify(inputs)};
+    globalThis.fetch = async url => {
+      const input = inputs[url.replace('https://raw.githubusercontent.com/banodoco/', '')];
+      if (!input) throw Error('unexpected request ' + url);
+      return Response.json(input);
+    };`);
+  const pin = (...args) => {
+    const result = spawnSync(process.execPath, [
+      '--import', pathToFileURL(loader).href, path.join(repo, 'scripts/installer/pin.mjs'), ...args,
+    ], { cwd: dir, encoding: 'utf8' });
+    assert.ifError(result.error);
+    return result;
+  };
+  const run = (...args) => pin('--steerable-motion', source, ...args);
+  return { base, original, source, out, group, pin, run, agent, runtime };
+}
+
+test('Steerable Motion stages six exact pins and only the two install roots in scratch', async (t) => {
+  const { base, original, out, group, pin, run, agent, runtime } = await motionFixture(t);
+  const ordinary = pin(agent, '--in', base, '--out', out + '.ordinary');
+  assert.equal(ordinary.status, 0, ordinary.stderr);
+  assert.deepEqual(JSON.parse(await readFile(out + '.ordinary', 'utf8')).packs, original.packs);
+  const built = run(agent, '--in', base, '--out', out);
+  assert.equal(built.status, 0, built.stderr);
+  const result = JSON.parse(await readFile(out, 'utf8'));
+  assert.deepEqual(result.packs, group.packs);
+  assert.deepEqual(result.requested_packs, group.requested_packs);
+  assert.equal(result.agent.sha, agent);
+  assert.equal(result.runtime.sha, runtime);
+  for (const key of ['release', 'version', 'versions', 'required', 'tools']) assert.deepEqual(result[key], original[key]);
+  const checked = run('--check', '--in', out);
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /Steerable Motion/);
+  assert.match(run(agent, '--out', out).stderr, /EEXIST/);
+  assert.deepEqual(JSON.parse(await readFile(out, 'utf8')), result);
+  result.packs.nkd.digest = '9'.repeat(64);
+  await writeFile(out, JSON.stringify(result));
+  assert.match(run('--check', '--in', out).stderr, /does not match/);
+  await writeFile(out, JSON.stringify({ ...result, packs: group.packs, requested_packs: Object.keys(group.packs) }));
+  assert.match(run('--check', '--in', out).stderr, /does not match/);
+  assert.deepEqual(JSON.parse(await readFile(base, 'utf8')), original);
+});
+
+test('Steerable Motion refuses incomplete or mixed groups, forced add-ons and destructive writes', async (t) => {
+  const { base, original, source, out, group, run, agent } = await motionFixture(t);
+  assert.match(run(agent).stderr, /--out/);
+  assert.match(run(agent, '--out', path.join(path.dirname(base), 'other.json')).stderr, /public/);
+  assert.match(run(agent, '--out', out, '--require', 'test').stderr, /--require/);
+  const extra = structuredClone(original);
+  extra.packs.other = extra.packs.astrid_motion;
+  const otherBase = out + '.base';
+  await writeFile(otherBase, JSON.stringify(extra));
+  assert.match(run(agent, '--in', otherBase, '--out', out).stderr, /other/);
+  for (const mutate of [
+    g => { delete g.packs.dials; },
+    g => { g.packs.h3_nkd_steering = g.packs.nkd; },
+    g => { g.packs.nkd.commit = 'b'.repeat(40); },
+    g => { for (const pin of Object.values(g.packs)) pin.commit = 'main'; },
+    g => { g.packs.ramp.repo = 'https://example.org/packs'; },
+    g => { g.packs.ramp.digest_rule = 'other'; },
+    g => { g.packs.steerable_motion.subpath = '.'; },
+    g => { g.packs.context_smashing.digest = '0'.repeat(64); },
+    g => { g.packs.astrid_motion.digest = '9'.repeat(64); },
+    g => { delete g.requested_packs; },
+    g => { g.requested_packs.push('ramp'); },
+    g => { g.release = 19; },
+  ]) {
+    const broken = structuredClone(group);
+    mutate(broken);
+    await writeFile(source, JSON.stringify(broken));
+    const result = run(agent, '--out', out);
+    assert.equal(result.status, 1, String(mutate));
+    assert.match(result.stderr, /Steerable Motion/);
+    await assert.rejects(readFile(out), { code: 'ENOENT' });
+  }
+  assert.deepEqual(JSON.parse(await readFile(base, 'utf8')), original);
 });

@@ -99,7 +99,9 @@
   }
 
   .astrid-public-site[data-journey][data-tall-opening] .astrid-showcase {
-    min-height: calc(100svh + var(--j-hero-overflow, 0px) - 40px);
+    /* A tall opening still pins 20px from the bottom after the cue
+       takes a little room from its top margin. */
+    min-height: calc(100svh + var(--j-hero-overflow, 0px) - var(--j-editor-edge) - 20px);
     /* Extra pinning space must not intercept the link below the stage. */
     pointer-events: none;
   }

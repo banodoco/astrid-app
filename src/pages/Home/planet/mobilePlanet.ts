@@ -160,12 +160,10 @@ export function initMobilePlanet(
     drawn = false;
     drag = null;
   }
+  let requestedWidth = 0;
   function resize() {
-    const width = Math.min(900, Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 1.5)));
-    if (!width || canvas.width === width) return;
-    canvas.width = width;
-    canvas.height = Math.round(width * 8 / 9);
-    schedule();
+    requestedWidth = Math.min(900, Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 1.5)));
+    if (requestedWidth && canvas.width !== requestedWidth) schedule();
   }
   function paint(now: number) {
     frame = 0;
@@ -196,6 +194,13 @@ export function initMobilePlanet(
     const west = Math.sin((hours - noon) * Math.PI / 12);
     const twilight = Math.max(0, 1 - Math.min(Math.abs(hours - times.sunrise), Math.abs(hours - times.sunset)) / 1.5);
     const yaw = (planetAngle(hours) + angleOffset) * radians;
+    // Changing either canvas dimension clears its backing store. Wait for
+    // the GPU fence and resize on the very draw that replaces those pixels.
+    // The last frame stays visible during a rotation or toolbar change.
+    if (requestedWidth && canvas.width !== requestedWidth) {
+      canvas.width = requestedWidth;
+      canvas.height = Math.round(requestedWidth * 8 / 9);
+    }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform3f(scene.camera, yaw, .285, .918 * zoom * 24 / (7.47 * 2.8));

@@ -51,7 +51,7 @@ async function visitGlobe(page: Page, reducedMotion: 'reduce' | 'no-preference')
   await page.emulateMedia({ reducedMotion });
   await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-  await page.locator('.astrid-vision-planet').scrollIntoViewIfNeeded();
+  await expect(page.locator('.astrid-vision-planet')).toBeInViewport({ ratio: 0.99 });
 }
 
 // The poster can look convincing even if the engine never drew. Sample real
@@ -108,9 +108,29 @@ test('the mobile globe draws in 3D on arrival and keeps the selected hour across
   await page.locator('.astrid-vision-standards-list').scrollIntoViewIfNeeded();
   await expect(scene).toHaveCount(0);
   await page.setViewportSize({ width: 844, height: 390 });
-  await toggle.scrollIntoViewIfNeeded();
+  await page.locator('.astrid-vision-planet').scrollIntoViewIfNeeded();
   await expectGlobePixels(page);
   await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
+});
+
+test('the mobile globe retains a painted frame during a viewport resize', async ({ page }) => {
+  await visitGlobe(page, 'no-preference');
+  await expectGlobePixels(page);
+  const scene = page.locator(mobileGlobe);
+  await scene.evaluate((canvas: HTMLCanvasElement) => {
+    const gl = canvas.getContext('webgl2')!;
+    const observer = new ResizeObserver(() => {
+      if (innerWidth !== 320) return;
+      const pixel = new Uint8Array(4);
+      gl.readPixels(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      canvas.dataset.resizeAlpha = String(pixel[3]);
+      observer.disconnect();
+    });
+    observer.observe(canvas);
+  });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(scene).toHaveAttribute('data-resize-alpha', '255');
+  await expectGlobePixels(page);
 });
 
 test('the mobile globe stays still until directly manipulated with reduced motion', async ({ page }) => {

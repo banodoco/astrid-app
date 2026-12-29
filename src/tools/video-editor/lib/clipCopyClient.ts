@@ -78,6 +78,13 @@ export type ClipCopyView = {
  * and Firefox decoders CR-5's harness already proved, HEVC-alpha MOV for Safari.
  * CR-5's middle contact-sheet still stays the fallback for every other pair, so
  * no third format and no platform field on the copy request are introduced.
+ *
+ * Limitation, until the Agent half emits a MOV: the copy request has no way to ask for one and
+ * the Agent's `_encode_clip_copy` writes only `clip.webm` (libvpx-vp9), so every managed copy the
+ * App obtains today is WebM and WebKit shows it as the middle still. The Safari witness
+ * (`ce234a4dd`) played the MOV on a separate video-and-canvas page, not the editor Player; the
+ * editor claim for HEVC-alpha MOV rests only on `VisualClip.rendered.browser.test.ts` decoding its
+ * frames through the production Player in WebKit on macOS.
  */
 export const CLIP_COPY_PROXY_MEDIA_TYPES = { webm: 'video/webm', mov: 'video/quicktime' } as const;
 export const CLIP_COPY_PROXY_FORMATS = ['vp9-alpha-webm', 'hevc-alpha-mov', 'unproved'] as const;
@@ -108,7 +115,9 @@ export function clipCopyWebKitOnly(userAgent: string): boolean {
 /**
  * The playback surface for one declared copy. Only the two pairs the ruling proved with
  * real pixels play natively; a copy declaring neither locked format keeps CR-5's rule and
- * falls back to the middle still only where its proxy could not have played anyway.
+ * falls back to the middle still only where its proxy could not have played anyway. The MOV
+ * branch plays only a copy that actually declares `video/quicktime`; none is obtainable until
+ * the Agent emits one, so in practice WebKit stays on the still.
  */
 export function clipCopyPlayback(userAgent: string, mediaType: string | null | undefined): ClipCopyPlayback {
   const webKitOnly = clipCopyWebKitOnly(userAgent);

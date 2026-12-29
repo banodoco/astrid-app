@@ -32,8 +32,8 @@
   }
   @media (height < 520px) {
     .astrid-public-site[data-journey] {
-      --j-scene: calc(100svh - 40px);
-      --j-margin: 20px;
+      --j-scene: min(85svh, 100svh - 40px);
+      --j-margin: calc((100svh - var(--j-scene)) / 2);
     }
   }
 

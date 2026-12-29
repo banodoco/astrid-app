@@ -10,8 +10,8 @@ type Pose = [x: number, y: number, w: number, h: number, pitch: number];
 // Keep the full video lane above chat so a trim never disappears under it.
 const panel = 0.29;
 const gap = 0.018;
-const film = 0.602;
-const chat = 0.53;
+const film = 0.68;
+const chat = 0.47;
 const overhang = chat * 0.3;
 const group = panel + gap + film + overhang;
 const panelTop = (1 - group) / 2;
@@ -35,8 +35,8 @@ function targets(section: Section, compact: boolean, height: number): Record<str
     const sources = section === GENERATE;
     // Reserve just the status line below the edit. The lower edge then
     // passes behind the launcher on short and tall touch screens alike.
-    const bottom = 1 - Math.min(0.12, 24 / Math.max(1, height));
-    const top = 0.141;
+    const bottom = 1 - Math.min(0.12, 32 / Math.max(1, height));
+    const top = height >= 270 ? 0.3 : 0.141;
     const timeline: Pose = !compact
       ? desktopTimeline
       : sources
@@ -64,10 +64,10 @@ function targets(section: Section, compact: boolean, height: number): Record<str
 
 // Match the editor's row height to its projected width. Otherwise even a
 // circular subject becomes an oval in the strip. The host reserves 58px
-// for the ruler, borders and space under its three tracks.
+// for the ruler, borders and space under the video and music tracks.
 function rowHeight(pose: Pose, width: number, height: number, nativeWidth: number) {
   const scale = (width * pose[2]) / nativeWidth;
-  return Math.max(52, Math.min(108, Math.round(((height * pose[3]) / scale - 58) / 3)));
+  return Math.max(52, Math.min(108, Math.round(((height * pose[3]) / scale - 58) / 2)));
 }
 
 function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
@@ -114,7 +114,7 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
     .scale(before.width / after.width, before.height / after.height);
   surface.dataset.journeyOrigin = '';
   // Changing the native rows also changes the poster aspect ratio. Give the
-  // three film frames the scale of this starting pose before the style flush.
+  // five film frames the scale of this starting pose before the style flush.
   if (before.section !== EXTEND && after.section !== EXTEND && start.m11 > 0 && start.m22 > 0) {
     surface.style.setProperty('--j-strip-fit', String(start.m22 / start.m11));
   }

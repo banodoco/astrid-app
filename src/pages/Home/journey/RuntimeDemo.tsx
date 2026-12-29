@@ -1,4 +1,4 @@
-import { Cpu, Play, Workflow } from 'lucide-react';
+import { Cloud, Play, Workflow } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import './RuntimeDemo.css';
 
@@ -27,22 +27,22 @@ export function RuntimeJob() {
             <path d={pixels} pathLength="1" />
           </g>
         </svg>
-        <div className="j-input">FLUX</div>
+        <div className="j-input">Seed</div>
         <div className="j-input">Prompt</div>
-        <div className="j-input">Latent</div>
-        <div className="j-sampler">KSampler</div>
-        <div className="j-decode">Decode</div>
+        <div className="j-input">Ratio</div>
+        <div className="j-sampler">Ideogram</div>
+        <div className="j-decode">Crop</div>
       </div>
       <div className="j-job">
         <div className="j-backend">
-          <span>{'{ }'}</span>Wan2GP
+          <span>{'{ }'}</span>Minimax H3
         </div>
       </div>
       <img src={still} alt="" />
       <div className="j-manifest">
         <div>{'{'}</div>
         <div>
-          <i>"model"</i>: <b>"Wan 2.2"</b>,
+          <i>"model"</i>: <b>"Minimax H3"</b>,
         </div>
         <div className="j-input-line">
           <span>
@@ -88,12 +88,12 @@ export function LakeClip({ paused }: { paused: boolean }) {
 export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: boolean }) {
   return (
     <div className="j-runtime" aria-hidden="true">
-      <Cpu />
-      <div>Local GPU</div>
+      <Cloud />
+      <div>Cloud</div>
       <span className="j-runner">
         <i className="j-runtime-model">ComfyUI</i>
         <i className="j-runtime-running" />
-        <i className="j-runtime-install">Wan2GP</i>
+        <i className="j-runtime-install">Minimax H3</i>
       </span>
       <div className="j-runtime-media">
         <img src={still} alt="" />

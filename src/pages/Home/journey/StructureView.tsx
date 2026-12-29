@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import first from '../light-study-assets/first-light-thumb.webp?url';
-import middle from './passing-shapes-2s.webp?url';
-import last from '../light-study-assets/quiet-finish-thumb.webp?url';
-
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, levelAt } from './journeyTiming';
 import type { StructureScene } from './StructureViewScene';
 import { loadStructure } from './structureLoader';
 import { createStructureWorker } from './structureWorker';
 
-const clips = [first, middle, last];
+const clips = [1, 2, 3, 4, 5].map((i) => `/astrid/journey/lake-0${i}.webp`);
 
-// Project the three clip centres and local image axes from the first camera
-// pose into the 300 × 220 SVG. No Three import on the hero or still path.
+// Project all five portrait planes at the camera's starting pose. This
+// gives the SVG fallback the same framing without loading Three.
 const firstPose = [
-  'matrix(1.059 -.167 .053 .965 73.63 68.06)',
-  'matrix(1.061 -.199 -.003 1.041 154.13 82.23)',
-  'matrix(1.044 -.240 -.084 1.13 250.52 99.20)',
+  'matrix(1.075 -.159 .068 1.097 63.687 59.311)',
+  'matrix(1.079 -.175 .036 1.145 106.723 66.548)',
+  'matrix(1.079 -.193 -.004 1.196 154.151 74.525)',
+  'matrix(1.072 -.214 -.052 1.253 206.682 83.359)',
+  'matrix(1.056 -.239 -.112 1.315 265.185 93.197)',
 ];
 
 // The same world-space waveform as the renderer, projected onto the
@@ -165,8 +163,8 @@ export function StructureView({ active }: { active: boolean }) {
         <polyline points={bars} fill="none" stroke="#e9b58e" opacity=".75" />
         {firstPose.map((image, i) => (
           <g key={clips[i]} transform={image}>
-            <image href={clips[i]} x="-33" y="-23" width="66" height="46" preserveAspectRatio="none" />
-            <rect x="-33" y="-23" width="66" height="46" fill="none" stroke="#ffce97" />
+            <image href={clips[i]} x="-15" y="-27" width="30" height="54" preserveAspectRatio="none" />
+            <rect x="-15" y="-27" width="30" height="54" fill="none" stroke="#ffce97" />
           </g>
         ))}
         {JOURNEY_DOWNBEATS.map((beat) => {

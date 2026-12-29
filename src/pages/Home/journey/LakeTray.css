@@ -19,12 +19,12 @@
 }
 .j-render-step b {
   display: inline-block;
-  width: 3ch;
+  width: 2ch;
   text-align: right;
   font-weight: inherit;
 }
 .j-render-step b:empty::before {
-  content: '000';
+  content: '00';
 }
 .j-render-count {
   color: var(--j-receipt);
@@ -110,20 +110,28 @@
     opacity: 0;
     animation: j-crop-matte 1100ms ease calc(var(--i) * 75ms);
   }
-  /* The measured destination is empty until this exact print lands. */
-  .j-delivery[data-ready='true']::before {
-    content: '';
-    position: absolute;
-    visibility: visible;
-    left: calc(var(--drop-left) + var(--drop-edge));
-    top: calc(var(--drop-top) + var(--drop-trim));
-    width: calc(var(--drop-width) - 2 * var(--drop-edge));
-    height: calc(var(--drop-height) - 2 * var(--drop-trim));
-    border-radius: 6px;
-    border: 1px dashed var(--j-receipt);
-    background: color-mix(in srgb, var(--j-orange) 12%, transparent);
-    opacity: 0;
-    animation: j-lake-reserve var(--flight) ease-out;
+  /* A fast reader can leave during denoising. Clear the remaining
+     grain in shot order just before each picture leaves the sheet. */
+  .j-stage[data-splice='edit'] .j-grain {
+    filter: opacity(0);
+    transition: filter 135ms ease-out calc(var(--i) * 90ms);
+  }
+  .j-stage[data-splice='edit'] .j-shot[data-denoising='true'] .j-image {
+    animation-fill-mode: none;
+  }
+  /* Leave the exact aperture and its lake number behind. The other
+     pictures stay in the tray, including their moving crop guides. */
+  .j-shot .j-image[data-departed] {
+    --j-shot-ring: none;
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    outline: 1px dashed color-mix(in srgb, var(--j-receipt) 48%, transparent);
+    outline-offset: -1px;
+    box-shadow: none;
+  }
+  .j-image[data-departed] > *,
+  .j-image[data-departed]::before,
+  .j-image[data-departed]::after {
+    visibility: hidden;
   }
   /* Use the same focus colour for the developing print and the single
      playing movie. Keep the duration off the poster until playback. */
@@ -135,9 +143,6 @@
   }
   .j-image:has(video[data-rolling]) {
     box-shadow: var(--j-shot-ring);
-  }
-  .j-image[data-journey-sending] {
-    animation: j-lake-release 480ms ease-in-out;
   }
   .j-shot-duration {
     display: none;
@@ -212,10 +217,8 @@
     vertical-align: top;
   }
   [data-journey-paused='true'] .j-lakes .j-render-track i,
-  [data-journey-paused='true'] .j-delivery[data-ready='true']::before,
   [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::before,
   [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::after,
-  [data-journey-paused='true'] .j-image[data-journey-sending],
   [data-journey-paused='true'] .j-shot-duration,
   [data-journey-paused='true'] .j-grain,
   [data-journey-paused='true'] .j-shot[data-denoising='true'] .j-image,
@@ -223,33 +226,10 @@
     animation-play-state: paused;
   }
 }
-/* Leave a quiet aperture where the print lifted, then bring the
-   original back into the gallery as the next movie takes focus. */
-@keyframes j-lake-release {
-  from,
-  44% {
-    opacity: 0.12;
-    scale: 0.94;
-  }
-  to {
-    opacity: 1;
-    scale: 1;
-  }
-}
 @keyframes j-lake-duration {
   from {
     opacity: 0;
     translate: 0 2px;
-  }
-}
-/* Release the guide just before the real cell opens at 90%. */
-@keyframes j-lake-reserve {
-  25%,
-  65% {
-    opacity: 1;
-  }
-  90% {
-    opacity: 0;
   }
 }
 @keyframes j-crop-matte {

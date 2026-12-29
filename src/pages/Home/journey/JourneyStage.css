@@ -275,90 +275,37 @@
     scale: 1;
   }
 }
-/* A single finished preview and the five departing shots use exactly
-   the same projection. Keep the entire path visible above the editor. */
-:is(.j-delivery, .j-source-prints) {
-  --flight: 560ms;
+/* A fixed 16:9 master carries each picture across the panel boundary.
+   The clip moves inside its own mask, so even a tall portrait lands
+   without distorting the horizon. */
+.j-source-prints {
   position: absolute;
   inset: 0;
-  visibility: hidden;
+  /* The masked landscape can be wider than the phone. The desktop
+     contact sheet, however, extends just above the top of the stage. */
+  overflow-x: clip;
   pointer-events: none;
   z-index: 4;
 }
-:is(.j-delivery, .j-source-prints)[data-ready] i {
-  --travel: var(--flight) var(--launch, 0ms) backwards;
-  --sweep: cubic-bezier(0.42, 0, 0.26, 1);
-  position: absolute;
-  top: var(--drop-top);
-  left: var(--drop-left);
-  width: var(--drop-width);
-  height: var(--drop-height);
-  animation:
-    j-toss var(--travel) var(--sweep),
-    j-drop var(--travel) cubic-bezier(0.42, 0, 0.38, 1);
+.j-source-prints i {
+  display: none;
 }
-:is(.j-delivery, .j-source-prints)[data-ready] i::before {
+.j-source-prints[data-ready] i[data-flying] {
+  display: block;
+  position: absolute;
+  width: 320px;
+  height: 180px;
+  translate: calc(var(--drop-x) - 50%) calc(var(--drop-y) - 50%);
+  filter: drop-shadow(0 8px 8px #1f101c59);
+}
+.j-source-prints i::before {
   content: '';
   position: absolute;
   inset: 0;
+  clip-path: var(--window);
   background:
     var(--j-shot) center / cover no-repeat,
     var(--j-lake-preview) center / cover no-repeat;
-  animation: j-unfold var(--travel) ease-in-out;
-}
-[data-journey-paused='true'] .j-delivery[data-ready='true'] i,
-[data-journey-paused='true'] .j-delivery[data-ready='true'] i::before {
-  animation-play-state: paused;
-}
-@keyframes j-toss {
-  from {
-    transform: translateX(var(--drop-x));
-  }
-  to {
-    transform: translateX(calc(var(--row-x, 0px) + var(--drop-span, 0px) * var(--row-spread, 0)));
-  }
-}
-@media (min-width: 1100px) {
-  /* Carry the two rightmost prints across the video track before they
-     descend past the top of the conversation. */
-  .j-delivery[data-ready]:is([data-print='4'], [data-print='5']) i,
-  .j-source-prints[data-ready] i:is([data-print='4'], [data-print='5']) {
-    --sweep: cubic-bezier(0.32, 0, 0.08, 1);
-  }
-}
-@keyframes j-drop {
-  from {
-    visibility: visible;
-    translate: 0 var(--drop-y);
-  }
-  12% {
-    translate: 0 calc(var(--drop-y) - 5px);
-  }
-  20%,
-  64% {
-    filter: drop-shadow(0 6px 6px #1f101c59);
-  }
-  to {
-    visibility: visible;
-    translate: 0 var(--row-y, 0px);
-  }
-}
-@keyframes j-unfold {
-  from {
-    clip-path: inset(0 var(--drop-crop) round 7px);
-    scale: var(--drop-scale);
-  }
-  /* The wide shots narrow into separate columns as they gather. Keep
-     portraits at their full tray size through the first half of the arc. */
-  45% {
-    clip-path: inset(0 max(var(--drop-crop), 24%) round 7px);
-    rotate: var(--drop-tilt);
-    scale: var(--drop-scale);
-  }
-  to {
-    clip-path: inset(var(--row-trim, var(--drop-trim)) var(--row-edge, var(--drop-edge)) round 6px);
-    scale: var(--row-scale, 1);
-  }
 }
 .j-shot > span {
   white-space: nowrap;
@@ -405,18 +352,6 @@
 .j-illustration {
   position: absolute;
   inset: 0;
-}
-[data-journey-paused='true'] .j-illustration[data-live='false'] .j-mink-sit:after {
-  animation-play-state: paused;
-}
-.j-image img.j-shot-mink {
-  position: absolute;
-  inset: auto auto 3px 4px;
-  width: clamp(22px, 3vw, 42px);
-  height: auto;
-  opacity: 1;
-  image-rendering: pixelated;
-  filter: drop-shadow(0 1px 3px #2015079c);
 }
 /* Flatten the chat onto the Agent plate, keeping the conversation mounted
    for the return. The type above the plate stays at normal text resolution. */

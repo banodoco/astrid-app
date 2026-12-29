@@ -116,7 +116,7 @@ describe('the illustrated 3D panel', () => {
     expect(svg.style.opacity).not.toBe('0');
     const [target, clips, firstFrame] = vi.mocked(renderStructure).mock.calls[0];
     expect(target).toBe(canvas);
-    expect(clips).toHaveLength(3);
+    expect(clips).toHaveLength(5);
     firstFrame();
     expect(svg.style.opacity).toBe('0');
     canvas?.dispatchEvent(new Event('webglcontextlost'));
@@ -181,7 +181,7 @@ describe('the illustrated 3D panel', () => {
     workers[0].reply('failed');
     await settle();
     expect(view.container.querySelector('canvas')).toBeNull();
-    expect(view.container.querySelectorAll('svg image')).toHaveLength(3);
+    expect(view.container.querySelectorAll('svg image')).toHaveLength(5);
     expect(renderStructure).not.toHaveBeenCalled();
   });
 

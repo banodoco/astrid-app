@@ -50,7 +50,7 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   });
   Object.defineProperties(strip, {
     offsetWidth: { get: () => (expanded ? 902 : 610) },
-    offsetHeight: { get: () => Number(strip.dataset.row) * 3 + 58 + extra },
+    offsetHeight: { get: () => Number(strip.dataset.row) * 2 + 58 + extra },
   });
   const flush = () =>
     act(() => {
@@ -59,16 +59,16 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   const transform = () => strip.style.getPropertyValue('--j-pose');
   act(() => measure());
   flush();
-  expect(strip.dataset.row).toBe('52');
+  expect(strip.dataset.row).toBe('57');
 
   expanded = true;
   vi.stubGlobal('innerWidth', 1440);
   act(() => measure());
   // Edit and Source share a lower edge behind the floating conversation.
-  // Fit three tracks into this strip, allowing 58px for its ruler and edges.
-  const projectedHeight = 580 * 0.602;
+  // Fit the picture and music tracks into this strip, allowing 58px for its ruler and edges.
+  const projectedHeight = 580 * 0.68;
   const xScale = (952 * 0.98) / 902;
-  expect(Number(strip.dataset.row)).toBe(Math.round((projectedHeight / xScale - 58) / 3));
+  expect(Number(strip.dataset.row)).toBe(Math.min(108, Math.round((projectedHeight / xScale - 58) / 2)));
   expect(host.dataset.journeyRefit).toBe('');
   const fitted = transform();
   // Waiting for ResizeObserver a second time would expose one stretched frame.

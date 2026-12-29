@@ -183,7 +183,6 @@
   gap: 6px;
   margin-right: -6px;
 }
-.astrid-conversation-actions .astrid-resume { margin-right: 0; }
 .astrid-minimize {
   display: grid;
   place-items: center;

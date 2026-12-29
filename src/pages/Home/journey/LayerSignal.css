@@ -283,16 +283,25 @@
   border: 1.5px solid currentColor;
   margin-inline: 2px;
 }
+/* Preview stays on lake-01 when the editor opens into layers. The
+   orbit then renders above the same framing on the last request. */
+.astrid-public-site[data-journey-scene='extend'] .astrid-player-surface::before {
+  content: '';
+  z-index: 3;
+}
+.astrid-public-site[data-journey-scene='extend'] .astrid-player-surface::before,
 .j-orbit-film {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  z-index: 4;
   border-radius: inherit;
   background: #2b2332 url('/astrid/journey/lake-01.webp') center 43% / cover;
   overflow: hidden;
   pointer-events: none;
+}
+.j-orbit-film {
+  z-index: 4;
 }
 .j-orbit-film :is(canvas, video) {
   position: absolute;

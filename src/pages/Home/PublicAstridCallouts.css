@@ -136,7 +136,7 @@
   }
 }
 
-/* The miniatures use the existing light-study stills and the journey's
+/* The miniatures use the same five lakes and the journey's
    inline lake posters. No extra video players or playback clocks. */
 @media (width >= 1100px) {
   .astrid-callouts .astrid-callout {
@@ -217,7 +217,7 @@
   }
   .astrid-callout-edit > div {
     display: grid;
-    grid-template-columns: 8fr 0fr 12fr 8fr 0fr;
+    grid-template-columns: 5fr 0fr 5fr 5fr 5fr 5fr 3fr;
     grid-template-rows: 100%;
     min-height: 0;
   }
@@ -233,7 +233,7 @@
     outline-offset: -1px;
   }
   .astrid-callout-edit[data-sync='true'] > div {
-    grid-template-columns: 6fr 0fr 12fr 8fr 2fr;
+    grid-template-columns: 3fr 0fr 5fr 5fr 5fr 5fr 5fr;
   }
 }
 
@@ -255,13 +255,13 @@
   from { opacity: 0; scale: 1 0; }
 }
 @keyframes astrid-preview-trim {
-  35%, 55% { grid-template-columns: 6fr 2fr 12fr 8fr 0fr; }
-  to { grid-template-columns: 6fr 0fr 12fr 8fr 2fr; }
+  35%, 55% { grid-template-columns: 3fr 2fr 5fr 5fr 5fr 5fr 3fr; }
+  to { grid-template-columns: 3fr 0fr 5fr 5fr 5fr 5fr 5fr; }
 }
 @keyframes astrid-preview-sync {
-  33% { grid-template-columns: 7fr 0fr 11fr 8fr 2fr; }
-  66% { grid-template-columns: 7fr 0fr 12fr 7fr 2fr; }
-  to { grid-template-columns: 7fr 0fr 12fr 8fr 1fr; }
+  33% { grid-template-columns: 3fr 0fr 4fr 6fr 5fr 5fr 5fr; }
+  66% { grid-template-columns: 3fr 0fr 4fr 4fr 7fr 5fr 5fr; }
+  to { grid-template-columns: 3fr 0fr 4fr 4fr 4fr 5fr 8fr; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

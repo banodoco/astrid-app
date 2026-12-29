@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 
 // Only the active thumbnail needs a preview. Its final pixels always come
 // from the original full-resolution <img> underneath the dissolving grain.
+export const DENOISE_STEPS = 30;
 const width = 160;
 const height = 90;
 
@@ -123,16 +124,15 @@ export function LakeDiffusion({ seed, waterline, paused, iteration }: Props) {
       const t = effect.getComputedTiming().progress;
       if (t == null) return;
       const progress = Math.min(1, t / 0.94);
-      const tick = Math.floor(progress * 32);
-      if (tick !== last) {
-        last = tick;
-        const step = Math.round(progress * 100);
-        if (iteration.current) iteration.current.textContent = String(step).padStart(3, '0');
-        if (step === 100) return;
+      const step = Math.floor(progress * DENOISE_STEPS);
+      if (step !== last) {
+        last = step;
+        if (iteration.current) iteration.current.textContent = String(step).padStart(2, '0');
+        if (step === DENOISE_STEPS) return;
         if (step && image.naturalWidth && !canvas.hidden) {
           try {
             draw ??= sampler(canvas, image, seed, waterline);
-            draw?.(step / 100);
+            draw?.(step / DENOISE_STEPS);
           } catch {
             // A blocked canvas read leaves the CSS grain and inline poster.
             canvas.hidden = true;

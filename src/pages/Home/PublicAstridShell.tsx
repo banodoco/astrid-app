@@ -310,8 +310,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     labelDuration: 216,
   });
   const appView = state.audience === 'app';
-  const { inbox, count, reopen, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(atHero ? state.audience : null);
   const agentView = state.audience === 'agent';
+  const { inbox, count, showHistory, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(atHero && agentView);
   const playerRef = useInactiveSurface(!appView);
   const transportRef = useInactiveSurface<HTMLDivElement>(!appView);
   const chatRef = useInactiveSurface(!agentView);
@@ -909,7 +909,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                   preloadConversation={editorRevealed}
                   conversationHeaderAction={agentView && (
                     <div className="astrid-conversation-actions">
-                      {reopen && (
+                      {showHistory && (
                         <button
                           type="button"
                           className="astrid-resume"
@@ -917,7 +917,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                           aria-controls="j-response"
                           aria-description={unreadLabel(count)}
                           tabIndex={inbox.open ? -1 : undefined}
-                          onClick={reopen}
+                          onClick={showHistory}
                         >
                           All messages
                           {count > 0 && <span aria-hidden="true">{count}</span>}
@@ -987,16 +987,13 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 className="astrid-agent-launcher"
                 type="button"
                 data-astrid-agent-launcher
-                aria-label={reopen ? 'Open conversation' : hasViewedAgent ? 'Open Agent' : 'Open Agent — 1 conversation'}
-                aria-description={reopen ? unreadLabel(count) : undefined}
-                aria-controls={reopen ? 'j-response' : undefined}
-                aria-expanded={reopen ? inbox.open : undefined}
-                tabIndex={inbox.open ? -1 : undefined}
-                title={reopen ? 'Open conversation' : 'Open Agent conversation'}
-                onClick={reopen ?? (() => {
+                aria-label="Open Agent"
+                aria-description={unreadLabel(count)}
+                title="Open Agent conversation"
+                onClick={() => {
                   setHasViewedAgent(true);
                   updateState({ audience: 'agent' });
-                })}
+                }}
               >
                 <img src="/astrid-mink-provisional.webp" alt="" />
                 {count > 0 && <span aria-hidden="true">{count}</span>}

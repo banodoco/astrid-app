@@ -7,7 +7,7 @@
   gap: 6px;
   min-height: 36px;
   padding: 4px 8px;
-  margin: -7px -6px -7px 0;
+  margin: -7px 0;
   border: 0;
   color: inherit;
   background: transparent;
@@ -17,9 +17,14 @@
   border-radius: 12px;
 }
 @media (max-width: 640px) {
-  /* Leave the right-hand connector a clear route to the first prompt. */
+  /* Center history between the name and the chevron so the connector
+     to the first prompt clears both the label and its unread count. */
+  .astrid-conversation-actions {
+    flex: 1;
+    justify-content: flex-end;
+  }
   .astrid-resume {
-    margin-right: 22%;
+    margin-inline: auto;
     padding-inline: 4px;
   }
 }
@@ -43,7 +48,7 @@
   background-color: var(--j-orange);
   color: #251706;
 }
-.astrid-public-site :is(.astrid-resume, .astrid-agent-launcher)[aria-expanded='true'] {
+.astrid-public-site .astrid-resume[aria-expanded='true'] {
   pointer-events: none;
   opacity: 0;
 }

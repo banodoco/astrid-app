@@ -99,136 +99,150 @@ export function useExampleHandoff(d: Director, leaving: boolean) {
   return { host, ...shown, withdrawing: changing && !leaving };
 }
 
-export function measureLakePrint(bounds: DOMRect, start: DOMRect, end: DOMRect, slot: Element) {
-  // Always project an undistorted 16:9 master. The two masks are
-  // center crops, even when the editor has very short, wide rows.
-  const width = Math.max(end.width, (end.height * 16) / 9);
-  const height = (width * 9) / 16;
-  const scale = start.height / height;
-  const x = end.left + end.width / 2;
-  const y = end.top + end.height / 2;
-  const values = {
-    x: start.left + start.width / 2 - x,
-    y: start.top + start.height / 2 - y,
-    left: x - bounds.left - width / 2,
-    top: y - bounds.top - height / 2,
-    width,
-    height,
-    crop: Math.max(0, (width - start.width / scale) / 2),
-    edge: (width - end.width) / 2,
-    trim: (height - end.height) / 2,
-  };
-  const poster = getComputedStyle(slot);
-  const wide = poster.getPropertyValue('--j-shot');
-  const preview = poster.getPropertyValue('--j-lake-preview');
-  // Read the whole row before positioning a batch of prints.
-  return (host: HTMLElement) => {
-    host.style.setProperty('--j-shot', wide);
-    host.style.setProperty('--j-lake-preview', preview);
-    for (const [name, value] of Object.entries(values)) {
-      host.style.setProperty('--drop-' + name, value + 'px');
-    }
-    host.style.setProperty('--drop-scale', String(scale));
-    host.style.setProperty('--drop-tilt', Math.sign(values.x) * -2 + 'deg');
+// Expose the remaining negatives quickly on an early scroll. Each one
+// still gets its own lift, descent and touchdown before Edit settles.
+const lead = 160;
+const interval = 90;
+const flight = 730;
+export const spliceDuration = lead + 4 * interval + flight + 110;
+
+function frameIn(box: DOMRect, bounds: DOMRect) {
+  return {
+    x: box.left + box.width / 2 - bounds.left,
+    y: box.top + box.height / 2 - bounds.top,
+    width: box.width,
+    height: box.height,
   };
 }
+type Aperture = ReturnType<typeof frameIn>;
 
-// The tray closes on entry to Edit. Transfer all five apertures to the
-// actual Source cells, including the ones already filled while rendering.
-export function useSourceHandoff(landed: number) {
+function ease(t: number) {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+function project(print: HTMLElement, start: Aperture, end: Aperture, anchor: Aperture, t: number) {
+  const move = ease((t - 0.15) / 0.85);
+  const lift = ease(t / 0.18) * (1 - ease((t - 0.18) / 0.46));
+  const drop = move * (end.y - start.y) - lift * Math.min(16, 0.15 * start.height);
+  const swing = ease((t - 0.19) / 0.76) * (end.x - start.x);
+  const tilt = Math.sign(end.x - start.x) * lift * 1.8;
+
+  // Keep the original framing through takeoff. Open the portrait's
+  // banks into the real clip's crop without stretching the reflection.
+  const crop = ease((t - 0.34) / 0.66);
+  // Two staggered rows of landscapes must narrow before their paths
+  // cross. Portraits stay full size until they clear the contact sheet.
+  const narrow = start.width > start.height ? ease((t - 0.15) / 0.36) : crop;
+  const width = start.width + (end.width - start.width) * narrow;
+  const height = start.height + (end.height - start.height) * crop;
+  const scale = Math.max(width / 320, height / 180);
+  const trim = Math.max(0, 90 - height / scale / 2);
+  const edge = Math.max(0, 160 - width / scale / 2);
+  print.style.setProperty('--drop-x', start.x + swing - anchor.x + 'px');
+  print.style.setProperty('--drop-y', start.y + drop - anchor.y + 'px');
+  print.style.setProperty('--window', `inset(${trim}px ${edge}px round ${(7 - crop) / scale}px)`);
+  print.style.transform = `rotate(${tilt}deg) scale(${scale * (1 + lift * 0.05)})`;
+}
+
+// The video row moves underneath the prints on phones. Follow all five
+// real actions independently, including a return to a previously cut edit.
+export function useSourceHandoff(editing: boolean) {
   const carrier = useRef<HTMLDivElement>(null);
+  const playhead = useRef<number>();
   useLayoutEffect(() => {
     const host = carrier.current;
-    const timeline = host?.closest('.astrid-public-site')?.querySelector('.astrid-timeline-surface');
-    if (!host || !timeline) return;
-    // Measure against the paint clock. Reading layout on a busy first
-    // visit must not consume the flight before a frame can be displayed.
-    const now = () => Number(document.timeline?.currentTime ?? 0);
-    const started = now();
+    const site = host?.closest('.astrid-public-site');
+    if (!host || !site) return;
     const prints = Array.from(host.querySelectorAll('i'));
-    const images = prints
-      .map((print) =>
-        host.parentElement!.querySelector<HTMLElement>(`[data-shot="${print.dataset.print}"] .j-image`),
-      )
-      .filter((image): image is HTMLElement => !!image);
-    if (!images.length || images.length !== prints.length) return;
-    const observer = new MutationObserver(place);
+    const images = prints.map((print) =>
+      host.parentElement?.querySelector<HTMLElement>(`[data-shot="${print.dataset.print}"] .j-image`),
+    );
+    if (!images.every((image): image is HTMLElement => !!image)) return;
     let frame = 0;
     let cells: HTMLElement[] = [];
+    let anchors: Aperture[] = [];
+    const total = lead + (prints.length - 1) * interval + flight;
+    // Keep progress across a change of direction, including shots that
+    // have already touched down or haven't yet left the contact sheet.
+    const from = playhead.current ?? (editing ? 0 : total);
+    const mounted = performance.now();
+    let firstPaint: number | undefined;
+    let rate = 1;
     function release() {
-      observer.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', release);
       host?.removeAttribute('data-ready');
+      for (const image of images) image?.removeAttribute('data-departed');
       for (const cell of cells) {
-        delete cell.dataset.sourceArrival;
-        cell.style.removeProperty('--arrival');
+        cell.removeAttribute('data-source-arrival');
+        cell.removeAttribute('data-awaiting-print');
       }
     }
-    function place() {
-      if (!host || !timeline) return;
-      const slots = prints.map((print) =>
-        timeline.querySelector<HTMLElement>(`[${ACTION_ID_ATTR}="lake-0${print.dataset.print}"]`),
-      );
-      if (!slots.every((slot): slot is HTMLElement => !!slot)) return;
-      observer.disconnect();
+    const position = (time?: number) => {
+      // The lazy editor can mount a frame after the chapter change and
+      // publish its fitted widths one frame later. Never hide a tray
+      // picture until the corresponding action really exists.
+      frame = requestAnimationFrame(position);
+      if (!cells.length || cells.some((cell) => !cell.isConnected)) {
+        const timeline = site.querySelector('.astrid-timeline-surface');
+        const slots = prints.map((print) =>
+          timeline?.querySelector<HTMLElement>(`[${ACTION_ID_ATTR}="lake-0${print.dataset.print}"]`),
+        );
+        if (!slots.every((slot): slot is HTMLElement => !!slot)) return;
+        cells = slots;
+        anchors = [];
+      }
       const bounds = host.getBoundingClientRect();
-      const ends = slots.map((slot) => slot.getBoundingClientRect());
-      const starts = images.map((image) => image.getBoundingClientRect());
-      if ([...starts, ...ends].some((box) => !box.width || !box.height)) {
-        // The freshly mounted editor can publish the nodes one frame
-        // before it fits their widths. Retry until the stage retires.
-        frame = requestAnimationFrame(place);
-        return;
+      const starts = images.map((image) => frameIn(image.getBoundingClientRect(), bounds));
+      const ends = cells.map((cell) => frameIn(cell.getBoundingClientRect(), bounds));
+      if ([...starts, ...ends].some((box) => !box.width || !box.height)) return;
+      if (!anchors.length) {
+        const posters = cells.map((cell) => {
+          const poster = getComputedStyle(cell);
+          return [poster.getPropertyValue('--j-shot'), poster.getPropertyValue('--j-lake-preview')];
+        });
+        anchors = ends;
+        prints.forEach((print, i) => {
+          print.style.left = anchors[i].x + 'px';
+          print.style.top = anchors[i].y + 'px';
+          print.style.setProperty('--j-shot', posters[i][0]);
+          print.style.setProperty('--j-lake-preview', posters[i][1]);
+          cells[i].dataset.sourceArrival =
+            images[i].closest('.j-shot')?.getAttribute('data-landed') === 'true' ? 'held' : 'new';
+        });
+        host.dataset.ready = 'true';
       }
-      const setPrint = prints.map((_, i) => measureLakePrint(bounds, starts[i], ends[i], slots[i]));
-      // The editor may publish a few frames after the cue. Leave an
-      // extra beat for the last cell to open before the tray unmounts.
-      const remaining = Math.max(220, 990 - (now() - started));
-      const flight = 640;
-      const stagger = 80;
-      const rate = Math.min(1, remaining / (flight + stagger * (prints.length - 1)));
-      cells = slots;
-      host.style.setProperty('--flight', flight * rate + 'ms');
+      // The document clock still points at the previous paint during
+      // a heavy chapter change. Start on our first real frame and fit
+      // the full sequence into whatever time remains before retirement.
+      if (time !== undefined && firstPaint === undefined) {
+        firstPaint = time;
+        const remaining = total - Math.max(0, time - mounted);
+        rate = total / Math.max(300, remaining);
+      }
+      const elapsed = firstPaint === undefined ? 0 : ((time ?? firstPaint) - firstPaint) * rate;
+      const at = Math.max(0, Math.min(total, from + (editing ? elapsed : -elapsed)));
+      playhead.current = at;
       prints.forEach((print, i) => {
-        const launch = i * stagger * rate;
-        cells[i].dataset.sourceArrival = i < landed ? 'held' : 'new';
-        cells[i].style.setProperty('--arrival', launch + (flight - 20) * rate + 'ms');
-        setPrint[i](print);
-        print.style.setProperty('--launch', launch + 'ms');
-        print.style.setProperty('--drop-span', ends[i].left - ends[0].left + 'px');
+        const progress = Math.max(0, Math.min(1, (at - lead - i * interval) / flight));
+        images[i].toggleAttribute('data-departed', progress > 0);
+        cells[i].toggleAttribute('data-awaiting-print', progress < 1);
+        // On the return the video row is empty, so even the shots still
+        // waiting in that row are carried by their own measured prints.
+        print.toggleAttribute('data-flying', progress > 0 && (!editing || progress < 1));
+        if (!editing || progress < 1) {
+          // Spend a frame in each exact aperture. Even on a phone still
+          // moving the row, the last frame sits on the receiving action.
+          const travel = Math.max(0, Math.min(1, (progress - 0.045) / 0.88));
+          project(print, starts[i], ends[i], anchors[i], travel);
+        }
       });
-      host.dataset.ready = 'true';
-
-      // On phones the row grows upwards. Adjust only the destination
-      // keyframe, so pictures waiting to lift stay registered in the tray.
-      // The five clips have the same size and share one row transform.
-      if (window.innerWidth < 1100) {
-        const first = slots[0];
-        const origin = ends[0];
-        const master = Math.max(origin.width, (origin.height * 16) / 9);
-        const follow = () => {
-          const row = first.getBoundingClientRect();
-          const stage = host.getBoundingClientRect();
-          if (!row.width || !row.height) return release();
-          const x = row.left - stage.left - (origin.left - bounds.left) + (row.width - origin.width) / 2;
-          const y = row.top - stage.top - (origin.top - bounds.top) + (row.height - origin.height) / 2;
-          const fit = Math.max(row.width, (row.height * 16) / 9) / master;
-          host.style.setProperty('--row-x', x + 'px');
-          host.style.setProperty('--row-y', y + 'px');
-          host.style.setProperty('--row-spread', String(row.width / origin.width - 1));
-          host.style.setProperty('--row-scale', String(fit));
-          host.style.setProperty('--row-edge', (master - row.width / fit) / 2 + 'px');
-          host.style.setProperty('--row-trim', ((master * 9) / 16 - row.height / fit) / 2 + 'px');
-          frame = requestAnimationFrame(follow);
-        };
-        frame = requestAnimationFrame(follow);
-      }
-    }
-    observer.observe(timeline, { childList: true, subtree: true });
+      if (editing ? at === total : at === 0) cancelAnimationFrame(frame);
+    };
     window.addEventListener('resize', release);
-    place();
+    position();
     return release;
-  }, [landed]);
+  }, [editing]);
   return carrier;
 }

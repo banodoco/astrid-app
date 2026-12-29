@@ -213,11 +213,6 @@
   .j-finale a {
     scroll-margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
-  .j-image img.j-shot-mink {
-    width: 20px;
-    bottom: 1px;
-    left: 1px;
-  }
 }
 /* Match the compact pose centres in useJourneyPose. The labels already
    travel with translate during a chapter turn. Centre the type separately. */
@@ -336,9 +331,6 @@
   .j-image {
     border-radius: 4px;
   }
-  .j-image img.j-shot-mink {
-    width: 14px;
-  }
 }
 @media (max-width: 1099px) and (max-height: 399px), (max-height: 340px) {
   .j-shot > span {
@@ -358,7 +350,7 @@
    larger landscape layout stack the original editor below its title. */
 @media (max-width: 640px) and (max-height: 539px) {
   .astrid-public-site[data-journey][data-audience] .astrid-landing-grid {
-    height: 540px;
+    min-height: 540px;
   }
 }
 @media (min-width: 641px) and (max-width: 1099px) and (max-height: 599px) {

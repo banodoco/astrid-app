@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { Cloud, Cpu, Play } from 'lucide-react';
-import { LakeDelivery } from './LakeDelivery';
-import { LakeDiffusion } from './LakeDiffusion';
+import { LakeDiffusion, DENOISE_STEPS } from './LakeDiffusion';
 import type { Director } from './useJourneyDirector';
 import './LakeTray.css';
 
@@ -49,14 +48,13 @@ function RenderStatus({ step, complete, iteration }: RenderStatusProps) {
   return (
     <div className="j-render-status">
       <span className="j-render-engine">
-        {clips ? <Cloud /> : <Cpu />}
-        {clips ? 'Cloud · Wan 2.2' : step ? 'Local · Center crop' : 'Local GPU · Flux'}
-        {clips && <span>· Wan2GP</span>}
+        {step === 1 ? <Cpu /> : <Cloud />}
+        {clips ? 'Minimax H3' : step ? 'Local · Center crop' : 'Ideogram'}
         {step === 0 && <span>· ComfyUI</span>}
       </span>
       <div
         role="progressbar"
-        aria-label={clips ? 'Clips in Source' : 'Stills generated'}
+        aria-label={clips ? 'In Source' : 'Stills generated'}
         aria-valuemin={0}
         aria-valuemax={5}
         aria-valuenow={complete}
@@ -69,11 +67,11 @@ function RenderStatus({ step, complete, iteration }: RenderStatusProps) {
           <>
             Denoise <span>· Step </span>
             <b ref={iteration} />
-            /100
+            /{DENOISE_STEPS}
           </>
         ) : (
           <span className="j-render-output">
-            {clips ? 'Clips in Source' : step ? '16:9 → 9:16' : '16:9 stills'}
+            {clips ? 'In Source' : step ? '16:9 → 9:16' : '16:9 stills'}
           </span>
         )}
       </span>
@@ -110,12 +108,12 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
     }),
   );
   const [ambientClip, setClip] = useState(4);
-  // Count actual reveals and Source arrivals. Both pause with the editor,
-  // and a static frame never has to wait for an animation event.
+  // Each five-second clip is ready in Source as its render completes,
+  // with one transfer onto the editable row when the chapter changes.
   const [developed, setDeveloped] = useState(0);
   const iteration = useRef<HTMLElement>(null);
   const denoising = d.step === 0 && d.playing && !d.reduced;
-  const complete = d.step >= 2 ? d.readyStep - 2 : denoising ? developed : 5;
+  const complete = d.step >= 2 ? d.step - 2 : denoising ? developed : 5;
   const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
   const video = useRef<HTMLVideoElement>(null);
   const duration = useRef<HTMLDivElement>(null);
@@ -187,7 +185,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
               className="j-shot"
               data-shot={i + 1}
               data-denoising={denoising && i >= developed}
-              data-landed={i + 3 <= d.readyStep}
+              data-landed={i + 3 <= d.step}
               style={{ '--i': i, '--waterline': waterline * 100 + '%' } as CSSProperties}
             >
               <div className="j-frame">
@@ -227,7 +225,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                         }}
                         onTimeUpdate={({ currentTarget: player }) => {
                           // Follow the film, including stalls and the partial
-                          // first plays while each Source print is travelling.
+                          // first plays as the next clip is rendered.
                           if (player === video.current && player.duration > 0) {
                             const played = player.currentTime / player.duration;
                             duration.current?.style.setProperty('--played', String(played));
@@ -241,9 +239,6 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                       </div>
                     </>
                   )}
-                  {d.step > 0 && clip === i && (
-                    <img className="j-shot-mink" src="/astrid-mink-provisional.webp" alt="" />
-                  )}
                 </div>
               </div>
               <span>{id}</span>
@@ -252,10 +247,6 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
         </div>
         <RenderStatus step={d.step} complete={complete} iteration={iteration} />
       </div>
-      <LakeDelivery
-        landed={Math.max(0, d.step - 2)}
-        reduced={d.reduced || !d.settled || d.readyStep === d.step}
-      />
     </div>
   );
 }

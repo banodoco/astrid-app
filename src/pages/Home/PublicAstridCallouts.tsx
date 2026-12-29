@@ -90,7 +90,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'workflows',
     chapter: EDIT,
     title: 'Reusable workflows',
-    body: 'Use Beat-sync to cut three shots to the beat.',
+    body: 'Sync three lake cuts to the music.',
     target: '.astrid-chat-surface',
     at: [0, 0.68],
     side: 'right',
@@ -105,12 +105,12 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'tools',
     chapter: GENERATE,
     title: 'Open-source tools',
-    body: 'Make stills in ComfyUI. Animate with Wan2GP.',
+    body: 'Connect ComfyUI to Minimax H3.',
     target: '.astrid-chat-surface',
     at: [1, 0.42],
     side: 'left',
     phoneTitle: 'Open-source tools',
-    phoneBody: 'Run Flux in ComfyUI.',
+    phoneBody: 'Frame a lake in ComfyUI.',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
     // the conversation and turns in to Astrid's reply as the footer tucks away.
     phoneSide: 'left',
@@ -185,7 +185,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'models',
     chapter: GENERATE,
     title: 'Run models locally',
-    body: 'Render five lake views with Flux on your GPU.',
+    body: 'Frame five lake views with Ideogram.',
     target: '[data-astrid-agent-launcher]',
     at: [0.5, 0],
     // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets

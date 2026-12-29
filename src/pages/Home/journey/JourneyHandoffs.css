@@ -97,124 +97,70 @@
     clip-path: var(--shut);
   }
 
-  /* The two tools occupy exactly the same desktop plate. Keep the score
-     under the prints. The playhead peels them back in Source order, then
-     runs the very same cut backwards on a return to Generate. */
-  @media (min-width: 1100px) {
-    .j-stage[data-splice] {
-      --splice: 655ms cubic-bezier(0.35, 0.06, 0.48, 0.98) both;
-    }
-    .j-stage[data-splice='generate'] {
-      --splice-direction: reverse;
-    }
-    .j-stage[data-splice] .j-illustration[data-leaving] :is(.j-rhythm, .j-lakes) {
-      transition: --j-phase var(--j-duration) steps(4);
-      translate: none;
-      scale: none;
-      clip-path: none;
-    }
-    .astrid-public-site .j-stage[data-splice] .j-illustration .j-lakes {
-      z-index: 1;
-      background-color: var(--astrid-panel);
-      box-shadow: none;
-      animation: j-splice var(--splice) var(--splice-direction, normal);
-    }
-    .j-stage[data-splice] .j-lakes::after {
-      content: '';
-      position: absolute;
-      inset: -1px;
-      background: var(--j-orange);
-      animation: j-splice-head var(--splice) var(--splice-direction, normal);
-    }
-    .j-stage[data-splice] .j-edit-score .j-wave {
-      animation: j-splice-wave var(--splice) var(--splice-direction, normal);
-    }
-    @keyframes j-splice {
-      from {
-        clip-path: inset(0);
-      }
-      to {
-        clip-path: inset(0 0 0 100%);
-      }
-    }
-    @keyframes j-splice-head {
-      from {
-        clip-path: inset(0 calc(100% - 2px) 0 0);
-      }
-      to {
-        clip-path: inset(0 -2px 0 0);
-      }
-    }
-    @keyframes j-splice-wave {
-      from {
-        transform: scaleY(0.08);
-      }
-      to {
-        transform: scaleY(1);
-      }
+  /* Keep the plate still until all five pictures have started lifting.
+     The waveform opens underneath. The edge can turn around as soon as
+     the reader scrolls back, even halfway through the last flight. */
+  .j-stage[data-splice] .j-illustration[data-leaving] .j-lakes {
+    --closed: inset(0 0 0 100% round 14px);
+    --close: 590ms var(--j-ease);
+    --wipe: 580ms var(--j-ease);
+    z-index: 1;
+    translate: none;
+    scale: none;
+    clip-path: inset(0 round 14px);
+    transition:
+      clip-path var(--wipe),
+      --j-phase var(--j-duration) steps(4);
+    @starting-style {
+      clip-path: var(--closed);
     }
   }
-
-  /* On a phone the music is in the real timeline. Its top moves from
-     53% to 14.1% of the stage. Withdraw the strip above that rising edge
-     and let the project name take over its top margin. */
+  .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-lakes {
+    --wipe: var(--close);
+    clip-path: var(--closed);
+  }
+  /* A second swipe can arrive during the tray's entrance delay. Open
+     its actual apertures before the first lift, then close only when
+     the last one is empty, even if the editor needed another frame. */
+  .j-stage[data-splice='edit']:has(.j-source-prints[data-ready]) .j-lakes:has(.j-image:not([data-departed])) {
+    --wipe: 130ms var(--j-rise);
+    clip-path: inset(0 round 14px);
+  }
+  .j-stage[data-splice] .j-illustration[data-leaving] .j-rhythm {
+    translate: none;
+    scale: none;
+    clip-path: none;
+    transition: --j-phase var(--j-duration) steps(4);
+  }
+  .j-stage[data-splice='edit'] .j-edit .j-caption {
+    --wait: 1060ms;
+    --j-open: 365ms;
+  }
+  .astrid-public-site .j-stage[data-splice] .j-illustration .j-lakes {
+    background-color: var(--astrid-panel);
+    box-shadow: none;
+  }
+  /* On small screens the video lane rises under the tray. Lift its
+     bottom edge out of the way, leaving the project and score above it. */
   @media (max-width: 1099px) {
-    .j-stage[data-splice] .j-tray .j-lakes {
-      --dock: 0 -5%;
-      --fold: 1;
-      --shut: inset(0 0 100% round 14px);
-      --j-open: 960ms;
-      --wait: 305ms;
-    }
-    .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-lakes {
-      --move: 620ms cubic-bezier(0.42, 0, 0.54, 0.89) 55ms;
+    .j-stage[data-splice] .j-illustration[data-leaving] .j-lakes {
+      --closed: inset(0 0 100% round 14px);
+      --close: 430ms cubic-bezier(0.35, 0, 0.33, 1);
     }
     .j-stage[data-splice] .j-edit .j-project {
       --dock: 0 10px;
-      --wait: 570ms;
+      --wait: 665ms;
     }
   }
-  /* The five real cells stay mounted. Leave their receiving outlines
-     under the flying prints, then reveal each poster as its shot lands. */
-  .astrid-timeline-surface [data-source-arrival] {
-    animation:
-      j-source-reserve var(--arrival) step-end,
-      j-source-select 260ms ease-out var(--arrival);
-  }
-  .astrid-timeline-surface [data-source-arrival] > *,
-  .astrid-timeline-surface [data-source-arrival]::after {
-    animation: j-source-wait var(--arrival) step-end;
-  }
-  @keyframes j-source-reserve {
-    from {
-      opacity: 1;
-      background: color-mix(in srgb, var(--j-orange) 10%, transparent);
-      border-color: transparent;
-      outline: 1px dashed var(--j-receipt);
-      outline-offset: -2px;
-    }
-  }
-  @keyframes j-source-wait {
-    from {
-      visibility: hidden;
-    }
+  /* Reveal each action on the same paint that retires its print. */
+  [data-journey-scene='edit'] .astrid-timeline-surface [data-source-arrival]:not([data-awaiting-print]) {
+    animation: j-source-select 210ms ease-out;
   }
   @keyframes j-source-select {
-    0%,
-    45% {
-      opacity: 1;
+    from {
       outline: 2px solid var(--j-orange);
       outline-offset: -2px;
     }
-  }
-  .j-stage:has(.j-source-prints[data-ready]) .j-shot .j-image {
-    visibility: hidden;
-  }
-  .j-shot-mink {
-    animation: j-peek 260ms var(--j-rise) 90ms backwards;
-  }
-  [data-framing='true'] .j-shot-mink {
-    animation-delay: 520ms;
   }
   @media (max-width: 1099px) {
     .j-stack .j-work {
@@ -223,16 +169,5 @@
       --hinge: center top;
       --shut: inset(0 8% 100% round 14px);
     }
-  }
-}
-
-@keyframes j-peek {
-  from {
-    translate: 0 80%;
-    clip-path: inset(0 0 100%);
-  }
-  to {
-    translate: 0 0;
-    clip-path: inset(0);
   }
 }

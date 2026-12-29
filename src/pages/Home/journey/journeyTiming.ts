@@ -1,7 +1,11 @@
-export const ARRANGED_SECONDS = 26;
+export const SHOT_SECONDS = 5;
+export const OPENING_SECONDS = 3;
+export const ROUGH_SECONDS = 5 * SHOT_SECONDS;
+export const ARRANGED_SECONDS = ROUGH_SECONDS - SHOT_SECONDS + OPENING_SECONDS;
 export const SCORE_SECONDS = 28;
-export const MIDDLE_RETIME = { sourceSeconds: 9, speed: 0.6 } as const;
-export const JOURNEY_DOWNBEATS = [7, 19, 27] as const;
+export const ENDING_RETIME = { sourceSeconds: 4, speed: 0.5 } as const;
+export const HOLD_SECONDS = 1;
+export const JOURNEY_DOWNBEATS = [7, 11, 15] as const;
 export const MUSIC_URL = '/astrid/journey/light-study.mp3';
 export const MUSIC_SHA256 = 'f0d8a7b61bd17804b4520c2fceaf86cd9d1e2d87703c15283a345eeec495e0b7';
 
@@ -47,5 +51,5 @@ export function waveformPath({ count, x, y, spacing, amplitude, snap }: WaveGeom
 // The last decision belongs to the editor. The music level and crossfade
 // stay put while the last second of picture is extended.
 export function mixAt(step: number) {
-  return { volume: step < 4 ? 1 : 0.6, fade: 1.5 };
+  return { volume: step < 4 ? 1 : 0.6, fade: 1 };
 }

@@ -416,7 +416,9 @@
      the editor's height changes, carrying a paused cut to the end. */
   overflow-anchor: none;
   min-height: 100vh;
-  min-height: 100svh;
+  /* The entire last sheet must be able to leave the screen, even after
+     the browser toolbar retracts and the visible viewport grows. */
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   text-align: center;

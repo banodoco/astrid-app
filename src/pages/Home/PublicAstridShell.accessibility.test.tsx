@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { StrictMode, useEffect, useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { StrictMode, type ReactNode } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
@@ -16,9 +16,12 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
       onConversationReady,
       onOpenVerifiedResult,
       attempt,
+      conversationHeaderAction,
     }: {
       onConversationReady: (attempt: number) => void;
       onOpenVerifiedResult: () => void;
+      attempt: number;
+      conversationHeaderAction: ReactNode;
       example: unknown;
     }) => {
       const [playing, setPlaying] = React.useState(false);
@@ -29,6 +32,7 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
           <div data-astrid-preview-frame-ready="true" />
           <div className="astrid-timeline-surface" />
           <div data-astrid-inspector-ready="true" />
+          {conversationHeaderAction}
           <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
           {exposeTestHandoff && (
             <button type="button" onClick={() => {
@@ -289,6 +293,35 @@ describe('PublicAstridShell route announcements', () => {
     await flushAnnouncementObserver();
     expect(announcements.messages).toEqual([]);
     announcements.disconnect();
+  });
+
+  it('keeps the launcher opening Agent after scrolling back from Generate', async () => {
+    vi.useRealTimers();
+    configureMotionPreference(true);
+    const { container } = render(<PublicAstridShell />);
+    const page = screen.getByRole('main');
+    const thread = container.querySelector('.j-thread');
+    container.querySelectorAll('.j-chapter, .j-finale').forEach((section, index) => {
+      section.getBoundingClientRect = () => new DOMRect(0, 1000 * (index + 1) - window.scrollY, 800, 1000);
+    });
+    const launcher = await screen.findByRole('button', { name: 'Open Agent' }, { timeout: 4_500 });
+    const scroll = async (position: number, chapter: string) => {
+      vi.stubGlobal('scrollY', position);
+      fireEvent.scroll(window);
+      await waitFor(() => expect(page).toHaveAttribute('data-journey', chapter), { timeout: 4_500 });
+    };
+    try {
+      await scroll(1000, '2');
+      await scroll(0, '1');
+      expect(launcher).toHaveAccessibleName('Open Agent');
+      fireEvent.click(launcher);
+      expect(page).toHaveAttribute('data-audience', 'agent');
+      expect(thread).toHaveAttribute('inert');
+      fireEvent.click(screen.getByRole('button', { name: 'All messages' }));
+      expect(screen.getByRole('log', { name: 'Messages about this edit' })).toBe(thread);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('switches Agent to App when the receded editor behind the conversation is clicked', async () => {

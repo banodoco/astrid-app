@@ -4,7 +4,7 @@ import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/composition
 import { createJourneySession } from './journey/journeyTimeline.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { mixAt } from './journey/journeyTiming.ts';
-import { useJourney } from './journey/JourneyContext.ts';
+import { EDIT, EXTEND, useJourney } from './journey/JourneyContext.ts';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
   PublicAstridInitialSelection,
@@ -174,7 +174,7 @@ export function PublicAstridMountedEditor({
             className="astrid-surface astrid-timeline-surface"
             ref={timelineRef}
             style={section > 1 ? {
-              '--j-volume': section >= 4 ? mixAt(step).volume : 1,
+              '--j-volume': mixAt(section === EDIT ? step : section >= EXTEND ? 6 : 0).volume,
               '--j-row-height': `${timelineRowHeight}px`,
             } as CSSProperties : undefined}
             aria-label="Timeline"

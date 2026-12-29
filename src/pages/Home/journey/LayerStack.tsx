@@ -1,9 +1,6 @@
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import first from '../light-study-assets/first-light-thumb.webp?url';
-import middle from './passing-shapes-2s.webp?url';
-import last from '../light-study-assets/quiet-finish-thumb.webp?url';
-import { JOURNEY_DOWNBEATS, MUSIC_URL, SCORE_SECONDS, waveformPath } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming';
 import { EXTEND } from './JourneyContext';
 import { layers, conversations } from './journeyScript';
 import { StructureView } from './StructureView';
@@ -41,7 +38,7 @@ function BeatTimes() {
 function ScanTrack() {
   return (
     <div className="j-scan-track">
-      {MUSIC_URL.split('/').pop()}
+      Lake at dawn
       <div>
         {JOURNEY_DOWNBEATS.map((beat, n) => (
           <span key={beat} style={{ '--second': beat } as CSSProperties}>
@@ -69,8 +66,8 @@ function Markers({ clips = false }: { clips?: boolean }) {
     <div className={clips ? 'j-strip' : 'j-orbit-score'}>
       {clips && (
         <div>
-          {[first, middle, last].map((src) => (
-            <img src={src} alt="" key={src} />
+          {[1, 2, 3, 4, 5].map((i) => (
+            <img src={`/astrid/journey/lake-0${i}-wide.webp`} alt="" key={i} />
           ))}
         </div>
       )}

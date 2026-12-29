@@ -40,9 +40,9 @@ export function renderStructure(
       onFailure,
     );
     map.colorSpace = THREE.SRGBColorSpace;
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.63, 1), new THREE.MeshBasicMaterial({ map }));
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 4 / 3), new THREE.MeshBasicMaterial({ map }));
     plane.rotation.y = 1.06;
-    plane.position.set((index - 1) * 2, 0.61, 0);
+    plane.position.set((index - 2) * 1.13, 0.77, 0);
     plane.add(
       new THREE.LineSegments(
         new THREE.EdgesGeometry(plane.geometry),
@@ -101,8 +101,8 @@ export function renderStructure(
     scene.add(marker);
     return marker;
   }
-  // The markers belong to the score. They stay at 7, 19 and 27 seconds
-  // while the camera turns, independent of the three picture centres.
+  // The three music markers stay fixed on the score
+  // while the camera turns, independent of the five picture centres.
   for (const beat of JOURNEY_DOWNBEATS) {
     const x = -2.7 + (5.4 * beat) / SCORE_SECONDS;
     const marker = new THREE.Shape();

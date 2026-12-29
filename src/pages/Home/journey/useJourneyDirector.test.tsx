@@ -177,7 +177,7 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('publishes the source before its receipt and pauses both clocks through the last flight', () => {
+  it('keeps the Source counter and the reply on one clock through pause and resume', () => {
     vi.stubGlobal('scrollY', 200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
@@ -186,73 +186,15 @@ describe('chapter playback time', () => {
     advance(delayFor(GENERATE, 0) - settleDelay);
     for (const step of [1, 2]) advance(delayFor(GENERATE, step));
     for (const step of [3, 4, 5, 6, 7]) {
-      expect(view.result.current).toMatchObject({ section: GENERATE, step, readyStep: step - 1 });
+      expect(view.result.current).toMatchObject({ section: GENERATE, step });
       advance(260);
       act(() => view.result.current.pause(true));
       advance(30000);
-      expect(view.result.current.readyStep).toBe(step - 1);
+      expect(view.result.current.step).toBe(step);
       act(() => view.result.current.pause(false));
-      // A late editor can adopt the slot 180ms into the step. The 440ms
-      // flight must finish before the receipt, even after a long pause.
-      advance(360);
-      expect(view.result.current.readyStep).toBe(step - 1);
-      const carrier = document.createElement('div');
-      carrier.className = 'j-delivery';
-      const print = carrier.appendChild(document.createElement('i'));
-      root.current.appendChild(carrier);
-      const end = (i: number) => {
-        carrier.dataset.print = String(i);
-        const event = new Event('animationend', { bubbles: true });
-        Object.defineProperty(event, 'animationName', { value: 'j-drop' });
-        act(() => {
-          print.dispatchEvent(event);
-        });
-      };
-      end(step - 3);
-      expect(view.result.current.readyStep).toBe(step - 1);
-      if (step === 7) {
-        // A resize cancels the last flight. No further step is scheduled.
-        advance(79);
-        expect(view.result.current.readyStep).toBe(step - 1);
-        advance(1);
-      } else {
-        end(step - 2);
-      }
-      expect(view.result.current.readyStep).toBe(step);
-      if (step < 7) advance(delayFor(GENERATE, step) - 620);
+      advance(delayFor(GENERATE, step) - 260);
     }
-    expect(view.result.current.playing).toBe(false);
-    view.unmount();
-  });
-
-  it('keeps a late print alive until it lands and bounds the wait if its event is lost', () => {
-    vi.stubGlobal('scrollY', 200);
-    const { root, session } = setupDirector();
-    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
-    advance(32);
-    advance(settleDelay);
-    advance(delayFor(GENERATE, 0) - settleDelay);
-    for (const step of [1, 2]) advance(delayFor(GENERATE, step));
-
-    const carrier = root.current.appendChild(document.createElement('div'));
-    carrier.className = 'j-delivery';
-    carrier.dataset.print = '1';
-    carrier.dataset.ready = 'true';
-    const print = carrier.appendChild(document.createElement('i'));
-    advance(delayFor(GENERATE, 3) + 100);
-    expect(view.result.current).toMatchObject({ step: 3, readyStep: 2 });
-    const landing = new Event('animationend', { bubbles: true });
-    Object.defineProperty(landing, 'animationName', { value: 'j-drop' });
-    act(() => {
-      print.dispatchEvent(landing);
-    });
-    advance(1);
-    expect(view.result.current).toMatchObject({ step: 4, readyStep: 3 });
-    carrier.dataset.print = '2';
-    advance(1400);
-    advance(1);
-    expect(view.result.current).toMatchObject({ step: 5, readyStep: 4 });
-    view.unmount();
+    expect(view.result.current).toMatchObject({ step: 7, playing: false });
   });
 
   it('waits for a real box before measuring the pinned edge on first paint', () => {
@@ -288,7 +230,9 @@ describe('chapter playback time', () => {
       expect(height).not.toHaveBeenCalled();
       resize(new DOMRect(0, 0, 1040, 840));
       expect(height).toHaveBeenCalledOnce();
-      expect(root.current.style.getPropertyValue('--j-hero-overflow')).toBe('max(0px, 840px - 100svh)');
+      expect(root.current.style.getPropertyValue('--j-hero-overflow')).toBe(
+        'max(0px, 840px - var(--j-window, 100svh))',
+      );
       view.unmount();
     } finally {
       window.ResizeObserver = Observer;
@@ -1067,12 +1011,12 @@ describe('chapter playback time', () => {
     it('finishes an active generation but does not restart a delivery or video on motion return', () => {
       const view = open(200, false);
       view.rerender({ active: true, reduced: true });
-      expect(view.result.current).toMatchObject({ step: 7, readyStep: 7, playing: false });
+      expect(view.result.current).toMatchObject({ step: 7, playing: false });
       act(() => view.result.current.replay(GENERATE));
       for (let i = 0; i < 3; i++) advance(slideshowDelay);
-      expect(view.result.current).toMatchObject({ step: 3, readyStep: 3 });
+      expect(view.result.current).toMatchObject({ step: 3 });
       view.rerender({ active: true, reduced: false });
-      expect(view.result.current).toMatchObject({ step: 3, readyStep: 3, paused: true });
+      expect(view.result.current).toMatchObject({ step: 3, paused: true });
       advance(30000);
       expect(view.result.current.step).toBe(3);
       view.unmount();
@@ -1126,18 +1070,20 @@ describe('chapter playback time', () => {
     const grid = document.createElement('section');
     grid.className = 'astrid-landing-grid';
     root.current.prepend(grid);
-    const height = vi.spyOn(grid, 'offsetHeight', 'get').mockReturnValue(844);
+    // At fractional device scales a 100dvh grid rounds up to 845px.
+    const height = vi.spyOn(grid, 'offsetHeight', 'get').mockReturnValue(845);
     const edge = () => root.current.style.getPropertyValue('--j-hero-overflow');
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     expect(view.result.current.section).toBe(2);
     expect(edge()).toBe('');
+    expect(root.current.hasAttribute('data-tall-opening')).toBe(false);
 
     vi.stubGlobal('innerWidth', 844);
     vi.stubGlobal('innerHeight', 390);
     height.mockReturnValue(881);
     window.dispatchEvent(new Event('resize'));
-    expect(edge()).toBe('max(0px, 881px - 100svh)');
+    expect(edge()).toBe('max(0px, 881px - var(--j-window, 100svh))');
 
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);

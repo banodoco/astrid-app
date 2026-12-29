@@ -275,7 +275,7 @@
 }
 .j-strip > div:first-child {
   display: grid;
-  grid-template-columns: 8fr 12fr 8fr;
+  grid-template-columns: 3fr 4fr 4fr 8fr 9fr;
   overflow: hidden;
   border-radius: 5px;
   gap: 2px;

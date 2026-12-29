@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import { EDIT, EXTEND, GENERATE, type Chapter, type Section } from './JourneyContext';
@@ -24,18 +24,6 @@ type Jump = {
   smoothHome?: boolean;
 };
 type Landing = Jump & { section: Section; retries: number; smooth: boolean; stillFrames: number };
-
-// Only a timed advance starts a delivery animation for the next shot.
-type Frame = { step: number; delivering?: boolean };
-function changeFrame(frame: Frame, action: number | { advance: Chapter } | 'received'): Frame {
-  if (typeof action === 'number') return { step: action };
-  if (action === 'received') return { ...frame, delivering: false };
-  const step = nextStep(action.advance, frame.step);
-  return {
-    step,
-    delivering: action.advance === GENERATE && step > 2,
-  };
-}
 
 // The final layer stays in view as Vision rises. Returning to it
 // should keep the selected tool and any remaining time.
@@ -89,7 +77,7 @@ export function useJourneyDirector(
 ) {
   const [section, setSection] = useState<Section>(1);
   const [reading, setReading] = useState(false);
-  const [{ step, delivering }, setStep] = useReducer(changeFrame, { step: 0 });
+  const [step, setStep] = useState(0);
   const [paused, setPaused] = useState(false);
   const [playing, play] = useState(false);
   const [settled, settle] = useState(false);
@@ -310,13 +298,16 @@ export function useJourneyDirector(
     function syncPinnedEdge() {
       // Desktop pins the showcase alone. Its containing grid spans the story.
       const gridHeight = intro?.offsetHeight || grid?.offsetHeight || 0;
-      heroOverflow = Math.max(0, gridHeight - window.innerHeight);
+      // Fractional viewport units can round a full-screen grid up by a
+      // pixel. Don't give a fitting opening another native snap stop.
+      const excess = gridHeight - window.innerHeight;
+      heroOverflow = excess > 1 ? excess : 0;
       page.toggleAttribute('data-tall-opening', heroOverflow > 0);
       // Free scrolling keeps even an unusually tall introduction reachable.
       page.toggleAttribute('data-long-opening', gridHeight > 2.8 * window.innerHeight);
-      // Use the visible height for the scroll threshold, but keep the pinned
-      // panels on the same small viewport as the stage when the toolbar moves.
-      const offset = heroOverflow ? `max(0px, ${gridHeight}px - 100svh)` : '';
+      // Subtract the same live height as the phone's sticky controls.
+      // Otherwise the toolbar's height can push them below the opening.
+      const offset = heroOverflow ? `max(0px, ${gridHeight}px - var(--j-window, 100svh))` : '';
       const style = root.current?.style;
       if (style && style.getPropertyValue('--j-hero-overflow') !== offset)
         style.setProperty('--j-hero-overflow', offset);
@@ -556,8 +547,6 @@ export function useJourneyDirector(
       play(false);
       if (section !== EXTEND) setStep(lastStep[section]);
     } else {
-      // A static delivery has already landed, even when motion returns.
-      if (delivering) setStep('received');
       if (!reduced && section !== 1) setPaused(true);
     }
   }
@@ -600,42 +589,6 @@ export function useJourneyDirector(
   }, [root, section, active, ready, reduced, settled]);
 
   const stopped = paused || !active;
-  // The actual print, the Source slot and the reply share an arrival.
-  // Wait for the flight rather than assuming the editor adopts the new
-  // clip within a frame. The deadline covers a missing slot or cancelled
-  // animation, including on the fifth shot after the clock has stopped.
-  const receipt = useRef<Countdown | null>(null);
-  const inFlight = !!delivering && !reduced;
-  const readyStep = inFlight ? step - 1 : step;
-  useEffect(() => {
-    if (!inFlight) {
-      receipt.current = null;
-      return;
-    }
-    if (stopped) return;
-    const page = root.current;
-    const receive = (event: AnimationEvent) => {
-      if (event.animationName !== 'j-drop' || !(event.target instanceof Element)) return;
-      if (event.target.closest('.j-delivery')?.getAttribute('data-print') === String(step - 2)) {
-        setStep('received');
-      }
-    };
-    page?.addEventListener('animationend', receive);
-    // On a slow frame the editor can mount the slot well into the hold.
-    // Give that print one more flight to finish. Missing or cancelled
-    // slots still resolve at the first deadline, including after a resize.
-    let grace: number | undefined;
-    const cancel = runCountdown(receipt, step, 700, () => {
-      if (page?.querySelector(`.j-delivery[data-print="${step - 2}"][data-ready="true"]`)) {
-        grace = window.setTimeout(() => setStep('received'), 700);
-      } else setStep('received');
-    });
-    return () => {
-      cancel();
-      clearTimeout(grace);
-      page?.removeEventListener('animationend', receive);
-    };
-  }, [inFlight, stopped, step, root]);
   const holdExample = stopped || (section === 5 && settled);
   const liveEdit = section === EDIT && playing && settled;
   useLayoutEffect(() => {
@@ -662,7 +615,7 @@ export function useJourneyDirector(
           (transitionProperty === 'translate' ||
             transitionProperty === 'scale' ||
             transitionProperty === 'clip-path') &&
-          target.matches(':is(.j-stack, .j-tray, .j-edit) > :not(.j-edit-actors, .j-delivery)')
+          target.matches(':is(.j-stack, .j-tray, .j-edit) > :not(.j-edit-actors)')
         )
           return false;
       }
@@ -712,7 +665,7 @@ export function useJourneyDirector(
     }
     if (stopped) return;
     if ((reduced || section !== EXTEND) && step >= lastStep[section]) {
-      // Let the last drag, release and nod finish with the live actor.
+      // Let the last drag and release finish with the live actor.
       // No more edits or messages follow the visitor's last second.
       countdown.current = null;
       if (reduced || section !== EDIT) play(false);
@@ -721,11 +674,9 @@ export function useJourneyDirector(
     const key = [section, step, take, reduced].join('/');
     const duration = reduced ? slideshowDelay : delayFor(section, step);
     return runCountdown(countdown, key, duration, () => {
-      // The next print reuses this one's carrier. If it is still busy,
-      // the receipt resumes this countdown with zero time remaining.
-      if (current.current === section && !inFlight) setStep({ advance: section });
+      if (current.current === section) setStep(nextStep(section, step));
     });
-  }, [section, step, stopped, playing, settled, reduced, take, ready, inFlight]);
+  }, [section, step, stopped, playing, settled, reduced, take, ready]);
 
   useLayoutEffect(() => {
     const target = focused.current;
@@ -813,7 +764,6 @@ export function useJourneyDirector(
       active,
       section,
       step,
-      readyStep,
       paused: stopped,
       pause(value: boolean) {
         if (!value && current.current === EDIT && !reduced) play(true);
@@ -827,7 +777,7 @@ export function useJourneyDirector(
       replay,
       select,
     };
-  }, [root, active, section, step, readyStep, stopped, playing, settled, reduced, take, sends, reading]);
+  }, [root, active, section, step, stopped, playing, settled, reduced, take, sends, reading]);
 }
 
 export type Director = ReturnType<typeof useJourneyDirector>;

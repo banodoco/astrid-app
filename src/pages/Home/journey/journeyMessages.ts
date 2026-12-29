@@ -1,4 +1,4 @@
-import { stillsReady } from './journeyMotion';
+import { captionDelay, stillsReady } from './journeyMotion';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 import { conversations, exchangeAt, layers } from './journeyScript';
 
@@ -55,12 +55,15 @@ export function delivery(
       delay: step ? 1550 : stillsReady,
     };
   if (chapter === EDIT) {
+    // The user finishes the trim before Astrid slides the four later
+    // shots together. A pause must hold the acknowledgement as well.
+    if (step === 2) return { message: { ...message, pending: 'Closing the gap' }, delay: captionDelay(step) };
     if (step === 3)
       return {
         message: { ...message, pending: 'Lining up the cuts' },
-        delay: 2000,
+        delay: captionDelay(step),
       };
-    if (step === 5) return { message: { ...message, pending: 'Editing' }, delay: 820 };
+    if (step === 5) return { message: { ...message, pending: 'Editing' }, delay: captionDelay(step) };
   }
   return { message, delay: 0 };
 }

@@ -1,5 +1,5 @@
 import { Box, AudioLines, Cpu, Aperture, Clapperboard } from 'lucide-react';
-import { ARRANGED_SECONDS, MIDDLE_RETIME, mixAt } from './journeyTiming';
+import { ARRANGED_SECONDS, ENDING_RETIME, mixAt } from './journeyTiming';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 
 // A single editorial source for the left column and the pinned phone note.
@@ -8,7 +8,7 @@ export const chapters = [
     tag: 'Generate anywhere',
     title: 'Every local model,',
     accent: 'live in your editor.',
-    description: 'Run Flux on your GPU. Animate the shots with Wan in the cloud.',
+    description: 'Frame five shots with Ideogram. Animate them with Minimax H3.',
   },
   {
     tag: 'Create together',
@@ -30,7 +30,7 @@ export const layers = [
     name: 'Runtime',
     tool: 'Image to video',
     source: 'ComfyUI · First frame',
-    result: '120 frames · 24 fps · Local GPU',
+    result: '120 frames · 24 fps · Minimax H3',
     icon: Cpu,
     pending: 'Animating the lake',
   },
@@ -53,7 +53,7 @@ export const layers = [
   {
     name: 'Panels',
     tool: '3D timeline',
-    source: '3 clips · 3 beat markers',
+    source: '5 clips · 3 beat markers',
     result: '3D timeline added to Panels',
     icon: Box,
     pending: 'Building the view',
@@ -67,41 +67,41 @@ export const layers = [
     pending: 'Rendering the orbit',
   },
 ] as const;
-const { sourceSeconds, speed } = MIDDLE_RETIME;
+const { sourceSeconds, speed } = ENDING_RETIME;
 export const conversations = {
   [GENERATE]: [
     [
-      'Use Flux on my GPU for five views of the lake at dawn. Low mist, warm light.',
+      'Give me five views of the lake at dawn with Ideogram. Low mist, warm light.',
       'Here are five wide shots.',
-      'Local · Flux · ComfyUI',
+      'Ideogram · ComfyUI',
     ],
     ['Make them vertical. Keep the waterline in place.', 'Reframed to 9:16.', 'Local · Center crop'],
     [
-      'Use Wan in the cloud. Let the water ripple for 5s in each shot.',
+      'Use Minimax H3 to ripple the water for five seconds in each shot.',
       'Five 9:16 clips added to Source.',
-      'Cloud · Wan · Wan2GP',
+      'Cloud · Minimax H3',
     ],
   ],
   [EDIT]: [
     [
-      'I’ll trim Light study’s first shot. Close the gap.',
+      'I’ll trim two seconds off the first lake shot. Close the gap.',
       `Closed the gap. That’s ${ARRANGED_SECONDS}s of video.`,
-      'arrange · 3 clips',
+      'arrange · 5 clips',
     ],
     [
-      'Use Beat-sync to cut all three shots on the beat.',
-      'Done. Every cut lands on a beat.',
+      'Keep my first cut. Sync the next three to the beat.',
+      'Your cut stays at 3s. I cut at 7, 11 and 15s.',
       'beat-sync · 3 downbeats',
     ],
     [
-      'Slow the shapes as they meet. Dissolve into the last shot.',
-      `I stretched ${sourceSeconds}s of footage to ${sourceSeconds / speed}s. The shots overlap for ${mixAt(5).fade}s.`,
+      'Slow the last two lake shots and dissolve between them.',
+      `Each ${sourceSeconds}s shot now lasts ${sourceSeconds / speed}s. I added a ${mixAt(5).fade}s dissolve.`,
       `${speed}× · ${mixAt(5).fade}s crossfade`,
     ],
   ],
   [EXTEND]: [
-    ['Animate this lake with Wan2GP.', 'Here’s a five-second clip.', 'Runtime'],
-    ['Save this beat finder as a tool.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
+    ['Animate this lake with Minimax H3.', 'Here’s a five-second clip.', 'Runtime'],
+    ['Save this beat finder as a tool.', 'Saved Beat-sync. It found beats at 7, 11 and 15s.', 'Agent'],
     ['Mark those beats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
     ['Show the shots and beats in 3D.', 'I added a 3D timeline to Panels.', 'Panels'],
     ['Pulse amber beads over the lake.', 'The orbit follows your three markers in Preview.', 'Preview'],

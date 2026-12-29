@@ -5,7 +5,9 @@ import { LayerStack } from './LayerStack';
 import {
   ARRANGED_SECONDS,
   JOURNEY_DOWNBEATS,
-  MIDDLE_RETIME,
+  ENDING_RETIME,
+  ROUGH_SECONDS,
+  HOLD_SECONDS,
   SCORE_SECONDS,
   waveformPath,
   mixAt,
@@ -14,7 +16,7 @@ import { GENERATE, EDIT, EXTEND } from './JourneyContext';
 import type { Director } from './useJourneyDirector';
 import { EditActor } from './EditActor';
 import { createLakeStills, LakeTray } from './LakeTray';
-import { useSourceHandoff } from './useExampleHandoff';
+import { spliceDuration, useSourceHandoff } from './useExampleHandoff';
 
 const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: boolean }) {
   const bars = waveformPath({
@@ -53,13 +55,14 @@ const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: b
 // reference while the editor drags the picture beyond Astrid's cut.
 function editNote(step: number, shown: number) {
   const [first, middle, last] = JOURNEY_DOWNBEATS;
+  const end = SCORE_SECONDS - HOLD_SECONDS;
   if (step === 3 && shown < 3) return { icon: AudioLines, text: 'Astrid · Using Beat-sync' };
-  if (step === 6 && shown < 6) return { icon: AudioLines, text: `Beat-sync · last beat at ${last} s` };
+  if (step === 6 && shown < 6) return { icon: AudioLines, text: `Hold the lake · ${end} s` };
   switch (shown) {
     case 1:
       return {
         icon: MousePointer2,
-        text: `You · Trimmed ${SCORE_SECONDS - ARRANGED_SECONDS} s from First light`,
+        text: `You · Trimmed ${ROUGH_SECONDS - ARRANGED_SECONDS} s from lake-01`,
       };
     case 2:
       return {
@@ -69,7 +72,7 @@ function editNote(step: number, shown: number) {
     case 3:
       return {
         icon: AudioLines,
-        text: `Beat-sync · last beat at ${last} s`,
+        text: `Beat-sync · ${first} / ${middle} / ${last} s`,
         desktop: `Astrid · Cut at ${first}, ${middle} and ${last} s`,
       };
     case 4:
@@ -80,20 +83,20 @@ function editNote(step: number, shown: number) {
     case 5:
       return {
         icon: Check,
-        text: `Astrid · ${MIDDLE_RETIME.speed}× · ${mixAt(shown).fade} s crossfade`,
-        desktop: `Astrid · ${MIDDLE_RETIME.speed}× Passing shapes · ${mixAt(shown).fade} s crossfade`,
+        text: `Astrid · ${ENDING_RETIME.speed}× · ${mixAt(shown).fade} s crossfade`,
+        desktop: `Astrid · ${ENDING_RETIME.speed}× on the last two shots · ${mixAt(shown).fade} s crossfade`,
       };
     case 6:
       return {
         icon: MousePointer2,
-        text: `Beat · ${last} s → You · ${SCORE_SECONDS} s · Let it ring`,
+        text: `You · Held the lake · ${end} s → ${SCORE_SECONDS} s`,
         desktop: `You · Held the shot to ${SCORE_SECONDS} s as the last note faded`,
       };
     default:
       return {
         icon: Check,
-        text: '5 lake shots in Source',
-        desktop: 'Light study · 5 lake shots in Source',
+        text: '5 lake shots on the timeline',
+        desktop: 'Lake at dawn · 5 shots from Source',
       };
   }
 }
@@ -132,9 +135,11 @@ function Edit({ d }: { d: Director }) {
   return (
     <div className="j-edit" data-edit={step}>
       <div className="j-project j-pocket">
-        <strong>Light study</strong>
+        <strong>Lake at dawn</strong>
         <span>
-          {step < 3 ? `3 clips · ${SCORE_SECONDS} s` : `Beat-sync · ${JOURNEY_DOWNBEATS.join(' / ')} s`}
+          {step < 3
+            ? `5 clips · ${step === 2 ? ARRANGED_SECONDS : ROUGH_SECONDS} s`
+            : `Beat-sync · ${JOURNEY_DOWNBEATS.join(' / ')} s`}
         </span>
       </div>
       <EditNotes key={d.take} d={d} />
@@ -202,8 +207,8 @@ const Illustration = memo(function Illustration({ d, still, leaving = false }: I
   );
 });
 
-function SourceHandoff({ landed }: { landed: number }) {
-  const carrier = useSourceHandoff(landed);
+function SourceHandoff({ editing }: { editing: boolean }) {
+  const carrier = useSourceHandoff(editing);
   return (
     <div className="j-source-prints" ref={carrier} aria-hidden="true">
       {Array.from({ length: 5 }, (_, i) => (
@@ -215,35 +220,48 @@ function SourceHandoff({ landed }: { landed: number }) {
 
 export const JourneyStage = memo(function JourneyStage({ director: d }: { director: Director }) {
   const [last, remember] = useState<Director>();
+  const [partner, keepPartner] = useState<Director>();
   const [still] = useState(createLakeStills);
   const animate = d.active && !d.paused && !d.reduced;
   // One key across Extend and Vision. The browser moves the intact
   // illustration off the page and can return with the same actors.
   const scene = Math.min(4, d.section);
-  const outgoing = animate && last?.section !== scene ? last : undefined;
+  const inPair = !partner || scene === last?.section || scene === partner.section;
+  const outgoing = animate && inPair ? (last?.section === scene ? partner : last) : undefined;
   const splice =
     outgoing?.section === GENERATE && scene === EDIT
       ? 'edit'
       : outgoing?.section === EDIT && scene === GENERATE
         ? 'generate'
         : undefined;
-  const settled = !outgoing && animate && d.settled && d.section !== 5 ? d : undefined;
   useEffect(() => {
     if (!outgoing) {
-      // A quick flick must never resurrect an example that didn't settle.
-      remember(settled);
+      // The tray is already visible while its first still develops.
+      // An early scroll into Edit can pick up those same five frames.
+      remember(animate && d.section !== 5 && (d.settled || d.section === GENERATE) ? d : undefined);
+      keepPartner(undefined);
       return;
     }
-    // Allow the last plate to close. Reversing before then reuses that
-    // element, so CSS can turn it around at its current position.
-    const timer = window.setTimeout(() => remember(undefined), splice === 'edit' ? 1050 : 720);
+    // Keep both illustrations and the carrier keyed through a reversal.
+    // No new gallery or set of prints is needed on the way back.
+    if (splice && !partner) keepPartner(d);
+  }, [animate, d, outgoing, partner, splice]);
+  useEffect(() => {
+    if (!outgoing) return;
+    const timer = window.setTimeout(
+      () => {
+        remember(undefined);
+        keepPartner(undefined);
+      },
+      splice ? spliceDuration : 720,
+    );
     return () => clearTimeout(timer);
-  }, [settled, outgoing, splice]);
+  }, [outgoing, splice]);
   return (
     <div className="j-stage" aria-hidden={d.section !== EXTEND} data-splice={splice}>
       {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving />}
       {d.section !== 1 && <Illustration key={scene} d={d} still={still} />}
-      {splice === 'edit' && outgoing && <SourceHandoff landed={Math.max(0, outgoing.readyStep - 2)} />}
+      {splice && <SourceHandoff key="handoff" editing={splice === 'edit'} />}
     </div>
   );
 });

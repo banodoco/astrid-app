@@ -6,10 +6,6 @@ import trees from './journey/lake-previews/02.webp?url';
 import peaks from './journey/lake-previews/03.webp?url';
 import forest from './journey/lake-previews/04.webp?url';
 import mountains from './journey/lake-previews/05.webp?url';
-import first from './light-study-assets/first-light-thumb.webp?url';
-import middle from './journey/passing-shapes-2s.webp?url';
-import last from './light-study-assets/quiet-finish-thumb.webp?url';
-
 const lakeViews = [sunrise, trees, peaks, forest, mountains];
 
 // A single projected loop suggests the amber bead rig without keeping a second canvas running.
@@ -55,9 +51,7 @@ function Edit({ sync }: { sync: boolean }) {
   return (
     <div className="astrid-callout-edit" data-sync={sync}>
       <div>
-        <img src={first} alt="" />
-        <img src={middle} alt="" />
-        <img src={last} alt="" />
+        {lakeViews.map((shot) => <img key={shot} src={shot} alt="" />)}
       </div>
       <Score marked={sync} />
     </div>

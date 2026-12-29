@@ -28,56 +28,52 @@ const ease = 'cubic-bezier(.18,.74,.18,1)';
 
 export interface OpeningInbox {
   open: boolean;
-  insideAgent: boolean;
   onClose: () => void;
   onCount: (count: number) => void;
 }
 
-// Until the first trip through the editor, the launcher introduces the
-// Agent view. On the way back it reopens the very same thread and count.
-export function useOpeningInbox(origin: 'app' | 'agent' | null) {
-  const [hasViewedAgent, setHasViewedAgent] = useState(origin === 'agent');
+// The App launcher always opens Agent. Its badge follows the chapter
+// conversation, but only “All messages” in Agent opens that history.
+export function useOpeningInbox(inAgent: boolean) {
+  const [hasViewedAgent, setHasViewedAgent] = useState(inAgent);
   const [unread, setUnread] = useState<number>();
-  const [requested, setRequested] = useState<typeof origin>(null);
+  const [requested, setRequested] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const open = !!origin && origin === requested;
+  const open = inAgent && requested;
   // Direct links and history navigation can reveal the opening exchange
   // without activating the mascot. Keep that read when the card folds up.
   useLayoutEffect(() => {
-    if (origin === 'agent') setHasViewedAgent(true);
-  }, [origin]);
-  useLayoutEffect(() => {
-    if (!open) {
+    if (inAgent) setHasViewedAgent(true);
+    else {
       trigger.current = null;
-      setRequested(null);
+      setRequested(false);
     }
-  }, [open]);
+  }, [inAgent]);
   const inbox = useMemo<OpeningInbox>(
     () => ({
       open,
-      insideAgent: origin === 'agent',
       onClose() {
-        setRequested(null);
+        setRequested(false);
         trigger.current?.focus({ preventScroll: true });
+        trigger.current = null;
       },
       onCount: setUnread,
     }),
-    [open, origin],
+    [open],
   );
-  function reopen(event: MouseEvent<HTMLButtonElement>) {
+  function showHistory(event: MouseEvent<HTMLButtonElement>) {
     const page = event.currentTarget.closest<HTMLElement>('.astrid-public-site');
     if (page) locateConversation(page, 'history');
     trigger.current = event.currentTarget;
-    setHasViewedAgent(true);
     setUnread(0);
-    setRequested(origin);
+    setRequested(true);
   }
   return {
     inbox,
     hasViewedAgent,
     setHasViewedAgent,
     count: unread ?? (hasViewedAgent ? 0 : 1),
-    reopen: unread === undefined ? undefined : reopen,
+    showHistory: inAgent && unread !== undefined ? showHistory : undefined,
   };
 }
 
@@ -124,7 +120,7 @@ const draftDuration = (text: string) => (text.length < 24 ? 740 : longDraft);
 // Use the last part of the preceding hold for typing and the flight out
 // of the composer. Only the editor itself can start the reply clock.
 function usePromptCue(d: Director, enabled: boolean) {
-  const { section, readyStep: step, active, paused, take } = d;
+  const { section, step, active, paused, take } = d;
   const timer = useRef<Countdown | null>(null);
   const [sentFor, setSentFor] = useState<string>();
   const hold = (section === EDIT && (step === 2 || step === 4)) || (section === GENERATE && step < 2);
@@ -159,7 +155,7 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
   const { message, delay: usualDelay } =
     chapter === 1
       ? { message: first, delay: 0 }
-      : delivery(chapter, d.readyStep + Number(early), d.playing && !d.reduced, waiting);
+      : delivery(chapter, d.step + Number(early), d.playing && !d.reduced, waiting);
   const { request, reply, pending, waiting: placeholder } = message;
   const layer = chapter === EXTEND && !pocket && motion && !!usualDelay;
   const lead = layer ? entry : 0;
@@ -170,7 +166,11 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     open.current = expanded;
   }, [expanded]);
   const compose =
-    motion && !!pending && !placeholder && !(pocket && chapter === EXTEND && d.readyStep === 0 && d.sends);
+    motion &&
+    !!pending &&
+    !placeholder &&
+    !(chapter === EDIT && d.step === 2 && !early) &&
+    !(pocket && chapter === EXTEND && d.step === 0 && d.sends);
   const duration = chapter === EXTEND ? layerTiming.send : draftDuration(request);
   const delay = early
     ? null
@@ -547,11 +547,10 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
   } = useMessages({ d, waiting }, pocket, expanded);
   const atOpening = d.section === 1;
   const fromOpening = !!inbox?.open && atOpening;
-  const insideAgent = fromOpening && inbox.insideAgent;
   useLayoutEffect(() => {
     const panel = header.current?.closest<HTMLElement>('.j-messenger');
-    if (insideAgent && panel) return coverOpeningConversation(panel);
-  }, [insideAgent]);
+    if (fromOpening && panel) return coverOpeningConversation(panel);
+  }, [fromOpening]);
   const visible = !atOpening || fromOpening;
   const open = fromOpening || (visible && expanded);
   const request = fromOpening ? (messages.at(-1)?.request ?? current) : current;
@@ -614,7 +613,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
           className="j-messenger"
           data-open={open}
           data-visible={visible}
-          data-inside-agent={insideAgent || undefined}
+          data-inside-agent={fromOpening || undefined}
           aria-label="Astrid conversation"
           onKeyDown={(e) => {
             if (e.key === 'Escape' && open) {

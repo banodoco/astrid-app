@@ -13,32 +13,48 @@ test('the desktop gallery unfolds from the timeline and folds back to its ruler'
   // can skip a whole interval between two independent browser requests.
   const sample = (opening: boolean) =>
     page.evaluate(async (opening) => {
-      if (opening) document.getElementById('generate')!.scrollIntoView({ behavior: 'instant' });
-      else window.scrollTo({ top: 0, behavior: 'instant' });
-      const start = performance.now();
-      while (performance.now() - start < 3000) {
-        await new Promise(requestAnimationFrame);
-        const tray = document.querySelector<HTMLElement>(`[data-leaving="${!opening}"] .j-lakes`);
-        const move = tray?.getAnimations().find(
-          (animation) => animation instanceof CSSTransition && animation.transitionProperty === 'scale',
-        );
-        if (!tray || !move?.effect) continue;
-        const { duration, delay } = move.effect.getTiming();
-        const top = tray.closest('.j-stage')!.getBoundingClientRect().top;
-        move.pause();
-        const frames = [0, 0.4, 1].map((fraction) => {
-          move.currentTime = delay + fraction * Number(duration);
-          const box = tray.getBoundingClientRect();
-          return {
-            height: box.height, bottom: box.bottom - top, clip: getComputedStyle(tray).clipPath,
-            begins: delay, finishes: delay + Number(duration),
-            ink: getComputedStyle(tray.firstElementChild!).opacity,
-          };
-        });
-        move.finish();
-        return opening ? frames : frames.reverse();
-      }
-      throw new Error('Missing gallery transition');
+      // On a slow frame WebKit can deliver both ends of the 325 ms
+      // return between animation frames. Capture the scale transition
+      // as the tray changes role, before the next paint.
+      const selector = `[data-leaving="${!opening}"] .j-lakes`;
+      const { tray, move } = await new Promise<{ tray: HTMLElement; move: Animation }>((resolve, reject) => {
+        const stage = document.querySelector('.j-stage')!;
+        const inspect = () => {
+          const tray = stage.querySelector<HTMLElement>(selector);
+          const move = tray?.getAnimations().find(
+            animation => animation instanceof CSSTransition && animation.transitionProperty === 'scale',
+          );
+          if (!tray || !move?.effect) return;
+          move.pause();
+          clearTimeout(timeout);
+          observer.disconnect();
+          stage.removeEventListener('transitionrun', inspect);
+          resolve({ tray, move });
+        };
+        const observer = new MutationObserver(inspect);
+        const timeout = setTimeout(() => {
+          observer.disconnect();
+          stage.removeEventListener('transitionrun', inspect);
+          reject(new Error(`Missing gallery transition on ${opening ? 'open' : 'return'}`));
+        }, 5000);
+        observer.observe(stage, { subtree: true, childList: true, attributeFilter: ['data-leaving'] });
+        stage.addEventListener('transitionrun', inspect);
+        if (opening) document.getElementById('generate')!.scrollIntoView({ behavior: 'instant' });
+        else window.scrollTo({ top: 0, behavior: 'instant' });
+      });
+      const { duration, delay } = move.effect!.getTiming();
+      const top = tray.closest('.j-stage')!.getBoundingClientRect().top;
+      const frames = [0, 0.4, 1].map((fraction) => {
+        move.currentTime = delay + fraction * Number(duration);
+        const box = tray.getBoundingClientRect();
+        return {
+          height: box.height, bottom: box.bottom - top, clip: getComputedStyle(tray).clipPath,
+          begins: delay, finishes: delay + Number(duration),
+          ink: getComputedStyle(tray.firstElementChild!).opacity,
+        };
+      });
+      move.finish();
+      return opening ? frames : frames.reverse();
     }, opening);
 
   for (const opening of [true, false]) {

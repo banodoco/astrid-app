@@ -2,7 +2,7 @@
 import { act, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Section } from './JourneyContext';
+import { GENERATE, EDIT, type Section } from './JourneyContext';
 import { useJourneyPose } from './useJourneyPose';
 
 const originalObserver = window.ResizeObserver;
@@ -38,7 +38,7 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
     unobserve() {}
     disconnect() {}
   };
-  const page = render(<Editor chapter={4} />);
+  const page = render(<Editor chapter={EDIT} />);
   const host = page.getByRole('main');
   const stage = host.querySelector<HTMLElement>('.j-stage')!;
   const strip = host.querySelector<HTMLElement>('.astrid-surface')!;
@@ -88,7 +88,7 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
 
   // The desktop timeline holds still when the panel above it changes.
   const editPose = transform();
-  page.rerender(<Editor chapter={3} />);
+  page.rerender(<Editor chapter={GENERATE} />);
   expect(transform()).toBe(editPose);
   expect(host.dataset.journeyRefit).toBeUndefined();
   page.unmount();

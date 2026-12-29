@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { ArrowDown } from 'lucide-react';
-import { useJourney, type Chapter } from './journey/JourneyContext';
+import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
 import { chapterIds } from './journey/journeyMotion';
 import { chapters } from './journey/journeyScript';
 import { followInPage } from './publicAstridLinks';
@@ -73,7 +73,7 @@ const PHONE_CLAMP_SELECTOR = '.astrid-chat-surface';
 const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'community',
-    chapter: 2,
+    chapter: EXTEND,
     title: 'Shared knowledge',
     body: 'Build a beat finder other editors can reuse.',
     target: '.astrid-chat-surface',
@@ -88,7 +88,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'workflows',
-    chapter: 4,
+    chapter: EDIT,
     title: 'Reusable workflows',
     body: 'Use Beat-sync to cut three shots to the beat.',
     target: '.astrid-chat-surface',
@@ -103,7 +103,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'tools',
-    chapter: 3,
+    chapter: GENERATE,
     title: 'Open-source tools',
     body: 'Make stills in ComfyUI. Animate with Wan2GP.',
     target: '.astrid-chat-surface',
@@ -145,7 +145,7 @@ function IntegrationLinks() {
 const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
-    chapter: 2,
+    chapter: EXTEND,
     title: 'Live-code effects',
     body: 'Make amber beads pulse to the beat.',
     // Target the whole card so the connector also works with no clip selected.
@@ -164,7 +164,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'timeline',
-    chapter: 4,
+    chapter: EDIT,
     title: 'Edit with Astrid',
     body: 'You trim a shot. Astrid closes the gap.',
     // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
@@ -183,7 +183,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'models',
-    chapter: 3,
+    chapter: GENERATE,
     title: 'Run models locally',
     body: 'Render five lake views with Flux on your GPU.',
     target: '[data-astrid-agent-launcher]',

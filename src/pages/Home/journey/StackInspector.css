@@ -77,7 +77,7 @@
     }
   }
 
-  .astrid-public-site[data-journey='2'][data-journey-step='3'] .astrid-inspector-panel-frame {
+  .astrid-public-site[data-journey-scene='extend'][data-journey-step='3'] .astrid-inspector-panel-frame {
     outline: 2px solid var(--j-orange);
     outline-offset: -2px;
   }
@@ -85,7 +85,7 @@
 /* Counter the temporary vertical stretch while the tall inspector
    folds into the much flatter row. Only the live contents need to move. */
 @media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2'] .astrid-inspector-panel-frame > div {
+  .astrid-public-site[data-journey-scene='extend'] .astrid-inspector-panel-frame > div {
     animation: j-unfold-tabs 780ms cubic-bezier(0.5, 0, 0.38, 1) 45ms backwards;
   }
 }

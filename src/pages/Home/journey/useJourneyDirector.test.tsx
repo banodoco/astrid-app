@@ -2,6 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
+import { EDIT, EXTEND, GENERATE } from './JourneyContext';
 import { chapterIds, delayFor, exampleDelay, settleDelay, slideshowDelay } from './journeyMotion';
 import { useJourneyDirector } from './useJourneyDirector';
 
@@ -20,13 +21,14 @@ function setupDirector(phone = false) {
   return { root, session };
 }
 function enterExamples() {
+  vi.stubGlobal('scrollY', 2200);
   const { root, session } = setupDirector();
   const view = renderHook(({ active }) => useJourneyDirector(root, session, active, false, true), {
     initialProps: { active: true },
   });
   advance(32);
   advance(settleDelay);
-  expect(view.result.current).toMatchObject({ section: 2, settled: true, step: 0, playing: true });
+  expect(view.result.current).toMatchObject({ section: EXTEND, settled: true, step: 0, playing: true });
   return view;
 }
 function advance(ms: number) {
@@ -58,16 +60,16 @@ describe('chapter playback time', () => {
     root.current.dataset.audience = 'agent';
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     try {
-      act(() => view.result.current.goToChapter(4));
+      act(() => view.result.current.goToChapter(EDIT));
       expect(location.hash).toBe('#edit');
-      expect(scrollTo).toHaveBeenCalledWith({ top: 2250, behavior: 'smooth' });
+      expect(scrollTo).toHaveBeenCalledWith({ top: 1250, behavior: 'smooth' });
       vi.stubGlobal('scrollY', 200);
       act(() => window.dispatchEvent(new Event('scroll')));
       advance(32);
-      expect(view.result.current).toMatchObject({ section: 4, step: 3 });
+      expect(view.result.current).toMatchObject({ section: EDIT, step: 3 });
       act(() => window.dispatchEvent(new Event('wheel')));
       advance(32);
-      expect(view.result.current).toMatchObject({ section: 2, step: 0 });
+      expect(view.result.current).toMatchObject({ section: GENERATE, step: 0 });
     } finally {
       view.unmount();
       history.replaceState(state, '', initial);
@@ -81,22 +83,24 @@ describe('chapter playback time', () => {
       act(() => window.dispatchEvent(new Event('scroll')));
       advance(40);
     };
-    act(() => view.result.current.select(1));
-    jump(1200);
-    expect(view.result.current).toMatchObject({ section: 3, step: 0, playing: true });
     jump(2200);
-    expect(view.result.current).toMatchObject({ section: 4, step: 0 });
+    act(() => view.result.current.select(1));
+    jump(200);
+    expect(view.result.current).toMatchObject({ section: GENERATE, step: 0, playing: true });
     jump(1200);
-    expect(view.result.current).toMatchObject({ section: 3, step: 0, playing: true });
+    expect(view.result.current).toMatchObject({ section: EDIT, step: 0 });
     jump(200);
-    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    expect(view.result.current).toMatchObject({ section: GENERATE, step: 0, playing: true });
+    jump(2200);
+    expect(view.result.current).toMatchObject({ section: EXTEND, step: 1, playing: false });
     jump(0);
-    jump(200);
+    jump(2200);
     advance(settleDelay + exampleDelay + 250);
-    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    expect(view.result.current).toMatchObject({ section: EXTEND, step: 1, playing: false });
   });
 
   it('lets the film strip land before the example starts when the browser misses paints', () => {
+    vi.stubGlobal('scrollY', 2200);
     const { root, session } = setupDirector();
     const strip = root.current.appendChild(document.createElement('div'));
     strip.className = 'astrid-timeline-surface';
@@ -108,7 +112,7 @@ describe('chapter playback time', () => {
     advance(settleDelay - 64);
     expect(animations).not.toHaveBeenCalled();
     advance(exampleDelay + 600);
-    expect(view.result.current).toMatchObject({ section: 2, settled: false, step: 0 });
+    expect(view.result.current).toMatchObject({ section: EXTEND, settled: false, step: 0 });
     pose.playState = 'finished';
     advance(32);
     expect(view.result.current.settled).toBe(true);
@@ -148,20 +152,20 @@ describe('chapter playback time', () => {
   });
 
   it('holds the first five shots equally long on entry and replay, including a pause', () => {
-    vi.stubGlobal('scrollY', 1200);
+    vi.stubGlobal('scrollY', 200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     // The first timer begins with the print, up to one paint before
     // this check. Settling the editor must not restart that timer.
-    const duration = delayFor(3, 0);
+    const duration = delayFor(GENERATE, 0);
     expect(duration - 7900 - 420).toBeGreaterThanOrEqual(2000);
     advance(settleDelay);
     advance(duration - settleDelay - 40);
-    expect(view.result.current).toMatchObject({ section: 3, step: 0, settled: true });
+    expect(view.result.current).toMatchObject({ section: GENERATE, step: 0, settled: true });
     advance(40);
     expect(view.result.current.step).toBe(1);
-    act(() => view.result.current.replay(3));
+    act(() => view.result.current.replay(GENERATE));
     advance(730);
     act(() => view.result.current.pause(true));
     advance(duration);
@@ -174,15 +178,15 @@ describe('chapter playback time', () => {
   });
 
   it('publishes the source before its receipt and pauses both clocks through the last flight', () => {
-    vi.stubGlobal('scrollY', 1200);
+    vi.stubGlobal('scrollY', 200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     advance(settleDelay);
-    advance(delayFor(3, 0) - settleDelay);
-    for (const step of [1, 2]) advance(delayFor(3, step));
+    advance(delayFor(GENERATE, 0) - settleDelay);
+    for (const step of [1, 2]) advance(delayFor(GENERATE, step));
     for (const step of [3, 4, 5, 6, 7]) {
-      expect(view.result.current).toMatchObject({ section: 3, step, readyStep: step - 1 });
+      expect(view.result.current).toMatchObject({ section: GENERATE, step, readyStep: step - 1 });
       advance(260);
       act(() => view.result.current.pause(true));
       advance(30000);
@@ -215,27 +219,27 @@ describe('chapter playback time', () => {
         end(step - 2);
       }
       expect(view.result.current.readyStep).toBe(step);
-      if (step < 7) advance(delayFor(3, step) - 620);
+      if (step < 7) advance(delayFor(GENERATE, step) - 620);
     }
     expect(view.result.current.playing).toBe(false);
     view.unmount();
   });
 
   it('keeps a late print alive until it lands and bounds the wait if its event is lost', () => {
-    vi.stubGlobal('scrollY', 1200);
+    vi.stubGlobal('scrollY', 200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     advance(settleDelay);
-    advance(delayFor(3, 0) - settleDelay);
-    for (const step of [1, 2]) advance(delayFor(3, step));
+    advance(delayFor(GENERATE, 0) - settleDelay);
+    for (const step of [1, 2]) advance(delayFor(GENERATE, step));
 
     const carrier = root.current.appendChild(document.createElement('div'));
     carrier.className = 'j-delivery';
     carrier.dataset.print = '1';
     carrier.dataset.ready = 'true';
     const print = carrier.appendChild(document.createElement('i'));
-    advance(delayFor(3, 3) + 100);
+    advance(delayFor(GENERATE, 3) + 100);
     expect(view.result.current).toMatchObject({ step: 3, readyStep: 2 });
     const landing = new Event('animationend', { bubbles: true });
     Object.defineProperty(landing, 'animationName', { value: 'j-drop' });
@@ -301,13 +305,13 @@ describe('chapter playback time', () => {
     const { root, session } = setupDirector(true);
     const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
     advance(32);
-    history.replaceState({ marker: 1 }, '', '#generate');
+    history.replaceState({ marker: 1 }, '', '#edit');
     const replace = vi.spyOn(history, 'replaceState');
     const push = vi.spyOn(history, 'pushState').mockImplementation(() => {});
     try {
       act(() => view.result.current.moveChapter(1));
-      expect(replace).toHaveBeenCalledWith({ marker: 1 }, '', '#extend');
-      expect(push).toHaveBeenCalledExactlyOnceWith(null, '', '#generate');
+      expect(replace).toHaveBeenCalledWith({ marker: 1 }, '', '#generate');
+      expect(push).toHaveBeenCalledExactlyOnceWith(null, '', '#edit');
       expect(view.result.current.section).toBe(3);
       expect(window.scrollY).toBe(1200);
       act(() => view.result.current.moveChapter(-1));
@@ -325,6 +329,102 @@ describe('chapter playback time', () => {
       replace.mockRestore();
       push.mockRestore();
       history.replaceState(original, '', initial);
+    }
+  });
+
+  it('keeps only the latest tap when the browser re-applies an older scroll on the next paint', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      act(() => {
+        view.result.current.moveChapter(1);
+        view.result.current.moveChapter(1);
+        view.result.current.moveChapter(-1);
+      });
+      expect(location.hash).toBe('#generate');
+      expect(window.scrollY).toBe(200);
+      vi.stubGlobal('scrollY', 1200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      expect(window.scrollY).toBe(200);
+      expect(view.result.current.section).toBe(GENERATE);
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it('finishes a stalled desktop jump and respects Back before another jump starts moving', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('scrollTo', ({ behavior, top }: ScrollToOptions) => {
+      if (behavior === 'instant') vi.stubGlobal('scrollY', top);
+    });
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      act(() => view.result.current.goToChapter(EXTEND));
+      advance(500);
+      expect(window.scrollY).toBe(2250);
+      expect(view.result.current).toMatchObject({ section: EXTEND, step: 4 });
+      act(() => view.result.current.goHome(true));
+      expect(window.scrollY).toBe(0);
+      act(() => view.result.current.goToChapter(EDIT));
+      history.replaceState(state, '', initial);
+      act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+      vi.stubGlobal('scrollY', 200);
+      advance(500);
+      expect(window.scrollY).toBe(0);
+      expect(view.result.current.section).toBe(1);
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it('records a single departure for a double click or another card before the first scroll frame', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal(
+      'scrollTo',
+      vi.fn(({ behavior, top }: ScrollToOptions) => {
+        if (behavior === 'instant') vi.stubGlobal('scrollY', top);
+      }),
+    );
+    const { root, session } = setupDirector();
+    const card = root.current.appendChild(document.createElement('a'));
+    card.href = '#edit';
+    document.body.appendChild(root.current);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const push = vi.spyOn(history, 'pushState');
+    try {
+      act(() => {
+        view.result.current.goToChapter(EDIT);
+        card.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        view.result.current.goToChapter(EDIT);
+      });
+      expect(window.scrollTo).toHaveBeenCalledTimes(1);
+      act(() => view.result.current.goToChapter(EXTEND));
+      advance(500);
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(location.hash).toBe('#extend');
+      expect(view.result.current).toMatchObject({ section: EXTEND, step: 4 });
+    } finally {
+      view.unmount();
+      root.current.remove();
+      push.mockRestore();
+      history.replaceState(state, '', initial);
     }
   });
 
@@ -368,7 +468,7 @@ describe('chapter playback time', () => {
     vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
     const { root, session } = setupDirector(true);
     document.body.appendChild(root.current);
-    history.replaceState(history.state, '', '#extend');
+    history.replaceState(history.state, '', '#generate');
     // Keep :target on the initial chapter during the simulated WebKit paints.
     const push = vi.spyOn(history, 'pushState').mockImplementation(() => {});
     const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
@@ -405,7 +505,7 @@ describe('chapter playback time', () => {
       advance(32);
       expect(view.result.current.section).toBe(2);
       history.replaceState(history.state, '', '#tour-start');
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
       expect(start.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
     } finally {
       view.unmount();
@@ -434,11 +534,11 @@ describe('chapter playback time', () => {
     };
     vi.stubGlobal('scrollTo', scrollTo);
     start.scrollIntoView = () => scrollTo({ top: 0 });
-    root.current.querySelector('#extend')!.scrollIntoView = () => scrollTo({ top: 718 });
+    root.current.querySelector('#generate')!.scrollIntoView = () => scrollTo({ top: 718 });
     const style = document.documentElement.style;
     const original = style.scrollSnapType;
     style.scrollSnapType = 'y mandatory';
-    history.replaceState(history.state, '', '#extend');
+    history.replaceState(history.state, '', '#generate');
     const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
     try {
       advance(32);
@@ -476,7 +576,7 @@ describe('chapter playback time', () => {
       advance(32);
       expect(view.result.current.section).toBe(4);
       history.replaceState(history.state, '', '#vision');
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
       if (smooth) {
         expect(window.scrollTo).toHaveBeenCalledWith({ top: 3200, behavior: 'smooth' });
         expect(vision.scrollIntoView).not.toHaveBeenCalled();
@@ -541,7 +641,7 @@ describe('chapter playback time', () => {
       });
     }
     const { root, session } = setupDirector();
-    const bounds = vi.spyOn(root.current.querySelector('#extend')!, 'getBoundingClientRect');
+    const bounds = vi.spyOn(root.current.querySelector('#generate')!, 'getBoundingClientRect');
     const view = renderHook(({ ready }) => useJourneyDirector(root, session, true, false, ready), {
       initialProps: { ready: false },
     });
@@ -560,7 +660,7 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('keeps touch navigation live when reversing the Edit handoff before the next paint', () => {
+  it('keeps touch navigation live when reversing the Extend handoff before the next paint', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
     vi.stubGlobal('scrollY', 1200);
@@ -654,7 +754,7 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('carries an unfinished edit into Vision and resumes only its remaining time on return', () => {
+  it('carries the active layer into Vision and resumes only its remaining time on return', () => {
     vi.stubGlobal('scrollY', 2200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
@@ -665,9 +765,9 @@ describe('chapter playback time', () => {
     };
     advance(32);
     advance(settleDelay);
-    advance(delayFor(4, 0));
+    advance(delayFor(EXTEND, 0));
     expect(view.result.current).toMatchObject({ section: 4, step: 1, settled: true, playing: true });
-    advance(delayFor(4, 1) - 600);
+    advance(delayFor(EXTEND, 1) - 600);
     jump(3200);
     advance(30000);
     expect(view.result.current).toMatchObject({ section: 5, step: 1 });
@@ -677,18 +777,18 @@ describe('chapter playback time', () => {
     advance(120);
     expect(view.result.current.step).toBe(2);
 
-    act(() => view.result.current.compareEdit(4));
+    act(() => view.result.current.select(4));
     jump(3200);
-    expect(view.result.current).toMatchObject({ section: 5, step: 4, paused: true });
+    expect(view.result.current).toMatchObject({ section: 5, step: 4, playing: false });
     jump(2200);
     advance(30000);
-    expect(view.result.current).toMatchObject({ section: 4, step: 4, paused: true });
+    expect(view.result.current).toMatchObject({ section: 4, step: 4, playing: false });
     view.unmount();
   });
 
   it('lets chapter panels open through an early pause while holding the action inside', () => {
     vi.stubGlobal('innerWidth', 390);
-    vi.stubGlobal('scrollY', 1200);
+    vi.stubGlobal('scrollY', 200);
     const { root, session } = setupDirector(true);
     function element(parent: Element, className: string) {
       const node = parent.appendChild(document.createElement('div'));
@@ -721,7 +821,7 @@ describe('chapter playback time', () => {
     root.current.getAnimations = () => [...opening, ...action] as unknown as Animation[];
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
-    expect(view.result.current).toMatchObject({ section: 3, settled: false });
+    expect(view.result.current).toMatchObject({ section: GENERATE, settled: false });
     act(() => view.result.current.pause(true));
     advance(30000);
     expect(view.result.current).toMatchObject({ step: 0, settled: true, paused: true });
@@ -731,18 +831,18 @@ describe('chapter playback time', () => {
   });
 
   it.each([390, 1440])(
-    'keeps the paused trim and comparison when focus returns from Vision at %ipx',
+    'keeps the paused layer and manual choice when focus returns from Vision at %ipx',
     (width) => {
       vi.stubGlobal('innerWidth', width);
       vi.stubGlobal('innerHeight', 844);
       vi.stubGlobal('scrollY', 2200);
       const { root, session } = setupDirector(width < 1100);
-      const edit = root.current.querySelector<HTMLElement>('#edit')!;
-      const copy = edit.appendChild(document.createElement('div'));
+      const extend = root.current.querySelector<HTMLElement>('#extend')!;
+      const copy = extend.appendChild(document.createElement('div'));
       copy.className = 'j-copy';
       const control = copy.appendChild(document.createElement('button'));
       control.getBoundingClientRect = () => new DOMRect(100, 100, 44, 44);
-      edit.scrollIntoView = vi.fn(() => {
+      extend.scrollIntoView = vi.fn(() => {
         vi.stubGlobal('scrollY', 2200);
         window.dispatchEvent(new Event('scroll'));
       });
@@ -753,25 +853,28 @@ describe('chapter playback time', () => {
         advance(32);
         expect(view.result.current.section).toBe(5);
         advance(30000);
-        act(() => view.result.current.focusChapter(4, control));
+        act(() => view.result.current.focusChapter(EXTEND, control));
         expect(window.scrollY).toBe(2200);
         expect(view.result.current).toMatchObject({ section: 4, paused: true, settled: true });
       }
       advance(32);
       advance(settleDelay);
-      advance(delayFor(4, 0));
+      advance(delayFor(EXTEND, 0));
       advance(260);
       act(() => view.result.current.pause(true));
       returnByFocus();
       advance(30000);
       expect(view.result.current).toMatchObject({ step: 1, playing: true, paused: true });
       act(() => view.result.current.pause(false));
-      advance(delayFor(4, 1) - 261);
+      advance(delayFor(EXTEND, 1) - 261);
       expect(view.result.current.step).toBe(1);
       advance(1);
       expect(view.result.current.step).toBe(2);
 
-      act(() => view.result.current.compareEdit(4));
+      act(() => {
+        view.result.current.pause(true);
+        view.result.current.select(4);
+      });
       returnByFocus();
       advance(30000);
       expect(view.result.current).toMatchObject({ step: 4, playing: false, paused: true });
@@ -780,7 +883,7 @@ describe('chapter playback time', () => {
   );
 
   it('suspends the trim with its cursor in a hidden tab and leaves the palette running', () => {
-    vi.stubGlobal('scrollY', 2200);
+    vi.stubGlobal('scrollY', 1200);
     const { root, session } = setupDirector();
     const stage = document.createElement('div');
     stage.className = 'j-stage';
@@ -813,7 +916,7 @@ describe('chapter playback time', () => {
     });
     advance(32);
     advance(settleDelay);
-    expect(view.result.current.section).toBe(4);
+    expect(view.result.current.section).toBe(EDIT);
     view.rerender({ active: false });
     expect(trim.pause).toHaveBeenCalledOnce();
     expect(cursor.pause).toHaveBeenCalledOnce();
@@ -827,7 +930,7 @@ describe('chapter playback time', () => {
   });
 
   it('holds a trim published after Pause and removes the listener on Resume', () => {
-    vi.stubGlobal('scrollY', 2200);
+    vi.stubGlobal('scrollY', 1200);
     const { root, session } = setupDirector();
     const timeline = document.createElement('div');
     timeline.className = 'astrid-timeline-surface';
@@ -856,7 +959,7 @@ describe('chapter playback time', () => {
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     advance(settleDelay);
-    advance(delayFor(4, 0));
+    advance(delayFor(EDIT, 0));
     act(() => view.result.current.pause(true));
     publish();
     expect(trim.pause).toHaveBeenCalledOnce();
@@ -870,25 +973,25 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('holds the finished cut for 90 seconds and through Vision with the actor still live', () => {
-    vi.stubGlobal('scrollY', 2200);
+  it('holds the finished cut for 90 seconds and through Extend and Vision with the actor still live', () => {
+    vi.stubGlobal('scrollY', 1200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     advance(settleDelay);
     for (let step = 0; step < 6; step++) {
       expect(view.result.current.step).toBe(step);
-      advance(delayFor(4, step));
+      advance(delayFor(EDIT, step));
     }
-    const final = { section: 4, step: 6, playing: true, settled: true };
+    const final = { section: EDIT, step: 6, playing: true, settled: true };
     expect(view.result.current).toMatchObject(final);
     advance(90000);
     expect(view.result.current).toMatchObject(final);
-    for (const y of [3200, 2200]) {
+    for (const y of [2200, 3200, 2200, 1200]) {
       vi.stubGlobal('scrollY', y);
       window.dispatchEvent(new Event('scroll'));
       advance(32);
-      expect(view.result.current).toMatchObject({ section: y === 3200 ? 5 : 4, step: 6 });
+      expect(view.result.current).toMatchObject({ section: y === 3200 ? 5 : y === 2200 ? EXTEND : EDIT });
       advance(90000);
     }
     expect(view.result.current).toMatchObject(final);
@@ -896,12 +999,12 @@ describe('chapter playback time', () => {
   });
 
   it('holds a chosen comparison frame and continues the edit from there', () => {
-    vi.stubGlobal('scrollY', 2200);
+    vi.stubGlobal('scrollY', 1200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(32);
     advance(settleDelay);
-    expect(view.result.current.section).toBe(4);
+    expect(view.result.current.section).toBe(EDIT);
     act(() => view.result.current.compareEdit(4));
     advance(60000);
     expect(view.result.current).toMatchObject({ paused: true, playing: false, step: 4 });
@@ -928,12 +1031,12 @@ describe('chapter playback time', () => {
     }
 
     it('keeps Beat-sync selected until a requested replay shows all five layers once', () => {
-      const view = open(190, false);
+      const view = open(2200, false);
       act(() => view.result.current.select(1));
       view.rerender({ active: true, reduced: true });
       advance(30000);
       expect(view.result.current).toMatchObject({ step: 1, playing: false });
-      act(() => view.result.current.replay(2));
+      act(() => view.result.current.replay(EXTEND));
       advance(slideshowDelay - 80);
       act(() => view.result.current.pause(true));
       advance(30000);
@@ -951,7 +1054,7 @@ describe('chapter playback time', () => {
     });
 
     it('keeps the selected 19 second cut through both changes of preference', () => {
-      const view = open(2200, false);
+      const view = open(1200, false);
       act(() => view.result.current.compareEdit(4));
       for (const reduced of [true, false]) {
         view.rerender({ active: true, reduced });
@@ -962,10 +1065,10 @@ describe('chapter playback time', () => {
     });
 
     it('finishes an active generation but does not restart a delivery or video on motion return', () => {
-      const view = open(1200, false);
+      const view = open(200, false);
       view.rerender({ active: true, reduced: true });
       expect(view.result.current).toMatchObject({ step: 7, readyStep: 7, playing: false });
-      act(() => view.result.current.replay(3));
+      act(() => view.result.current.replay(GENERATE));
       for (let i = 0; i < 3; i++) advance(slideshowDelay);
       expect(view.result.current).toMatchObject({ step: 3, readyStep: 3 });
       view.rerender({ active: true, reduced: false });
@@ -977,7 +1080,7 @@ describe('chapter playback time', () => {
 
     it.each(['Vision', 'another tab'])('waits for Resume after a visit to %s', (away) => {
       const view = open(2200, true);
-      act(() => view.result.current.replay(4));
+      act(() => view.result.current.replay(EXTEND));
       advance(slideshowDelay - 120);
       function leave(value: boolean) {
         if (away === 'Vision') {
@@ -1004,7 +1107,7 @@ describe('chapter playback time', () => {
     act(() => view.result.current.select(1));
     advance(60000);
     expect(view.result.current.step).toBe(1);
-    act(() => view.result.current.replay(2));
+    act(() => view.result.current.replay(EXTEND));
     advance(exampleDelay - 1);
     expect(view.result.current.step).toBe(0);
     advance(1);
@@ -1045,7 +1148,7 @@ describe('chapter playback time', () => {
   });
 
   it.each([
-    ['Edit', 2208, 4],
+    ['Extend', 2208, 4],
     ['the hero', 0, 1],
   ] as const)('keeps a jump to %s made while a new viewport is settling', (_, destination, section) => {
     vi.stubGlobal('innerWidth', 320);
@@ -1124,7 +1227,7 @@ describe('chapter playback time', () => {
       expect(view.result.current.section).toBe(3);
 
       // WebKit re-snaps before the extra height of the opening has been measured.
-      // The new Extend stop then falls between the viewport and Generate.
+      // The new Generate stop then falls between the viewport and Edit.
       vi.stubGlobal('innerWidth', 844);
       vi.stubGlobal('innerHeight', 390);
       vi.stubGlobal('scrollY', 702);
@@ -1137,8 +1240,8 @@ describe('chapter playback time', () => {
       expect(window.scrollY).toBe(1069);
       expect(view.result.current.section).toBe(3);
 
-      // Previous now leads to Extend. Removing the two landscape opening
-      // stops can put the browser on Edit before the first portrait frame.
+      // Previous now leads to Generate. Removing the two landscape opening
+      // stops can put the browser on Extend before the first portrait frame.
       vi.stubGlobal('scrollY', 718);
       window.dispatchEvent(new Event('scroll'));
       advance(48);
@@ -1190,7 +1293,7 @@ describe('chapter playback time', () => {
     { offset: 0, round: Math.round, mode: 'nearest pixel' },
     { offset: 65, round: Math.round, mode: 'nearest pixel' },
     { offset: 65, round: Math.floor, mode: 'whole pixels below the target' },
-  ])('keeps Edit through a landscape resize at +$offset px ($mode)', ({ offset, round }) => {
+  ])('keeps Extend through a landscape resize at +$offset px ($mode)', ({ offset, round }) => {
     vi.stubGlobal('innerWidth', 1440);
     vi.stubGlobal('innerHeight', 900);
     vi.stubGlobal('scrollY', 2862 + offset);
@@ -1233,7 +1336,7 @@ describe('chapter playback time', () => {
   ])('keeps the first drag from a stationary anchor as the toolbar changes %i → %i', (from, to, delta) => {
     vi.stubGlobal('innerWidth', 375);
     vi.stubGlobal('innerHeight', from);
-    vi.stubGlobal('scrollY', 200);
+    vi.stubGlobal('scrollY', 2200);
     const scrollTo = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
     vi.stubGlobal('scrollTo', scrollTo);
     const { root, session } = setupDirector(true);
@@ -1243,13 +1346,89 @@ describe('chapter playback time', () => {
     vi.stubGlobal('innerHeight', to);
     window.dispatchEvent(new Event('resize'));
     advance(16);
-    vi.stubGlobal('scrollY', 200 + delta);
+    vi.stubGlobal('scrollY', 2200 + delta);
     window.dispatchEvent(new Event('scroll'));
     advance(32);
     expect(scrollTo).not.toHaveBeenCalled();
-    expect(window.scrollY).toBe(200 + delta);
-    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    expect(window.scrollY).toBe(2200 + delta);
+    expect(view.result.current).toMatchObject({ section: EXTEND, step: 1, playing: false });
     view.unmount();
+  });
+
+  it('sends the suggested Runtime request exactly once and restores its example on Forward', () => {
+    const initial = location.href;
+    const state = history.state;
+    const { root, session } = setupDirector(true);
+    root.current.dataset.audience = 'agent';
+    const link = document.createElement('a');
+    link.append(document.createElement('span'), document.createElement('i'));
+    vi.stubGlobal('scrollY', 0);
+    const scroll = vi.fn(({ top }: ScrollToOptions) => {
+      vi.stubGlobal('scrollY', top);
+    });
+    scroll.mockImplementationOnce(() => {}).mockImplementationOnce(() => {});
+    vi.stubGlobal('scrollTo', scroll);
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    try {
+      act(() => view.result.current.prepareRequest(link, false));
+      const request = history.state;
+      expect(location.hash).toBe('#extend');
+      expect(view.result.current.sends).toBe(0);
+      advance(32);
+      expect(window.scrollY).toBe(2200);
+      expect(view.result.current).toMatchObject({ section: EXTEND, step: 0, sends: 1 });
+      act(() => view.result.current.select(3));
+      history.replaceState(state, '', initial);
+      act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+      expect(view.result.current.section).toBe(1);
+      history.replaceState(request, '', '#extend');
+      act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+      advance(64);
+      expect(view.result.current).toMatchObject({ section: EXTEND, step: 0, sends: 1 });
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it('measures a short phone request at its pin and lets a reversal cancel the handoff', () => {
+    const initial = location.href;
+    const state = history.state;
+    const { root, session } = setupDirector(true);
+    root.current.dataset.audience = 'agent';
+    const grid = root.current.appendChild(document.createElement('div'));
+    grid.className = 'astrid-landing-grid';
+    vi.spyOn(grid, 'offsetHeight', 'get').mockReturnValue(540);
+    vi.stubGlobal('innerWidth', 640);
+    vi.stubGlobal('innerHeight', 360);
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const link = document.createElement('a');
+    const text = link.appendChild(document.createElement('span'));
+    link.appendChild(document.createElement('i'));
+    const measure = vi.fn(() => new DOMRect(180, 290 - Math.min(180, window.scrollY), 100, 24));
+    text.getBoundingClientRect = measure;
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      window.dispatchEvent(new Event('resize'));
+      advance(32);
+      act(() => view.result.current.prepareRequest(link, false));
+      expect(window.scrollY).toBe(2200);
+      vi.stubGlobal('scrollY', 0);
+      window.dispatchEvent(new Event('scroll'));
+      advance(64);
+      expect(measure).not.toHaveBeenCalled();
+      expect(view.result.current).toMatchObject({ section: 1, sends: 0 });
+
+      act(() => view.result.current.prepareRequest(link, false));
+      advance(64);
+      expect(measure).toHaveBeenCalledOnce();
+      expect(measure.mock.results[0].value.y).toBe(110);
+      expect(view.result.current).toMatchObject({ section: EXTEND, sends: 1 });
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
   });
 
   it('lets a new touch cancel a send even without scrollend', () => {
@@ -1259,10 +1438,10 @@ describe('chapter playback time', () => {
     const oldURL = window.location.href;
     const link = document.createElement('a');
     link.append(document.createElement('span'), document.createElement('i'));
+    vi.stubGlobal('scrollTo', vi.fn());
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     advance(48);
     act(() => view.result.current.prepareRequest(link, false));
-    window.history.replaceState(null, '', '#extend');
     window.dispatchEvent(new Event('touchstart'));
     vi.stubGlobal('scrollY', 200);
     window.dispatchEvent(new Event('scroll'));
@@ -1299,7 +1478,7 @@ describe('chapter playback time', () => {
     (snapped) => {
       vi.stubGlobal('innerWidth', 844);
       vi.stubGlobal('innerHeight', 390);
-      vi.stubGlobal('scrollY', 1062);
+      vi.stubGlobal('scrollY', 711);
       vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', Math.floor(top ?? 0)));
       const { root, session } = setupDirector(true);
       let anchors = [360, 711, 1062, 1764];
@@ -1312,7 +1491,7 @@ describe('chapter playback time', () => {
       });
       advance(48);
       act(() => view.result.current.compareEdit(4));
-      expect(view.result.current).toMatchObject({ section: 4, step: 4, paused: true });
+      expect(view.result.current).toMatchObject({ section: EDIT, step: 4, paused: true });
 
       view.rerender({ active: false });
       vi.stubGlobal('innerWidth', 390);
@@ -1320,12 +1499,12 @@ describe('chapter playback time', () => {
       anchors = [186, 945, 1705, 3224];
       window.dispatchEvent(new Event('resize'));
       advance(1000);
-      expect(window.scrollY).toBe(1062);
-      if (snapped) vi.stubGlobal('scrollY', anchors[1]);
+      expect(window.scrollY).toBe(711);
+      if (snapped) vi.stubGlobal('scrollY', anchors[2]);
       view.rerender({ active: true });
       advance(80);
-      expect(window.scrollY).toBe(1705);
-      expect(view.result.current).toMatchObject({ section: 4, step: 4, paused: true });
+      expect(window.scrollY).toBe(945);
+      expect(view.result.current).toMatchObject({ section: EDIT, step: 4, paused: true });
       view.unmount();
     },
   );
@@ -1333,7 +1512,7 @@ describe('chapter playback time', () => {
   it('carries a manual choice through rotation without taking over ordinary scrolling', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
-    vi.stubGlobal('scrollY', 275);
+    vi.stubGlobal('scrollY', 2675);
     const scrollTo = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
     vi.stubGlobal('scrollTo', scrollTo);
     const { root, session } = setupDirector();
@@ -1357,11 +1536,11 @@ describe('chapter playback time', () => {
       advance(16);
     }
     resize(844, 390);
-    expect(window.scrollY).toBeGreaterThan(600);
-    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    expect(window.scrollY).toBeGreaterThan(2200);
+    expect(view.result.current).toMatchObject({ section: EXTEND, step: 1, playing: false });
     resize(390, 844);
-    expect(window.scrollY).toBeCloseTo(275);
-    expect(view.result.current).toMatchObject({ section: 2, step: 1, playing: false });
+    expect(window.scrollY).toBeCloseTo(2675);
+    expect(view.result.current).toMatchObject({ section: EXTEND, step: 1, playing: false });
     resize(390, 770);
     expect(scrollTo).toHaveBeenCalledTimes(2);
     vi.stubGlobal('scrollY', 0);

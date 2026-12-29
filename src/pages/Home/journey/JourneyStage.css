@@ -81,7 +81,7 @@
 }
 /* Scan all 28 seconds once. The same three peaks light in order when
    the tool is used on the live timeline. */
-.astrid-public-site[data-journey='2'] {
+.astrid-public-site[data-journey-scene='extend'] {
   --scan-start: 610ms;
   --scan-duration: 1250ms;
   --pass-start: 2720ms;
@@ -275,64 +275,55 @@
     scale: 1;
   }
 }
-.j-delivery {
-  --flight: 440ms;
+/* A single finished preview and the five departing shots use exactly
+   the same projection. Keep the entire path visible above the editor. */
+:is(.j-delivery, .j-source-prints) {
+  --flight: 560ms;
   position: absolute;
-  clip-path: inset(var(--drop-lip, 0px) 0 0);
   inset: 0;
   visibility: hidden;
   pointer-events: none;
   z-index: 4;
 }
-/* Different horizontal and vertical accelerations give the print a
-   shallow arc. Its footprint narrows as it passes above the cuts. */
-.j-delivery i {
+:is(.j-delivery, .j-source-prints)[data-ready] i {
+  --travel: var(--flight) var(--launch, 0ms) backwards;
+  --sweep: cubic-bezier(0.42, 0, 0.26, 1);
   position: absolute;
   top: var(--drop-top);
   left: var(--drop-left);
   width: var(--drop-width);
   height: var(--drop-height);
+  animation:
+    j-toss var(--travel) var(--sweep),
+    j-drop var(--travel) cubic-bezier(0.42, 0, 0.38, 1);
 }
-.j-delivery i::before {
+:is(.j-delivery, .j-source-prints)[data-ready] i::before {
   content: '';
   position: absolute;
   inset: 0;
   background:
     var(--j-shot) center / cover no-repeat,
     var(--j-lake-preview) center / cover no-repeat;
-}
-.j-delivery[data-ready='true'] i {
-  animation:
-    j-toss var(--flight) cubic-bezier(0.26, 0, 0.18, 1),
-    j-drop var(--flight) cubic-bezier(0.35, 0, 0.24, 1);
-}
-.j-delivery[data-ready='true'] i::before {
-  animation: j-unfold var(--flight) ease-in-out;
+  animation: j-unfold var(--travel) ease-in-out;
 }
 [data-journey-paused='true'] .j-delivery[data-ready='true'] i,
 [data-journey-paused='true'] .j-delivery[data-ready='true'] i::before {
   animation-play-state: paused;
 }
 @keyframes j-toss {
-  from,
-  25% {
+  from {
     transform: translateX(var(--drop-x));
+  }
+  to {
+    transform: translateX(calc(var(--row-x, 0px) + var(--drop-span, 0px) * var(--row-spread, 0)));
   }
 }
 @media (min-width: 1100px) {
   /* Carry the two rightmost prints across the video track before they
      descend past the top of the conversation. */
-  .j-delivery[data-ready='true']:is([data-print='4'], [data-print='5']) i {
-    animation-name: j-toss-clear, j-drop;
-  }
-  @keyframes j-toss-clear {
-    from {
-      transform: translateX(var(--drop-x));
-    }
-    55%,
-    to {
-      transform: translateX(0);
-    }
+  .j-delivery[data-ready]:is([data-print='4'], [data-print='5']) i,
+  .j-source-prints[data-ready] i:is([data-print='4'], [data-print='5']) {
+    --sweep: cubic-bezier(0.32, 0, 0.08, 1);
   }
 }
 @keyframes j-drop {
@@ -340,26 +331,33 @@
     visibility: visible;
     translate: 0 var(--drop-y);
   }
+  12% {
+    translate: 0 calc(var(--drop-y) - 5px);
+  }
+  20%,
+  64% {
+    filter: drop-shadow(0 6px 6px #1f101c59);
+  }
   to {
     visibility: visible;
-    translate: 0 0;
+    translate: 0 var(--row-y, 0px);
   }
 }
 @keyframes j-unfold {
   from {
-    clip-path: inset(0 var(--drop-crop) round 3px);
+    clip-path: inset(0 var(--drop-crop) round 7px);
     scale: var(--drop-scale);
   }
-  /* Travel as the very same portrait until the print clears the cuts.
-     Open out onto the banks as it decelerates into the Source cell. */
-  48% {
-    clip-path: inset(0 var(--drop-crop) round 5px);
+  /* The wide shots narrow into separate columns as they gather. Keep
+     portraits at their full tray size through the first half of the arc. */
+  45% {
+    clip-path: inset(0 max(var(--drop-crop), 24%) round 7px);
     rotate: var(--drop-tilt);
-    scale: 0.78;
+    scale: var(--drop-scale);
   }
   to {
-    clip-path: inset(var(--drop-trim) var(--drop-edge) round 6px);
-    scale: 1;
+    clip-path: inset(var(--row-trim, var(--drop-trim)) var(--row-edge, var(--drop-edge)) round 6px);
+    scale: var(--row-scale, 1);
   }
 }
 .j-shot > span {
@@ -436,12 +434,12 @@
 /* Close the conversation down to its composer before it becomes the
    Agent layer. Prematurely hiding the messages leaves an empty panel. */
 @media (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2'][data-audience='agent'] .astrid-chat-surface > * {
+  .astrid-public-site[data-journey-scene='extend'][data-audience='agent'] .astrid-chat-surface > * {
     transition:
       opacity 220ms ease 295ms,
       visibility 0s 520ms;
   }
-  .astrid-public-site[data-journey='2'][data-audience='agent'][data-journey-settled='false']
+  .astrid-public-site[data-journey-scene='extend'][data-audience='agent'][data-journey-settled='false']
     .astrid-surface.astrid-chat-surface {
     animation: j-gather 980ms var(--j-ease) both !important;
   }
@@ -464,18 +462,19 @@
   /* Phone compositors can finish the message fade a few frames before
      the folding panel catches up. Carry the paper on the messages
      themselves until the real surface reaches its place in the stack. */
-  .astrid-public-site[data-journey='2'][data-audience='agent'][data-journey-settled='false']
+  .astrid-public-site[data-journey-scene='extend'][data-audience='agent'][data-journey-settled='false']
     .astrid-surface.astrid-chat-surface {
     transition-property: transform, scale, opacity !important;
     background: transparent;
   }
-  .astrid-public-site[data-journey='2'][data-audience='agent'] .astrid-chat-surface > * {
+  .astrid-public-site[data-journey-scene='extend'][data-audience='agent'] .astrid-chat-surface > * {
     background-color: var(--astrid-panel);
     transition:
       opacity 200ms ease 490ms,
       visibility 0s 720ms;
   }
-  .astrid-public-site[data-journey='2'][data-audience='agent'][data-journey-settled='false'] .j-agent {
+  .astrid-public-site[data-journey-scene='extend'][data-audience='agent'][data-journey-settled='false']
+    .j-agent {
     background: var(--astrid-panel);
   }
 }

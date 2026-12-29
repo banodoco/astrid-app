@@ -5,7 +5,7 @@ import { LIGHT_STUDY_SCRIPT } from './content/light-study-v1/authored-script.ts'
 import { LIGHT_STUDY_PUBLIC_EXAMPLE } from './content/light-study-v1/public-example.ts';
 import { PublicAstridExampleProvider } from './publicAstridExample.tsx';
 import { PublicAstridScriptedConversation } from './PublicAstridScriptedConversation.tsx';
-import { JourneyContext } from './journey/JourneyContext.ts';
+import { EXTEND, JourneyContext } from './journey/JourneyContext.ts';
 import { conversations } from './journey/journeyScript.ts';
 import { createVerifiedPublicAstridExampleForTest, TEST_OUTPUT_CLIP_ID } from './__tests__/fixtures/verifiedPublicAstridExample.ts';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests } from '@/shared/state/selectionStore.ts';
@@ -46,7 +46,7 @@ describe('PublicAstridScriptedConversation', () => {
         </PublicAstridExampleProvider>
       </JourneyContext.Provider>,
     );
-    const link = screen.getByRole('link', { name: conversations[2][0][0] });
+    const link = screen.getByRole('link', { name: conversations[EXTEND][0][0] });
     expect(link).toHaveAttribute('href', '#extend');
     expect(link).toHaveAccessibleDescription('Continue to the animation example');
     fireEvent.click(link, { detail: 0 });

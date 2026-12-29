@@ -37,7 +37,7 @@
 }
 
 /* Start the real timeline scan only once the signal has arrived. */
-.astrid-public-site[data-journey='2']:has(.j-stack[data-layer='2']) {
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='2']) {
   --scan-start: 1470ms;
   --scan-duration: 700ms;
   @media (min-width: 1100px) and (min-height: 520px) {

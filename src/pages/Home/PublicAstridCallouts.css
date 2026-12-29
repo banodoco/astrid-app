@@ -9,6 +9,12 @@
   -webkit-tap-highlight-color: transparent;
   --jump-ink: color-mix(in oklab, #a94714, #ff9959 calc(var(--astrid-dusk-ink, 0) * 100%));
 }
+/* The cards float over a sticky editor. Aligning a link to the top of
+   the page can scroll the story underneath it into the next chapter.
+   Bring the whole opening back into view when a link gets focus. */
+.astrid-public-site[data-journey] .astrid-callout-link {
+  scroll-margin-block-start: 100svh;
+}
 .astrid-callout-destination {
   display: flex;
   align-items: center;

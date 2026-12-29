@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { Section } from './JourneyContext';
+import { GENERATE, EDIT, EXTEND, type Section } from './JourneyContext';
 
 // Express a pose as a centre and footprint in the illustration. The hero owns
 // the actual layout boxes (including the different Agent and phone layouts).
@@ -29,10 +29,10 @@ export const desktopScene = {
 
 function targets(section: Section, compact: boolean, height: number): Record<string, Pose> {
   const player: Pose = compact ? [0.53, 0.15, 0.58, 0.39, 55] : [0.395, 0.174, 0.465, 0.37, 52];
-  if (section !== 2) {
+  if (section !== EXTEND) {
     // Fold the real plates behind the film. On the way back, they fan
     // out from inside the very same strip, even after a direction change.
-    const sources = section === 3;
+    const sources = section === GENERATE;
     // Reserve just the status line below the edit. The lower edge then
     // passes behind the launcher on short and tall touch screens alike.
     const bottom = 1 - Math.min(0.12, 24 / Math.max(1, height));
@@ -115,7 +115,7 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
   surface.dataset.journeyOrigin = '';
   // Changing the native rows also changes the poster aspect ratio. Give the
   // three film frames the scale of this starting pose before the style flush.
-  if (before.section >= 3 && after.section >= 3 && start.m11 > 0 && start.m22 > 0) {
+  if (before.section !== EXTEND && after.section !== EXTEND && start.m11 > 0 && start.m22 > 0) {
     surface.style.setProperty('--j-strip-fit', String(start.m22 / start.m11));
   }
   surface.style.setProperty('--j-pose', start.toString());
@@ -125,11 +125,11 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
 }
 
 export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Section, active: boolean) {
-  // The Edit pose scrolls off with its chapter. Keep its observer alive
+  // The stack pose scrolls off with its chapter. Keep its observer alive
   // through Vision so a rotation still fits on the way back up.
-  const section = chapter === 5 ? 4 : chapter;
+  const section = chapter === 5 ? EXTEND : chapter;
   const [rows, setRows] = useState({ sources: 66, edit: 94 });
-  const activeHeight = section < 3 ? 52 : section === 3 ? rows.sources : rows.edit;
+  const activeHeight = section === GENERATE ? rows.sources : section === EDIT ? rows.edit : 52;
   const lastStrip = useRef<StripBox>();
   const fitRows = useRef<() => void>();
 
@@ -141,7 +141,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
 
   useLayoutEffect(() => {
     const host = grid.current;
-    if (!host || !active || section === 1) {
+    if (!host || !active) {
       lastStrip.current = undefined;
       return;
     }
@@ -149,6 +149,29 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
     const assembly = host.querySelector<HTMLElement>('.astrid-editor-surfaces');
     if (!frame || !assembly) return;
     const surfaces = Array.from(assembly.querySelectorAll<HTMLElement>('.astrid-surface'));
+    function measureRows(width: number, height: number, nativeWidth: number) {
+      if (!width || !height || !nativeWidth) return;
+      const compact = window.innerWidth < 1100;
+      const fit = (chapter: typeof GENERATE | typeof EDIT) =>
+        rowHeight(targets(chapter, compact, height).timeline, width, height, nativeWidth);
+      const sources = fit(GENERATE);
+      const edit = fit(EDIT);
+      setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));
+    }
+    if (section === 1) {
+      // Measure the destination while the hero still owns its 52px rows.
+      // A late fit here used to cancel the very first transition as if
+      // the visitor had rotated the phone in the middle of the move.
+      lastStrip.current = undefined;
+      const strip = assembly.querySelector<HTMLElement>('.astrid-timeline-surface');
+      if (!strip) return;
+      const observer = new ResizeObserver(() =>
+        measureRows(frame.offsetWidth, frame.offsetHeight, strip.offsetWidth),
+      );
+      observer.observe(frame);
+      observer.observe(strip);
+      return () => observer.disconnect();
+    }
     let previous:
       { width: number; height: number; top: number; viewport: number; stripHeight: number } | undefined;
     const sameSize = () =>
@@ -171,8 +194,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         stageWidth * (parseFloat(style?.getPropertyValue('--j-stack-width') ?? '') / 100 || 1);
       const stackHeight =
         stageHeight * (parseFloat(style?.getPropertyValue('--j-stack-height') ?? '') / 100 || 1);
-      const width = section === 2 ? stackWidth : stageWidth;
-      const height = section === 2 ? stackHeight : stageHeight;
+      const width = section === EXTEND ? stackWidth : stageWidth;
+      const height = section === EXTEND ? stackHeight : stageHeight;
       const poses = targets(section, compact, height);
       // Measure every surface before touching any styles. Alternating these
       // reads with writes forces layout in the middle of the panel transition.
@@ -207,7 +230,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
             const fit = Math.min(sx, vertical * 1.35);
             previewFit = { axes: `${vertical} ${sx}`, zoom: fit / (sx * vertical) };
           }
-          if (section === 2 && name === 'inspector' && compact) {
+          if (section === EXTEND && name === 'inspector' && compact) {
             const phone = window.innerWidth <= 640;
             const tx = phone ? sx : (width * w) / 500;
             const ty = phone ? vertical : (vertical * surface.offsetHeight) / 44;
@@ -238,19 +261,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           // Compensate the film frames for the remaining unequal scales.
           if (Math.abs(vertical / sx - 1) > 0.02) stripFit = vertical / sx;
           // Fit the two row heights before the panels start to move.
-          const sources = rowHeight(
-            targets(3, compact, stageHeight).timeline,
-            stageWidth,
-            stageHeight,
-            surface.offsetWidth,
-          );
-          const edit = rowHeight(
-            targets(4, compact, stageHeight).timeline,
-            stageWidth,
-            stageHeight,
-            surface.offsetWidth,
-          );
-          setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));
+          measureRows(stageWidth, stageHeight, surface.offsetWidth);
         }
         const angle =
           name === 'chat'

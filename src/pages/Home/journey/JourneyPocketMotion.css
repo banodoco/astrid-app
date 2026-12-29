@@ -12,7 +12,7 @@
   /* Use a swipe's natural scroll path where the stage itself moves.
      On short phones the hero reaches its sticky position before the
      request lifts out. The final arrow releases the whole stage. */
-  :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #extend:target),
+  :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #generate:target),
   :root:has(.astrid-public-site[data-journey='4'] .j-finale:target) {
     scroll-behavior: smooth;
   }
@@ -58,24 +58,28 @@
   }
   .j-story,
   .j-sheet {
+    --j-ink-turn: j-turn-home;
     transition: --j-turn var(--j-page-turn);
   }
   [data-journey='2'] :is(.j-sheet, .j-story) {
     --j-turn: 1;
+    --j-ink-turn: j-turn-generate;
   }
   [data-journey='3'] :is(.j-sheet, .j-story) {
     --j-turn: 2;
+    --j-ink-turn: j-turn-edit;
   }
   :is([data-journey='4'], [data-journey='5']) :is(.j-sheet, .j-story) {
     --j-turn: 3;
-  }
-  #extend .j-note {
-    --j-place: 1;
+    --j-ink-turn: j-turn-extend;
   }
   #generate .j-note {
-    --j-place: 2;
+    --j-place: 1;
   }
   #edit .j-note {
+    --j-place: 2;
+  }
+  #extend .j-note {
     --j-place: 3;
   }
   .astrid-public-site:not([data-reading]) .j-chapter[data-present='false'] > .j-page-range {
@@ -99,48 +103,27 @@
     clip-path: inset(calc(-1 * var(--j-offset)) -8px var(--j-offset));
     visibility: visible;
   }
-  /* Delay hiding only on exit. Reversing an entrance would otherwise
-     shorten visibility even when continuing on to the following note. */
-  .astrid-public-site[data-journey]:not([data-journey='1']) .j-sheet {
-    transition:
-      --j-turn var(--j-page-turn),
-      visibility 0s 445ms;
-  }
   .astrid-public-site:not([data-reading]) .j-chapter[data-present='false'] .j-note {
     visibility: hidden;
-    transition: visibility 0s 445ms;
   }
-  /* A jump can cross an intermediate page without ever selecting it.
-     Expose its ink only for the trip through the clip. */
-  :is(
-      [data-journey-from='1']:not([data-journey='2']) #extend,
-      :is([data-journey-from='1'], [data-journey-from='2']):is([data-journey='4'], [data-journey='5'])
-        #generate
-    )
-    .j-note {
-    transition: none;
-    animation: j-passing-down var(--j-page-turn);
+  /* A second tap can redirect a turn while part of the earlier note is
+     still in the window. Keep all four notes painted behind their clips
+     for the current turn. A new destination restarts that interval, even
+     when a note was already on its way out. */
+  .astrid-public-site[data-journey-from]:not([data-reading]) :is(.j-sheet, .j-story .j-note) {
+    animation: var(--j-ink-turn) var(--j-page-turn);
   }
-  :is(
-      [data-journey='1'][data-journey-from]:not([data-journey-from='2']) #extend,
-      :is([data-journey='1'], [data-journey='2']):is([data-journey-from='4'], [data-journey-from='5'])
-        #generate
-    )
-    .j-note {
-    transition: none;
-    animation: j-passing-up var(--j-page-turn);
+  @keyframes j-turn-home {
+    from, to { visibility: visible; }
   }
-  @keyframes j-passing-down {
-    from,
-    to {
-      visibility: visible;
-    }
+  @keyframes j-turn-generate {
+    from, to { visibility: visible; }
   }
-  @keyframes j-passing-up {
-    from,
-    to {
-      visibility: visible;
-    }
+  @keyframes j-turn-edit {
+    from, to { visibility: visible; }
+  }
+  @keyframes j-turn-extend {
+    from, to { visibility: visible; }
   }
   /* The links tuck away first. On return let the brand lead the row,
      without holding the header offscreen through a quick reversal. */
@@ -150,7 +133,7 @@
   .astrid-public-site[data-journey='1'][data-journey-from] .astrid-brand {
     --pull-brand: 360ms cubic-bezier(0.25, 0.56, 0.17, 1) 55ms;
   }
-  [data-journey='1'] #extend .j-copy {
+  [data-journey='1'] #generate .j-copy {
     opacity: 1;
     translate: none;
     transition: none;

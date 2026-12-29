@@ -56,4 +56,28 @@ describe('Beat-sync choreography', () => {
     cuts.cancel();
     expect(move.cancel).toHaveBeenCalledTimes(3);
   });
+
+  it('aligns a pending cut to the final frozen paint when a tab hides mid-gesture', async () => {
+    const snip = { currentTime: 112, pending: true, ready: Promise.resolve() };
+    const host = {
+      dataset: { paused: 'false' },
+      querySelector: () => ({ getAnimations: () => [snip] }),
+    };
+    const moves = [0, 1, 2].map(() => ({ currentTime: 0, pause: vi.fn() }));
+    const clips = (edges: number[]) =>
+      moves.map((move, i) => ({
+        style: { left: edges[i] + 'px', width: edges[i + 1] - edges[i] + 'px' },
+        animate: () => move,
+      })) as unknown as HTMLElement[];
+    const music = { style: { width: '28px' } } as HTMLElement;
+    const cuts = beatCuts(host as unknown as HTMLElement);
+    cuts.update(clips(original), music);
+    cuts.update(clips(destination), music);
+    host.dataset.paused = 'true';
+    cuts.pause();
+    expect(moves.map((move) => move.currentTime)).toEqual([112, 112, 112]);
+    snip.currentTime = 134;
+    await snip.ready;
+    expect(moves.map((move) => move.currentTime)).toEqual([134, 134, 134]);
+  });
 });

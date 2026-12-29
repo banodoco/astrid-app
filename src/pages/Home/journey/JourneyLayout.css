@@ -106,7 +106,8 @@
   [data-journey-refit]
   :is(
     .astrid-hero-copy,
-    .astrid-hero-copy > *,
+    /* A refit must never stop only one side of the shared note transition. */
+    .astrid-hero-copy > :not(.j-sheet),
     .astrid-hero-detail > *,
     .astrid-surface,
     .astrid-editor-surfaces,
@@ -231,7 +232,7 @@
   .astrid-public-site[data-journey][data-audience] .astrid-editor-surfaces {
     transition: transform 840ms var(--j-ease);
   }
-  .astrid-public-site[data-journey='2'][data-journey-step='0'][data-journey-settled='false']
+  .astrid-public-site[data-journey-scene='extend'][data-journey-step='0'][data-journey-settled='false']
     .astrid-surface.astrid-timeline-surface {
     animation: j-reveal-lanes 580ms var(--j-ease) backwards !important;
   }
@@ -414,7 +415,7 @@
   }
 
   /* Keep type upright on the sloping surface. */
-  .astrid-public-site[data-journey='2'][data-audience]
+  .astrid-public-site[data-journey-scene='extend'][data-audience]
     .astrid-inspector-surface
     [role='tablist'].grid-cols-4 {
     gap: 0;

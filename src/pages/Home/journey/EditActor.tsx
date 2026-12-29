@@ -1,4 +1,5 @@
 import { beatCuts } from './beatCuts';
+import { EDIT } from './JourneyContext';
 import { captionDelay, delayFor } from './journeyMotion';
 import { ARRANGED_SECONDS, JOURNEY_DOWNBEATS, MIDDLE_RETIME, SCORE_SECONDS, mixAt } from './journeyTiming';
 import { useLayoutEffect, useRef } from 'react';
@@ -14,7 +15,8 @@ export function EditActor({ step, paused, reduced }: Props) {
   const cutting = step === 3 && !reduced;
 
   useLayoutEffect(() => {
-    if (!paused) cuts.current?.resume();
+    if (paused) cuts.current?.pause();
+    else cuts.current?.resume();
   }, [paused]);
 
   useLayoutEffect(() => {
@@ -24,7 +26,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       ?.querySelector<HTMLElement>('.astrid-timeline-surface');
     if (!host || !timeline) return;
     cuts.current = cutting ? beatCuts(host) : null;
-    host.style.setProperty('--edit-dwell', (delayFor(4, step) ?? 0) + 'ms');
+    host.style.setProperty('--edit-dwell', (delayFor(EDIT, step) ?? 0) + 'ms');
     const rhythm = host.parentElement?.querySelector<HTMLElement>('.j-rhythm');
     host.parentElement?.style.setProperty('--edit-credit', captionDelay(step) + 'ms');
     host.parentElement?.style.setProperty('--edit-note', holdSeconds + 's');

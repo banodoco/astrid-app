@@ -7,6 +7,7 @@ import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
 import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
 import { MinkCircle } from './components/MinkCircle/MinkCircle';
 import './PublicAstridShell.css';
+import { chapterIds, sceneFor } from './journey/journeyMotion';
 import { JourneyContext } from './journey/JourneyContext';
 import { useJourneyDirector } from './journey/useJourneyDirector';
 import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
@@ -682,8 +683,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
 
   // In Agent, the editor recedes behind the conversation; clicking that background brings App forward.
   // The minimize button also returns keyboard focus to the launcher.
-  // A phone tap outside a note dismisses it first. On desktop the labels
-  // pass events through, so also test the area where each one is drawn.
+  // A tap outside a note dismisses it first. Protect the whole footprint
+  // of a moving card, including the space between links during a switch.
   const returnToAppFromStage = (x: number, y: number, target: Element, stage: HTMLElement) => {
     if (!atHero || stateRef.current.audience !== 'agent') return;
     if (target.closest('.astrid-chat-surface, .astrid-editor-load-failure, .astrid-callout, button, a')) return;
@@ -722,6 +723,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       ref={mainRef}
       className="astrid-public-site"
       data-journey={journey.section}
+      data-journey-scene={sceneFor(journey.section)}
       data-reading={journey.reading || undefined}
       data-journey-step={journey.step}
       data-journey-paused={journey.paused}
@@ -1012,7 +1014,15 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
           </div>
           <JourneyStage director={journey} />
         </section>
-        {atHero && <a className="j-discover" href="#extend">Explore the editor <span aria-hidden="true">↓</span></a>}
+        {atHero && (
+          <a
+            className="j-discover"
+            href={'#' + chapterIds[0]}
+            onClick={(event) => followInPage(event, () => journey.moveChapter(1))}
+          >
+            Explore the editor <span aria-hidden="true">↓</span>
+          </a>
+        )}
       </section>
       <JourneyStory
         director={journey}

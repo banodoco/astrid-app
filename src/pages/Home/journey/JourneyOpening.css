@@ -101,7 +101,7 @@
   /* Lead with the preview. By the time the inspector reaches the picture's
      centre the orange ball has cleared its upper edge. Keep chat close to
      the strip so the legend has a surface underneath it when it opens. */
-  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     .astrid-surface.astrid-player-surface {
       transition-duration: 850ms, 840ms, 460ms !important;
       transition-timing-function: cubic-bezier(0.39, 0, 0.18, 1), var(--j-ease), ease !important;
@@ -134,7 +134,7 @@
     }
   }
 
-  .astrid-public-site[data-journey='2'][data-journey-from='1']
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1']
     .astrid-landing-grid:not([data-journey-refit])
     .astrid-player-surface
     > div {
@@ -143,7 +143,7 @@
       scale var(--j-pull-player),
       transform var(--j-pull-player);
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] .astrid-player-surface > div {
+  .astrid-public-site[data-journey='1'][data-journey-from] .astrid-player-surface > div {
     --j-reset-player: var(--astrid-surface-duration, 720ms) var(--astrid-surface-ease)
       var(--astrid-surface-start);
     transition:
@@ -192,18 +192,23 @@
   .astrid-public-site[data-journey='1'] .astrid-callout {
     clip-path: inset(-84px round 8px);
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
+  .astrid-public-site[data-journey='1'][data-journey-from] {
+    /* Reveal the links when the cards start to open. Otherwise the
+       browser can try to focus a still-clipped card behind the editor. */
+    &[data-audience] .astrid-callouts {
+      transition-delay: 320ms;
+    }
     .astrid-callout {
-      --untuck: 360ms var(--j-ease) calc(470ms + 42ms * var(--astrid-callout-index, 0));
+      --untuck: 320ms var(--j-ease) calc(320ms + 32ms * var(--astrid-callout-index, 0));
       transition:
         clip-path var(--untuck),
         translate var(--untuck);
     }
     .astrid-callout-connectors path {
-      transition: stroke-dashoffset 290ms ease-in-out calc(665ms + 42ms * var(--astrid-callout-index, 0));
+      transition: stroke-dashoffset 290ms ease-in-out calc(490ms + 32ms * var(--astrid-callout-index, 0));
     }
     .astrid-callout-dot-start {
-      transition: visibility 0s calc(665ms + 42ms * var(--astrid-callout-index, 0));
+      transition: visibility 0s calc(490ms + 32ms * var(--astrid-callout-index, 0));
     }
     .astrid-agent-launcher {
       transition:
@@ -292,16 +297,17 @@
     }
   }
 
-  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     --pull-time: 785ms var(--j-ease);
     --pull-focus: 285ms ease 90ms;
     --pull-chat: 455ms cubic-bezier(0.58, 0, 0.84, 0.35);
     --pull-cover: 615ms;
+    --pull-hide-panel: 800ms;
   }
   .astrid-public-site[data-journey='1'][data-journey-from] .astrid-landing-grid {
     transition-duration: 215ms;
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
+  .astrid-public-site[data-journey='1'][data-journey-from] {
     --pull-time: 710ms var(--j-ease) 95ms;
     --pull-focus: 260ms ease 240ms;
     --pull-blur: 335ms;
@@ -309,13 +315,13 @@
     --pull-cover: 0ms;
   }
   .astrid-public-site:is(
-    [data-journey='2'][data-journey-from='1'],
-    [data-journey='1'][data-journey-from='2']
+    :not([data-journey='1'])[data-journey-from='1'],
+    [data-journey='1'][data-journey-from]
   ) {
     .astrid-editor-surfaces {
       transition: transform var(--pull-time);
     }
-    &:is([data-journey='2'], :not([data-phone-fold]))
+    &:is(:not([data-journey='1']), :not([data-phone-fold]))
       .astrid-landing-grid:not([data-journey-refit])
       .astrid-surface:not([data-journey-origin]) {
       transition:
@@ -323,6 +329,7 @@
         translate var(--astrid-note-shift, var(--pull-time)),
         scale var(--pull-time),
         opacity var(--pull-focus),
+        visibility 0s var(--pull-hide-panel, 0ms),
         filter 0s var(--pull-blur, 0ms) !important;
     }
     /* Swap depth only when the panels have room to separate. */
@@ -333,7 +340,7 @@
       z-index: 26;
       overflow: hidden;
     }
-    &[data-audience='agent']:is([data-journey='2'], :not([data-phone-fold])) .astrid-chat-surface > * {
+    &[data-audience='agent']:is(:not([data-journey='1']), :not([data-phone-fold])) .astrid-chat-surface > * {
       opacity: 1;
       transform-origin: center top;
       transition:
@@ -342,7 +349,7 @@
     }
     /* A tap followed immediately by a swipe still owns a moving card.
        Keep the same rows visible until the launcher finishes closing. */
-    &[data-journey='2'][data-phone-fold][data-audience='app'] .astrid-chat-surface {
+    &:not([data-journey='1'])[data-phone-fold][data-audience='app'] .astrid-chat-surface {
       z-index: 26;
       overflow: hidden;
       > * {
@@ -392,7 +399,7 @@
       --j-close: 205ms;
     }
   }
-  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     &[data-audience='agent'] .astrid-surface.astrid-chat-surface {
       background: var(--astrid-panel);
       animation: none !important;
@@ -410,8 +417,11 @@
 @media (width < 1100px) and (prefers-reduced-motion: no-preference) {
   /* No clipping through a sentence. Let each piece open about the edge
      that touches the editor. Transitioning the geometry lets it reverse. */
-  .astrid-public-site:is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
-    #extend {
+  .astrid-public-site:is(
+      :not([data-journey='1'])[data-journey-from='1'],
+      [data-journey='1'][data-journey-from]
+    )
+    #generate {
     .j-copy {
       opacity: 1;
       transition: none;
@@ -429,7 +439,7 @@
       --j-return-wait: 365ms;
       --pull-time: 555ms cubic-bezier(0.35, 0, 0.16, 1);
     }
-    &[data-journey='2'][data-journey-from='1'] {
+    &:not([data-journey='1'])[data-journey-from='1'] {
       --pull-time: 635ms var(--j-ease) var(--j-fold-time);
       --pull-focus: 220ms ease 45ms;
       --j-page-turn: 385ms cubic-bezier(0.44, 0, 0.18, 1) 145ms;
@@ -473,7 +483,7 @@
 /* The send button sweeps across the typed line. Use the actual, sized
    request as the orange copy, then tuck the excess paper in on the way up. */
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2'][data-journey-from='1'][data-journey-settled='false'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] {
     &:has(.j-sending) .astrid-next {
       animation: j-empty-field 210ms ease-out both;
       & span:first-child {
@@ -557,14 +567,14 @@
 }
 
 @media (width < 1100px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2'][data-journey-from='1'][data-audience='app']
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'][data-audience='app']
     :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
     scale: 0.01;
     transition:
       scale 105ms ease-in,
       visibility 0s 105ms;
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'][data-audience='app']:not([data-phone-fold])
+  .astrid-public-site[data-journey='1'][data-journey-from][data-audience='app']:not([data-phone-fold])
     :is(.astrid-agent-launcher, .astrid-preview-transport-outlet):not(:focus-within) {
     transition:
       scale 190ms var(--j-rise) 465ms,

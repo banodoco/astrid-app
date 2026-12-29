@@ -148,13 +148,16 @@
     var(--j-floor-shadow, 0 23px 34px #1c0c0066);
 }
 /* At dusk a long shadow can darken the caption below the last track. */
-.astrid-public-site[data-journey='4'][data-theme='light'] .astrid-timeline-surface {
+.astrid-public-site[data-journey-scene='edit'][data-theme='light'] .astrid-timeline-surface {
   --j-floor-shadow: 0 15px 26px -8px #1c0c0050;
 }
 /* The stack stays live. Release the extra layers once Generate or Edit settles. */
 @media (prefers-reduced-motion: no-preference) and (min-width: 1100px) {
-  .astrid-public-site[data-journey='2'] .astrid-surface,
-  .astrid-public-site:is([data-journey='3'], [data-journey='4'])[data-journey-settled='false']
+  .astrid-public-site[data-journey-scene='extend'] .astrid-surface,
+  .astrid-public-site:is(
+      [data-journey-scene='generate'],
+      [data-journey-scene='edit']
+    )[data-journey-settled='false']
     .astrid-surface {
     will-change: transform, opacity;
   }
@@ -164,7 +167,7 @@
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface.astrid-timeline-surface {
   z-index: 24;
 }
-.astrid-public-site:is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+.astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
   .astrid-surface:not(.astrid-timeline-surface) {
   visibility: hidden !important;
   transition:
@@ -182,7 +185,8 @@
   transition: none !important;
 }
 @media (max-width: 640px) {
-  .astrid-public-site[data-journey='2'][data-journey-step='3'] .astrid-surface.astrid-inspector-surface {
+  .astrid-public-site[data-journey-scene='extend'][data-journey-step='3']
+    .astrid-surface.astrid-inspector-surface {
     outline: 3px solid var(--j-orange);
   }
 }
@@ -598,7 +602,9 @@
   opacity: 1;
 }
 [data-journey='1'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface > div::after,
-[data-journey='2'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface::after {
+[data-journey-scene='extend']
+  .astrid-editor-stage[data-astrid-media-ready='false']
+  .astrid-player-surface::after {
   content: '';
   position: absolute;
   inset: 0;

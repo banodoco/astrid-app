@@ -1,12 +1,23 @@
-import type { Chapter, Section } from './JourneyContext';
+import { GENERATE, EDIT, EXTEND, type Chapter, type Section } from './JourneyContext';
 
-export const chapterIds = ['extend', 'generate', 'edit', 'vision'] as const;
-// A direct link to Vision leaves the finished cut on the page above it.
-export const lastStep = [0, 0, 4, 7, 6, 6];
+const sectionIds = {
+  1: 'home',
+  [GENERATE]: 'generate',
+  [EDIT]: 'edit',
+  [EXTEND]: 'extend',
+  5: 'vision',
+} as const;
+export const chapterIds = [sectionIds[2], sectionIds[3], sectionIds[4], sectionIds[5]] as const;
+// Vision scrolls the last illustration offscreen, so the backdrop and
+// the mounted editor keep the same pose and frame on either side.
+export function sceneFor(section: Section) {
+  return sectionIds[section === 5 ? 4 : section];
+}
+export const lastStep = { 1: 0, [GENERATE]: 7, [EDIT]: 6, [EXTEND]: 4, 5: 4 };
 export const poseDuration = 1360;
 export const settleDelay = poseDuration + 200;
 export const slideshowDelay = 1600;
-// All chapter-two cues use the request as their origin. The first
+// All layer cues use the request as their origin. The first
 // request also gives the real editor time to unfold out of the hero.
 export const layerTiming = {
   entry: 1450,
@@ -20,10 +31,10 @@ export const layerTiming = {
 export const exampleDelay: number = layerTiming.dwell;
 export const stillsReady = 7900;
 const dwell = {
-  2: Array<number>(lastStep[2] + 1).fill(exampleDelay),
   // Print five pictures, then leave the full reply in view for two seconds.
-  3: [stillsReady + 2450, 3200, 2700, 740, 740, 740, 740, 5100],
-  4: [2100, 2000, 3000, 3500, 2200, 3400],
+  [GENERATE]: [stillsReady + 2450, 3200, 2700, 740, 740, 740, 740, 5100],
+  [EDIT]: [2100, 2000, 3000, 3500, 2200, 3400],
+  [EXTEND]: Array<number>(lastStep[EXTEND] + 1).fill(exampleDelay),
 };
 
 export interface Countdown {
@@ -57,7 +68,7 @@ export function captionDelay(step: number) {
 }
 
 export function nextStep(section: Chapter, step: number) {
-  if (section === 2) return (step + 1) % (lastStep[2] + 1);
+  if (section === EXTEND) return (step + 1) % (lastStep[EXTEND] + 1);
   return Math.min(lastStep[section], step + 1);
 }
 

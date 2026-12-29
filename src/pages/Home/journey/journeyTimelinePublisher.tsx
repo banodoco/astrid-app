@@ -8,7 +8,8 @@ import {
 import { timelineQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
 import { SCALE_SECONDS } from '@/tools/video-editor/lib/coordinate-utils.ts';
 import { MAX_TIMELINE_SCALE_WIDTH } from '@/tools/video-editor/lib/timeline-scale.ts';
-import { useJourney } from './JourneyContext.ts';
+import { EDIT, useJourney } from './JourneyContext.ts';
+import { sceneFor } from './journeyMotion.ts';
 import type { createJourneySession } from './journeyTimeline.ts';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming.ts';
 import './journeyTimeline.css';
@@ -36,7 +37,11 @@ function waveformStrips() {
 type Session = ReturnType<typeof createJourneySession>;
 
 export function JourneyPublisher({ session }: { session: Session }) {
-  const { section, step, reduced } = useJourney();
+  const { section, step, reduced, settled, playing } = useJourney();
+  // The Reusable workflows card opens on Beat-sync. Hold the uncut
+  // picture while the editor moves in so the scissors find three real
+  // edges to move when they appear, just as on a continuous scroll.
+  const timelineStep = section === EDIT && step === 3 && playing && !reduced && !settled ? 2 : step;
   const client = useQueryClient();
   const version = useTimelineDataSelector((data) => data.data?.configVersion);
   const loaded = version !== undefined;
@@ -51,9 +56,9 @@ export function JourneyPublisher({ session }: { session: Session }) {
 
   useEffect(() => {
     // Let the first read finish so TanStack can cancel superseded refetches.
-    if (!loaded || !session.publish(section, step)) return;
+    if (!loaded || !session.publish(section, timelineStep)) return;
     void client.invalidateQueries({ queryKey: timelineQueryKey(session.example.timelineId) });
-  }, [loaded, session, section, step, client]);
+  }, [loaded, session, section, timelineStep, client]);
 
   // The gutter can change after the scroller has finished resizing.
   useLayoutEffect(() => {
@@ -118,6 +123,13 @@ export function JourneyPublisher({ session }: { session: Session }) {
     };
   }, [loaded, inJourney]);
   return (
-    <span ref={marker} hidden data-journey-timeline={section} data-version={version} data-reduced={reduced} />
+    <span
+      ref={marker}
+      hidden
+      data-journey-timeline={section}
+      data-timeline-scene={sceneFor(section)}
+      data-version={version}
+      data-reduced={reduced}
+    />
   );
 }

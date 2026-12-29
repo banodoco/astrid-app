@@ -8,8 +8,7 @@
     scrollbar-width: none;
   }
 }
-.astrid-timeline-surface:has([data-journey-timeline='4'], [data-journey-timeline='5'])
-  [data-action-id|='lake'] {
+.astrid-timeline-surface:has([data-timeline-scene='edit']) [data-action-id|='lake'] {
   opacity: 0.55;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -22,7 +21,7 @@
   }
   /* The three adjacent cuts share a clock with the gesture, not the
      ordinary trim transition. Leave the music and source tracks alone. */
-  .astrid-public-site[data-journey='4']:is([data-journey-step='3'], [data-journey-playing='false'])
+  .astrid-public-site[data-journey-scene='edit']:is([data-journey-step='3'], [data-journey-playing='false'])
     .astrid-timeline-surface
     [data-action-id|='light-study'] {
     transition: none;
@@ -35,7 +34,7 @@
   /* Only the newly measured cell waits. A revisit, resize or jump can
      show every retained source immediately without replaying the travel. */
   .astrid-timeline-surface [data-journey-incoming] {
-    animation: j-receive 440ms ease-out;
+    animation: j-receive 560ms ease-out;
   }
   [data-journey-paused='true'] .astrid-timeline-surface [data-journey-incoming] {
     animation-play-state: paused;
@@ -164,18 +163,19 @@
 /* A beat becomes visible in the score at the instant its flag is planted
    in the tool. Use the actual card, which can be a beat behind the tab
    while it closes. Later chapters retain the finished timing marks. */
-.astrid-public-site[data-journey='2']:has(.j-stack:is([data-layer='0'], [data-layer='1']))
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack:is([data-layer='0'], [data-layer='1']))
   [data-action-id='music']::before {
   visibility: hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2']:where(
+  .astrid-public-site[data-journey-scene='extend']:where(
       :has(.j-illustration[data-live='true'] .j-stack[data-layer='2'])
     )
     [data-action-id='music']::before {
     animation: j-find-beats var(--scan-duration) linear var(--scan-start) backwards;
   }
-  .astrid-public-site[data-journey='2'][data-journey-paused='true'] [data-action-id='music']::before {
+  .astrid-public-site[data-journey-scene='extend'][data-journey-paused='true']
+    [data-action-id='music']::before {
     animation-play-state: paused;
   }
 }
@@ -189,14 +189,14 @@
 }
 
 /* The strip follows the same mix as the published music clip. */
-:is([data-journey='4'], [data-journey='5']) [data-action-id='music']::before,
-:is([data-journey='4'], [data-journey='5']) [data-action-id='music']::after {
+[data-journey-scene='edit'] [data-action-id='music']::before,
+[data-journey-scene='edit'] [data-action-id='music']::after {
   transition: scale 480ms var(--j-ease);
   scale: 1 var(--j-volume, 1);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is([data-journey='4'], [data-journey='5']) [data-action-id='music']::before,
-  :is([data-journey='4'], [data-journey='5']) [data-action-id='music']::after {
+  [data-journey-scene='edit'] [data-action-id='music']::before,
+  [data-journey-scene='edit'] [data-action-id='music']::after {
     transition: none;
   }
 }
@@ -242,7 +242,10 @@
   initial-value: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is([data-journey='3'][data-journey-from='4'], [data-journey='4'][data-journey-from='3'])
+  :is(
+      [data-journey-scene='generate'][data-journey-from='3'],
+      [data-journey-scene='edit'][data-journey-from='2']
+    )
     .astrid-landing-grid:not([data-journey-refit])
     .astrid-timeline-surface:not([data-journey-origin])
     [data-action-id|='light-study']::after {
@@ -253,7 +256,8 @@
 /* In the second scene the timeline contains exactly two tracks. Give
    the picture and sound their own full rows, even at the steepest angle.
    The time ruler and clip captions return with the close-up. */
-.astrid-public-site[data-journey='2'] .astrid-timeline-surface:has([data-journey-timeline='2']) {
+.astrid-public-site[data-journey-scene='extend']
+  .astrid-timeline-surface:has([data-timeline-scene='extend']) {
   min-height: calc(2 * var(--j-row-height, 52px) + 8px);
   max-height: calc(2 * var(--j-row-height, 52px) + 8px);
   [data-testid='timeline-playhead'],
@@ -292,7 +296,7 @@
   visibility: hidden;
 }
 @media (width < 1100px) {
-  .astrid-public-site:is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+  .astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
     .astrid-timeline-surface {
     .timeline-scroll .z-20 > .group {
       justify-content: center;
@@ -316,7 +320,8 @@
     text-shadow: none;
     background: var(--j-shot) center / cover no-repeat;
   }
-  .astrid-public-site[data-journey='3'] .astrid-timeline-surface:has([data-journey-timeline='3']) {
+  .astrid-public-site[data-journey-scene='generate']
+    .astrid-timeline-surface:has([data-timeline-scene='generate']) {
     min-height: calc(3 * var(--j-row-height, 52px) + 10px);
     max-height: calc(3 * var(--j-row-height, 52px) + 10px);
     [data-testid='timeline-ruler'] {
@@ -331,8 +336,7 @@
       background: var(--still) center / auto 100% no-repeat #f8f5ee;
     }
   }
-  .astrid-public-site:is([data-journey='4'], [data-journey='5'])
-    .astrid-timeline-surface:has([data-journey-timeline]) {
+  .astrid-public-site[data-journey-scene='edit'] .astrid-timeline-surface:has([data-journey-timeline]) {
     [data-testid='timeline-ruler-labels'] > div > span,
     [data-action-id|='light-study'] .truncate {
       scale: clamp(0.65, var(--j-strip-fit, 1), 1) 1.3;

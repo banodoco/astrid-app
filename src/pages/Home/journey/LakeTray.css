@@ -137,7 +137,7 @@
     box-shadow: var(--j-shot-ring);
   }
   .j-image[data-journey-sending] {
-    animation: j-lake-release 360ms ease-in-out;
+    animation: j-lake-release 480ms ease-in-out;
   }
   .j-shot-duration {
     display: none;
@@ -223,14 +223,17 @@
     animation-play-state: paused;
   }
 }
-/* Give the original a little travel with its print as it clears the
-   tray, then let it settle while the next movie takes focus. */
+/* Leave a quiet aperture where the print lifted, then bring the
+   original back into the gallery as the next movie takes focus. */
 @keyframes j-lake-release {
-  26% {
-    translate: 0 min(2%, 2px);
+  from,
+  44% {
+    opacity: 0.12;
+    scale: 0.94;
   }
-  60% {
-    translate: 0 -1px;
+  to {
+    opacity: 1;
+    scale: 1;
   }
 }
 @keyframes j-lake-duration {

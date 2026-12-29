@@ -1,3 +1,4 @@
+import { GENERATE, EDIT, EXTEND } from './JourneyContext';
 import { describe, expect, it } from 'vitest';
 import { addMessage, delivery } from './journeyMessages';
 import { nextStep, readingPosition, sectionAt, settleDelay, poseDuration } from './journeyMotion';
@@ -77,41 +78,41 @@ describe('chapter choreography', () => {
     }
   });
   it('keeps the requests in their original order when revisiting a completed turn', () => {
-    const view = delivery(2, 0, false, false).message;
-    const tool = delivery(2, 1, false, false).message;
-    const gpu = delivery(2, 2, false, false).message;
-    const clip = delivery(3, 7, false, false).message;
-    const cut = delivery(4, 6, false, false).message;
+    const view = delivery(EXTEND, 0, false, false).message;
+    const tool = delivery(EXTEND, 1, false, false).message;
+    const gpu = delivery(EXTEND, 2, false, false).message;
+    const clip = delivery(GENERATE, 7, false, false).message;
+    const cut = delivery(EDIT, 6, false, false).message;
     const thread = [view, tool, gpu, clip, cut];
     for (const entry of [clip, tool, view, cut]) {
       expect(addMessage(thread, entry)).toBe(thread);
       expect(addMessage(thread, { ...entry, pending: 'Waiting' })).toBe(thread);
     }
-    const vertical = delivery(3, 1, true, false).message;
+    const vertical = delivery(GENERATE, 1, true, false).message;
     const inProgress = addMessage(thread, vertical);
     expect(inProgress.at(-1)?.pending).toBe('Reframing');
     expect(addMessage(inProgress, cut)).toBe(inProgress);
-    expect(addMessage(inProgress, delivery(3, 1, false, false).message)).toHaveLength(6);
+    expect(addMessage(inProgress, delivery(GENERATE, 1, false, false).message)).toHaveLength(6);
   });
   it('keeps a single turn for several events, including the last lake delivery', () => {
-    const messages = [delivery(3, 2, true, false).message];
+    const messages = [delivery(GENERATE, 2, true, false).message];
     for (let step = 3; step <= 6; step++)
-      expect(addMessage(messages, delivery(3, step, true, false).message)).toBe(messages);
-    const final = addMessage(messages, delivery(3, 7, false, false).message);
+      expect(addMessage(messages, delivery(GENERATE, step, true, false).message)).toBe(messages);
+    const final = addMessage(messages, delivery(GENERATE, 7, false, false).message);
     expect(final).toHaveLength(1);
     expect(final[0].pending).toBeUndefined();
     expect(final[0].reply).toBe('Five 9:16 clips added to Source.');
   });
   it('leaves the last word to the editor without adding a chat reply on the final drag', () => {
-    const turn = delivery(4, 5, false, false).message;
+    const turn = delivery(EDIT, 5, false, false).message;
     const complete = [turn];
-    expect(addMessage(complete, delivery(4, 6, true, false).message)).toBe(complete);
+    expect(addMessage(complete, delivery(EDIT, 6, true, false).message)).toBe(complete);
   });
   it('loops only the tools and holds both the fifth print and the final cut', () => {
     expect(settleDelay - poseDuration).toBeGreaterThanOrEqual(200);
-    expect([0, 1, 2, 3, 4].map((step) => nextStep(2, step))).toEqual([1, 2, 3, 4, 0]);
-    expect(nextStep(3, 7)).toBe(7);
-    expect(nextStep(4, 5)).toBe(6);
-    expect(nextStep(4, 6)).toBe(6);
+    expect([0, 1, 2, 3, 4].map((step) => nextStep(EXTEND, step))).toEqual([1, 2, 3, 4, 0]);
+    expect(nextStep(GENERATE, 7)).toBe(7);
+    expect(nextStep(EDIT, 5)).toBe(6);
+    expect(nextStep(EDIT, 6)).toBe(6);
   });
 });

@@ -100,7 +100,7 @@ function ChapterLinks({ d }: { d: Director }) {
           data-title={d.reading ? '0' + page + ' / ' + stops[page - 1] : undefined}
           onFocusCapture={(event) => {
             if (d.section === 5 && event.target.matches(':focus-visible'))
-              document.getElementById('edit')?.scrollIntoView?.({ behavior: 'instant' });
+              document.getElementById(chapterIds[2])?.scrollIntoView?.({ behavior: 'instant' });
           }}
         >
           <div className="j-page-rule" aria-hidden="true">
@@ -173,10 +173,7 @@ export const JourneyStory = memo(function JourneyStory({
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
             event.preventDefault();
-            if (location.hash) history.replaceState(history.state, '', '#tour-start');
-            const smooth = !d.reduced && event.detail > 0 && window.innerWidth >= 1100;
-            window.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'instant' });
-            document.querySelector<HTMLElement>('.astrid-public-site')?.focus({ preventScroll: true });
+            d.goHome(event.detail === 0);
           }}
         >
           <span className="j-home-skip">Back to Astrid</span>

@@ -572,7 +572,7 @@ describe('room scroll snapshot ownership', () => {
     const scroll = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(3200);
     vi.stubGlobal('innerHeight', 800);
     let spacing = 1000;
-    ['extend', 'generate', 'edit', 'vision'].forEach((id, i) => {
+    ['generate', 'edit', 'extend', 'vision'].forEach((id, i) => {
       vi.spyOn(document.getElementById(id)!, 'getBoundingClientRect').mockImplementation(
         () => ({ top: (i + 1) * spacing - window.scrollY } as DOMRect));
     });

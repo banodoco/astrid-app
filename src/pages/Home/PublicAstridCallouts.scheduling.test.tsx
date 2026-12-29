@@ -743,7 +743,7 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
     for (const card of cards) {
       const link = card.querySelector<HTMLAnchorElement>('.astrid-callout-link')!;
       const href = destinations[card.dataset.callout as keyof typeof destinations];
-      const chapter = 2 + ['#extend', '#generate', '#edit'].indexOf(href);
+      const chapter = 2 + ['#generate', '#edit', '#extend'].indexOf(href);
       expect(link).toHaveAttribute('href', href);
       expect(link).toHaveAccessibleName(new RegExp('chapter ' + chapter));
       expect(card.querySelector('.astrid-callout-preview') !== null).toBe(!phone);

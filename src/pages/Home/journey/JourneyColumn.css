@@ -5,7 +5,7 @@
 
 @media (min-width: 1100px) {
   /* One centre for the stage, the paired request and result, and the copy.
-     The last two scenes leave space for the overlapping conversation. */
+     Generate and Edit leave space for the overlapping conversation. */
   .astrid-public-site[data-journey] {
     --j-scene: min(680px, 82svh);
     --j-fold-shift: calc(var(--j-scene) * var(--j-chat-overhang) / 2);
@@ -85,7 +85,7 @@
   /* When the conversation folds away, centre the two remaining panels.
      Move their common parent so the live editor and its overlays stay
      registered, even if a print or a cut is in flight. */
-  :is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+  :is([data-journey-scene='generate'], [data-journey-scene='edit'])
     .j-track:has(.j-messenger[data-open='false'])
     .astrid-showcase {
     translate: 0 var(--j-fold-shift);

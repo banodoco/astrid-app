@@ -11,7 +11,7 @@ import {
 import { LIGHT_STUDY_PUBLIC_EXAMPLE as base } from '../content/light-study-v1/public-example.ts';
 import { REPLACEMENT_PUBLIC_EXAMPLE } from '../__tests__/fixtures/replacementPublicAstridExample.ts';
 import { PublicAstridEditorProvider } from '../PublicAstridEditorProvider.tsx';
-import { JourneyContext, type Section } from './JourneyContext.ts';
+import { JourneyContext, GENERATE, EDIT, EXTEND, type Section } from './JourneyContext.ts';
 import { createJourneySession, journeySnapshot } from './journeyTimeline.ts';
 import { JourneyPublisher } from './journeyTimelinePublisher.tsx';
 
@@ -20,7 +20,7 @@ describe('public timeline journey', () => {
     const fps = 30;
     expect(base.timeline.output.fps).toBe(fps);
     const cuts = (step: number) =>
-      journeySnapshot(base.timeline, 4, step)
+      journeySnapshot(base.timeline, EDIT, step)
         .clips.filter((clip) => clip.track === 'V1')
         .map((clip) => {
           const start = secondsToFrames(clip.at, fps);
@@ -62,10 +62,10 @@ describe('public timeline journey', () => {
   });
 
   it('keeps nine source seconds for the fifteen-second middle shot without shortening the score', () => {
-    const arranged = journeySnapshot(base.timeline, 4, 2);
+    const arranged = journeySnapshot(base.timeline, EDIT, 2);
     expect(arranged.clips[3]).toMatchObject({ at: 0, to: 28 });
-    const beat = journeySnapshot(base.timeline, 4, 3).clips[1];
-    const slowed = journeySnapshot(base.timeline, 4, 5).clips[1];
+    const beat = journeySnapshot(base.timeline, EDIT, 3).clips[1];
+    const slowed = journeySnapshot(base.timeline, EDIT, 5).clips[1];
     expect(beat).toMatchObject({ at: 7, from: 0, to: 12 });
     expect(slowed).toMatchObject({ at: 7, from: 0, to: 9, speed: 0.6, asset: beat.asset });
     expect(getClipDurationInFrames(slowed, 30)).toBe(15 * 30);
@@ -74,7 +74,7 @@ describe('public timeline journey', () => {
   it('leaves a different public example on its own media and provider', async () => {
     const session = createJourneySession(REPLACEMENT_PUBLIC_EXAMPLE);
     expect(session.example).toBe(REPLACEMENT_PUBLIC_EXAMPLE);
-    expect(session.publish(4, 6)).toBeUndefined();
+    expect(session.publish(EDIT, 6)).toBeUndefined();
     const { dataProvider, timelineId, timeline } = session.example;
     expect(await dataProvider.loadTimeline(timelineId)).toMatchObject({ config: timeline, configVersion: 1 });
     expect(session.example.assetRegistry.assets).not.toHaveProperty('music');
@@ -86,24 +86,23 @@ describe('public timeline journey', () => {
       expect(validateTimelineConfigSnapshot(config)).toMatchObject({ ok: true });
       return config;
     };
-    expect(snapshot(2, 0).clips).toHaveLength(4);
+    expect(snapshot(EXTEND, 0).clips).toHaveLength(4);
     for (let step = 0; step <= 7; step++) {
-      expect(snapshot(3, step).clips).toHaveLength(4 + Math.max(0, step - 2));
+      expect(snapshot(GENERATE, step).clips).toHaveLength(4 + Math.max(0, step - 2));
     }
-    const lakes = snapshot(3, 7).clips.slice(4);
+    const lakes = snapshot(GENERATE, 7).clips.slice(4);
     for (let step = 0; step <= 6; step++) {
-      const config = snapshot(4, step);
+      const config = snapshot(EDIT, step);
       expect(config.clips.slice(4)).toEqual(lakes);
       expect(config.tracks).toContainEqual(expect.objectContaining({ id: 'V2', role: 'source', volume: 0 }));
     }
-    expect([3, 4, 5, 6].map((step) => snapshot(4, step).clips[3].volume)).toEqual([1, 0.6, 0.6, 0.6]);
-    // The part of Edit still visible on the way into Vision holds the
-    // selected version, even in the middle of the opening trim.
-    for (let step = 0; step <= 6; step++) {
-      expect(snapshot(5, step)).toEqual(snapshot(4, step));
+    expect([3, 4, 5, 6].map((step) => snapshot(EDIT, step).clips[3].volume)).toEqual([1, 0.6, 0.6, 0.6]);
+    // The final layer stays intact as the pinned editor scrolls into Vision.
+    for (let step = 0; step <= 4; step++) {
+      expect(snapshot(5, step)).toEqual(snapshot(EXTEND, step));
     }
-    expect([5, 6].map((step) => snapshot(4, step).clips[2].transition?.duration)).toEqual([1.5, 1.5]);
-    expect(snapshot(4, 6).clips[2]).toMatchObject({ at: 22, from: 2, to: 8 });
+    expect([5, 6].map((step) => snapshot(EDIT, step).clips[2].transition?.duration)).toEqual([1.5, 1.5]);
+    expect(snapshot(EDIT, 6).clips[2]).toMatchObject({ at: 22, from: 2, to: 8 });
     expect(base.timeline.clips).toHaveLength(3);
   });
 
@@ -157,7 +156,7 @@ describe('public timeline journey', () => {
       Object.defineProperty(row, 'clientWidth', { get: () => width });
       row.style.setProperty('--label-width', '40px');
       row.scrollLeft = 37;
-      view.rerender(frame(4));
+      view.rerender(frame(EDIT));
       expect(scale()).toBe(130);
       expect(row.scrollLeft).toBe(0);
       act(() => {
@@ -214,11 +213,11 @@ describe('public timeline journey', () => {
         expect(view.container.querySelector('output')?.textContent).toBe(`${version}/${count}/0`),
       );
     await adopted(1, 3);
-    view.rerender(frame(4, 6));
+    view.rerender(frame(EDIT, 6));
     await adopted(2, 9);
-    view.rerender(frame(3, 0));
+    view.rerender(frame(GENERATE, 0));
     await adopted(3, 4);
-    view.rerender(frame(3, 7));
+    view.rerender(frame(GENERATE, 7));
     view.rerender(frame(1, 0));
     await adopted(5, 3);
     // If an intermediate result arrives after a rapid reversal, the hero
@@ -235,12 +234,12 @@ describe('public timeline journey', () => {
         await pending;
         return example;
       });
-    view.rerender(frame(3, 7));
+    view.rerender(frame(GENERATE, 7));
     await waitFor(() => expect(delayed).toHaveBeenCalled());
     view.rerender(frame(1, 0));
     release();
     await waitFor(() => expect(view.container.querySelector('output')?.textContent).toMatch(/\/3\/0$/));
-    view.rerender(frame(4, 3));
+    view.rerender(frame(EDIT, 3));
     await adopted(8, 9);
     expect(save).not.toHaveBeenCalled();
     expect(draft).not.toHaveBeenCalled();

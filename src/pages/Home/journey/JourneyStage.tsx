@@ -10,6 +10,7 @@ import {
   waveformPath,
   mixAt,
 } from './journeyTiming';
+import { GENERATE, EDIT, EXTEND } from './JourneyContext';
 import type { Director } from './useJourneyDirector';
 import { EditActor } from './EditActor';
 import { createLakeStills, LakeTray } from './LakeTray';
@@ -91,8 +92,8 @@ function editNote(step: number, shown: number) {
     default:
       return {
         icon: Check,
-        text: '5 alternate takes in Source',
-        desktop: 'Light study · 5 alternate takes in Source',
+        text: '5 lake shots in Source',
+        desktop: 'Light study · 5 lake shots in Source',
       };
   }
 }
@@ -159,7 +160,7 @@ function Edit({ d }: { d: Director }) {
             </span>
           ))}
         </div>
-        <small>{step < 3 ? 'Saved to Tools' : '3 downbeats'}</small>
+        <small>{step < 3 ? `Music · ${SCORE_SECONDS} s` : '3 downbeats'}</small>
       </div>
       {/* A reduced-motion deep link can arrive before the editor. Its
           zero-delay settle still waits for the real timeline to mount. */}
@@ -187,14 +188,16 @@ const Illustration = memo(function Illustration({ d, still, leaving = false }: I
   return (
     <div
       className="j-illustration"
-      aria-hidden={leaving || d.section !== 2}
-      {...(leaving ? { inert: '' } : {})}
+      aria-hidden={leaving || d.section !== EXTEND}
+      {...(leaving || d.section === 5 ? { inert: '' } : {})}
       data-leaving={leaving}
       data-live={d.playing && !d.reduced}
     >
-      {d.section === 2 && <LayerStack waveform={<Waveform />} d={frame} leaving={leaving} />}
-      {d.section === 3 && <LakeTray key={d.take} d={frame} still={still} />}
-      {d.section >= 4 && <Edit d={frame} />}
+      {(d.section === EXTEND || d.section === 5) && (
+        <LayerStack waveform={<Waveform />} d={frame} leaving={leaving} />
+      )}
+      {d.section === GENERATE && <LakeTray key={d.take} d={frame} still={still} />}
+      {d.section === EDIT && <Edit d={frame} />}
     </div>
   );
 });
@@ -203,8 +206,8 @@ function SourceHandoff({ landed }: { landed: number }) {
   const carrier = useSourceHandoff(landed);
   return (
     <div className="j-source-prints" ref={carrier} aria-hidden="true">
-      {Array.from({ length: 5 - landed }, (_, i) => (
-        <i key={i} />
+      {Array.from({ length: 5 }, (_, i) => (
+        <i key={i} data-print={i + 1} />
       ))}
     </div>
   );
@@ -214,14 +217,14 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
   const [last, remember] = useState<Director>();
   const [still] = useState(createLakeStills);
   const animate = d.active && !d.paused && !d.reduced;
-  // One key across Edit and Vision. The browser moves the intact
+  // One key across Extend and Vision. The browser moves the intact
   // illustration off the page and can return with the same actors.
   const scene = Math.min(4, d.section);
   const outgoing = animate && last?.section !== scene ? last : undefined;
   const splice =
-    outgoing?.section === 3 && scene === 4
+    outgoing?.section === GENERATE && scene === EDIT
       ? 'edit'
-      : outgoing?.section === 4 && scene === 3
+      : outgoing?.section === EDIT && scene === GENERATE
         ? 'generate'
         : undefined;
   const settled = !outgoing && animate && d.settled && d.section !== 5 ? d : undefined;
@@ -233,11 +236,11 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
     }
     // Allow the last plate to close. Reversing before then reuses that
     // element, so CSS can turn it around at its current position.
-    const timer = window.setTimeout(() => remember(undefined), 720);
+    const timer = window.setTimeout(() => remember(undefined), splice === 'edit' ? 1050 : 720);
     return () => clearTimeout(timer);
-  }, [settled, outgoing]);
+  }, [settled, outgoing, splice]);
   return (
-    <div className="j-stage" aria-hidden={d.section !== 2} data-splice={splice}>
+    <div className="j-stage" aria-hidden={d.section !== EXTEND} data-splice={splice}>
       {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving />}
       {d.section !== 1 && <Illustration key={scene} d={d} still={still} />}
       {splice === 'edit' && outgoing && <SourceHandoff landed={Math.max(0, outgoing.readyStep - 2)} />}

@@ -174,15 +174,25 @@
       --wait: 570ms;
     }
   }
-  /* The five real timeline cells stay mounted. Already delivered prints
-     come back to full exposure in order. New ones open under their print. */
+  /* The five real cells stay mounted. Leave their receiving outlines
+     under the flying prints, then reveal each poster as its shot lands. */
   .astrid-timeline-surface [data-source-arrival] {
-    animation: j-source-select 295ms ease-out var(--arrival);
-  }
-  .astrid-timeline-surface [data-source-arrival='new'] {
     animation:
-      j-source-select 235ms ease-out var(--arrival),
-      j-source-wait var(--arrival) step-end;
+      j-source-reserve var(--arrival) step-end,
+      j-source-select 260ms ease-out var(--arrival);
+  }
+  .astrid-timeline-surface [data-source-arrival] > *,
+  .astrid-timeline-surface [data-source-arrival]::after {
+    animation: j-source-wait var(--arrival) step-end;
+  }
+  @keyframes j-source-reserve {
+    from {
+      opacity: 1;
+      background: color-mix(in srgb, var(--j-orange) 10%, transparent);
+      border-color: transparent;
+      outline: 1px dashed var(--j-receipt);
+      outline-offset: -2px;
+    }
   }
   @keyframes j-source-wait {
     from {
@@ -197,38 +207,7 @@
       outline-offset: -2px;
     }
   }
-  .j-source-prints {
-    position: absolute;
-    inset: 0;
-    transform-origin: top left;
-    z-index: 4;
-    visibility: hidden;
-  }
-  .j-source-prints[data-ready] i {
-    position: absolute;
-    top: var(--drop-top);
-    left: var(--drop-left);
-    width: var(--drop-width);
-    height: var(--drop-height);
-    animation:
-      j-toss var(--flight) cubic-bezier(0.26, 0, 0.18, 1) var(--launch) backwards,
-      j-drop var(--flight) cubic-bezier(0.35, 0, 0.24, 1) var(--launch) backwards;
-  }
-  @media (min-width: 1100px) {
-    .j-source-prints[data-ready] i {
-      animation-name: j-toss-clear, j-drop;
-    }
-  }
-  .j-source-prints[data-ready] i::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background:
-      var(--j-shot) center / cover no-repeat,
-      var(--j-lake-preview) center / cover no-repeat;
-    animation: j-unfold var(--flight) ease-in-out var(--launch) backwards;
-  }
-  .j-stage:has(.j-source-prints[data-ready]) .j-shot[data-landed='false'] .j-image {
+  .j-stage:has(.j-source-prints[data-ready]) .j-shot .j-image {
     visibility: hidden;
   }
   .j-shot-mink {

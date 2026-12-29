@@ -1,4 +1,5 @@
 import type { AssetRegistry, TimelineConfig } from '@/tools/video-editor/types/index.ts';
+import { GENERATE, EDIT, EXTEND } from './JourneyContext';
 import { LIGHT_STUDY_METADATA } from '../content/light-study-v1/metadata.ts';
 import { createPublicAstridDataProvider, type PublicAstridExampleBundle } from '../publicAstridExample.tsx';
 import {
@@ -46,7 +47,7 @@ function extendRegistry(base: AssetRegistry): AssetRegistry {
 export function journeySnapshot(base: TimelineConfig, section: number, step: number): TimelineConfig {
   const config = structuredClone(base);
   if (section === 1) return config;
-  const edit = section >= 4 ? step : 0;
+  const edit = section === EDIT ? step : 0;
   const { volume, fade } = mixAt(edit);
   const tracks = (config.tracks ??= []);
   tracks.push({ id: 'A1', kind: 'audio', label: 'Music' });
@@ -60,13 +61,13 @@ export function journeySnapshot(base: TimelineConfig, section: number, step: num
     from: 0,
     to: SCORE_SECONDS,
   });
-  if (section === 2) return config;
+  if (section === EXTEND || section === 5) return config;
 
   tracks.push({ id: 'V2', kind: 'visual', label: 'Lake at dawn', role: 'source', volume: 0 });
   // Three-second selects keep the landings in the visible part of
   // Source, clear of the conversation. The five-second masters remain intact.
   const selectSeconds = 3;
-  const landed = section === 3 ? Math.max(0, step - 2) : 5;
+  const landed = section === GENERATE ? Math.max(0, step - 2) : 5;
   Object.keys(lakes)
     .slice(0, landed)
     .forEach((id, i) => {
@@ -110,9 +111,9 @@ export function journeySnapshot(base: TimelineConfig, section: number, step: num
 
 function snapshotKey(section: number, step: number) {
   if (section === 1) return 'home';
-  if (section === 2) return 'music';
+  if (section === EXTEND || section === 5) return 'music';
   // The wide, portrait and animation previews share an empty source track.
-  if (section === 3) return 'sources-' + Math.max(0, step - 2);
+  if (section === GENERATE) return 'sources-' + Math.max(0, step - 2);
   if (step === 0) return 'sources-5';
   return 'edit-' + step;
 }

@@ -9,7 +9,7 @@ import {
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 import { formatPublicAstridExampleClipCount, formatPublicAstridExampleDuration } from './publicAstridExampleSelection.ts';
 import { createInitialScriptedReplayState, deriveScriptedReplayPresentation } from './replay/scriptedReplay.ts';
-import { useJourney } from './journey/JourneyContext';
+import { EXTEND, useJourney } from './journey/JourneyContext';
 import { conversations } from './journey/journeyScript';
 
 const REQUEST_TIMESTAMP = '2026-09-01T10:00:00.000Z';
@@ -34,10 +34,11 @@ function SuggestedRequest() {
         // Firefox can send a click count of one for Enter after a mouse click.
         const { nativeEvent } = event;
         const keyboard = !event.detail || ('pointerType' in nativeEvent && nativeEvent.pointerType === '');
+        event.preventDefault();
         prepareRequest(event.currentTarget, keyboard);
       }}
     >
-      <span>{conversations[2][0][0]}</span>
+      <span>{conversations[EXTEND][0][0]}</span>
       <span aria-hidden="true"><ArrowUp /></span>
     </a>
   );

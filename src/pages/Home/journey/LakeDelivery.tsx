@@ -35,11 +35,7 @@ export function LakeDelivery({ landed, reduced }: Props) {
       const end = slot.getBoundingClientRect();
       if (!end.width || !end.height || !start.width || !start.height) return;
 
-      const place = measureLakePrint(bounds, start, end, slot);
-      // Let the copy emerge below the tray without crossing its progress bar.
-      const lip = shot.closest('.j-lakes')?.getBoundingClientRect().bottom ?? start.bottom;
-      place(host);
-      host.style.setProperty('--drop-lip', lip - bounds.top + 'px');
+      measureLakePrint(bounds, start, end, slot)(host);
       receiving = slot;
       // The next movie may already be playing. Release the measured
       // portrait only when its matching cell is ready for the print.

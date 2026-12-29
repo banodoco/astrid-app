@@ -1,15 +1,9 @@
 import { Box, AudioLines, Cpu, Aperture, Clapperboard } from 'lucide-react';
 import { ARRANGED_SECONDS, MIDDLE_RETIME, mixAt } from './journeyTiming';
-import type { Chapter } from './JourneyContext';
+import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 
 // A single editorial source for the left column and the pinned phone note.
 export const chapters = [
-  {
-    tag: 'Make it yours',
-    title: 'A creative tool',
-    accent: 'that adapts live.',
-    description: 'Pick a layer to see what your agent can build as you edit.',
-  },
   {
     tag: 'Generate anywhere',
     title: 'Every local model,',
@@ -21,6 +15,12 @@ export const chapters = [
     title: 'Work hands-on',
     accent: 'with your agent.',
     description: 'You trim the first shot. Astrid closes the gap and cuts to the beat.',
+  },
+  {
+    tag: 'Make it yours',
+    title: 'A creative tool',
+    accent: 'that adapts live.',
+    description: 'Pick a layer to see what your agent can build as you edit.',
   },
 ];
 // The demo climbs from the local runtime to the picture on screen.
@@ -69,14 +69,7 @@ export const layers = [
 ] as const;
 const { sourceSeconds, speed } = MIDDLE_RETIME;
 export const conversations = {
-  2: [
-    ['Animate this lake with Wan2GP.', 'Here’s a five-second clip.', 'Runtime'],
-    ['Build a tool to find downbeats.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
-    ['Mark those beats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
-    ['Show the shots and beats in 3D.', 'I added a 3D timeline to Panels.', 'Panels'],
-    ['Pulse amber beads over the lake.', 'The orbit follows your three markers in Preview.', 'Preview'],
-  ],
-  3: [
+  [GENERATE]: [
     [
       'Use Flux on my GPU for five views of the lake at dawn. Low mist, warm light.',
       'Here are five wide shots.',
@@ -89,7 +82,7 @@ export const conversations = {
       'Cloud · Wan · Wan2GP',
     ],
   ],
-  4: [
+  [EDIT]: [
     [
       'I’ll trim Light study’s first shot. Close the gap.',
       `Closed the gap. That’s ${ARRANGED_SECONDS}s of video.`,
@@ -106,12 +99,19 @@ export const conversations = {
       `${speed}× · ${mixAt(5).fade}s crossfade`,
     ],
   ],
+  [EXTEND]: [
+    ['Animate this lake with Wan2GP.', 'Here’s a five-second clip.', 'Runtime'],
+    ['Save this beat finder as a tool.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
+    ['Mark those beats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
+    ['Show the shots and beats in 3D.', 'I added a 3D timeline to Panels.', 'Panels'],
+    ['Pulse amber beads over the lake.', 'The orbit follows your three markers in Preview.', 'Preview'],
+  ],
 };
 
 // Several editing events can occur during one conversation turn.
 export function exchangeAt(chapter: Chapter, step: number) {
-  if (chapter === 2) return step;
-  if (chapter === 3) return Math.min(step, 2);
+  if (chapter === EXTEND) return step;
+  if (chapter === GENERATE) return Math.min(step, 2);
   if (step < 3) return 0;
   if (step < 5) return 1;
   return 2;

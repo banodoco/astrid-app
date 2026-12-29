@@ -196,7 +196,7 @@ test('iPad keeps the hero fitted and lets the journey scroll below it', async ({
         await expect(home).toHaveAttribute('data-audience', audience.toLowerCase());
         await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe('clip');
         await page.locator('#generate').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
-        await expect(home).toHaveAttribute('data-journey', '3');
+        await expect(home).toHaveAttribute('data-journey', '2');
         await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
         await expect(home).toHaveAttribute('data-journey', '1');
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);

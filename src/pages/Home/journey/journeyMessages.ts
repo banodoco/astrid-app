@@ -1,5 +1,5 @@
 import { stillsReady } from './journeyMotion';
-import type { Chapter } from './JourneyContext';
+import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 import { conversations, exchangeAt, layers } from './journeyScript';
 
 export type Message = {
@@ -31,22 +31,22 @@ export function delivery(
       },
       delay: null,
     };
-  if (chapter === 4 && index === 0 && step < 2)
+  if (chapter === EDIT && index === 0 && step < 2)
     return { message: { ...message, pending: 'Closing the gap' }, delay: null };
-  if (chapter === 3 && step >= 2 && step < 7)
+  if (chapter === GENERATE && step >= 2 && step < 7)
     return {
       message: { ...message, pending: 'Animating the five shots' },
       delay: null,
     };
   if (!live) return { message, delay: 0 };
-  if (chapter === 2) {
+  if (chapter === EXTEND) {
     const { pending } = layers[index];
     return {
       message: { ...message, pending },
       delay: [3480, 2310, 1700, 1900, 1550][index],
     };
   }
-  if (chapter === 3 && step < 2)
+  if (chapter === GENERATE && step < 2)
     return {
       message: {
         ...message,
@@ -54,7 +54,7 @@ export function delivery(
       },
       delay: step ? 1550 : stillsReady,
     };
-  if (chapter === 4) {
+  if (chapter === EDIT) {
     if (step === 3)
       return {
         message: { ...message, pending: 'Lining up the cuts' },

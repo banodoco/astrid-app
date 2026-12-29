@@ -16,7 +16,7 @@
   .astrid-public-site[data-journey] {
     --j-result: clamp(14px, 2.45svh, 26px);
     --j-extra: clamp(58px, 8.5svh, 96px);
-    --j-base: env(safe-area-inset-bottom, 0px);
+    --j-base: calc(env(safe-area-inset-bottom, 0px) + clamp(6px, 1.8svh, 18px));
     --j-foot: calc(clamp(210px, 28svh, 302px) + var(--j-base));
     --j-window: 100dvh;
     --j-opening: calc(var(--j-safe-top) + var(--j-extra));
@@ -71,9 +71,9 @@
     display: none;
     pointer-events: none;
   }
-  [data-journey='2'] #extend .j-page-range,
-  [data-journey='3'] #generate .j-page-range,
-  :is([data-journey='4'], [data-journey='5']) #edit .j-page-range,
+  [data-journey='2'] #generate .j-page-range,
+  [data-journey='3'] #edit .j-page-range,
+  :is([data-journey='4'], [data-journey='5']) #extend .j-page-range,
   .j-page-range.j-pocket {
     display: block;
   }

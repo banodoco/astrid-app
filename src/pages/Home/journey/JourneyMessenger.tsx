@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { ArrowUp, ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
+import { EDIT, GENERATE, EXTEND } from './JourneyContext';
 import type { Director } from './useJourneyDirector';
 import { delayFor, layerTiming, runCountdown, type Countdown } from './journeyMotion';
 import { useLayerLead } from './useExampleHandoff';
@@ -126,7 +127,7 @@ function usePromptCue(d: Director, enabled: boolean) {
   const { section, readyStep: step, active, paused, take } = d;
   const timer = useRef<Countdown | null>(null);
   const [sentFor, setSentFor] = useState<string>();
-  const hold = (section === 4 && (step === 2 || step === 4)) || (section === 3 && step < 2);
+  const hold = (section === EDIT && (step === 2 || step === 4)) || (section === GENERATE && step < 2);
   const key = enabled && hold ? [section, step, take].join('/') : null;
   useEffect(() => {
     if (!key || !hold) {
@@ -147,7 +148,7 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
   const timer = useRef<Countdown | null>(null);
   const send = useRef<Countdown | null>(null);
   const parked = d.section === 5;
-  const chapter = d.section === 5 ? 4 : d.section;
+  const chapter = d.section === 5 ? EXTEND : d.section;
   const entry = useLayerLead(d);
   const motion =
     d.playing &&
@@ -160,7 +161,7 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
       ? { message: first, delay: 0 }
       : delivery(chapter, d.readyStep + Number(early), d.playing && !d.reduced, waiting);
   const { request, reply, pending, waiting: placeholder } = message;
-  const layer = chapter === 2 && !pocket && motion && !!usualDelay;
+  const layer = chapter === EXTEND && !pocket && motion && !!usualDelay;
   const lead = layer ? entry : 0;
   // The phone's explicit suggestion already flies into the conversation.
   // Sample the window once per turn so opening history can't replay a send.
@@ -169,8 +170,8 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     open.current = expanded;
   }, [expanded]);
   const compose =
-    motion && !!pending && !placeholder && !(pocket && chapter === 2 && d.readyStep === 0 && d.sends);
-  const duration = chapter === 2 ? layerTiming.send : draftDuration(request);
+    motion && !!pending && !placeholder && !(pocket && chapter === EXTEND && d.readyStep === 0 && d.sends);
+  const duration = chapter === EXTEND ? layerTiming.send : draftDuration(request);
   const delay = early
     ? null
     : layer
@@ -605,7 +606,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
       {...(!visible ? { inert: '' } : {})}
       onFocusCapture={(event) => {
         if (d.section === 5 && event.target.matches(':focus-visible'))
-          document.getElementById('edit')?.scrollIntoView?.({ behavior: 'instant' });
+          document.getElementById('extend')?.scrollIntoView?.({ behavior: 'instant' });
       }}
     >
       <div className="j-messenger-pin">

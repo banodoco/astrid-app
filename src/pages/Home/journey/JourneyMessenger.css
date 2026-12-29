@@ -369,13 +369,13 @@
     --chat-return: calc(36px - var(--chat-height));
   }
 
-  [data-journey='2'] .j-messenger-pin {
+  [data-journey-scene='extend'] .j-messenger-pin {
     --chat-bottom: calc(50svh - var(--j-scene) * 0.46);
     --chat-return: 0px;
   }
   /* Follow the editor's right edge even on wide monitors. The launcher
      stays on its corner when the full conversation is tucked away. */
-  [data-journey]:is([data-journey='3'], [data-journey='4'], [data-journey='5']) .j-messenger-pin {
+  [data-journey]:is([data-journey-scene='generate'], [data-journey-scene='edit']) .j-messenger-pin {
     --chat-width: min(clamp(250px, 42vw - 212px, 390px), var(--j-picture-width) * 0.41);
     --chat-right: max((100% - 100vw) / 2 + 14px, max(0px, (100% - 1312px) / 2) + var(--j-inset) - 40px);
     --chat-height: calc(var(--j-scene) * var(--j-scene-chat));
@@ -387,7 +387,11 @@
     --chat-in: 7px 12px;
   }
   @media (prefers-reduced-motion: no-preference) and (height >= 520px) {
-    .astrid-public-site:is([data-journey='2'], [data-journey='3'], [data-journey='4'])
+    .astrid-public-site:is(
+        [data-journey-scene='extend'],
+        [data-journey-scene='generate'],
+        [data-journey-scene='edit']
+      )
       .j-messenger[data-visible='true'] {
       transition:
         bottom 700ms var(--j-ease),
@@ -533,65 +537,31 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* Face the work while the reply is pending. The same three dots as
-     the open thread fit above the nose, clear of the count and the rim. */
-  .j-chat-avatar[data-working] img {
-    transform: scaleX(-1);
-  }
+  /* The profile stays on the same side of the button throughout a turn.
+     Let the dots carry the typing cue, clear of both the count and rim. */
   .j-chat-avatar .j-pulse {
     position: absolute;
     top: 19%;
-    left: 25%;
+    right: 24%;
     margin: 0;
     gap: 2px;
     color: var(--j-receipt);
     pointer-events: none;
   }
-  /* Turn through the editor mink's seated pose, then look back at the
-     count. Only the sprite moves, leaving the focus ring and target fixed. */
+  /* A single, still glance acknowledges a completed reply. Keep the
+     feet grounded and the entire launcher in place throughout. */
   .j-chat-avatar[data-received] img {
-    animation: j-look-back 620ms step-end;
+    animation: j-glance 840ms step-end;
   }
-  .j-chat-avatar[data-received]::after {
-    content: '';
-    position: absolute;
-    inset: 0 2px 0 -2px;
-    scale: 1.16;
-    background: url(/astrid-mink-front.png) center / contain no-repeat;
-    image-rendering: pixelated;
-    opacity: 0;
-    pointer-events: none;
-    animation: j-mink-nod 620ms step-end;
-  }
-  .j-inbox[data-paused] .j-chat-avatar :is(img, i),
-  .j-inbox[data-paused] .j-chat-avatar::after {
+  .j-inbox[data-paused] .j-chat-avatar :is(img, i) {
     animation-play-state: paused;
   }
-  @keyframes j-look-back {
+  @keyframes j-glance {
     from {
-      opacity: 0;
+      content: url(/astrid-mink-front.png);
     }
-    86% {
-      opacity: 1;
-    }
-  }
-  @keyframes j-mink-nod {
-    from {
-      opacity: 1;
-    }
-    12% {
-      translate: 0 -2px;
-    }
-    40% {
-      translate: 0 1px;
-      background-image: url(/astrid-mink-focus.png);
-    }
-    56% {
-      translate: 0 0;
-      background-image: url(/astrid-mink-front.png);
-    }
-    86% {
-      opacity: 0;
+    to {
+      content: normal;
     }
   }
   .j-messenger {
@@ -736,7 +706,9 @@
     clip-path: inset(0 0 100% 0);
     transition: clip-path 185ms ease;
   }
-  .astrid-public-site[data-audience='agent'][data-journey='2'][data-journey-from='1'][data-journey-settled='false']
+  .astrid-public-site[data-audience='agent']:not(
+      [data-journey='1']
+    )[data-journey-from='1'][data-journey-settled='false']
     .astrid-editor-stage
     .astrid-surface.astrid-chat-surface {
     animation: j-recede 760ms linear both !important;
@@ -771,7 +743,7 @@
         translate 365ms var(--j-ease),
         opacity 55ms ease var(--j-return-wait, 0ms);
     }
-    &[data-journey='2'][data-journey-from='1'][data-journey-settled='false'] .j-messenger {
+    &:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] .j-messenger {
       .j-inbox {
         transition:
           translate 420ms var(--j-ease) var(--j-fold-time),

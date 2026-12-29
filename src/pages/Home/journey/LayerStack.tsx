@@ -4,6 +4,7 @@ import first from '../light-study-assets/first-light-thumb.webp?url';
 import middle from './passing-shapes-2s.webp?url';
 import last from '../light-study-assets/quiet-finish-thumb.webp?url';
 import { JOURNEY_DOWNBEATS, MUSIC_URL, SCORE_SECONDS, waveformPath } from './journeyTiming';
+import { EXTEND } from './JourneyContext';
 import { layers, conversations } from './journeyScript';
 import { StructureView } from './StructureView';
 import { Check, MessageCircle } from 'lucide-react';
@@ -105,7 +106,7 @@ function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
           role="tab"
           aria-controls="j-example-result"
           aria-selected={d.step === i}
-          aria-description={conversations[2][i][1]}
+          aria-description={conversations[EXTEND][i][1]}
           tabIndex={!leaving && d.step === i ? 0 : -1}
           onClick={() => d.select(i)}
           onKeyDown={(e) => {
@@ -220,7 +221,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
             {!desktop && (
               <span className="j-layer-request" aria-hidden="true">
                 <MessageCircle size={13} />
-                {conversations[2][n][0]}
+                {conversations[EXTEND][n][0]}
               </span>
             )}
           </div>
@@ -271,7 +272,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
               </div>
             </div>
           )}
-          <span className="sr-only">{conversations[2][n][1]}</span>
+          <span className="sr-only">{conversations[EXTEND][n][1]}</span>
         </div>
       </div>
       {n >= 3 &&

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { GENERATE, EDIT, EXTEND } from './JourneyContext';
 import { startTransition } from 'react';
 import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
@@ -23,6 +24,8 @@ function frame(section: Director['section'], state: Partial<Director> = {}): Dir
     select: vi.fn(),
     focusChapter: vi.fn(),
     goToChapter: vi.fn(),
+    goHome: vi.fn(),
+    prepareRequest: vi.fn(),
     moveChapter: vi.fn(),
     compareEdit: vi.fn(),
     replay: vi.fn(),
@@ -43,15 +46,15 @@ describe('changing illustrations', () => {
   });
 
   it('keeps the complete chapter names and the focused link as the page number rolls', () => {
-    const view = render(<JourneyStory director={frame(2)} />);
+    const view = render(<JourneyStory director={frame(GENERATE)} />);
     const next = view.getByRole('link', {
-      name: 'Next chapter · Generate anywhere',
+      name: 'Next chapter · Create together',
     });
     next.focus();
-    view.rerender(<JourneyStory director={frame(3)} />);
+    view.rerender(<JourneyStory director={frame(EDIT)} />);
     expect(next).toHaveFocus();
-    expect(next).toHaveAttribute('href', '#edit');
-    expect(view.container.querySelector('#generate .j-eyebrow')).toHaveTextContent('03 / Generate anywhere');
+    expect(next).toHaveAttribute('href', '#extend');
+    expect(view.container.querySelector('#generate .j-eyebrow')).toHaveTextContent('02 / Generate anywhere');
     expect(view.getByRole('heading', { name: 'Every local model, live in your editor.' })).toBeVisible();
   });
 
@@ -60,7 +63,7 @@ describe('changing illustrations', () => {
     const open = vi.fn();
     const view = render(
       <>
-        <JourneyStory director={frame(2)} />
+        <JourneyStory director={frame(EXTEND)} />
         <JourneyFinale onOpenVision={open} />
       </>,
     );
@@ -85,7 +88,7 @@ describe('changing illustrations', () => {
     const moveChapter = vi.fn();
     const view = render(
       <div onClick={(event) => event.preventDefault()}>
-        <JourneyStory director={frame(2, { moveChapter })} />
+        <JourneyStory director={frame(EXTEND, { moveChapter })} />
       </div>,
     );
     const next = view.getByRole('link', { name: /Next chapter/ });
@@ -115,7 +118,9 @@ describe('changing illustrations', () => {
 
   it('navigates the real layers upward and labels the selected example without live announcements', () => {
     const select = vi.fn();
-    const stage = (step: number) => <JourneyStage director={frame(2, { step, select, playing: false })} />;
+    const stage = (step: number) => (
+      <JourneyStage director={frame(EXTEND, { step, select, playing: false })} />
+    );
     const view = render(stage(0));
     const tabs = view.getAllByRole('tab');
     expect(tabs.map((tab) => tab.textContent)).toEqual(['Runtime', 'Agent', 'Timeline', 'Panels', 'Preview']);
@@ -141,9 +146,9 @@ describe('changing illustrations', () => {
   });
 
   it('makes the outgoing layer controls inert as soon as the chapter changes', () => {
-    const view = render(<JourneyStage director={frame(2, { step: 1, settled: true })} />);
+    const view = render(<JourneyStage director={frame(EXTEND, { step: 1, settled: true })} />);
     const beat = view.getByRole('tab', { name: 'Agent' });
-    view.rerender(<JourneyStage director={frame(3)} />);
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
     expect(beat.closest('.j-illustration')).toHaveAttribute('inert');
     expect(view.queryByRole('tab')).toBeNull();
     act(() => vi.advanceTimersByTime(725));
@@ -151,7 +156,9 @@ describe('changing illustrations', () => {
   });
 
   it('keeps the same thread while the phone returns home without a duplicate selector', () => {
-    const view = render(<JourneyStory director={frame(2, { step: 2, playing: false, settled: true })} />);
+    const view = render(
+      <JourneyStory director={frame(EXTEND, { step: 2, playing: false, settled: true })} />,
+    );
     const request = view.container.querySelector('.j-exchange:last-child .j-prompt');
     expect(request).toHaveTextContent('Mark those beats on my timeline.');
     expect(view.container.querySelector('#extend [role="tablist"]')).toBeNull();
@@ -161,7 +168,7 @@ describe('changing illustrations', () => {
   });
 
   it('keeps a minimized conversation minimized across examples and gives Escape a return target', () => {
-    const view = render(<JourneyStory director={frame(2)} />);
+    const view = render(<JourneyStory director={frame(EXTEND)} />);
     const header = view.getByRole('button', { name: 'Minimize conversation' });
     const panel = view.getByRole('log');
     panel.focus();
@@ -169,7 +176,7 @@ describe('changing illustrations', () => {
     expect(header).toHaveFocus();
     expect(header).toHaveAttribute('aria-expanded', 'false');
     expect(panel).toHaveAttribute('inert');
-    view.rerender(<JourneyStory director={frame(3)} />);
+    view.rerender(<JourneyStory director={frame(GENERATE)} />);
     expect(view.getByRole('button', { name: 'Open conversation' })).toBe(header);
     expect(header).toHaveFocus();
     fireEvent.click(header);
@@ -185,19 +192,19 @@ describe('changing illustrations', () => {
     });
 
     it('lets a tap on Timeline interrupt a queued reply with the log open', () => {
-      const { getByRole, rerender } = render(<JourneyStory director={frame(2)} />);
+      const { getByRole, rerender } = render(<JourneyStory director={frame(EXTEND)} />);
       fireEvent.click(getByRole('button', { name: 'Open conversation' }));
       act(() => {
         startTransition(() => {
           vi.advanceTimersByTime(3480);
         });
-        flushSync(() => rerender(<JourneyStory director={frame(2, { step: 2, playing: false })} />));
+        flushSync(() => rerender(<JourneyStory director={frame(EXTEND, { step: 2, playing: false })} />));
       });
       expect(getByRole('log')).toHaveTextContent('I added three markers to the edit.');
     });
 
     it('follows growing replies at the bottom, but leaves a reader in the history', () => {
-      const { getByRole, rerender } = render(<JourneyStory director={frame(2)} />);
+      const { getByRole, rerender } = render(<JourneyStory director={frame(EXTEND)} />);
       const header = getByRole('button', { name: 'Open conversation' });
       const log = getByRole('log');
       // Model native clamping and a reply that wraps onto one more line.
@@ -219,7 +226,7 @@ describe('changing illustrations', () => {
       log.scrollTop = 18;
       fireEvent.scroll(log);
       height += 90;
-      rerender(<JourneyStory director={frame(3)} />);
+      rerender(<JourneyStory director={frame(GENERATE)} />);
       expect(top).toBe(18);
       expect(header).toHaveAttribute('aria-description', '1 unread message');
       log.scrollTop = height;
@@ -231,7 +238,7 @@ describe('changing illustrations', () => {
     });
 
     it('writes out live replies only, leaving closed deliveries and reduced motion instant', () => {
-      const { getByRole, rerender } = render(<JourneyStory director={frame(2)} />);
+      const { getByRole, rerender } = render(<JourneyStory director={frame(EXTEND)} />);
       const header = getByRole('button', { name: 'Open conversation' });
       const current = () => getByRole('log').querySelector('.j-exchange[data-current=true] .j-bubble');
       fireEvent.click(header);
@@ -241,19 +248,19 @@ describe('changing illustrations', () => {
       expect(words).toHaveTextContent('Here’s a five-second clip.');
       expect(words?.children.length).toBeGreaterThan(1);
       fireEvent.click(header);
-      rerender(<JourneyStory director={frame(2, { step: 1 })} />);
+      rerender(<JourneyStory director={frame(EXTEND, { step: 1 })} />);
       act(() => vi.advanceTimersByTime(2760));
       fireEvent.click(header);
       expect(current()).toHaveTextContent('Saved Beat-sync');
       expect(current()?.querySelector('.j-reply-words')).toBeNull();
-      rerender(<JourneyStory director={frame(2, { step: 2, reduced: true })} />);
+      rerender(<JourneyStory director={frame(EXTEND, { step: 2, reduced: true })} />);
       expect(current()).toHaveTextContent('I added three markers');
       expect(current()?.querySelector('.j-reply-words')).toBeNull();
     });
 
     it('turns the minimized mink back only on a live result, even if playback ends before the print', () => {
       const scene = (readyStep: number, paused = false, reduced = false) => (
-        <JourneyStory director={frame(3, { step: 7, readyStep, playing: false, paused, reduced })} />
+        <JourneyStory director={frame(GENERATE, { step: 7, readyStep, playing: false, paused, reduced })} />
       );
       const { getByRole, container, rerender } = render(scene(6));
       const avatar = container.querySelector('.j-chat-avatar');
@@ -279,7 +286,7 @@ describe('changing illustrations', () => {
       const page = (section: Director['section'], step = 0, playing = true) => (
         <JourneyStory director={frame(section, { step, playing })} onAgentRead={read} />
       );
-      const { getByRole, container, rerender } = render(page(2));
+      const { getByRole, container, rerender } = render(page(EXTEND));
       const button = getByRole('button', { name: 'Open conversation' });
       const badge = () => container.querySelector('.j-unread')?.textContent;
       const thread = container.querySelector('.j-thread');
@@ -292,10 +299,10 @@ describe('changing illustrations', () => {
       act(() => vi.advanceTimersByTime(3480));
       expect(thread).toHaveTextContent('Here’s a five-second clip');
       expect(badge()).toBe('2');
-      rerender(page(3));
+      rerender(page(GENERATE));
       expect(badge()).toBe('3');
       act(() => vi.advanceTimersByTime(1860));
-      rerender(page(2, 1, false));
+      rerender(page(EXTEND, 1, false));
       act(() => vi.advanceTimersByTime(4000));
       expect(thread).not.toHaveTextContent('Here are five wide shots');
       expect(button).toHaveAttribute('aria-description', '4 unread messages');
@@ -307,12 +314,12 @@ describe('changing illustrations', () => {
       expect(badge()).toBeUndefined();
       expect(button).not.toHaveAttribute('aria-description');
       fireEvent.click(button);
-      rerender(page(2, 0, false));
+      rerender(page(EXTEND, 0, false));
       expect(badge()).toBeUndefined();
-      rerender(page(4, 6, false));
+      rerender(page(EDIT, 6, false));
       expect(badge()).toBe('1');
-      rerender(page(2, 1, false));
-      rerender(page(4, 6, false));
+      rerender(page(EXTEND, 1, false));
+      rerender(page(EDIT, 6, false));
       expect(badge()).toBe('1');
     });
 
@@ -359,7 +366,7 @@ describe('changing illustrations', () => {
       rerender(<Opening chapter={1} agent />);
       rerender(<Opening chapter={1} />);
       expect(launcher).toHaveTextContent('0');
-      rerender(<Opening chapter={2} />);
+      rerender(<Opening chapter={EXTEND} />);
       expect(badge()).toHaveTextContent('1');
       expect(getByRole('button', { name: 'Open conversation' })).toHaveAttribute(
         'aria-description',
@@ -373,7 +380,7 @@ describe('changing illustrations', () => {
       expect(header).not.toHaveAttribute('aria-description');
       fireEvent.keyDown(header, { key: 'Escape' });
       expect(launcher).toHaveFocus();
-      rerender(<Opening chapter={2} />);
+      rerender(<Opening chapter={EXTEND} />);
       expect(header).toHaveAttribute('aria-expanded', 'false');
       act(() => vi.advanceTimersByTime(3480));
       expect(badge()).toBeNull();
@@ -384,8 +391,8 @@ describe('changing illustrations', () => {
       const { rerender, container, getByRole } = render(<Opening chapter={1} />);
       const button = getByRole('button', { name: '1' });
       const thread = container.querySelector('.j-thread');
-      rerender(<Opening chapter={2} />);
-      rerender(<Opening chapter={3} />);
+      rerender(<Opening chapter={EXTEND} />);
+      rerender(<Opening chapter={GENERATE} />);
       expect(thread?.querySelectorAll('.j-pulse')).toHaveLength(1);
       rerender(<Opening chapter={1} />);
       expect(button).toHaveTextContent('3');
@@ -400,7 +407,7 @@ describe('changing illustrations', () => {
       expect(button).toHaveFocus();
       expect(thread).toHaveAttribute('inert');
       fireEvent.click(button);
-      rerender(<Opening chapter={3} />);
+      rerender(<Opening chapter={GENERATE} />);
       expect(header).toHaveAttribute('aria-expanded', 'true');
       act(() => vi.advanceTimersByTime(7900));
       expect(thread?.querySelectorAll('.j-exchange')).toHaveLength(3);
@@ -416,25 +423,25 @@ describe('changing illustrations', () => {
       const { rerender, container } = render(view(1));
       const badge = () => container.querySelector('.j-unread')?.textContent;
       expect(badge()).toBe('1');
-      rerender(view(2, false));
+      rerender(view(EXTEND, false));
       expect(badge()).toBe('1');
-      rerender(view(2));
+      rerender(view(EXTEND));
       expect(badge()).toBe('2');
-      rerender(view(3));
+      rerender(view(GENERATE));
       expect(badge()).toBe('3');
-      rerender(view(4));
+      rerender(view(EDIT));
       expect(badge()).toBe('4');
       const earlier = container.querySelectorAll('.j-prompt');
-      rerender(view(3));
+      rerender(view(GENERATE));
       act(() => vi.advanceTimersByTime(7900));
       expect(badge()).toBe('4');
       expect(container.querySelectorAll('.j-prompt')[2]).toBe(earlier[2]);
       expect(container.querySelector('.j-exchange[data-current=true]')).toHaveTextContent(
         'Here are five wide shots',
       );
-      rerender(view(2));
+      rerender(view(EXTEND));
       rerender(view(1));
-      rerender(view(2));
+      rerender(view(EXTEND));
       expect(badge()).toBe('4');
       expect(container.querySelectorAll('.j-exchange')).toHaveLength(4);
     });
@@ -443,40 +450,40 @@ describe('changing illustrations', () => {
       const page = (section: Director['section'], take: number, sends: number) => (
         <JourneyStory director={frame(section, { take, sends })} agentSeen />
       );
-      const { getByRole, container, rerender } = render(page(2, 0, 0));
+      const { getByRole, container, rerender } = render(page(EXTEND, 0, 0));
       const button = getByRole('button', { name: 'Open conversation' });
       expect(container.querySelector('.j-unread')).toHaveTextContent('1');
-      rerender(page(2, 1, 0));
+      rerender(page(EXTEND, 1, 0));
       expect(button).toHaveAttribute('aria-expanded', 'false');
       rerender(page(1, 1, 0));
-      rerender(page(2, 2, 1));
+      rerender(page(EXTEND, 2, 1));
       expect(button).toHaveAttribute('aria-expanded', 'true');
       fireEvent.click(button);
       rerender(page(1, 2, 1));
-      rerender(page(2, 3, 1));
+      rerender(page(EXTEND, 3, 1));
       expect(button).toHaveAttribute('aria-expanded', 'false');
-      rerender(page(2, 4, 2));
+      rerender(page(EXTEND, 4, 2));
       expect(button).toHaveAttribute('aria-expanded', 'true');
     });
 
-    it('keeps a pending edit parked in Vision and does not invent an unread edit on direct entry', () => {
+    it('keeps a pending layer parked in Vision and does not invent an unread message on direct entry', () => {
       const page = (section: Director['section']) => (
-        <JourneyStory director={frame(section, { step: section === 5 ? 6 : 3 })} agentSeen />
+        <JourneyStory director={frame(section, { step: section === 5 ? 4 : 3 })} agentSeen />
       );
       const { container, rerender } = render(page(5));
       const unread = () => container.querySelector('.j-unread');
       expect(unread()).toBeNull();
       expect(container.querySelectorAll('.j-exchange')).toHaveLength(1);
-      rerender(page(4));
-      act(() => vi.advanceTimersByTime(1900));
+      rerender(page(EXTEND));
+      act(() => vi.advanceTimersByTime(1800));
       rerender(page(5));
       act(() => vi.advanceTimersByTime(5000));
       expect(unread()).toHaveTextContent('1');
-      rerender(page(4));
+      rerender(page(EXTEND));
       act(() => vi.advanceTimersByTime(99));
-      expect(container.querySelector('.j-thread')).toHaveTextContent('Lining up the cuts');
+      expect(container.querySelector('.j-thread')).toHaveTextContent('Building the view');
       act(() => vi.advanceTimersByTime(1));
-      expect(container.querySelector('.j-thread')).toHaveTextContent('Every cut lands on a beat');
+      expect(container.querySelector('.j-thread')).toHaveTextContent('I added a 3D timeline to Panels');
       expect(unread()).toHaveTextContent('1');
     });
 
@@ -488,7 +495,7 @@ describe('changing illustrations', () => {
           media.matches = matches;
           media.dispatchEvent(new Event('change'));
         });
-      const { getByRole } = render(<JourneyStory director={frame(2)} />);
+      const { getByRole } = render(<JourneyStory director={frame(EXTEND)} />);
       const header = getByRole('button', { name: 'Open conversation' });
       resize(false);
       expect(header).toHaveAttribute('aria-expanded', 'true');
@@ -511,7 +518,7 @@ describe('changing illustrations', () => {
         vi.advanceTimersByTime(ms);
       });
     const stack = (step: number, extra: Partial<Director> = {}) => (
-      <JourneyStage director={frame(2, { step, settled: true, ...extra })} />
+      <JourneyStage director={frame(EXTEND, { step, settled: true, ...extra })} />
     );
     beforeEach(() => {
       const old = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
@@ -528,7 +535,7 @@ describe('changing illustrations', () => {
 
     it('sends the Beat-sync prompt before the cuts and waits for them before replying', () => {
       const edit = (step: number, paused = false) => (
-        <JourneyStory director={frame(4, { step, paused, settled: true })} />
+        <JourneyStory director={frame(EDIT, { step, paused, settled: true })} />
       );
       const view = render(edit(2));
       const current = () => view.container.querySelector('.j-exchange[data-current=true]');
@@ -645,32 +652,32 @@ describe('changing illustrations', () => {
     const view = (chapter: Director['section'], step = 0) => (
       <JourneyStory director={frame(chapter, { step })} />
     );
-    const { container, rerender } = render(view(2));
+    const { container, rerender } = render(view(EXTEND));
     const thread = container.querySelector('.j-thread');
     const prompts = () => [...container.querySelectorAll('.j-thread .j-prompt')].map((e) => e.textContent);
     expect(prompts()).toHaveLength(2);
-    expect(thread).not.toHaveTextContent('Build a tool to find downbeats.');
+    expect(thread).not.toHaveTextContent('Save this beat finder as a tool.');
     act(() => vi.advanceTimersByTime(3480));
     const first = thread?.querySelector('.j-exchange:last-child');
-    rerender(view(3));
+    rerender(view(GENERATE));
     expect(container.querySelector('.j-thread')).toBe(thread);
     expect(first?.isConnected).toBe(true);
     expect(prompts()).toHaveLength(3);
     expect(thread).not.toHaveTextContent('Here are five wide shots.');
-    rerender(view(4));
+    rerender(view(EDIT));
     act(() => vi.advanceTimersByTime(6000));
     expect(thread).not.toHaveTextContent('Here are five wide shots.');
     expect(thread).toHaveTextContent('Use Flux');
     expect(thread?.querySelectorAll('.j-pulse')).toHaveLength(1);
     expect(thread).toHaveTextContent('Close the gap');
-    rerender(view(2, 1));
+    rerender(view(EXTEND, 1));
     expect(thread).toHaveTextContent('Close the gap');
     expect(prompts()).toHaveLength(5);
     expect(new Set(prompts()).size).toBe(5);
   });
 
   it('keeps the same request through retry and waits for the editor before starting the reply clock', () => {
-    const d = frame(2);
+    const d = frame(EXTEND);
     const retry = vi.fn();
     const screen = render(<JourneyStory director={d} ready={false} />);
     const thread = screen.container.querySelector('.j-thread')!;
@@ -693,7 +700,7 @@ describe('changing illustrations', () => {
   it('preserves the reply clock when the page is hidden and settles manual choices immediately', () => {
     const view = (step: number, active: boolean) => (
       <JourneyStory
-        director={frame(2, {
+        director={frame(EXTEND, {
           step,
           active,
           paused: !active,
@@ -718,7 +725,7 @@ describe('changing illustrations', () => {
   });
 
   it('holds the original request until the cut closes, then waits for all three beats', () => {
-    const view = (step: number) => <JourneyStory director={frame(4, { step, settled: true })} />;
+    const view = (step: number) => <JourneyStory director={frame(EDIT, { step, settled: true })} />;
     const { container, rerender } = render(view(0));
     const thread = container.querySelector('.j-thread');
     const request = container.querySelector('.j-exchange:last-child .j-prompt');
@@ -738,7 +745,7 @@ describe('changing illustrations', () => {
   });
 
   it('makes the retime legible alongside the speed on the timeline', () => {
-    const director = frame(4, { step: 5, settled: true });
+    const director = frame(EDIT, { step: 5, settled: true });
     const { container } = render(
       <>
         <JourneyStory director={director} />
@@ -755,7 +762,7 @@ describe('changing illustrations', () => {
 
   it('names Astrid during Beat-sync and waits until all three cuts land before crediting the result', () => {
     const stage = (step: number, paused = false, take = 0) => (
-      <JourneyStage director={frame(4, { step, settled: true, paused, take })} />
+      <JourneyStage director={frame(EDIT, { step, settled: true, paused, take })} />
     );
     const { container, rerender } = render(stage(2));
     const note = () => container.querySelector('.j-caption .j-pocket');
@@ -773,11 +780,11 @@ describe('changing illustrations', () => {
     rerender(stage(6));
     rerender(stage(0, false, 1));
     act(() => vi.advanceTimersByTime(2000));
-    expect(note()).toHaveTextContent('alternate takes');
+    expect(note()).toHaveTextContent('5 lake shots in Source');
   });
 
   it('restarts the entrance gesture on a second Replay during the opening hold', () => {
-    const take = (take: number) => <JourneyStage director={frame(4, { take, settled: true })} />;
+    const take = (take: number) => <JourneyStage director={frame(EDIT, { take, settled: true })} />;
     const { container, rerender } = render(take(1));
     const pointer = container.querySelector('.j-pointer');
     const panel = container.querySelector('.j-edit');
@@ -790,7 +797,7 @@ describe('changing illustrations', () => {
   it('holds the human decision and last reply when the edit settles', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     const scene = (step: number) => {
-      const d = frame(4, { step, settled: true });
+      const d = frame(EDIT, { step, settled: true });
       return (
         <>
           <JourneyStory director={d} />
@@ -823,47 +830,47 @@ describe('changing illustrations', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
-    const view = render(<JourneyStage director={frame(3, { settled: true, step: 7 })} />);
+    const view = render(<JourneyStage director={frame(GENERATE, { settled: true, step: 7 })} />);
     const tray = view.container.querySelector('.j-tray');
     expect(tray?.querySelector('video')).toBeTruthy();
-    view.rerender(<JourneyStage director={frame(4)} />);
+    view.rerender(<JourneyStage director={frame(EDIT)} />);
     expect(view.container.querySelector('.j-edit')).toBeTruthy();
     expect(view.container.querySelector('[data-leaving=true] .j-tray')).toBe(tray);
     expect(pause).toHaveBeenCalled();
     expect(view.container.querySelector('video')).toBeNull();
     act(() => vi.advanceTimersByTime(390));
     expect(tray?.isConnected).toBe(true);
-    act(() => vi.advanceTimersByTime(340));
+    act(() => vi.advanceTimersByTime(670));
     expect(tray?.isConnected).toBe(false);
   });
 
-  it('lets the last edit scroll out with the page, then returns to the same panels', () => {
-    const view = render(<JourneyStage director={frame(4, { step: 6, settled: true })} />);
-    const history = view.container.querySelector('.j-caption');
-    view.rerender(<JourneyStage director={frame(5, { step: 6, settled: true })} />);
+  it('lets the last layer scroll out with the page, then returns to the same panels', () => {
+    const view = render(<JourneyStage director={frame(EXTEND, { step: 4, settled: true })} />);
+    const stack = view.container.querySelector('.j-stack');
+    view.rerender(<JourneyStage director={frame(5, { step: 4, settled: true })} />);
     act(() => vi.advanceTimersByTime(6000));
-    expect(history?.isConnected).toBe(true);
-    view.rerender(<JourneyStage director={frame(4, { step: 6, playing: false })} />);
-    expect(view.container.querySelector('.j-caption')).toBe(history);
+    expect(stack?.isConnected).toBe(true);
+    view.rerender(<JourneyStage director={frame(EXTEND, { step: 4, playing: false })} />);
+    expect(view.container.querySelector('.j-stack')).toBe(stack);
   });
 
   it('cancels the exit on reversal and skips intermediate scenes during a flick', () => {
-    const view = render(<JourneyStage director={frame(2, { settled: true, step: 1 })} />);
+    const view = render(<JourneyStage director={frame(EXTEND, { settled: true, step: 1 })} />);
     const stack = view.container.querySelector('.j-stack');
     expect(stack).toBeTruthy();
-    view.rerender(<JourneyStage director={frame(3)} />);
-    view.rerender(<JourneyStage director={frame(2, { step: 2 })} />);
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
+    view.rerender(<JourneyStage director={frame(EXTEND, { step: 2 })} />);
     act(() => vi.advanceTimersByTime(300));
     expect(view.container.querySelector('.j-stack')).toBe(stack);
     expect(view.container.querySelector('.j-tray')).toBeNull();
-    view.rerender(<JourneyStage director={frame(4)} />);
+    view.rerender(<JourneyStage director={frame(EDIT)} />);
     expect(view.container.querySelector('[data-leaving=true]')).toBeNull();
   });
 
   it('switches immediately with reduced motion or paused playback', () => {
     for (const setting of [{ reduced: true }, { paused: true }]) {
-      const view = render(<JourneyStage director={frame(2, { settled: true, step: 1 })} />);
-      view.rerender(<JourneyStage director={frame(3, setting)} />);
+      const view = render(<JourneyStage director={frame(EXTEND, { settled: true, step: 1 })} />);
+      view.rerender(<JourneyStage director={frame(GENERATE, setting)} />);
       expect(view.container.querySelector('.j-stack')).toBeNull();
       expect(view.container.querySelector('.j-tray')).toBeTruthy();
       view.unmount();
@@ -872,10 +879,43 @@ describe('changing illustrations', () => {
 });
 
 describe('lake playback', () => {
+  it.each([0, 2, 5])('moves all five pictures to their own Source cells after %i arrivals', (landed) => {
+    const scene = (d: Director) => (
+      <div className="astrid-public-site">
+        <div className="astrid-timeline-surface">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div data-action-id={`lake-0${i}`} key={i} />
+          ))}
+        </div>
+        <JourneyStage director={d} />
+      </div>
+    );
+    const { container, rerender } = render(
+      scene(frame(GENERATE, { settled: true, step: landed ? landed + 2 : 0 })),
+    );
+    const cells = [...container.querySelectorAll<HTMLElement>('[data-action-id]')];
+    cells.forEach((cell, i) => {
+      cell.style.setProperty('--j-shot', `url(lake-0${i + 1}.webp)`);
+      vi.spyOn(cell, 'getBoundingClientRect').mockReturnValue(new DOMRect(80 + 60 * i, 250, 60, 36));
+      const image = container.querySelector(`[data-shot="${i + 1}"] .j-image`)!;
+      vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(100 * i, 10, 90, 50));
+    });
+    rerender(scene(frame(EDIT)));
+    const prints = container.querySelectorAll<HTMLElement>('.j-source-prints[data-ready] i');
+    expect(prints).toHaveLength(5);
+    prints.forEach((print, i) => {
+      expect(print.style.getPropertyValue('--j-shot')).toContain(`lake-0${i + 1}.webp`);
+      expect(parseFloat(print.style.getPropertyValue('--drop-x'))).toBeCloseTo(40 * i - 65);
+      expect(cells[i]).toHaveAttribute('data-source-arrival', i < landed ? 'held' : 'new');
+    });
+    fireEvent(window, new Event('resize'));
+    expect(container.querySelector('[data-source-arrival]')).toBeNull();
+  });
+
   const request = vi.fn<typeof fetch>();
   const release = vi.fn();
   const create = vi.fn();
-  const ready = frame(3, { settled: true, step: 7 });
+  const ready = frame(GENERATE, { settled: true, step: 7 });
 
   beforeEach(() => {
     release.mockReset();
@@ -900,7 +940,7 @@ describe('lake playback', () => {
   });
 
   it('counts completed denoises once, then reuses the same track for Source arrivals', () => {
-    const scene = (step: number, take = 0) => <JourneyStage director={frame(3, { step, take })} />;
+    const scene = (step: number, take = 0) => <JourneyStage director={frame(GENERATE, { step, take })} />;
     const { container, rerender } = render(scene(0));
     const track = container.querySelector('[role=progressbar]');
     const counter = container.querySelector('.j-render-count');
@@ -945,7 +985,7 @@ describe('lake playback', () => {
 
   it('shows complete stills immediately with reduced motion or on a static visit', () => {
     for (const setting of [{ reduced: true }, { playing: false }]) {
-      const { container, unmount } = render(<JourneyStage director={frame(3, setting)} />);
+      const { container, unmount } = render(<JourneyStage director={frame(GENERATE, setting)} />);
       expect(container.querySelector('.j-lakes')).toHaveAttribute('data-generating', 'false');
       expect(container.querySelector('.j-grain')).toBeNull();
       expect(container.querySelector('.j-render-count')).toHaveTextContent('5/5');
@@ -957,15 +997,12 @@ describe('lake playback', () => {
     const scene = (step: number) => (
       <div className="astrid-public-site">
         <div className="astrid-timeline-surface" />
-        <JourneyStage director={frame(3, { settled: true, step, readyStep: 2 })} />
+        <JourneyStage director={frame(GENERATE, { settled: true, step, readyStep: 2 })} />
       </div>
     );
     const { container, rerender } = render(scene(2));
     const image = container.querySelector('[data-shot="1"] .j-image')!;
     vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 40, 45, 80));
-    vi.spyOn(image.closest('.j-lakes')!, 'getBoundingClientRect').mockReturnValue(
-      new DOMRect(10, 30, 260, 120),
-    );
     rerender(scene(3));
     const carrier = container.querySelector<HTMLElement>('.j-delivery')!;
     expect(carrier).not.toHaveAttribute('data-ready');
@@ -982,7 +1019,6 @@ describe('lake playback', () => {
     expect(number('height') - 2 * number('trim')).toBeCloseTo(30);
     expect(number('x')).toBeCloseTo(-67.5);
     expect(number('y')).toBeCloseTo(-125);
-    expect(number('lip')).toBeCloseTo(150);
     expect(carrier.style.getPropertyValue('--j-shot')).toContain('lake-01-wide.webp');
     expect(carrier.style.getPropertyValue('--j-lake-preview')).toContain('01.webp');
     expect(image).toHaveAttribute('data-journey-sending');
@@ -995,7 +1031,7 @@ describe('lake playback', () => {
 
   it('waits for the last source before marking it ready in the tray and the reply', () => {
     const scene = (readyStep: number) => {
-      const d = frame(3, { settled: true, playing: false, step: 7, readyStep });
+      const d = frame(GENERATE, { settled: true, playing: false, step: 7, readyStep });
       return (
         <>
           <JourneyStage director={d} />
@@ -1027,7 +1063,7 @@ describe('lake playback', () => {
   });
 
   it('only retries a missing still on replay or return, then reuses the recovered image', () => {
-    const view = render(<JourneyStage director={frame(3)} />);
+    const view = render(<JourneyStage director={frame(GENERATE)} />);
     const stills = () => [
       ...view.container.querySelectorAll<HTMLImageElement>('.j-image img:not(.j-shot-mink)'),
     ];
@@ -1037,26 +1073,26 @@ describe('lake playback', () => {
 
     const portrait = stills()[1];
     fireEvent.error(portrait);
-    view.rerender(<JourneyStage director={frame(3, { step: 1, paused: true })} />);
+    view.rerender(<JourneyStage director={frame(GENERATE, { step: 1, paused: true })} />);
     expect(portrait.hidden).toBe(true);
     expect(urls()).toEqual(original);
 
-    const replay = frame(3, { take: 1 });
+    const replay = frame(GENERATE, { take: 1 });
     view.rerender(<JourneyStage director={replay} />);
     const first = original[1] + '?retry=1';
     expect(urls()).toEqual(original.map((url, i) => (i === 1 ? first : url)));
     expect(stills()[1].hidden).toBe(false);
 
     fireEvent.error(stills()[1]);
-    view.rerender(<JourneyStage director={frame(4, { reduced: true })} />);
+    view.rerender(<JourneyStage director={frame(EDIT, { reduced: true })} />);
     view.rerender(<JourneyStage director={replay} />);
     const recovered = original[1] + '?retry=2';
     expect(stills()[1].src).toBe(recovered);
     fireEvent.load(stills()[1]);
-    view.rerender(<JourneyStage director={frame(3, { take: 2 })} />);
+    view.rerender(<JourneyStage director={frame(GENERATE, { take: 2 })} />);
     expect(urls()).toEqual(original.map((url, i) => (i === 1 ? recovered : url)));
 
-    view.rerender(<JourneyStage key="new visit" director={frame(3)} />);
+    view.rerender(<JourneyStage key="new visit" director={frame(GENERATE)} />);
     expect(urls()).toEqual(original);
   });
 
@@ -1074,7 +1110,7 @@ describe('lake playback', () => {
     );
     expect(create).toHaveBeenCalledTimes(5);
     expect(release).not.toHaveBeenCalled();
-    view.rerender(<JourneyStage director={frame(4)} />);
+    view.rerender(<JourneyStage director={frame(EDIT)} />);
     expect(release.mock.calls.flat()).toEqual(create.mock.results.map((r) => r.value));
     expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });

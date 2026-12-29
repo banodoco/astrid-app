@@ -1,4 +1,4 @@
-import type { Chapter } from './journey/JourneyContext';
+import { GENERATE, EDIT, EXTEND, type Chapter } from './journey/JourneyContext';
 import type { PublicAstridAudience } from './publicAstridMotion';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journey/journeyTiming';
 import sunrise from './journey/lake-previews/01.webp?url';
@@ -68,9 +68,9 @@ export function PublicAstridCalloutPreview({ chapter, audience }: { chapter: Cha
   const agent = audience === 'agent';
   return (
     <div className="astrid-callout-preview" aria-hidden="true">
-      {chapter === 2 && (agent ? <Score marked /> : <AmberOrbit />)}
-      {chapter === 3 && <LakePrints />}
-      {chapter === 4 && <Edit sync={agent} />}
+      {chapter === EXTEND && (agent ? <Score marked /> : <AmberOrbit />)}
+      {chapter === GENERATE && <LakePrints />}
+      {chapter === EDIT && <Edit sync={agent} />}
     </div>
   );
 }

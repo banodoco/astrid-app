@@ -25,6 +25,22 @@ export function beatCuts(host: HTMLElement) {
   let scale: string | undefined;
   let started = false;
   const moves: Animation[] = [];
+  // CSS can pause the scissors in a different frame from the Web
+  // Animations that resize the three clips. Seek all three to the
+  // held gesture, even if a pending first paint resolves after Pause.
+  function pause() {
+    if (!moves.length) return;
+    const snip = host.querySelector('.j-snip')?.getAnimations()[0];
+    function hold() {
+      if (host.dataset.paused !== 'true' || snip?.currentTime == null) return;
+      for (const move of moves) {
+        move.pause();
+        move.currentTime = snip.currentTime;
+      }
+    }
+    hold();
+    if (snip?.pending) void snip.ready.then(hold, () => {});
+  }
   function cancel() {
     for (const move of moves) move.cancel();
     moves.length = 0;
@@ -52,12 +68,9 @@ export function beatCuts(host: HTMLElement) {
     const initial = before;
     clips.forEach((clip, i) => {
       const move = clip.animate(cutFrames(initial, edges, i), duration);
-      if (host.dataset.paused === 'true') {
-        move.currentTime = elapsed;
-        move.pause();
-      }
       moves.push(move);
     });
+    if (host.dataset.paused === 'true') return pause();
 
     // A currentTime seek alone still waits for the browser to start the
     // pending animation. Use the actual gesture origin on the document clock.
@@ -72,5 +85,5 @@ export function beatCuts(host: HTMLElement) {
   function resume() {
     for (const move of moves) if (move.playState === 'paused') move.play();
   }
-  return { update, resume, cancel };
+  return { update, pause, resume, cancel };
 }

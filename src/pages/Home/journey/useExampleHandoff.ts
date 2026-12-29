@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
+import { EXTEND } from './JourneyContext';
 import { type Countdown, runCountdown, layerTiming } from './journeyMotion';
 import type { Director } from './useJourneyDirector';
 
@@ -11,7 +12,7 @@ export function useLayerLead(d: Director) {
   const delay =
     previous.current?.cue === cue
       ? previous.current.delay
-      : d.section === 2 && !d.settled && d.playing
+      : d.section === EXTEND && !d.settled && d.playing
         ? layerTiming.entry
         : 0;
   useLayoutEffect(() => {
@@ -128,22 +129,29 @@ export function measureLakePrint(bounds: DOMRect, start: DOMRect, end: DOMRect, 
       host.style.setProperty('--drop-' + name, value + 'px');
     }
     host.style.setProperty('--drop-scale', String(scale));
-    host.style.setProperty('--drop-tilt', Math.sign(values.x) * -3 + 'deg');
+    host.style.setProperty('--drop-tilt', Math.sign(values.x) * -2 + 'deg');
   };
 }
 
-// The editor publishes all five selects on entry to Edit, even when the
-// visitor scrolled before generation finished. Move just the outstanding
-// prints. Cells that already received their print keep it throughout.
+// The tray closes on entry to Edit. Transfer all five apertures to the
+// actual Source cells, including the ones already filled while rendering.
 export function useSourceHandoff(landed: number) {
   const carrier = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = carrier.current;
     const timeline = host?.closest('.astrid-public-site')?.querySelector('.astrid-timeline-surface');
     if (!host || !timeline) return;
-    const started = performance.now();
-    const images = Array.from(host.parentElement!.querySelectorAll<HTMLElement>('.j-shot .j-image'));
+    // Measure against the paint clock. Reading layout on a busy first
+    // visit must not consume the flight before a frame can be displayed.
+    const now = () => Number(document.timeline?.currentTime ?? 0);
+    const started = now();
     const prints = Array.from(host.querySelectorAll('i'));
+    const images = prints
+      .map((print) =>
+        host.parentElement!.querySelector<HTMLElement>(`[data-shot="${print.dataset.print}"] .j-image`),
+      )
+      .filter((image): image is HTMLElement => !!image);
+    if (!images.length || images.length !== prints.length) return;
     const observer = new MutationObserver(place);
     let frame = 0;
     let cells: HTMLElement[] = [];
@@ -159,57 +167,64 @@ export function useSourceHandoff(landed: number) {
     }
     function place() {
       if (!host || !timeline) return;
-      const slots = images.map((_, i) =>
-        timeline.querySelector<HTMLElement>(`[${ACTION_ID_ATTR}="lake-0${i + 1}"]`),
+      const slots = prints.map((print) =>
+        timeline.querySelector<HTMLElement>(`[${ACTION_ID_ATTR}="lake-0${print.dataset.print}"]`),
       );
       if (!slots.every((slot): slot is HTMLElement => !!slot)) return;
       observer.disconnect();
       const bounds = host.getBoundingClientRect();
       const ends = slots.map((slot) => slot.getBoundingClientRect());
       const starts = images.map((image) => image.getBoundingClientRect());
-      if ([...starts, ...ends].some((box) => !box.width || !box.height)) return;
-      const setPrint = prints.map((_, i) =>
-        measureLakePrint(bounds, starts[landed + i], ends[landed + i], slots[landed + i]),
-      );
-      // The new snapshot may arrive a few frames after the chapter cue.
-      // Fit the stagger and the final landing inside the 720ms retirement.
-      const remaining = Math.max(0, 680 - (performance.now() - started));
-      const flight = 435;
-      const stagger = 52;
+      if ([...starts, ...ends].some((box) => !box.width || !box.height)) {
+        // The freshly mounted editor can publish the nodes one frame
+        // before it fits their widths. Retry until the stage retires.
+        frame = requestAnimationFrame(place);
+        return;
+      }
+      const setPrint = prints.map((_, i) => measureLakePrint(bounds, starts[i], ends[i], slots[i]));
+      // The editor may publish a few frames after the cue. Leave an
+      // extra beat for the last cell to open before the tray unmounts.
+      const remaining = Math.max(220, 990 - (now() - started));
+      const flight = 640;
+      const stagger = 80;
       const rate = Math.min(1, remaining / (flight + stagger * (prints.length - 1)));
       cells = slots;
-      cells.forEach((cell, i) => {
-        cell.dataset.sourceArrival = i < landed ? 'held' : 'new';
-        const arrival = i < landed ? i * 87 : (flight - 25 + (i - landed) * stagger) * rate;
-        cell.style.setProperty('--arrival', arrival + 'ms');
-      });
       host.style.setProperty('--flight', flight * rate + 'ms');
       prints.forEach((print, i) => {
+        const launch = i * stagger * rate;
+        cells[i].dataset.sourceArrival = i < landed ? 'held' : 'new';
+        cells[i].style.setProperty('--arrival', launch + (flight - 20) * rate + 'ms');
         setPrint[i](print);
-        print.style.setProperty('--launch', i * stagger * rate + 'ms');
+        print.style.setProperty('--launch', launch + 'ms');
+        print.style.setProperty('--drop-span', ends[i].left - ends[0].left + 'px');
       });
       host.dataset.ready = 'true';
 
-      // The desktop row is stationary. On phones the real Source row
-      // expands upward as the prints travel. Follow its single transform,
-      // without querying five moving endpoints on every frame.
-      if (prints.length && window.innerWidth < 1100) {
+      // On phones the row grows upwards. Adjust only the destination
+      // keyframe, so pictures waiting to lift stay registered in the tray.
+      // The five clips have the same size and share one row transform.
+      if (window.innerWidth < 1100) {
         const first = slots[0];
         const origin = ends[0];
+        const master = Math.max(origin.width, (origin.height * 16) / 9);
         const follow = () => {
           const row = first.getBoundingClientRect();
-          const stage = host.parentElement!.getBoundingClientRect();
-          const sx = row.width / origin.width;
-          const sy = row.height / origin.height;
-          const x = row.left - stage.left - (origin.left - bounds.left) * sx;
-          const y = row.top - stage.top - (origin.top - bounds.top) * sy;
-          host.style.transform = `translate(${x}px,${y}px) scale(${sx},${sy})`;
+          const stage = host.getBoundingClientRect();
+          if (!row.width || !row.height) return release();
+          const x = row.left - stage.left - (origin.left - bounds.left) + (row.width - origin.width) / 2;
+          const y = row.top - stage.top - (origin.top - bounds.top) + (row.height - origin.height) / 2;
+          const fit = Math.max(row.width, (row.height * 16) / 9) / master;
+          host.style.setProperty('--row-x', x + 'px');
+          host.style.setProperty('--row-y', y + 'px');
+          host.style.setProperty('--row-spread', String(row.width / origin.width - 1));
+          host.style.setProperty('--row-scale', String(fit));
+          host.style.setProperty('--row-edge', (master - row.width / fit) / 2 + 'px');
+          host.style.setProperty('--row-trim', ((master * 9) / 16 - row.height / fit) / 2 + 'px');
           frame = requestAnimationFrame(follow);
         };
         frame = requestAnimationFrame(follow);
       }
     }
-    if (!images.length) return;
     observer.observe(timeline, { childList: true, subtree: true });
     window.addEventListener('resize', release);
     place();

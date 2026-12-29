@@ -326,6 +326,9 @@ describe('chapter playback time', () => {
       advance(32);
       expect(view.result.current.section).toBe(EXTEND);
       act(() => view.result.current.moveChapter(-1));
+      expect(view.result.current.section).toBe(EDIT);
+      expect(scroll).not.toHaveBeenCalled();
+      advance(16);
       expect(window.scrollY).toBe(1200);
       // On Chromium the compositor applies small deltas, then resumes
       // the old snap trajectory even after reporting scrollend.
@@ -1027,7 +1030,7 @@ describe('chapter playback time', () => {
       return view;
     }
 
-    it('keeps Beat-sync selected until a requested replay shows all five layers once', () => {
+    it('keeps Color picker selected until a requested replay shows all five layers once', () => {
       const view = open(2200, false);
       act(() => view.result.current.select(1));
       view.rerender({ active: true, reduced: true });

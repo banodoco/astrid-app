@@ -233,8 +233,9 @@ export function initMobilePlanet(
     if (!drag || drag.id !== event.pointerId) return;
     const dx = event.clientX - drag.x;
     if (!drag.active) {
-      if (Math.abs(dx) < 6) return;
-      if (Math.abs(dx) < Math.abs(event.clientY - drag.y)) { drag = null; return; }
+      const dy = event.clientY - drag.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
+      if (Math.abs(dx) < Math.abs(dy)) { drag = null; return; }
       drag.active = true;
     }
     const delta = -dx * 155 * 2.8 / (15 * canvas.clientHeight);
@@ -245,6 +246,17 @@ export function initMobilePlanet(
     drag.time = event.timeStamp;
     schedule();
   };
+  // Pointer capture keeps events on the canvas, but it doesn't stop Safari
+  // claiming a later, more vertical move for native scrolling. Once turning,
+  // cancel only the one-finger pan. A vertical start and pinch stay native.
+  canvas.addEventListener('touchmove', event => {
+    if (drag?.active && event.touches.length === 1 && event.cancelable) event.preventDefault();
+  }, { passive: false, signal: request.signal });
+  canvas.addEventListener('touchstart', event => {
+    if (event.touches.length < 2) return;
+    drag = null;
+    pending = speed = 0;
+  }, { passive: true, signal: request.signal });
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
     if (!drag || event.pointerId !== drag.id) return;
     if (event.type !== 'pointerup' || event.timeStamp - drag.time > 85) speed = 0;

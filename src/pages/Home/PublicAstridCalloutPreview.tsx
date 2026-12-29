@@ -1,3 +1,4 @@
+import { shotPalettes } from './journey/shotPalettes';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './journey/JourneyContext';
 import type { PublicAstridAudience } from './publicAstridMotion';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journey/journeyTiming';
@@ -47,6 +48,27 @@ function Score({ marked }: { marked: boolean }) {
   );
 }
 
+// Keep the preview in register with the same five samples as the Agent tool.
+function LakePalette() {
+  const { samples } = shotPalettes[0];
+  return (
+    <div className="astrid-callout-palette">
+      <div>
+        <img src={sunrise} alt="" />
+        {samples.map(({ x, y, color }, i) => (
+          <i
+            key={color}
+            style={{ left: x * 100 + '%', top: y * 100 + '%', animationDelay: i * 165 + 'ms' }}
+          />
+        ))}
+      </div>
+      {samples.map(({ color }, i) => (
+        <b key={color} style={{ backgroundColor: color, animationDelay: 90 + i * 165 + 'ms' }} />
+      ))}
+    </div>
+  );
+}
+
 function Edit({ sync }: { sync: boolean }) {
   return (
     <div className="astrid-callout-edit" data-sync={sync}>
@@ -62,7 +84,7 @@ export function PublicAstridCalloutPreview({ chapter, audience }: { chapter: Cha
   const agent = audience === 'agent';
   return (
     <div className="astrid-callout-preview" aria-hidden="true">
-      {chapter === EXTEND && (agent ? <Score marked /> : <AmberOrbit />)}
+      {chapter === EXTEND && (agent ? <LakePalette /> : <AmberOrbit />)}
       {chapter === GENERATE && <LakePrints />}
       {chapter === EDIT && <Edit sync={agent} />}
     </div>

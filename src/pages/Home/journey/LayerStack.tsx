@@ -1,8 +1,10 @@
-import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming';
 import { EXTEND } from './JourneyContext';
 import { layers, conversations } from './journeyScript';
+import { BeatTimeline } from './BeatExamples';
+import { ColorTool } from './ColorTool';
 import { StructureView } from './StructureView';
 import { Check, MessageCircle } from 'lucide-react';
 import { RuntimeJob, RuntimePlate } from './RuntimeDemo';
@@ -33,24 +35,6 @@ function BeatTimes() {
   );
 }
 
-// Each detected marker rolls the previous reading out of the register.
-// The final count is also the static view for direct selection.
-function ScanTrack() {
-  return (
-    <div className="j-scan-track">
-      Lake at dawn
-      <div>
-        {JOURNEY_DOWNBEATS.map((beat, n) => (
-          <span key={beat} style={{ '--second': beat } as CSSProperties}>
-            {n ? n + (n === 1 ? ' downbeat' : ' downbeats') : SCORE_SECONDS + ' s'}
-          </span>
-        ))}
-        <span>{JOURNEY_DOWNBEATS.length} downbeats</span>
-      </div>
-    </div>
-  );
-}
-
 // Keep the same signal under the cut strip and the orbit rig. The beat
 // markers are independent of clip boundaries until the later edit.
 const score = waveformPath({
@@ -61,16 +45,9 @@ const score = waveformPath({
   amplitude: 27,
 });
 
-function Markers({ clips = false }: { clips?: boolean }) {
+function Markers() {
   return (
-    <div className={clips ? 'j-strip' : 'j-orbit-score'}>
-      {clips && (
-        <div>
-          {[1, 2, 3, 4, 5].map((i) => (
-            <img src={`/astrid/journey/lake-0${i}-wide.webp`} alt="" key={i} />
-          ))}
-        </div>
-      )}
+    <div className="j-orbit-score">
       <svg viewBox="0 0 280 72" preserveAspectRatio="none">
         <path d={score} stroke="currentColor" strokeWidth="1.8" />
       </svg>
@@ -86,7 +63,7 @@ function Markers({ clips = false }: { clips?: boolean }) {
           }
         />
       ))}
-      {!clips && <span className="j-orbit-cursor" />}
+      <span className="j-orbit-cursor" />
     </div>
   );
 }
@@ -130,7 +107,7 @@ function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
   );
 }
 
-export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boolean; waveform: ReactNode }) {
+export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   const { host, step: n, take, withdrawing } = useExampleHandoff(d, leaving);
   const { icon: Icon, tool, result, source } = layers[n];
   const desktop = !usePocketLayout();
@@ -201,7 +178,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
           {n > 0 ? (
             <>
               <i className="j-tool-original">Tools</i>
-              <i className="j-tool-installed">Beat-sync</i>
+              <i className="j-tool-installed">Color picker</i>
             </>
           ) : (
             'Tools'
@@ -243,14 +220,16 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
             {n !== 3 && (
               <div key={n + '-' + take} className="j-layer-scene">
                 {n === 0 && <RuntimeJob key={loop} repeat={pinned ? () => setLoop((value) => value + 1) : undefined} />}
-                {n === 1 && (
-                  <div className="j-analysis">
-                    <ScanTrack />
-                    {waveform}
-                    <BeatTimes />
-                  </div>
+                {n === 1 && <ColorTool motion={!d.reduced} active={active} />}
+                {n === 2 && (
+                  <BeatTimeline
+                    key={Number(d.reduced) + '-' + live}
+                    active={active}
+                    delay={desktop && live ? lead + layerTiming.reveal - 470 : live ? 50 : 250}
+                    duration={live ? 2800 : 4900}
+                    score={score}
+                  />
                 )}
-                {n === 2 && <Markers clips />}
                 {n === 4 && (
                   <>
                     <Orbit

@@ -64,6 +64,8 @@ for (const desktop of [true, false]) {
         await toggle.tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         await expect(card.locator('.astrid-callout-body p')).toBeVisible();
+        await expect(card.locator('.astrid-callout-preview')).toBeInViewport({ ratio: 0.99 });
+        if (name === 'community') await expect(card.locator('.astrid-callout-palette b')).toHaveCount(5);
       }
       const link = card.getByRole('link', { name: /, chapter / });
       await expect(link).toHaveAttribute('href', '#' + id);
@@ -150,8 +152,8 @@ async function expectLayer(page: Page, index: number) {
   const name = layerNames[index];
   await expect(layers(page).getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true');
   const panel = page.getByRole('tabpanel', { name, exact: true });
-  const titles = ['Image to video', 'Beat-sync', 'Beat markers', '3D timeline', 'Amber orbit'];
-  const visuals = ['.j-nodes img', '.j-wave', '.j-strip', '.j-layer-view svg', '.j-orbit'];
+  const titles = ['Image to video', 'Color picker', 'Beat markers', '3D timeline', 'Amber orbit'];
+  const visuals = ['.j-nodes img', '.j-color-tool', '.j-strip', '.j-layer-view svg', '.j-orbit'];
   await expect(panel.locator('.j-layer-title strong')).toHaveText(titles[index]);
   await expect(panel.locator('.j-layer-title small')).toHaveText('0' + (index + 1) + ' / 05');
   await expect(panel.locator(visuals[index])).toBeInViewport();
@@ -780,7 +782,7 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   await go(page, 'generate', 2);
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '0');
   const offset = () => page.locator('.j-inbox').evaluate((el) => el.getBoundingClientRect().top);
-  const beforeCloud = await offset();
+  const beforeVideo = await offset();
   await expect(page.locator('.j-shot video')).toHaveCount(0);
   const track = page.locator('.j-render-track');
   await expect(track).toHaveAttribute('aria-label', 'Gallery');
@@ -795,7 +797,7 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   await expect(page.locator('.astrid-timeline-surface [data-action-id^="lake-"]')).toHaveCount(5);
   await expect(page.locator('.j-thread')).toContainText('Make them vertical.');
   await expect(page.locator('.j-thread')).toContainText('Reframed to 9:16.');
-  expect(Math.abs((await offset()) - beforeCloud)).toBeLessThan(1);
+  expect(Math.abs((await offset()) - beforeVideo)).toBeLessThan(1);
   await expect(page.locator('.j-render-engine')).toContainText('Minimax H3');
   await expect(track).toHaveAttribute('aria-valuetext', '5 stills, 5 videos');
   await expect(track).toHaveAttribute('aria-valuenow', '10');
@@ -828,6 +830,54 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
     expect(await surface.evaluate((el) => el.isConnected)).toBe(true);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('picture and music labels fill their own track through the edit and resize', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home#generate');
+  const site = page.locator(main);
+  const headers = site.locator('.astrid-timeline-surface [data-track-label]');
+  await expect(site).toHaveAttribute('data-journey', '2', { timeout: 60_000 });
+  await expect(headers).toHaveCount(2, { timeout: 60_000 });
+  async function checkRows() {
+    await expect.poll(() => headers.evaluateAll(labels => labels.map(header => {
+      const row = header.closest('[data-sortable-id]')!;
+      const clip = row.querySelector('[data-action-id]')!;
+      const icon = header.querySelector('svg')!;
+      const mid = (node: Element) => {
+        const { top, bottom } = node.getBoundingClientRect();
+        return (top + bottom) / 2;
+      };
+      return {
+        label: header.querySelector('.truncate')?.textContent,
+        fills: header.clientHeight === row.clientHeight && header.clientHeight > 36,
+        aligned: Math.abs(mid(icon) - mid(clip)) < 1.5,
+        ownDivider: getComputedStyle(header).borderBottomWidth,
+      };
+    }))).toEqual(['Lake at dawn', 'Music'].map(label => ({
+      label, fills: true, aligned: true, ownDivider: '0px',
+    })));
+  }
+  await checkRows();
+  const pictureHeight = () => headers.first().evaluate((header) => header.getBoundingClientRect().height);
+  const empty = await pictureHeight();
+  await go(page, 'edit', 3);
+  await checkRows();
+  await expect.poll(pictureHeight).toBeGreaterThan(1.7 * empty);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(site).toHaveAttribute('data-journey', '3');
+  await checkRows();
+  await go(page, 'generate', 2);
+  await checkRows();
+  const gallery = site.locator('.j-lakes');
+  const featured = gallery.locator('[data-featured="true"] .j-image');
+  await expect(featured).toBeVisible();
+  await expect(gallery.locator('.j-proof:visible')).toHaveCount(5);
+  const monitor = (await featured.boundingBox())!;
+  const proofs = (await gallery.locator('.j-proof').first().boundingBox())!;
+  expect(monitor.y + monitor.height).toBeLessThan(proofs.y);
+  expect(monitor.height).toBeGreaterThan(3 * await pictureHeight());
 });
 
 test('each lake shot leaves Gallery before exposing its own editable cell', async ({ page }) => {
@@ -1556,7 +1606,7 @@ test.describe('desktop scroll and editor geometry', () => {
     expect(Math.abs((card.y + chat.y + chat.height) / 2 - 450)).toBeLessThan(2);
     await layers(page).getByRole('tab', { name: 'Preview', exact: true }).click();
     await expect(page.locator('.astrid-player-surface .j-orbit-film')).toBeVisible();
-    await expect(page.locator('.j-agent .j-tool-slot')).toContainText('Beat-sync');
+    await expect(page.locator('.j-agent .j-tool-slot')).toContainText('Color picker');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await go(page, 'generate', 2);
     const clips = page.locator('.astrid-timeline-surface [data-action-id^="lake-"]');
@@ -1568,7 +1618,8 @@ test.describe('desktop scroll and editor geometry', () => {
       await expect
         .poll(async () => {
           const [clip, inbox] = await Promise.all([clips.last().boundingBox(), messenger.boundingBox()]);
-          return inbox && clip && inbox.x + inbox.width <= width && clip.x + clip.width <= inbox.x;
+          // The messenger hangs below the picture lane and overlaps Music.
+          return inbox && clip && inbox.x + inbox.width <= width && clip.y + clip.height <= inbox.y;
         })
         .toBe(true);
     }
@@ -1876,7 +1927,7 @@ test('one thread keeps its place and its unread count during reversals and rotat
   await expect(unread).toHaveText('3');
   await openConversation(page);
   await expect(unread).toHaveCount(0);
-  await expect(page.locator(currentPrompt)).toContainText('Mark those beats');
+  await expect(page.locator(currentPrompt)).toContainText('Mark the downbeats');
   const minimize = async () => {
     await header.click();
     await expect(header).toHaveAttribute('aria-expanded', 'false');
@@ -2396,8 +2447,8 @@ test('the story follows the score without a transport or a soundtrack download',
   await expect.poll(flags).toBe('hidden');
   await layers(page).getByRole('tab', { name: 'Agent' }).click();
   await expectLayer(page, 1);
-  await expect(page.locator('.j-layer-scene .j-beat')).toHaveCount(3);
-  await expect(page.locator('#j-example-result')).toContainText('7, 11 and 15s');
+  await expect(page.locator('.j-layer-scene .j-color-swatch')).toHaveCount(5);
+  await expect(page.locator('#j-example-result')).toContainText('Color picker');
   await expect.poll(flags).toBe('hidden');
   await layers(page).getByRole('tab', { name: 'Timeline' }).click();
   await expectLayer(page, 2);
@@ -2470,12 +2521,12 @@ test('a tall desktop keeps the selected tool on both sides of the next chapter',
   // The tabs live on the editor surface and leave with it. The selected
   // tool stays in the conversation and returns with the same layer.
   await expect(layers(page)).toHaveCount(0);
-  await expect(page.locator('.j-thread')).toContainText('Saved Beat-sync');
+  await expect(page.locator('.j-thread')).toContainText('Saved Color picker');
   await go(page, 'extend', 4);
   await expectLayer(page, 1);
   await expect(page.locator('.j-stack')).toHaveAttribute('data-layer', '1');
-  await expect(page.locator(currentPrompt)).toContainText('Save this beat finder as a tool.');
-  await expect(page.locator('.j-thread')).not.toContainText('Mark those beats');
+  await expect(page.locator(currentPrompt)).toContainText('Save a tool that finds a shot’s colors.');
+  await expect(page.locator('.j-thread')).not.toContainText('Mark the downbeats');
 });
 
 test('the first arrow stays put and keyboard Back finds the opening even with a stale hash', async ({
@@ -2562,7 +2613,9 @@ test('a pinned Runtime reconnects the workflow and loops without advancing or re
   const original = await graph.elementHandle();
   await expect(stack.locator('.j-ratio-cable')).toHaveCSS('stroke-dashoffset', '0px', { timeout: 5500 });
   await expect(graph).toHaveCSS('visibility', 'hidden', { timeout: 5500 });
-  await expect(job).toContainText('Minimax H3');
+  await expect(job).toContainText('Wan2GP');
+  await expect(stack.locator('.j-manifest')).toContainText('Minimax H3');
+  await expect(stack.locator('.j-runtime')).not.toContainText('Cloud');
   await expect(stack.locator('.j-runtime-model')).toHaveCSS('visibility', 'hidden');
   await expect.poll(() => original!.evaluate(el => el.isConnected), { timeout: 10000 }).toBe(false);
   await expect(graph).toHaveCSS('visibility', 'visible');
@@ -3278,7 +3331,7 @@ test('a tap near a phone note never switches the whole page to App', async ({ pa
   await expect(stage).toHaveAttribute('data-audience', 'app');
 });
 
-test('phone notes make room for both speakers and keep the close button under the finger', async ({
+test('phone notes show previews without shifting the chat, composer or close button', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 568 });
@@ -3292,26 +3345,36 @@ test('phone notes make room for both speakers and keep the close button under th
   const box = (await tools.boundingBox())!;
   const tap = () => page.mouse.click(box.x + box.width - 16, box.y + box.height / 2);
   const request = page.locator('.astrid-next');
+  const chatBox = (await page.locator('.astrid-chat-surface').boundingBox())!;
+  const requestBox = (await request.boundingBox())!;
+  const stable = async () => {
+    await expect(request).toBeVisible();
+    await expect.poll(() => page.locator('.astrid-chat-surface').boundingBox()).toEqual(chatBox);
+    await expect.poll(() => request.boundingBox()).toEqual(requestBox);
+  };
   const positions = () =>
     page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      const card = rect('.astrid-callout[data-open="true"]');
-      const chat = rect('.astrid-chat-surface');
+      const card = '.astrid-callout[data-open="true"]';
+      const preview = rect(card + ' .astrid-callout-preview');
+      const arrow = rect(card + ' .astrid-callout-link');
+      const hit = document.elementFromPoint(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
       const button = rect('article[data-callout="tools"] .astrid-callout-toggle');
       const words = [...document.querySelectorAll('.astrid-callout .astrid-integration-logos span')].map(
         (node) => node.getBoundingClientRect(),
       );
       return {
         y: button.y,
-        separate: card.bottom < chat.top || chat.bottom < card.top,
+        preview: preview.height >= 30 && preview.width >= 90 && rect(card).height >= preview.height + 80,
+        link: !!hit?.closest('.astrid-callout-link'),
         legible: words.length === 4 && words.slice(1).every((word, i) => word.left > words[i].right),
       };
     });
 
   await tap();
   await expect(tools).toHaveAttribute('aria-expanded', 'true');
-  await expect(request).toBeHidden();
-  await expect.poll(positions).toEqual({ y: box.y, separate: true, legible: true });
+  await stable();
+  await expect.poll(positions).toEqual({ y: box.y, preview: true, link: true, legible: true });
   await tap();
   await expect(tools).toHaveAttribute('aria-expanded', 'false');
   await expect(request).toBeVisible();
@@ -3331,7 +3394,8 @@ test('phone notes make room for both speakers and keep the close button under th
     await control(id).focus();
     await page.keyboard.press('Enter');
     await expect(control(id)).toHaveAttribute('aria-expanded', 'true');
-    await expect.poll(async () => (await positions()).separate).toBe(true);
+    await expect.poll(positions).toMatchObject({ preview: true, link: true });
+    await stable();
     await page.keyboard.press('Tab');
     await expect(page.locator(`article[data-callout="${id}"] .astrid-callout-link`)).toBeFocused();
     await expect(control(id)).toHaveAttribute('aria-expanded', 'true');
@@ -3345,9 +3409,8 @@ test('phone notes make room for both speakers and keep the close button under th
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await tools.focus();
   await page.keyboard.press('Enter');
-  await expect(request).toBeHidden();
-  // Swiping away with a note open should carry this shortened exchange
-  // into the stack. A full-size footer would cover the folding note.
+  await stable();
+  // The card retains both its height and its composer as the note folds away.
   const leaving = await request.evaluate(async (link) => {
     const site = link.closest('.astrid-public-site')!;
     const chat = site.querySelector('.astrid-chat-surface')!;
@@ -3365,13 +3428,13 @@ test('phone notes make room for both speakers and keep the close button under th
       document.getElementById('extend')!.scrollIntoView({ behavior: 'instant' });
     });
   });
-  expect(leaving.footer).toBe('hidden');
+  expect(leaving.footer).toBe('visible');
   expect(leaving.delta).toBeLessThan(1);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expect(tools).toHaveAttribute('aria-expanded', 'true');
-  await expect.poll(positions).toEqual({ y: box.y, separate: true, legible: true });
-  await expect(request).toBeHidden();
+  await expect.poll(positions).toEqual({ y: box.y, preview: true, link: true, legible: true });
+  await stable();
 
   const handoff = await tools.evaluate(async (button) => {
     const bottom = button.getBoundingClientRect().bottom;
@@ -3523,5 +3586,91 @@ test.describe('mobile chapter gestures', () => {
     }
     await page.setViewportSize({ width: 390, height: 744 });
     await landed('edit', '3');
+  });
+});
+
+test.describe('mobile chapter returns', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
+
+  test('the returning chapter bar accepts a tap and Back can skip the finale', async ({ page }) => {
+    await page.goto('/home');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    const next = page.getByRole('link', { name: /Next chapter/ });
+    const down = (await next.boundingBox())!;
+    await page.locator('.astrid-beta').tap();
+    await page.locator('.astrid-vision-brand').tap();
+    await expect(site).toHaveAttribute('data-astrid-lifecycle', 'active');
+    // Do not wait for the full-document snapshot to disappear. A real user
+    // can press the arrow as soon as the incoming controls are on screen.
+    await page.touchscreen.tap(down.x + down.width / 2, down.y + down.height / 2);
+    await expect(page).toHaveURL('/home#generate');
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await next.tap();
+    await expect(site).toHaveAttribute('data-journey', '3');
+    await next.tap();
+    await expect(site).toHaveAttribute('data-journey', '4');
+    await next.tap();
+    await expect(site).toHaveAttribute('data-journey', '5');
+    await page.locator('#vision a[href="/vision"]').tap();
+    await expect(site).toHaveAttribute('data-astrid-lifecycle', 'retained');
+    await page.evaluate(() => history.go(-2));
+    await expect(page).toHaveURL('/home#extend');
+    await expect(site).toHaveAttribute('data-journey', '4');
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await page.getByRole('link', { name: /Previous chapter/ }).tap();
+    await expect(site).toHaveAttribute('data-journey', '3');
+    await expect(page).toHaveURL('/home#edit');
+  });
+});
+
+test.describe('mobile chapter press during momentum', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+
+  test('a held arrow follows the destination at contact through a native fling', async ({
+    page,
+    browserName,
+  }) => {
+    await page.goto('/home#edit');
+    const site = page.locator(main);
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+    const next = page.getByRole('link', { name: /Next chapter/ });
+    const box = (await next.boundingBox())!;
+    await next.evaluate((link) => {
+      link.addEventListener('touchstart', () =>
+        link.setAttribute('data-pressed', link.getAttribute('href')!),
+      );
+    });
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      for (let i = 0; i <= 5; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: i === 0 ? 'touchStart' : 'touchMove',
+          touchPoints: [{ x: 50, y: 160 + i * 56 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+      });
+      // The pinned link can change while the thumb is still in contact.
+      await page.waitForTimeout(200);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      // WebKit exposes only an atomic tap. Interrupt a native scroll
+      // with the same button and check its actual destination at contact.
+      await page.keyboard.press('PageUp');
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    }
+    const pressed = (await next.getAttribute('data-pressed'))!;
+    expect(['#extend', '#edit']).toContain(pressed);
+    await expect(page).toHaveURL('/home' + pressed);
+    await expect
+      .poll(() => page.locator(pressed).evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
+      .toBeLessThan(2);
+    await expect(site).toHaveAttribute('data-journey', pressed === '#extend' ? '4' : '3');
   });
 });

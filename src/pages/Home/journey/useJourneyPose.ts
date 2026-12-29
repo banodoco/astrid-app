@@ -5,22 +5,26 @@ import { GENERATE, EDIT, EXTEND, type Section } from './JourneyContext';
 // the actual layout boxes (including the different Agent and phone layouts).
 type Pose = [x: number, y: number, w: number, h: number, pitch: number];
 
-// Generate and Edit share one desktop arrangement. The card, gap and
-// timeline plus the exposed 30% of chat make up the centred silhouette.
-// Keep the full video lane above chat so a trim never disappears under it.
+// Keep the outer edge and chat fixed. While the video row is empty the
+// gallery borrows the top of the strip. Give it back as the clips arrive.
 const panel = 0.29;
 const gap = 0.018;
 const film = 0.68;
+const sourceFilm = 0.51;
+export const generationTrackHeights = { V1: 40 } as const;
+const pocketFilm = 0.31;
 const chat = 0.47;
 const overhang = chat * 0.3;
 const group = panel + gap + film + overhang;
 const panelTop = (1 - group) / 2;
 const filmTop = panelTop + panel + gap;
-const desktopTimeline: Pose = [0.5, filmTop + film / 2, 0.98, film, 0];
+const desktopTimeline = (depth: number): Pose => [0.5, filmTop + film - depth / 2, 0.98, depth, 0];
 
 export const desktopScene = {
   '--j-panel-top': panelTop,
   '--j-panel-height': panel,
+  '--j-gallery-height': panel + film - sourceFilm,
+  '--j-pocket-film': pocketFilm,
   '--j-film-end': filmTop + film,
   '--j-scene-chat': chat,
   '--j-chat-overhang': overhang,
@@ -38,9 +42,9 @@ function targets(section: Section, compact: boolean, height: number): Record<str
     const bottom = 1 - Math.min(0.12, 32 / Math.max(1, height));
     const top = height >= 270 ? 0.3 : 0.141;
     const timeline: Pose = !compact
-      ? desktopTimeline
+      ? desktopTimeline(sources ? sourceFilm : film)
       : sources
-        ? [0.5, 0.76, 0.98, 0.46, 0]
+        ? [0.5, 0.99 - pocketFilm / 2, 0.98, pocketFilm, 0]
         : [0.5, (top + bottom) / 2, 0.99, bottom - top, 0];
     const y = timeline[1];
     return {
@@ -65,9 +69,13 @@ function targets(section: Section, compact: boolean, height: number): Record<str
 // Match the editor's row height to its projected width. Otherwise even a
 // circular subject becomes an oval in the strip. The host reserves 58px
 // for the ruler, borders and space under the video and music tracks.
-function rowHeight(pose: Pose, width: number, height: number, nativeWidth: number) {
+function rowHeight(pose: Pose, width: number, height: number, nativeWidth: number, sources: boolean) {
   const scale = (width * pose[2]) / nativeWidth;
-  return Math.max(52, Math.min(108, Math.round(((height * pose[3]) / scale - 58) / 2)));
+  const room = (height * pose[3]) / scale - 58;
+  // While the first row is an empty drop target, only the music row
+  // needs fitting. Splitting evenly would push the last slot under chat.
+  const row = sources ? room - generationTrackHeights.V1 : room / 2;
+  return Math.max(52, Math.min(108, Math.round(row)));
 }
 
 function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
@@ -153,7 +161,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       if (!width || !height || !nativeWidth) return;
       const compact = window.innerWidth < 1100;
       const fit = (chapter: typeof GENERATE | typeof EDIT) =>
-        rowHeight(targets(chapter, compact, height).timeline, width, height, nativeWidth);
+        rowHeight(targets(chapter, compact, height).timeline, width, height, nativeWidth, chapter === GENERATE);
       const sources = fit(GENERATE);
       const edit = fit(EDIT);
       setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));

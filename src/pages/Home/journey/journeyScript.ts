@@ -1,4 +1,4 @@
-import { Box, AudioLines, Cpu, Aperture, Clapperboard } from 'lucide-react';
+import { Box, Pipette, Cpu, Aperture, Clapperboard } from 'lucide-react';
 import { ARRANGED_SECONDS, ENDING_RETIME, mixAt } from './journeyTiming';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 
@@ -36,16 +36,16 @@ export const layers = [
   },
   {
     name: 'Agent',
-    tool: 'Beat-sync',
-    source: 'Scanning for downbeats',
-    result: 'Beat-sync saved to Tools',
-    icon: AudioLines,
-    pending: 'Finding downbeats',
+    tool: 'Color picker',
+    source: 'Sampling the lake',
+    result: 'Color picker saved to Tools',
+    icon: Pipette,
+    pending: 'Sampling colors',
   },
   {
     name: 'Timeline',
     tool: 'Beat markers',
-    source: 'Beat-sync · 3 downbeats',
+    source: 'Music · 3 downbeats',
     result: '3 markers · Cuts unchanged',
     icon: Clapperboard,
     pending: 'Placing markers',
@@ -79,7 +79,7 @@ export const conversations = {
     [
       'Use Minimax H3 to ripple the water for five seconds in each shot.',
       'Your gallery has 5 stills and 5 vertical clips.',
-      'Cloud · Minimax H3',
+      'Wan2GP · Minimax H3',
     ],
   ],
   [EDIT]: [
@@ -101,8 +101,8 @@ export const conversations = {
   ],
   [EXTEND]: [
     ['Animate this lake with Minimax H3.', 'Here’s a five-second clip.', 'Runtime'],
-    ['Save this beat finder as a tool.', 'Saved Beat-sync. It found beats at 7, 11 and 15s.', 'Agent'],
-    ['Mark those beats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
+    ['Save a tool that finds a shot’s colors.', 'Saved Color picker. Try it on any shot.', 'Agent'],
+    ['Mark the downbeats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
     ['Render the shots and beats in 3D.', 'I added a 3D timeline to Panels. The canoe follows your cut.', 'Panels'],
     ['Pulse amber beads over the lake.', 'The orbit follows your three markers in Preview.', 'Preview'],
   ],

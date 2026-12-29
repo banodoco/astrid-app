@@ -68,6 +68,44 @@ async function expectGlobePixels(page: Page) {
   })).toBe(true);
 }
 
+test('the mobile globe stays in place from the Home transition through the first local-time draw', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.setFixedTime(await page.evaluate(() => new Date(2026, 6, 14, 0, 5).getTime()));
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  // Hold the geometry to observe the frame that a slow connection exposes.
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/mobile-planet(?:-[\w-]+)?\.bin(?:\?.*)?$/, async route => {
+    await gate;
+    await route.continue();
+  });
+  const stage = page.locator('.astrid-vision-planet .planet-stage');
+  const initial = await (async () => {
+    try {
+      await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+      await page.locator('.astrid-beta').first().tap();
+      await expect(stage.locator('.planet-denoise[data-preview] canvas')).toBeVisible();
+      await expect(stage.locator('.planet-denoise img')).toHaveCount(0);
+      return await stage.boundingBox();
+    } finally { release(); }
+  })();
+  await expectGlobePixels(page);
+  await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:05');
+  expect(await stage.boundingBox()).toEqual(initial);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+async function swipeGlobe(page: Page, y: number, path: number[][]) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 265, y }] });
+  for (const [dx, dy] of path) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 265 - dx, y: y - dy }] });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
 test('the mobile globe draws in 3D on arrival and keeps the selected hour across rotation', async ({ page, browserName }) => {
   await visitGlobe(page, 'no-preference');
   await expectGlobePixels(page);
@@ -87,13 +125,8 @@ test('the mobile globe draws in 3D on arrival and keeps the selected hour across
   const box = (await scene.boundingBox())!;
   const y = Math.round(box.y + box.height * .55);
   if (browserName === 'chromium') {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 265, y }] });
-    for (const x of [235, 205, 175, 145]) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
-    }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await cdp.detach();
+    // Turn first, then curve sharply upwards before continuing the turn.
+    await swipeGlobe(page, y, [[7, 2], [9, 14], [12, 45], [22, 76], [78, 112], [108, 126]]);
   } else {
     await page.mouse.move(265, y);
     await page.mouse.down();
@@ -101,12 +134,14 @@ test('the mobile globe draws in 3D on arrival and keeps the selected hour across
     await page.mouse.up();
   }
   await expect(scene).not.toHaveAttribute('aria-valuetext', before!);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
   await scene.press('Home');
   await expect(scene).toHaveAttribute('aria-valuetext', '00:00');
   await scene.press('ArrowLeft');
   await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
   await page.locator('.astrid-vision-standards-list').scrollIntoViewIfNeeded();
-  await expect(scene).toHaveCount(0);
+  await expect(scene).not.toBeInViewport();
+  await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
   await page.setViewportSize({ width: 844, height: 390 });
   await page.locator('.astrid-vision-planet').scrollIntoViewIfNeeded();
   await expectGlobePixels(page);
@@ -133,12 +168,17 @@ test('the mobile globe retains a painted frame during a viewport resize', async 
   await expectGlobePixels(page);
 });
 
-test('the mobile globe stays still until directly manipulated with reduced motion', async ({ page }) => {
+test('the mobile globe stays still during a vertical scroll with reduced motion', async ({ page, browserName }) => {
   await visitGlobe(page, 'reduce');
   await expect(page.locator('.planet-explore')).toHaveCount(0);
   await expectGlobePixels(page);
   await page.locator(mobileGlobe).press('Home');
   await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');
+  if (browserName === 'chromium') {
+    await swipeGlobe(page, 320, [[3, 24], [4, 56], [8, 89], [10, 115], [29, 132]]);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50);
+    await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');
+  }
 });
 
 test('the mobile globe keeps its still if WebGL context creation fails', async ({ page }) => {

@@ -3,8 +3,9 @@ import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel
 import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { createJourneySession } from './journey/journeyTimeline.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
+import { generationTrackHeights } from './journey/useJourneyPose.ts';
 import { mixAt } from './journey/journeyTiming.ts';
-import { EDIT, EXTEND, useJourney } from './journey/JourneyContext.ts';
+import { EDIT, EXTEND, GENERATE, useJourney } from './journey/JourneyContext.ts';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
   PublicAstridInitialSelection,
@@ -175,13 +176,19 @@ export function PublicAstridMountedEditor({
             ref={timelineRef}
             style={section > 1 ? {
               '--j-volume': mixAt(section === EDIT ? step : section >= EXTEND ? 6 : 0).volume,
+              '--j-picture-height': section === GENERATE ? `${generationTrackHeights.V1}px` : undefined,
               '--j-row-height': `${timelineRowHeight}px`,
             } as CSSProperties : undefined}
             aria-label="Timeline"
             aria-hidden={!appView}
           >
             <JourneyPublisher session={session} />
-            <PublicAstridTimeline active={active} onReady={markTimelineReady} rowHeight={timelineRowHeight} />
+            <PublicAstridTimeline
+              active={active}
+              onReady={markTimelineReady}
+              rowHeight={timelineRowHeight}
+              trackHeights={section === GENERATE ? generationTrackHeights : undefined}
+            />
           </section>
           <aside
             className="astrid-surface astrid-chat-surface"

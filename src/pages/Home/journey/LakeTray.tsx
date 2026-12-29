@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Cloud, Cpu, Play } from 'lucide-react';
+import { Cpu, Play } from 'lucide-react';
 import { LakeDiffusion, DENOISE_STEPS } from './LakeDiffusion';
 import type { Director } from './useJourneyDirector';
 import './LakeTray.css';
@@ -51,9 +51,9 @@ function RenderStatus({ step, complete, iteration }: RenderStatusProps) {
   return (
     <div className="j-render-status">
       <span className="j-render-engine">
-        {step === 1 ? <Cpu /> : <Cloud />}
+        <Cpu />
         {clips ? 'Minimax H3' : step ? <><span>Local · </span>Center crop</> : 'Ideogram'}
-        {step === 0 && <span>· ComfyUI</span>}
+        {step !== 1 && <span>· {clips ? 'Wan2GP' : 'ComfyUI'}</span>}
       </span>
       <div
         role="progressbar"
@@ -119,6 +119,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
   const denoising = d.step === 0 && d.playing && !d.reduced;
   const complete = d.step >= 2 ? d.step - 2 : denoising ? developed : 5;
   const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
+  const spotlight = d.step < 2 ? Math.min(4, complete) : clip;
   const video = useRef<HTMLVideoElement>(null);
   const duration = useRef<HTMLDivElement>(null);
   const rolling = d.step >= 2 && !d.reduced && d.settled;
@@ -188,6 +189,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
               key={id}
               className="j-shot"
               data-shot={i + 1}
+              data-featured={i === spotlight}
               data-denoising={denoising && i >= developed}
               data-landed={i + 3 <= d.step}
               style={{ '--i': i, '--waterline': waterline * 100 + '%' } as CSSProperties}
@@ -249,6 +251,9 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                     </>
                   )}
                 </div>
+              </div>
+              <div className="j-proof" aria-hidden="true">
+                {i + 3 <= d.step && <Play fill="currentColor" />}
               </div>
               <span>{id}</span>
             </div>

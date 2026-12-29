@@ -5,6 +5,13 @@
   font: 400 clamp(10px, 2.8cqw, 13px)/1.2 var(--j-mono);
   white-space: nowrap;
 }
+/* Let the active 16:9 exposure occupy the space that all five vertical
+   reels will share. Keep the shot order fixed throughout the crop. */
+@media (width >= 1100px) and (prefers-reduced-motion: no-preference) {
+  .j-tray .j-shot { transition: flex-grow 450ms var(--j-ease); }
+  .j-lakes[data-generating='true'] .j-shot[data-featured='true'] { flex-grow: 3; }
+  .j-lakes[data-generating='true'] .j-image { transition: none; }
+}
 .j-render-engine {
   display: flex;
   align-items: center;

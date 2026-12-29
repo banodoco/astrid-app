@@ -126,7 +126,6 @@
   }
 
   /* The editor controls take the place of the site header. */
-  /* Reserve the provider line through standby so the Cloud icon stays put. */
   .j-edit .j-caption {
     font: clamp(11px, 3.3vw, 15px)/1.1 system-ui;
     top: auto;
@@ -168,7 +167,7 @@
     text-transform: none;
   }
   .j-tray .j-lakes {
-    inset: 2% 0 48%;
+    inset: 2% 0 calc(var(--j-pocket-film) * 100% + 2%);
   }
   @container illustration (height < 265px) {
     .j-tray .j-lakes {
@@ -571,6 +570,91 @@
           top var(--open),
           height var(--open);
       }
+    }
+  }
+  /* On a tall phone there is room to follow the live render at full
+     width. The same canvas and decoder move above a stationary contact
+     sheet. Keep inactive frames mounted for crop and reversal. */
+  @container illustration (height >= 390px) and (aspect-ratio <= 1/1) {
+    .j-tray .j-film .j-shot {
+      --proof: clamp(36px, 22cqh, 76px);
+      position: static;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      translate: none;
+      height: 100%;
+      width: auto;
+      gap: 5px;
+      transition: none;
+    }
+    .j-shot .j-frame {
+      position: absolute;
+      inset: 0 0 calc(var(--proof) + 26px);
+      visibility: hidden;
+    }
+    .j-shot[data-featured='true'] .j-frame { visibility: visible; }
+    .j-tray .j-shot .j-image {
+      width: min(100cqw, 177.778cqh);
+      height: min(56.25cqw, 100cqh);
+    }
+    .j-tray[data-portrait='true'] .j-shot .j-image {
+      width: min(31.640625cqw, 56.25cqh);
+      height: min(56.25cqw, 100cqh);
+    }
+    /* Darken the banks outside the selected crop. The shoreline remains
+       continuous across the original frame and the moving centre. */
+    .j-tray[data-portrait='true'] .j-frame::before {
+      content: '';
+      position: absolute;
+      width: min(100cqw, 177.778cqh);
+      height: min(56.25cqw, 100cqh);
+      border-radius: 7px;
+      background: linear-gradient(#1b142bbf 0 100%), var(--j-shot) center / cover, var(--j-lake-preview) center / cover;
+    }
+    .j-shot .j-proof {
+      display: grid;
+      position: relative;
+      place-items: center;
+      border-radius: 5px;
+      height: var(--proof);
+      width: 100%;
+      background: var(--j-shot) center / cover, var(--j-lake-preview) center / cover;
+    }
+    .j-tray[data-portrait='true'] .j-proof {
+      width: calc(var(--proof) * 9 / 16);
+    }
+    .j-proof svg {
+      width: 14px;
+      height: 14px;
+      padding: 3px;
+      color: white;
+      background: #17141bd6;
+      border-radius: 50%;
+    }
+    .j-shot[data-featured='true'] .j-proof { box-shadow: var(--j-shot-ring); }
+    .j-shot[data-denoising='true'] .j-proof {
+      background: var(--astrid-line);
+    }
+    .j-shot:has(.j-image[data-departed]) .j-proof {
+      background: color-mix(in srgb, currentColor 6%, transparent);
+      outline: 1px dashed var(--astrid-line);
+      box-shadow: none;
+      & svg { display: none; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      /* Roll the monitor away first to reveal the score behind it.
+         Keep the proofs on screen until the last one has taken off. */
+      .j-stage[data-splice='edit']:has(.j-source-prints[data-ready]) .j-tray .j-lakes:has(.j-image:not([data-departed])) {
+        --wipe: 360ms var(--j-ease);
+        clip-path: inset(calc(100% - clamp(105px, 14cqh + 54px, 142px)) 0 0 round 14px);
+      }
+      .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-tray .j-lakes {
+        --closed: inset(100% 0 0 round 14px);
+      }
+      .j-tray[data-framing='true'] .j-image { transition: width 950ms var(--j-ease); }
+      .j-tray[data-framing='true'] .j-proof { transition: width 720ms var(--j-ease) calc(var(--i) * 70ms); }
     }
   }
 }

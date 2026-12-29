@@ -109,7 +109,7 @@ describe('changing illustrations', () => {
     expect(moveChapter).not.toHaveBeenCalled();
     start();
     end();
-    expect(moveChapter).toHaveBeenCalledExactlyOnceWith(1);
+    expect(moveChapter).toHaveBeenCalledExactlyOnceWith(1, EXTEND);
     fireEvent.click(next, { detail: 1 });
     expect(moveChapter).toHaveBeenCalledOnce();
     fireEvent.click(up, { detail: 0 }); // Keyboard activation
@@ -129,7 +129,32 @@ describe('changing illustrations', () => {
       fireEvent.touchEnd(link, { touches: [], changedTouches: [{ ...finger, clientX: 108 }] });
       fireEvent.click(link, { detail: 1 });
     }
-    expect(moveChapter.mock.calls).toEqual([[1], [-1]]);
+    expect(moveChapter.mock.calls).toEqual([
+      [1, EDIT],
+      [-1, EDIT],
+    ]);
+  });
+
+  it('follows the pressed link when a native snap changes its destination under the thumb', () => {
+    const moveChapter = vi.fn();
+    const view = render(<JourneyStory director={frame(EDIT, { moveChapter })} />);
+    const next = view.getByRole('link', { name: /Next chapter/ });
+    const finger = { identifier: 1, clientX: 120, clientY: 400 };
+    expect(next).toHaveAttribute('href', '#extend');
+    fireEvent.touchStart(next, { touches: [finger] });
+    view.rerender(<JourneyStory director={frame(GENERATE, { moveChapter })} />);
+    expect(next).toHaveAttribute('href', '#edit');
+    fireEvent.touchEnd(next, { touches: [], changedTouches: [finger] });
+    expect(moveChapter).toHaveBeenCalledExactlyOnceWith(1, EDIT);
+    // A native click can also arrive after a small move inside the arrow.
+    const drift = { ...finger, clientX: 108 };
+    fireEvent.touchStart(next, { touches: [finger] });
+    fireEvent.touchMove(next, { touches: [drift] });
+    view.rerender(<JourneyStory director={frame(EDIT, { moveChapter })} />);
+    fireEvent.touchEnd(next, { touches: [], changedTouches: [drift] });
+    expect(moveChapter).toHaveBeenCalledOnce();
+    fireEvent.click(next, { detail: 1 });
+    expect(moveChapter).toHaveBeenLastCalledWith(1, GENERATE);
   });
 
   it('navigates the real layers upward and labels the selected example without live announcements', () => {
@@ -145,13 +170,13 @@ describe('changing illustrations', () => {
     fireEvent.keyDown(first, { key: 'ArrowUp' });
     expect(select).toHaveBeenLastCalledWith(1);
     expect(tabs[1]).toHaveFocus();
-    expect(tabs[1]).toHaveAccessibleDescription('Saved Beat-sync. It found beats at 7, 11 and 15s.');
+    expect(tabs[1]).toHaveAccessibleDescription('Saved Color picker. Try it on any shot.');
     view.rerender(stage(1));
     expect(tabs[1]).toHaveFocus();
     const result = view.getByRole('tabpanel', { name: 'Agent' });
     expect(result).toHaveAttribute('aria-live', 'off');
     expect(tabs[1]).toHaveAttribute('aria-controls', result.id);
-    expect(result).toHaveTextContent('Beat-sync');
+    expect(result).toHaveTextContent('Color picker');
     fireEvent.keyDown(tabs[1], { key: 'ArrowDown' });
     expect(first).toHaveFocus();
     fireEvent.keyDown(first, { key: 'ArrowDown' });
@@ -163,12 +188,12 @@ describe('changing illustrations', () => {
 
   it('makes the outgoing layer controls inert as soon as the chapter changes', () => {
     const view = render(<JourneyStage director={frame(EXTEND, { step: 1, settled: true })} />);
-    const beat = view.getByRole('tab', { name: 'Agent' });
+    const agent = view.getByRole('tab', { name: 'Agent' });
     view.rerender(<JourneyStage director={frame(GENERATE)} />);
-    expect(beat.closest('.j-illustration')).toHaveAttribute('inert');
+    expect(agent.closest('.j-illustration')).toHaveAttribute('inert');
     expect(view.queryByRole('tab')).toBeNull();
     act(() => vi.advanceTimersByTime(725));
-    expect(beat.isConnected).toBe(false);
+    expect(agent.isConnected).toBe(false);
   });
 
   it('keeps the same thread while the phone returns home without a duplicate selector', () => {
@@ -176,7 +201,7 @@ describe('changing illustrations', () => {
       <JourneyStory director={frame(EXTEND, { step: 2, playing: false, settled: true })} />,
     );
     const request = view.container.querySelector('.j-exchange:last-child .j-prompt');
-    expect(request).toHaveTextContent('Mark those beats on my timeline.');
+    expect(request).toHaveTextContent('Mark the downbeats on my timeline.');
     expect(view.container.querySelector('#extend [role="tablist"]')).toBeNull();
     view.rerender(<JourneyStory director={frame(1, { playing: false })} />);
     expect(view.container.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
@@ -267,7 +292,7 @@ describe('changing illustrations', () => {
       rerender(<JourneyStory director={frame(EXTEND, { step: 1 })} />);
       act(() => vi.advanceTimersByTime(2760));
       fireEvent.click(header);
-      expect(current()).toHaveTextContent('Saved Beat-sync');
+      expect(current()).toHaveTextContent('Saved Color picker');
       expect(current()?.querySelector('.j-reply-words')).toBeNull();
       rerender(<JourneyStory director={frame(EXTEND, { step: 2, reduced: true })} />);
       expect(current()).toHaveTextContent('I added three markers');
@@ -543,9 +568,9 @@ describe('changing illustrations', () => {
       advance(5000);
       rerender(stack(2));
       advance(89);
-      expect(container.querySelector('.j-wave')).toBeTruthy();
+      expect(container.querySelector('.j-color-tool')).toBeTruthy();
       advance(1);
-      expect(container.querySelector('.j-wave')).toBeNull();
+      expect(container.querySelector('.j-color-tool')).toBeNull();
       expect(container.querySelectorAll('.j-strip i')).toHaveLength(3);
       expect(container.querySelector('.j-layer-card')).toBe(panel);
       expect(container.querySelector('.j-layer-view svg')).toBe(scene);
@@ -559,9 +584,9 @@ describe('changing illustrations', () => {
       rerender(selected(2));
       advance(90);
       expect(container.querySelector('.j-layer-title')).toHaveTextContent('Beat markers');
-      expect(container.querySelector('.j-wave')).toBeNull();
+      expect(container.querySelector('.j-color-tool')).toBeNull();
       rerender(stack(1, { paused: true, playing: false }));
-      expect(container.querySelectorAll('.j-beat')).toHaveLength(3);
+      expect(container.querySelectorAll('.j-color-swatch')).toHaveLength(5);
       rerender(stack(2, { reduced: true }));
       expect(container.querySelector('.j-strip')).toBeTruthy();
       advance(1000);
@@ -587,10 +612,10 @@ describe('changing illustrations', () => {
       advance(60);
       rerender(tab(2, true));
       advance(4000);
-      expect(container.querySelector('.j-wave')).toBeTruthy();
+      expect(container.querySelector('.j-color-tool')).toBeTruthy();
       rerender(tab(2));
       advance(89);
-      expect(container.querySelector('.j-wave')).toBeTruthy();
+      expect(container.querySelector('.j-color-tool')).toBeTruthy();
       advance(1);
       expect(container.querySelector('.j-strip')).toBeTruthy();
       rerender(tab(1));
@@ -631,7 +656,7 @@ describe('changing illustrations', () => {
     const thread = container.querySelector('.j-thread');
     const prompts = () => [...container.querySelectorAll('.j-thread .j-prompt')].map((e) => e.textContent);
     expect(prompts()).toHaveLength(2);
-    expect(thread).not.toHaveTextContent('Save this beat finder as a tool.');
+    expect(thread).not.toHaveTextContent('Save a tool that finds a shot’s colors.');
     act(() => vi.advanceTimersByTime(runtimeTiming.receive));
     const first = thread?.querySelector('.j-exchange:last-child');
     rerender(view(GENERATE));

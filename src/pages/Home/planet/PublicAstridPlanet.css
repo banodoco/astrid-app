@@ -102,6 +102,7 @@
   image-rendering: pixelated;
 }
 .planet-denoise canvas:first-child { opacity: 1; }
+.planet-denoise[data-preview] canvas { image-rendering: auto; }
 /* Keep the outgoing grid dense until the next grid covers it. All four
    animations share one clock, including when accelerated on a cache hit. */
 .planet-denoise[data-armed] canvas:not(:only-of-type) {

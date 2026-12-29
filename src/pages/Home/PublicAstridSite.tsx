@@ -120,7 +120,16 @@ export function PublicAstridSite() {
     pendingFocusRef.current = null;
     // Keep keyboard navigation in the finale after returning from its link.
     // Focusing the root here would send the next Tab back through all four chapters.
-    const saved = homeScrollRef.current;
+    let saved = homeScrollRef.current;
+    // Returning one entry restores the actual reading position, which may
+    // differ from the URL after a swipe. Skipping back across chapter entries
+    // explicitly requests a different anchor, not the last page we left.
+    if (page === 'home' && saved && new URL(homeUrlRef.current, location.href).hash !== location.hash) {
+      const index = chapterIds.findIndex(id => '#' + id === location.hash);
+      if (index >= 0 || !location.hash || location.hash === '#tour-start') {
+        saved = { ...saved, section: (index + 2) as Section, y: 0, offset: 0, fromBadge: false };
+      }
+    }
     const returnLink = saved?.fromBadge && window.innerWidth >= 1100 ? '.astrid-beta'
       : saved?.section === 5 ? '#vision a' : null;
     const landing = page === 'home' && returnLink ? document.querySelector<HTMLElement>(returnLink) : null;

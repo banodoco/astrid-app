@@ -70,79 +70,15 @@
   stroke: var(--j-ink);
   stroke-width: 1.5;
 }
-.j-pass,
 .j-beat circle {
   opacity: 0;
-}
-.j-pass {
-  stroke: var(--j-ink);
-  stroke-width: 1.5;
-  fill: var(--j-orange);
-}
-/* Scan all 28 seconds once. The same three peaks light in order when
-   the tool is used on the live timeline. */
-.astrid-public-site[data-journey-scene='extend'] {
-  --scan-start: 610ms;
-  --scan-duration: 1250ms;
-  --pass-start: 2720ms;
-  --pass-duration: 3150ms;
-}
-[data-live='true'] .j-stack .j-pass {
-  animation: j-preview-beats var(--pass-duration) linear var(--pass-start);
-}
-[data-live='true'] .j-stack .j-bars {
-  /* The unanalysed score is visible in pencil. Ink follows the same
-     clock as the flags, including when playback is held mid-scan. */
-  mask: linear-gradient(to right, #000 50%, #0005 50%) 0 0 / 200% 100%;
-  animation: j-scan var(--scan-duration) linear var(--scan-start) backwards;
-}
-[data-live='true'] .j-stack :is(.j-beat) {
-  --hit: calc(var(--scan-start) + var(--second) * var(--scan-duration) / 28);
-}
-[data-live='true'] .j-stack .j-beat path {
-  transform-origin: 0 36px;
-  animation: j-flag 280ms var(--j-rise) var(--hit) backwards;
-}
-.j-beat circle {
   transform-origin: 0 36px;
 }
 [data-live='true'] [data-edit='3'] .j-beat circle {
   animation: j-ping 520ms ease-out var(--hit);
 }
-[data-live='true'] .j-stack .j-beat circle {
-  --repeat-hit: calc(var(--pass-start) + var(--second) * var(--pass-duration) / 28);
-  animation:
-    j-ping 520ms ease-out var(--hit),
-    j-ping 460ms ease-out var(--repeat-hit);
-}
-/* After the scan, run the result once. Every pulse is placed at the
-   corresponding fraction of the original 28 seconds of audio. */
-@keyframes j-preview-beats {
-  from {
-    opacity: 1;
-    transform: translateX(0);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(280px);
-  }
-}
 [data-edit='3'] :is(.j-beat, .j-edit-score span, .j-blade) {
   --hit: calc(200ms + var(--i) * 500ms);
-}
-@keyframes j-scan {
-  from {
-    mask-position: 100% 0;
-  }
-  to {
-    mask-position: 0 0;
-  }
-}
-@keyframes j-flag {
-  from {
-    opacity: 0;
-    scale: 1 0;
-  }
 }
 @keyframes j-ping {
   from {
@@ -205,6 +141,9 @@
   }
 }
 
+.j-proof {
+  display: none;
+}
 .j-frame {
   display: grid;
   place-items: center;

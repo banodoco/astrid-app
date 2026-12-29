@@ -174,45 +174,6 @@
   --j-ink: #ffebbe;
   container: scene / size;
 }
-.j-analysis {
-  position: relative;
-  width: 86%;
-  aspect-ratio: 280/72;
-  max-height: 50%;
-  display: grid;
-}
-.j-scan-track {
-  position: absolute;
-  inset: auto 0 calc(50% + 28cqh);
-  display: flex;
-  justify-content: space-between;
-  font: clamp(10px, 3.9cqw, 14px)/1.4 var(--j-mono);
-  color: #ffebcf;
-}
-.j-scan-track > div {
-  height: 1.4em;
-  overflow: hidden;
-  text-align: right;
-  color: #ffb375;
-}
-.j-scan-track span {
-  display: block;
-}
-.j-scan-track span:not(:last-child) {
-  margin-top: -1.4em;
-}
-@container scene (height < 110px) {
-  .j-scan-track {
-    display: none;
-  }
-}
-.j-layer-scene .j-wave {
-  width: 100%;
-  margin: 0;
-  height: 100%;
-  position: absolute;
-  color: var(--j-orange);
-}
 .j-beat-times {
   position: absolute;
   inset: auto 0 -7px;
@@ -238,14 +199,9 @@
 .j-orbit {
   height: 68%;
 }
-.j-strip,
-.j-orbit-score {
-  position: relative;
-  width: 86%;
-  height: clamp(24px, 46cqh, 29cqw);
-}
 .j-orbit-score {
   position: absolute;
+  width: 86%;
   height: 16%;
   bottom: max(25px, 15%);
 }
@@ -254,16 +210,11 @@
   inset: -2px 0;
   border-left: 1.5px solid #ffe6c1;
 }
-.j-strip > svg,
 .j-orbit-score > svg {
   display: block;
   width: 100%;
   height: 100%;
   color: #f5b177;
-}
-.j-strip > svg {
-  height: 30%;
-  margin-top: 1cqh;
 }
 @container scene (height < 145px) {
   .j-orbit-score {
@@ -273,22 +224,6 @@
     display: none;
   }
 }
-.j-strip > div:first-child {
-  display: grid;
-  grid-template-columns: 3fr 4fr 4fr 8fr 9fr;
-  overflow: hidden;
-  border-radius: 5px;
-  gap: 2px;
-  height: calc(70% - 1cqh);
-}
-.j-strip img {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  object-fit: cover;
-}
-.j-strip i,
 .j-orbit-score i {
   position: absolute;
   width: 2px;
@@ -297,7 +232,6 @@
   bottom: 0;
   background: var(--j-orange);
 }
-.j-strip i::before,
 .j-orbit-score i::before {
   content: '';
   position: absolute;
@@ -408,35 +342,6 @@
   .j-layer-title {
     animation: j-layer-open 380ms var(--j-rise) backwards;
   }
-  /* Plant the three flags at the scored positions, then set the
-     corresponding time below each pin as it touches the waveform. */
-  [data-live='true'] .j-analysis .j-beat-times span {
-    animation: j-install-node 310ms var(--j-rise)
-      calc(var(--scan-start) + var(--second) * var(--scan-duration) / 28 + 80ms) backwards;
-  }
-  [data-live='true'] .j-scan-track span:not(:last-child) {
-    animation: j-count-beat 180ms var(--j-rise)
-      calc(var(--scan-start) + var(--second) * var(--scan-duration) / 28) backwards;
-  }
-  @keyframes j-count-beat {
-    from {
-      margin-top: 0;
-    }
-  }
-  [data-live='true'] .j-strip :where(i, .j-beat-times span) {
-    --pin: calc(var(--j-wire-change) + var(--second) * 25ms);
-    animation: j-install-node 270ms var(--j-rise) calc(var(--pin) + 115ms) backwards;
-  }
-  [data-live='true'] .j-strip i {
-    transform-origin: top;
-    animation: j-marker-pin 310ms var(--j-rise) var(--pin) backwards;
-  }
-  @media (width < 1100px), (height < 520px) {
-    [data-live='true'] .j-analysis {
-      --scan-start: 420ms;
-      --scan-duration: 1100ms;
-    }
-  }
   [data-live='true'] .j-orbit {
     animation: j-draw-wire 980ms ease-in-out var(--j-wire-change) backwards;
   }
@@ -446,18 +351,6 @@
     }
     to {
       clip-path: inset(0);
-    }
-  }
-  @keyframes j-install-node {
-    from {
-      scale: 0.2;
-      opacity: 0;
-    }
-  }
-  @keyframes j-marker-pin {
-    from {
-      scale: 1 0;
-      translate: -50% -10%;
     }
   }
   @keyframes j-layer-open {
@@ -551,6 +444,9 @@
   .j-stage :is(.j-lakes, .j-rhythm) {
     inset: calc(var(--j-panel-top) * 100%) 1% auto;
     height: calc(var(--j-panel-height) * 100%);
+  }
+  .j-stage .j-lakes {
+    height: calc(var(--j-gallery-height) * 100%);
   }
   .j-stage .j-rhythm {
     padding-block: 8px;

@@ -2505,45 +2505,16 @@
   .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) .astrid-example-result { border: 0; background: transparent; padding: 0 2px; }
   .astrid-public-site .astrid-inspector-surface .astrid-public-inspector-delete { display: none; }
   .astrid-public-site[data-audience="agent"] :is(.astrid-player-surface, .astrid-inspector-surface, .astrid-timeline-surface) { opacity: .38; }
-  /* An open note shares the available space with the exchange. Fold the
-     result and request into the reply and centre the two speakers in the
-     remaining room. The note can open from either rail. */
-  .astrid-public-site[data-audience="agent"][data-journey="1"]:not([data-phone-fold]) .astrid-editor-stage {
-    &:has(.astrid-callout[data-open="true"]) .astrid-chat-surface { translate: 0 42px; }
-    &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface { translate: 0 -54px; }
-    @media (prefers-reduced-motion: no-preference) {
-      & .astrid-chat-surface {
-        --astrid-note-shift: var(--astrid-note-roll);
-        transition: translate var(--astrid-note-shift);
-      }
-    }
+  /* Notes float above the exchange. Its position, transcript and composer
+     keep the same bounds while a note opens and while switching notes. */
+  .astrid-public-site[data-audience="agent"] .astrid-callout[data-open="true"] {
+    background: var(--astrid-panel);
+    box-shadow: 0 2px 6px #2112061c, 0 12px 26px #21120630;
   }
-  /* Carry this same card into the stack. Restoring the footer on the
-     first scroll frame would change its height under the folding note. */
-  .astrid-public-site[data-audience="agent"][data-journey]:not([data-phone-fold]) .astrid-editor-stage {
-    & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
-      display: grid;
-      grid-template-rows: 1fr;
-      overflow: clip;
-    }
-    & .astrid-conversation-footer { min-height: 0; }
-    &:has(.astrid-callout[data-open="true"]) {
-      & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
-        grid-template-rows: 0fr;
-        padding-block: 0;
-        border-top-width: 0;
-        visibility: hidden;
-        pointer-events: none;
-      }
-    }
+  .astrid-public-site[data-audience="agent"][data-journey="1"]:not([data-phone-fold]) .astrid-editor-stage {
+    &:has(.astrid-callout[data-open="true"]) .astrid-chat-surface > * { opacity: .46; }
     @media (prefers-reduced-motion: no-preference) {
-      --astrid-note-roll: 260ms cubic-bezier(.22, .61, .36, 1);
-      & .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
-        transition: grid-template-rows var(--astrid-note-roll), padding-block var(--astrid-note-roll), visibility 0s;
-      }
-      &:has(.astrid-callout[data-open="true"]) .astrid-scripted-conversation [data-conversation-presentation] > div:last-child {
-        transition-delay: 0s, 0s, 260ms;
-      }
+      & .astrid-chat-surface > * { transition: opacity 180ms ease-out; }
     }
   }
   /* Borrow a little space from the rails before wrapping either
@@ -2568,28 +2539,16 @@
   @media (max-height: 600px) {
     .astrid-public-site:is([data-audience="agent"], [data-phone-fold]) {
       & .astrid-chat-surface { inset-inline: -24px; width: calc(99% + 48px); }
-      & .astrid-scripted-conversation [data-conversation-presentation] .text-sm { font-size: 16px; line-height: 1.24; }
-      & .astrid-next { font-size: clamp(17px, 12.5px / var(--card-scale), 19px); }
-    }
-  }
-  @media (max-height: 610px) {
-    /* Keep both speakers between the open note and the opposite rail on
-       short phones. Preserve their size as the conversation folds away. */
-    .astrid-public-site[data-audience="agent"][data-journey="1"]:not([data-phone-fold]) .astrid-editor-stage {
-      &:has(.astrid-callout[data-open="true"]) .astrid-chat-surface { translate: 0 56px; }
-      &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface { translate: 0 -70px; }
-    }
-    .astrid-public-site[data-audience="agent"] .astrid-editor-stage:has(.astrid-callout[data-open="true"]) {
-      & .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) {
-        padding: 3px 6px 5px;
-        & > .flex-col { gap: 4px; }
-        & .rounded-2xl { padding: 4px 7px; max-width: 98%; }
-      }
-      @media (max-width: 360px) {
-        &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface {
-          inset-inline: -40px; width: calc(99% + 80px);
+      & .astrid-scripted-conversation [data-conversation-presentation] {
+        & .text-sm { font-size: 15.5px; line-height: 1.24; }
+        & > div:nth-child(2) {
+          padding: 3px 6px 5px;
+          & > .flex-col { gap: 4px; }
+          & .rounded-2xl { padding: 4px 7px; max-width: 94%; }
         }
+        & > div:last-child { padding: 5px 8px; }
       }
+      & .astrid-next { font-size: clamp(17px, 12.5px / var(--card-scale), 19px); }
     }
   }
 }

@@ -73,7 +73,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'community',
     chapter: EXTEND,
     title: 'Shared knowledge',
-    body: 'Build a beat finder other editors can reuse.',
+    body: 'Make a tool once and share it with others.',
     target: '.astrid-chat-surface',
     at: [0, 0.2],
     side: 'right',
@@ -87,7 +87,7 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'workflows',
     chapter: EDIT,
     title: 'Reusable workflows',
-    body: 'Sync three lake cuts to the music.',
+    body: 'Let Astrid time your cuts to the music.',
     target: '.astrid-chat-surface',
     at: [0, 0.68],
     side: 'right',
@@ -101,13 +101,13 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'tools',
     chapter: GENERATE,
     title: 'Open-source tools',
-    body: 'Connect ComfyUI to Minimax H3.',
+    body: 'Use open tools together in one project.',
     target: '.astrid-chat-surface',
     at: [1, 0.42],
     side: 'left',
     phoneTitle: 'Open-source tools',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
-    // the conversation and turns in to Astrid's reply as the footer tucks away.
+    // the conversation and turns in to Astrid's reply.
     phoneSide: 'left',
     phoneTarget: '.astrid-chat-surface .justify-start > .rounded-2xl',
     phoneAt: [0, 0.6],
@@ -142,7 +142,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'effects',
     chapter: EXTEND,
     title: 'Live-code effects',
-    body: 'Make amber beads pulse to the beat.',
+    body: 'Build effects and see them change as you edit.',
     // Target the whole card so the connector also works with no clip selected.
     target: '.astrid-inspector-surface',
     at: [0.5, 0.5],
@@ -161,7 +161,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'timeline',
     chapter: EDIT,
     title: 'Edit with Astrid',
-    body: 'You trim a shot. Astrid closes the gap.',
+    body: 'Work on the same timeline as your agent.',
     // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
     // connector holds still when the timeline is scrolled.
     target: '.astrid-timeline-surface',
@@ -180,7 +180,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'models',
     chapter: GENERATE,
     title: 'Run models locally',
-    body: 'Frame five lake views with Ideogram.',
+    body: 'Generate images and video on your machine.',
     target: '[data-astrid-agent-launcher]',
     at: [0.5, 0],
     // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets

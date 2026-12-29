@@ -157,12 +157,6 @@
     color: var(--j-receipt);
     font-weight: 550;
   }
-  .j-stack .j-analysis {
-    --scan-start: var(--j-reveal);
-    --scan-duration: 830ms;
-    --pass-start: var(--j-receive);
-    --pass-duration: 1650ms;
-  }
   .j-layer-loading {
     display: none;
   }

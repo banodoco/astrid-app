@@ -31,10 +31,14 @@ describe('PublicAstridInitialSelection', () => {
     expect(mocks.userSelect).not.toHaveBeenCalled();
   });
 
-  it('leaves an existing selection alone', async () => {
-    mocks.data = { resolvedConfig: { clips: [{ id: 'clip-1' }] }, selectedClipId: 'clip-2' };
-    render(<PublicAstridInitialSelection />);
+  it('keeps a valid selection and selects a real clip when the journey replaces the movie', async () => {
+    mocks.data = { resolvedConfig: { clips: [{ id: 'clip-1' }, { id: 'clip-2' }] }, selectedClipId: 'clip-2' };
+    const view = render(<PublicAstridInitialSelection />);
     await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
     expect(mocks.selectClip).not.toHaveBeenCalled();
+
+    mocks.data = { resolvedConfig: { clips: [{ id: 'lake-01' }] }, selectedClipId: 'clip-2' };
+    view.rerender(<PublicAstridInitialSelection />);
+    await vi.waitFor(() => expect(mocks.selectClip).toHaveBeenCalledWith('lake-01'));
   });
 });

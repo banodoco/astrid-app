@@ -1,4 +1,4 @@
-import { Cloud, Play, Workflow } from 'lucide-react';
+import { Cpu, Play, Workflow } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import './RuntimeDemo.css';
 
@@ -40,7 +40,7 @@ export function RuntimeJob({ repeat }: { repeat?: () => void }) {
         }}
       >
         <div className="j-backend">
-          <span>{'{ }'}</span>Minimax H3
+          <span>{'{ }'}</span>Wan2GP
         </div>
       </div>
       <img src={still} alt="" />
@@ -93,12 +93,12 @@ export function LakeClip({ paused }: { paused: boolean }) {
 export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: boolean }) {
   return (
     <div className="j-runtime" aria-hidden="true">
-      <Cloud />
-      <div>Cloud</div>
+      <Cpu />
+      <div>Local</div>
       <span className="j-runner">
         <i className="j-runtime-model">ComfyUI</i>
         <i className="j-runtime-running" />
-        <i className="j-runtime-install">Minimax H3</i>
+        <i className="j-runtime-install">Wan2GP</i>
       </span>
       <div className="j-runtime-media">
         <img src={still} alt="" />

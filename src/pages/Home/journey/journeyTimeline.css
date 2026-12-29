@@ -47,8 +47,8 @@
 /* These strips sit inside the moving action boxes so edits and zoom retain registration. */
 .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1'])) {
   /* Two tracks, the 30px ruler, panel edges and a little bottom breathing room. */
-  min-height: calc(2 * var(--j-row-height, 52px) + 58px);
-  max-height: calc(2 * var(--j-row-height, 52px) + 58px);
+  min-height: calc(var(--j-picture-height, var(--j-row-height, 52px)) + var(--j-row-height, 52px) + 58px);
+  max-height: calc(var(--j-picture-height, var(--j-row-height, 52px)) + var(--j-row-height, 52px) + 58px);
 
   /* The read-only host has no create tools. Its empty sticky footer would
      otherwise cover the lower half of the music row on short timelines. */
@@ -85,6 +85,19 @@
   visibility: hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* A manual pick has no timed handoff. Reveal the real markers as the card
+     lands them, clipping midway between the 7, 11 and 15 second flags. */
+  .astrid-public-site[data-journey-scene='extend']:has(.j-illustration[data-live='false']) {
+    &:has(.j-strip[data-planted='0']) [data-action-id='music']::before {
+      clip-path: inset(0 100% 0 0);
+    }
+    &:has(.j-strip[data-planted='1']) [data-action-id='music']::before {
+      clip-path: inset(0 68% 0 0);
+    }
+    &:has(.j-strip[data-planted='2']) [data-action-id='music']::before {
+      clip-path: inset(0 54% 0 0);
+    }
+  }
   .astrid-public-site[data-journey-scene='extend']:where(
       :has(.j-illustration[data-live='true'] .j-stack[data-layer='2'])
     )
@@ -199,14 +212,13 @@
   [data-testid='timeline-ruler'] {
     display: none;
   }
-  .timeline-scroll .z-20 > .group {
+  .timeline-scroll [data-track-label] {
     justify-content: center;
-    height: 100%;
   }
-  .timeline-scroll .z-20 > .group > .truncate {
+  .timeline-scroll [data-track-label] > .truncate {
     display: none;
   }
-  .timeline-scroll .z-20 svg {
+  .timeline-scroll [data-track-label] svg {
     width: 22px;
     height: 22px;
   }
@@ -228,18 +240,27 @@
 @media (width < 1100px) {
   .astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
     .astrid-timeline-surface {
-    .timeline-scroll .z-20 > .group {
+    .timeline-scroll [data-track-label] {
       justify-content: center;
-      height: 100%;
       padding: 0;
       gap: 0;
       > .truncate {
         display: none;
       }
     }
-    .timeline-scroll .z-20 > .group > span:first-of-type {
-      scale: 1 calc(1 / clamp(0.55, var(--j-strip-fit, 1), 1.6));
-    }
+  }
+}
+/* The strip stretches to fit the scene. Keep type and icons in their
+   natural proportions while the header itself occupies the entire row. */
+.astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
+  .astrid-timeline-surface [data-track-label] > * {
+  scale: 1 calc(1 / clamp(0.55, var(--j-strip-fit, 1), 2.2));
+}
+@media (width >= 1100px) {
+  .astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
+    .astrid-timeline-surface [data-track-label] {
+    font-size: 13px;
+    & svg { width: 16px; height: 16px; }
   }
 }
 @media (width<1100px) and (height<550px) and (aspect-ratio>1.16) {
@@ -252,8 +273,8 @@
   }
   .astrid-public-site[data-journey-scene='generate']
     .astrid-timeline-surface:has([data-timeline-scene='generate']) {
-    min-height: calc(2 * var(--j-row-height, 52px) + 10px);
-    max-height: calc(2 * var(--j-row-height, 52px) + 10px);
+    min-height: calc(var(--j-picture-height, 40px) + var(--j-row-height, 52px) + 10px);
+    max-height: calc(var(--j-picture-height, 40px) + var(--j-row-height, 52px) + 10px);
     [data-testid='timeline-ruler'] {
       display: none;
     }

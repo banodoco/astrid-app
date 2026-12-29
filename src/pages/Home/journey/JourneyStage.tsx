@@ -18,7 +18,7 @@ import { EditActor } from './EditActor';
 import { createLakeStills, LakeTray } from './LakeTray';
 import { spliceDuration, useSourceHandoff } from './useExampleHandoff';
 
-const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: boolean }) {
+const Waveform = memo(function Waveform() {
   const bars = waveformPath({
     count: 112,
     x: 1,
@@ -30,10 +30,10 @@ const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: b
     <svg
       className="j-wave"
       viewBox="0 0 280 72"
-      preserveAspectRatio={matchTrack ? 'none' : undefined}
+      preserveAspectRatio="none"
       aria-hidden="true"
     >
-      {matchTrack && <path className="j-original-level" d={bars} stroke="currentColor" strokeWidth="1.7" />}
+      <path className="j-original-level" d={bars} stroke="currentColor" strokeWidth="1.7" />
       <path className="j-bars" d={bars} stroke="currentColor" strokeWidth="1.7" />
       {JOURNEY_DOWNBEATS.map((sec, i) => (
         <g
@@ -46,7 +46,6 @@ const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: b
           <circle cy="36" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </g>
       ))}
-      <path className="j-pass" d="M0 2V70M-3 62H3V69H-3Z" />
     </svg>
   );
 });
@@ -149,7 +148,7 @@ function Edit({ d }: { d: Director }) {
           Beat-sync
         </strong>
         <div className="j-edit-score">
-          <Waveform matchTrack />
+          <Waveform />
           {step === 6 && <div className="j-note-decay" />}
           {JOURNEY_DOWNBEATS.map((beat, i) => (
             <span
@@ -199,7 +198,7 @@ const Illustration = memo(function Illustration({ d, still, leaving = false }: I
       data-live={d.playing && !d.reduced}
     >
       {(d.section === EXTEND || d.section === 5) && (
-        <LayerStack waveform={<Waveform />} d={frame} leaving={leaving} />
+        <LayerStack d={frame} leaving={leaving} />
       )}
       {d.section === GENERATE && <LakeTray key={d.take} d={frame} still={still} />}
       {d.section === EDIT && <Edit d={frame} />}

@@ -19,6 +19,7 @@ import { setJourneySky } from './journeySky';
 import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
 
 type Jump = {
+  pressed?: Section;
   card?: { chapter: Chapter; keyboard: boolean };
   request?: (() => SuggestedRequest) | 'restore';
   smoothHome?: boolean;
@@ -181,10 +182,17 @@ export function useJourneyDirector(
           landing.smooth = !expired && !resized && !arrived && landing.stillFrames < 4;
         }
         if (!landing.smooth) {
-          // A fling can resume for many frames after an instant jump, even
-          // after scrollend. Keep the requested chapter while it coasts.
-          // Writing on every frame makes the two scroll positions alternate.
-          const moving = landing.observedY !== undefined && Math.abs(window.scrollY - landing.observedY) >= 1;
+          // Interrupting a native snap with an instant jump can produce
+          // scrollend and several still frames, then replay the old snap.
+          // Commit the pressed chapter now, but let the compositor finish
+          // its movement before writing a different physical position.
+          const moving =
+            landing.observedY === undefined
+              ? !!landing.pressed &&
+                snap &&
+                window.scrollY > 1 &&
+                !tops.some((y) => Math.abs(window.scrollY - y) < 1)
+              : Math.abs(window.scrollY - landing.observedY) >= 1;
           landing.stillFrames =
             arrived && !moving && landing.observedY !== undefined ? landing.stillFrames + 1 : 0;
           if (!arrived && (!snap || !moving || resized || expired)) {
@@ -291,8 +299,8 @@ export function useJourneyDirector(
           const frozen = next === EXTEND ? 0 : lastStep[next];
           if (card && next === card.chapter) {
             const agent = page.dataset.audience === 'agent';
-            // App shows the amber orbit and the first trim. Agent shows
-            // the Beat-sync tool and its cuts. Both introduce the lake.
+            // Both views use the lake. Agent opens the shared color picker
+            // and synced cuts. App opens the orbit and the first trim.
             if (next === EXTEND) setStep(agent ? 1 : 4);
             if (next === GENERATE) setStep(0);
             if (next === EDIT) setStep(agent ? 3 : start ? 0 : 2);
@@ -479,7 +487,7 @@ export function useJourneyDirector(
       jumpTo(section, restore ? { request: 'restore' } : {}, smooth, !event);
     }
     chapterMove.current = (to, jump = {}) => {
-      const from = current.current;
+      const from = jump.pressed ?? current.current;
       // Before the scroll has left the opening a second click can still
       // hit the original card. Back must only cross that departure once.
       if (landing?.smooth && landing.section === to && !jump.card?.keyboard && !jump.request) return;
@@ -773,9 +781,9 @@ export function useJourneyDirector(
       goToChapter(chapter: Chapter, keyboard = false) {
         chapterMove.current?.(chapter, { card: { chapter, keyboard } });
       },
-      moveChapter(direction: -1 | 1) {
-        const next = Math.min(4, current.current) + direction;
-        if (next >= 1) chapterMove.current?.(next as Section);
+      moveChapter(direction: -1 | 1, pressed: Section = current.current) {
+        const next = Math.min(4, pressed) + direction;
+        if (next >= 1) chapterMove.current?.(next as Section, { pressed });
       },
       goHome(keyboard = false) {
         chapterMove.current?.(1, { smoothHome: !keyboard });

@@ -3,7 +3,7 @@ import { act, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GENERATE, EDIT, type Section } from './JourneyContext';
-import { useJourneyPose } from './useJourneyPose';
+import { generationTrackHeights, useJourneyPose } from './useJourneyPose';
 
 const originalObserver = window.ResizeObserver;
 
@@ -20,7 +20,7 @@ function Editor({ chapter }: { chapter: Section }) {
     <main ref={grid}>
       <div className="j-stage" />
       <div className="astrid-editor-surfaces">
-        <div className="astrid-surface astrid-timeline-surface" data-row={height} />
+        <div className="astrid-surface astrid-timeline-surface" data-row={height} data-picture={chapter === GENERATE ? generationTrackHeights.V1 : height} />
       </div>
     </main>
   );
@@ -50,7 +50,7 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   });
   Object.defineProperties(strip, {
     offsetWidth: { get: () => (expanded ? 902 : 610) },
-    offsetHeight: { get: () => Number(strip.dataset.row) * 2 + 58 + extra },
+    offsetHeight: { get: () => Number(strip.dataset.row) + Number(strip.dataset.picture) + 58 + extra },
   });
   const flush = () =>
     act(() => {
@@ -86,10 +86,19 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   act(() => measure());
   expect(host.dataset.journeyRefit).toBeUndefined();
 
-  // The desktop timeline holds still when the panel above it changes.
-  const editPose = transform();
+  // The gallery borrows the top of the strip while the picture lane is
+  // empty. The two poses must still agree on the bottom edge.
+  const bounds = () => {
+    const [, dy, sy] = transform().match(/translate3d\([^,]+,([^,]+)px,0\).*scale\([^,]+,([^)]+)\)/)!;
+    const center = Number(dy) + strip.offsetHeight / 2;
+    const height = strip.offsetHeight * Number(sy);
+    return { bottom: center + height / 2, height };
+  };
+  const edit = bounds();
   page.rerender(<Editor chapter={GENERATE} />);
-  expect(transform()).toBe(editPose);
+  expect(bounds().height).toBeLessThan(edit.height);
+  expect(bounds().bottom).toBeCloseTo(edit.bottom);
+  expect(Number(strip.dataset.picture)).toBeLessThan(Number(strip.dataset.row) / 2);
   expect(host.dataset.journeyRefit).toBeUndefined();
   page.unmount();
 });

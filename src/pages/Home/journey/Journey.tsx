@@ -25,7 +25,7 @@ export { JourneyStage } from './JourneyStage';
 const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
 
 function ChapterLinks({ d }: { d: Director }) {
-  const page = Math.min(4, d.section);
+  const page = d.section === 5 ? 4 : d.section;
   const previous = useRef<HTMLAnchorElement>(null);
   const next = useRef<HTMLAnchorElement>(null);
   useLayoutEffect(() => {
@@ -36,7 +36,9 @@ function ChapterLinks({ d }: { d: Director }) {
 
   // A tap on a moving, pinned link can finish without a compatibility
   // click. Accept a single stationary touch and leave a swipe to the page.
-  const touch = useRef<{ id: number; x: number; y: number } | 'handled'>();
+  const touch = useRef<
+    { id: number; x: number; y: number; page: Director['section']; moved?: boolean } | 'handled'
+  >();
   function isTap(finger: React.Touch) {
     const start = touch.current;
     return (
@@ -56,23 +58,28 @@ function ChapterLinks({ d }: { d: Director }) {
         const finger = event.touches[0];
         touch.current =
           event.touches.length === 1
-            ? { id: finger.identifier, x: finger.clientX, y: finger.clientY }
+            ? { id: finger.identifier, x: finger.clientX, y: finger.clientY, page }
             : undefined;
       },
       onTouchMove(event) {
-        if (event.touches.length !== 1 || !isTap(event.touches[0])) touch.current = undefined;
+        const start = touch.current;
+        if (event.touches.length !== 1) touch.current = undefined;
+        else if (start && start !== 'handled' && !isTap(event.touches[0])) start.moved = true;
       },
       onTouchCancel() {
         touch.current = undefined;
       },
       onTouchEnd(event) {
-        const tap = !event.touches.length && isTap(event.changedTouches[0]);
+        const start = touch.current;
+        if (!start || start === 'handled' || event.touches.length) return;
         // A thumb can drift beyond our tap radius and still earn a native
         // click inside the link. Suppress only a duplicate activation.
-        touch.current = tap ? 'handled' : undefined;
-        if (!tap) return;
+        if (start.moved || !isTap(event.changedTouches[0])) return;
+        touch.current = 'handled';
         if (event.cancelable) event.preventDefault();
-        d.moveChapter(direction);
+        // A fling can move the chapter under a stationary thumb between
+        // press and release. Follow the link the reader actually pressed.
+        d.moveChapter(direction, start.page);
       },
       onClick(event: MouseEvent<HTMLAnchorElement>) {
         if (
@@ -87,7 +94,8 @@ function ChapterLinks({ d }: { d: Director }) {
         event.preventDefault();
         // A non-cancelable touch can still emit a click. Enter and assistive
         // activation have no click count and must always work.
-        if (touch.current !== 'handled' || !event.detail) d.moveChapter(direction);
+        if (!event.detail) d.moveChapter(direction);
+        else if (touch.current !== 'handled') d.moveChapter(direction, touch.current?.page);
         touch.current = undefined;
       },
     };
@@ -131,7 +139,7 @@ function ChapterLinks({ d }: { d: Director }) {
             tabIndex={page === 1 ? -1 : undefined}
             href={page === 1 ? undefined : '#' + (page === 2 ? 'tour-start' : chapterIds[page - 3])}
             aria-label={page === 1 ? 'Previous chapter' : 'Previous chapter · ' + stops[page - 2]}
-            {...(page === 1 ? {} : arrow(-1))}
+            {...arrow(-1)}
           >
             <ArrowUp size={20} />
           </a>
@@ -272,7 +280,7 @@ export const JourneyFinale = memo(function JourneyFinale({
       <div ref={copyRef}>
         <div className="j-eyebrow">The vision</div>
         <h2 id="j-vision-title">What if your tools could help the next artist?</h2>
-        <p>The Beat-sync tool you made for this cut could be the starting point for someone else’s film.</p>
+        <p>The color picker you made for this lake could give another filmmaker their starting palette.</p>
         <div className="j-finale-actions">
           <a href={VISION_PATH} onClick={(event) => followInPage(event, onOpenVision)}>
             <span>Read the full vision</span>

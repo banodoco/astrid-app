@@ -108,17 +108,18 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   );
 });
 
-export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight}: {
+export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight, trackHeights}: {
   active: boolean;
   onReady: () => void;
   rowHeight: number;
+  trackHeights?: Readonly<Record<string, number>>;
 }) {
   const hostObservations = usePublicAstridTimelineObservations();
   useEffect(() => {
     if (active) onReady();
   }, [active, onReady]);
   // Use real, taller rows for the close-up so the labels retain their proportions.
-  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={rowHeight} />;
+  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={rowHeight} readOnlyTrackHeights={trackHeights} />;
 });
 
 /** Start with the first real asset selected so the App view opens on useful inspector data. */
@@ -130,7 +131,9 @@ export function PublicAstridInitialSelection() {
   const selectClip = useTimelineOpsSelector(ops => ops.selectClip);
   useEffect(() => {
     const firstClip = resolvedConfig?.clips[0];
-    if (!firstClip || selectedClipId) return;
+    // The journey replaces Light study with Lake at dawn in the same editor.
+    // A clip ID left over from the previous movie leaves the inspector empty.
+    if (!firstClip || resolvedConfig?.clips.some(clip => clip.id === selectedClipId)) return;
     const frame = window.requestAnimationFrame(() => selectClip(firstClip.id));
     return () => window.cancelAnimationFrame(frame);
   }, [resolvedConfig, selectedClipId, selectClip]);

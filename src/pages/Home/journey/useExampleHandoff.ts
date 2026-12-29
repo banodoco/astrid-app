@@ -159,6 +159,12 @@ export function useSourceHandoff(editing: boolean) {
       host.parentElement?.querySelector<HTMLElement>(`[data-shot="${print.dataset.print}"] .j-image`),
     );
     if (!images.every((image): image is HTMLElement => !!image)) return;
+    // On a portrait screen the live shot is enlarged above a fixed row of
+    // proofs. Lift from that row so each film departs from its own slot.
+    const origins = images.map((image) => {
+      const proof = image.closest('.j-shot')?.querySelector<HTMLElement>('.j-proof');
+      return proof?.offsetWidth ? proof : image;
+    });
     let frame = 0;
     let cells: HTMLElement[] = [];
     let anchors: Aperture[] = [];
@@ -194,7 +200,7 @@ export function useSourceHandoff(editing: boolean) {
         anchors = [];
       }
       const bounds = host.getBoundingClientRect();
-      const starts = images.map((image) => frameIn(image.getBoundingClientRect(), bounds));
+      const starts = origins.map((image) => frameIn(image.getBoundingClientRect(), bounds));
       const ends = cells.map((cell) => frameIn(cell.getBoundingClientRect(), bounds));
       if ([...starts, ...ends].some((box) => !box.width || !box.height)) return;
       if (!anchors.length) {

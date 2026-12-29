@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import type { PublicAstridSkySceneSnapshot, PublicAstridSkySession } from '../publicAstridSkySession';
 import type { PlanetCallbacks, PlanetEngineAPI } from './planetEngine';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
+import { colors, poses } from './mobilePlanetPreview';
 import './PublicAstridPlanet.css';
 
 // Bake /living-planet/index.html?embed&angle=-122&zoom=2.40&hour=16&v=15 at 1800×1600, DPR 1, transparent and uncropped.
@@ -86,6 +87,28 @@ function paintSeed(canvas: HTMLCanvasElement, sky: PublicAstridSkySceneSnapshot)
     for (let i = 0; i < bytes.length; i++) image.data[offset++] = bytes.charCodeAt(i);
   }
   gradePoster(image, sky, diffusion[0][1], diffusion[0][2]);
+  pen.putImageData(image, 0, 0);
+}
+
+// Keep the incoming view-transition snapshot on the visitor's meridian.
+// The full poster is always at 16:00, up to half a turn from the live view.
+function paintMobilePreview(canvas: HTMLCanvasElement, sky: PublicAstridSkySceneSnapshot) {
+  const pen = canvas.getContext('2d');
+  if (!pen) return;
+  canvas.width = 36;
+  canvas.height = 32;
+  const image = pen.createImageData(36, 32);
+  const packed = atob(poses[Math.round(sky.hours * 2) % poses.length]);
+  for (let i = 0; i < packed.length * 2; i++) {
+    const color = colors[(packed.charCodeAt(i >> 1) >> (4 * (i % 2))) & 15];
+    if (!color) continue;
+    const offset = ((Math.floor(i / 24) + 3) * 36 + (i % 24) + 6) * 4;
+    image.data[offset] = color >> 16;
+    image.data[offset + 1] = (color >> 8) & 255;
+    image.data[offset + 2] = color & 255;
+    image.data[offset + 3] = 255;
+  }
+  gradePoster(image, sky, 0, 0);
   pen.putImageData(image, 0, 0);
 }
 
@@ -175,13 +198,13 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const [inView, setInView] = useState(true);
   const [rendered, setRendered] = useState(false);
   const stackRef = useRef<HTMLDivElement>(null);
-  const [boot, setBoot] = useState(false);
+  const [boot, setBoot] = useState(mobile);
   // A Home↔Vision view transition marks <html> with `data-astrid-page-transition` and
   // clears it once the transition settles. Running the WebGL engine while that marker
   // is up (software-rendered CI especially) starves the main thread and strands the
-  // marker, so the engine starts only once the first transition has settled.
+  // marker, so only the heavy desktop engine waits for the transition.
   const [transitionSettled, setTransitionSettled] = useState(
-    () => typeof document === 'undefined' || !document.documentElement.dataset.astridPageTransition);
+    () => mobile || typeof document === 'undefined' || !document.documentElement.dataset.astridPageTransition);
   // Every later room switch begins with this planet already mounted, and Vision becomes
   // active inside the transition's own callback. Track the marker for as long as the
   // planet is mounted, so each transition holds the engine again rather than only the first.
@@ -211,6 +234,10 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     const stack = stackRef.current;
     if (!stack || finished) return;
     const canvases = stack.querySelectorAll('canvas');
+    if (mobile && canRender) {
+      paintMobilePreview(canvases[0], session.getSnapshot());
+      return;
+    }
     if (!poster) {
       paintSeed(canvases[0], session.getSnapshot());
       if (canvases[0].getContext('2d')) stack.dataset.painted = '';
@@ -271,7 +298,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [canRender, finished, posterMode, session]);
+  }, [canRender, finished, mobile, posterMode, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -292,7 +319,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       for (const layer of layers) layer.updatePlaybackRate(remaining / 350);
     }
     const fade = stack.animate([{ opacity: 1 }, { opacity: 0 }], {
-      delay: Math.min(350, remaining), duration: reduced ? 0 : mobile ? 150 : 280, easing: 'ease-in-out', fill: 'forwards',
+      delay: Math.min(350, remaining), duration: reduced ? 0 : 280, easing: 'ease-in-out', fill: 'forwards',
     });
     fade.onfinish = () => {
       engine.finishDenoise();
@@ -302,7 +329,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       fade.onfinish = null;
       fade.cancel();
     };
-  }, [engine, mobile, reduced, rendered]);
+  }, [engine, reduced, rendered]);
 
   useLayoutEffect(() => {
     const field = stageRef.current?.parentElement;
@@ -380,14 +407,16 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   useLayoutEffect(() => {
     // A transition holds only the engine. Vision first mounts inside one with its
     // entrance still armed, and a paused embed reports `lost` itself.
-    engine?.setPaused(!active || !inView || transitionLive);
-    if (!active || !inView) {
+    engine?.setPaused(!active || !inView || (!mobile && transitionLive));
+    // The mobile canvas preserves its last frame. Keep that exact view for
+    // scroll-back, modal dismissal and the next Home-to-Vision transition.
+    if (!mobile && (!active || !inView)) {
       initialEntrance.current = false;
       if (stackRef.current) delete stackRef.current.dataset.armed;
       setRendered(false);
       setFinished(false);
     }
-  }, [active, inView, transitionLive, engine]);
+  }, [active, inView, transitionLive, engine, mobile]);
 
   useEffect(() => {
     if (!engine || !active || !inView || !rendered) return;
@@ -403,9 +432,10 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         '--tune-y': adjustments.y === undefined ? undefined : `${adjustments.y}px`,
       } as CSSProperties}>
       <div className="planet-stage" ref={stageRef}>
-        {(!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true">
+        {(!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true"
+          data-preview={mobile && canRender || undefined}>
             {(posterMode ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
-            {!poster && <img src={livingPlanetPoster} decoding="async" alt="" />}
+            {!poster && !(mobile && canRender) && <img src={livingPlanetPoster} decoding="async" alt="" />}
           </div>}
       </div>
       {showTuner && rendered && engine && <div className="planet-tuner">

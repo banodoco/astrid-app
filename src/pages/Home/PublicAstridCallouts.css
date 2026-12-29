@@ -88,7 +88,6 @@
     height: clamp(32px, 5svh, 42px);
   }
   .astrid-callout[data-callout="models"] .astrid-callout-preview { margin-top: 9px; }
-  .astrid-callout[data-callout="tools"] .astrid-callout-preview { display: none; }
   .astrid-callout .astrid-callout-link {
     align-self: stretch;
     justify-content: center;
@@ -105,12 +104,9 @@
   }
   .astrid-callout-link:active .astrid-callout-destination { scale: .92; }
   .astrid-callout-outgoing .astrid-callout-toggle-icon { visibility: hidden; }
-  @media (height < 740px) {
-    [data-audience="agent"] .astrid-callout .astrid-callout-preview { display: none; }
-  }
+  .astrid-callout[data-callout="tools"] .astrid-callout-preview { margin-top: 9px; }
 }
 @media (width <= 640px) and (height <= 700px) {
-  /* Keep the last line of the reply clear of the expanded tools list. */
   .astrid-callout[data-compact] .astrid-integration-logos {
     padding-block: 5px 2px;
   }
@@ -192,8 +188,25 @@
     color: #ff9559;
     background: linear-gradient(110deg, #303448, #181a2b 61%);
   }
-  .astrid-callout-preview > .astrid-callout-score {
-    padding: 3px 6px;
+  .astrid-callout-palette {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) repeat(5, 1fr);
+    grid-template-rows: 100%;
+    height: 100%;
+    padding: 3px;
+    gap: 2px;
+    & > div { position: relative; }
+    & img, & b { border-radius: 3px; }
+    & img { object-fit: fill; }
+    & i {
+      position: absolute;
+      translate: -50% -50%;
+      width: 5px;
+      height: 5px;
+      border: 1px solid white;
+      border-radius: 50%;
+      box-shadow: 0 0 2px #150626;
+    }
   }
   .astrid-callout-edit {
     height: 100%;
@@ -235,6 +248,13 @@
 }
 @keyframes astrid-preview-print {
   from { filter: blur(4px) saturate(.35); opacity: .48; }
+}
+@keyframes astrid-preview-pick {
+  from { opacity: 0; scale: 2.8; }
+  70% { scale: .8; }
+}
+@keyframes astrid-preview-swatch {
+  from { opacity: 0; translate: -8px 0; }
 }
 @keyframes astrid-preview-cue {
   from { opacity: 0; scale: 1 0; }
@@ -280,6 +300,12 @@
     & .astrid-callout-prints img:nth-child(3) { animation-delay: 240ms; }
     & .astrid-callout-prints img:nth-child(4) { animation-delay: 360ms; }
     & .astrid-callout-prints img:nth-child(5) { animation-delay: 480ms; }
+    & .astrid-callout-palette i {
+      animation: astrid-preview-pick 280ms ease-out backwards;
+    }
+    & .astrid-callout-palette b {
+      animation: astrid-preview-swatch 290ms ease-out backwards;
+    }
     & .astrid-callout-score path[fill] {
       transform-origin: center top;
       animation: astrid-preview-cue 270ms ease-out backwards;

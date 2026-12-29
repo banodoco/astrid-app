@@ -1,0 +1,800 @@
+/* Illustration labels and panels */
+.j-stage strong,
+.j-readouts strong {
+  justify-content: start;
+  font-size: 16px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+}
+.j-window,
+.j-readouts > div,
+.j-history,
+.j-rhythm,
+.j-lakes,
+.j-agent,
+.j-runtime {
+  background: var(--j-card);
+  border: var(--j-edge);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: var(--j-shadow);
+}
+.j-stage code,
+.j-readouts code {
+  display: block;
+  margin-top: 12px;
+  line-height: 1.8;
+}
+/* The editor stack and its extensions */
+.j-label {
+  position: absolute;
+  color: var(--j-ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  right: 93%;
+  top: calc(16% + var(--i) * 15%);
+}
+.j-label:after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.j-label[data-lit='true'] {
+  color: var(--j-accent);
+}
+.j-label[data-lit='true']:after {
+  box-shadow: 0 0 0 4px #ff7a2e44;
+  background: var(--j-orange);
+}
+.j-agent,
+.j-runtime {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  position: absolute;
+  left: 11%;
+  width: 58%;
+  height: 13%;
+  top: 61%;
+  transform: rotate(6deg) skewX(-15deg) scaleY(0.8);
+  box-shadow:
+    0 2px 0 var(--astrid-line),
+    0 4px 0 var(--astrid-panel),
+    0 5px 0 var(--astrid-line),
+    0 18px 34px #160a0044;
+}
+.j-agent span,
+.j-runtime span,
+.j-runtime b {
+  border: var(--j-edge);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.j-runtime {
+  top: 74.3%;
+  height: 15%;
+  left: 9%;
+  width: 62%;
+}
+[data-example='1'] .j-agent,
+[data-example='2'] .j-runtime {
+  outline: 2px solid var(--j-orange);
+}
+.j-wires {
+  position: absolute;
+  left: 61%;
+  top: 0;
+  width: 15%;
+  height: 100%;
+  fill: none;
+  stroke: var(--j-orange);
+  stroke-width: 0.22;
+}
+[data-live='true'] [data-example='0'] .j-wires path {
+  animation: j-connect-port 480ms var(--j-ease) 940ms backwards;
+}
+[data-live='true'] [data-example='2'] .j-wires path {
+  animation: j-connect-port 220ms var(--j-ease) 1220ms backwards;
+}
+.j-work {
+  position: absolute;
+  bottom: 3%;
+  right: -1.6%;
+  width: 32%;
+}
+.j-window {
+  padding: 14px;
+}
+.j-view {
+  position: relative;
+  aspect-ratio: 300/220;
+  margin: 12px -8px 0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.j-worker {
+  width: min(7.5svh, 72px, 23cqw);
+  position: absolute;
+  right: 2%;
+  image-rendering: pixelated;
+  bottom: 19px;
+  transform-origin: 75% 80%;
+}
+.astrid-public-site:has(.j-messenger[data-open='false']) .j-worker {
+  scale: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-worker {
+    transition: scale 310ms var(--j-ease);
+  }
+}
+.j-times span:first-child::after {
+  content: ' · ';
+}
+.j-stage small,
+.j-stage code {
+  display: block;
+  margin-top: 8px;
+}
+.j-stamp {
+  animation: j-stamp 0.44s cubic-bezier(0.34, 1.5, 0.64, 1) 1.25s both;
+}
+.j-wave {
+  width: 100%;
+  color: var(--astrid-accent);
+  margin: 10px 0;
+}
+.j-beat path {
+  fill: var(--j-ink);
+  stroke: var(--j-ink);
+  stroke-width: 1.5;
+}
+.j-pass,
+.j-beat circle {
+  opacity: 0;
+}
+.j-pass {
+  stroke: var(--j-ink);
+  stroke-width: 1.5;
+  fill: var(--j-orange);
+}
+[data-live='true'] .j-wires circle {
+  transform-origin: 69px 60px;
+  animation: j-flag 200ms var(--j-rise) 1440ms backwards;
+}
+/* Scan all 28 seconds once. The same three peaks light in order when
+   the tool is used on the live timeline. */
+.astrid-public-site[data-journey='2'] {
+  --scan-start: 610ms;
+  --scan-duration: 1250ms;
+  --pass-start: 2720ms;
+  --pass-duration: 3150ms;
+}
+[data-live='true'] .j-stack .j-pass {
+  animation: j-preview-beats var(--pass-duration) linear var(--pass-start);
+}
+[data-live='true'] .j-stack .j-bars {
+  /* The unanalysed score is visible in pencil. Ink follows the same
+     clock as the flags, including when playback is held mid-scan. */
+  mask: linear-gradient(to right, #000 50%, #0005 50%) 0 0 / 200% 100%;
+  animation: j-scan var(--scan-duration) linear var(--scan-start) backwards;
+}
+[data-live='true'] .j-stack :is(.j-beat, .j-times time) {
+  --hit: calc(var(--scan-start) + var(--second) * var(--scan-duration) / 28);
+}
+.j-times time {
+  display: inline-block;
+  white-space: pre;
+}
+[data-live='true'] .j-times time {
+  animation: j-log-entry 180ms var(--j-rise) var(--hit) backwards;
+}
+[data-live='true'] .j-stack .j-beat path {
+  transform-origin: 0 36px;
+  animation: j-flag 280ms var(--j-rise) var(--hit) backwards;
+}
+.j-beat circle {
+  transform-origin: 0 36px;
+}
+[data-live='true'] [data-edit='3'] .j-beat circle {
+  animation: j-ping 520ms ease-out var(--hit);
+}
+[data-live='true'] .j-stack .j-beat circle {
+  --repeat-hit: calc(var(--pass-start) + var(--second) * var(--pass-duration) / 28);
+  animation:
+    j-ping 520ms ease-out var(--hit),
+    j-ping 460ms ease-out var(--repeat-hit);
+}
+/* After the scan, run the result once. Every pulse is placed at the
+   corresponding fraction of the original 28 seconds of audio. */
+@keyframes j-preview-beats {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(280px);
+  }
+}
+[data-edit='3'] .j-beat {
+  --hit: calc(200ms + var(--i) * 500ms);
+}
+@keyframes j-scan {
+  from {
+    mask-position: 100% 0;
+  }
+  to {
+    mask-position: 0 0;
+  }
+}
+@keyframes j-flag {
+  from {
+    opacity: 0;
+    scale: 1 0;
+  }
+}
+@keyframes j-ping {
+  from {
+    opacity: 1;
+    scale: 0.25;
+  }
+  to {
+    opacity: 0;
+    scale: 3;
+  }
+}
+/* Local and cloud generation */
+.j-readouts {
+  display: flex;
+  gap: 12px;
+  justify-content: end;
+}
+.j-tray > .j-readouts {
+  position: absolute;
+  right: 1%;
+  bottom: 79%;
+  width: 100%;
+}
+.j-readouts > div {
+  padding: 12px 16px;
+  min-width: 220px;
+  position: relative;
+}
+.j-sample {
+  font: 500 11px/1.2 var(--j-mono);
+  margin-left: auto;
+  letter-spacing: 0;
+  color: var(--j-receipt);
+}
+.j-readouts [data-pending='true'] {
+  visibility: hidden;
+}
+/* Leave both machine slots and Flux Fill's second line in flow. */
+.j-tray .j-standby {
+  display: none;
+}
+.j-readouts .j-stamp {
+  margin-top: 5px;
+  border: none;
+  padding: 0;
+  animation-delay: 0.3s;
+}
+.j-readouts code {
+  margin-top: 4px;
+}
+.j-lakes {
+  position: absolute;
+  inset: 23% 1% 44%;
+  padding: 12px 18px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+}
+.j-film {
+  display: flex;
+  gap: 10px;
+  justify-content: space-evenly;
+  min-height: 0;
+}
+.j-route {
+  display: flex;
+  align-items: center;
+  min-height: 16px;
+  gap: 14px;
+  font: 13px var(--j-mono);
+}
+.j-route i {
+  flex: auto;
+  height: 1px;
+  border-top: 1px dashed var(--j-orange);
+}
+.j-shot {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+  text-align: center;
+}
+/* Both dimensions interpolate from the wide frame to the portrait.
+   Container units keep the crop correct even on a short landscape screen. */
+/* Keep these 160 × 90 fallbacks with the tray. On a direct visit the
+   lazy editor and its timeline stylesheet may still be loading. The same
+   shoreline appears in the tray and its Source cell if a poster fails. */
+.astrid-public-site[data-journey] {
+  & :is(.j-shot[data-shot='1'], [data-action-id='lake-01']) {
+    --j-shot: url('/astrid/journey/lake-01-wide.webp');
+    --j-lake-preview: url('./lake-previews/01.webp?inline');
+  }
+  & :is(.j-shot[data-shot='2'], [data-action-id='lake-02']) {
+    --j-shot: url('/astrid/journey/lake-02-wide.webp');
+    --j-lake-preview: url('./lake-previews/02.webp?inline');
+  }
+  & :is(.j-shot[data-shot='3'], [data-action-id='lake-03']) {
+    --j-shot: url('/astrid/journey/lake-03-wide.webp');
+    --j-lake-preview: url('./lake-previews/03.webp?inline');
+  }
+  & :is(.j-shot[data-shot='4'], [data-action-id='lake-04']) {
+    --j-shot: url('/astrid/journey/lake-04-wide.webp');
+    --j-lake-preview: url('./lake-previews/04.webp?inline');
+  }
+  & :is(.j-shot[data-shot='5'], [data-action-id='lake-05']) {
+    --j-shot: url('/astrid/journey/lake-05-wide.webp');
+    --j-lake-preview: url('./lake-previews/05.webp?inline');
+  }
+}
+
+.j-frame {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  container-type: size;
+}
+.j-image {
+  position: relative;
+  background: var(--j-lake-preview) center / cover;
+  overflow: hidden;
+  border-radius: 7px;
+  width: min(100cqw, 177.778cqh);
+  height: min(56.25cqw, 100cqh);
+  transition:
+    width 1.1s var(--j-ease),
+    height 1.1s var(--j-ease);
+  transition-delay: calc(0.12s + var(--i) * 0.075s);
+}
+.j-image img,
+.j-image video {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+}
+/* The 360 × 640 portrait is the middle of the 576 × 324 wide.
+   Both share the full height throughout the move. Covering the changing
+   aperture with both would enlarge the second sun by up to 3.16×. */
+.j-image img:nth-child(2) {
+  object-fit: contain;
+  clip-path: inset(0 50%);
+  transition: clip-path 1.1s var(--j-ease) calc(0.12s + var(--i) * 0.075s);
+}
+.j-image video {
+  clip-path: inset(56% 0 44%);
+}
+.j-image video[data-rolling] {
+  clip-path: inset(0);
+  transition: clip-path 240ms var(--j-rise);
+}
+[data-portrait='true'] .j-image {
+  width: min(100cqw, 56.25cqh);
+  height: min(177.778cqw, 100cqh);
+}
+[data-portrait='true'] .j-image img:nth-child(2) {
+  clip-path: inset(0);
+}
+[data-framing='true'] .j-image::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1px solid #fff9eede;
+  visibility: hidden;
+  mask:
+    linear-gradient(to right, #000 20%, transparent 20% 80%, #000 80%),
+    linear-gradient(to bottom, #000 12%, transparent 12% 88%, #000 88%);
+  mask-composite: intersect;
+  animation: j-frame 1.23s var(--j-ease) calc(var(--i) * 0.075s);
+}
+@keyframes j-frame {
+  0%,
+  100% {
+    visibility: visible;
+    scale: 1.6;
+  }
+  18%,
+  78% {
+    visibility: visible;
+    scale: 1;
+  }
+}
+.j-delivery {
+  position: absolute;
+  clip-path: inset(var(--drop-lip, 0px) 0 0);
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 4;
+}
+/* Different horizontal and vertical accelerations give the print a
+   shallow arc. Its footprint narrows as it passes above the cuts. */
+.j-delivery i {
+  position: absolute;
+  top: var(--drop-top);
+  left: var(--drop-left);
+  width: var(--drop-width);
+  height: var(--drop-height);
+}
+.j-delivery i::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    var(--j-shot) center / cover no-repeat,
+    var(--j-lake-preview) center / cover no-repeat;
+}
+.j-delivery[data-ready='true'] i {
+  animation:
+    j-toss 440ms cubic-bezier(0.26, 0, 0.18, 1),
+    j-drop 440ms cubic-bezier(0.35, 0, 0.24, 1);
+}
+.j-delivery[data-ready='true'] i::before {
+  animation: j-unfold 440ms ease-in-out;
+}
+[data-journey-paused='true'] .j-delivery[data-ready='true'] i,
+[data-journey-paused='true'] .j-delivery[data-ready='true'] i::before {
+  animation-play-state: paused;
+}
+@keyframes j-toss {
+  from,
+  25% {
+    transform: translateX(var(--drop-x));
+  }
+}
+@keyframes j-drop {
+  from {
+    visibility: visible;
+    translate: 0 var(--drop-y);
+  }
+  to {
+    visibility: visible;
+    translate: 0 0;
+  }
+}
+@keyframes j-unfold {
+  from {
+    clip-path: inset(0 var(--drop-crop) round 3px);
+    scale: var(--drop-scale);
+  }
+  36%,
+  62% {
+    clip-path: inset(0 29% round 5px);
+    rotate: var(--drop-tilt);
+    scale: 0.68;
+  }
+  to {
+    clip-path: inset(var(--drop-trim) var(--drop-edge) round 6px);
+    scale: 1;
+  }
+}
+.j-shot > span {
+  white-space: nowrap;
+}
+.j-shot > span::after {
+  content: '✓';
+  display: inline-block;
+  margin-left: 0.25em;
+  visibility: hidden;
+}
+.j-shot[data-landed='true'] > span {
+  color: var(--astrid-accent);
+}
+.j-shot[data-landed='true'] > span::after {
+  visibility: visible;
+  animation: j-land 200ms var(--j-rise);
+}
+.j-lake-mink {
+  position: absolute;
+  width: 60px;
+  left: 4%;
+  /* The sprite ends 31 pixels above the bottom of its 128px canvas. */
+  bottom: 100%;
+  transform: translateY(24%);
+  image-rendering: pixelated;
+}
+/* Editing history */
+.j-history,
+.j-rhythm {
+  position: absolute;
+  bottom: 64%;
+  width: 42%;
+  right: 1%;
+}
+.j-history p {
+  font-size: 14px;
+  line-height: 1.7;
+  animation: j-rise 0.5s var(--j-rise);
+}
+.j-history strong {
+  margin-bottom: 8px;
+}
+.j-rhythm {
+  left: 1%;
+  right: auto;
+  width: 45%;
+}
+.j-caption {
+  position: absolute;
+  top: 95%;
+  right: 2%;
+  color: var(--j-ink);
+}
+.j-stamp,
+.j-shot[data-landed='true'] span,
+.j-wave {
+  color: var(--j-receipt);
+}
+.j-eyebrow,
+.j-finale a,
+.j-label {
+  text-shadow: 0 0 12px var(--astrid-paper);
+}
+.j-code {
+  margin-bottom: 13px;
+  padding: 12px 14px;
+  background: var(--j-card);
+  border: var(--j-edge);
+  border-radius: 12px;
+  box-shadow: var(--j-shadow);
+}
+.j-code small {
+  margin: 0;
+  color: var(--j-receipt);
+}
+.j-code code {
+  white-space: pre-wrap;
+  margin-top: 7px;
+  font: 12px/1.55 monospace;
+}
+.j-illustration[data-live='true'] .j-code code {
+  animation: j-type 1.1s steps(3) 680ms both;
+}
+.j-install-log span {
+  display: block;
+}
+[data-live='true'] .j-install-log span {
+  animation: j-log-entry 240ms var(--j-rise) backwards;
+}
+.j-install-log span:nth-child(1) {
+  animation-delay: 300ms;
+}
+.j-install-log span:nth-child(2) {
+  animation-delay: 1000ms;
+}
+.j-install-log span:nth-child(3) {
+  animation-delay: 1910ms;
+}
+/* An entire timecode or log entry arrives at each cue. The scan,
+   flags and saved stamp keep their existing clocks. */
+@media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-stack :is(.j-times time, .j-install-log span) {
+    transform-origin: left bottom;
+    animation-name: j-read-entry;
+    animation-duration: 140ms;
+  }
+}
+@keyframes j-read-entry {
+  from {
+    visibility: hidden;
+    translate: 0 2px;
+    scale: 0.92 0.3;
+  }
+}
+@keyframes j-log-entry {
+  from {
+    clip-path: inset(0 100% 0 0);
+    translate: 4px 0;
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes j-type {
+  from {
+    clip-path: inset(0 0 100%);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+.j-illustration {
+  position: absolute;
+  inset: 0;
+}
+/* The timecodes land individually. Announce the count only on the last one. */
+[data-live='true'] .j-times span {
+  animation: j-tally 60ms steps(1) 1830ms backwards;
+}
+@keyframes j-tally {
+  from {
+    visibility: hidden;
+  }
+}
+[data-live='true'] [data-example='0'] .j-stamp {
+  animation-delay: 1.88s;
+}
+[data-live='true'] [data-example='1'] .j-stamp {
+  animation-delay: 2.13s;
+}
+[data-live='true'] [data-example='2'] .j-stamp {
+  animation-delay: 2.18s;
+}
+[data-live='false'] .j-window .j-stamp {
+  animation: none;
+}
+.j-view[hidden] {
+  display: none;
+}
+[data-journey-paused='true'] .j-illustration[data-live='false'] .j-mink-sit:after {
+  animation-play-state: paused;
+}
+.j-image img.j-shot-mink {
+  position: absolute;
+  inset: auto auto 3px 4px;
+  width: clamp(22px, 3vw, 42px);
+  height: auto;
+  opacity: 1;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 1px 3px #2015079c);
+}
+/* Flatten the chat onto the Agent plate, keeping the conversation mounted
+   for the return. The type above the plate stays at normal text resolution. */
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface.astrid-chat-surface {
+  border-radius: 2.5% / 15%;
+  background: var(--astrid-panel);
+  scale: none;
+  box-shadow: none;
+  border: none;
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-chat-surface > * {
+  opacity: 0;
+  visibility: hidden;
+}
+/* Close the conversation down to its composer before it becomes the
+   Agent layer. Prematurely hiding the messages leaves an empty panel. */
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey='2'][data-audience='agent'] .astrid-chat-surface > * {
+    transition:
+      opacity 220ms ease 295ms,
+      visibility 0s 520ms;
+  }
+  .astrid-public-site[data-journey='2'][data-audience='agent'][data-journey-settled='false']
+    .astrid-surface.astrid-chat-surface {
+    animation: j-gather 980ms var(--j-ease) both !important;
+  }
+}
+@keyframes j-gather {
+  from {
+    clip-path: inset(0 round 14px);
+  }
+  45% {
+    clip-path: inset(74% 0 0 round 14px);
+  }
+  to {
+    clip-path: inset(0 round 14px);
+  }
+}
+[data-journey-ready='true'] + .j-stage .j-agent {
+  background: transparent;
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  /* Phone compositors can finish the message fade a few frames before
+     the folding panel catches up. Carry the paper on the messages
+     themselves until the real surface reaches its place in the stack. */
+  .astrid-public-site[data-journey='2'][data-audience='agent'][data-journey-settled='false']
+    .astrid-surface.astrid-chat-surface {
+    transition-property: transform, scale, opacity !important;
+    background: transparent;
+  }
+  .astrid-public-site[data-journey='2'][data-audience='agent'] .astrid-chat-surface > * {
+    background-color: var(--astrid-panel);
+    transition:
+      opacity 200ms ease 490ms,
+      visibility 0s 720ms;
+  }
+  .astrid-public-site[data-journey='2'][data-audience='agent'][data-journey-settled='false'] .j-agent {
+    background: var(--astrid-panel);
+  }
+}
+.j-history p :is(svg, img) {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+  margin-right: 8px;
+  image-rendering: pixelated;
+}
+
+/* Load after JourneyPocketMotion.css. Keep the existing 440ms duration,
+   per-example delays and 150ms withdrawal. Manual tabs show finished work. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-stack[data-withdraw='false'] .j-stamp {
+    transform-origin: 11px 70%;
+    animation-name: j-press-receipt;
+    animation-timing-function: linear;
+    animation-fill-mode: backwards;
+  }
+
+  [data-live='true'] .j-stack[data-withdraw='false'] .j-stamp > svg {
+    animation: j-sign-check 320ms linear backwards;
+    animation-delay: inherit;
+  }
+}
+
+@keyframes j-press-receipt {
+  from {
+    visibility: hidden;
+    translate: 0 -4px;
+    rotate: -1.5deg;
+    scale: 1.035;
+    box-shadow:
+      0 4px 6px #39180324,
+      inset 0 0 0 #39180300;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.8, 0.48);
+  }
+  22% {
+    visibility: visible;
+    translate: 0 0.5px;
+    rotate: 0deg;
+    scale: 1.006 0.93;
+    box-shadow:
+      0 0 0 #39180300,
+      inset 0 1px 2px #39180332;
+    background-color: color-mix(in srgb, currentColor 11%, transparent);
+    animation-timing-function: var(--j-rise);
+  }
+  56% {
+    translate: none;
+    scale: 1;
+    box-shadow: none;
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+/* Lucide Check runs from the high tip to the heel. Reveal it in reverse
+   using one positive dash period. At the bend 11 * sqrt(2) units remain. */
+@keyframes j-sign-check {
+  from,
+  30% {
+    opacity: 0;
+    stroke-dasharray: 24;
+    stroke-dashoffset: 24;
+  }
+  34% {
+    opacity: 1;
+  }
+  55% {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 32.44;
+    animation-timing-function: cubic-bezier(0.35, 0, 0.18, 1);
+  }
+  to {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 48;
+  }
+}

@@ -81,6 +81,7 @@ export function quietField(boxes: readonly PublicAstridSkyRect[], columns: numbe
   // marginTop px above it (more on touch screens, where the sky also runs under the browser's bars).
   const toArtX = (px: number) => (px + margin) / artPixel;
   const toArtY = (px: number) => (px + marginTop) / artPixel;
+  const areas = [];
   for (const box of boxes) {
     if (!box.width || !box.height) continue;
     // The text's own pixels and one more all round.
@@ -88,25 +89,21 @@ export function quietField(boxes: readonly PublicAstridSkyRect[], columns: numbe
     const x1 = Math.min(columns - 1, Math.ceil(toArtX(box.right)));
     const y0 = Math.max(0, Math.floor(toArtY(box.top)) - 1);
     const y1 = Math.min(rows - 1, Math.ceil(toArtY(box.bottom)));
-    for (let y = y0; y <= y1; y++) field.fill(QUIET_LEVELS, y * columns + x0, y * columns + x1 + 1);
+    // A negative fill end would count backwards from the end of the array.
+    if (x1 >= x0 && y1 >= y0) areas.push({ x0, x1, y0, y1 });
   }
-  // Each further ring steps down one level (square rings, as pixel art steps).
-  for (let level = QUIET_LEVELS - 1; level > 0; level--) {
-    const next = field.slice();
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < columns; x++) {
-        if (field[y * columns + x]) continue;
-        search: for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= columns || ny >= rows) continue;
-            if (field[ny * columns + nx] === level + 1) { next[y * columns + x] = level; break search; }
-          }
-        }
+  // Square pixel rings are nested rectangles. Fill the faintest ring of
+  // every line first, so overlaps always retain the stronger reading mask.
+  for (let level = 1; level <= QUIET_LEVELS; level++) {
+    const radius = QUIET_LEVELS - level;
+    for (const { x0, x1, y0, y1 } of areas) {
+      const start = Math.max(0, x0 - radius);
+      const end = Math.min(columns, x1 + radius + 1);
+      const bottom = Math.min(rows - 1, y1 + radius);
+      for (let y = Math.max(0, y0 - radius); y <= bottom; y++) {
+        field.fill(level, y * columns + start, y * columns + end);
       }
     }
-    field.set(next);
   }
   return field;
 }

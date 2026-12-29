@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import {
@@ -9,6 +9,8 @@ import {
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 import { formatPublicAstridExampleClipCount, formatPublicAstridExampleDuration } from './publicAstridExampleSelection.ts';
 import { createInitialScriptedReplayState, deriveScriptedReplayPresentation } from './replay/scriptedReplay.ts';
+import { useJourney } from './journey/JourneyContext';
+import { conversations } from './journey/journeyScript';
 
 const REQUEST_TIMESTAMP = '2026-09-01T10:00:00.000Z';
 const RESPONSE_TIMESTAMP = '2026-09-01T10:00:12.000Z';
@@ -18,6 +20,28 @@ const RESPONSE_TIMESTAMP = '2026-09-01T10:00:12.000Z';
  * message; it explains how to talk to the agent for real instead.
  */
 const COMPOSER_NOTE_MS = 3_500;
+
+function SuggestedRequest() {
+  const { prepareRequest } = useJourney();
+  if (!prepareRequest) return null;
+  return (
+    <a
+      className="astrid-next"
+      href="#extend"
+      aria-description="See the edit in three dimensions"
+      onClick={(event) => {
+        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        // Firefox can send a click count of one for Enter after a mouse click.
+        const { nativeEvent } = event;
+        const keyboard = !event.detail || ('pointerType' in nativeEvent && nativeEvent.pointerType === '');
+        prepareRequest(event.currentTarget, keyboard);
+      }}
+    >
+      <span>{conversations[2][0][0]}</span>
+      <span aria-hidden="true"><ArrowUp /></span>
+    </a>
+  );
+}
 
 function ExampleComposer({ active }: { active: boolean }) {
   const [draft, setDraft] = useState('');
@@ -36,12 +60,13 @@ function ExampleComposer({ active }: { active: boolean }) {
     setDraft('');
     setExplained(true);
     setNoteVisible(true);
-    // The note floats above the field briefly, then fades away; sending again restarts it.
+    // A second submission restarts the time available to read the note.
     if (hideNoteRef.current !== null) window.clearTimeout(hideNoteRef.current);
     hideNoteRef.current = window.setTimeout(() => setNoteVisible(false), COMPOSER_NOTE_MS);
   };
   return (
     <form className="astrid-composer" onSubmit={submit}>
+      <SuggestedRequest />
       <div className="astrid-composer-field">
         <input
           type="text"
@@ -55,7 +80,7 @@ function ExampleComposer({ active }: { active: boolean }) {
         </button>
       </div>
       <p className="astrid-composer-note" role="status" data-visible={noteVisible}>
-        {explained ? 'This conversation is a scripted example. Install the agent to try your own.' : ''}
+        {explained ? 'Install the agent to send your own requests.' : ''}
       </p>
     </form>
   );
@@ -63,10 +88,12 @@ function ExampleComposer({ active }: { active: boolean }) {
 
 export function PublicAstridScriptedConversation({
   onReady,
+  headerAction,
   onOpenVerifiedResult,
   active = true,
 }: {
   onReady?: () => void;
+  headerAction?: ReactNode;
   onOpenVerifiedResult: () => void;
   /** Host visibility hint; the static transcript preserves its scroll position across entries. */
   active?: boolean;
@@ -96,7 +123,6 @@ export function PublicAstridScriptedConversation({
     && example.verifiedResult.state === 'verified'
     ? example.resultTarget
     : null;
-  const resultIsUnavailable = verifiedResultTarget === null;
   const openVerifiedResult = useCallback(() => {
     if (!verifiedResultTarget) return;
     userSelectTimelineClip(verifiedResultTarget.clipId, { additive: false });
@@ -104,20 +130,21 @@ export function PublicAstridScriptedConversation({
   }, [onOpenVerifiedResult, verifiedResultTarget]);
 
   return (
-    <section className="astrid-scripted-conversation" aria-label="Scripted example conversation" tabIndex={-1}>
+    <section className="astrid-scripted-conversation" aria-label="Light study conversation" tabIndex={-1}>
       <ConversationPresentation
         items={items}
         label="Astrid"
+        headerAction={headerAction}
         avatarSrc="/astrid-mink-provisional.webp"
         scrollContainerTabIndex={0}
         footer={(
           <div className="astrid-conversation-footer">
-            <article className="astrid-example-result" aria-label={`${example.metadata.title} example result status`}>
+            <article className="astrid-example-result" aria-label={`${example.metadata.title} project`}>
               <img src={example.metadata.posterUrl} alt="" />
               <div>
                 <strong>{example.metadata.title}</strong>
                 <span>{formatPublicAstridExampleDuration(example.timelineSummary.durationSeconds)} · {formatPublicAstridExampleClipCount(example.timelineSummary.clipCount)}</span>
-                <p>{resultIsUnavailable ? 'Example result unavailable until a verified render.' : `Verified ${example.metadata.title} result available.`}</p>
+                {verifiedResultTarget && <p>Verified {example.metadata.title} result available.</p>}
                 {verifiedResultTarget && (
                   <button
                     type="button"

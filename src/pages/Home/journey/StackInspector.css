@@ -1,0 +1,131 @@
+/* The live inspector keeps the hero box while it moves. At the angle of
+   the stack its inner controls occupy a much wider, shallower rectangle. */
+@media (min-width: 641px) {
+  .astrid-public-site[data-audience][data-journey]:not([data-journey='1'])
+    .astrid-surface.astrid-inspector-surface {
+    border-radius: 2.8% / 15%;
+    padding: 0;
+    border: 0;
+
+    .astrid-inspector-panel-frame {
+      position: absolute;
+      inset: 0 auto auto 0;
+      transform-origin: 0 0;
+      scale: var(--j-inspector-fit);
+      zoom: 1;
+      width: 500px;
+      height: 84px;
+      padding: 8px 12px;
+      border-radius: 13px;
+      border: var(--j-edge);
+    }
+
+    .astrid-inspector-panel-frame > div > div > [role='tablist'],
+    fieldset,
+    [data-clip-inspector-read-only] > :first-child :is(.mt-1, button, .rounded-full) {
+      display: none;
+    }
+
+    [role='tabpanel'] {
+      margin: 0;
+    }
+
+    [role='tabpanel'] > div {
+      padding: 0;
+      background: none;
+      border: 0;
+      overflow: hidden;
+    }
+
+    [data-clip-inspector-read-only] {
+      display: grid;
+      gap: 5px;
+      grid-template-rows: 22px 38px;
+      align-content: center;
+      height: 100%;
+    }
+
+    [data-clip-inspector-read-only] > * {
+      margin: 0;
+    }
+
+    [data-clip-inspector-read-only] > :first-child {
+      padding: 0 13px;
+      border: 0;
+      background: none;
+    }
+
+    .truncate.text-sm {
+      font-size: 15px;
+      line-height: 22px;
+      letter-spacing: -0.02em;
+    }
+
+    [role='tablist'].grid-cols-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      height: 38px;
+      min-height: 0;
+      padding: 3px;
+      gap: 4px;
+    }
+
+    [role='tablist'].grid-cols-4 > [role='tab'] {
+      height: 32px;
+      padding: 0;
+      font-size: 16px;
+      line-height: 1;
+    }
+  }
+
+  .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-inspector-panel-frame {
+    outline: 2px solid var(--j-orange);
+    outline-offset: -2px;
+  }
+}
+/* Counter the temporary vertical stretch while the tall inspector
+   folds into the much flatter row. Only the live contents need to move. */
+@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey='2'] .astrid-inspector-panel-frame > div {
+    animation: j-unfold-tabs 780ms cubic-bezier(0.5, 0, 0.38, 1) 45ms backwards;
+  }
+}
+@keyframes j-unfold-tabs {
+  from {
+    scale: 1 0.16;
+  }
+}
+@media (min-width: 641px) and (max-width: 1099px), (min-width: 1100px) and (max-height: 499px) {
+  .astrid-public-site[data-audience][data-journey]:not([data-journey='1'])
+    .astrid-surface.astrid-inspector-surface {
+    .astrid-inspector-panel-frame {
+      height: 44px;
+      padding-block: 2px;
+    }
+
+    [data-clip-inspector-read-only] {
+      grid-template-rows: 38px;
+    }
+
+    [data-clip-inspector-read-only] > :first-child {
+      display: none;
+    }
+  }
+}
+
+/* On a one-line panel the incoming model needs a fifth slot. Allow for
+   the unscaled option at the end of the cable, even on a narrow phone. */
+@media (max-width: 1099px), (max-height: 499px) {
+  .astrid-public-site[data-journey='2'][data-journey-step='2']
+    .astrid-surface.astrid-inspector-surface
+    [role='tablist'].grid-cols-4 {
+    padding-inline-end: 22%;
+
+    @media (max-width: 1099px) {
+      padding-inline-end: 9%;
+    }
+
+    @media (max-width: 640px) {
+      padding-inline-end: clamp(5%, 120px - 14vw, 28%);
+    }
+  }
+}

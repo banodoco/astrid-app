@@ -1,0 +1,624 @@
+/* Shared palette and the pinned editor */
+/* A pose belongs to one surface. Its hundreds of descendants never use it. */
+@property --j-pose {
+  syntax: '*';
+  inherits: false;
+}
+@property --j-phase {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+@property --j-night {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+@property --j-twilight {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+@property --j-evening {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #f7f4ed;
+}
+@property --j-paper {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #f7f4ed;
+}
+@property --j-reading {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+.astrid-public-site[data-journey] {
+  --j-orange: #ff7a2e;
+  --j-mono: 'Departure Mono', ui-monospace, monospace;
+  --j-ease: cubic-bezier(0.5, 0, 0.15, 1);
+  --j-rise: cubic-bezier(0.16, 1, 0.3, 1);
+  --j-ink: color-mix(in oklab, #25241f, #fff9ee calc(var(--astrid-dusk-ink-page) * 100%));
+  /* Even with no transition running, the sky can be bright behind the
+     11px demo label. Use the same dusk adjustment as the page's small type. */
+  --j-bold: color-mix(in oklab, #451804, #ffe8d1 calc(var(--astrid-dusk-ink-page) * 100%));
+  --j-accent: color-mix(
+    in oklab,
+    color-mix(in oklab, #882f05, #ffb57d calc(var(--astrid-dusk-ink-page) * 100%)),
+    var(--j-bold) calc(var(--astrid-dusk-firm, 0) * 60%)
+  );
+  --j-card: color-mix(in srgb, var(--astrid-panel) 95%, transparent);
+  --j-edge: 1px solid color-mix(in srgb, var(--astrid-ink) 18%, transparent);
+  --j-shadow: 0 2px 3px #20120410, 0 16px 38px -8px #170e0640;
+  height: auto;
+  --j-receipt: color-mix(in oklab, #983606, #ff9c65 calc(var(--astrid-dusk-ink) * 100%));
+}
+/* The raster follows the scroll. The ink changes once per chapter. Use
+   the opacity for the ink currently on screen, even during a reversal.
+   The hero keeps the original sky, including its full star field. */
+.astrid-public-site[data-journey] .astrid-sky {
+  --j-night: var(--astrid-dusk-ink-page);
+  --j-sky-opacity: calc(
+    (1 - var(--j-night)) * var(--j-sky-on-light, 0.15) + var(--j-night) * var(--j-sky-on-dark, 0.15)
+  );
+  opacity: calc(1 - var(--j-reading) * (1 - var(--j-sky-opacity)));
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-sky {
+  --j-reading: 1;
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-sky [data-layer='stars'] {
+  opacity: 0.6;
+}
+.j-track {
+  position: relative;
+}
+/* Let a tall hero scroll to its bottom edge, then keep the grid there.
+   Moving from relative to sticky at the cue would jump back to its top.
+   Exclude the moving panels from WebKit's scroll anchoring. */
+.astrid-public-site[data-journey] .astrid-landing-grid {
+  position: sticky;
+  top: calc(0px - var(--j-hero-overflow, 0px));
+  overflow-anchor: none;
+}
+.j-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 30;
+  color: var(--astrid-ink);
+}
+.astrid-public-site[data-journey] .astrid-showcase {
+  position: relative;
+}
+@media (width < 1100px) {
+  .astrid-public-site[data-journey] .astrid-hero-copy {
+    transition:
+      opacity 350ms ease 200ms,
+      translate 650ms var(--j-ease);
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-hero-copy {
+    opacity: 0;
+    transition-delay: 0ms;
+    translate: 0 -60px;
+    pointer-events: none;
+  }
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid {
+  pointer-events: none;
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-stage {
+  box-shadow: none;
+  background: transparent;
+  border-color: transparent;
+  perspective: none;
+}
+.astrid-public-site[data-journey]:not([data-journey='1'])
+  :is(.astrid-callouts, .astrid-agent-launcher, .astrid-preview-transport-outlet, .astrid-editor-loading) {
+  visibility: hidden;
+}
+/* The player bar normally transitions inherited visibility. On a jump,
+   that would leave the hero buttons over the newly positioned timeline. */
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-preview-transport {
+  transition: none;
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) :is(.astrid-editor-tilt, .astrid-editor-surfaces) {
+  transform: none !important;
+  translate: none;
+  transform-style: flat;
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface {
+  contain: paint;
+  backface-visibility: hidden;
+  pointer-events: none;
+  animation: none !important;
+  filter: none;
+  transition:
+    transform 1080ms var(--j-ease) var(--astrid-surface-stagger, 0ms),
+    scale 840ms var(--j-ease),
+    opacity 460ms ease !important;
+  transform: var(--j-pose) !important;
+  transform-origin: center;
+  opacity: 1 !important;
+  visibility: visible !important;
+  box-shadow:
+    0 3px 0 var(--astrid-line),
+    0 6px 0 var(--astrid-panel),
+    0 8px 0 var(--astrid-line),
+    var(--j-floor-shadow, 0 23px 34px #1c0c0066);
+}
+/* At dusk a long shadow can darken the caption below the last track. */
+.astrid-public-site[data-journey='4'][data-theme='light'] .astrid-timeline-surface {
+  --j-floor-shadow: 0 15px 26px -8px #1c0c0050;
+}
+/* The stack stays live. Release the extra layers once Generate or Edit settles. */
+@media (prefers-reduced-motion: no-preference) and (min-width: 1100px) {
+  .astrid-public-site[data-journey='2'] .astrid-surface,
+  .astrid-public-site:is([data-journey='3'], [data-journey='4'])[data-journey-settled='false']
+    .astrid-surface {
+    will-change: transform, opacity;
+  }
+
+  /* In the desktop stack the film already fits inside its own player.
+     Keep the panel's rounded border, but avoid clipping the tilted film
+     twice more. The fallback picture still needs the outer corners. */
+  .astrid-public-site[data-journey]:not([data-journey='1'])
+    .astrid-editor-stage[data-astrid-media-ready='true']
+    .astrid-player-surface {
+    contain: layout style;
+    overflow: visible;
+    & > div {
+      overflow: visible;
+    }
+  }
+}
+/* A film strip always passes in front of the upper plates. Once
+   covered, release their layers. Visibility reverses immediately. */
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface.astrid-timeline-surface {
+  z-index: 24;
+}
+.astrid-public-site:is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+  .astrid-surface:not(.astrid-timeline-surface) {
+  visibility: hidden !important;
+  transition:
+    transform 1080ms var(--j-ease) var(--j-fold-delay, 20ms),
+    scale 840ms var(--j-ease),
+    visibility 0s linear 1170ms !important;
+}
+.astrid-public-site[data-journey] .astrid-player-surface {
+  --j-fold-delay: 65ms;
+}
+.astrid-public-site[data-journey] .astrid-chat-surface {
+  --j-fold-delay: 0ms;
+}
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface[data-journey-origin] {
+  transition: none !important;
+}
+@media (max-width: 640px) {
+  .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-surface.astrid-inspector-surface {
+    outline: 3px solid var(--j-orange);
+  }
+}
+/* Chapter text and controls */
+.j-story,
+.j-finale {
+  position: relative;
+  z-index: 2;
+  color: var(--j-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Share the destination, never the moving color. Otherwise the entire
+     editor must recompute its styles on every frame of the sky. Phase is
+     daylight at 0, night at 1. At 0.5 both inks have a legible horizon. */
+  .astrid-public-site[data-journey] {
+    --j-direction: var(--astrid-dusk-ink-page);
+    --j-duration: 430ms;
+    --j-swing: --j-phase var(--j-duration) cubic-bezier(0.36, 0, 0.28, 1);
+    --j-horizon: color-mix(in oklab, #b19aac, #58527c calc(var(--astrid-dusk-ink-page) * 100%));
+    --j-afterglow: color-mix(in oklab, #f0c7b4, #302b54 calc(var(--astrid-dusk-ink-page) * 100%));
+  }
+  .astrid-public-site[data-journey][data-twilight] {
+    --j-direction: 0.5;
+    --j-duration: 290ms;
+    --j-swing: --j-phase var(--j-duration) ease-out;
+  }
+  .astrid-public-site[data-journey],
+  .astrid-public-site[data-journey] .astrid-landing-grid:before,
+  .astrid-public-site[data-journey] .astrid-timeline-surface .timeline-scroll,
+  .astrid-public-site[data-journey] .astrid-sky,
+  .astrid-public-site[data-journey]
+    :is(
+      .j-eyebrow,
+      .j-label,
+      .j-finale a,
+      .j-tabs,
+      .j-history,
+      .j-window,
+      .j-readouts > div,
+      .j-rhythm,
+      .j-lakes,
+      .j-code,
+      .j-agent,
+      .j-runtime
+    ) {
+    --j-phase: var(--j-direction);
+    --j-night: var(--astrid-dusk-ink-page);
+    --j-twilight: min(1, 2 * max(var(--j-phase) - var(--j-night), var(--j-night) - var(--j-phase)));
+    /* The small accents follow the four stops of the pixel art. */
+    transition: --j-phase var(--j-duration) steps(4);
+  }
+  .astrid-public-site[data-journey] .astrid-sky {
+    /* A cloud can still be showing the previous chapter's sky. */
+    opacity: min(calc(1 - var(--j-reading) * (1 - var(--j-sky-opacity))), calc(1 - 0.95 * var(--j-twilight)));
+    transition:
+      --j-reading 420ms ease-out,
+      var(--j-swing);
+  }
+  .astrid-public-site[data-journey] .astrid-sky [data-layer='stars'] {
+    transition: opacity 420ms ease-out;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']),
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-landing-grid:before {
+    --j-evening: color-mix(
+      in oklab,
+      var(--astrid-paper),
+      var(--j-afterglow) min(100%, var(--j-twilight) * 200%)
+    );
+    --j-paper: color-mix(
+      in oklab,
+      var(--j-evening),
+      var(--j-horizon) max(0%, var(--j-twilight) * 200% - 100%)
+    );
+    transition: var(--j-swing);
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) {
+    color: var(--j-ink);
+    background-color: var(--j-paper);
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1'])
+    :is(.j-eyebrow, .j-label[data-lit='true'], .j-finale a) {
+    color: color-mix(in oklab, var(--j-accent), var(--j-bold) calc(var(--j-twilight) * 100%));
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1'])
+    :is(
+      .j-tabs,
+      .j-history,
+      .j-window,
+      .j-readouts > div,
+      .j-rhythm,
+      .j-lakes,
+      .j-code,
+      .j-agent,
+      .j-runtime
+    ) {
+    background-color: color-mix(
+      in oklab,
+      var(--j-card),
+      color-mix(in srgb, var(--j-horizon) 95%, transparent) calc(var(--j-twilight) * 45%)
+    );
+  }
+  /* Leave the footage and the waveform in their own colors. */
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-timeline-surface .timeline-scroll {
+    transition: var(--j-swing);
+    background-color: color-mix(
+      in oklab,
+      hsl(var(--background) / 70%),
+      var(--j-horizon) calc(var(--j-twilight) * 45%)
+    );
+  }
+  /* The labels are flat. Give their anchor panels time to travel home. */
+  .astrid-public-site[data-journey='1'] .astrid-callouts {
+    transition:
+      opacity 240ms ease 550ms,
+      visibility 0s 550ms;
+  }
+  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-callouts {
+    opacity: 0;
+    transition:
+      opacity 155ms ease-out,
+      visibility 0s 155ms;
+  }
+}
+.j-story {
+  width: min(100%, 1312px);
+  margin: auto;
+  pointer-events: none;
+}
+.j-chapter {
+  width: 326px;
+}
+.j-copy {
+  pointer-events: auto;
+}
+.j-eyebrow,
+.j-label,
+.j-caption,
+.j-shot span,
+.j-stamp,
+.j-stage small,
+.j-stage code,
+.j-readouts code {
+  font: 400 12px/1.5 var(--j-mono);
+}
+.j-eyebrow {
+  color: var(--j-accent);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.j-eyebrow {
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+.j-copy h2,
+.j-finale h2 {
+  margin: 0;
+  text-wrap: balance;
+  font:
+    400 clamp(44px, 3.55vw, 54px)/0.99 Georgia,
+    serif;
+  letter-spacing: -0.055em;
+}
+.j-deck,
+.j-finale p {
+  font-size: 18px;
+  line-height: 1.43;
+  margin: 20px 0 0;
+  text-wrap: pretty;
+}
+.j-tabs {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+}
+.j-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--j-card);
+  border: var(--j-edge);
+  border-radius: 24px;
+  padding: 3px;
+  color: var(--astrid-ink);
+  margin-bottom: 14px;
+}
+.j-tabs::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / 3);
+  transform: translateX(calc(var(--chosen) * 100%));
+  background: var(--j-orange);
+  border-radius: 22px;
+}
+.j-copy button,
+.j-stage strong,
+.j-readouts strong,
+.j-stamp,
+.j-route span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.j-copy button {
+  min-height: 44px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0 8px;
+}
+.j-tabs button {
+  position: relative;
+  min-height: 38px;
+  border-radius: 22px;
+  font-size: 12px;
+  padding: 0 5px;
+}
+.j-tabs button[aria-selected='true'] {
+  color: #24190e;
+}
+.j-tabs button[aria-selected='false']:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.j-copy button:focus-visible,
+.j-finale a:focus-visible {
+  outline: 3px solid #ff7a2e;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px #22180b;
+}
+.j-history p {
+  margin: 0;
+}
+.j-agent img {
+  width: 22px;
+  height: 22px;
+  image-rendering: pixelated;
+}
+.j-stamp {
+  display: inline-flex;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  color: var(--astrid-accent);
+  padding: 3px 7px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+.j-home-link {
+  position: absolute;
+  top: 10px;
+  left: 8px;
+  pointer-events: auto;
+  background: var(--astrid-panel);
+  color: var(--astrid-ink);
+  padding: 10px;
+  border-radius: 20px;
+  z-index: 5;
+}
+.j-home-link:not(:focus) {
+  clip-path: inset(100%);
+  pointer-events: none;
+}
+.j-copy .j-retry {
+  background: var(--j-card);
+  border: var(--j-edge);
+  border-radius: 8px;
+  color: var(--astrid-ink);
+  margin: 8px 0;
+}
+@media (width < 1100px) {
+  /* Bring the first heading into reading position with the pull-apart, so even
+   a small wheel gesture has a subject beside the editor. */
+  .j-chapter:first-of-type .j-copy {
+    transition:
+      opacity 420ms ease 250ms,
+      translate 720ms var(--j-rise) 120ms;
+  }
+  [data-journey='1'] .j-chapter:first-of-type .j-copy {
+    opacity: 0;
+    translate: 0 40px;
+    pointer-events: none;
+    transition-delay: 0ms;
+    transition-duration: 220ms, 540ms;
+  }
+}
+.j-discover {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 12px var(--j-mono);
+  color: var(--j-ink);
+  padding: 14px 18px;
+  text-decoration: none;
+}
+.j-discover span {
+  font:
+    18px Georgia,
+    serif;
+  color: var(--j-accent);
+  transition: translate 0.24s;
+}
+.j-discover:hover span {
+  translate: 0 3px;
+}
+/* Vision */
+.j-finale {
+  /* During rotation the browser can anchor to this last panel while
+     the editor's height changes, carrying a paused cut to the end. */
+  overflow-anchor: none;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 40px 0 170px;
+}
+.j-finale h2 {
+  font-size: clamp(64px, min(6.6vw, 10svh), 94px);
+  max-width: 19ch;
+  margin: auto;
+}
+.j-finale p {
+  max-width: 54ch;
+  margin: 28px auto 18px;
+}
+.j-finale a {
+  font-size: 18px;
+  color: var(--j-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-finale a span {
+    transition: translate 160ms var(--j-rise);
+  }
+  .j-finale a:focus-visible span {
+    translate: 6px 0;
+  }
+  @media (hover: hover) {
+    .j-finale a:hover span {
+      translate: 6px 0;
+    }
+  }
+  .j-finale a:active span {
+    translate: 4px 0;
+    transition-duration: 70ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .j-finale a:active {
+    text-decoration-thickness: 2px;
+  }
+}
+.j-lookup {
+  position: absolute;
+  bottom: env(safe-area-inset-bottom, 0px);
+  left: 72%;
+  translate: -50% 0;
+  width: 94px;
+  height: 154px;
+  background: url(/astrid-juggler-mink-poses.png) 0 0/300% 100%;
+  image-rendering: pixelated;
+}
+.j-finale[data-peak] .j-lookup {
+  background-position: 100% 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Give the feet time to land before lifting both paws. A transition
+     keeps the final pose when Home comes back into view from /vision. */
+  [data-journey-paused='false'] .j-finale .j-lookup {
+    transition: background-position 180ms steps(2);
+  }
+  [data-journey-paused='false'] .j-finale[data-peak] .j-lookup {
+    transition-delay: 235ms;
+  }
+  /* Close the eye on the final 47 × 77 pose for one beat. */
+  [data-journey-paused='false'] .j-finale[data-peak] .j-lookup::after {
+    content: '';
+    position: absolute;
+    top: calc(400% / 77);
+    left: calc(1500% / 47);
+    width: calc(400% / 47);
+    height: calc(300% / 77);
+    background-color: #ff7a2e;
+    opacity: 0;
+    animation: j-wink 140ms steps(1) 1.34s;
+  }
+}
+/* When the browser cannot decode the hero, keep its real readiness signal
+   false. The chapters can still show the live timeline with a still preview. */
+.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-load-failure {
+  display: none;
+}
+.astrid-public-site[data-journey]:not([data-journey='1'])
+  .astrid-editor-stage[data-journey-ready='true']
+  .astrid-editor-tilt {
+  opacity: 1;
+}
+[data-journey='2'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: #fff9ef url('../light-study-assets/first-light-thumb.webp') center / cover;
+}
+.astrid-editor-load-failure[data-load-state='delayed'] .astrid-editor-load-failure-card {
+  background: var(--astrid-panel);
+  color: var(--astrid-ink);
+  padding: 16px;
+  gap: 8px;
+}
+.astrid-editor-load-failure[data-load-state='delayed'] a {
+  color: inherit;
+  text-underline-offset: 4px;
+  padding: 8px;
+}

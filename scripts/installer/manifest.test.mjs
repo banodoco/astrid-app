@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { repo } from './fixture.mjs';
@@ -42,11 +43,56 @@ test('manifest pins its agent Runtime and schema digest', () => {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
 
-test('--check refuses a manifest whose lifecycle block is missing', async () => {
-  const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
-  const os = await import('node:os');
+async function pinCheckout(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pin-check-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const lock = 'config/astrid-cli-surface/vendor.lock.json';
   await mkdir(path.join(dir, 'public'));
+  await mkdir(path.join(dir, path.dirname(lock)), { recursive: true });
+  await copyFile(path.join(repo, lock), path.join(dir, lock));
+  await copyFile(path.join(repo, 'public/install-manifest.json'), path.join(dir, 'public/install-manifest.json'));
+  return dir;
+}
+
+test('--check refuses a stale CLI vendor source and leaves both files untouched', async (t) => {
+  const dir = await pinCheckout(t);
+  const lockPath = path.join(dir, 'config/astrid-cli-surface/vendor.lock.json');
+  const manifestPath = path.join(dir, 'public/install-manifest.json');
+  const manifest = await readFile(manifestPath, 'utf8');
+  const lock = JSON.parse(await readFile(lockPath, 'utf8'));
+  const sha = JSON.parse(manifest).agent.sha;
+  lock.source_commit = (sha[0] === 'a' ? 'b' : 'a') + sha.slice(1);
+  const before = JSON.stringify(lock);
+  await writeFile(lockPath, before);
+  for (const args of [[], ['--in', manifestPath]]) {
+    const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '--check', ...args], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stdout);
+    assert.ok(result.stderr.includes(`agent.sha ${sha} does not match config/astrid-cli-surface/vendor.lock.json source_commit ${lock.source_commit}`), result.stderr);
+    assert.equal(await readFile(lockPath, 'utf8'), before);
+    assert.equal(await readFile(manifestPath, 'utf8'), manifest);
+  }
+});
+
+test('--check requires the full Agent commit from the CLI lock', async (t) => {
+  const dir = await pinCheckout(t);
+  const lockPath = path.join(dir, 'config/astrid-cli-surface/vendor.lock.json');
+  const lock = JSON.parse(await readFile(lockPath, 'utf8'));
+  for (const change of [{ producer: 'astrid-runtime' }, { source_commit: lock.source_commit.slice(0, 12) }]) {
+    await writeFile(lockPath, JSON.stringify({ ...lock, ...change }));
+    const result = spawnSync(process.execPath, [path.join(repo, 'scripts/installer/pin.mjs'), '--check'], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /vendor\.lock\.json needs the astrid-agent producer and its full source_commit/);
+  }
+});
+
+test('--check refuses a manifest whose lifecycle block is missing', async (t) => {
+  const dir = await pinCheckout(t);
   const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
   delete manifest.lifecycle;
   await writeFile(path.join(dir, 'public/install-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -59,8 +105,6 @@ test('--check refuses a manifest whose lifecycle block is missing', async () => 
 });
 
 test('--in checks another manifest file without touching the repo manifest', async () => {
-  const { mkdtemp, writeFile } = await import('node:fs/promises');
-  const os = await import('node:os');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pin-in-'));
   const file = path.join(dir, 'other.json');
   const manifest = JSON.parse(await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8'));
@@ -75,8 +119,6 @@ test('--in checks another manifest file without touching the repo manifest', asy
 });
 
 test('--in without --out refuses instead of overwriting its input', async () => {
-  const { mkdtemp, writeFile } = await import('node:fs/promises');
-  const os = await import('node:os');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pin-in-only-'));
   const file = path.join(dir, 'other.json');
   const before = await readFile(path.join(repo, 'public/install-manifest.json'), 'utf8');

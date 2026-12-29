@@ -24,6 +24,7 @@ import { PreviewTransport } from './PreviewTransport.tsx';
 import {DemoPreviewCaptureContext} from './demoCaptureContext.ts';
 import {getClipTimelineDuration} from '@/tools/video-editor/lib/config-utils.ts';
 import { PREVIEW_FULLSCREEN_ATTRIBUTE, usePreviewFullscreen } from './usePreviewFullscreen.ts';
+import { usePausedSeekHold } from './usePausedSeekHold.ts';
 import {
   getPreviewPlaybackPreferences,
   setPreviewPlaybackPreferences,
@@ -161,6 +162,8 @@ interface RemotionPreviewProps {
   currentTime?: number;
   /** Optional host-owned outlet for transport controls (e.g. public shells). */
   transportOutlet?: HTMLElement | null;
+  /** Skip the audio clock for verified silent examples, without changing viewer preferences. */
+  silentPreview?: boolean;
   /** Provenance of the config that is allowed to reach the Player. */
   previewRevision?: PreviewRevision;
   /** Volume, speed and fullscreen beside the transport (default). A staged shell that
@@ -193,7 +196,7 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, silentPreview = false, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
@@ -209,6 +212,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   const activeSeekFrameRef = useRef<number | null>(null);
   const pendingSeekRef = useRef<PendingSeek | null>(null);
   const seekFlushRafRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const seekHoldHostRef = useRef<HTMLDivElement>(null);
+  const { holdForPausedSeek, releaseHold: releaseSeekHold } = usePausedSeekHold(stageRef, seekHoldHostRef);
   const appliedConfigGenerationRef = useRef(0);
   const configIdentityRef = useRef(config);
   const configGenerationRef = useRef(0);
@@ -360,7 +366,10 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       lastFrameEvent.current=event.detail.frame;
       onTimeUpdate(event.detail.frame / metadata.fps);
     };
-    const onPlay = () => setIsPlaying(true);
+    const onPlay = () => {
+      releaseSeekHold();
+      setIsPlaying(true);
+    };
     const onPause = () => setIsPlaying(false);
 
     player.addEventListener('frameupdate', onFrameUpdate);
@@ -372,7 +381,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       player.removeEventListener('play', onPlay);
       player.removeEventListener('pause', onPause);
     };
-  }, [markEventsEffect, metadata.fps, onTimeUpdate]);
+  }, [markEventsEffect, metadata.fps, onTimeUpdate, releaseSeekHold]);
 
   // The optional bridge is owned by the demo host; absent provider means the
   // ordinary player, debounce and transport paths are completely unchanged.
@@ -435,6 +444,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       const wasPlaying = player.isPlaying() && playbackIntentRef.current !== 'paused';
       if (wasPlaying) {
         player.pause();
+      } else if (!player.isPlaying() && frame !== player.getCurrentFrame()) {
+        // Paused: keep the last picture up until the sought frame decodes (#1262).
+        holdForPausedSeek(frame);
       }
       player.seekTo(frame);
       if (wasPlaying && frame < lastFrame && playbackIntentRef.current !== 'paused') {
@@ -455,7 +467,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     };
 
     dispatchSeek({ frame: targetFrame, configGeneration });
-  }, []);
+  }, [holdForPausedSeek]);
 
   useEffect(() => {
     appliedConfigGenerationRef.current = delivery.generation;
@@ -495,8 +507,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 
   const play = useCallback(() => {
     playbackIntentRef.current = 'playing';
+    releaseSeekHold();
     playerRef.current?.play();
-  }, []);
+  }, [releaseSeekHold]);
 
   const pause = useCallback(() => {
     playbackIntentRef.current = 'paused';
@@ -517,10 +530,10 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   // artist is working in. A non-focused live player stays silent (muted) while keeping
   // its decoder, frame and state, so two side-by-side players never both sound.
   const desiredVolume = audible ? playback.volume : 0;
-  const desiredMuted = !audible || playback.muted;
+  const desiredMuted = silentPreview || !audible || playback.muted;
   const [initialAudio] = useState(() => {
     const { volume, muted } = getPreviewPlaybackPreferences(panelId);
-    return { volume, muted };
+    return { volume, muted: silentPreview || muted };
   });
   const [initialAudible] = useState(audible);
   const appliedAudioRef = useRef(initialAudible ? initialAudio : { volume: 0, muted: true });
@@ -786,7 +799,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           {previewUnavailableLabel(unavailableTarget)}
         </div>
       )}
-      <div className="h-full w-full">
+      <div ref={stageRef} className="h-full w-full">
         <Player
           ref={playerRef}
           component={PreviewComposition}
@@ -813,6 +826,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           playbackRate={playback.rate}
         />
       </div>
+      <div ref={seekHoldHostRef} aria-hidden className="pointer-events-none absolute inset-0" data-preview-seek-hold-host />
       {fullscreen && (
         <div
           aria-hidden

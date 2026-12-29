@@ -7,11 +7,13 @@ function project(id: string, extra: Partial<Project> = {}): Project {
   return { project_id: id, realm_id: 'realm', slug: id, name: id, metadata: {}, version: 1,
     created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...extra };
 }
-function workspace(initial: Project[] = []) {
+function workspace(initial: Project[] = [], openProjectId: string | null = null) {
   const projects = [...initial];
   const timelines = new Map<string, Record<string, unknown>[]>();
   const creations = new Map<string, Project>();
   const methods = {
+    // The Runtime selection is the only resume preference the starter handoff has.
+    currentWorkspaceProjectId: vi.fn(async () => openProjectId),
     listProjects: vi.fn(async () => [...projects]),
     createProject: vi.fn(async (name: string, key: string, slug: string, metadata: Record<string, unknown>) => {
       let created = creations.get(key);
@@ -65,13 +67,13 @@ describe('prepareStarterProject', () => {
     expect(methods.createTimeline).not.toHaveBeenCalled();
   });
 
-  it('reopens the last project and its chosen timeline without mutating existing work', async () => {
+  it('reopens the project the Runtime has open and its chosen timeline without mutating existing work', async () => {
     const { client, methods, timelines } = workspace([
       project('last', { metadata: { default_timeline_id: 'chosen-alias' } }),
       project('newest', { created_at: '2026-10-20T00:00:00Z' }),
-    ]);
+    ], 'last');
     timelines.set('last', [{ timeline_id: 'chosen', timeline_ulid: 'chosen-alias', head_revision_id: 'head' }]);
-    expect(await prepareStarterProject({ intentId: 'intent-1', preferredProjectId: 'last', client }))
+    expect(await prepareStarterProject({ intentId: 'intent-1', client }))
       .toEqual({ projectId: 'last', timelineId: 'chosen' });
     expect(methods.createProject).not.toHaveBeenCalled();
     expect(methods.createTimeline).not.toHaveBeenCalled();
@@ -85,9 +87,17 @@ describe('prepareStarterProject', () => {
     expect(methods.createProject).not.toHaveBeenCalled();
   });
 
-  it('falls back to the newest existing project when the saved project is absent', async () => {
+  it('falls back to the newest existing project when the open project is absent', async () => {
+    const { client, methods } = workspace([project('old'), project('new', { created_at: '2026-10-20T00:00:00Z' })], 'missing');
+    expect(await prepareStarterProject({ intentId: 'intent-1', client }))
+      .toEqual({ projectId: 'new', timelineId: null });
+    expect(methods.createProject).not.toHaveBeenCalled();
+  });
+
+  it('opens the newest existing project when the selection read fails', async () => {
     const { client, methods } = workspace([project('old'), project('new', { created_at: '2026-10-20T00:00:00Z' })]);
-    expect(await prepareStarterProject({ intentId: 'intent-1', preferredProjectId: 'missing', client }))
+    methods.currentWorkspaceProjectId.mockRejectedValue(new Error('selection unavailable'));
+    expect(await prepareStarterProject({ intentId: 'intent-1', client }))
       .toEqual({ projectId: 'new', timelineId: null });
     expect(methods.createProject).not.toHaveBeenCalled();
   });

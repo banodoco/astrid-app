@@ -119,6 +119,9 @@ export default defineConfig(() => {
 
   return {
     customLogger: logger,
+    // All workers use module scripts. Preserve dynamic imports so the 3D
+    // worker can check its surface before downloading the scene renderer.
+    worker: { format: "es" },
     server: {
       host: "::",
       port: port,

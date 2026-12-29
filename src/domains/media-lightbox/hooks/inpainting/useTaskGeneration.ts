@@ -11,6 +11,7 @@ import type { BrushStroke, EditAdvancedSettings, QwenEditModel } from './types';
 import { getGenerationId } from '@/shared/lib/media/mediaTypeHelpers';
 import { useTaskPlaceholder } from '@/shared/hooks/tasks/useTaskPlaceholder';
 import { createInpaintingTaskWorkflow } from './createInpaintingTaskWorkflow';
+import type { RuntimeTaskSpec } from '@/shared/lib/taskCreation/types';
 
 /**
  * Task type configuration - captures the differences between inpaint and annotate modes
@@ -41,6 +42,7 @@ interface UseTaskGenerationProps {
   selectedProjectId: string | null;
   shotId?: string;
   toolTypeOverride?: string;
+  producerOrigin?: RuntimeTaskSpec['producer_origin'];
   isVideo: boolean;
   loras?: Array<{ url: string; strength: number }>;
   activeVariantId?: string | null;
@@ -66,6 +68,7 @@ export function useTaskGeneration({
   selectedProjectId,
   shotId,
   toolTypeOverride,
+  producerOrigin,
   isVideo,
   loras,
   activeVariantId,
@@ -135,6 +138,7 @@ export function useTaskGeneration({
             selectedProjectId,
             shotId,
             toolTypeOverride,
+            ...(producerOrigin === undefined ? {} : { producerOrigin }),
             loras,
             activeVariantId,
             activeVariantLocation,
@@ -163,7 +167,7 @@ export function useTaskGeneration({
     }
   }, [
     selectedProjectId, isVideo, inpaintStrokes, annotationStrokes, inpaintPrompt, inpaintNumGenerations,
-    media, handleExitInpaintMode, shotId, toolTypeOverride, loras,
+    media, handleExitInpaintMode, shotId, toolTypeOverride, producerOrigin, loras,
     activeVariantLocation, activeVariantId, createAsGeneration, advancedSettings,
     qwenEditModel, strokeOverlayRef, actualGenerationId,
     setIsGeneratingInpaint, setInpaintGenerateSuccess, run

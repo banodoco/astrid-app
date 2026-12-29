@@ -4,6 +4,7 @@ import { toOperationResultError } from '@/shared/lib/operationResult';
 import { DragEndEvent, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { subscribeJoinClipsIntents } from '@/shared/lib/joinClips/intentStore';
+import { resolvePendingJoinClipScope, samePendingJoinClipScope } from '@/shared/lib/joinClips/pendingQueue';
 import type { VideoClip, TransitionPrompt } from '../clipTypes';
 import type { useJoinClipsSettings } from './useJoinClipsSettings';
 import {
@@ -70,14 +71,17 @@ export function useClipManager({
   }, [selectedProjectId]);
   useEffect(() => {
     if (!selectedProjectId) return;
+    let cancelled = false;
     const unsubscribe = subscribeJoinClipsIntents((scope) => {
-      const scopeProjectId = scope.projectId ?? null;
-      if (scopeProjectId && scopeProjectId !== selectedProjectId) {
-        return;
-      }
-      setPendingIntentVersion((prev) => prev + 1);
+      if (scope.projectId !== selectedProjectId) return;
+      void resolvePendingJoinClipScope(selectedProjectId).then(current => {
+        if (!cancelled && activeProjectIdRef.current === selectedProjectId
+          && samePendingJoinClipScope(scope, current)) {
+          setPendingIntentVersion(prev => prev + 1);
+        }
+      }).catch(() => { /* no verified scope, no notification */ });
     });
-    return unsubscribe;
+    return () => { cancelled = true; unsubscribe(); };
   }, [selectedProjectId]);
   useEffect(() => {
     if (!settingsLoaded || !selectedProjectId || !initialHydrationComplete) return;
@@ -85,17 +89,11 @@ export function useClipManager({
     const requestVersion = pendingConsumeVersionRef.current + 1;
     pendingConsumeVersionRef.current = requestVersion;
     let cancelled = false;
-    void tryConsumePendingJoinClips({ projectId: projectIdAtRequestStart }).then(result => {
-      if (cancelled) {
-        return;
-      }
-      const isCurrentRequest = (
-        pendingConsumeVersionRef.current === requestVersion
-        && activeProjectIdRef.current === projectIdAtRequestStart
-      );
-      if (!isCurrentRequest) {
-        return;
-      }
+    const isCurrentRequest = () => !cancelled
+      && pendingConsumeVersionRef.current === requestVersion
+      && activeProjectIdRef.current === projectIdAtRequestStart;
+    void tryConsumePendingJoinClips({ projectId: projectIdAtRequestStart }).then(async result => {
+      if (!isCurrentRequest()) return;
       if (!result.ok) {
         normalizeAndPresentError(toOperationResultError(result), {
           context: 'JoinClipsPage.pendingClipsConsume',
@@ -103,14 +101,23 @@ export function useClipManager({
         });
         return;
       }
-      const actions = result.value;
-      if (actions.length > 0) {
-        setClips(prev => applyPendingClipActions(prev, actions));
+      const acknowledgement = result.acknowledgement;
+      if (!acknowledgement) return;
+      const scope = await resolvePendingJoinClipScope(projectIdAtRequestStart);
+      if (!isCurrentRequest() || !samePendingJoinClipScope(scope, acknowledgement.scope)) return;
+      // Current consumer accepts this prepared batch only on a Runtime write
+      // receipt, never on a query-cache/settings save. S35-2c-B keeps this held.
+      await acknowledgement.acknowledge();
+      if (isCurrentRequest() && result.value.length > 0) {
+        setClips(prev => applyPendingClipActions(prev, result.value));
       }
+    }).catch(error => {
+      if (isCurrentRequest()) normalizeAndPresentError(error, {
+        context: 'JoinClipsPage.pendingClipsConsume',
+        showToast: false,
+      });
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [settingsLoaded, selectedProjectId, initialHydrationComplete, pendingIntentVersion]);
   useEffect(() => {
     if (!selectedProjectId || !settingsLoaded || hasLoadedFromSettings.current) return;

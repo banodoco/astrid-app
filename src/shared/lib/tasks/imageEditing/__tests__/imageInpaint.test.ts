@@ -381,4 +381,70 @@ describe('createImageInpaintTask', () => {
       }),
     }));
   });
+
+  it.each([
+    ['qwen-edit-2511', false],
+    ['flux-klein-4b', false],
+    ['flux-klein-9b', false],
+    ['qwen-edit-2511', true],
+  ] as const)('adds only the inner origin for %s (append=%s)', async (qwenEditModel, append) => {
+    mockGalleryGet.mockResolvedValue({
+      generation_id: 'gen-1', project_id: 'proj-1', version: 7,
+      variants: [{ id: 'variant-selected', is_primary: false, object_id: `sha256:${'b'.repeat(64)}` }],
+    });
+    const options = {
+      sourceUrl: 'https://example.com/source.png',
+      prompt: 'remove the sign', count: 1, qwenEditModel,
+      ...(append ? { basedOn: 'gen-1', sourceVariantId: 'variant-selected' } : {}),
+    };
+    await createBoundedImageEditTask('proj-1', options);
+    await createBoundedImageEditTask('proj-1', { ...options, producerOrigin: 'astrid-app.edit-images.v1' });
+
+    const [untagged, tagged] = mockCreateTask.mock.calls.map(([request]) => request);
+    expect(untagged.spec).not.toHaveProperty('producer_origin');
+    expect(tagged).toEqual({
+      ...untagged, spec: { ...untagged.spec, producer_origin: 'astrid-app.edit-images.v1' },
+    });
+  });
+
+  it.each(['inpaint', 'annotated_edit'] as const)('adds only the inner origin for %s', async (editKind) => {
+    mockGalleryGet.mockResolvedValue({
+      generation_id: 'gen-1', project_id: 'proj-1', version: 9,
+      variants: [{ id: 'variant-selected', is_primary: false, object_id: `sha256:${'b'.repeat(64)}` }],
+    });
+    mockIngestProjectInputFromUrl.mockImplementation(async (_project: string, url: string) => ({
+      object_id: `sha256:${(url.endsWith('mask.png') ? 'c' : 'b').repeat(64)}`,
+      media_type: 'image/png', filename: url.endsWith('mask.png') ? 'mask.png' : 'source.png',
+      size: 123, receipt: {},
+    }));
+    const params = {
+      project_id: 'proj-1', image_url: 'https://example.com/source.png',
+      mask_url: 'https://example.com/mask.png', prompt: 'edit region', num_generations: 1,
+      generation_id: 'gen-1', source_variant_id: 'variant-selected',
+      edit_kind: editKind, qwen_edit_model: 'qwen-edit-2511',
+    };
+    await createImageInpaintTask(params);
+    await createImageInpaintTask(params, { producerOrigin: 'astrid-app.edit-images.v1' });
+
+    const [untagged, tagged] = mockCreateTask.mock.calls.map(([request]) => request);
+    expect(untagged.spec).not.toHaveProperty('producer_origin');
+    expect(tagged).toEqual({
+      ...untagged, spec: { ...untagged.spec, producer_origin: 'astrid-app.edit-images.v1' },
+    });
+  });
+
+  it.each(['edit-images', 'astrid-app.lightbox.v1', null] as const)('rejects invalid producer origin %s before custody or admission', async (invalidOrigin) => {
+    await expect(createBoundedImageEditTask('proj-1', {
+      sourceUrl: 'https://example.com/source.png', prompt: 'edit', count: 1,
+      qwenEditModel: 'qwen-edit-2511', producerOrigin: invalidOrigin as never,
+    })).rejects.toThrow('Unsupported image edit producer_origin');
+    await expect(createImageInpaintTask({
+      project_id: 'proj-1', image_url: 'https://example.com/source.png',
+      mask_url: 'https://example.com/mask.png', prompt: 'edit', num_generations: 1,
+    }, { producerOrigin: invalidOrigin as never })).rejects.toThrow('Unsupported image edit producer_origin');
+    expect(mockResolveTaskCapability).not.toHaveBeenCalled();
+    expect(mockIngestProjectInputFromUrl).not.toHaveBeenCalled();
+    expect(mockIngestProjectInput).not.toHaveBeenCalled();
+    expect(mockCreateTask).not.toHaveBeenCalled();
+  });
 });

@@ -13,6 +13,7 @@ import { VisionDetailDialog } from './VisionDetailDialog';
 import { VisionDialog } from './VisionDialog';
 import { VisionPrincipleSigil } from './VisionPrincipleSigil';
 import { VisionSectionNav } from './VisionSectionNav';
+import { PublicAstridPlanet } from './planet/PublicAstridPlanet';
 import { VisionRoadmap } from './VisionRoadmap';
 import { aspirationsForSubject, type VisionSubject } from './visionHierarchy';
 import type { PublicVisionContent } from './publicVisionContent';
@@ -41,11 +42,9 @@ const PROJECT_FILTERS: ReadonlyArray<{ value: ProjectFilter; label: string }> = 
   { value: 'done', label: 'Done' }, { value: 'cancelled', label: 'Cancelled' },
 ];
 
-function MarkdownText({ value, className, loading = false }: { value: string; className?: string; loading?: boolean }) {
+function MarkdownText({ value, className }: { value: string; className?: string }) {
   return <div className={className ? 'astrid-vision-markdown ' + className : 'astrid-vision-markdown'}>
-    <ReactMarkdown components={loading ? {
-      p: ({ children }) => <p><span className="astrid-vision-skeleton-text">{children}</span></p>,
-    } : undefined}>{value}</ReactMarkdown>
+    <ReactMarkdown>{value}</ReactMarkdown>
   </div>;
 }
 
@@ -87,35 +86,6 @@ function SubjectCounts({ content, subject }: { content: PublicVisionContent; sub
     <span>{gaps} {gaps === 1 ? 'gap' : 'gaps'}</span><span aria-hidden="true"> · </span>
     <span>{projects} {projects === 1 ? 'project' : 'projects'}</span>
   </span>;
-}
-
-const JUGGLED_ITEMS = [
-  { name: 'reel', x: 20, y: 1 },
-  { name: 'chip', x: 1, y: 20 },
-  { name: 'brush', x: 49, y: 19 },
-] as const;
-
-/**
- * The juggling mink, with the three items as separate sprites so they can drift above its paws. The mink
- * is a strip of hand-finished keyframes: it lifts its head and paws, settles, then dips them, and the items
- * rise and sink a beat behind, as if held up by magic.
- */
-function Juggler() {
-  return (
-    <div className="astrid-vision-juggler" aria-hidden="true">
-      <span className="astrid-vision-juggler-mink" />
-      {JUGGLED_ITEMS.map((item) => (
-        <img
-          key={item.name}
-          className="astrid-vision-juggled"
-          data-item={item.name}
-          src={`/astrid-juggler-${item.name}.png`}
-          alt=""
-          style={{ '--x': item.x, '--y': item.y } as CSSProperties}
-        />
-      ))}
-    </div>
-  );
 }
 
 /** The mink at its workbench; the sparks are a looping sprite sheet anchored to the soldering iron's tip. */
@@ -208,10 +178,13 @@ function GapPoint({ gap, openProjects }: { gap: PublicVisionGap; openProjects: P
   );
 }
 
-/** Stand-ins for the loading skeleton: never shown, only measured, so they match the usual copy's length. */
-const SKELETON_TITLE = 'A tool to unlock the artistic potential of the open-source AI community';
-const SKELETON_LEAD = 'Astrid aims to help individuals and the community as a whole pursue artistic work beyond what they thought possible.';
-const SKELETON_ATTRIBUTION = 'Populated by the Astrid Dev repository.';
+/**
+ * The canonical hero copy. The manifesto paints it on the first frame, so the page
+ * never waits on the remote feed; the published feed carries this same title and
+ * intro, so arriving content hydrates the same nodes without a shift.
+ */
+const HERO_TITLE = 'A tool to unlock the artistic potential of the open-source AI community';
+const HERO_LEAD = 'Astrid aims to help individuals and the community as a whole pursue artistic work beyond what they thought possible.';
 
 const PROJECT_GOAL_LINES = 5;
 
@@ -262,7 +235,17 @@ function ProjectRow({ project }: { project: PublicVisionProject }) {
 
 const VISION_QUIET_TEXT = '.astrid-vision-hero-copy, .astrid-vision-section-head, .astrid-vision-standards, .astrid-vision-parts-head, .astrid-vision-part h3, .astrid-vision-part-vision, .astrid-vision-issues-head, .astrid-vision-project-list';
 
-export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment, skySession: suppliedSkySession }: { onGoHome?: () => void; environment?: PublicAstridEnvironment; skySession?: PublicAstridSkySession } = {}) {
+export function PublicAstridVision({
+  onGoHome, environment: suppliedEnvironment, skySession: suppliedSkySession,
+  parked = false, planetHostRef, onPlanetObscured,
+}: {
+  onGoHome?: () => void;
+  environment?: PublicAstridEnvironment;
+  skySession?: PublicAstridSkySession;
+  parked?: boolean;
+  planetHostRef?: (host: HTMLDivElement | null) => void;
+  onPlanetObscured?: (obscured: boolean) => void;
+} = {}) {
   const { content, error, retry } = usePublicVisionContent();
   const loading = !content && !error;
   const [showSkeleton, setShowSkeleton] = useState(false);
@@ -278,7 +261,12 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
   const CURRENT_GAPS = content?.gaps.filter(gap => gap.assessment !== 'closed') ?? [];
   const CURRENT_PROJECTS = content?.projects.filter(project => project.status !== 'done' && project.status !== 'cancelled') ?? [];
   const environment = usePublicAstridEnvironment(suppliedEnvironment);
-  const { visible, reducedMotion, phone } = environment;
+  // A parked page keeps its DOM — so returning to it never reloads the hero —
+  // but it is not the page on screen. Its own effects follow `visible`, while
+  // the shared sky session keeps following the document: parking must never
+  // pause the sky that Home is still showing.
+  const { visible: documentVisible, reducedMotion, phone } = environment;
+  const visible = documentVisible && !parked;
   const skySession = usePublicAstridSkySession(suppliedSkySession, environment);
   const skyControls = usePublicAstridSkyControls(skySession, visible);
   const palette = skyControls.palette;
@@ -289,6 +277,13 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
   const [headerCondensed, setHeaderCondensed] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState<VisionSubject | null>(null);
   const [selectedCatalog, setSelectedCatalog] = useState<'gaps' | 'projects' | null>(null);
+  useLayoutEffect(() => {
+    if (parked) {
+      setSelectedSubject(null);
+      setSelectedCatalog(null);
+    }
+    onPlanetObscured?.(Boolean(selectedSubject || selectedCatalog));
+  }, [parked, onPlanetObscured, selectedSubject, selectedCatalog]);
   useEffect(() => {
     if (!visible) return;
     const update = () => {
@@ -498,7 +493,7 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
   const projectsToShow = projectFilter !== 'current' || showAllProjects
     ? selectedProjects : selectedProjects.slice(0, 8);
   return (
-    <main className="astrid-vision" ref={pageRef} tabIndex={-1}
+    <main className="astrid-vision" ref={pageRef} tabIndex={-1} hidden={parked} {...(parked ? { inert: '' } : {})}
       data-dialog-open={Boolean(selectedSubject || selectedCatalog) || undefined}
       onPointerDownCapture={() => { lastInteractionWasPointer.current = true; }}
       onKeyDownCapture={() => { lastInteractionWasPointer.current = false; }}
@@ -531,33 +526,32 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
         <div className="astrid-vision-hero">
           <div className="astrid-vision-hero-copy">
             <p className="astrid-vision-eyebrow" data-index="01">Vision</p>
-            <div className={'astrid-vision-hero-text' + (loading ? ' astrid-vision-skeleton-hero' : '')}
+            <div className="astrid-vision-hero-text"
               role={loading ? 'status' : undefined}
-              aria-label={loading ? "Loading Astrid's vision" : undefined}
-              data-skeleton-visible={loading && showSkeleton || undefined}>
-              {/* Keep one title node and exactly the same word grouping during
-                  loading and navigation; do not remount an entrance animation. */}
-              <h1 id={loading ? undefined : 'astrid-vision-title'} aria-hidden={loading || undefined}>
-                <span className={loading ? 'astrid-vision-skeleton-text' : undefined}>
-                  <VisionTitle value={content?.vision.title ?? (error ? 'Astrid’s vision' : SKELETON_TITLE)} />
-                </span>
+              aria-label={loading ? "Loading Astrid's vision" : undefined}>
+              {/* The canonical headline and intro paint on the first frame; the feed
+                  only ever hydrates these same nodes, so nothing is hidden while
+                  vision.json is in flight. */}
+              <h1 id="astrid-vision-title">
+                <VisionTitle value={content?.vision.title ?? HERO_TITLE} />
               </h1>
-              {!content && error ? (
+              <div>
+                <MarkdownText className="astrid-vision-lead"
+                  value={content?.vision.introMarkdown ?? HERO_LEAD} />
+              </div>
+              {!content && error && (
                 <p className="astrid-vision-lead" role="alert">
                   The live vision is temporarily unavailable. <button type="button" onClick={retry}>Try again</button> · <a href={PUBLIC_VISION_REPO_URL + '/blob/main/vision/README.md'} target="_blank" rel="noreferrer">Read on GitHub</a>
                 </p>
-              ) : <div aria-hidden={loading || undefined}>
-                <MarkdownText className="astrid-vision-lead" loading={loading}
-                  value={content?.vision.introMarkdown ?? SKELETON_LEAD} />
-              </div>}
-              {(!error || content) && <p className="astrid-vision-source-attribution" aria-hidden={loading || undefined}>
-                <span className={loading ? 'astrid-vision-skeleton-text' : undefined}>
-                  {loading ? SKELETON_ATTRIBUTION : <>Populated by the <a href={PUBLIC_VISION_REPO_URL} target="_blank" rel="noreferrer">Astrid Dev repository</a>.</>}
-                </span>
-              </p>}
+              )}
+              <p className="astrid-vision-source-attribution">
+                Populated by the <a href={PUBLIC_VISION_REPO_URL} target="_blank" rel="noreferrer">Astrid Dev repository</a>.
+              </p>
             </div>
           </div>
-          <Juggler />
+          {planetHostRef ? <div ref={planetHostRef} style={{ display: 'contents' }} /> :
+            <PublicAstridPlanet session={skySession} live={!reducedMotion}
+              active={visible && !selectedSubject && !selectedCatalog} />}
         </div>
       </section>
 
@@ -585,9 +579,10 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
         </div>
       )}
       {content && (<>
-      <section id="astrid-vision-pillars" className="astrid-vision-north-star" aria-labelledby="astrid-vision-north-star-title">
+      <div className="astrid-vision-chapters">
+      <section id="astrid-vision-pillars" className="astrid-vision-north-star astrid-vision-goals" aria-labelledby="astrid-vision-north-star-title">
         <div className="astrid-vision-section-head" data-reveal>
-          <p className="astrid-vision-eyebrow" data-index="02">Pillars</p>
+          <p className="astrid-vision-eyebrow" data-index="02">Goals</p>
           <h2 id="astrid-vision-north-star-title">What we’re building</h2>
         </div>
         <ol className="astrid-vision-principles" ref={principlesRef}>
@@ -609,34 +604,34 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
             </li>
           ))}
         </ol>
-      </section>
 
-      <section id="astrid-vision-standards" className="astrid-vision-standards" aria-labelledby="astrid-vision-standards-title">
-        <div className="astrid-vision-section-head" data-reveal>
-          <p className="astrid-vision-eyebrow" data-index="03">Principles</p>
-          <h2 id="astrid-vision-standards-title">What guides us</h2>
+        <div className="astrid-vision-standards">
+          <div className="astrid-vision-section-head" data-reveal>
+            <h2 id="astrid-vision-standards-title">What guides us</h2>
+          </div>
+          <ol className="astrid-vision-standards-list" ref={sigilsRef}>
+            {content.principles.map(principle => (
+              <li key={principle.id} data-reveal data-principle={principle.id}
+                data-sigil-active={centeredSigil === principle.id || undefined}>
+                <VisionPrincipleSigil principleId={principle.id} />
+                <div>
+                  <h3>{principle.title}</h3>
+                  {principle.statement
+                    ? <p className="astrid-vision-principle-statement">{principle.statement}</p>
+                    : <MarkdownText value={principle.bodyMarkdown} />}
+                </div>
+                <span className="astrid-vision-principle-corner">
+                  <SubjectCounts content={content} subject={{ kind: 'principle', id: principle.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
+                </span>
+                <button type="button" className="astrid-vision-card-open"
+                  aria-label={'Explore ' + principle.title + ': gaps and projects'}
+                  onClick={event => openSubject({ kind: 'principle', id: principle.id }, event.currentTarget)} />
+              </li>
+            ))}
+          </ol>
         </div>
-        <ol className="astrid-vision-standards-list" ref={sigilsRef}>
-          {content.principles.map(principle => (
-            <li key={principle.id} data-reveal data-principle={principle.id}
-              data-sigil-active={centeredSigil === principle.id || undefined}>
-              <VisionPrincipleSigil principleId={principle.id} />
-              <div>
-                <h3>{principle.title}</h3>
-                {principle.statement
-                  ? <p className="astrid-vision-principle-statement">{principle.statement}</p>
-                  : <MarkdownText value={principle.bodyMarkdown} />}
-              </div>
-              <span className="astrid-vision-principle-corner">
-                <SubjectCounts content={content} subject={{ kind: 'principle', id: principle.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
-              </span>
-              <button type="button" className="astrid-vision-card-open"
-                aria-label={'Explore ' + principle.title + ': gaps and projects'}
-                onClick={event => openSubject({ kind: 'principle', id: principle.id }, event.currentTarget)} />
-            </li>
-          ))}
-        </ol>
       </section>
+      </div>
       {content.roadmap && <VisionRoadmap milestones={content.roadmap} projects={content.projects} />}
 
       </>)}
@@ -719,7 +714,7 @@ export function PublicAstridVision({ onGoHome, environment: suppliedEnvironment,
         <section className="astrid-vision-contribute" id="astrid-vision-contribute"
           aria-labelledby="astrid-vision-contribute-title">
           <div className="astrid-vision-contribute-copy" data-reveal>
-            <p className="astrid-vision-eyebrow" data-index={content.roadmap ? "05" : "04"}>Help</p>
+            <p className="astrid-vision-eyebrow" data-index={content.roadmap ? "04" : "03"}>Help</p>
             <h2 id="astrid-vision-contribute-title">Want to help build Astrid?</h2>
             <MarkdownText value={contributionIntro} />
             {content.vision.agentPrompt ? (

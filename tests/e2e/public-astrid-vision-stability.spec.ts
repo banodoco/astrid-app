@@ -70,9 +70,17 @@ async function expectGlobePixels(page: Page) {
 
 test('the mobile globe draws in 3D on arrival and keeps the selected hour across rotation', async ({ page, browserName }) => {
   await visitGlobe(page, 'no-preference');
-  const toggle = page.getByRole('button', { name: 'Explore the globe in 3D' });
   await expectGlobePixels(page);
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.planet-explore')).toHaveCount(0);
+  const position = await page.evaluate(() => {
+    const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const planet = rect('.astrid-vision-planet');
+    const copy = rect('.astrid-vision-hero-copy');
+    return { top: planet.top, gap: copy.top - planet.bottom, visible: copy.top < innerHeight };
+  });
+  expect(position.top).toBeGreaterThanOrEqual(0);
+  expect(position.gap).toBeGreaterThan(0);
+  expect(position.visible).toBe(true);
   await expect(page.locator('.astrid-vision-planet iframe')).toHaveCount(0);
   const scene = page.locator(mobileGlobe);
   const before = await scene.getAttribute('aria-valuetext');
@@ -103,18 +111,11 @@ test('the mobile globe draws in 3D on arrival and keeps the selected hour across
   await toggle.scrollIntoViewIfNeeded();
   await expectGlobePixels(page);
   await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
-  await toggle.tap();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await expect(scene).toHaveCount(0);
-  await expect(page.locator('.planet-denoise[data-painted]')).toBeVisible();
 });
 
-test('the mobile globe waits for a gesture with reduced motion', async ({ page }) => {
+test('the mobile globe stays still until directly manipulated with reduced motion', async ({ page }) => {
   await visitGlobe(page, 'reduce');
-  const toggle = page.getByRole('button', { name: 'Explore the globe in 3D' });
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('.planet-mobile')).toHaveCount(0);
-  await toggle.tap();
+  await expect(page.locator('.planet-explore')).toHaveCount(0);
   await expectGlobePixels(page);
   await page.locator(mobileGlobe).press('Home');
   await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');

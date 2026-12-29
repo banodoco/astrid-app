@@ -136,28 +136,6 @@
   outline: 2px solid var(--astrid-accent);
   outline-offset: 3px;
 }
-.planet-explore {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 2;
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 13px;
-  color: var(--astrid-ink);
-  background: color-mix(in oklab, var(--astrid-panel) 92%, transparent);
-  border: 1px solid var(--astrid-line);
-  border-radius: 24px;
-  box-shadow: 0 3px 12px #25160812;
-  font: 600 13px/1 Inter, system-ui, sans-serif;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.planet-explore[aria-pressed="true"] { background: var(--astrid-ink); color: var(--astrid-panel); }
-.planet-explore:focus-visible { outline: 2px solid var(--astrid-accent); outline-offset: 3px; }
 .planet-tuner {
   position: absolute;
   right: clamp(16px, 2vw, 32px);
@@ -202,9 +180,11 @@
   .astrid-vision > .astrid-vision-manifesto {
     --column: calc(100% - var(--astrid-vision-gutter) * 2);
     --slot-center: 50%;
-    --disc: calc(90vw / var(--scene-width) * 1600 / 2.8);
+    /* Anchor the illustration to the small viewport so a retracting
+       toolbar never pushes the headline away from the reader. */
+    --disc: calc(min(88vw, clamp(260px, 43svh, 540px)) / var(--scene-width) * 1600 / 2.8);
     min-height: 0;
-    padding-block: 26px 0;
+    padding-block: clamp(12px, 2.2svh, 24px) 0;
   }
   /* Reserve a full row for the silhouette, from balloon to lower cliff. */
   .astrid-vision .astrid-vision-hero {
@@ -212,8 +192,9 @@
     min-height: 0;
     padding-block: 0;
   }
-  .astrid-vision-hero-copy { width: 100%; }
+  .astrid-vision-hero-copy { width: 100%; grid-row: 2; }
   .astrid-vision-planet {
+    grid-row: 1;
     position: relative;
     height: calc(var(--disc) * 2.8 * var(--scene-height) / 1600);
   }

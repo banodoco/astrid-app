@@ -1,7 +1,6 @@
 import { planetAngle } from './planetTime';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Rotate3d } from 'lucide-react';
 import type { PublicAstridSkySceneSnapshot, PublicAstridSkySession } from '../publicAstridSkySession';
 import type { PlanetCallbacks, PlanetEngineAPI } from './planetEngine';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
@@ -164,12 +163,12 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   // software WebGL, where the full desktop simulation would block scrolling.
   const [mobile] = useState(() => window.matchMedia('(max-width: 960px), (pointer: coarse)').matches);
   const reduced = !live || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const [enabled, setEnabled] = useState<boolean | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const supported = !unavailable && typeof WebGL2RenderingContext !== 'undefined' && (mobile || !hasSoftwareWebGLRenderer());
   const posterMode = mobile || !supported || reduced;
-  const canRender = supported && (mobile ? enabled ?? !reduced : !reduced);
-  useEffect(() => setEnabled(null), [reduced]);
+  // The compact scene is interactive even with reduced motion. In that
+  // mode it only renders on demand, with no idle animation or momentum.
+  const canRender = supported && (mobile || !reduced);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<PlanetEngineAPI | null>(null);
@@ -219,11 +218,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     let disposed = false;
     let frame = 0;
     let unsubscribe: (() => void) | undefined;
-    // Give the initial grid a paint before the embed starts compiling. Only the
-    // WebGL path boots: under reduced motion the graded poster canvases are the
-    // final picture (see the note above), so scheduling a boot frame for
-    // `setBoot(true)` is dead work that strands the page's main thread on a
-    // software renderer and leaves a pending frame the page must own.
+    // Give the initial grid a paint before starting the renderer.
     if (canRender) {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => setBoot(true));
@@ -413,11 +408,6 @@ export function PublicAstridPlanet({ live, active = true, session }: {
             {!poster && <img src={livingPlanetPoster} decoding="async" alt="" />}
           </div>}
       </div>
-      {mobile && supported && <button type="button" className="planet-explore"
-        aria-label="Explore the globe in 3D" aria-pressed={canRender}
-        onClick={() => setEnabled(!canRender)}>
-        <Rotate3d size={19} strokeWidth={1.7} aria-hidden="true" /> 3D
-      </button>}
       {showTuner && rendered && engine && <div className="planet-tuner">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Tune planet</button>
         {open && <section aria-label="Zoom & Orientation Tuner">

@@ -225,6 +225,29 @@ describe('AstridRuntimeClient pack management v1', () => {
     expect(call?.headers).toMatchObject({ Accept: 'application/json', 'Content-Type': 'application/json' });
   });
 
+  it('discovers choices independently and sends explicit restorations on both steps', async () => {
+    const choices = { revision: 7, offered: ['ramp'], restorable: ['nkd'] };
+    const fixture = createFixture({ respond: () => ({ status: 200, headers: {}, body: json({
+      version: 1, choices, preview: { ...preview, restored: ['nkd'], restorable_identities: { nkd: 'digest' } }, receipt,
+    }) }) });
+    const client = clientFor(fixture.transport);
+    expect(await client.readPackManagementChoices()).toEqual(choices);
+    const decision = { revision: 7, selected: [], declined: ['ramp'], restored: ['nkd'] };
+    expect((await client.previewPackManagement(decision)).restored).toEqual(['nkd']);
+    await client.commitPackManagement({ ...decision, identities: preview.identities, review: preview.review, attemptId: ATTEMPT });
+    const requests = packRequests(fixture.requests).map(call => call.body);
+    expect(requests[0]).toEqual({ version: 1, action: 'choices' });
+    expect(requests[1]).toMatchObject({ action: 'preview', ...decision });
+    expect(requests[2]).toMatchObject({ action: 'commit', ...decision });
+  });
+
+  it('rejects overlapping restoration and ordinary offers', async () => {
+    const fixture = createFixture({ respond: () => ({ status: 200, headers: {}, body: json({
+      version: 1, choices: { revision: 7, offered: ['nkd'], restorable: ['nkd'] },
+    }) }) });
+    await expect(clientFor(fixture.transport).readPackManagementChoices()).rejects.toThrow('Invalid pack offer');
+  });
+
   it('sends the fixed preview request and parses the add/remove impact', async () => {
     const fixture = createFixture({ respond: () => ({ status: 200, headers: {}, body: json({ version: 1, preview }) }) });
     const client = clientFor(fixture.transport);

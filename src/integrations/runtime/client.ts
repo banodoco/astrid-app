@@ -324,11 +324,18 @@ function validateInstallerUpdateHealth(value: unknown): InstallerUpdateHealth {
 
 /** The fixed pack-management v1 request envelope the Runtime door dispatches to the installation. */
 export type PackManagementRequest =
-  | { version: 1; action: 'view' }
-  | { version: 1; action: 'preview'; revision: number; selected: string[]; declined: string[] }
-  | { version: 1; action: 'commit'; revision: number; selected: string[]; declined: string[];
+  | { version: 1; action: 'view' | 'choices' }
+  | { version: 1; action: 'preview'; revision: number; selected: string[]; declined: string[]; restored?: string[] }
+  | { version: 1; action: 'commit'; revision: number; selected: string[]; declined: string[]; restored?: string[];
       identities: Record<string, string>; review: PackManagementReview; attempt_id: string }
   | { version: 1; action: 'cancel'; attempt_id: string };
+
+/** A staged offer. Removed companions are selectable only through explicit restoration. */
+export interface PackManagementChoices {
+  revision: number;
+  offered: string[];
+  restorable: string[];
+}
 
 /** One proposed companion selection, at the collection revision a confirmation must carry back. */
 export interface PackManagementSelection {
@@ -336,6 +343,7 @@ export interface PackManagementSelection {
   revision: number;
   selected: string[];
   declined: string[];
+  restored?: string[];
 }
 
 /** The complete staged impact. Echo it unchanged, including on a lost-response retry. */
@@ -440,6 +448,8 @@ export interface PackManagementPreview {
   /** The source commit the staged release would pin. */
   commit: string;
   offered: string[];
+  restored?: string[];
+  restorable_identities?: Record<string, string>;
   identities: Record<string, string>;
   add: string[];
   remove: string[];
@@ -641,6 +651,10 @@ function packManagementPreview(value: unknown): PackManagementPreview {
     ...value,
     review,
     offered: packManagementStrings(value.offered, 'offered'),
+    ...(value.restored !== undefined && { restored: packManagementStrings(value.restored, 'restored') }),
+    ...(value.restorable_identities !== undefined && {
+      restorable_identities: packManagementIdentities(value.restorable_identities),
+    }),
     identities: packManagementIdentities(value.identities),
     add: packManagementStrings(value.add, 'add'),
     remove: packManagementStrings(value.remove, 'remove'),
@@ -1245,11 +1259,27 @@ export class AstridRuntimeClient {
     return packManagementView(envelope.view);
   }
 
+  /** Stage a release only on explicit request. A relationship read stays local. */
+  async readPackManagementChoices(): Promise<PackManagementChoices> {
+    const { choices } = await this.packManagementRequest({ version: 1, action: 'choices' }, 'Pack add-ons');
+    if (!objectValue(choices) || !Number.isSafeInteger(choices.revision) || (choices.revision as number) < 0) {
+      throw new Error('Invalid pack offer. Update Astrid and try again.');
+    }
+    const offered = packManagementStrings(choices.offered, 'offered');
+    const restorable = packManagementStrings(choices.restorable, 'restorable');
+    const ids = [...offered, ...restorable];
+    if (new Set(ids).size !== ids.length || ids.some(id => !/^[a-z][a-z0-9_]*$/.test(id))) {
+      throw new Error('Invalid pack offer. Update Astrid and try again.');
+    }
+    return { revision: choices.revision as number, offered, restorable };
+  }
+
   /** The lock-free add/remove impact of one proposed companion selection. */
   async previewPackManagement(selection: PackManagementSelection): Promise<PackManagementPreview> {
     const envelope = await this.packManagementRequest({
       version: 1, action: 'preview', revision: selection.revision,
       selected: [...selection.selected], declined: [...selection.declined],
+      ...(selection.restored?.length && { restored: [...selection.restored] }),
     }, 'Pack management preview');
     return packManagementPreview(envelope.preview);
   }
@@ -1261,6 +1291,7 @@ export class AstridRuntimeClient {
     const envelope = await this.packManagementRequest({
       version: 1, action: 'commit', revision: commit.revision,
       selected: [...commit.selected], declined: [...commit.declined],
+      ...(commit.restored?.length && { restored: [...commit.restored] }),
       identities: { ...commit.identities }, review: packManagementReview(commit.review), attempt_id: commit.attemptId,
     }, 'Pack management commit');
     return packManagementReceipt(envelope.receipt);

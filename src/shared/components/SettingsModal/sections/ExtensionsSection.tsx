@@ -34,6 +34,7 @@ import type {
   PackManagementAvailability,
   PackManagementCancellation,
   PackManagementCommit,
+  PackManagementChoices,
   PackManagementPack,
   PackManagementPreview,
   PackManagementReceipt,
@@ -1529,6 +1530,7 @@ const ExtensionsSection: React.FC<ExtensionsSectionProps> = ({
 export interface PackManagementClient {
   packManagementAvailability(): Promise<PackManagementAvailability>;
   readPackManagementView(): Promise<PackManagementView>;
+  readPackManagementChoices(): Promise<PackManagementChoices>;
   previewPackManagement(selection: PackManagementSelection): Promise<PackManagementPreview>;
   commitPackManagement(commit: PackManagementCommit): Promise<PackManagementReceipt>;
   cancelPackManagement(attemptId: string): Promise<PackManagementCancellation>;
@@ -1576,32 +1578,21 @@ const RelationList: React.FC<{
   );
 
 
-/** One pack row: its relationship facts and the individual include choice. */
+/** Inventory includes roots and unrelated packs. Only the staged offer is selectable. */
 const PackRow: React.FC<{
   pack: PackManagementPack;
   isMobile: boolean;
-  included: boolean;
-  disabled: boolean;
-  onToggle: (pack: PackManagementPack, include: boolean) => void;
-}> = ({ pack, isMobile, included, disabled, onToggle }) => (
+}> = ({ pack, isMobile }) => (
   <div
     className={`${
       isMobile ? "p-3" : "p-4"
     } space-y-2 rounded-lg border border-transparent bg-muted/30 hover:border-border/40`}
   >
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <label className="flex min-w-0 items-center gap-2">
-        <input
-          type="checkbox"
-          className="h-3.5 w-3.5"
-          checked={included}
-          disabled={disabled}
-          onChange={(event) => onToggle(pack, event.target.checked)}
-          aria-label={`Include ${pack.pack_id}`}
-        />
+      <div className="flex min-w-0 items-center gap-2">
         <Package className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
         <span className="truncate font-medium">{pack.pack_id}</span>
-      </label>
+      </div>
       <span
         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
           pack.installed
@@ -1698,6 +1689,7 @@ function loadUnresolvedCommit(): PackManagementCommit | null {
     const raw = window.localStorage.getItem(UNRESOLVED_COMMIT_KEY);
     if (raw === null) return null;
     const value = JSON.parse(raw) as Record<string, unknown> | null;
+    const restored = value?.restored === undefined ? [] : value.restored;
     const identities = value?.identities as Record<string, unknown> | undefined;
     if (
       !value
@@ -1706,15 +1698,15 @@ function loadUnresolvedCommit(): PackManagementCommit | null {
       || !isStringList(value.selected) || !isStringList(value.declined)
       || !identities || typeof identities !== "object" || Array.isArray(identities)
       || !Object.values(identities).every((identity) => typeof identity === "string")
-      || value.selected.some((id) => (value.declined as string[]).includes(id))
-      || new Set([...value.selected, ...(value.declined as string[])]).size
-        !== Object.keys(identities).length
-      || !Object.keys(identities).every((id) =>
-        (value.selected as string[]).includes(id) || (value.declined as string[]).includes(id))
+      || !isStringList(restored)
     ) {
       return null;
     }
+    const ids = [...value.selected, ...value.declined, ...restored];
+    if (new Set(ids).size !== ids.length || ids.length !== Object.keys(identities).length
+      || !ids.every(id => Object.prototype.hasOwnProperty.call(identities, id))) return null;
     return {
+      ...(restored.length ? { restored } : {}),
       revision: value.revision as number,
       selected: value.selected,
       declined: value.declined,
@@ -1727,22 +1719,30 @@ function loadUnresolvedCommit(): PackManagementCommit | null {
   }
 }
 
-/**
- * The complete, disjoint decision a reviewed offer requires: every offered companion is confirmed
- * (selected) or declined, none is both, and the staged identities cover exactly those ids. The
- * selection also holds installed hosts and unrelated packs, which are not part of the offer and
- * are never sent in a commit; an offered companion left unchecked is declined here, not before.
- */
-function reviewedDecision(
-  preview: PackManagementPreview,
-  selected: readonly string[],
-): Pick<PackManagementCommit, "selected" | "declined" | "identities"> {
-  const confirmed = preview.offered.filter((id) => selected.includes(id));
+function decision(choices: PackManagementChoices, selected: readonly string[]): PackManagementSelection {
+  const restored = choices.restorable.filter(id => selected.includes(id));
   return {
-    selected: confirmed,
-    declined: preview.offered.filter((id) => !confirmed.includes(id)),
-    identities: Object.fromEntries(preview.offered.map((id) => [id, preview.identities[id]])),
+    revision: choices.revision,
+    selected: choices.offered.filter(id => selected.includes(id)),
+    declined: choices.offered.filter(id => !selected.includes(id)),
+    ...(restored.length ? { restored } : {}),
   };
+}
+
+/** Bind exactly the displayed decision to the staged identities before enabling Apply. */
+function reviewedDecision(selection: PackManagementSelection, preview: PackManagementPreview) {
+  const offered = [...selection.selected, ...selection.declined];
+  const restored = selection.restored ?? [];
+  const identities: Record<string, string> = {};
+  for (const id of offered) identities[id] = preview.identities[id];
+  for (const id of restored) identities[id] = preview.restorable_identities?.[id] ?? "";
+  if (preview.revision !== selection.revision
+    || offered.length !== preview.offered.length || !offered.every(id => preview.offered.includes(id))
+    || restored.length !== (preview.restored?.length ?? 0) || !restored.every(id => preview.restored?.includes(id))
+    || Object.values(identities).some(value => !value)) {
+    throw new Error("The add-on offer changed. Reload Settings and review again.");
+  }
+  return { ...selection, identities, review: preview.review, attemptId: newAttemptId() };
 }
 
 function saveUnresolvedCommit(commit: PackManagementCommit): void {
@@ -1774,8 +1774,8 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
   const [view, setView] = useState<PackManagementView | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<readonly string[]>([]);
-  const [declined, setDeclined] = useState<readonly string[]>([]);
-  const [attemptId, setAttemptId] = useState<string | null>(null);
+  const [choices, setChoices] = useState<PackManagementChoices | null>(null);
+  const [approved, setApproved] = useState<PackManagementCommit | null>(null);
   const [preview, setPreview] = useState<PackManagementPreview | null>(null);
   const [pending, setPending] = useState<PackManagementCommit | null>(() => loadUnresolvedCommit());
   const [busy, setBusy] = useState(false);
@@ -1785,7 +1785,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
     setState("loading");
     setError("");
     setPreview(null);
-    setAttemptId(null);
+    setApproved(null);
     try {
       const nextAvailability = await client.packManagementAvailability();
       setAvailability(nextAvailability);
@@ -1797,7 +1797,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
       const nextView = await client.readPackManagementView();
       setView(nextView);
       setSelected(nextView.packs.filter((pack) => pack.installed).map((pack) => pack.pack_id));
-      setDeclined([]);
+      setChoices(null);
       setState("ready");
     } catch (failure) {
       setError(failure instanceof Error && failure.message ? failure.message : "Could not read packs.");
@@ -1809,27 +1809,17 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
     if (isOpen) void reload();
   }, [isOpen, reload]);
 
-  const toggle = (pack: PackManagementPack, include: boolean) => {
-    const dependents = pack.required_by.filter((id) => selected.includes(id));
-    if (!include && pack.installed && dependents.length > 0) {
-      setNotice(`${pack.pack_id} is required by ${dependents.join(", ")}; it cannot be removed.`);
+  const toggle = (id: string, include: boolean) => {
+    const pack = view?.packs.find(row => row.pack_id === id);
+    const dependents = pack?.required_by.filter(other => selected.includes(other)) ?? [];
+    if (!include && pack?.installed && dependents.length > 0) {
+      setNotice(`${id} is required by ${dependents.join(", ")} and cannot be removed.`);
       return;
     }
     setNotice("");
     setPreview(null);
-    setAttemptId(null);
-    setSelected((ids) =>
-      include
-        ? ids.includes(pack.pack_id)
-          ? ids
-          : [...ids, pack.pack_id]
-        : ids.filter((id) => id !== pack.pack_id),
-    );
-    setDeclined((ids) => {
-      if (include) return ids.filter((id) => id !== pack.pack_id);
-      if (pack.installed || ids.includes(pack.pack_id)) return ids;
-      return [...ids, pack.pack_id];
-    });
+    setApproved(null);
+    setSelected(ids => include ? [...ids, id] : ids.filter(other => other !== id));
   };
 
   const runPreview = async () => {
@@ -1837,13 +1827,20 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
     setBusy(true);
     setNotice("");
     try {
-      const next = await client.previewPackManagement({
-        revision: view.revision,
-        selected: [...selected],
-        declined: [...declined],
-      });
+      if (!choices) {
+        const offer = await client.readPackManagementChoices();
+        if (offer.revision !== view.revision) {
+          await reload();
+          setNotice("The installed packs changed. Choose add-ons again.");
+          return;
+        }
+        setChoices(offer);
+        return;
+      }
+      const selection = decision(choices, selected);
+      const next = await client.previewPackManagement(selection);
+      setApproved(reviewedDecision(selection, next));
       setPreview(next);
-      setAttemptId(newAttemptId());
     } catch (failure) {
       const reason = packManagementRefusalReason(failure);
       if (reason === "stale_preview") {
@@ -1868,7 +1865,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
       clearUnresolvedCommit();
       setPending(null);
       setPreview(null);
-      setAttemptId(null);
+      setApproved(null);
       await reload();
       setNotice(
         `Applied ${receipt.changed_ids.length} change${receipt.changed_ids.length === 1 ? "" : "s"} at revision ${receipt.revision}.`,
@@ -1886,7 +1883,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
         clearUnresolvedCommit();
         setPending(null);
         // A refused attempt is spent; the next consent carries a fresh one.
-        setAttemptId(newAttemptId());
+        setApproved({ ...commit, attemptId: newAttemptId() });
         setNotice(reason);
         return;
       }
@@ -1899,17 +1896,12 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
   };
 
   const confirm = () => {
-    if (!view || !preview || !attemptId) return;
-    void runCommit({
-      revision: view.revision,
-      ...reviewedDecision(preview, selected),
-      review: preview.review,
-      attemptId,
-    });
+    if (approved) void runCommit(approved);
   };
 
   const cancel = async () => {
-    if (!attemptId) return;
+    if (!approved) return;
+    const { attemptId } = approved;
     setBusy(true);
     try {
       await client.cancelPackManagement(attemptId);
@@ -1917,7 +1909,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
       // A local cancellation writes nothing; a lost acknowledgement still leaves the view unchanged.
     }
     setPreview(null);
-    setAttemptId(null);
+    setApproved(null);
     clearUnresolvedCommit();
     setPending(null);
     setNotice("Cancelled. Nothing was changed.");
@@ -1978,18 +1970,28 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
                 </h4>
                 <div className="space-y-2">
                   {list.map((pack) => (
-                    <PackRow
-                      key={pack.pack_id}
-                      pack={pack}
-                      isMobile={isMobile}
-                      included={selected.includes(pack.pack_id)}
-                      disabled={locked}
-                      onToggle={toggle}
-                    />
+                    <PackRow key={pack.pack_id} pack={pack} isMobile={isMobile} />
                   ))}
                 </div>
               </div>
             ))}
+
+          {choices && (
+            <fieldset disabled={locked} className="space-y-2 rounded-lg border p-3 text-sm">
+              <legend className="px-1 font-medium">Optional add-ons</legend>
+              {[...choices.offered, ...choices.restorable].map(id => {
+                const restore = choices.restorable.includes(id);
+                return (
+                  <label key={id} className="flex items-center gap-2">
+                    <input type="checkbox" checked={selected.includes(id)}
+                      onChange={event => toggle(id, event.target.checked)} />
+                    {restore ? "Restore" : "Include"} {id}
+                  </label>
+                );
+              })}
+              {!choices.offered.length && !choices.restorable.length && <p>No optional add-ons for this release.</p>}
+            </fieldset>
+          )}
 
           {view.problems.length > 0 && (
             <div className="space-y-1 rounded-lg bg-amber-50 p-3 dark:bg-amber-900/20">
@@ -2048,7 +2050,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
                   {Object.entries(preview.review.staged).map(([id, digest]) => (
                     <li key={`staged:${id}`}>Staged {id}: {digest}</li>
                   ))}
-                  {Object.entries(preview.identities).map(([id, identity]) => (
+                  {Object.entries(approved?.identities ?? {}).map(([id, identity]) => (
                     <li key={`identity:${id}`}>Identity {id}: {identity}</li>
                   ))}
                 </ul>
@@ -2101,7 +2103,7 @@ export const PackManagementSection: React.FC<PackManagementSectionProps> = ({ is
               className="inline-flex items-center gap-1 rounded border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ArrowRightLeft className="h-3.5 w-3.5" />
-              Preview changes
+              {choices ? "Preview changes" : "Choose add-ons"}
             </button>
           )}
         </div>

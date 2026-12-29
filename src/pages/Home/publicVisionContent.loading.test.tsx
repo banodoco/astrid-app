@@ -16,6 +16,25 @@ beforeEach(() => { vi.resetModules(); window.localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('shared public vision loading', () => {
+  it('opens a packaged revision immediately without a separate authenticated request', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const script = document.createElement('script');
+    script.type = 'application/json';
+    script.id = 'astrid-vision-snapshot';
+    script.textContent = JSON.stringify(visionFixture());
+    document.head.append(script);
+    try {
+      const module = await import('./publicVisionContent');
+      module.preloadPublicVisionContent();
+      const hook = renderHook(module.usePublicVisionContent);
+      expect(hook.result.current.content?.vision.title).toBe(visionFixture().vision.title);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      script.remove();
+    }
+  });
+
   it('joins a pending Home preload instead of making a second request', async () => {
     const request = deferredResponse();
     const fetch = vi.fn(() => request.promise); vi.stubGlobal('fetch', fetch);

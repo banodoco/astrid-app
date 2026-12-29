@@ -2572,6 +2572,26 @@
       & .astrid-next { font-size: clamp(17px, 12.5px / var(--card-scale), 19px); }
     }
   }
+  @media (max-height: 610px) {
+    /* Keep both speakers between the open note and the opposite rail on
+       short phones. Preserve their size as the conversation folds away. */
+    .astrid-public-site[data-audience="agent"][data-journey="1"]:not([data-phone-fold]) .astrid-editor-stage {
+      &:has(.astrid-callout[data-open="true"]) .astrid-chat-surface { translate: 0 56px; }
+      &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface { translate: 0 -70px; }
+    }
+    .astrid-public-site[data-audience="agent"] .astrid-editor-stage:has(.astrid-callout[data-open="true"]) {
+      & .astrid-scripted-conversation [data-conversation-presentation] > div:nth-child(2) {
+        padding: 3px 6px 5px;
+        & > .flex-col { gap: 4px; }
+        & .rounded-2xl { padding: 4px 7px; max-width: 98%; }
+      }
+      @media (max-width: 360px) {
+        &:has(.astrid-callout[data-callout="tools"][data-open="true"]) .astrid-chat-surface {
+          inset-inline: -40px; width: calc(99% + 80px);
+        }
+      }
+    }
+  }
 }
 
 /* First arrival: assemble the ready surfaces out of depth, then present the labels.

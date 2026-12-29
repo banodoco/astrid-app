@@ -56,7 +56,16 @@ for (const desktop of [true, false]) {
         await site.getByRole('button', { name: desktop ? 'Agent' : 'Switch to Agent', exact: true }).click();
         await expect(site).toHaveAttribute('data-audience', 'agent');
       }
-      const link = site.locator(`article[data-callout="${name}"]`).getByRole('link', { name: /, chapter / });
+      const card = site.locator(`article[data-callout="${name}"]`);
+      if (!desktop) {
+        const toggle = card.getByRole('button', { name: /Details about/ });
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(card.getByRole('link', { name: /, chapter / })).toHaveCount(0);
+        await toggle.tap();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(card.locator('.astrid-callout-body p')).toBeVisible();
+      }
+      const link = card.getByRole('link', { name: /, chapter / });
       await expect(link).toHaveAttribute('href', '#' + id);
       if (name === 'models') await link.press('Enter');
       else if (desktop) await link.click();
@@ -774,7 +783,7 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   const beforeCloud = await offset();
   await expect(page.locator('.j-shot video')).toHaveCount(0);
   const track = page.locator('.j-render-track');
-  await expect(track).toHaveAttribute('aria-label', 'Stills generated');
+  await expect(track).toHaveAttribute('aria-label', 'Gallery');
   await expect(page.locator('.j-render-engine')).toContainText('Ideogram');
   const downloads: string[] = [];
   page.on('request', (request) => {
@@ -788,9 +797,9 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   await expect(page.locator('.j-thread')).toContainText('Reframed to 9:16.');
   expect(Math.abs((await offset()) - beforeCloud)).toBeLessThan(1);
   await expect(page.locator('.j-render-engine')).toContainText('Minimax H3');
-  await expect(track).toHaveAttribute('aria-label', 'In Source');
-  await expect(track).toHaveAttribute('aria-valuenow', '5');
-  await expect(page.locator('.j-render-count')).toHaveText('5/5');
+  await expect(track).toHaveAttribute('aria-valuetext', '5 stills, 5 videos');
+  await expect(track).toHaveAttribute('aria-valuenow', '10');
+  await expect(page.locator('.j-render-count')).toHaveText('Gallery 10/10');
   // The fifth shot rolls into the first again without another download.
   await expect
     .poll(
@@ -821,7 +830,7 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('each lake shot leaves Source before exposing its own editable cell', async ({ page }) => {
+test('each lake shot leaves Gallery before exposing its own editable cell', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home#generate');
@@ -1647,7 +1656,7 @@ test('changing the motion preference settles the example and preserves the conve
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '7');
   await expect(page.locator('.j-shot video')).toHaveCount(0);
   await openConversation(page);
-  await expect(page.locator(currentReply)).toContainText('Five 9:16 clips added to Source.');
+  await expect(page.locator(currentReply)).toContainText('Your gallery has 5 stills and 5 vertical clips.');
   const node = await page.locator('.j-thread').elementHandle();
   await page.locator(conversationButton).click();
   await expect(page.locator('.j-messenger')).toHaveAttribute('data-open', 'false');
@@ -1880,7 +1889,7 @@ test('one thread keeps its place and its unread count during reversals and rotat
   await go(page, 'generate', 2);
   await expect(unread).toHaveText('2');
   await openConversation(page);
-  await expect(page.locator(currentReply)).toContainText('Five 9:16 clips added to Source.');
+  await expect(page.locator(currentReply)).toContainText('Your gallery has 5 stills and 5 vertical clips.');
   const requests = page.locator('.j-exchange .j-prompt');
   await expect(requests).toHaveCount(5);
   const texts = await requests.allTextContents();
@@ -1902,7 +1911,7 @@ test('one thread keeps its place and its unread count during reversals and rotat
   expect(await original?.evaluate((el) => el.isConnected)).toBe(true);
 });
 
-test('the opening inbox carries unread replies and restores the same conversation', async ({ page }) => {
+test('the opening inbox only counts its own message, even after several chapter visits', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home');
@@ -1912,10 +1921,8 @@ test('the opening inbox carries unread replies and restores the same conversatio
   const button = page.locator('[data-astrid-agent-launcher]');
   const history = page.getByRole('button', { name: 'All messages' });
   const suggestion = page.getByRole('link', { name: 'Animate this lake with Minimax H3.' });
-  const header = page.locator(conversationButton);
   const unread = button.locator('span');
   const log = page.locator('.j-thread');
-  const openingLog = await log.elementHandle();
   await expect(unread).toHaveText('1');
   for (const [section, name] of [
     [4, 'extend'],
@@ -1932,97 +1939,26 @@ test('the opening inbox carries unread replies and restores the same conversatio
   await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expect(unread).toBeVisible();
-  await expect(unread).toHaveText('4');
-  await expect(button).toHaveAccessibleName('Open Agent');
-  await expect(button).toHaveAttribute('aria-description', '4 unread messages');
+  await expect(unread).toHaveText('1');
+  await expect(button).toHaveAttribute('aria-description', '1 unread message');
   await button.tap();
   await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
   await expect(suggestion).toBeInViewport();
   await expect(log).toHaveAttribute('inert');
-  // Opening Agent reads its own exchange. The chapter replies stay unread
-  // until the visitor chooses the history control in the Agent header.
-  await expect(history).toHaveAttribute('aria-description', '3 unread messages');
-  await history.tap();
-  await expect(header).toBeFocused();
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator(currentReply)).toContainText(latest.trim());
-  await expect(page.locator(currentReply)).toBeInViewport({ ratio: 0.99 });
-  await expect(page.locator('.j-pulse')).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(history).toBeFocused();
-  await expect(history.locator('span')).toHaveCount(0);
-  await expect(log).toHaveAttribute('inert');
-  await history.tap();
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
-  await go(page, 'extend', 4);
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
+  await expect(history).toHaveCount(0);
+  await page.locator('.astrid-minimize').tap();
+  await expect(button).toHaveText('');
+  await go(page, 'generate', 2);
+  await expect(page.locator('.j-unread')).toHaveText('3');
+  await openConversation(page);
+  await expect(log).toContainText(latest);
   await expect(page.locator('.j-unread')).toHaveCount(0);
   await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
-  await expect(log).toHaveAttribute('inert');
-  await suggestion.tap();
-  await expect(page).toHaveURL(/#extend$/);
-  await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator(currentPrompt)).toContainText('Animate this lake with Minimax H3.');
-  expect(await openingLog?.evaluate((el) => el.isConnected)).toBe(true);
-});
-
-test('the Agent header reopens unread replies after reading an older message', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 667 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/home?experience=agent');
-  const root = page.locator(main);
-  const badge = page.locator('.j-unread');
-  const header = page.locator(conversationButton);
-  const thread = page.locator('.j-thread');
-  const history = page.getByRole('button', { name: 'All messages' });
-  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
-    timeout: 60000,
-  });
+  await expect(button).toHaveText('');
+  await button.tap();
+  await expect(suggestion).toBeInViewport();
   await expect(history).toHaveCount(0);
-  await go(page, 'extend', 4);
-  await expect(badge).toHaveText('1');
-  await page.locator('#example-1').click();
-  await page.locator('#example-2').click();
-  await go(page, 'generate', 2);
-  await expect(badge).toHaveText('4');
-  // The number projects beyond the button's circular clip. Tapping the
-  // exposed upper edge should work as well as a tap on the avatar.
-  await badge.click({ position: { x: 14, y: 4 } });
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
-  await expect(badge).toHaveCount(0);
-  await thread.evaluate((view) => {
-    view.scrollTop = 0;
-  });
-  await expect(thread).toHaveAttribute('data-reading-history', '');
-  await header.click();
-  await go(page, 'edit', 3);
-  await expect(badge).toHaveText('1');
-  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-  await expect(root).toHaveAttribute('data-journey', '1');
-  await expect(root).toHaveAttribute('data-audience', 'agent');
-  await expect(history).toHaveAttribute('aria-description', '1 unread message');
-  // The Sync cuts connector runs through the gap between the two controls.
-  await expect
-    .poll(() =>
-      history.evaluate((button) => {
-        const wire = document.querySelector('path[data-callout="workflows"]')!.getBoundingClientRect();
-        const close = document.querySelector('.astrid-minimize')!.getBoundingClientRect();
-        return Math.min(wire.left - button.getBoundingClientRect().right, close.left - wire.right);
-      }),
-    )
-    .toBeGreaterThan(4);
-  await history.focus();
-  await page.keyboard.press('Enter');
-  await expect(header).toBeFocused();
-  await expect(thread).not.toHaveAttribute('data-reading-history');
-  await expect(page.locator(currentReply)).toContainText('Each 4s shot now lasts 8s.');
-  await expect(page.locator(currentReply)).toBeInViewport({ ratio: 0.99 });
-  await page.keyboard.press('Escape');
-  await expect(history).toBeFocused();
-  await expect(history.locator('span')).toHaveCount(0);
-  await expect(root).toHaveAttribute('data-audience', 'agent');
 });
 
 test('enlarged phone text keeps the conversation, picture and navigation reachable', async ({ page }) => {
@@ -2608,6 +2544,33 @@ test('bringing a phone control into view keeps the example in place', async ({ p
   await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
 });
 
+test('a pinned Runtime reconnects the workflow and loops without advancing or resending', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#extend');
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+  await layers(page).getByRole('tab', { name: 'Panels' }).tap();
+  await expectLayer(page, 3);
+  await layers(page).getByRole('tab', { name: 'Runtime' }).tap();
+  await expectLayer(page, 0);
+  const stack = page.locator('.j-stack[data-runtime="repeat"]');
+  const graph = stack.locator('.j-graph');
+  const job = stack.locator('.j-job');
+  const sent = page.locator('.j-thread .j-prompt');
+  await expect(graph).toHaveCSS('visibility', 'visible');
+  const count = await sent.count();
+  const original = await graph.elementHandle();
+  await expect(stack.locator('.j-ratio-cable')).toHaveCSS('stroke-dashoffset', '0px', { timeout: 5500 });
+  await expect(graph).toHaveCSS('visibility', 'hidden', { timeout: 5500 });
+  await expect(job).toContainText('Minimax H3');
+  await expect(stack.locator('.j-runtime-model')).toHaveCSS('visibility', 'hidden');
+  await expect.poll(() => original!.evaluate(el => el.isConnected), { timeout: 10000 }).toBe(false);
+  await expect(graph).toHaveCSS('visibility', 'visible');
+  await expect(stack.locator('.j-runtime-model')).toHaveCSS('visibility', 'visible');
+  await expect(sent).toHaveCount(count);
+  await expectLayer(page, 0);
+});
+
 test('3D starts once per chapter and releases the surface when leaving', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const sceneFiles: string[] = [];
@@ -2650,7 +2613,7 @@ test('3D starts once per chapter and releases the surface when leaving', async (
         view.evaluate((el) => {
           const canvas = el.querySelector('canvas');
           const still = el.querySelector('svg');
-          if (!still || still.querySelectorAll('image').length !== 3) return false;
+          if (!still || still.querySelectorAll('image').length !== 5) return false;
           if (el.hasAttribute('data-no-webgl')) return !canvas && getComputedStyle(still).opacity === '1';
           return (
             !!canvas && getComputedStyle(canvas).opacity === '1' && getComputedStyle(still).opacity === '0'
@@ -3361,8 +3324,6 @@ test('phone notes make room for both speakers and keep the close button under th
   await expect(tools).toBeFocused();
   await expect(tools).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Tab');
-  await expect(page.locator('article[data-callout="workflows"] .astrid-callout-link')).toBeFocused();
-  await page.keyboard.press('Tab');
   await expect(control('workflows')).toBeFocused();
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -3371,6 +3332,9 @@ test('phone notes make room for both speakers and keep the close button under th
     await page.keyboard.press('Enter');
     await expect(control(id)).toHaveAttribute('aria-expanded', 'true');
     await expect.poll(async () => (await positions()).separate).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(page.locator(`article[data-callout="${id}"] .astrid-callout-link`)).toBeFocused();
+    await expect(control(id)).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Tab');
     await expect(control(id)).toHaveAttribute('aria-expanded', 'false');
     await expect(request).toBeVisible();
@@ -3472,4 +3436,92 @@ test('Vision fills the phone as the toolbar retracts and a refresh restores the 
       }),
     )
     .toBeLessThan(2);
+});
+
+test.describe('mobile chapter gestures', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+
+  test('a chapter tap survives a native snap, a stale fragment and a reload', async ({ page, browserName }) => {
+    await page.goto('/home#edit');
+    const site = page.locator(main);
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+    const center = async (label: RegExp) => {
+      const box = (await page.getByRole('link', { name: label }).boundingBox())!;
+      return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+    };
+    const up = await center(/Previous chapter/);
+    const down = await center(/Next chapter/);
+    const landed = async (id: string, section: string) => {
+      await expect(page).toHaveURL('/home#' + id);
+      // The title and URL change before a compositor can restore the old
+      // snap. Check the actual anchor across several subsequent paints.
+      await expect
+        .poll(() =>
+          page.locator('#' + id).evaluate(async (el) => {
+            let distance = 0;
+            for (let i = 0; i < 5; i++) {
+              await new Promise(requestAnimationFrame);
+              distance = Math.max(distance, Math.abs(el.getBoundingClientRect().top));
+            }
+            return distance;
+          }),
+        )
+        .toBeLessThan(2);
+      await expect(site).toHaveAttribute('data-journey', section);
+    };
+
+    const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+    const swipe = async (direction: 1 | -1) => {
+      if (!cdp) return page.keyboard.press(direction === 1 ? 'PageDown' : 'PageUp');
+      const start = direction === 1 ? 600 : 160;
+      for (let i = 0; i <= 5; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: i === 0 ? 'touchStart' : 'touchMove',
+          touchPoints: [{ x: 50, y: start - direction * i * 100 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    // A real flick leaves compositor momentum after the next tap.
+    await swipe(1);
+    await expect(site).toHaveAttribute('data-journey', '4');
+    await page.touchscreen.tap(up.x, up.y);
+    await landed('edit', '3');
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(site).toHaveAttribute('data-journey', '3', { timeout: 60_000 });
+    if (cdp) {
+      // This release inside the button produces a native click in Chromium.
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [down] });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: down.x - 12, y: down.y }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else await page.touchscreen.tap(down.x, down.y);
+    await landed('extend', '4');
+    await page.touchscreen.tap(up.x, up.y);
+    await landed('edit', '3');
+
+    if (cdp) {
+      // Reverse a swipe on its very last frame. Chromium can report the
+      // old snap target after the button has moved to the correct pixel.
+      await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+      const before = await page.evaluate(() => {
+        const generate = document.getElementById('generate')!;
+        function atStop() {
+          if (Math.abs(generate.getBoundingClientRect().top) >= 1) return;
+          document.removeEventListener('scroll', atStop);
+          document.querySelector<HTMLAnchorElement>('.j-page-links a:last-of-type')!.click();
+        }
+        document.addEventListener('scroll', atStop);
+        return history.length;
+      });
+      await swipe(-1);
+      await expect.poll(() => page.evaluate(() => history.length)).toBe(before + 1);
+      await landed('edit', '3');
+    }
+    await page.setViewportSize({ width: 390, height: 744 });
+    await landed('edit', '3');
+  });
 });

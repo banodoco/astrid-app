@@ -311,7 +311,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   });
   const appView = state.audience === 'app';
   const agentView = state.audience === 'agent';
-  const { inbox, count, showHistory, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(atHero && agentView);
+  const { count, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(atHero && agentView);
   const playerRef = useInactiveSurface(!appView);
   const transportRef = useInactiveSurface<HTMLDivElement>(!appView);
   const chatRef = useInactiveSurface(!agentView);
@@ -853,7 +853,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             tabIndex={-1}
             onClick={onStageClick}
             onKeyDown={(event) => {
-              if (!atHero || !agentView || inbox.open || event.key !== 'Escape' || event.defaultPrevented) return;
+              if (!atHero || !agentView || event.key !== 'Escape' || event.defaultPrevented) return;
               if (event.currentTarget.querySelector('.astrid-callout[data-open="true"]')) return;
               event.preventDefault();
               updateState({ audience: 'app' });
@@ -909,25 +909,10 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                   preloadConversation={editorRevealed}
                   conversationHeaderAction={agentView && (
                     <div className="astrid-conversation-actions">
-                      {showHistory && (
-                        <button
-                          type="button"
-                          className="astrid-resume"
-                          aria-expanded={inbox.open}
-                          aria-controls="j-response"
-                          aria-description={unreadLabel(count)}
-                          tabIndex={inbox.open ? -1 : undefined}
-                          onClick={showHistory}
-                        >
-                          All messages
-                          {count > 0 && <span aria-hidden="true">{count}</span>}
-                        </button>
-                      )}
                       <button
                         type="button"
                         className="astrid-minimize"
                         aria-label="Minimize conversation"
-                        tabIndex={inbox.open ? -1 : undefined}
                         onClick={() => updateState({ audience: 'app' })}
                       >
                         <ChevronDown size={18} aria-hidden="true" />
@@ -1025,7 +1010,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         director={journey}
         ready={journeyReady}
         retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined}
-        inbox={inbox}
         agentSeen={hasViewedAgent}
         onAgentRead={setHasViewedAgent}
       />

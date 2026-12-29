@@ -96,7 +96,7 @@ function editNote(step: number, shown: number) {
       return {
         icon: Check,
         text: '5 lake shots on the timeline',
-        desktop: 'Lake at dawn · 5 shots from Source',
+        desktop: 'Lake at dawn · 5 clips from Gallery',
       };
   }
 }
@@ -139,7 +139,7 @@ function Edit({ d }: { d: Director }) {
         <span>
           {step < 3
             ? `5 clips · ${step === 2 ? ARRANGED_SECONDS : ROUGH_SECONDS} s`
-            : `Beat-sync · ${JOURNEY_DOWNBEATS.join(' / ')} s`}
+            : <><span className="j-score-label">Beat-sync · </span>{JOURNEY_DOWNBEATS.join(' / ')} s</>}
         </span>
       </div>
       <EditNotes key={d.take} d={d} />

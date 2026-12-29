@@ -237,7 +237,7 @@ describe('bounded stage passes', () => {
         );
         for (const card of cards) {
           const content = card.querySelector(':scope > .astrid-callout-content')!;
-          const link = content.querySelector('.astrid-callout-link')!;
+          const link = content.querySelector('.astrid-callout-toggle')!;
           expect(animate.mock.contexts).toContain(link.firstElementChild);
           expect(animate.mock.contexts).not.toContain(link);
           expect(animate.mock.contexts).not.toContain(content.querySelector('button'));
@@ -744,20 +744,23 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
       const link = card.querySelector<HTMLAnchorElement>('.astrid-callout-link')!;
       const href = destinations[card.dataset.callout as keyof typeof destinations];
       const chapter = 2 + ['#generate', '#edit', '#extend'].indexOf(href);
+      if (phone) {
+        const toggle = card.querySelector('button')!;
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(card.querySelector('.astrid-callout-heading a')).toBeNull();
+        expect(link.closest('.astrid-callout-body')).toHaveAttribute('inert');
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(link.closest('.astrid-callout-body')).not.toHaveAttribute('inert');
+      }
       expect(link).toHaveAttribute('href', href);
       expect(link).toHaveAccessibleName(new RegExp('chapter ' + chapter));
-      expect(card.querySelector('.astrid-callout-preview') !== null).toBe(!phone);
+      expect(card.querySelector('.astrid-callout-preview')).toBeInTheDocument();
       goToChapter.mockClear();
       expect(fireEvent.click(link, { detail: 1 })).toBe(false);
       expect(fireEvent.click(link, { detail: 0 })).toBe(false);
       for (const key of ['shiftKey', 'metaKey', 'ctrlKey', 'altKey']) {
         expect(fireEvent.click(link, { [key]: true })).toBe(true);
-      }
-      if (phone) {
-        const toggle = card.querySelector('button')!;
-        expect(toggle).toHaveAttribute('aria-expanded', 'false');
-        fireEvent.click(toggle);
-        expect(toggle).toHaveAttribute('aria-expanded', 'true');
       }
       expect(goToChapter.mock.calls).toEqual([[chapter, false], [chapter, true]]);
     }

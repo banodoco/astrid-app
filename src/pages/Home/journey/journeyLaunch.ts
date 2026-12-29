@@ -23,17 +23,17 @@ function phoneFold(page: HTMLElement) {
 // The launcher and the thread live in different coordinate spaces. Measure
 // both while the original editor is still on screen. CSS can then reverse the
 // same path on a small upward scroll, even midway through the opening.
-export function locateConversation(page: HTMLElement, action: 'journey' | 'history' = 'journey') {
+export function locateConversation(page: HTMLElement) {
   const panel = page.querySelector<HTMLElement>('.j-messenger');
   const pin = panel?.querySelector<HTMLElement>('.j-inbox');
   if (!panel || !pin) return;
   const app = page.dataset.audience === 'app';
-  if (app || action === 'history' || panel.hasAttribute('data-inside-agent')) {
+  if (app) {
     page.removeAttribute('data-journey-fold');
   }
   // A reversal already has a valid origin. Keep its transition in flight.
   if (getComputedStyle(panel).visibility !== 'hidden') return;
-  const corner = !app && action === 'journey' && innerWidth <= 640 ? phoneFold(page) : undefined;
+  const corner = !app && innerWidth <= 640 ? phoneFold(page) : undefined;
   const selector = app
     ? '.astrid-agent-launcher'
     : '.astrid-chat-surface [data-conversation-presentation] img';
@@ -58,39 +58,6 @@ export function locateConversation(page: HTMLElement, action: 'journey' | 'histo
   pin.style.transition = 'none';
   void getComputedStyle(pin).translate;
   pin.style.removeProperty('transition');
-}
-
-// The Agent opening already has a chat window. When the visitor asks for
-// the full history, cover that card with the live thread. Its outer pin
-// stays in the same place so leaving the opening can reuse the normal
-// translation to the corner without reparenting or replacing the log.
-export function coverOpeningConversation(panel: HTMLElement) {
-  const page = panel.closest('.astrid-public-site');
-  const card = page?.querySelector<HTMLElement>('.astrid-chat-surface');
-  const pin = panel.parentElement;
-  if (!card || !pin) return;
-  const align = () => {
-    const source = card.getBoundingClientRect();
-    const base = panel.getBoundingClientRect();
-    if (!source.width || !base.height) return;
-    const inset = 9;
-    const width = Math.min(innerWidth - 2 * inset, source.width + 12);
-    const height = Math.min(innerHeight - 2 * inset, Math.max(source.height + 12, 258));
-    const x = Math.max(inset, Math.min(source.left - 6, innerWidth - width - inset));
-    const y = Math.max(inset, Math.min(source.top - 6, innerHeight - height - inset));
-    panel.style.setProperty('--j-cover-size-x', width + 'px');
-    panel.style.setProperty('--j-cover-size-y', height + 'px');
-    panel.style.setProperty('--j-cover-origin', `${x - base.left}px ${y - base.top}px`);
-  };
-  align();
-  const observer = new ResizeObserver(align);
-  observer.observe(card);
-  observer.observe(pin);
-  window.addEventListener('scroll', align, { passive: true });
-  return () => {
-    window.removeEventListener('scroll', align);
-    observer.disconnect();
-  };
 }
 
 export interface SuggestedRequest {

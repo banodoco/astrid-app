@@ -38,7 +38,7 @@
 .j-graph > svg > path:nth-child(2) {
   stroke: #edbeff;
 }
-.j-graph > svg > path:nth-child(3) {
+.j-graph .j-ratio-cable {
   stroke: #8edbcf;
 }
 .j-decode-flow {
@@ -248,7 +248,7 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-live='true'] .j-stack[data-layer='0'] {
+  .j-stack[data-runtime] {
     --job-open: calc(var(--j-job-start) + 270ms);
     --clip-start: calc(var(--j-receive) - 145ms);
     .j-graph,
@@ -293,6 +293,25 @@
     .j-runtime-clip {
       animation: j-print-clip 340ms var(--j-rise) var(--clip-start) backwards;
     }
+    /* Move the crop into its socket, then feed it the aspect ratio
+       from the same node that sized the latent. Keep the lake in place. */
+    .j-decode {
+      animation: j-slot-crop 550ms var(--j-rise) calc(var(--j-job-start) - 2420ms) backwards;
+    }
+    .j-ratio-cable {
+      stroke-dasharray: 1;
+      animation: j-plug-ratio 485ms ease-in-out calc(var(--j-job-start) - 1930ms) backwards;
+    }
+    .j-ratio::after,
+    .j-decode::before {
+      animation: j-plug-light 510ms ease-out calc(var(--j-job-start) - 1950ms);
+    }
+    .j-decode::before {
+      animation-delay: calc(var(--j-job-start) - 1470ms);
+    }
+    .j-sampler {
+      animation: j-run-node 860ms ease-in-out calc(var(--j-job-start) - 3200ms) 3;
+    }
     .j-decode-flow path {
       animation: j-trace-graph 235ms linear calc(var(--j-job-start) - 685ms);
     }
@@ -300,6 +319,53 @@
       animation-delay: calc(var(--j-job-start) - 425ms);
       animation-duration: 390ms;
     }
+  }
+  /* When the tab stays pinned, uncover the original graph beneath the
+     job. The end of this wipe starts the next take, including after a pause. */
+  .j-stack[data-runtime='repeat'] {
+    .j-graph,
+    .j-runtime-model {
+      animation:
+        j-pack-graph 270ms ease-in var(--j-job-start) forwards,
+        j-unpack-graph 350ms var(--j-rise) var(--j-rewind) forwards;
+    }
+    .j-job {
+      animation:
+        j-open-job 390ms var(--j-rise) var(--job-open) backwards,
+        j-store-file 350ms var(--j-rise) var(--j-rewind) forwards;
+    }
+    .j-manifest {
+      animation: j-store-file 310ms ease-in var(--j-rewind) forwards;
+    }
+    .j-runtime-install,
+    .j-runtime-clip {
+      animation:
+        j-print-clip 340ms var(--j-rise) var(--clip-start) backwards,
+        j-store-file 320ms var(--j-rise) var(--j-rewind) forwards;
+    }
+  }
+  @keyframes j-slot-crop {
+    from { transform: translate(10%, 12%) rotate(4deg); }
+    74% { transform: translate(-1%, -2%); }
+    to { transform: none; }
+  }
+  @keyframes j-plug-ratio {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes j-run-node {
+    50% { box-shadow: inset 0 0 12px #ff9a4226, 0 0 9px #ffa05850; }
+  }
+  @keyframes j-plug-light {
+    30% { scale: 1.36; background: #e2fff9; box-shadow: 0 0 6px 2px #8edbcf; }
+  }
+  @keyframes j-unpack-graph {
+    from { clip-path: inset(0 100% 0 0); visibility: visible; }
+    to { clip-path: inset(0); visibility: visible; }
+  }
+  @keyframes j-store-file {
+    from { clip-path: inset(0); }
+    to { clip-path: inset(0 0 0 100%); }
   }
   @keyframes j-pack-graph {
     from {

@@ -44,35 +44,94 @@ test('mobile Vision stays readable when scroll reveals never arrive', async ({ p
     .map(node => node.textContent?.slice(0, 40)))).toEqual([]);
 });
 
-test('the mobile globe starts only on request and can return to the still', async ({ page }) => {
+const mobileGlobe = '.astrid-vision-planet[data-live] canvas.planet-mobile';
+
+async function visitGlobe(page: Page, reducedMotion: 'reduce' | 'no-preference') {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.emulateMedia({ reducedMotion });
   await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+  await page.locator('.astrid-vision-planet').scrollIntoViewIfNeeded();
+}
+
+// The poster can look convincing even if the engine never drew. Sample real
+// WebGL output after the poster has gone, including after scrolling back.
+async function expectGlobePixels(page: Page) {
+  await expect(page.locator(mobileGlobe)).toBeVisible({ timeout: 12_000 });
+  await expect(page.locator('.planet-denoise')).toHaveCount(0);
+  await expect.poll(() => page.locator(mobileGlobe).evaluate((node: HTMLCanvasElement) => {
+    const gl = node.getContext('webgl2');
+    if (!gl || gl.isContextLost()) return false;
+    const pixel = new Uint8Array(4);
+    gl.readPixels(Math.floor(node.width / 2), Math.floor(node.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return pixel[3] === 255 && pixel[0] + pixel[1] + pixel[2] > 0;
+  })).toBe(true);
+}
+
+test('the mobile globe draws in 3D on arrival and keeps the selected hour across rotation', async ({ page, browserName }) => {
+  await visitGlobe(page, 'no-preference');
+  const toggle = page.getByRole('button', { name: 'Explore the globe in 3D' });
+  await expectGlobePixels(page);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.astrid-vision-planet iframe')).toHaveCount(0);
+  const scene = page.locator(mobileGlobe);
+  const before = await scene.getAttribute('aria-valuetext');
+  const box = (await scene.boundingBox())!;
+  const y = Math.round(box.y + box.height * .55);
+  if (browserName === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 265, y }] });
+    for (const x of [235, 205, 175, 145]) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(265, y);
+    await page.mouse.down();
+    await page.mouse.move(145, y, { steps: 4 });
+    await page.mouse.up();
+  }
+  await expect(scene).not.toHaveAttribute('aria-valuetext', before!);
+  await scene.press('Home');
+  await expect(scene).toHaveAttribute('aria-valuetext', '00:00');
+  await scene.press('ArrowLeft');
+  await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
+  await page.locator('.astrid-vision-standards-list').scrollIntoViewIfNeeded();
+  await expect(scene).toHaveCount(0);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await toggle.scrollIntoViewIfNeeded();
+  await expectGlobePixels(page);
+  await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(scene).toHaveCount(0);
+  await expect(page.locator('.planet-denoise[data-painted]')).toBeVisible();
+});
+
+test('the mobile globe waits for a gesture with reduced motion', async ({ page }) => {
+  await visitGlobe(page, 'reduce');
+  const toggle = page.getByRole('button', { name: 'Explore the globe in 3D' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.planet-mobile')).toHaveCount(0);
+  await toggle.tap();
+  await expectGlobePixels(page);
+  await page.locator(mobileGlobe).press('Home');
+  await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');
+});
+
+test('the mobile globe keeps its still if WebGL context creation fails', async ({ page }) => {
   await page.addInitScript(() => {
-    // Let software-rendered CI exercise the hardware path. The iframe itself
-    // is held by this suite, so its expensive first draw cannot mask a failure.
-    Object.defineProperty(window, 'WebGL2RenderingContext', { value: class {}, configurable: true });
     HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
       apply(original, canvas, args) {
-        if (args[0] === 'webgl2') return { getExtension: () => null, getParameter: () => 'Apple GPU' };
+        if (args[0] === 'webgl2') return null;
         return Reflect.apply(original, canvas, args);
       },
     });
   });
-  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-  const toggle = page.getByRole('button', { name: 'Explore the globe in 3D' });
-  const frame = page.locator('.astrid-vision-planet iframe');
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await page.locator('.astrid-vision-standards-list').scrollIntoViewIfNeeded();
-  await page.setViewportSize({ width: 844, height: 390 });
-  await toggle.scrollIntoViewIfNeeded();
-  await expect(frame).toHaveCount(0);
-  await toggle.tap();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(frame).toHaveCount(1);
-  await toggle.tap();
-  await expect(frame).toHaveCount(0);
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await visitGlobe(page, 'no-preference');
+  await expect(page.locator('.planet-denoise[data-painted]')).toBeVisible();
+  await expect(page.locator('.planet-explore, .planet-mobile')).toHaveCount(0);
 });
 
 async function live(page: Page) {

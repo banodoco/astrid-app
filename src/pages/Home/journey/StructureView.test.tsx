@@ -3,6 +3,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StructureView } from './StructureView';
 import { renderStructure } from './StructureViewScene';
+import { atSecond, buoyAt, crossingMs, frames, voyage } from './StructureViewWorld';
 import type { SceneRequest, SceneReply } from './structureWorker';
 
 vi.mock('./StructureViewScene', () => ({ renderStructure: vi.fn() }));
@@ -57,6 +58,63 @@ afterEach(() => {
 });
 
 describe('the illustrated 3D panel', () => {
+  it('maps the final five shots and the three music cues onto the same crossing', () => {
+    const { container } = render(<StructureView active={false} />);
+    const images = Array.from(container.querySelectorAll('svg image'));
+    expect(images.map((image) => image.getAttribute('href'))).toEqual(
+      [1, 2, 3, 4, 5].map((n) => '/astrid/journey/lake-0' + n + '-wide.webp'),
+    );
+    const boundaries = [0, 3, 7, 11, 19, 28].map(atSecond);
+    frames.forEach(({ x, width }, i) => {
+      expect(x - 0.8).toBeCloseTo(boundaries[i]);
+      expect(x + width + 0.8).toBeCloseTo(boundaries[i + 1]);
+      expect(Number(images[i].getAttribute('width'))).toBeCloseTo(width);
+    });
+    const buoys = Array.from(container.querySelectorAll('svg [data-beat]'));
+    expect(buoys.map((marker) => Number(marker.getAttribute('data-beat')))).toEqual([7, 11, 15]);
+    const initial = voyage(0);
+    for (const [i, beat] of [7, 11, 15].entries()) {
+      const ms = ((beat - initial.seconds) * crossingMs) / 28;
+      const before = voyage(ms - 10);
+      const after = voyage(ms + 10);
+      expect(before.cursor[0]).toBeLessThan(buoyAt(beat)[0]);
+      expect(after.cursor[0]).toBeGreaterThan(buoyAt(beat)[0]);
+      expect(after.canoe[0]).toBeGreaterThan(before.canoe[0]);
+      expect(before.scales[i]).toBe(1);
+      expect(after.scales[i]).toBeGreaterThan(1.4);
+      expect(after.scales.filter((scale) => scale > 1)).toHaveLength(1);
+    }
+    expect(voyage(crossingMs)).toEqual(initial);
+  });
+
+  it('warms the scene under a loading sheet but waits for both the reveal and a quiet frame', async () => {
+    let uncover!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      uncover = resolve;
+    });
+    const panel = (active: boolean) => (
+      <div className="j-layer-media">
+        <StructureView active={active} />
+        <div className="j-layer-loading" />
+      </div>
+    );
+    const view = render(panel(false));
+    Object.defineProperty(view.container.querySelector('.j-layer-loading'), 'getAnimations', {
+      value: () => [{ animationName: 'j-print-result', playState: 'running', finished }],
+    });
+    view.rerender(panel(true));
+    await settle();
+    const [worker] = workers;
+    worker.reply('initialized');
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ type: 'play', running: false });
+    window.dispatchEvent(new Event('scroll'));
+    uncover();
+    await settle(239);
+    expect(worker.postMessage).not.toHaveBeenCalledWith({ type: 'play', running: true });
+    await settle(1);
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ type: 'play', running: true });
+  });
+
   it('starts on a quiet frame, waits for a real picture and pauses the worker during motion', async () => {
     const view = render(<StructureView active />);
     await settle(150);
@@ -183,6 +241,27 @@ describe('the illustrated 3D panel', () => {
     expect(view.container.querySelector('canvas')).toBeNull();
     expect(view.container.querySelectorAll('svg image')).toHaveLength(5);
     expect(renderStructure).not.toHaveBeenCalled();
+  });
+
+  it('moves and pauses the SVG paddler and playhead when no graphics context opens', async () => {
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
+    const view = render(<StructureView active />);
+    const transforms = () =>
+      ['canoe', 'paddle', 'cursor'].map((key) =>
+        view.container.querySelector('[data-' + key + ']')?.getAttribute('transform'),
+      );
+    const opening = transforms();
+    await settle();
+    workers[0].reply('failed');
+    await settle(500);
+    const moving = transforms();
+    moving.forEach((value, i) => expect(value).not.toBe(opening[i]));
+    view.rerender(<StructureView active={false} />);
+    await settle(1500);
+    expect(transforms()).toEqual(moving);
+    view.rerender(<StructureView active />);
+    await settle(500);
+    expect(transforms()).not.toEqual(moving);
   });
 
   it('remembers a pause while the worker is preparing to draw', async () => {

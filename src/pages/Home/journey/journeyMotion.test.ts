@@ -101,7 +101,7 @@ describe('chapter choreography', () => {
     const final = addMessage(messages, delivery(GENERATE, 7, false, false).message);
     expect(final).toHaveLength(1);
     expect(final[0].pending).toBeUndefined();
-    expect(final[0].reply).toBe('Five 9:16 clips added to Source.');
+    expect(final[0].reply).toBe('Your gallery has 5 stills and 5 vertical clips.');
   });
   it('leaves the last word to the editor without adding a chat reply on the final drag', () => {
     const turn = delivery(EDIT, 5, false, false).message;

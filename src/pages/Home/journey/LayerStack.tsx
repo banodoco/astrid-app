@@ -9,7 +9,7 @@ import { RuntimeJob, RuntimePlate } from './RuntimeDemo';
 import { Orbit } from './Orbit';
 import { LayerSignal } from './LayerSignal';
 import { usePocketLayout } from './JourneyMessenger';
-import { layerTiming } from './journeyMotion';
+import { layerTiming, runtimeTiming } from './journeyMotion';
 import { useExampleHandoff, useLayerLead } from './useExampleHandoff';
 import type { Director } from './useJourneyDirector';
 
@@ -160,9 +160,15 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
     return () => ready.disconnect();
   }, [n, host, d.settled, leaving]);
   const live = d.playing && !d.reduced;
-  // Give the phone's graph time to settle with the editor before the
-  // first wire lights up. The other plates need no backend handoff.
-  const receive = desktop ? lead + layerTiming.receive : [3400, 2140, 1550, 1750, 1400][n];
+  // A hand-picked Runtime tab replays locally without resending the
+  // prompt or advancing any of the other layers.
+  const [loop, setLoop] = useState(0);
+  const runtime = n === 0 && !d.reduced;
+  const pinned = runtime && !live && !leaving && !withdrawing;
+  const intro = desktop && live ? lead : 0;
+  const receive = n === 0
+    ? intro + runtimeTiming.receive
+    : desktop ? lead + layerTiming.receive : [0, 2140, 1550, 1750, 1400][n];
   // The preview and inspector live outside the stack. Give both the
   // same instant as the socket, just before the chat confirms the change.
   const arrival = receive - 100;
@@ -173,12 +179,20 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
     '--j-reveal': lead + layerTiming.reveal + 'ms',
     '--j-receive': receive + 'ms',
     '--j-arrival': arrival + 'ms',
-    '--j-job-start': (desktop ? lead : 0) + layerTiming.load + 'ms',
+    '--j-job-start': intro + runtimeTiming.switchAt + 'ms',
+    '--j-rewind': runtimeTiming.dwell - 350 + 'ms',
     '--j-wire-change': (desktop ? lead + layerTiming.reveal : 325) + 'ms',
   } as CSSProperties;
   const active = !withdrawing && !d.paused && !d.reduced && d.settled;
   return (
-    <div ref={host} style={timing} className="j-stack" data-layer={n} data-withdraw={withdrawing}>
+    <div
+      ref={host}
+      style={timing}
+      className="j-stack"
+      data-layer={n}
+      data-withdraw={withdrawing}
+      data-runtime={runtime ? (pinned ? 'repeat' : 'once') : undefined}
+    >
       <LayerButtons d={d} leaving={leaving} />
       <div className="j-agent" aria-hidden="true">
         <img src="/astrid-mink-provisional.webp" alt="" />
@@ -197,7 +211,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
         <span>Workflows</span>
       </div>
       <RuntimePlate
-        key={'runtime-' + take}
+        key={'runtime-' + take + '-' + loop}
         showClip={n === 0 && d.settled && !d.reduced && !leaving}
         paused={d.paused}
       />
@@ -228,7 +242,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
             </div>
             {n !== 3 && (
               <div key={n + '-' + take} className="j-layer-scene">
-                {n === 0 && <RuntimeJob />}
+                {n === 0 && <RuntimeJob key={loop} repeat={pinned ? () => setLoop((value) => value + 1) : undefined} />}
                 {n === 1 && (
                   <div className="j-analysis">
                     <ScanTrack />
@@ -261,7 +275,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
             )}
           </div>
           {desktop && (
-            <div className="j-layer-receipt" key={'status' + cue} aria-hidden="true">
+            <div className="j-layer-receipt" key={'status' + cue + '-' + loop} aria-hidden="true">
               <div className="j-layer-progress">{source}</div>
               <div className="j-layer-complete">
                 <Check size={14} />

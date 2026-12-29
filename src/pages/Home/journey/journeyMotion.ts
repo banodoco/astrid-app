@@ -28,13 +28,16 @@ export const layerTiming = {
   receive: 4000,
   dwell: 5950,
 } as const;
+// The Runtime sample is two separate operations. Leave enough time to
+// follow the graph, then read the job it hands the finished image to.
+export const runtimeTiming = { switchAt: 3800, receive: 5300, dwell: 8500 } as const;
 export const exampleDelay: number = layerTiming.dwell;
 export const stillsReady = 7900;
 const dwell = {
   // Print five pictures, then leave the full reply in view for two seconds.
   [GENERATE]: [stillsReady + 2450, 3200, 2700, 740, 740, 740, 740, 5100],
   [EDIT]: [2100, 2000, 3000, 3500, 2200, 3400],
-  [EXTEND]: Array<number>(lastStep[EXTEND] + 1).fill(exampleDelay),
+  [EXTEND]: [runtimeTiming.dwell, ...Array<number>(lastStep[EXTEND]).fill(exampleDelay)],
 };
 
 export interface Countdown {

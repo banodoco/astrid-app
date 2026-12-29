@@ -60,70 +60,53 @@
     pointer-events: auto;
   }
 }
-@media (width <= 370px) {
-  .astrid-callout .astrid-callout-heading .astrid-callout-link {
-    padding-inline: 7px 4px;
-    gap: 2px;
-  }
-  .astrid-callout-destination svg {
-    width: 12px;
-  }
-}
 @media (width < 1100px) {
-  .astrid-callout-preview, .astrid-callout-destination > span {
-    display: none;
-  }
+  .astrid-callout-destination > span { display: none; }
 }
 @media (641px <= width < 1100px) {
+  .astrid-callout-preview { display: none; }
   .astrid-callout .astrid-callout-link {
     font-size: 13px;
   }
 }
 
-/* The title goes straight to the example. The separate + opens details
-   without leaving the editor. Both reach past a short chip's painted edge. */
+/* On phones only the open note owns a chapter link. Keep it separate
+   from the disclosure and leave room for the integration links. */
 @media (width <= 640px) {
-  .astrid-callout[data-compact][data-callout="models"] {
-    padding: 0;
+  .astrid-callout[data-compact][data-callout="models"] { padding: 0; }
+  .astrid-callout .astrid-callout-toggle { scroll-margin-block-start: 100svh; }
+  .astrid-callout-heading .astrid-callout-toggle-icon { color: var(--astrid-muted); }
+  .astrid-callout :is(.astrid-callout-body-inner, .astrid-closing-note) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 42px;
+    align-items: center;
+    & > :is(.astrid-integration-logos, .astrid-callout-preview) { grid-column: 1 / -1; }
+    & > p { padding: 2px 0 9px 10px; text-align: left; text-wrap: pretty; }
   }
-  .astrid-callout-heading {
-    display: flex;
+  .astrid-callout .astrid-callout-preview {
+    margin: 0 9px 6px;
+    height: clamp(32px, 5svh, 42px);
   }
-  .astrid-callout-heading h2 {
-    flex: 1;
-    min-width: 0;
-  }
-  .astrid-callout-heading .astrid-callout-link {
-    position: relative;
-    padding: 0 7px 0 10px;
-    min-height: var(--astrid-phone-chip);
-    height: 100%;
-    line-height: 1.15;
-  }
-  .astrid-callout-heading .astrid-callout-link::before {
-    content: '';
-    position: absolute;
-    inset: min(0px, (100% - 46px) / 2) 0;
-  }
-  .astrid-callout-heading .astrid-callout-toggle {
-    flex: 0 0 42px;
-    width: 42px;
+  .astrid-callout[data-callout="models"] .astrid-callout-preview { margin-top: 9px; }
+  .astrid-callout[data-callout="tools"] .astrid-callout-preview { display: none; }
+  .astrid-callout .astrid-callout-link {
+    align-self: stretch;
     justify-content: center;
-    padding: 0;
+    min-height: 44px;
+    padding-bottom: 5px;
   }
-  .astrid-callout-heading .astrid-callout-toggle::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    height: 50%;
-    width: 1px;
-    background: var(--astrid-line);
+  .astrid-callout .astrid-callout-destination {
+    width: 29px;
+    height: 29px;
+    border-radius: 50%;
+    justify-content: center;
+    background: var(--astrid-ink);
+    color: var(--astrid-panel);
   }
-  .astrid-callout-heading .astrid-callout-toggle-icon {
-    color: var(--astrid-muted);
-  }
-  .astrid-callout-outgoing :is(.astrid-callout-destination, .astrid-callout-toggle) {
-    visibility: hidden;
+  .astrid-callout-link:active .astrid-callout-destination { scale: .92; }
+  .astrid-callout-outgoing .astrid-callout-toggle-icon { visibility: hidden; }
+  @media (height < 740px) {
+    [data-audience="agent"] .astrid-callout .astrid-callout-preview { display: none; }
   }
 }
 @media (width <= 640px) and (height <= 700px) {
@@ -160,6 +143,8 @@
     width: 28px;
     height: 28px;
   }
+}
+@media (width >= 1100px), (width <= 640px) {
   .astrid-callout-preview {
     position: relative;
     height: clamp(36px, 5.3svh, 50px);
@@ -278,7 +263,10 @@
     background: linear-gradient(110deg, transparent 39%, #fffadc55 50%, transparent 61%) 0 0 / 300% 100%;
     animation: astrid-preview-glint 580ms ease-in-out var(--astrid-endpoint-start);
   }
-  .astrid-callout-content:has(.astrid-callout-link:is(:hover, :focus-visible)) {
+}
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-callout[data-open="true"] .astrid-callout-content,
+  .astrid-callout:not([data-compact]) .astrid-callout-content:has(.astrid-callout-link:is(:hover, :focus-visible)) {
     & .astrid-callout-orbit svg {
       animation: astrid-preview-pulse 1.65s ease;
     }

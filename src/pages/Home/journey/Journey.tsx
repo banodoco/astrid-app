@@ -5,7 +5,7 @@ import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds } from './journeyMotion';
 import type { Director } from './useJourneyDirector';
 import { chapters } from './journeyScript';
-import { JourneyMessenger, type OpeningInbox } from './JourneyMessenger';
+import { JourneyMessenger } from './JourneyMessenger';
 import './Journey.css';
 import './JourneyStage.css';
 import './StackInspector.css';
@@ -67,7 +67,9 @@ function ChapterLinks({ d }: { d: Director }) {
       },
       onTouchEnd(event) {
         const tap = !event.touches.length && isTap(event.changedTouches[0]);
-        touch.current = 'handled';
+        // A thumb can drift beyond our tap radius and still earn a native
+        // click inside the link. Suppress only a duplicate activation.
+        touch.current = tap ? 'handled' : undefined;
         if (!tap) return;
         if (event.cancelable) event.preventDefault();
         d.moveChapter(direction);
@@ -153,14 +155,12 @@ export const JourneyStory = memo(function JourneyStory({
   retry,
   agentSeen,
   onAgentRead,
-  inbox,
 }: {
   director: Director;
   ready?: boolean;
   retry?: () => void;
   agentSeen?: boolean;
   onAgentRead?: (seen: true) => void;
-  inbox?: OpeningInbox;
 }) {
   return (
     <>
@@ -253,7 +253,6 @@ export const JourneyStory = memo(function JourneyStory({
       <JourneyMessenger
         d={d}
         waiting={ready ? false : retry ? 'failed' : 'loading'}
-        inbox={inbox}
         agentSeen={agentSeen}
         onAgentRead={onAgentRead}
       />

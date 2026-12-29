@@ -23,7 +23,14 @@ type Jump = {
   request?: (() => SuggestedRequest) | 'restore';
   smoothHome?: boolean;
 };
-type Landing = Jump & { section: Section; retries: number; smooth: boolean; stillFrames: number };
+type Landing = Jump & {
+  section: Section;
+  smooth: boolean;
+  stillFrames: number;
+  observedY?: number;
+  failures: number;
+  deadline: number;
+};
 
 // The final layer stays in view as Vision rises. Returning to it
 // should keep the selected tool and any remaining time.
@@ -165,21 +172,38 @@ export function useJourneyDirector(
       let directed = landing;
       if (landing) {
         const top = destinationTop(landing);
+        const expired = performance.now() >= landing.deadline;
+        const arrived = Math.abs(window.scrollY - top) < 1;
         // A native smooth scroll may never start, or finish at an intervening
         // snap stop. Follow it while it moves, then complete a stalled jump.
         if (landing.smooth) {
           landing.stillFrames = Math.abs(window.scrollY - lastY) < 1 ? landing.stillFrames + 1 : 0;
-          landing.smooth = !resized && Math.abs(window.scrollY - top) >= 1 && landing.stillFrames < 4;
+          landing.smooth = !expired && !resized && !arrived && landing.stillFrames < 4;
         }
-        // A compositor delta or a browser snap can undo a successful move
-        // on the next paint, even after :target changed. Check two paints
-        // for every directed jump. New input immediately releases the page.
-        if (!landing.smooth) scrollToPosition(top, window.scrollY, snap);
+        if (!landing.smooth) {
+          // A fling can resume for many frames after an instant jump, even
+          // after scrollend. Keep the requested chapter while it coasts.
+          // Writing on every frame makes the two scroll positions alternate.
+          const moving = landing.observedY !== undefined && Math.abs(window.scrollY - landing.observedY) >= 1;
+          landing.stillFrames =
+            arrived && !moving && landing.observedY !== undefined ? landing.stillFrames + 1 : 0;
+          if (!arrived && (!snap || !moving || resized || expired)) {
+            scrollToPosition(top, window.scrollY, snap);
+            if (Math.abs(window.scrollY - top) >= 1) landing.failures++;
+          }
+          landing.observedY = window.scrollY;
+        }
         const missed = Math.abs(window.scrollY - top) >= 1;
-        if (landing.smooth || landing.retries-- > 0) queue();
+        // Verify two consecutive paints at the destination. A new gesture
+        // cancels immediately, and an unreachable anchor can't trap input.
+        if (!expired && landing.failures < 3 && (landing.smooth || landing.stillFrames < 2)) queue();
         else {
           // A successful last attempt still owns this frame's request.
           if (missed) directed = undefined;
+          // A tap on the last frame of a swipe can leave Chromium at the
+          // right pixel with the old snap target. Confirm the settled pixel
+          // once so a later toolbar resize preserves the chosen chapter.
+          else if (snap && !expired) window.scrollTo({ top: window.scrollY, behavior: 'instant' });
           landing = undefined;
         }
         // Don't animate or send the prompt until its jump actually lands.
@@ -209,7 +233,8 @@ export function useJourneyDirector(
       const t = box ? Math.max(0, Math.min(1, (height - box.top) / run)) : 0;
       const sky = reduced ? Number(next === 5) : t * t * (3 - 2 * t);
       if (phone && playhead) {
-        const read = readingPosition(tops, y, height, heroOverflow);
+        const mark = snap && directed && !directed.smooth ? destinationTop(directed) : y;
+        const read = readingPosition(tops, mark, height, heroOverflow);
         if (read !== lastRead) {
           // A link travels to its mark. A moving finger owns the very
           // next pixel, even while a previous link is still travelling.
@@ -218,7 +243,7 @@ export function useJourneyDirector(
             !resized &&
             lastRead !== undefined &&
             Math.abs(read - lastRead) > 1 &&
-            (Math.abs(y) < 1 || tops.some((top) => Math.abs(top - y) < 1));
+            (Math.abs(mark) < 1 || tops.some((top) => Math.abs(top - mark) < 1));
           playhead.toggleAttribute('data-jump', jump);
           playhead.style.setProperty('--read', read + '%');
           lastRead = read;
@@ -406,7 +431,14 @@ export function useJourneyDirector(
       queue();
     }
     function jumpTo(section: Section, options: Jump, smooth: boolean, initialLoad = false) {
-      landing = { ...options, section, retries: 2, smooth, stillFrames: 0 };
+      landing = {
+        ...options,
+        section,
+        smooth,
+        stillFrames: 0,
+        failures: 0,
+        deadline: performance.now() + 1800,
+      };
       dirty = true;
       if (smooth) {
         readBounds();

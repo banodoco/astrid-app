@@ -225,7 +225,20 @@ const CACHE_KEY = 'astrid-public-vision';
 
 /** One validated snapshot and one request owner for both Home preloading and
  * Vision. Joining an in-flight preload must not start a second cold request. */
-let fresh: PublicVisionContent | null = null;
+// An access-controlled static build can carry its signed-off revision in
+// the document. Validate it just like a response before painting any copy.
+function embeddedVision(): PublicVisionContent | null {
+  if (typeof document === 'undefined') return null;
+  const raw = document.getElementById('astrid-vision-snapshot')?.textContent;
+  if (!raw) return null;
+  try {
+    return parsePublicVisionContent(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+const bundled = embeddedVision();
+let fresh: PublicVisionContent | null = bundled;
 let pending: Promise<PublicVisionContent> | null = null;
 let cacheRead = false;
 let cached: PublicVisionContent | null = null;
@@ -251,11 +264,12 @@ function writeCachedVision(content: PublicVisionContent) {
 }
 
 function requestPublicVisionContent(): Promise<PublicVisionContent> {
+  if (bundled) return Promise.resolve(bundled);
   if (pending) return pending;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 10_000);
   pending = fetch(PUBLIC_VISION_URL, {
-    signal: controller.signal, credentials: 'omit', mode: 'cors', cache: 'default',
+    signal: controller.signal, credentials: 'same-origin', mode: 'cors', cache: 'default',
   }).then(async response => {
     if (!response.ok) throw new Error('Vision feed unavailable');
     return parsePublicVisionContent(await response.json());

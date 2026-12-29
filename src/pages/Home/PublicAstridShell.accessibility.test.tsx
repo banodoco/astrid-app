@@ -317,8 +317,8 @@ describe('PublicAstridShell route announcements', () => {
       fireEvent.click(launcher);
       expect(page).toHaveAttribute('data-audience', 'agent');
       expect(thread).toHaveAttribute('inert');
-      fireEvent.click(screen.getByRole('button', { name: 'All messages' }));
-      expect(screen.getByRole('log', { name: 'Messages about this edit' })).toBe(thread);
+      expect(screen.queryByRole('button', { name: 'All messages' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Minimize conversation' })).toBeEnabled();
     } finally {
       vi.unstubAllGlobals();
     }

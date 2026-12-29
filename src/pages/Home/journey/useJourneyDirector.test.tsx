@@ -116,7 +116,7 @@ describe('chapter playback time', () => {
     pose.playState = 'finished';
     advance(32);
     expect(view.result.current.settled).toBe(true);
-    advance(exampleDelay - 1);
+    advance(delayFor(EXTEND, 0) - 1);
     expect(view.result.current.step).toBe(0);
     advance(1);
     expect(view.result.current.step).toBe(1);
@@ -177,7 +177,7 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('keeps the Source counter and the reply on one clock through pause and resume', () => {
+  it('keeps the Gallery counter and the reply on one clock through pause and resume', () => {
     vi.stubGlobal('scrollY', 200);
     const { root, session } = setupDirector();
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
@@ -299,6 +299,59 @@ describe('chapter playback time', () => {
       expect(view.result.current.section).toBe(GENERATE);
     } finally {
       view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it('keeps a tap through the tail of a native fling without fighting each scroll frame', () => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const previousSnap = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 2110);
+    const scroll = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    vi.stubGlobal('scrollTo', scroll);
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const carry = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('scrollend'));
+      advance(16);
+    };
+    try {
+      advance(32);
+      expect(view.result.current.section).toBe(EXTEND);
+      act(() => view.result.current.moveChapter(-1));
+      expect(window.scrollY).toBe(1200);
+      // On Chromium the compositor applies small deltas, then resumes
+      // the old snap trajectory even after reporting scrollend.
+      for (const y of [1216, 1234, 2130, 2176, 2190, 2198, 2200]) {
+        carry(y);
+        expect(view.result.current.section).toBe(EDIT);
+      }
+      expect(scroll).toHaveBeenCalledOnce();
+      advance(16);
+      expect(window.scrollY).toBe(1200);
+      expect(scroll).toHaveBeenCalledTimes(2);
+      // Refresh the native snap target only after two quiet paints.
+      advance(32);
+      expect(scroll).toHaveBeenCalledTimes(3);
+      expect(scroll).toHaveBeenLastCalledWith({ top: 1200, behavior: 'instant' });
+      expect(location.hash).toBe('#edit');
+      act(() => view.result.current.moveChapter(1));
+      carry(2120);
+      window.dispatchEvent(new Event('touchstart'));
+      carry(200);
+      advance(2000);
+      expect(window.scrollY).toBe(200);
+      expect(view.result.current.section).toBe(GENERATE);
+    } finally {
+      view.unmount();
+      style.scrollSnapType = previousSnap;
       history.replaceState(state, '', initial);
     }
   });
@@ -682,7 +735,7 @@ describe('chapter playback time', () => {
 
   it.each(['pause', 'hidden'])('preserves the unplayed duration across %s', (reason) => {
     const view = enterExamples();
-    advance(exampleDelay - 650);
+    advance(delayFor(EXTEND, 0) - 650);
     const stop = (value: boolean) => {
       if (reason === 'pause') act(() => view.result.current.pause(value));
       else view.rerender({ active: !value });
@@ -1047,12 +1100,12 @@ describe('chapter playback time', () => {
 
   it('pins a manual selection and gives a replay its own full duration', () => {
     const view = enterExamples();
-    advance(exampleDelay - 100);
+    advance(delayFor(EXTEND, 0) - 100);
     act(() => view.result.current.select(1));
     advance(60000);
     expect(view.result.current.step).toBe(1);
     act(() => view.result.current.replay(EXTEND));
-    advance(exampleDelay - 1);
+    advance(delayFor(EXTEND, 0) - 1);
     expect(view.result.current.step).toBe(0);
     advance(1);
     expect(view.result.current.step).toBe(1);

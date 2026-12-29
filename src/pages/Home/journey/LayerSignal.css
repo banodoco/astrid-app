@@ -226,19 +226,22 @@
       .j-layer-loading span:nth-child(5) {
         animation-delay: calc(var(--j-connect) + 240ms);
       }
-      .j-layer-progress {
-        visibility: visible;
-        animation: j-status-out 230ms ease calc(var(--j-receive) - 565ms) forwards;
-      }
-      .j-layer-complete {
-        animation: j-status-in 360ms var(--j-rise) calc(var(--j-receive) - 440ms) backwards;
-      }
       &[data-layer='1'] .j-tool-original {
         visibility: visible;
         animation: j-status-out 230ms ease calc(var(--j-receive) - 350ms) forwards;
       }
       &[data-layer='1'] .j-tool-installed {
         animation: j-status-in 360ms var(--j-rise) var(--j-arrival) backwards;
+      }
+    }
+    [data-live='true'] .j-stack,
+    .j-stack[data-runtime='repeat'] {
+      .j-layer-progress {
+        visibility: visible;
+        animation: j-status-out 230ms ease calc(var(--j-receive) - 565ms) forwards;
+      }
+      .j-layer-complete {
+        animation: j-status-in 360ms var(--j-rise) calc(var(--j-receive) - 440ms) backwards;
       }
     }
     @keyframes j-work-start {

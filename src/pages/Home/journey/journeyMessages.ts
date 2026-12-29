@@ -1,4 +1,4 @@
-import { captionDelay, stillsReady } from './journeyMotion';
+import { captionDelay, runtimeTiming, stillsReady } from './journeyMotion';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './JourneyContext';
 import { conversations, exchangeAt, layers } from './journeyScript';
 
@@ -43,7 +43,7 @@ export function delivery(
     const { pending } = layers[index];
     return {
       message: { ...message, pending },
-      delay: [3480, 2310, 1700, 1900, 1550][index],
+      delay: [runtimeTiming.receive, 2310, 1700, 1900, 1550][index],
     };
   }
   if (chapter === GENERATE && step < 2)

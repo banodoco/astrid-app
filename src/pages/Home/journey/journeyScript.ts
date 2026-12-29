@@ -29,7 +29,7 @@ export const layers = [
   {
     name: 'Runtime',
     tool: 'Image to video',
-    source: 'ComfyUI · First frame',
+    source: 'Preparing the first frame',
     result: '120 frames · 24 fps · Minimax H3',
     icon: Cpu,
     pending: 'Animating the lake',
@@ -78,7 +78,7 @@ export const conversations = {
     ['Make them vertical. Keep the waterline in place.', 'Reframed to 9:16.', 'Local · Center crop'],
     [
       'Use Minimax H3 to ripple the water for five seconds in each shot.',
-      'Five 9:16 clips added to Source.',
+      'Your gallery has 5 stills and 5 vertical clips.',
       'Cloud · Minimax H3',
     ],
   ],
@@ -103,7 +103,7 @@ export const conversations = {
     ['Animate this lake with Minimax H3.', 'Here’s a five-second clip.', 'Runtime'],
     ['Save this beat finder as a tool.', 'Saved Beat-sync. It found beats at 7, 11 and 15s.', 'Agent'],
     ['Mark those beats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
-    ['Show the shots and beats in 3D.', 'I added a 3D timeline to Panels.', 'Panels'],
+    ['Render the shots and beats in 3D.', 'I added a 3D timeline to Panels. The canoe follows your cut.', 'Panels'],
     ['Pulse amber beads over the lake.', 'The orbit follows your three markers in Preview.', 'Preview'],
   ],
 };

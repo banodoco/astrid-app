@@ -2,20 +2,17 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type MouseEvent,
 } from 'react';
 import { ArrowUp, ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import { EDIT, GENERATE, EXTEND } from './JourneyContext';
 import type { Director } from './useJourneyDirector';
-import { delayFor, layerTiming, runCountdown, type Countdown } from './journeyMotion';
+import { delayFor, layerTiming, runtimeTiming, runCountdown, type Countdown } from './journeyMotion';
 import { useLayerLead } from './useExampleHandoff';
-import { coverOpeningConversation, locateConversation } from './journeyLaunch';
 import { addMessage, delivery, type Message } from './journeyMessages';
 import './RequestMotion.css';
 
@@ -26,55 +23,14 @@ const first: Message = {
 };
 const ease = 'cubic-bezier(.18,.74,.18,1)';
 
-export interface OpeningInbox {
-  open: boolean;
-  onClose: () => void;
-  onCount: (count: number) => void;
-}
-
-// The App launcher always opens Agent. Its badge follows the chapter
-// conversation, but only “All messages” in Agent opens that history.
+// The launcher represents only the opening exchange. Later replies stay
+// in the editor's chapter log, including across a visit back to the hero.
 export function useOpeningInbox(inAgent: boolean) {
   const [hasViewedAgent, setHasViewedAgent] = useState(inAgent);
-  const [unread, setUnread] = useState<number>();
-  const [requested, setRequested] = useState(false);
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const open = inAgent && requested;
-  // Direct links and history navigation can reveal the opening exchange
-  // without activating the mascot. Keep that read when the card folds up.
   useLayoutEffect(() => {
     if (inAgent) setHasViewedAgent(true);
-    else {
-      trigger.current = null;
-      setRequested(false);
-    }
   }, [inAgent]);
-  const inbox = useMemo<OpeningInbox>(
-    () => ({
-      open,
-      onClose() {
-        setRequested(false);
-        trigger.current?.focus({ preventScroll: true });
-        trigger.current = null;
-      },
-      onCount: setUnread,
-    }),
-    [open],
-  );
-  function showHistory(event: MouseEvent<HTMLButtonElement>) {
-    const page = event.currentTarget.closest<HTMLElement>('.astrid-public-site');
-    if (page) locateConversation(page, 'history');
-    trigger.current = event.currentTarget;
-    setUnread(0);
-    setRequested(true);
-  }
-  return {
-    inbox,
-    hasViewedAgent,
-    setHasViewedAgent,
-    count: unread ?? (hasViewedAgent ? 0 : 1),
-    showHistory: inAgent && unread !== undefined ? showHistory : undefined,
-  };
+  return { hasViewedAgent, setHasViewedAgent, count: hasViewedAgent ? 0 : 1 };
 }
 
 export function unreadLabel(count: number) {
@@ -82,7 +38,6 @@ export function unreadLabel(count: number) {
 }
 
 type Props = {
-  inbox?: OpeningInbox;
   d: Director;
   waiting: false | 'loading' | 'failed';
   agentSeen?: boolean;
@@ -160,7 +115,7 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
   const layer = chapter === EXTEND && !pocket && motion && !!usualDelay;
   const lead = layer ? entry : 0;
   // The phone's explicit suggestion already flies into the conversation.
-  // Sample the window once per turn so opening history can't replay a send.
+  // Opening the chapter window midway through a request cannot replay a send.
   const open = useRef(expanded);
   useLayoutEffect(() => {
     open.current = expanded;
@@ -175,7 +130,7 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
   const delay = early
     ? null
     : layer
-      ? lead + layerTiming.receive
+      ? lead + (d.step === 0 ? runtimeTiming.receive : layerTiming.receive)
       : compose && usualDelay
         ? Math.max(usualDelay, duration + 540)
         : usualDelay;
@@ -534,7 +489,7 @@ function useArrival(count: number, open: boolean, d: Director) {
   return badge;
 }
 
-export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: Props) {
+export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) {
   const { expanded, choose, pocket } = useConversationChoice(d.sends);
   const header = useRef<HTMLButtonElement>(null);
   const {
@@ -545,20 +500,9 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
     draft,
     preparing,
   } = useMessages({ d, waiting }, pocket, expanded);
-  const atOpening = d.section === 1;
-  const fromOpening = !!inbox?.open && atOpening;
-  useLayoutEffect(() => {
-    const panel = header.current?.closest<HTMLElement>('.j-messenger');
-    if (fromOpening && panel) return coverOpeningConversation(panel);
-  }, [fromOpening]);
-  const visible = !atOpening || fromOpening;
-  const open = fromOpening || (visible && expanded);
-  const request = fromOpening ? (messages.at(-1)?.request ?? current) : current;
-  useLayoutEffect(() => {
-    if (!fromOpening) return;
-    choose(true);
-    header.current?.focus({ preventScroll: true });
-  }, [fromOpening, choose]);
+  const visible = d.section !== 1;
+  const open = visible && expanded;
+  const request = current;
 
   // Count each incoming turn once, including its acknowledgement. The
   // result updates that same message and a loop cannot increase the count.
@@ -579,14 +523,9 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
     markRead(delivered);
   }, [open, reading, d.active, d.section, agentSeen, onAgentRead, delivered]);
 
-  useLayoutEffect(() => {
-    if (atOpening && delivered > 1) inbox?.onCount(unread);
-  }, [atOpening, delivered, inbox, unread]);
-
   function minimize() {
     choose(false);
-    if (fromOpening) inbox?.onClose();
-    else header.current?.focus({ preventScroll: true });
+    header.current?.focus({ preventScroll: true });
   }
 
   const badge = useArrival(unread, open, d);
@@ -613,7 +552,6 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
           className="j-messenger"
           data-open={open}
           data-visible={visible}
-          data-inside-agent={fromOpening || undefined}
           aria-label="Astrid conversation"
           onKeyDown={(e) => {
             if (e.key === 'Escape' && open) {

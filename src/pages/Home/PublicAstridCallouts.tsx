@@ -61,10 +61,8 @@ interface CalloutDefinition {
   phoneTarget?: string;
   /** Fraction along the card edge where the phone connector leaves. */
   phoneAnchor?: number;
-  /** Leave a separate touch target for the phone's disclosure button. */
+  /** Short label on the mobile disclosure. */
   phoneTitle: string;
-  /** Shorten an open note when it would cover a message on small phones. */
-  phoneBody?: string;
 }
 
 /** Phone connectors into the conversation stop at its edges when the thread is scrolled. */
@@ -80,7 +78,6 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0, 0.2],
     side: 'right',
     phoneTitle: 'Shared tools',
-    phoneBody: 'Build a beat finder to share.',
     // On phones: straight down onto the top edge of the conversation window, above Astrid's avatar.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface [data-conversation-presentation] > div:first-child',
@@ -95,7 +92,6 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [0, 0.68],
     side: 'right',
     phoneTitle: 'Sync cuts',
-    phoneBody: 'Cut on the beat with Beat-sync.',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface .justify-end > .rounded-2xl',
@@ -110,7 +106,6 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     at: [1, 0.42],
     side: 'left',
     phoneTitle: 'Open-source tools',
-    phoneBody: 'Frame a lake in ComfyUI.',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
     // the conversation and turns in to Astrid's reply as the footer tucks away.
     phoneSide: 'left',
@@ -199,24 +194,23 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
 ];
 
-function ChapterLink({ chapter, title }: { chapter: Chapter; title: string }) {
+function ChapterLink({ chapter, title, compact = false }: { chapter: Chapter; title: string; compact?: boolean }) {
   const { goToChapter } = useJourney();
-  return (
-    <h2>
-      <a
-        className="astrid-callout-link"
-        href={'#' + chapterIds[chapter - 2]}
-        aria-label={`${title}, chapter ${chapter}, ${chapters[chapter - 2].tag}`}
-        onClick={(event) => followInPage(event, goToChapter && (() => goToChapter(chapter, event.detail === 0)))}
-      >
-        <span>{title}</span>
-        <span className="astrid-callout-destination" aria-hidden="true">
-          <span>0{chapter}</span>
-          <ArrowDown size={14} />
-        </span>
-      </a>
-    </h2>
+  const link = (
+    <a
+      className="astrid-callout-link"
+      href={'#' + chapterIds[chapter - 2]}
+      aria-label={`${title}, chapter ${chapter}, ${chapters[chapter - 2].tag}`}
+      onClick={(event) => followInPage(event, goToChapter && (() => goToChapter(chapter, event.detail === 0)))}
+    >
+      {!compact && <span>{title}</span>}
+      <span className="astrid-callout-destination" aria-hidden="true">
+        <span>0{chapter}</span>
+        <ArrowDown size={compact ? 17 : 14} />
+      </span>
+    </a>
   );
+  return compact ? link : <h2>{link}</h2>;
 }
 
 interface PointerTilt {
@@ -461,10 +455,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   const moveRef = useRef<CalloutMove | null>(null);
   const settledCanonicalCurves = useRef<number[][]>([]);
   const settledCanonicalEpoch = useRef<number | undefined>(undefined);
-  // The phone's title is a direct chapter link. Only the separate + unfolds a note over the demo.
+  // The entire phone chip is one disclosure. Its destination is inside the note.
   const phone = usePhoneLayout();
   const bodyIdPrefix = useId();
   const [openId, setOpenId] = useState<string | null>(null);
+  // A swipe carries the open note and its shortened conversation into the
+  // next view together. Reset only when changing layouts or audience.
   useLayoutEffect(() => { setOpenId(null); }, [audience, phone]);
   useEffect(() => {
     if (!openId) return undefined;
@@ -1145,8 +1141,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
               its subject: inheriting an outgoing grid-row transition gives another
               slot a temporary expanded destination and a snap at the end. */}
           <div key={callout.id} className="astrid-callout-content">
-            <div className="astrid-callout-heading">
-              <ChapterLink title={callout.phoneTitle} chapter={callout.chapter} />
+            <h2 className="astrid-callout-heading">
               <button
                 type="button"
                 className="astrid-callout-toggle"
@@ -1155,15 +1150,18 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
                 aria-controls={`${bodyIdPrefix}${callout.id}`}
                 onClick={() => setOpenId(current => current === callout.id ? null : callout.id)}
               >
+                <span>{callout.phoneTitle}</span>
                 <span className="astrid-callout-toggle-icon" aria-hidden="true" />
               </button>
-            </div>
+            </h2>
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
+                <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
                 {callout.id === 'tools' && <IntegrationLinks />}
                 {/* A real focus target keeps a touch on the text from being
                     redirected to the nearby close button. Skip it on Tab. */}
-                <p tabIndex={-1}>{callout.phoneBody ?? callout.body}</p>
+                <p tabIndex={-1}>{callout.body}</p>
+                <ChapterLink compact title={callout.phoneTitle} chapter={callout.chapter} />
               </div>
             </div>
           </div>

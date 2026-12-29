@@ -45,22 +45,26 @@ type RenderStatusProps = {
 
 function RenderStatus({ step, complete, iteration }: RenderStatusProps) {
   const clips = step >= 2;
+  const stills = clips ? 5 : complete;
+  const videos = clips ? complete : 0;
+  const total = stills + videos;
   return (
     <div className="j-render-status">
       <span className="j-render-engine">
         {step === 1 ? <Cpu /> : <Cloud />}
-        {clips ? 'Minimax H3' : step ? 'Local · Center crop' : 'Ideogram'}
+        {clips ? 'Minimax H3' : step ? <><span>Local · </span>Center crop</> : 'Ideogram'}
         {step === 0 && <span>· ComfyUI</span>}
       </span>
       <div
         role="progressbar"
-        aria-label={clips ? 'In Source' : 'Stills generated'}
+        aria-label="Gallery"
+        aria-valuetext={`${stills} ${stills === 1 ? 'still' : 'stills'}, ${videos} ${videos === 1 ? 'video' : 'videos'}`}
         aria-valuemin={0}
-        aria-valuemax={5}
-        aria-valuenow={complete}
+        aria-valuemax={10}
+        aria-valuenow={total}
         className="j-render-track"
       >
-        <i style={{ transform: `scaleX(${complete / 5})` }} />
+        <i style={{ transform: `scaleX(${total / 10})` }} />
       </div>
       <span className={step === 0 ? 'j-render-step' : 'j-render-result'}>
         {step === 0 && complete < 5 ? (
@@ -71,11 +75,11 @@ function RenderStatus({ step, complete, iteration }: RenderStatusProps) {
           </>
         ) : (
           <span className="j-render-output">
-            {clips ? 'In Source' : step ? '16:9 → 9:16' : '16:9 stills'}
+            {clips ? `${videos} ${videos === 1 ? 'clip' : 'clips'}` : step ? '16:9 → 9:16' : '16:9 stills'}
           </span>
         )}
       </span>
-      <span className="j-render-count">{complete}/5</span>
+      <span className="j-render-count">Gallery <b key={total}>{total}</b>/10</span>
     </div>
   );
 }
@@ -108,7 +112,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
     }),
   );
   const [ambientClip, setClip] = useState(4);
-  // Each five-second clip is ready in Source as its render completes,
+  // Each five-second clip is ready in Gallery as its render completes,
   // with one transfer onto the editable row when the chapter changes.
   const [developed, setDeveloped] = useState(0);
   const iteration = useRef<HTMLElement>(null);
@@ -192,6 +196,11 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                 <div className="j-image">
                   <img {...wide} alt="" />
                   <img {...portrait} alt="" />
+                  {i + 3 <= d.step && (
+                    <div className="j-movie-flag" aria-hidden="true">
+                      <Play fill="currentColor" />
+                    </div>
+                  )}
                   {denoising && i >= developed && (
                     <i
                       className="j-grain"

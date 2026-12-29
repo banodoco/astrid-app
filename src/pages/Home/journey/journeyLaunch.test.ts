@@ -53,12 +53,10 @@ it('minimizes onto the App corner before the phone messenger leaves that same po
   expect(panel.style.getPropertyValue('--j-launch')).toBe(launch);
 });
 
-it('does not fold a conversation that is already showing the full history', () => {
-  const { page, panel } = opening();
-  locateConversation(page, 'history');
-  expect(page.hasAttribute('data-journey-fold')).toBe(false);
-  panel.style.visibility = 'visible';
-  panel.dataset.insideAgent = 'true';
+it('clears a stale agent fold when the user has minimized to App', () => {
+  const { page } = opening();
+  page.dataset.journeyFold = '';
+  page.dataset.audience = 'app';
   locateConversation(page);
   expect(page.hasAttribute('data-journey-fold')).toBe(false);
 });

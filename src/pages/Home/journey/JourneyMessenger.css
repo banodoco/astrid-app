@@ -1,57 +1,6 @@
 /* The editor's real chat surface still belongs to the stack. This is the one
    conversation in front of it. Its pin ends at the same edge as the stack,
    so the last scroll lifts both away without creating another viewport. */
-.astrid-resume {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 4px 8px;
-  margin: -7px 0;
-  border: 0;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-  font: 550 13px/1.1 system-ui;
-  letter-spacing: -0.02em;
-  border-radius: 12px;
-}
-@media (max-width: 640px) {
-  /* Center history between the name and the chevron so the connector
-     to the first prompt clears both the label and its unread count. */
-  .astrid-conversation-actions {
-    flex: 1;
-    justify-content: flex-end;
-  }
-  .astrid-resume {
-    margin-inline: auto;
-    padding-inline: 4px;
-  }
-}
-.astrid-resume:hover {
-  background: color-mix(in srgb, currentColor 7%, transparent);
-}
-.astrid-resume:focus-visible {
-  outline: 2px solid var(--j-accent);
-  outline-offset: -2px;
-}
-.astrid-resume span {
-  display: grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  background-color: var(--j-orange);
-  color: #251706;
-}
-.astrid-public-site .astrid-resume[aria-expanded='true'] {
-  pointer-events: none;
-  opacity: 0;
-}
 .j-messenger-track {
   position: absolute;
   inset: 0;
@@ -86,11 +35,6 @@
   inset: 0;
   width: 100%;
   height: 100%;
-}
-.j-messenger[data-inside-agent] .j-inbox {
-  width: var(--j-cover-size-x);
-  height: var(--j-cover-size-y);
-  translate: var(--j-cover-origin);
 }
 .j-chat-frame {
   position: absolute;

@@ -67,7 +67,7 @@
              calc(var(--tune-y) - 100% * var(--scene-center-y) / 1600);
   user-select: none;
 }
-.planet-stage > :is(img, iframe, .planet-denoise) {
+.planet-stage > :is(img, iframe, .planet-mobile, .planet-denoise) {
   position: absolute;
   inset: 0;
   display: block;
@@ -92,6 +92,7 @@
 }
 .planet-denoise[data-painted] img { display: none; }
 .astrid-vision-planet:not([data-live]) iframe { opacity: 0; }
+.astrid-vision-planet:not([data-live]) .planet-mobile { visibility: hidden; }
 .planet-denoise canvas {
   position: absolute;
   inset: 0;
@@ -123,7 +124,18 @@
 @keyframes planet-detail {
   0%, 67% { opacity: 0; } 100% { opacity: 1; }
 }
-.astrid-vision-planet[data-live] iframe { pointer-events: auto; }
+.astrid-vision-planet[data-live] :is(iframe, .planet-mobile) { pointer-events: auto; }
+.planet-mobile {
+  cursor: grab;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.planet-mobile:active { cursor: grabbing; }
+.planet-mobile:focus-visible { outline: none; }
+.astrid-vision-planet:has(.planet-mobile:focus-visible) {
+  outline: 2px solid var(--astrid-accent);
+  outline-offset: 3px;
+}
 .planet-explore {
   position: absolute;
   right: 0;

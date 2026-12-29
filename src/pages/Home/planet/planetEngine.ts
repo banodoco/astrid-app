@@ -1,7 +1,12 @@
 import type { PublicAstridSkySceneSnapshot } from '../publicAstridSkySession';
 import { planetAngle, planetSun } from './planetTime';
 
-type PlanetTime = Pick<PublicAstridSkySceneSnapshot, 'hours' | 'times'>;
+export type PlanetTime = Pick<PublicAstridSkySceneSnapshot, 'hours' | 'times'>;
+export interface PlanetCallbacks {
+  onReady: () => void;
+  onLost: () => void;
+  onTimeChange: (hours: number) => void;
+}
 
 /**
  * Living planet engine boundary.
@@ -38,7 +43,7 @@ function frameSrc({ hours, times }: PlanetTime): string {
 
 export function initPlanetEngine(
   parent: HTMLDivElement,
-  callbacks: { onReady: () => void; onLost: () => void; onTimeChange: (hours: number) => void },
+  callbacks: PlanetCallbacks,
   initial: PlanetTime,
 ): PlanetEngineAPI {
   const frame = document.createElement('iframe');

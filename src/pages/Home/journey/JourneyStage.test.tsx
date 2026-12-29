@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JourneyFinale, JourneyStage, JourneyStory } from './Journey';
+import { runtimeTiming } from './journeyMotion';
 import { useOpeningInbox } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
 
@@ -115,6 +116,22 @@ describe('changing illustrations', () => {
     expect(moveChapter).toHaveBeenLastCalledWith(-1);
   });
 
+  it('accepts a browser click when the thumb shifted inside the button before release', () => {
+    const moveChapter = vi.fn();
+    const view = render(<JourneyStory director={frame(EDIT, { moveChapter })} />);
+    const previous = view.getByRole('link', { name: /Previous chapter/ });
+    const next = view.getByRole('link', { name: /Next chapter/ });
+    const finger = { identifier: 1, clientX: 120, clientY: 400 };
+    for (const link of [next, previous]) {
+      fireEvent.touchStart(link, { touches: [finger] });
+      // Chromium can deliver these coordinates only on release, followed
+      // by a trusted click. Touchend itself did not activate the link.
+      fireEvent.touchEnd(link, { touches: [], changedTouches: [{ ...finger, clientX: 108 }] });
+      fireEvent.click(link, { detail: 1 });
+    }
+    expect(moveChapter.mock.calls).toEqual([[1], [-1]]);
+  });
+
   it('navigates the real layers upward and labels the selected example without live announcements', () => {
     const select = vi.fn();
     const stage = (step: number) => (
@@ -195,7 +212,7 @@ describe('changing illustrations', () => {
       fireEvent.click(getByRole('button', { name: 'Open conversation' }));
       act(() => {
         startTransition(() => {
-          vi.advanceTimersByTime(3480);
+          vi.advanceTimersByTime(runtimeTiming.receive);
         });
         flushSync(() => rerender(<JourneyStory director={frame(EXTEND, { step: 2, playing: false })} />));
       });
@@ -220,7 +237,7 @@ describe('changing illustrations', () => {
       fireEvent.click(header);
       expect(top).toBe(100);
       height += 20;
-      act(() => vi.advanceTimersByTime(3480));
+      act(() => vi.advanceTimersByTime(runtimeTiming.receive));
       expect(top).toBe(120);
       log.scrollTop = 18;
       fireEvent.scroll(log);
@@ -242,7 +259,7 @@ describe('changing illustrations', () => {
       const current = () => getByRole('log').querySelector('.j-exchange[data-current=true] .j-bubble');
       fireEvent.click(header);
       expect(current()).toHaveTextContent('Animating the lake');
-      act(() => vi.advanceTimersByTime(3480));
+      act(() => vi.advanceTimersByTime(runtimeTiming.receive));
       const words = current()?.querySelector('.j-reply-words');
       expect(words).toHaveTextContent('Here’s a five-second clip.');
       expect(words?.children.length).toBeGreaterThan(1);
@@ -295,7 +312,7 @@ describe('changing illustrations', () => {
       expect(button).toHaveAttribute('aria-description', '2 unread messages');
       expect(badge()).toBe('2');
       expect(thread).toHaveTextContent('Animating the lake');
-      act(() => vi.advanceTimersByTime(3480));
+      act(() => vi.advanceTimersByTime(runtimeTiming.receive));
       expect(thread).toHaveTextContent('Here’s a five-second clip');
       expect(badge()).toBe('2');
       rerender(page(GENERATE));
@@ -324,7 +341,7 @@ describe('changing illustrations', () => {
 
     function Opening({ chapter, agent = false }: { chapter: Director['section']; agent?: boolean }) {
       const origin = agent ? 'agent' : 'app';
-      const { count, showHistory, inbox, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(
+      const { count, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(
         chapter === 1 && agent,
       );
       return (
@@ -332,14 +349,8 @@ describe('changing illustrations', () => {
           <button type="button" hidden={agent} onClick={() => setHasViewedAgent(true)}>
             {count}
           </button>
-          {showHistory && (
-            <button type="button" onClick={showHistory}>
-              All messages <span aria-hidden="true">{count}</span>
-            </button>
-          )}
           <JourneyStory
             director={frame(chapter)}
-            inbox={inbox}
             agentSeen={hasViewedAgent}
             onAgentRead={setHasViewedAgent}
           />
@@ -355,79 +366,29 @@ describe('changing illustrations', () => {
       expect(launcher).toHaveTextContent('0');
     });
 
-    it('reads the first exchange on opening, then only counts new turns across a return home', () => {
+    it('keeps the one-message opening separate from unread chapter responses', () => {
       const { getByRole, queryByRole, container, rerender } = render(<Opening chapter={1} />);
       const launcher = getByRole('button', { name: '1' });
       const badge = () => container.querySelector('.j-unread');
-      // The tap clears the badge without waiting for the hero card to move.
-      fireEvent.click(launcher);
-      expect(launcher).toHaveTextContent('0');
-      expect(badge()).toBeNull();
-      rerender(<Opening chapter={1} agent />);
-      rerender(<Opening chapter={1} />);
-      expect(launcher).toHaveTextContent('0');
       rerender(<Opening chapter={EXTEND} />);
-      expect(badge()).toHaveTextContent('1');
-      expect(getByRole('button', { name: 'Open conversation' })).toHaveAttribute(
-        'aria-description',
-        '1 unread message',
-      );
+      expect(badge()).toHaveTextContent('2');
       rerender(<Opening chapter={1} />);
       expect(launcher).toHaveTextContent('1');
-      expect(queryByRole('button', { name: 'All messages' })).toBeNull();
       fireEvent.click(launcher);
+      expect(launcher).toHaveTextContent('0');
       rerender(<Opening chapter={1} agent />);
       expect(queryByRole('log')).toBeNull();
-      const history = getByRole('button', { name: 'All messages' });
-      expect(history).toHaveTextContent('1');
-      fireEvent.click(history);
-      expect(history).toHaveTextContent('0');
-      const header = getByRole('button', { name: 'Minimize conversation' });
-      expect(header).not.toHaveAttribute('aria-description');
-      fireEvent.keyDown(header, { key: 'Escape' });
-      expect(history).toHaveFocus();
+      expect(queryByRole('button', { name: 'All messages' })).toBeNull();
       rerender(<Opening chapter={EXTEND} />);
-      expect(header).toHaveAttribute('aria-expanded', 'false');
-      act(() => vi.advanceTimersByTime(3480));
-      expect(badge()).toBeNull();
-      expect(header).not.toHaveAttribute('aria-description');
-    });
-
-    it('opens the same history from Agent and restores its card when swiping back again', () => {
-      const { rerender, container, getByRole } = render(<Opening chapter={1} />);
-      const button = getByRole('button', { name: '1' });
-      const thread = container.querySelector('.j-thread');
-      rerender(<Opening chapter={EXTEND} />);
+      expect(badge()).toHaveTextContent('1');
       rerender(<Opening chapter={GENERATE} />);
-      expect(thread?.querySelectorAll('.j-pulse')).toHaveLength(1);
+      expect(badge()).toHaveTextContent('2');
       rerender(<Opening chapter={1} />);
-      expect(button).toHaveTextContent('3');
-      fireEvent.click(button);
-      rerender(<Opening chapter={1} agent />);
-      expect(thread).toHaveAttribute('inert');
-      const history = getByRole('button', { name: 'All messages' });
-      expect(history).toHaveTextContent('2');
-      fireEvent.click(history);
-      expect(getByRole('log')).toBe(thread);
-      expect(thread?.querySelector('.j-pulse')).toBeNull();
-      expect(thread?.querySelector('.j-exchange[data-current=true]')).toHaveTextContent('Making five stills');
-      expect(history).toHaveTextContent('0');
-      const header = getByRole('button', { name: 'Minimize conversation' });
-      expect(header).toHaveFocus();
-      fireEvent.keyDown(header, { key: 'Escape' });
-      expect(history).toHaveFocus();
-      expect(thread).toHaveAttribute('inert');
-      fireEvent.click(history);
-      rerender(<Opening chapter={GENERATE} agent />);
-      expect(header).toHaveAttribute('aria-expanded', 'true');
-      act(() => vi.advanceTimersByTime(7900));
-      expect(thread?.querySelectorAll('.j-exchange')).toHaveLength(3);
-      expect(thread?.querySelector('.j-exchange[data-current=true]')).toHaveTextContent(
-        'Here are five wide shots',
-      );
-      rerender(<Opening chapter={1} agent />);
-      expect(thread).toHaveAttribute('inert');
-      expect(getByRole('button', { name: 'All messages' })).toHaveTextContent('0');
+      expect(launcher).toHaveTextContent('0');
+      rerender(<Opening chapter={GENERATE} />);
+      fireEvent.click(getByRole('button', { name: 'Open conversation' }));
+      expect(badge()).toBeNull();
+      expect(getByRole('log')).toHaveTextContent('Animate this lake with Minimax H3.');
     });
 
     it('keeps quick reversals in order and excludes editor failures from unread replies', () => {
@@ -671,7 +632,7 @@ describe('changing illustrations', () => {
     const prompts = () => [...container.querySelectorAll('.j-thread .j-prompt')].map((e) => e.textContent);
     expect(prompts()).toHaveLength(2);
     expect(thread).not.toHaveTextContent('Save this beat finder as a tool.');
-    act(() => vi.advanceTimersByTime(3480));
+    act(() => vi.advanceTimersByTime(runtimeTiming.receive));
     const first = thread?.querySelector('.j-exchange:last-child');
     rerender(view(GENERATE));
     expect(container.querySelector('.j-thread')).toBe(thread);
@@ -705,7 +666,7 @@ describe('changing illustrations', () => {
     screen.rerender(<JourneyStory director={d} />);
     expect(thread.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
     expect(thread).toHaveTextContent('Animating the lake');
-    act(() => vi.advanceTimersByTime(3479));
+    act(() => vi.advanceTimersByTime(runtimeTiming.receive - 1));
     expect(thread).not.toHaveTextContent('Here’s a five-second clip');
     act(() => vi.advanceTimersByTime(1));
     expect(thread).toHaveTextContent('Here’s a five-second clip');
@@ -724,7 +685,7 @@ describe('changing illustrations', () => {
     );
     const screen = render(view(0, true));
     const thread = screen.container.querySelector('.j-thread');
-    act(() => vi.advanceTimersByTime(3460));
+    act(() => vi.advanceTimersByTime(runtimeTiming.receive - 20));
     screen.rerender(view(0, false));
     act(() => vi.advanceTimersByTime(9000));
     expect(thread).toHaveTextContent('Animating the lake');
@@ -897,7 +858,7 @@ describe('changing illustrations', () => {
 });
 
 describe('lake playback', () => {
-  it.each([0, 2, 5])('moves all five pictures from Source to their own timeline clips after %i arrivals', (landed) => {
+  it.each([0, 2, 5])('moves all five pictures from Gallery to their own timeline clips after %i arrivals', (landed) => {
     const scene = (d: Director) => (
       <div className="astrid-public-site">
         <div className="astrid-timeline-surface">
@@ -957,7 +918,7 @@ describe('lake playback', () => {
     vi.unstubAllGlobals();
   });
 
-  it('counts completed denoises once, then reuses the same track for Source arrivals', () => {
+  it('counts completed denoises once, then adds each animated clip to the same Gallery', () => {
     const scene = (step: number, take = 0) => <JourneyStage director={frame(GENERATE, { step, take })} />;
     const { container, rerender } = render(scene(0));
     const track = container.querySelector('[role=progressbar]');
@@ -976,11 +937,11 @@ describe('lake playback', () => {
     expect(track).toHaveAttribute('aria-valuenow', '0');
     expect(grain()).toHaveLength(5);
     finish('j-grain-shift');
-    expect(counter).toHaveTextContent('0/5');
+    expect(counter).toHaveTextContent('0/10');
     for (let i = 1; i <= 5; i++) {
       finish('j-denoise');
       expect(track).toHaveAttribute('aria-valuenow', String(i));
-      expect(counter).toHaveTextContent(i + '/5');
+      expect(counter).toHaveTextContent(i + '/10');
       // Reuse the readout as each successive frame is developed.
       expect(container.querySelector('.j-render-step')).toBe(sampler);
       expect(grain()).toHaveLength(5 - i);
@@ -991,14 +952,21 @@ describe('lake playback', () => {
     expect(container.querySelector('.j-render-step')).toBeNull();
     expect(container.querySelector('.j-render-engine')).toHaveTextContent('Local · Center crop');
     expect(output()).toHaveTextContent('16:9 → 9:16');
-    expect(counter).toHaveTextContent('5/5');
+    expect(counter).toHaveTextContent('5/10');
     rerender(scene(2));
-    expect(track).toHaveAttribute('aria-label', 'In Source');
-    expect(output()).toHaveTextContent('In Source');
-    expect(counter).toHaveTextContent('0/5');
+    expect(track).toHaveAttribute('aria-label', 'Gallery');
+    expect(output()).toHaveTextContent('0 clips');
+    expect(counter).toHaveTextContent('Gallery 5/10');
+    for (let i = 1; i <= 5; i++) {
+      rerender(scene(i + 2));
+      expect(track).toHaveAttribute('aria-valuenow', String(i + 5));
+      expect(track).toHaveAttribute('aria-valuetext', `5 stills, ${i} ${i === 1 ? 'video' : 'videos'}`);
+      expect(counter).toHaveTextContent(`Gallery ${i + 5}/10`);
+      expect(container.querySelectorAll('.j-movie-flag')).toHaveLength(i);
+    }
     rerender(scene(0, 1));
     expect(grain()).toHaveLength(5);
-    expect(container.querySelector('.j-render-count')).toHaveTextContent('0/5');
+    expect(container.querySelector('.j-render-count')).toHaveTextContent('0/10');
   });
 
   it('shows complete stills immediately with reduced motion or on a static visit', () => {
@@ -1006,7 +974,7 @@ describe('lake playback', () => {
       const { container, unmount } = render(<JourneyStage director={frame(GENERATE, setting)} />);
       expect(container.querySelector('.j-lakes')).toHaveAttribute('data-generating', 'false');
       expect(container.querySelector('.j-grain')).toBeNull();
-      expect(container.querySelector('.j-render-count')).toHaveTextContent('5/5');
+      expect(container.querySelector('.j-render-count')).toHaveTextContent('5/10');
       unmount();
     }
   });
@@ -1023,8 +991,8 @@ describe('lake playback', () => {
     };
     const { container, rerender } = render(scene(6));
     expect(container.querySelectorAll('.j-shot[data-landed=true]')).toHaveLength(4);
-    expect(container.querySelector('.j-render-count')).toHaveTextContent('4/5');
-    expect(container.querySelector('.j-render-track')).toHaveAttribute('aria-valuenow', '4');
+    expect(container.querySelector('.j-render-count')).toHaveTextContent('9/10');
+    expect(container.querySelector('.j-render-track')).toHaveAttribute('aria-valuenow', '9');
     expect(container.querySelector('.j-exchange:last-child .j-bubble')).toHaveTextContent('Animating');
     const movie = container.querySelector('video')!;
     const duration = container.querySelector<HTMLElement>('.j-shot-duration')!;
@@ -1036,10 +1004,10 @@ describe('lake playback', () => {
     expect(container.querySelector('video')).toBe(movie);
     expect(container.querySelectorAll('.j-shot[data-landed=true]')).toHaveLength(5);
     expect(container.querySelector('.j-render-engine')).toHaveTextContent('Minimax H3');
-    expect(container.querySelector('.j-render-count')).toHaveTextContent('5/5');
-    expect(container.querySelector('.j-render-track')).toHaveAttribute('aria-valuenow', '5');
+    expect(container.querySelector('.j-render-count')).toHaveTextContent('10/10');
+    expect(container.querySelector('.j-render-track')).toHaveAttribute('aria-valuenow', '10');
     expect(container.querySelector('.j-exchange:last-child .j-bubble')).toHaveTextContent(
-      'Five 9:16 clips added to Source.',
+      'Your gallery has 5 stills and 5 vertical clips.',
     );
   });
 

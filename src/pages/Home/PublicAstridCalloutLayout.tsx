@@ -27,7 +27,7 @@ export const CALLOUT_VACUUM_RESIDUAL_RATIO = 0.2;
 export const CALLOUT_CURVE_HANDOFF_MS = 480;
 const CALLOUT_CONTENT_FADE_OUT_MS = 300;
 const PHONE_TITLE_SWAP_MS = 420;
-const PHONE_LABEL = '.astrid-callout-link > span:first-child';
+const PHONE_LABEL = '.astrid-callout-toggle > span:first-child';
 export type CalloutTransitionPhase = 'retracting' | 'waiting-for-layout' | 'extending' | 'canonicalizing';
 export interface CalloutMove {
   epoch: number;

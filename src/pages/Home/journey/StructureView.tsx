@@ -1,42 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { JOURNEY_DOWNBEATS, SCORE_SECONDS, levelAt } from './journeyTiming';
+import { animateStructureStill, StructureViewStill } from './StructureViewStill';
 import type { StructureScene } from './StructureViewScene';
 import { loadStructure } from './structureLoader';
 import { createStructureWorker } from './structureWorker';
 
-const clips = [1, 2, 3, 4, 5].map((i) => `/astrid/journey/lake-0${i}.webp`);
-
-// Project all five portrait planes at the camera's starting pose. This
-// gives the SVG fallback the same framing without loading Three.
-const firstPose = [
-  'matrix(1.075 -.159 .068 1.097 63.687 59.311)',
-  'matrix(1.079 -.175 .036 1.145 106.723 66.548)',
-  'matrix(1.079 -.193 -.004 1.196 154.151 74.525)',
-  'matrix(1.072 -.214 -.052 1.253 206.682 83.359)',
-  'matrix(1.056 -.239 -.112 1.315 265.185 93.197)',
-];
-
-// The same world-space waveform as the renderer, projected onto the
-// camera's opening plane. Perspective makes the peaks closer at the left.
-function project(x: number, y: number) {
-  const scale = 517.51 / (10.5106 - 0.462242 * x - 0.360043 * y);
-  const u = 150 + scale * (0.868625 * x + 0.082085);
-  const v = 110 - scale * (-0.178391 * x + 0.932936 * y - 0.016858);
-  return u.toFixed(2) + ',' + v.toFixed(2);
-}
-function stillWave() {
-  return Array.from({ length: 240 }, (_, i) => {
-    const x = -2.7 + (i * 5.4) / 239;
-    const h = 0.02 + levelAt(i, 240) * 0.21;
-    const y = -0.57 + (i % 2 ? h : -h);
-    return project(x, y);
-  }).join(' ');
-}
+const clips = [1, 2, 3, 4, 5].map((i) => `/astrid/journey/lake-0${i}-wide.webp`);
 
 export function StructureView({ active }: { active: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const [requested, request] = useState(false);
-  const [bars] = useState(stillWave);
   const [local, setLocal] = useState(false);
   const scene = useRef<StructureScene>();
   const running = useRef(false);
@@ -45,23 +17,46 @@ export function StructureView({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     let timer: number;
+    let ready = false;
+    let stopped = false;
+    // The automatic desktop example prints behind a loading sheet. Warm
+    // the renderer there, but wait for the real reveal (including pauses)
+    // before setting the boat in motion. Taps and phones have no sheet.
+    const sheet = host.current?.closest('.j-layer-media')?.querySelector('.j-layer-loading');
+    const reveal = sheet
+      ?.getAnimations?.()
+      .find((animation) => 'animationName' in animation && animation.animationName === 'j-print-result');
+    let covered = !!reveal && reveal.playState !== 'finished';
+    function begin() {
+      if (stopped || covered || !ready) return;
+      running.current = true;
+      if (scene.current) scene.current.play(true);
+      else request(true);
+    }
+    function uncover() {
+      covered = false;
+      begin();
+    }
+    if (covered) void reveal?.finished.then(uncover, uncover);
     function hold() {
       if (!running.current) return;
       running.current = false;
       scene.current?.play(false);
     }
     function defer() {
+      ready = false;
       hold();
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        running.current = true;
-        if (scene.current) scene.current.play(true);
-        else request(true);
+        ready = true;
+        if (covered && !scene.current) request(true);
+        begin();
       }, 240);
     }
     defer();
     window.addEventListener('scroll', defer, { passive: true });
     return () => {
+      stopped = true;
       window.clearTimeout(timer);
       window.removeEventListener('scroll', defer);
       hold();
@@ -76,6 +71,7 @@ export function StructureView({ active }: { active: boolean }) {
     const still = root.querySelector('svg');
     const offload = !local && typeof Worker !== 'undefined' && !!canvas.transferControlToOffscreen;
     let stopped = false;
+    let fallback: StructureScene | undefined;
     let painted = false;
     let size = '';
     function measure() {
@@ -103,7 +99,7 @@ export function StructureView({ active }: { active: boolean }) {
       if (stopped) return;
       stopped = true;
       observer.disconnect();
-      canvas.removeEventListener('webglcontextlost', cleanup);
+      canvas.removeEventListener('webglcontextlost', fail);
       if (still) still.style.opacity = '1';
       canvas.remove();
       scene.current?.dispose();
@@ -119,6 +115,10 @@ export function StructureView({ active }: { active: boolean }) {
         // the next quiet, visible frame before requesting a local context.
         if (!running.current) request(false);
         setLocal(true);
+      } else if (still) {
+        fallback = animateStructureStill(still);
+        scene.current = fallback;
+        fallback.play(running.current);
       }
     }
     if (offload) {
@@ -128,63 +128,46 @@ export function StructureView({ active }: { active: boolean }) {
         fail();
       }
     } else {
-      canvas.addEventListener('webglcontextlost', cleanup);
+      canvas.addEventListener('webglcontextlost', fail);
       loadStructure(canvas)
         .then((render) => {
           if (stopped) return;
-          if (!render) return cleanup();
+          if (!render) return fail();
           attach(render(canvas, clips, firstFrame, fail));
         })
-        .catch(cleanup);
+        .catch(fail);
     }
-    return cleanup;
+    return () => {
+      cleanup();
+      fallback?.dispose();
+      scene.current = undefined;
+    };
   }, [requested, local]);
 
   return (
     <div
-      ref={host}
       aria-hidden="true"
       style={{
         position: 'absolute',
         inset: 0,
+        containerType: 'size',
         overflow: 'hidden',
         pointerEvents: 'none',
-        background: 'radial-gradient(ellipse at 42% 34%, #2a211b, #110f0d 80%)',
+        background: 'radial-gradient(ellipse at 50% 34%, #534052, #201e2b 59%, #100e19)',
       }}
     >
-      <svg viewBox="0 24 300 172" width="100%" height="100%">
-        <g stroke="#916947" opacity=".22" strokeWidth=".7">
-          {Array.from({ length: 14 }, (_, i) => (
-            <path key={i} d={`M0 ${84 + i * 9}l300 70M${i * 34 - 140} 220l200 -120`} />
-          ))}
-        </g>
-        <path d="M46.98 88.84L291.18 138.99" stroke="#ff782b" opacity=".8" />
-        <path d="M50.03 129.16L285.87 188.32" stroke="#ffddb5" opacity=".42" />
-        <polyline points={bars} fill="none" stroke="#e9b58e" opacity=".75" />
-        {firstPose.map((image, i) => (
-          <g key={clips[i]} transform={image}>
-            <image href={clips[i]} x="-15" y="-27" width="30" height="54" preserveAspectRatio="none" />
-            <rect x="-15" y="-27" width="30" height="54" fill="none" stroke="#ffce97" />
-          </g>
-        ))}
-        {JOURNEY_DOWNBEATS.map((beat) => {
-          const x = -2.7 + (5.4 * beat) / SCORE_SECONDS;
-          return (
-            <path
-              key={beat}
-              fill="#ff782b"
-              stroke="#ff782b"
-              strokeWidth="1.6"
-              d={`M${project(x, -1)}L${project(x, 0)}l-5,-3h10l-5,8z`}
-            />
-          );
-        })}
-      </svg>
-      <span
-        style={{ position: 'absolute', left: '6%', bottom: '5%', font: '10px monospace', color: '#cfbfae' }}
+      <div
+        ref={host}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          margin: 'auto',
+          width: 'min(100%, 202cqh)',
+          height: 'min(100%, 76cqw)',
+        }}
       >
-        time →
-      </span>
+        <StructureViewStill clips={clips} />
+      </div>
     </div>
   );
 }

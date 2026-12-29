@@ -9,7 +9,7 @@ const pixels = 'M185 123 C220 123 192 69 216 69';
 
 // Both backends use the same picture. Keep it on screen as the workflow
 // folds away, then load it into the image-to-video job.
-export function RuntimeJob() {
+export function RuntimeJob({ repeat }: { repeat?: () => void }) {
   return (
     <div className="j-nodes">
       <div className="j-graph">
@@ -20,7 +20,7 @@ export function RuntimeJob() {
         <svg viewBox="0 0 300 150" preserveAspectRatio="none">
           <path d="M75 41 C102 41 91 58 113 58 M75 80 C102 80 91 70 113 70 M75 119 C107 119 92 82 113 82" />
           <path d={latent} />
-          <path d="M75 41 C106 41 87 130 116 130" />
+          <path className="j-ratio-cable" pathLength="1" d="M75 119 C94 119 95 130 116 130" />
           <path d={pixels} />
           <g className="j-decode-flow">
             <path d={latent} pathLength="1" />
@@ -29,11 +29,16 @@ export function RuntimeJob() {
         </svg>
         <div className="j-input">Seed</div>
         <div className="j-input">Prompt</div>
-        <div className="j-input">Ratio</div>
+        <div className="j-input j-ratio">Ratio</div>
         <div className="j-sampler">Ideogram</div>
         <div className="j-decode">Crop</div>
       </div>
-      <div className="j-job">
+      <div
+        className="j-job"
+        onAnimationEnd={(event) => {
+          if (event.currentTarget === event.target && event.animationName === 'j-store-file') repeat?.();
+        }}
+      >
         <div className="j-backend">
           <span>{'{ }'}</span>Minimax H3
         </div>

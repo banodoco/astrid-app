@@ -671,57 +671,32 @@
     transition: opacity 0s 165ms;
   }
 }
-.astrid-preview-media-failure-poster {
+/* Keep the retry on the player's control rail. Other clips still have
+   their normal controls if the visitor seeks away from a failed clip. */
+.astrid-preview-retry {
+  display: none;
   position: absolute;
-  z-index: 15;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  border-radius: inherit;
-  background: #fffefa;
-  pointer-events: none;
-}
-.astrid-preview-media-failure-poster img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.astrid-preview-media-failure {
-  position: absolute;
-  z-index: 40;
-  bottom: calc(100% + 10px);
+  bottom: 10px;
   left: 50%;
-  width: min(360px, calc(100vw - 40px));
-  padding: 13px 15px 11px;
-  transform: translateX(-50%);
-  border: 1px solid #d8cdbb;
-  border-radius: 10px;
-  background: #fffefa;
-  box-shadow: 0 8px 22px rgba(43, 36, 25, .16);
-  color: #29271f;
-  font-size: 13px;
-  line-height: 1.4;
-  pointer-events: auto;
-}
-.astrid-preview-media-failure strong { display: block; font-size: 14px; font-weight: 650; }
-.astrid-preview-media-failure p { margin: 3px 0 8px; color: #5c584e; }
-.astrid-preview-media-failure button {
-  min-width: 128px;
+  translate: -50% 0;
+  white-space: nowrap;
   min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid #a94714;
-  border-radius: 7px;
-  background: #a94714;
-  color: #fffefa;
-  font: inherit;
+  padding: 0 16px;
+  border: 1px solid rgb(255 254 251 / 27%);
+  border-radius: 24px;
+  background: #211d18;
+  color: #fff;
+  font-size: 13px;
   font-weight: 600;
+  pointer-events: auto;
   cursor: pointer;
 }
-.astrid-preview-media-failure button:hover:not(:disabled) { background: #87370f; }
-.astrid-preview-media-failure button:focus-visible { outline: 3px solid #282720; outline-offset: 3px; }
-.astrid-preview-media-failure button:disabled { cursor: wait; opacity: .72; }
+.astrid-preview-retry:focus-visible { outline: 3px solid #ed6b23; outline-offset: 2px; }
+.astrid-preview-retry:disabled { cursor: progress; }
+.astrid-editor-stage:has([data-astrid-preview-failed-poster], .astrid-preview-retry:disabled) {
+  .astrid-preview-retry { display: block; }
+  .astrid-preview-transport-outlet:has(.astrid-preview-retry) .astrid-preview-transport { display: none; }
+}
 
 .astrid-inspector-surface {
   z-index: 3;

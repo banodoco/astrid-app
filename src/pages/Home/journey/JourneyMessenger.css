@@ -239,13 +239,13 @@
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: none;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
   mask-image: linear-gradient(transparent var(--chat-trim, 0px), black calc(var(--chat-trim, 0px) + 4px));
   scroll-behavior: auto;
 }
 .j-thread[data-reading-history] {
   mask-image: linear-gradient(transparent, black 8px);
-  overscroll-behavior-y: contain;
 }
 .j-thread::-webkit-scrollbar {
   display: none;
@@ -318,6 +318,14 @@
   border-radius: 50%;
   background: currentColor;
 }
+.j-messenger[data-open='true'] .j-chat-heading {
+  background: color-mix(in oklab, #29241f, #252a40 calc(var(--astrid-dusk-ink, 0) * 100%));
+  color: #fff9f3;
+  box-shadow: inset 0 0 0 1px #fff3;
+}
+.j-messenger[data-open='true'] .j-chat-heading:focus-visible {
+  outline-color: var(--j-orange);
+}
 @media (min-width: 1100px) {
   .j-messenger-pin {
     --chat-right: calc(max(0px, (100% - 1312px) / 2) + var(--j-inset) - 14px);
@@ -334,15 +342,6 @@
   .j-messenger[data-visible='true'][data-open='false'] .j-inbox {
     translate: -14px var(--chat-return);
   }
-  .j-messenger[data-open='true'] .j-chat-heading {
-    background: color-mix(in oklab, #29241f, #252a40 calc(var(--astrid-dusk-ink, 0) * 100%));
-    color: #fff9f3;
-    box-shadow: inset 0 0 0 1px #fff3;
-  }
-  .j-messenger[data-open='true'] .j-chat-heading:focus-visible {
-    outline-color: var(--j-orange);
-  }
-
   @media (height < 777px) {
     .j-messenger-pin {
       --chat-side: 10px;
@@ -364,12 +363,36 @@
     }
   }
 }
+@media (width < 1100px), (height < 520px) {
+  /* The whole surface owns a gesture, even before there is enough history
+     to scroll. Leave pinch zoom available over both the heading and log. */
+  .j-messenger[data-open='true'] .j-chat-frame {
+    overscroll-behavior-y: contain;
+  }
+  .j-messenger[data-open='true'] .j-chat-heading {
+    touch-action: pinch-zoom;
+  }
+  .j-thread {
+    touch-action: pan-y pinch-zoom;
+    mask-image: linear-gradient(transparent, black 8px);
+  }
+  .j-thread-roll {
+    display: grid;
+    min-height: 100%;
+  }
+  .j-thread-flow {
+    padding-block: var(--chat-side);
+  }
+  .j-thread .j-exchange {
+    margin-bottom: 0;
+  }
+}
 @media (width < 1100px) {
   .j-messenger-pin {
     --chat-dot: 48px;
     --chat-width: min(366px, var(--j-width) - 2 * var(--j-gutter) - 8px);
     --chat-height: min(
-      clamp(272px, 43dvh, 442px),
+      clamp(300px, 50dvh, 520px),
       var(--j-window) - var(--chat-bottom) - var(--j-opening) - 8px
     );
     --chat-bottom: calc(var(--j-foot) + clamp(12px, 1.75dvh, 20px));
@@ -378,7 +401,7 @@
     --chat-side: 14px;
     --chat-in: 8px 13px;
     --chat-gap: 9px;
-    --chat-size: clamp(14px, 3.7vw, 16px);
+    --chat-size: clamp(14px, 4vw, 16px);
     --chat-radius: 22px;
   }
   .j-chat-heading {
@@ -390,7 +413,25 @@
     scroll-margin-bottom: max(0px, var(--chat-bottom) - 4px);
   }
   .j-messenger {
-    filter: drop-shadow(0 2px 3px #21160f24) drop-shadow(0 9px 18px #21160f21);
+    filter: drop-shadow(0 2px 4px #21160f33) drop-shadow(0 10px 20px #21160f40);
+  }
+  /* Draw one continuous rim over both the opaque header and the log. */
+  .j-messenger[data-open='true'] .j-chat-frame::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--astrid-ink) 35%, transparent);
+    pointer-events: none;
+  }
+  .j-messenger[data-open='true'] .j-chat-avatar img {
+    width: 70%;
+    height: 70%;
+    border-radius: 50%;
+    background: #fff9f3;
+  }
+  .j-messenger[data-open='true'] .j-chat-heading strong {
+    margin-left: 0;
   }
   .j-thread-flow {
     line-height: 1.33;
@@ -477,6 +518,9 @@
   .j-messenger .j-bubble {
     animation: j-reply-in 300ms var(--j-rise) backwards;
   }
+  .j-reply-words > span {
+    animation: j-write 145ms ease-out backwards;
+  }
   .j-messenger .j-pulse i {
     animation: j-typing-dot 960ms ease-in-out infinite;
   }
@@ -485,6 +529,11 @@
   }
   .j-pulse i:nth-child(3) {
     animation-delay: 260ms;
+  }
+}
+@keyframes j-write {
+  from {
+    opacity: 0;
   }
 }
 @keyframes j-reply-in {

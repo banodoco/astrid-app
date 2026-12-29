@@ -102,23 +102,21 @@
   [data-reading] .j-story .j-note {
     transition: none !important;
   }
-  /* Slide up from behind Next after the opening action clears the corner. */
+  /* Keep the tap areas separate and full-sized from the first frame.
+     Sliding Previous out from behind Next made a reversal go forward. */
   .j-page-links a:first-of-type {
-    transition:
-      translate 300ms var(--j-rise) 150ms,
-      scale 280ms var(--j-rise) 150ms,
-      visibility 0s 150ms;
+    transition: opacity 180ms var(--j-rise);
+  }
+  /* The face unfolds in its own space. The link never moves under a finger. */
+  [data-journey='1'] .j-page-links a:first-of-type::before {
+    scale: 0.72;
+  }
+  [data-journey='1'] .j-page-links a:first-of-type svg {
+    translate: 0 6px;
   }
   [data-journey='1'] .j-page-links a:first-of-type {
-    translate: 75% 0;
-    scale: 0.54;
-    transition:
-      translate 180ms ease-in,
-      scale 180ms ease-in,
-      visibility 0s 180ms;
-  }
-  .j-page-links a:last-of-type {
-    z-index: 1;
+    opacity: 0;
+    transition: opacity 140ms ease-in, visibility 0s 140ms;
   }
   [data-journey='1'] #extend .j-copy {
     opacity: 1;

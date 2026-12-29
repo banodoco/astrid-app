@@ -8,12 +8,13 @@ import {
   type MouseEvent,
   type RefObject,
 } from 'react';
-import { ArrowDown, ArrowUp, Cloud, Monitor } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Cloud, Monitor } from 'lucide-react';
+import { APP_ENTRY_PATH } from '@/app/entryClassification';
 import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds, exampleDelay, lastStep } from './journeyMotion';
 import type { Director } from './useJourneyDirector';
 import { chapters, examples, icons, conversations } from './journeyScript';
-import { JourneyMessenger, type OpeningInbox } from './JourneyMessenger';
+import { JourneyMessenger, usePocketLayout, type OpeningInbox } from './JourneyMessenger';
 import './Journey.css';
 import './JourneyStage.css';
 import './StackInspector.css';
@@ -218,6 +219,7 @@ export const JourneyStory = memo(function JourneyStory({
 }) {
   // Keep the selected tab in place until the editor is back at the top.
   const [previous, remember] = useState<Director>();
+  const pocket = usePocketLayout();
   useEffect(() => {
     if (previous && d.section === 1 && d.active && !d.reduced) {
       const timer = window.setTimeout(() => remember(undefined), 720);
@@ -241,7 +243,9 @@ export const JourneyStory = memo(function JourneyStory({
           Back to Astrid
         </a>
         {([2, 3, 4] as const).map((chapter) => {
-          const { tag, title, accent, description } = chapters[chapter - 2];
+          const copy = chapters[chapter - 2];
+          const { tag } = copy;
+          const { title, accent, description } = pocket ? copy.pocket : copy;
           const id = chapterIds[chapter - 2];
           const active = d.section === chapter;
           const held = chapter === 2 && d.section === 1 && d.active && !d.reduced ? previous : undefined;
@@ -333,18 +337,29 @@ export const JourneyFinale = memo(function JourneyFinale({
   onOpenVision?: () => void;
   copyRef?: RefObject<HTMLDivElement>;
 }) {
+  const pocket = usePocketLayout();
   return (
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
       <div ref={copyRef}>
         <div className="j-eyebrow">The vision</div>
         <h2 id="j-vision-title">What if your tools could help the next artist?</h2>
         <p>
-          We’re building Astrid around open models so another artist can take your beat-sync tool and make it
-          their own.
+          {pocket
+            ? 'The beat-sync tool you made for one cut could be the starting point for someone else’s film.'
+            : 'We’re building Astrid around open models so another artist can take your beat-sync tool and make it their own.'}
         </p>
-        <a href={VISION_PATH} onClick={(event) => followInPage(event, onOpenVision)}>
-          Read the full vision <span aria-hidden="true">→</span>
-        </a>
+        <div className="j-finale-actions">
+          <a href={VISION_PATH} onClick={(event) => followInPage(event, onOpenVision)}>
+            <span>Read the full vision</span>
+            <ArrowRight size={18} aria-hidden="true" />
+          </a>
+          {pocket && (
+            <a href={APP_ENTRY_PATH} className="j-finale-demo">
+              Check out the live demo
+              <ArrowRight size={18} aria-hidden="true" />
+            </a>
+          )}
+        </div>
       </div>
       <div className="j-lookup" aria-hidden="true" />
     </section>

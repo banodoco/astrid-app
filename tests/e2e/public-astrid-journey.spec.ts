@@ -235,9 +235,13 @@ test('a direct return from Vision brings the phone switch back in reach with its
     const site = control.closest('main')!;
     const bar = control.closest('.astrid-audience-switch')!;
     const title = site.querySelector('h1')!;
+    const sheet = bar.closest('.j-sheet')!;
+    const edge = site.querySelector('.j-page-rule')!;
     const start = performance.now();
     let missed = 0;
     let visible = 0;
+    let drift = 0;
+    let offset: number | undefined;
     scrollTo({ top: 0, behavior: 'instant' });
     do {
       await new Promise<void>((done) => requestAnimationFrame(() => done()));
@@ -246,17 +250,23 @@ test('a direct return from Vision brings the phone switch back in reach with its
       if (rect.bottom > innerHeight || rect.top < 0) continue;
       const x = rect.left + rect.width / 2;
       const y = rect.top + rect.height / 2;
+      // The title and switch travel on one clipped sheet. Until the center
+      // crosses the paper edge the editor above it owns that point.
+      if (y < edge.getBoundingClientRect().top) continue;
+      const gap = bar.getBoundingClientRect().top - title.getBoundingClientRect().top;
+      offset ??= gap;
+      drift = Math.max(drift, Math.abs(gap - offset));
       visible++;
       if (!control.contains(document.elementFromPoint(x, y))) missed++;
-      if (visible >= 3 && !bar.getAnimations().length) break;
+      if (visible >= 3 && !sheet.getAnimations().length) break;
     } while (performance.now() - start < 5000);
-    const transition = (el: Element) => getComputedStyle(el).transitionProperty;
-    return { visible, missed, switchMove: transition(bar), titleMove: transition(title) };
+    return { visible, missed, drift, motion: getComputedStyle(sheet).transitionProperty };
   });
-  expect(result.visible).toBeGreaterThan(0);
+  expect(result.visible).toBeGreaterThanOrEqual(3);
   expect(result.missed).toBe(0);
-  expect(result.switchMove).toContain('translate');
-  expect(result.titleMove).toContain('translate');
+  expect(result.drift).toBeLessThan(1);
+  expect(result.motion).toContain('translate');
+  expect(result.motion).toContain('clip-path');
   await button.click();
   await expect(root).toHaveAttribute('data-audience', 'agent');
 });
@@ -290,6 +300,60 @@ test('the first press can be reversed while the desktop editor is still moving',
   await expect(play).toBeEnabled();
   await play.focus();
   await expect(play).toBeFocused();
+});
+
+test('a phone can return from Extend and use the editor before the first frame arrives', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/astrid/light-study/first-light.mp4', async (route) => {
+    await held;
+    await route.continue();
+  });
+  const stage = page.locator('.astrid-editor-stage');
+  const play = stage.getByRole('button', { name: 'Play', exact: true });
+  const picture = stage.locator('.astrid-player-surface > div').first();
+  const cover = () => picture.evaluate((el) => getComputedStyle(el, '::after').backgroundImage);
+  try {
+    await page.goto('/home#extend', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator(main)).toHaveAttribute('data-journey', '2', { timeout: 60000 });
+    await expect(stage).toHaveAttribute('data-journey-ready', 'true', { timeout: 60000 });
+    await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
+    await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    await expect(stage.locator('.astrid-editor-load-failure')).toHaveCount(0);
+    await expect(stage.locator('.astrid-timeline-surface')).toBeVisible();
+    await expect.poll(cover).toContain('url(');
+    await play.click({ trial: true });
+  } finally {
+    release();
+  }
+  await play.click();
+  await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15000 });
+  await expect.poll(cover).toBe('none');
+  await expect.poll(async () => Number(await stage.locator('[data-preview-presented-frame]').first()
+    .getAttribute('data-preview-presented-frame'))).toBeGreaterThan(5);
+  await expect(stage).toHaveAttribute('data-astrid-readiness-attempt', '0');
+});
+
+test('a failed phone preview retries just the clip and keeps the editor mounted', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const firstClip = '**/astrid/light-study/first-light.mp4';
+  await page.route(firstClip, (route) => route.fulfill({ status: 404, body: 'Missing clip' }));
+  await page.goto('/home', { waitUntil: 'domcontentloaded' });
+  const stage = page.locator('.astrid-editor-stage');
+  await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 60000 });
+  const retry = stage.getByRole('button', { name: 'Retry video' });
+  await expect(retry).toBeVisible({ timeout: 15000 });
+  await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+  const timeline = await stage.locator('.astrid-timeline-surface').elementHandle();
+  await page.unroute(firstClip);
+  await retry.click();
+  await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15000 });
+  await expect(stage.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  expect(await timeline.evaluate((node) => node.isConnected)).toBe(true);
+  await expect(stage).toHaveAttribute('data-astrid-readiness-attempt', '0');
 });
 
 test('phone playback keeps its frame and the reduced-motion hero fits after returning', async ({ page }) => {
@@ -1598,6 +1662,47 @@ test('enlarged phone text keeps the conversation, picture and navigation reachab
   await expect(edit.locator('h2')).toBeInViewport({ ratio: 0.99 });
 });
 
+test.describe('phone conversation scrolling', () => {
+  // Playwright's mobile WebKit driver cannot send wheel input. Use the same
+  // phone layout with a native wheel on all engines.
+  test.use({ isMobile: false, viewport: { width: 390, height: 844 } });
+
+  test('keeps gestures inside short and overflowing threads and anchors the latest reply', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/home#extend');
+    await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+    await openConversation(page);
+    const thread = page.locator('.j-thread');
+    const start = await page.evaluate(() => scrollY);
+    const inset = () => thread.evaluate((el) => {
+      const last = el.querySelector('.j-exchange:last-child .j-bubble')!;
+      return el.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom;
+    });
+    const wheel = async (target: string, delta: number) => {
+      await page.locator(target).hover();
+      await page.mouse.wheel(0, delta);
+      // Wheel dispatch returns before the browser applies a native scroll.
+      await page.waitForTimeout(150);
+      expect(await page.evaluate(() => scrollY)).toBe(start);
+    };
+    expect(await thread.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThan(2);
+    const gap = await inset();
+    expect(gap).toBeGreaterThan(0);
+    await wheel('.j-thread', 600);
+    await wheel(conversationButton, -600);
+    await page.locator('#example-1').click();
+    await page.locator('#example-2').click();
+    await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(32);
+    await expect.poll(async () => Math.abs((await inset()) - gap)).toBeLessThan(1);
+    await wheel('.j-thread', 600);
+    await wheel('.j-thread', -600);
+    await expect(thread).toHaveAttribute('data-reading-history');
+    await wheel('.j-thread', -600);
+    await wheel('.j-thread', 600);
+    await expect(thread).not.toHaveAttribute('data-reading-history');
+  });
+});
+
 test('crossing the previous bottom leaves later replies unread until they are seen', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1796,6 +1901,43 @@ test('the first animated reply leaves chapter navigation responsive to touch', a
   await expect(page).toHaveURL(/#generate$/);
   await expect(page.locator(main)).toHaveAttribute('data-journey', '3');
   await expect(page.locator('.j-lakes')).toBeInViewport();
+});
+
+test.describe('phone chapter links', () => {
+  test.use({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+    reducedMotion: 'no-preference',
+    timezoneId: 'UTC',
+  });
+
+  test('a quick reversal reaches the previous chapter while the panels are moving', async ({ page }) => {
+    await fixJourneyTime(page);
+    await page.goto('/home#extend');
+    const site = page.locator(main);
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+    // Reuse the same finger positions. Locator.tap would wait for a moving
+    // link or an obstructing view transition and miss the dropped tap.
+    const center = async (label: RegExp) => {
+      const box = (await page.getByRole('link', { name: label }).boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const up = await center(/Previous chapter/);
+    const down = await center(/Next chapter/);
+    const tap = async ({ x, y }: typeof up, chapter: number) => {
+      await page.touchscreen.tap(x, y);
+      await expect(site).toHaveAttribute('data-journey', String(chapter), { timeout: 8_000 });
+    };
+    await tap(up, 1);
+    await tap(down, 2);
+    await tap(up, 1);
+    await tap(down, 2);
+    await tap(down, 3);
+    await tap(down, 4);
+    await tap(up, 3);
+    await tap(up, 2);
+    await expect(page).toHaveURL(/#extend$/);
+  });
 });
 
 test('the chapter arrows stay tappable while the overlay is open and closed', async ({ page, hasTouch }) => {

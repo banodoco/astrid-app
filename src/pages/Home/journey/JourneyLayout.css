@@ -449,13 +449,16 @@
     font: 10px system-ui;
   }
   .j-finale {
-    padding: 64px 0 calc(150px + env(safe-area-inset-bottom, 0px));
+    padding: clamp(22px, 6svh, 64px) 0 calc(124px + env(safe-area-inset-bottom, 0px));
   }
   .j-finale h2 {
     font-size: clamp(36px, 9vw, 66px);
   }
   .j-finale p {
     font-size: 16px;
+    max-width: min(100vw - 48px, 46ch);
+    text-wrap: balance;
+    margin-block: clamp(16px, 3svh, 28px) 14px;
   }
   .j-lookup {
     width: 65px;

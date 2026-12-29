@@ -58,8 +58,9 @@ export function retryPublicAstridReadiness(state: PublicAstridReadiness): Public
 }
 
 export function isPublicAstridReadinessUsable(state: PublicAstridReadiness): boolean {
+  // The player has a poster and a Play button. Some phones only decode
+  // the first frame in response to that button, so it must be reachable.
   return state.moduleReady
-    && state.mediaReady
     && state.inspectorReady
     && state.timelineReady;
 }
@@ -119,10 +120,11 @@ function withSignal(
 ): PublicAstridReadiness {
   const readyKey = `${signal}Ready` as keyof PublicAstridReadiness;
   const fallbackKey = `${signal}Fallback` as keyof PublicAstridReadiness;
-  if (state[readyKey] === true && state[fallbackKey] === fallback) return state;
+  const ready = signal !== 'media' || !fallback;
+  if (state[readyKey] === ready && state[fallbackKey] === fallback) return state;
   const next = {
     ...state,
-    [`${signal}Ready`]: true,
+    [`${signal}Ready`]: ready,
     [`${signal}Fallback`]: fallback,
     lastEvent: signal,
   } as PublicAstridReadiness;

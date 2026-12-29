@@ -254,6 +254,49 @@ describe('chapter playback time', () => {
     }
   });
 
+  it('finishes a chapter link in both directions across a tall opening’s extra snap stops', () => {
+    const initial = location.href;
+    vi.stubGlobal('innerWidth', 844);
+    vi.stubGlobal('innerHeight', 390);
+    vi.stubGlobal('scrollY', 0);
+    const { root, session } = setupDirector(true);
+    const start = root.current.appendChild(document.createElement('div'));
+    start.id = 'tour-start';
+    start.getBoundingClientRect = () => new DOMRect(0, -window.scrollY, 844, 390);
+    const stops = [0, 45, 367, 718];
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, 718 + 351 * i - window.scrollY, 844, 351);
+    });
+    // WebKit can stop even an instant jump at the first intervening snap point.
+    const scrollTo = ({ top = 0 }: ScrollToOptions) => {
+      const direction = Math.sign(top - window.scrollY);
+      if (direction) vi.stubGlobal('scrollY', stops[stops.indexOf(window.scrollY) + direction]);
+    };
+    vi.stubGlobal('scrollTo', scrollTo);
+    start.scrollIntoView = () => scrollTo({ top: 0 });
+    root.current.querySelector('#extend')!.scrollIntoView = () => scrollTo({ top: 718 });
+    const style = document.documentElement.style;
+    const original = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    history.replaceState(history.state, '', '#extend');
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
+    try {
+      advance(32);
+      expect(window.scrollY).toBe(718);
+      expect(view.result.current.section).toBe(2);
+      history.replaceState(history.state, '', '#tour-start');
+      act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+      // A new tap or rotation may arrive before the first scroll frame.
+      expect(window.scrollY).toBe(0);
+      expect(view.result.current.section).toBe(1);
+    } finally {
+      view.unmount();
+      style.scrollSnapType = original;
+      history.replaceState(history.state, '', initial);
+    }
+  });
+
   it.each([
     { width: 390, reduced: false, usesBrowser: true },
     { width: 844, reduced: false, usesBrowser: true },
@@ -356,6 +399,36 @@ describe('chapter playback time', () => {
     expect(bounds).toHaveBeenCalledOnce();
     expect(view.result.current).toMatchObject({ section: 2, step: 0 });
     view.unmount();
+  });
+
+  it('keeps touch navigation live when reversing a day/night change before the next paint', () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 1200);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
+    const { root, session } = setupDirector(true);
+    const score = root.current.appendChild(document.createElement('span'));
+    score.dataset.actionId = 'music';
+    score.getBoundingClientRect = () => new DOMRect(80, 320, 260, 38);
+    const before = Object.getOwnPropertyDescriptor(document, 'startViewTransition');
+    const capture = vi.fn(() => ({ skipTransition: vi.fn(), finished: new Promise<void>(() => {}) }));
+    Object.defineProperty(document, 'startViewTransition', { configurable: true, value: capture });
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      advance(32);
+      vi.mocked(session.changesThemeAt).mockReturnValue(true);
+      for (const [y, section] of [[2200, 4], [1200, 3], [200, 2]]) {
+        vi.stubGlobal('scrollY', y);
+        window.dispatchEvent(new Event('scroll'));
+        advance(16);
+        expect(view.result.current.section).toBe(section);
+      }
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      if (before) Object.defineProperty(document, 'startViewTransition', before);
+      else Reflect.deleteProperty(document, 'startViewTransition');
+    }
   });
 
   it('reveals the new paper from the score and invalidates a late turn on reversal', () => {

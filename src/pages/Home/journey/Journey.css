@@ -527,6 +527,13 @@
   max-width: 54ch;
   margin: 28px auto 18px;
 }
+.j-finale-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+}
 .j-finale a {
   font-size: 18px;
   color: var(--j-accent);
@@ -534,30 +541,54 @@
   align-items: center;
   gap: 10px;
   min-height: 48px;
+  text-decoration: none;
+}
+.j-finale-actions a span {
   text-decoration: underline;
+  text-decoration-skip-ink: none;
+  text-decoration-thickness: 1px;
   text-underline-offset: 5px;
 }
+.astrid-public-site[data-journey] .j-finale a.j-finale-demo {
+  background-color: var(--j-orange);
+  color: #24190e;
+  text-shadow: none;
+  border-radius: 12px;
+  padding: 12px 18px;
+  gap: 18px;
+  font-size: 16px;
+  font-weight: 600;
+}
+@media (width < 540px) {
+  .j-finale-actions {
+    flex-direction: column;
+    gap: 10px;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .j-finale a span {
+  .j-finale a svg {
     transition: translate 160ms var(--j-rise);
   }
-  .j-finale a:focus-visible span {
+  .j-finale a:focus-visible svg {
     translate: 6px 0;
   }
   @media (hover: hover) {
-    .j-finale a:hover span {
+    .j-finale a:hover svg {
       translate: 6px 0;
     }
   }
-  .j-finale a:active span {
+  .j-finale a:active svg {
     translate: 4px 0;
     transition-duration: 70ms;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .j-finale a:active {
+  .j-finale a:active span {
     text-decoration-thickness: 2px;
   }
+}
+.astrid-public-site[data-journey] .j-finale a.j-finale-demo:active {
+  background-color: #f39456;
 }
 .j-lookup {
   position: absolute;
@@ -594,8 +625,8 @@
     animation: j-wink 140ms steps(1) 1.34s;
   }
 }
-/* When the browser cannot decode the hero, keep its real readiness signal
-   false. The chapters can still show the live timeline with a still preview. */
+/* Keep the live editor and playback controls available even when a phone
+   waits for a tap before decoding. Cover only the unpainted player. */
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-load-failure {
   display: none;
 }
@@ -604,21 +635,12 @@
   .astrid-editor-tilt {
   opacity: 1;
 }
+[data-journey='1'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface > div::after,
 [data-journey='2'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface::after {
   content: '';
   position: absolute;
   inset: 0;
   z-index: 20;
-  background: #fff9ef url('../light-study-assets/first-light-thumb.webp') center / cover;
-}
-.astrid-editor-load-failure[data-load-state='delayed'] .astrid-editor-load-failure-card {
-  background: var(--astrid-panel);
-  color: var(--astrid-ink);
-  padding: 16px;
-  gap: 8px;
-}
-.astrid-editor-load-failure[data-load-state='delayed'] a {
-  color: inherit;
-  text-underline-offset: 4px;
-  padding: 8px;
+  pointer-events: none;
+  background: #fff9ef var(--astrid-preview-poster) center / cover;
 }

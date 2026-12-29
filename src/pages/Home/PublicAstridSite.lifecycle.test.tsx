@@ -165,20 +165,47 @@ afterEach(() => {
 });
 
 describe('public Site lifecycle and navigation ownership', () => {
-  it('keeps the journey usable and the hero gated when the video has not decoded', async () => {
+  it('reveals the editor over a still and accepts a late frame without replaying the entrance', async () => {
     previewLoad.decoded = false;
     await mountedHome();
     const stage = document.querySelector('.astrid-editor-stage');
     expect(stage).toHaveAttribute('data-journey-ready', 'true');
-    expect(stage).toHaveAttribute('data-revealed', 'false');
+    expect(stage).toHaveAttribute('data-revealed', 'true');
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    const editor = screen.getByTestId('editor');
+    fireEvent.click(screen.getByText('Select second clip'));
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
-    expect(screen.getByText('Still loading the video…')).toBeVisible();
+    expect(stage!.querySelector('.astrid-editor-load-failure')).toBeNull();
+    expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
     expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
     await act(async () => {
       stage!.querySelector('.astrid-player-surface')!.setAttribute('data-astrid-preview-frame-ready', 'true');
     });
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
+    expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(screen.getByTestId('selection')).toHaveTextContent('second');
+  });
+
+  it('keeps a metadata-only native video behind the poster until a real frame arrives', async () => {
+    previewLoad.decoded = false;
+    await mountedHome();
+    const stage = document.querySelector('.astrid-editor-stage')!;
+    const player = stage.querySelector('.astrid-player-surface')!;
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_METADATA });
+    await act(async () => {
+      player.append(video);
+      // WebKit can fire Remotion's frame callback before the native picture is available.
+      player.setAttribute('data-astrid-preview-frame-ready', 'true');
+    });
     expect(stage).toHaveAttribute('data-revealed', 'true');
-    expect(screen.queryByText('Still loading the video…')).toBeNull();
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    fireEvent.error(video);
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA });
+    fireEvent.loadedData(video);
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
   });
 
   it('reveals direct Agent entry only after the conversation has mounted', async () => {

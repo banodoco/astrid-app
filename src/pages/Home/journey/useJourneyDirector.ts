@@ -37,6 +37,19 @@ function sharesEdit(from: Section, to: Section) {
   return (from === 4 && to === 5) || (from === 5 && to === 4);
 }
 
+// On WebKit even an instant jump can stop at an intervening snap point.
+// Cross at most the four chapters and the tall opening's two extra stops.
+// Never retry a blocked jump or take the next frame away from a swipe.
+function scrollToPosition(top: number, from: number, throughStops: boolean) {
+  for (let i = 0; i < chapterIds.length + 2 && Math.abs(top - from) >= 1; i++) {
+    window.scrollTo({ top, behavior: 'instant' });
+    if (!throughStops) break;
+    const reached = window.scrollY;
+    if (reached <= Math.min(from, top) || reached >= Math.max(from, top)) break;
+    from = reached;
+  }
+}
+
 function revealControl(target: HTMLElement) {
   const rect = target.getBoundingClientRect();
   // Sticky controls are already in view. Only the enlarged text pane
@@ -155,7 +168,15 @@ export function useJourneyDirector(
       const boundary = Math.max(0, next - 2) / 3;
       if (next !== current.current) {
         const exchange = (next === 3 && current.current === 4) || (next === 4 && current.current === 3);
-        const turn = phone && !reduced && !resized && exchange && session.changesThemeAt(boundary);
+        // A whole-page snapshot makes the document root the only tap target
+        // until it finishes. Keep the live panel transitions on touch screens.
+        const turn =
+          phone &&
+          !reduced &&
+          !resized &&
+          exchange &&
+          !window.matchMedia('(pointer: coarse)').matches &&
+          session.changesThemeAt(boundary);
         if (exposure.defer(turn, read)) return;
       }
       // A pinned phone holds one sky per chapter. Once the Edit sheet
@@ -336,17 +357,7 @@ export function useJourneyDirector(
       if (!restoring && jumped && Math.abs(y - lastY) > 1) return;
       const top = anchors[index] + progress * track(anchors, window.innerWidth, window.innerHeight);
       if (!provisional) lastY = top;
-      // When the opening grows on rotation, WebKit can stop an instant
-      // restore at the first new snap point. Finish the same move before
-      // reading the chapter, only while each stop brings us closer.
-      let from = y;
-      for (let i = 0; i < anchors.length && Math.abs(top - from) >= 1; i++) {
-        window.scrollTo({ top, behavior: 'instant' });
-        if (!snap || progress !== 0) break;
-        const reached = window.scrollY;
-        if (reached <= Math.min(from, top) || reached >= Math.max(from, top)) break;
-        from = reached;
-      }
+      scrollToPosition(top, y, snap && progress === 0);
       // Keep the keyboard's place when a shorter screen can no longer
       // show the selected control at the same reading position.
       const control = document.activeElement;
@@ -407,7 +418,20 @@ export function useJourneyDirector(
         heroOverflow > 0 &&
         typeof pendingRequest.current === 'function';
       const lifting = target === finale && current.current === 4 && window.innerWidth < 1100;
-      if (!event || reduced || !(opening || lifting)) target?.scrollIntoView?.({ behavior: 'instant' });
+      if (target && (!event || reduced || !(opening || lifting))) {
+        target.scrollIntoView?.({ behavior: 'instant' });
+        if (snap) {
+          const y = window.scrollY;
+          scrollToPosition(y + target.getBoundingClientRect().top, y, true);
+        }
+        // On a busy phone another tap or a rotation can beat the next
+        // animation frame. Record the actual landing before either occurs.
+        if (event && window.innerWidth < 1100) {
+          cancelAnimationFrame(frame);
+          read();
+          return;
+        }
+      }
       queue();
     }
     // Even reading the viewport can force layout during the hero's first

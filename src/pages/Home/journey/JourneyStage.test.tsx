@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JourneyStage, JourneyStory } from './Journey';
+import { JourneyFinale, JourneyStage, JourneyStory } from './Journey';
 import { useOpeningInbox } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
 
@@ -47,6 +47,32 @@ describe('changing illustrations', () => {
     expect(next).toHaveAttribute('href', '#edit');
     expect(view.container.querySelector('#generate .j-eyebrow')).toHaveTextContent('03 / Generate anywhere');
     expect(view.getByRole('heading', { name: 'One scene. Five takes.' })).toBeVisible();
+  });
+
+  it('names each mobile capability and offers separate Vision and editor destinations', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const open = vi.fn();
+    const view = render(
+      <>
+        <JourneyStory director={frame(2)} />
+        <JourneyFinale onOpenVision={open} />
+      </>,
+    );
+    for (const name of [
+      'A creative tool that adapts live.',
+      'Every local model, live in your editor.',
+      'Work hands-on with your agent.',
+    ]) {
+      expect(view.getByRole('heading', { name })).toBeVisible();
+    }
+    const vision = view.getByRole('link', { name: 'Read the full vision' });
+    expect(vision).toHaveAttribute('href', '/vision');
+    fireEvent.click(vision);
+    expect(open).toHaveBeenCalledOnce();
+    expect(view.getByRole('link', { name: 'Check out the live demo' })).toHaveAttribute(
+      'href',
+      '/tools/video-editor',
+    );
   });
 
   it('records a departure only for plain chapter activations and leaves the link native', () => {
@@ -138,6 +164,61 @@ describe('changing illustrations', () => {
   describe('the pocket conversation', () => {
     beforeEach(() => {
       vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    });
+
+    it('follows growing replies at the bottom, but leaves a reader in the history', () => {
+      const { getByRole, rerender } = render(<JourneyStory director={frame(2)} />);
+      const header = getByRole('button', { name: 'Open conversation' });
+      const log = getByRole('log');
+      // Model native clamping and a reply that wraps onto one more line.
+      let height = 400;
+      let top = 0;
+      Object.defineProperties(log, {
+        clientHeight: { value: 300 },
+        scrollHeight: { get: () => height },
+        scrollTop: {
+          get: () => top,
+          set: (y: number) => (top = Math.max(0, Math.min(height - 300, y))),
+        },
+      });
+      fireEvent.click(header);
+      expect(top).toBe(100);
+      height += 20;
+      act(() => vi.advanceTimersByTime(2520));
+      expect(top).toBe(120);
+      log.scrollTop = 18;
+      fireEvent.scroll(log);
+      height += 90;
+      rerender(<JourneyStory director={frame(3)} />);
+      expect(top).toBe(18);
+      expect(header).toHaveAttribute('aria-description', '1 unread message');
+      log.scrollTop = height;
+      fireEvent.scroll(log);
+      height += 20;
+      act(() => vi.advanceTimersByTime(2700));
+      expect(top).toBe(230);
+      expect(header).not.toHaveAttribute('aria-description');
+    });
+
+    it('writes out live replies only, leaving closed deliveries and reduced motion instant', () => {
+      const { getByRole, rerender } = render(<JourneyStory director={frame(2)} />);
+      const header = getByRole('button', { name: 'Open conversation' });
+      const current = () => getByRole('log').querySelector('.j-exchange[data-current=true] .j-bubble');
+      fireEvent.click(header);
+      expect(current()).toHaveTextContent('Building the view');
+      act(() => vi.advanceTimersByTime(2520));
+      const words = current()?.querySelector('.j-reply-words');
+      expect(words).toHaveTextContent('Here are all three shots in timeline order.');
+      expect(words?.children.length).toBeGreaterThan(1);
+      fireEvent.click(header);
+      rerender(<JourneyStory director={frame(2, { step: 1 })} />);
+      act(() => vi.advanceTimersByTime(2760));
+      fireEvent.click(header);
+      expect(current()).toHaveTextContent('Saved Beat-sync');
+      expect(current()?.querySelector('.j-reply-words')).toBeNull();
+      rerender(<JourneyStory director={frame(2, { step: 2, reduced: true })} />);
+      expect(current()).toHaveTextContent('LTX-Video is ready');
+      expect(current()?.querySelector('.j-reply-words')).toBeNull();
     });
 
     it('counts the first response to each request once even during a quick swipe', () => {

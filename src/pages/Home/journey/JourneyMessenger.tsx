@@ -86,18 +86,22 @@ function subscribeLayout(change: () => void) {
   return () => query?.removeEventListener?.('change', change);
 }
 
-function useConversationChoice(sends: number) {
-  const pocket = useSyncExternalStore(
+export function usePocketLayout() {
+  return useSyncExternalStore(
     subscribeLayout,
     () => window.matchMedia?.(pocketQuery).matches ?? false,
     () => false,
   );
+}
+
+function useConversationChoice(sends: number) {
+  const pocket = usePocketLayout();
   const [choice, setChoice] = useState<{ sends: number; expanded: boolean }>();
   // Respect an explicit choice on rotation, chapter changes and return trips
   // through the opening. Sending another suggestion starts an open exchange.
   const expanded = choice?.sends === sends ? choice.expanded : sends > 0 || !pocket;
   const choose = useCallback((value: boolean) => setChoice({ sends, expanded: value }), [sends]);
-  return { expanded, choose };
+  return { expanded, choose, pocket };
 }
 
 function useMessages({ d, waiting }: Props) {
@@ -131,7 +135,31 @@ function useMessages({ d, waiting }: Props) {
   return { messages, request };
 }
 
-function Exchange({ turn, current, running }: { turn: Message; current: boolean; running: boolean }) {
+// Mount the full response once, so it remains readable to assistive
+// technology and the log can settle at its final height before the reveal.
+// Only a delivery witnessed live should type out, never reopened history.
+function Reply({ text, live }: { text: string; live: boolean }) {
+  const [arriving] = useState(live);
+  if (!arriving) return <span>{text}</span>;
+  return (
+    <span className="j-reply-words">
+      {text.split(' ').map((word, i) => (
+        <span key={i} style={{ animationDelay: 100 + i * 55 + 'ms' }}>
+          {i ? ' ' + word : word}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+interface ExchangeProps {
+  turn: Message;
+  current: boolean;
+  running: boolean;
+  live: boolean;
+}
+
+function Exchange({ turn, current, running, live }: ExchangeProps) {
   return (
     <div className="j-exchange" data-current={current}>
       <p className="j-prompt">
@@ -140,7 +168,7 @@ function Exchange({ turn, current, running }: { turn: Message; current: boolean;
       </p>
       <div className="j-bubble" data-pending={!!turn.pending} key={turn.pending ?? 'delivered'}>
         <span className="astrid-visually-hidden">Astrid · </span>
-        <span>{turn.pending || turn.reply}</span>
+        <Reply text={turn.pending || turn.reply} live={live && current && running && !turn.pending} />
         {turn.pending && current && running && (
           <span className="j-pulse" aria-hidden="true">
             <i />
@@ -156,11 +184,18 @@ function Exchange({ turn, current, running }: { turn: Message; current: boolean;
 // Frame the current exchange, plus as many whole earlier messages as fit.
 // All rows retain their native positions, so scrolling reveals the full log.
 // Measure offsets inside the flow, independent of the window's entrance.
-function frameExchange(viewport: HTMLElement, flow: HTMLElement, newest: boolean) {
+function frameExchange(viewport: HTMLElement, flow: HTMLElement, newest: boolean, pocket: boolean) {
   const current = flow.querySelector<HTMLElement>(
     newest ? '.j-exchange:last-child' : '.j-exchange[data-current="true"]',
   );
   if (!current) return;
+  // The phone log grows upwards from a fixed bottom inset. When revisiting
+  // an earlier example, stop in the gap before the next request.
+  if (pocket) {
+    const next = current.nextElementSibling as HTMLElement | null;
+    viewport.scrollTop = next ? next.offsetTop - viewport.clientHeight : viewport.scrollHeight;
+    return viewport.scrollTop;
+  }
   const end = current.offsetTop + current.offsetHeight;
   const height = viewport.clientHeight;
   const minimum = end - height + 10;
@@ -186,6 +221,7 @@ function frameExchange(viewport: HTMLElement, flow: HTMLElement, newest: boolean
 
 function useConversationScroll(
   open: boolean,
+  pocket: boolean,
   d: Director,
   messages: Message[],
   request: string,
@@ -226,7 +262,7 @@ function useConversationScroll(
     if (before?.reading && before.take === d.take) return;
     if (newest.current !== request) newest.current = undefined;
     const top = el.scrollTop;
-    const target = frameExchange(el, content, !!newest.current);
+    const target = frameExchange(el, content, !!newest.current, pocket);
     if (target === undefined) return;
     last.current = { request, target, reading: false, take: d.take };
     el.removeAttribute('data-reading-history');
@@ -239,7 +275,7 @@ function useConversationScroll(
       easing: ease,
     });
     return () => move.cancel();
-  }, [messages, open, request, d.reduced, d.take]);
+  }, [messages, open, request, d.reduced, d.take, pocket]);
   useLayoutEffect(() => {
     const el = reader.current,
       content = flow.current;
@@ -247,14 +283,14 @@ function useConversationScroll(
     const observer = new ResizeObserver(() => {
       const previous = last.current;
       if (previous && !previous.reading) {
-        const target = frameExchange(el, content, !!newest.current);
+        const target = frameExchange(el, content, !!newest.current, pocket);
         if (target !== undefined) previous.target = target;
       }
     });
     observer.observe(el);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [open]);
+  }, [open, pocket]);
   return { reader, flow, onScroll, reading };
 }
 
@@ -306,7 +342,7 @@ function useArrival(count: number, open: boolean, d: Director) {
 }
 
 export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: Props) {
-  const { expanded, choose } = useConversationChoice(d.sends);
+  const { expanded, choose, pocket } = useConversationChoice(d.sends);
   const header = useRef<HTMLButtonElement>(null);
   const { messages, request: current } = useMessages({ d, waiting });
   const atOpening = d.section === 1;
@@ -330,7 +366,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
   const delivered = messages.length - (messages.at(-1)?.waiting ? 1 : 0);
   const [readThrough, markRead] = useState(0);
   const unread = delivered - Math.max(agentSeen ? 1 : 0, readThrough);
-  const { reader, flow, onScroll, reading } = useConversationScroll(open, d, messages, request, unread);
+  const { reader, flow, onScroll, reading } = useConversationScroll(open, pocket, d, messages, request, unread);
   useLayoutEffect(() => {
     if (!open || reading || !d.active || d.section === 5) return;
     if (!agentSeen) onAgentRead?.(true);
@@ -417,6 +453,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
                           turn={item}
                           current={item.request === request}
                           running={d.active && !d.paused && item.chapter === d.section && !item.waiting}
+                          live={pocket && open && !reading && d.playing && !d.reduced}
                         />
                       ))}
                     </div>

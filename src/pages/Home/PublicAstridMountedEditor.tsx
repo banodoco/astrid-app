@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { createJourneySession } from './journey/journeyTimeline.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { mixAt } from './journey/journeyTiming.ts';
@@ -78,6 +79,24 @@ class ConversationErrorBoundary extends Component<ConversationErrorBoundaryProps
   }
 }
 
+/** Retry the failed clip in place, keeping the editor, selection and conversation mounted. */
+function PreviewRetry() {
+  const policy = useOptionalPreviewMediaFailure();
+  useEffect(() => {
+    if (!policy?.failure || !policy.retryPending) return;
+    const { clipId, source } = policy.failure;
+    const token = policy.retryTokenFor(clipId, source);
+    const timer = window.setTimeout(() => policy.markRetryFailed(clipId, source, token), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [policy]);
+  if (!policy?.enabled || !policy.failure) return null;
+  return (
+    <button className="astrid-preview-retry" type="button" onClick={policy.retry} disabled={policy.retryPending}>
+      {policy.retryPending ? 'Retrying…' : 'Retry video'}
+    </button>
+  );
+}
+
 /** Loads the real shared editor only after the light landing shell can paint. */
 export function PublicAstridMountedEditor({
   example,
@@ -128,7 +147,7 @@ export function PublicAstridMountedEditor({
   const playerContainerRef = useRef<HTMLDivElement>(null);
 
   return (
-    <PublicAstridEditorProvider example={session.example} previewFailureEnabled={active && appView}>
+    <PublicAstridEditorProvider example={session.example} previewFailureEnabled>
       <PublicAstridInitialSelection />
       <PublicAstridPlaybackCoordinator audience={audience} active={active && section === 1} previewRef={previewRef} />
       <div className="astrid-editor-tilt">
@@ -196,7 +215,9 @@ export function PublicAstridMountedEditor({
         aria-label="Preview playback controls"
         aria-hidden={!appView}
         {...(agentView ? { inert: '' } : {})}
-      />
+      >
+        {active && appView && section === 1 && <PreviewRetry />}
+      </div>
     </PublicAstridEditorProvider>
   );
 }

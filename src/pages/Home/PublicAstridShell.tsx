@@ -20,6 +20,7 @@ import { usePublicAstridEnvironment, type PublicAstridEnvironment, type PublicAs
 import { readPublicAstridExperience, usePublicAstridNavigation, writePublicAstridExperience } from './publicAstridNavigation';
 import {
   createPublicAstridReadiness,
+  isPublicAstridReadinessUsable,
   reducePublicAstridReadiness,
   retryPublicAstridReadiness,
   type PublicAstridReadiness,
@@ -42,9 +43,8 @@ const AUDIENCE_CHOICES = [
 ] as const;
 
 const EDITOR_RELOAD_PENDING_KEY = 'astrid-public-editor-reload-pending';
-/** The editor stays hidden until its first frame and side panel are ready, so it assembles in one piece. */
+/** Bound the wait for the inspector and timeline. The film can decode independently. */
 const EDITOR_REVEAL_TIMEOUT_MS = 2_500;
-const PREVIEW_DELAY_NOTICE_MS = 12_000;
 const EDITOR_LOADER_RETIRE_TIMEOUT_MS = 850;
 
 async function loadPublicAstridMountedEditor() {
@@ -216,7 +216,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   );
   const [conversationReady, setConversationReady] = useState(false);
   const [editorRevealed, setEditorRevealed] = useState(false);
-  const [delayedAttempt, setDelayedAttempt] = useState<number | null>(null);
   // The loading runner unmounts once the editor has faded in, so nothing keeps animating unseen.
   const [loaderRetired, setLoaderRetired] = useState(false);
   const initialReadiness = useRef(createPublicAstridReadiness(0)).current;
@@ -274,10 +273,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const landingGridRef = useRef<HTMLElement>(null);
   const heroCopyRef = useRef<HTMLDivElement>(null);
   const finaleCopyRef = useRef<HTMLDivElement>(null);
-  // The timeline and inspector can tell the story while the first video frame
-  // is still decoding. Only genuine playback readiness may unlock the hero.
-  const journeyReady = readiness.moduleReady && readiness.timelineReady && readiness.inspectorReady;
-  const previewDelayed = !readiness.mediaReady && delayedAttempt === editorAttempt && editorLoadStatus === 'ready';
+  const journeyReady = isPublicAstridReadinessUsable(readiness);
   const journey = useJourneyDirector(mainRef, skySession, visualActive, prefersReducedMotion, journeyReady);
   const atHero = journey.section === 1;
   const atFinale = journey.section === 5;
@@ -459,7 +455,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
 
   useEffect(() => {
     const stage = editorStageRef.current;
-    if (!visualActive || !readiness.moduleReady || readiness.phase === 'error' || !stage) return undefined;
+    if (!visualActive || !readiness.moduleReady || readiness.mediaReady || readiness.phase === 'error' || !stage) return undefined;
     const attempt = readiness.attempt;
     const stageElement: HTMLDivElement = stage;
     let currentVideo: HTMLVideoElement | null = null;
@@ -480,7 +476,11 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         currentVideo?.addEventListener('error', onMediaError);
       }
       if (video) {
+        // WebKit can invoke the player's frame callback with only metadata.
+        // Keep Play available over the poster until the video has picture data.
         if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) markMedia(false);
+      } else if (stageElement.querySelector('[data-astrid-preview-failed-poster="true"]')) {
+        markMedia(true);
       } else if (stageElement.querySelector('[data-astrid-preview-frame-ready="true"]')) {
         // The Remotion preview is canvas-backed in the browser; wait for its
         // first frame event rather than revealing the canvas while it still
@@ -504,7 +504,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       currentVideo?.removeEventListener('canplay', onMediaReady);
       currentVideo?.removeEventListener('error', onMediaError);
     };
-  }, [applyReadinessEvent, readiness.attempt, readiness.moduleReady, readiness.phase, state.audience, visualActive]);
+  }, [applyReadinessEvent, readiness.attempt, readiness.mediaReady, readiness.moduleReady, readiness.phase, state.audience, visualActive]);
 
   useEffect(() => {
     const stage = editorStageRef.current;
@@ -528,12 +528,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     if (applyReadinessEvent({type: 'present', attempt})) setEditorRevealed(true);
     return undefined;
   }, [applyReadinessEvent, readiness.attempt, readiness.phase, visualActive, state.audience, conversationReady]);
-
-  useEffect(() => {
-    if (!visualActive || !journeyReady || readiness.mediaReady) return;
-    const timeout = window.setTimeout(() => setDelayedAttempt(editorAttempt), PREVIEW_DELAY_NOTICE_MS);
-    return () => window.clearTimeout(timeout);
-  }, [editorAttempt, visualActive, journeyReady, readiness.mediaReady]);
 
   const retireEditorLoader = useCallback((attempt: number) => {
     if (!visualActiveRef.current || editorAttemptRef.current !== attempt || readinessRef.current.phase !== 'presenting') return;
@@ -845,6 +839,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             data-astrid-readiness={readiness.phase}
             data-astrid-readiness-attempt={readiness.attempt}
             data-astrid-media-ready={readiness.mediaReady}
+            style={{ '--astrid-preview-poster': `url("${ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.posterUrl}")` } as CSSProperties}
             data-astrid-inspector-ready={readiness.inspectorReady}
             data-astrid-timeline-ready={readiness.timelineReady}
             data-revealed={editorRevealed}
@@ -859,15 +854,15 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               className="astrid-editor-loading"
               data-audience={state.audience}
               role="status"
-              aria-hidden={editorRevealed || previewDelayed}
-              data-hidden={editorRevealed || previewDelayed || editorLoadStatus === 'failed' || editorLoadStatus === 'loading'}
+              aria-hidden={editorRevealed}
+              data-hidden={editorRevealed || editorLoadStatus === 'failed' || editorLoadStatus === 'loading'}
               onTransitionEnd={(event) => {
                 if (event.target === event.currentTarget && event.propertyName === 'opacity') {
                   retireEditorLoader(editorAttempt);
                 }
               }}
             >
-              {!loaderRetired && visualActive && atHero && !previewDelayed && (
+              {!loaderRetired && visualActive && atHero && (
                 <MinkCircle reducedMotion={prefersReducedMotion} />
               )}
               <span className="astrid-visually-hidden">Loading the shared editor, preview and timeline…</span>
@@ -915,11 +910,11 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               </Suspense>
             </EditorChunkBoundary>
 
-            {(previewDelayed || editorLoadStatus === 'loading' || editorLoadStatus === 'failed') && (
+            {(editorLoadStatus === 'loading' || editorLoadStatus === 'failed') && (
               <div
                 className="astrid-editor-load-failure"
                 ref={editorFailurePanelRef}
-                data-load-state={previewDelayed ? 'delayed' : editorLoadStatus}
+                data-load-state={editorLoadStatus}
                 role="status"
                 aria-live="polite"
                 aria-atomic="true"
@@ -927,12 +922,10 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 <img className="astrid-editor-load-failure-poster" src={ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.posterUrl} alt="" />
                 <div className="astrid-editor-load-failure-card">
                   <strong>
-                    {previewDelayed ? 'Still loading the video…' : editorLoadStatus === 'loading' ? 'Loading editor…' : 'Editor preview couldn’t load'}
+                    {editorLoadStatus === 'loading' ? 'Loading editor…' : 'Editor preview couldn’t load'}
                   </strong>
                   <span>
-                    {previewDelayed
-                      ? 'You can explore the editor below while the video loads.'
-                      : editorLoadStatus === 'loading'
+                    {editorLoadStatus === 'loading'
                       ? 'The page is still available while the editor reloads.'
                       : editorReloadFollowup
                         ? 'The editor is still unavailable. Please try again later.'
@@ -944,9 +937,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                     aria-disabled={editorLoadStatus === 'loading'}
                     onClick={retryEditorChunk}
                   >
-                    {previewDelayed ? 'Retry video' : 'Retry editor'}
+                    Retry editor
                   </button>
-                  {previewDelayed && <a href="#extend">Explore the editor ↓</a>}
                   {editorLoadStatus === 'failed' && editorRetryCount > 0 && (
                     <button
                       className="astrid-editor-load-reload"

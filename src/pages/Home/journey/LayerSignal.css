@@ -17,6 +17,9 @@
 .j-cable:not([data-incoming]) .j-incoming {
   opacity: 0;
 }
+.j-layer-wait {
+  display: none;
+}
 .j-cable-pulse,
 .j-layer-progress,
 .j-tool-original {
@@ -39,20 +42,29 @@
 }
 /* Put the lamp on the cable side of each layer name. Reserve a
    clear gutter on narrow phones, including 320px screens. */
+.j-stack:has(.j-cable[data-loop]) .j-layer-button {
+  /* Keep the cable on the outside rail. The socket follows the button. */
+  --inset: min(1.7%, 7px);
+  left: var(--inset);
+  width: calc(92% - var(--inset));
+}
 .j-stack:has(.j-cable[data-loop]) .j-layer-button span {
   justify-content: flex-start;
   font-size: clamp(9px, 2.67cqw, 14px);
-  gap: 5px;
+  gap: 6px;
   &::after { order: -1; }
 }
 .j-cable[data-loop] .j-outgoing circle:last-of-type {
+  /* Even at peak contact the ring must fit before the first letter. */
   r: 3.75px;
+  --socket-scale: 1.2;
+  --socket-stroke: 2.5;
 }
 @container illustration (width < 348px) {
   /* Make room for the label and its new left socket on narrow phones. */
   .j-stage .j-stack:has(.j-cable[data-loop]) .j-runtime {
-    left: calc(18% + 7px);
-    width: calc(75% - 7px);
+    left: calc(20% + 7px);
+    width: calc(73% - 7px);
   }
 }
 
@@ -127,9 +139,11 @@
       transition: opacity 65ms linear 465ms;
     }
   }
-  [data-live='true'] .j-stack[data-withdraw='false'] .j-layer-card,
-  .j-stack[data-withdraw='false']:has(.j-cable[data-direct='true']) .j-layer-card {
-    animation: j-unfold-example var(--unfold) linear var(--contact) both;
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+    [data-live='true'] .j-stack[data-withdraw='false'] .j-layer-card,
+    .j-stack[data-withdraw='false']:has(.j-cable[data-direct='true']) .j-layer-card {
+      animation: j-unfold-example var(--unfold) linear var(--contact) both;
+    }
   }
   .j-illustration[data-leaving='true'] .j-stack[data-withdraw] .j-layer-card,
   .j-illustration[data-leaving='true'] .j-stack .j-cable * {
@@ -174,38 +188,67 @@
       opacity: 0;
     }
   }
-  /* The first request unfolds a sheet. On subsequent phone requests,
-     leave the sheet and its dark aperture in place during the swap. */
-  .j-stage .j-stack:has(.j-cable[data-loop]) :is(.j-layer-scene, .j-layer-view:not([hidden])) {
-    clip-path: inset(0 round 5px);
-  }
-  .j-stage .j-stack:has(.j-cable[data-loop])[data-withdraw='true'] {
-    .j-layer-card {
-      scale: 1;
-      rotate: none;
-    }
-    .j-layer-card > .j-layer-media {
-      translate: none;
-      clip-path: none;
-    }
-    :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
-      translate: 0 -4px;
-      clip-path: inset(0 100% 0 0 round 5px);
-      transition: translate 115ms ease-in 115ms, clip-path 115ms ease-in 115ms;
-    }
-    .j-cable path:first-child {
-      transition-duration: 125ms;
-    }
-  }
-  .j-stage .j-stack[data-swap]:has(.j-cable[data-loop]:not([data-arriving]))[data-withdraw='false'] {
-    --j-connect: 45ms;
-    .j-layer-card {
+  /* A phone has a permanent monitor. Its heading identifies the next
+     request immediately, and only the artwork waits for the cable. */
+  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+    .j-stack .j-layer-title {
       animation: none;
     }
-    &:is([data-live='true'] *, :has(.j-cable[data-direct='true']))
-      :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
-      animation: j-load-example var(--unfold) var(--j-rise) var(--contact) backwards;
+    .j-stack :is(.j-layer-scene, .j-layer-view:not([hidden])) {
+      clip-path: inset(0 round 5px);
     }
+    .j-stage .j-stack[data-swap]:has(.j-cable:not([data-arriving])) {
+      --j-connect: 45ms;
+    }
+    .j-stack[data-withdraw='false']:is([data-live='true'] *, :has(.j-cable[data-direct='true'])) {
+      :is(.j-layer-scene, .j-layer-view:not([hidden])) {
+        animation: j-load-example var(--unfold) var(--j-rise) var(--contact) backwards;
+      }
+      .j-layer-wait {
+        display: flex;
+        position: absolute;
+        inset: 0;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        animation: j-wait-end 145ms ease-in calc(var(--contact) - 65ms) forwards;
+        span {
+          width: 5px;
+          height: 5px;
+          border-radius: 50%;
+          background: #ffba85;
+          opacity: 0.46;
+          animation: j-wait-dot 760ms ease-in-out 2;
+        }
+        span:nth-child(2) { animation-delay: 105ms; }
+        span:nth-child(3) { animation-delay: 210ms; }
+      }
+    }
+    .j-stage .j-stack[data-withdraw='true'] {
+      .j-layer-card {
+        scale: 1;
+        rotate: none;
+      }
+      .j-layer-card > .j-layer-media {
+        translate: none;
+        clip-path: none;
+      }
+      :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
+        translate: 0 -4px;
+        clip-path: inset(0 100% 0 0 round 5px);
+        transition: translate 115ms ease-in 115ms, clip-path 115ms ease-in 115ms;
+      }
+      .j-cable path:first-child {
+        transition-duration: 125ms;
+      }
+    }
+  }
+  @keyframes j-wait-dot {
+    40% { opacity: 0.96; translate: 0 -2px; }
+    80% { opacity: 0.46; translate: 0 0; }
+  }
+  @keyframes j-wait-end {
+    to { opacity: 0; visibility: hidden; }
   }
   @keyframes j-load-example {
     from {
@@ -270,9 +313,9 @@
       scale: 0;
     }
     26% {
-      scale: 1.65;
+      scale: var(--socket-scale, 1.65);
       stroke: #ffa34c;
-      stroke-width: 6;
+      stroke-width: var(--socket-stroke, 6);
       fill: #fff3d8;
     }
   }

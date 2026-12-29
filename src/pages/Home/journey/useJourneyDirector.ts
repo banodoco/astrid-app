@@ -302,6 +302,10 @@ export function useJourneyDirector(
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = isStackedLayout();
       page.toggleAttribute('data-brand-pinned', !phone && y >= pinAt);
+      // A deliberate reversal can interrupt the finish before we ever
+      // reach the heading. Return from the example already on screen.
+      // Measure real wheel travel, excluding our own glide and tiny jitter.
+      if (pull?.reversed(y, current.current - departure, height * 0.06)) departure = current.current;
       const visible = sectionAt(
         tops, y, window.innerHeight, phone, current.current, heroOverflow, snap, departure,
         pull?.active ? desktopStops : undefined,

@@ -146,8 +146,10 @@
   .j-agent,
   .j-runtime {
     transform: skewX(-18deg);
-    width: 73%;
-    left: 17%;
+    /* Match the compact plates in useJourneyPose. Keep the outer
+       edge in place while making room for the inset layer labels. */
+    width: 71%;
+    left: 19%;
     top: 64.65%;
     height: 13.5%;
     font-size: 10px;
@@ -158,8 +160,8 @@
   }
   .j-runtime {
     top: 81.5%;
-    width: 75%;
-    left: 18%;
+    width: 73%;
+    left: 20%;
     white-space: nowrap;
   }
   .j-agent span,
@@ -205,10 +207,6 @@
   .j-lookup {
     width: 65px;
     height: 106px;
-  }
-  .j-agent {
-    width: 73%;
-    left: 17%;
   }
   .j-finale a {
     scroll-margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));

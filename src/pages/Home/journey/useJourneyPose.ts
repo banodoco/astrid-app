@@ -34,7 +34,7 @@ export const desktopScene = {
 };
 
 function targets(section: Section, compact: boolean, height: number): Record<string, Pose> {
-  const player: Pose = compact ? [0.53, 0.15, 0.58, 0.39, 55] : [0.395, 0.174, 0.465, 0.37, 52];
+  const player: Pose = compact ? [0.54, 0.15, 0.56, 0.39, 55] : [0.395, 0.174, 0.465, 0.37, 52];
   if (section !== EXTEND) {
     // Fold the real plates behind the film. On the way back, they fan
     // out from inside the very same strip, even after a direction change.
@@ -59,11 +59,11 @@ function targets(section: Section, compact: boolean, height: number): Record<str
   }
   return {
     player,
-    inspector: compact ? [0.53, 0.34, 0.64, 0.24, 51] : [0.395, 0.366, 0.52, 0.2, 55],
-    timeline: compact ? [0.53, 0.53, 0.71, 0.29, 52] : [0.395, 0.525, 0.56, 0.26, 54],
+    inspector: compact ? [0.54, 0.34, 0.62, 0.24, 51] : [0.395, 0.366, 0.52, 0.2, 55],
+    timeline: compact ? [0.54, 0.53, 0.69, 0.29, 52] : [0.395, 0.525, 0.56, 0.26, 54],
     // This plate is the actual Agent chat surface. Its flat legend lives
     // above it so that type remains crisp even from the 52px launcher.
-    chat: compact ? [0.535, 0.714, 0.73, 0.135, 0] : [0.4, 0.675, 0.58, 0.104, 0],
+    chat: compact ? [0.545, 0.714, 0.71, 0.135, 0] : [0.4, 0.675, 0.58, 0.104, 0],
   };
 }
 

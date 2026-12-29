@@ -103,6 +103,58 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it('distinguishes a deliberate turn during the first glide from a small trackpad wobble', () => {
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    const { root, session } = setupDirector();
+    const anchors = [900, 1656, 2412, 3384];
+    const centers = [801, 1557, 2313];
+    chapterIds.forEach((id, i) => {
+      const section = root.current.querySelector('#' + id)!;
+      section.getBoundingClientRect = () => new DOMRect(0, anchors[i] - scrollY, 800, 900);
+      if (i === 3) return;
+      const note = document.createElement('div');
+      note.className = 'j-note';
+      note.getBoundingClientRect = () => new DOMRect(0, centers[i] + 300 - scrollY, 260, 300);
+      section.append(note);
+    });
+    document.body.append(root.current);
+    const scroll = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+    };
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => scroll(top!));
+    const wheelTo = (y: number) => {
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: y - scrollY }));
+      scroll(y);
+    };
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      advance(48);
+      wheelTo(108);
+      advance(180);
+      expect(view.result.current.section).toBe(GENERATE);
+      expect(scrollY).toBeGreaterThan(180);
+      expect(scrollY).toBeLessThan(700);
+      // The old departure was still the opening. Even returning to
+      // 37 px (one pixel past its exit margin) pulled us to 801 px.
+      wheelTo(37);
+      advance(900);
+      expect(view.result.current.section).toBe(1);
+      expect(scrollY).toBe(0);
+      wheelTo(108);
+      advance(32);
+      wheelTo(85);
+      advance(900);
+      expect(view.result.current.section).toBe(GENERATE);
+      expect(scrollY).toBe(801);
+    } finally {
+      view.unmount();
+      root.current.remove();
+    }
+  });
+
   it('skips examples across missed scroll frames in a diagonal trackpad flick', () => {
     vi.stubGlobal('scrollY', 1);
     vi.stubGlobal('innerWidth', 1728);

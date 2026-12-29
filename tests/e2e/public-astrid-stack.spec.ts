@@ -24,7 +24,7 @@ test('Edit lends its timeline to the stack and the request reaches the example b
         return timing && { start: timing.delay, end: timing.delay + Number(timing.duration) };
       };
       const chat = timing('.j-incoming path', 'j-plug-in');
-      const example = timing('.j-layer-card', 'j-unfold-example');
+      const example = timing('.j-layer-card', 'j-unfold-example') ?? timing('.j-layer-scene', 'j-load-example');
       const output = timing('.j-outgoing path', 'j-plug-in');
       if (chat && example && output) return { retained: score.isConnected, chat, example, output };
     }
@@ -47,7 +47,7 @@ test('Edit lends its timeline to the stack and the request reaches the example b
   await expect(site.locator('.j-stack')).toHaveCount(0);
 });
 
-test('returning to a pinned example restarts the wire before the sheet, even mid-reversal', async ({ page }) => {
+test('returning to a pinned example restarts the wire before the sheet, even mid-reversal', async ({ page, isMobile }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home?experience=app#extend', { waitUntil: 'domcontentloaded' });
   const site = page.locator('.astrid-public-site');
@@ -79,7 +79,7 @@ test('returning to a pinned example restarts the wire before the sheet, even mid
         retracted: Number.parseFloat(getComputedStyle(output).strokeDashoffset),
       };
     }, quick);
-    expect(start).toEqual({ retained: quick, hidden: true, retracted: 1 });
+    expect(start).toEqual({ retained: quick, hidden: !isMobile, retracted: 1 });
     await expect(wire).not.toHaveAttribute('data-routing');
   }
 });
@@ -163,6 +163,43 @@ test('every desktop audience change lands three fresh rings, even after returnin
   }
 });
 
+test('mobile shows the framed request and loading dots before the first cable lands', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Stacked layout');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#edit');
+  const site = page.locator('.astrid-public-site');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+  const start = await site.evaluate(async root => {
+    root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
+    const limit = performance.now() + 4000;
+    while (performance.now() < limit) {
+      await new Promise(requestAnimationFrame);
+      const frame = root.querySelector('.j-layer-card');
+      if (!frame) continue;
+      const wait = frame.querySelector('.j-layer-wait')!;
+      const box = frame.getBoundingClientRect();
+      const bounds = frame.parentElement!.getBoundingClientRect();
+      const dots = Array.from(wait.children).filter(el => el.getBoundingClientRect().width > 0);
+      return {
+        full: Math.abs(box.width - bounds.width) < 1 && Math.abs(box.height - bounds.height) < 1,
+        waiting: getComputedStyle(wait).visibility === 'visible' && Number(getComputedStyle(wait).opacity) > 0,
+        dots: dots.length,
+        title: frame.querySelector('.j-layer-title strong')?.textContent,
+      };
+    }
+    throw new Error('Missing layer card');
+  });
+  expect(start).toEqual({ full: true, waiting: true, dots: 3, title: 'Image to video' });
+  await expect(site.locator('.j-cable')).not.toHaveAttribute('data-routing');
+  await expect(site.locator('.j-layer-wait')).toBeHidden();
+  await expect(site.locator('.j-layer-media .j-nodes')).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await site.locator('#example-2').tap();
+  await expect(site.locator('.j-stack')).toHaveAttribute('data-layer', '2');
+  await expect(site.locator('.j-layer-wait')).toBeHidden();
+  await expect(site.locator('.j-layer-card')).toBeVisible();
+});
+
 test('mobile keeps the tool frame and both sides of the request loop when changing layers', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'Stacked layout');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -183,7 +220,7 @@ test('mobile keeps the tool frame and both sides of the request loop when changi
     };
     sample();
   });
-  for (const layer of [1, 2, 4]) {
+  for (const layer of [1, 2, 3, 4, 0]) {
     await stack.locator('#example-' + layer).tap();
     await expect(stack).toHaveAttribute('data-layer', String(layer));
     await expect(wire).not.toHaveAttribute('data-routing');
@@ -202,9 +239,11 @@ test('mobile keeps the tool frame and both sides of the request loop when changi
         right: Math.abs(socket('.j-incoming circle:last-of-type').x - frame.right),
         left: Math.abs(socket('.j-outgoing circle:first-of-type').x - frame.left),
         label: Math.abs(socket('.j-outgoing circle:last-of-type').y - label.top - label.height / 2),
+        gap: socket('.j-outgoing circle:last-of-type').x - socket('.j-outgoing polyline').x,
       };
     }, layer);
     expect(result.both).toBe(true);
+    expect(result.gap).toBeGreaterThan(11);
     expect(Math.max(result.right, result.left, result.label)).toBeLessThan(2);
   }
   expect(await card.evaluate(el => {

@@ -136,8 +136,11 @@ export function createChapterPull(page: HTMLElement, requestRead: () => void) {
     intent.target = target ?? y;
     if (intent.released) finish();
   }
+  function reversed(y: number, travel: number, margin: number) {
+    return !!intent && travel * intent.direction < 0 && (y - intent.start) * intent.direction >= margin;
+  }
   return {
-    wheel, moved, present, cancel,
+    wheel, moved, present, cancel, reversed,
     get active() {
       return !!intent || frame !== undefined;
     },

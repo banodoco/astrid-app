@@ -236,6 +236,13 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
             )}
           </div>
           <div className="j-layer-media" aria-hidden="true">
+            {!desktop && !d.reduced && (
+              <div className="j-layer-wait" key={signal}>
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
             <div className="j-layer-view" hidden={n !== 3}>
               {visitedWorld && <StructureView active={active && n === 3} />}
             </div>

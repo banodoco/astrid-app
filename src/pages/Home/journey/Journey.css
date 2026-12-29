@@ -276,7 +276,7 @@
     background-color: var(--j-paper);
   }
   .astrid-public-site[data-journey]:not([data-journey='1'])
-    :is(.j-eyebrow, .j-label[data-lit='true'], .j-finale a) {
+    :is(.j-eyebrow, .j-label[data-lit='true'], .j-finale a:not(.j-finale-demo)) {
     color: color-mix(in oklab, var(--j-accent), var(--j-bold) calc(var(--j-twilight) * 100%));
   }
   .astrid-public-site[data-journey]:not([data-journey='1'])

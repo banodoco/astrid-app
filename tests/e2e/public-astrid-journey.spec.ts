@@ -1176,8 +1176,15 @@ test('keyboard traversal reaches the conversation, minimizes it and returns home
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   expect(Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThan(2);
   await page.keyboard.press('Tab');
-  await expect(page.locator('#vision a')).toBeFocused();
+  const readVision = page.getByRole('link', { name: 'Read the full vision' });
+  await expect(readVision).toBeFocused();
   await expect(site).toHaveAttribute('data-journey', '5');
+  if (pocket) {
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Check out the live demo' })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(readVision).toBeFocused();
+  }
   await page.keyboard.press('Shift+Tab');
   await expect(header).toBeFocused();
   await expect(site).toHaveAttribute('data-journey', '4');
@@ -1867,7 +1874,9 @@ test('a settled edit and all five sources fit after rotating the phone both ways
   for (const viewport of [{ width: 844, height: 390 }, upright]) {
     await page.setViewportSize(viewport);
     await expect.poll(() => vision.evaluate((el) => el.clientHeight)).toBe(viewport.height);
-    await expect(vision.getByRole('link')).toBeInViewport({ ratio: 1 });
+    for (const name of ['Read the full vision', 'Check out the live demo']) {
+      await expect(vision.getByRole('link', { name })).toBeInViewport({ ratio: 1 });
+    }
     await expect(vision.getByRole('heading')).toBeInViewport({ ratio: 1 });
     await expect(root).toHaveAttribute('data-journey', '5');
   }
@@ -2614,6 +2623,14 @@ test('the last phone arrow releases into Vision and Back preserves the minimized
     .poll(() => page.locator('#vision').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
     .toBeLessThan(2);
   await expect.poll(() => page.evaluate(() => history.length)).toBe(count + 1);
+  const read = page.getByRole('link', { name: 'Read the full vision' });
+  const demo = page.getByRole('link', { name: 'Check out the live demo' });
+  await expect(read).toHaveAttribute('href', '/vision');
+  await expect(read.locator('span')).toHaveCSS('text-decoration-line', 'underline');
+  await expect(demo).toHaveAttribute('href', '/tools/video-editor');
+  // The sunset changes the text link, but the orange button needs dark ink throughout.
+  await expect(demo).toHaveCSS('color', 'rgb(36, 25, 14)');
+  await demo.click({ trial: true });
   await page.goBack();
   await expect(page).toHaveURL(/#edit$/);
   await expect(root).toHaveAttribute('data-journey', '4');

@@ -117,6 +117,11 @@
     view-transition-name: astrid-vision-label;
   }
   & .j-finale .j-eyebrow { margin-inline: auto; }
+  /* Settle above the incoming headline before its first line comes up. */
+  &[data-astrid-page-transition="vision"]::view-transition-group(astrid-vision-label) {
+    animation-duration: 390ms;
+    animation-timing-function: cubic-bezier(.36, 0, .18, 1);
+  }
   &::view-transition-group(astrid-vision-world) {
     animation-duration: 820ms;
     animation-timing-function: cubic-bezier(.53, .02, .22, 1);

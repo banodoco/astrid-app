@@ -510,7 +510,10 @@ test('returning from scrolled Vision reveals Home without mixing the two pages o
   const brand = page.getByRole('link', { name: 'Astrid home', exact: true });
   await expect(brand.locator('img')).toBeInViewport();
   await brand.evaluate((link) => (link as HTMLElement).click());
-  await expect(page.locator('.astrid-vision')).toHaveCount(0);
+  // Keep the globe connected across trips without leaving Vision visible or focusable.
+  await expect(page.locator('.astrid-vision')).toHaveAttribute('inert');
+  await expect(page.locator('.astrid-vision')).toHaveAttribute('hidden');
+  await expect(page.locator('.astrid-vision')).toBeHidden();
   await expect(html).not.toHaveAttribute('data-astrid-page-transition');
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   expect(await page.evaluate(() => window.scrollY)).toBe(0);

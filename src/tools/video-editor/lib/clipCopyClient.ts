@@ -182,7 +182,12 @@ function parseResult(value: unknown, selection: ClipCopySelection): ClipCopyResu
     // The status is the server's to report; the App only checks the declaration is intact and
     // names this clip, never derives currentness from the identity or the bound revision.
     if (!isDeclaredClipCopy(copy.managed_copy) || !(CLIP_COPY_STATUSES as readonly unknown[]).includes(copy.copy_status)
-      || copy.managed_copy.copyBinding.clip !== data.clip) {
+      || copy.managed_copy.copyBinding.clip !== data.clip
+      // The declaration must describe this very copy: the task and attempt that rendered it and
+      // the media type of the output it declares. A declaration lent from another render is refused.
+      || copy.managed_copy.copyBinding.task_id !== copy.task_id
+      || copy.managed_copy.copyBinding.attempt_id !== copy.attempt_id
+      || copy.managed_copy.media_type !== copy.outputs.clip_copy.media_type) {
       throw new Error('Clip preview carries no declared approved copy for this clip. Check the render again.');
     }
   }

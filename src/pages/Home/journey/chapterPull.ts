@@ -1,10 +1,16 @@
+import { entryLine } from './journeyMotion';
 import { isStackedLayout } from '../publicAstridLayout';
 
 // Only finish an approach to a reading position. A wheel step away from
 // centre must always escape, even when it sits inside the same radius.
-export function chapterPullDistance(start: number, y: number, offset: number, height: number) {
+export function chapterPullDistance(start: number, y: number, offset: number, height: number, finale = false) {
   const distance = Math.abs(offset);
-  if (distance < 1 || distance > Math.min(480, height * 0.42)) return 0;
+  // Vision is a whole sheet rising into view. Once it owns the scene,
+  // carry a downward approach to its leading edge. A turn back toward
+  // the editor, or scrolling within an oversized sheet, remains native.
+  const closing = finale && offset > 0 && y > start;
+  const reach = closing ? height * entryLine(5, false) : Math.min(480, height * 0.42);
+  if (distance < 1 || distance > reach) return 0;
   if (Math.abs(y - start) < 3) return 0;
   if ((y - start) * offset > 0) return offset;
   // A trackpad can coast a few pixels past the centre. Correct a small
@@ -40,9 +46,10 @@ export function createChapterPull(page: HTMLElement) {
       offsets.push(box.top + (box.height - height) / 2);
     }
     const finale = page.querySelector('.j-finale')?.getBoundingClientRect();
-    if (finale?.height) offsets.push(Math.min(finale.top, document.documentElement.scrollHeight - height - y));
+    const closing = finale?.height ? Math.min(finale.top, document.documentElement.scrollHeight - height - y) : undefined;
+    if (closing !== undefined) offsets.push(closing);
     for (const offset of offsets.sort((a, b) => Math.abs(a) - Math.abs(b))) {
-      const dy = chapterPullDistance(gesture.start, y, offset, height);
+      const dy = chapterPullDistance(gesture.start, y, offset, height, offset === closing);
       if (!dy) continue;
       intent = undefined;
       // Hand native travel to a Hermite curve with a matching first
@@ -97,7 +104,12 @@ export function createChapterPull(page: HTMLElement) {
       intent.y = y;
     }
     const advanced = (y - intent.start) * intent.direction > 0;
-    timer = advanced ? window.setTimeout(finish, 34) : window.setTimeout(cancel, 800);
+    // WebKit can deliver the first scroll more than a second after
+    // wheel when the compositor is busy. This is only an expiry for
+    // unconsumed input. A scroll immediately switches to the short
+    // release, and new input cancels both. Check the actual position
+    // on expiry too, in case the scroll event itself is still queued.
+    timer = window.setTimeout(finish, advanced ? 34 : 1600);
   }
   function wheel(event: WheelEvent, previousY: number) {
     const direction = Math.sign(event.deltaY);

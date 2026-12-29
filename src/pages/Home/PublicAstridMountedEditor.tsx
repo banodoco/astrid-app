@@ -22,6 +22,7 @@ export interface PublicAstridMountedEditorProps {
   example: PublicAstridExampleBundle;
   audience: 'app' | 'agent';
   timelineRowHeight?: number;
+  filmLoader?: ReactNode;
   attempt: number;
   active?: boolean;
   transportOutlet: HTMLDivElement | null;
@@ -105,6 +106,7 @@ export function PublicAstridMountedEditor({
   example,
   audience,
   timelineRowHeight = 52,
+  filmLoader,
   attempt,
   active = true,
   transportOutlet,
@@ -155,6 +157,7 @@ export function PublicAstridMountedEditor({
       <PublicAstridPlaybackCoordinator audience={audience} active={active && section === 1} previewRef={previewRef} />
       <PublicAstridEditorFrame
         appView={appView}
+        filmLoader={filmLoader}
         playerRef={playerRef}
         preview={<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />}
       >

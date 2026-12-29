@@ -25,7 +25,7 @@ describe('the last part of a desktop wheel gesture', () => {
     const pull = createChapterPull(page);
     try {
       pull.wheel(new WheelEvent('wheel', { deltaY: 689 }), 0);
-      vi.advanceTimersByTime(330);
+      vi.advanceTimersByTime(1150);
       vi.stubGlobal('scrollY', 578);
       pull.moved();
       vi.advanceTimersByTime(25);
@@ -56,6 +56,14 @@ describe('the last part of a desktop wheel gesture', () => {
     expect(chapterPullDistance(120, 510, 345, 900)).toBe(345);
     expect(chapterPullDistance(1570, 1150, -315, 900)).toBe(-315);
     expect(chapterPullDistance(680, 680, 60, 900)).toBe(0);
+  });
+
+  it('carries a partial approach to Vision all the way to its edge without trapping the return', () => {
+    expect(chapterPullDistance(2412, 2872, 512, 900)).toBe(0);
+    expect(chapterPullDistance(2412, 2872, 512, 900, true)).toBe(512);
+    expect(chapterPullDistance(2412, 2772, 612, 900, true)).toBe(0);
+    expect(chapterPullDistance(3384, 3264, 120, 900, true)).toBe(0);
+    expect(chapterPullDistance(3384, 3450, -66, 900, true)).toBe(0);
   });
 
   it('can catch a slight overshoot, but never pulls a departing reader back', () => {

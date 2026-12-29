@@ -11,6 +11,11 @@
   .j-stage .j-illustration {
     animation: j-reverse-ready 0s 720ms forwards;
   }
+  /* The score starts to open before the stack or gallery. It can fold
+     back into the film as soon as its leading edge becomes visible. */
+  .j-stage .j-illustration:has(.j-edit) {
+    animation-delay: 510ms;
+  }
   @keyframes j-reverse-ready {
     to {
       --j-reopen: ready;
@@ -212,18 +217,25 @@
     --wipe: var(--close);
     clip-path: var(--closed);
   }
-  /* A second swipe can arrive during the tray's entrance delay. Open
-     its actual apertures before the first lift, then close only when
-     the last one is empty, even if the editor needed another frame. */
-  .j-stage[data-splice='edit']:has(.j-source-prints[data-ready]) .j-lakes:has(.j-image:not([data-departed])) {
+  /* Hold the open tray through the first measurement. Closing it while
+     looking for the receiving row flashes the score before the lift. */
+  .j-stage[data-splice='edit']:has(.j-source-prints:not([data-skipped])) .j-lakes:has(.j-image:not([data-departed])) {
     --wipe: 130ms var(--j-rise);
     clip-path: inset(0 round 14px);
   }
-  .j-stage[data-splice] .j-illustration[data-leaving] .j-rhythm {
+  .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-rhythm {
     translate: none;
     scale: none;
     clip-path: none;
     transition: --j-phase var(--j-duration) steps(4);
+  }
+  /* On Extend → Edit → Generate the score may still be rising from
+     behind the film. Let that move finish under the incoming tray. */
+  .j-stage[data-splice='generate'] .j-illustration[data-leaving] .j-rhythm {
+    --move: 480ms var(--j-ease);
+    translate: 0 0;
+    scale: 1;
+    clip-path: inset(-120px round 14px);
   }
   .j-stage[data-splice='edit'] .j-edit .j-caption {
     --wait: 1060ms;

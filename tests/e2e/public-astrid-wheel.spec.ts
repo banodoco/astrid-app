@@ -68,7 +68,14 @@ test('desktop release eases the end of a wheel gesture toward a chapter without 
   const vision = await page.locator('#vision').evaluate(el =>
     Math.min(scrollY + el.getBoundingClientRect().top, document.documentElement.scrollHeight - innerHeight),
   );
-  await moveTo(vision - 270);
+  // The text can already be in the scene with over half a screen left.
+  await moveTo(vision - 512);
+  await waitForPosition(vision);
+  await page.mouse.wheel(0, -120);
+  await waitForPosition(vision - 120);
+  await page.waitForTimeout(500);
+  expect(Math.abs(await position() - (vision - 120))).toBeLessThanOrEqual(1);
+  await moveTo(vision - 80);
   await waitForPosition(vision);
   await moveTo(centers[1] + 250);
   await waitForPosition(centers[1]);

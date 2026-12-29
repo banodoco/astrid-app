@@ -208,6 +208,7 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
           reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
           tick: snapshot.tick,
           quiet: quiet ?? undefined,
+          preserveMoonDetail: snapshot.journeyFocus > 0,
         };
         if (background) background.paint(input);
         else {

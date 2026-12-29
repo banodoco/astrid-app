@@ -13,6 +13,7 @@ import './PublicAstridShell.css';
 import { chapterIds, sceneFor } from './journey/journeyMotion';
 import { GENERATE, JourneyContext } from './journey/JourneyContext';
 import { useJourneyDirector } from './journey/useJourneyDirector';
+import { PendingEditor } from './journey/PendingEditor';
 import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
 import { unreadLabel, useOpeningInbox } from './journey/JourneyMessenger';
 import { desktopScene, useJourneyPose } from './journey/useJourneyPose';
@@ -633,24 +634,28 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return () => window.clearTimeout(timer);
   }, [visualActive]);
 
-  // The home boot layer lifts without a fade. Even an inline WebP can
-  // miss that paint, exposing an empty monitor for one refresh. Decode
-  // just the opening still alongside the editor, never wait on the film.
+  // The poster is in the first render. Give its inline bytes a head start
+  // without holding the page, or waiting for the editor or the movie.
   useLayoutEffect(() => {
-    const stage = editorStageRef.current;
-    if (!stage || !atHero || !appView || !visualActive || !document.getElementById('boot')) return;
+    if (!atHero || !appView || !visualActive) return;
     const poster = new Image();
-    if (!poster.decode) return;
-    stage.setAttribute('data-boot-hold', '');
-    const release = () => {
-      window.clearTimeout(deadline);
-      stage.removeAttribute('data-boot-hold');
-    };
-    const deadline = window.setTimeout(release, 180);
+    poster.decoding = 'sync';
     poster.src = ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.posterUrl;
-    void poster.decode().then(release, release);
-    return release;
+    void poster.decode?.().catch(() => undefined);
   }, [appView, atHero, visualActive]);
+
+  // Keep the small loading mark inside the monitor and skip the image
+  // request entirely on a fast decode. It cannot cover another chapter.
+  const waitingForFilm = atHero && appView && visualActive && !readiness.mediaReady && readiness.phase !== 'error';
+  const [delayedFilm, setDelayedFilm] = useState(false);
+  useEffect(() => {
+    if (!waitingForFilm) {
+      setDelayedFilm(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDelayedFilm(true), 450);
+    return () => window.clearTimeout(timer);
+  }, [waitingForFilm]);
 
   // Before callouts mount, size the preview for readiness. Once revealed, their stage pass owns it.
   usePublicAstridPlayerHeight(editorStageRef, visualActive && !editorRevealed);
@@ -743,7 +748,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return () => document.removeEventListener('click', onDocumentClick);
   }, [visualActive]);
 
-  const openingFrame = atHero && appView ? <PublicAstridEditorFrame appView /> : null;
+  const filmLoader = waitingForFilm && delayedFilm && <MinkCircle reducedMotion={prefersReducedMotion} size={44} />;
+  const openingFrame = atHero && appView ? <PublicAstridEditorFrame appView filmLoader={filmLoader} /> : null;
   const openVerifiedResult = () => {
     updateState({ audience: 'app' });
   };
@@ -811,10 +817,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 onClick={playSkyDay}
               >
                 {minkPose === 'focus' && <span className="astrid-brand-mink-psychic" aria-hidden="true" />}
-                <span
-                  className="astrid-brand-mink-frame"
-                  data-boot-mink-target={directEntry && visualActive && !window.location.hash ? '' : undefined}
-                >
+                <span className="astrid-brand-mink-frame">
                   <img className="astrid-brand-mink" src={minkSrc} alt="" />
                   {minkPose === 'profile' && <img className="astrid-brand-mink astrid-brand-mink-glint" src="/astrid-mink-glint.png" alt="" />}
                 </span>
@@ -918,6 +921,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 <LazyPublicAstridMountedEditor
                   audience={state.audience}
                   timelineRowHeight={timelineRowHeight}
+                  filmLoader={filmLoader}
                   attempt={editorAttempt}
                   active={visualActive}
                   transportOutlet={transportOutlet}
@@ -1019,7 +1023,9 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               />
             )}
           </div>
-          <JourneyStage director={journey} />
+          <JourneyStage director={journey}>
+            {!journeyReady && journey.section !== 1 && <PendingEditor section={journey.section} />}
+          </JourneyStage>
         </section>
         {atHero && (
           <a

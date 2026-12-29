@@ -172,34 +172,18 @@ afterEach(() => {
 });
 
 describe('public Site lifecycle and navigation ownership', () => {
-  it.each(['decoded', 'failed', 'stalled'])('bounds the first-paint hold when the inline poster is %s', async (outcome) => {
-    const boot = document.createElement('div');
-    boot.id = 'boot';
-    document.body.append(boot);
-    let resolve!: () => void;
-    let reject!: () => void;
-    const pending = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+  it('shows the homepage without holding startup for the poster or video', async () => {
     const BrowserImage = window.Image;
     vi.stubGlobal('Image', function Image() {
       const image = new BrowserImage();
-      image.decode = () => pending;
+      image.decode = () => new Promise<void>(() => {});
       return image;
     });
-    try {
-      previewLoad.decoded = false;
-      render(<PublicAstridSite />);
-      const stage = document.querySelector('.astrid-editor-stage')!;
-      expect(stage).toHaveAttribute('data-boot-hold');
-      await act(async () => {
-        if (outcome === 'decoded') resolve();
-        else if (outcome === 'failed') reject();
-        else await vi.advanceTimersByTimeAsync(200);
-      });
-      expect(stage).not.toHaveAttribute('data-boot-hold');
-      expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
-    } finally {
-      boot.remove();
-    }
+    previewLoad.decoded = false;
+    render(<PublicAstridSite />);
+    expect(screen.getByRole('button', { name: 'Watch a day go by' })).toBeVisible();
+    expect(document.querySelector('[data-boot-hold], [data-boot-mink-target]')).toBeNull();
+    expect(document.querySelector('.astrid-editor-stage')).toHaveAttribute('data-astrid-media-ready', 'false');
   });
 
   it('lets keyboard focus skip the opening notes without replaying on blur or an audience round trip', async () => {

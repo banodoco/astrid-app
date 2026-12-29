@@ -20,7 +20,10 @@ export function publicAstridSkyLayerKey(input: FrameInput, layer: PublicAstridSk
   if (layer === 'stars' && !state.stars) return `empty|${input.columns}|${input.rows}`;
   const footprint = [input.columns, input.rows, state.body, skyBodyVisible(input), state.progress, state.altitude, input.path, input.size, input.lift, state.body === 'moon' ? input.moonScale : 1];
   const common = [...footprint, state.night, input.reveal ?? 1, input.intensity > 0];
-  if (layer === 'sky') return [...common, input.intensity, state.body === 'moon' ? input.phase : 0].join('|');
+  if (layer === 'sky') {
+    const moon = state.body === 'moon';
+    return [...common, input.intensity, moon ? input.phase : 0, moon && !!input.preserveMoonDetail].join('|');
+  }
   const ambient = [...common, state.clouds, state.hours, input.showEnvironment !== false];
   return (layer === 'stars' ? [...ambient, state.stars, input.tick ?? 0] : ambient).join('|');
 }

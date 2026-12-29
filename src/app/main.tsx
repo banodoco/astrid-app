@@ -39,14 +39,18 @@ async function main(): Promise<void> {
   }
 
   const owner = classifyBrowserEntry(new URL(window.location.href));
+  const boot = document.getElementById('boot');
   if (owner === 'public') {
+    // The site paints immediately. The in-app startup animation belongs
+    // only to a workspace that is waiting for its runtime.
+    boot?.remove();
     const { renderPublicEntry } = await import('@/app/publicBootstrap.tsx');
     clearPreloadReloadAfterRender(rootElement);
     renderPublicEntry(rootElement);
-    releaseBootLayerWhenReady(rootElement);
     return;
   }
 
+  boot?.removeAttribute('hidden');
   await startApp(rootElement);
 }
 

@@ -67,6 +67,24 @@ function targets(section: Section, compact: boolean, height: number): Record<str
   };
 }
 
+// A slow editor download can outlive several chapters. The lightweight
+// strip and the interactive surfaces must agree on every landing point.
+export function journeyScene(frame: HTMLElement, section: Section, compact: boolean) {
+  const stageWidth = frame.offsetWidth,
+    stageHeight = frame.offsetHeight;
+  // Use the same footprint for the hidden preview on the way out and
+  // back, including a direct link to a later chapter or a rotation.
+  const style = frame.firstElementChild ? getComputedStyle(frame.firstElementChild) : null;
+  const stackWidth =
+    stageWidth * (parseFloat(style?.getPropertyValue('--j-stack-width') ?? '') / 100 || 1);
+  const stackHeight =
+    stageHeight * (parseFloat(style?.getPropertyValue('--j-stack-height') ?? '') / 100 || 1);
+  const width = section === EXTEND ? stackWidth : stageWidth;
+  const height = section === EXTEND ? stackHeight : stageHeight;
+  const poses = targets(section, compact, height);
+  return { stageWidth, stageHeight, stackWidth, stackHeight, width, height, poses };
+}
+
 // Match the editor's row height to its projected width. Otherwise even a
 // circular subject becomes an oval in the strip. The host reserves 58px
 // for the ruler, borders and space under the video and music tracks.
@@ -162,6 +180,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
   // Keep the film's native pixels from Edit through Extend. Replacing
   // the tracks here would re-crop every poster before the first tilt.
   const activeHeight = section === GENERATE ? rows.sources : section === 1 ? 52 : rows.edit;
+  const lateMount = useRef(false);
   const lastStrip = useRef<StripBox>();
   const fitRows = useRef<() => void>();
 
@@ -174,6 +193,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
   useLayoutEffect(() => {
     const host = grid.current;
     if (!host || !active) {
+      lateMount.current = true;
       lastStrip.current = undefined;
       return;
     }
@@ -191,6 +211,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       setRows((old) => (old.sources === sources && old.edit === edit ? old : { sources, edit }));
     }
     if (section === 1) {
+      lateMount.current = false;
       // Measure the destination while the hero still owns its 52px rows.
       // A late fit here used to cancel the very first transition as if
       // the visitor had rotated the phone in the middle of the move.
@@ -225,18 +246,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       const compact = isStackedLayout();
       const origin = relativeOffset(assembly, host);
       const box = relativeOffset(frame, host);
-      const stageWidth = frame.offsetWidth,
-        stageHeight = frame.offsetHeight;
-      // Use the same footprint for the hidden preview on the way out and
-      // back, including a direct link to a later chapter or a rotation.
-      const style = frame.firstElementChild ? getComputedStyle(frame.firstElementChild) : null;
-      const stackWidth =
-        stageWidth * (parseFloat(style?.getPropertyValue('--j-stack-width') ?? '') / 100 || 1);
-      const stackHeight =
-        stageHeight * (parseFloat(style?.getPropertyValue('--j-stack-height') ?? '') / 100 || 1);
-      const width = section === EXTEND ? stackWidth : stageWidth;
-      const height = section === EXTEND ? stackHeight : stageHeight;
-      const poses = targets(section, compact, height);
+      const { stageWidth, stageHeight, stackWidth, stackHeight, width, height, poses } =
+        journeyScene(frame, section, compact);
       // Measure every surface before touching any styles. Alternating these
       // reads with writes forces layout in the middle of the panel transition.
       const positions: [HTMLElement, string][] = [];
@@ -318,7 +329,10 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       // Fit that second change immediately too. A chapter change gets a new
       // observer, so its first pose still animates.
       const top = frame.offsetTop;
-      if (previous && (previous.top !== top || previous.stripHeight !== stripHeight || !sameSize())) {
+      // A late download replaces an already positioned strip. Never
+      // start that replacement at the opening editor's coordinates.
+      if (lateMount.current || (previous && (previous.top !== top || previous.stripHeight !== stripHeight || !sameSize()))) {
+        lateMount.current = false;
         host.dataset.journeyRefit = '';
         cancelAnimationFrame(refit);
         refit = requestAnimationFrame(() => {

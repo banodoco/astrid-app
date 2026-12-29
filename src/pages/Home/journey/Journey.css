@@ -641,6 +641,17 @@
   .astrid-editor-tilt {
   opacity: 1;
 }
+/* The mark sits on the monitor's bezel layer. It never changes the
+   poster's dimensions or blocks playback while the film buffers. */
+.astrid-player-surface > [data-astrid-mink-circle] {
+  position: absolute;
+  top: 7%;
+  right: 5%;
+  z-index: 21;
+  width: clamp(30px, 9%, 52px);
+  height: auto;
+  pointer-events: none;
+}
 /* Extend has its own lake poster and Amber orbit. Neither depends on the
    opening film decoding, so keep its fallback inside the hero player. */
 [data-journey='1'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface > div::after,

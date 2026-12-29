@@ -558,6 +558,9 @@ export interface PublicAstridSkyRenderInput {
   showEnvironment?: boolean;
   /** Per pixel, how far to quiet the sky behind the page's text: 0 (not at all) to QUIET_LEVELS. */
   quiet?: Uint8Array;
+  /** Keep the moon intact when the final headline is centred on it.
+   * Stars and clouds still soften behind the words. */
+  preserveMoonDetail?: boolean;
   /** The moon's size relative to the sun's (1 = the same, as in the real sky). */
   moonScale?: number;
 }
@@ -1019,7 +1022,7 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
       const { featureQuiet, featureSize } = cache;
       featureQuiet.fill(0);
       featureSize.fill(0);
-      if (input.quiet) {
+      if (input.quiet && !input.preserveMoonDetail) {
         for (let y = y0; y < y1; y++) {
           const ty = y - centreY + offset;
           if (ty < 0 || ty >= texture.size) continue;

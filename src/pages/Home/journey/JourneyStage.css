@@ -119,7 +119,7 @@
    lazy editor and its timeline stylesheet may still be loading. The same
    shoreline appears in the tray and its Source cell if a poster fails. */
 .astrid-public-site[data-journey] {
-  & :is(.j-shot[data-shot='1'], [data-action-id='lake-01']) {
+  & :is(.j-shot[data-shot='1'], [data-action-id='lake-01'], .j-pending-editor [data-plate='player']) {
     --j-shot: url('/astrid/journey/lake-01-wide.webp');
     --j-lake-preview: url('./lake-previews/01.webp?inline');
   }

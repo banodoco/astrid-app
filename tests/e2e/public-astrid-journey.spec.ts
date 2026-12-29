@@ -885,6 +885,9 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   await go(page, 'generate', 2);
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '0');
   const offset = () => page.locator('.j-inbox').evaluate((el) => el.getBoundingClientRect().top);
+  // The messenger glides to its generation position after the chapter
+  // changes. Compare the same resting position before and after the films.
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
   const beforeVideo = await offset();
   await expect(page.locator('.j-shot video')).toHaveCount(0);
   const track = page.locator('.j-render-track');

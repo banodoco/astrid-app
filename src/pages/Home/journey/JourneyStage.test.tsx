@@ -951,6 +951,93 @@ describe('changing illustrations', () => {
     expect(view.container.querySelector('.j-source-prints')).toBeNull();
   });
 
+  it('passes over a folded gallery but keeps the score as soon as its edge opens', () => {
+    const view = render(<JourneyStage director={frame(1)} />);
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
+    view.rerender(<JourneyStage director={frame(EDIT)} />);
+    expect(view.container.querySelector('.j-tray, .j-source-prints, [data-splice]')).toBeNull();
+    const score = view.container.querySelector('.j-rhythm')!;
+    const type = 'AnimationEvent' in window ? 'animationend' : 'webkitAnimationEnd';
+    const opened = new Event(type, { bubbles: true });
+    Object.defineProperty(opened, 'animationName', { value: 'j-reverse-ready' });
+    fireEvent(score.closest('.j-illustration')!, opened);
+    view.rerender(<JourneyStage director={frame(EXTEND)} />);
+    expect(view.container.querySelector('[data-fan] [inert] .j-rhythm')).toBe(score);
+    expect(view.container.querySelector('.j-edit-actors')).toBeNull();
+  });
+
+  it('passes the current illustration through a third chapter without reviving an older one', () => {
+    const view = render(<JourneyStage director={frame(GENERATE, { settled: true })} />);
+    view.rerender(<JourneyStage director={frame(EDIT)} />);
+    const score = view.container.querySelector('.j-rhythm');
+    expect(view.container.querySelector('.j-source-prints')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(620));
+    view.rerender(<JourneyStage director={frame(EXTEND)} />);
+    expect(view.container.querySelector('[data-fan] [inert] .j-rhythm')).toBe(score);
+    expect(view.container.querySelector('.j-tray, .j-source-prints')).toBeNull();
+    const stack = view.container.querySelector('.j-stack');
+    act(() => vi.advanceTimersByTime(250));
+    view.rerender(<JourneyStage director={frame(EDIT)} />);
+    expect(view.container.querySelector('[data-fan] [inert] .j-stack')).toBe(stack);
+    expect(view.container.querySelector('[data-leaving=false] .j-rhythm')).toBe(score);
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
+    expect(view.container.querySelector('.j-stack, .j-source-prints')).toBeNull();
+    expect(view.container.querySelector('[data-splice=generate] [inert] .j-rhythm')).toBe(score);
+    act(() => vi.advanceTimersByTime(poseDuration));
+    expect(view.container.querySelector('.j-rhythm, [inert], [data-splice]')).toBeNull();
+    expect(view.container.querySelectorAll('.j-tray')).toHaveLength(1);
+  });
+
+  it('lands the same moving prints in the real row when the pending editor retires', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 20, 84, 36));
+    const shots = [1, 2, 3, 4, 5].map((n) => <i key={n} data-action-id={'lake-0' + n} />);
+    const stage = (d: Director, pending: boolean) => (
+      <div className="astrid-public-site">
+        <div className="astrid-timeline-surface">{shots}</div>
+        <JourneyStage director={d}>
+          {pending && <div className="j-pending-timeline">{shots}</div>}
+        </JourneyStage>
+      </div>
+    );
+    const view = render(stage(frame(GENERATE, { settled: true }), true));
+    view.rerender(stage(frame(EDIT), true));
+    act(() => vi.advanceTimersByTime(430));
+    const print = view.container.querySelector('[data-print="1"]');
+    expect(print).toHaveAttribute('data-flying');
+    expect(view.container.querySelectorAll('.j-pending-timeline [data-awaiting-print]')).toHaveLength(5);
+    view.rerender(stage(frame(EDIT), false));
+    act(() => vi.advanceTimersByTime(50));
+    expect(view.container.querySelector('[data-print="1"]')).toBe(print);
+    expect(view.container.querySelectorAll('.astrid-timeline-surface [data-awaiting-print]')).toHaveLength(5);
+    act(() => vi.advanceTimersByTime(440));
+    expect(print).not.toHaveAttribute('data-flying');
+    expect(view.container.querySelectorAll('[data-awaiting-print]')).toHaveLength(4);
+    view.rerender(stage(frame(EXTEND), false));
+    expect(view.container.querySelector('[data-awaiting-print], [data-source-arrival]')).toBeNull();
+  });
+
+  it('does not reopen the gallery when the receiving row arrives after the launch window', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 20, 84, 36));
+    const stage = (d: Director, loaded = false) => (
+      <div className="astrid-public-site">
+        <JourneyStage director={d} />
+        {loaded && (
+          <div className="astrid-timeline-surface">
+            {[1, 2, 3, 4, 5].map((n) => <i key={n} data-action-id={'lake-0' + n} />)}
+          </div>
+        )}
+      </div>
+    );
+    const view = render(stage(frame(GENERATE, { settled: true })));
+    view.rerender(stage(frame(EDIT)));
+    act(() => vi.advanceTimersByTime(670));
+    view.rerender(stage(frame(EDIT), true));
+    act(() => vi.advanceTimersByTime(250));
+    expect(view.container.querySelector('.j-source-prints')).toHaveAttribute('data-skipped');
+    expect(view.container.querySelector('.j-source-prints')).not.toHaveAttribute('data-ready');
+    expect(view.container.querySelector('[data-awaiting-print], [data-departed]')).toBeNull();
+  });
+
   it('folds the same tray closed but stops its player on the first frame', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AudioLines, Check, MousePointer2 } from 'lucide-react';
 import { type Countdown, captionDelay, poseDuration, runCountdown } from './journeyMotion';
 import { LayerStack } from './LayerStack';
@@ -225,16 +225,29 @@ function SourceHandoff() {
   );
 }
 
-export const JourneyStage = memo(function JourneyStage({ director: d }: { director: Director }) {
-  const [last, remember] = useState<Director>();
-  const [partner, keepPartner] = useState<Director>();
+export const JourneyStage = memo(function JourneyStage({
+  director: d,
+  children,
+}: {
+  director: Director;
+  children?: ReactNode;
+}) {
+  const [front, show] = useState(d);
+  const [back, retain] = useState<Director>();
+  const [opened, markOpened] = useState(false);
   const [still] = useState(createLakeStills);
   const animate = d.active && !d.paused && !d.reduced;
   // One key across Extend and Vision. The browser moves the intact
   // illustration off the page and can return with the same actors.
   const scene = Math.min(4, d.section);
-  const inPair = !partner || scene === last?.section || scene === partner.section;
-  const outgoing = animate && inPair ? (last?.section === scene ? partner : last) : undefined;
+  // Pass the panel that is actually on screen to the next chapter. When
+  // a third chapter interrupts a pair, only the older panel retires.
+  // A tray still folded into the opening can go straight back home, but
+  // shouldn't pop open over Edit just to supply five departing pictures.
+  const turning = Math.min(4, front.section) !== scene;
+  const canFold = front.settled || opened || (front.section === GENERATE && scene === 1);
+  const previous = canFold && front.section !== 1 && front.section !== 5 ? front : undefined;
+  const outgoing = animate ? (turning ? previous : back) : undefined;
   const fan =
     (outgoing?.section === EDIT && scene === EXTEND) ||
     (outgoing?.section === EXTEND && scene === EDIT);
@@ -245,35 +258,40 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
         ? 'generate'
         : undefined;
   useEffect(() => {
-    if (!outgoing) {
-      // The tray is already visible while its first still develops.
-      // An early scroll into Edit can pick up those same five frames.
-      remember(animate && d.section !== 5 && (d.settled || d.section === GENERATE) ? d : undefined);
-      keepPartner(undefined);
-      return;
-    }
-    // Keep both illustrations keyed so the plates and score can turn
-    // around wherever the scroll caught them.
-    if ((splice || fan) && !partner) keepPartner(d);
-  }, [animate, d, outgoing, partner, splice, fan]);
+    show(d);
+    retain(outgoing);
+    // Both sides of a splice or fan are visible from the first paint.
+    // Other entrances become reversible on the CSS opening cue.
+    if (turning) markOpened(!!splice || fan);
+  }, [d, outgoing, turning, splice, fan]);
   useEffect(() => {
     if (!outgoing) return;
     const timer = window.setTimeout(
-      () => {
-        remember(undefined);
-        keepPartner(undefined);
-      },
+      () => retain(undefined),
       splice === 'edit' ? spliceDuration : fan || splice ? poseDuration : 720,
     );
     return () => clearTimeout(timer);
   }, [outgoing, splice, fan]);
   return (
-    <div className="j-stage" aria-hidden={d.section !== EXTEND} data-splice={splice} data-fan={fan || undefined}>
+    <div
+      className="j-stage"
+      aria-hidden={d.section !== EXTEND}
+      data-splice={splice}
+      data-fan={fan || undefined}
+      onAnimationEnd={(event) => {
+        if (
+          event.animationName === 'j-reverse-ready' &&
+          event.target instanceof HTMLElement &&
+          event.target.matches('.j-illustration[data-leaving=false]')
+        ) markOpened(true);
+      }}
+    >
       {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving fan={fan} />}
       {d.section !== 1 && <Illustration key={scene} d={d} still={still} />}
       {/* Only import shots into Edit. Returning clears the lane without
           flying finished pictures over a fresh diffusion. */}
       {splice === 'edit' && <SourceHandoff />}
+      {children}
     </div>
   );
 });

@@ -171,9 +171,11 @@ export function useSourceHandoff() {
     const mounted = performance.now();
     let firstPaint: number | undefined;
     let rate = 1;
+    delete host.dataset.skipped;
     function release() {
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', release);
+      host?.setAttribute('data-skipped', '');
       host?.removeAttribute('data-ready');
       for (const image of images) image?.removeAttribute('data-departed');
       for (const cell of cells) {
@@ -182,12 +184,18 @@ export function useSourceHandoff() {
       }
     }
     const position = (time?: number) => {
-      // The lazy editor can mount a frame after the chapter change and
-      // publish its fitted widths one frame later. Never hide a tray
-      // picture until the corresponding action really exists.
+      // Allow the row to finish fitting during the lead-in. Once the
+      // first picture should be airborne, let an empty tray close
+      // quietly instead of reopening it to catch up with a late row.
+      if (!anchors.length && firstPaint === undefined && time !== undefined && time - mounted > lead) {
+        release();
+        return;
+      }
       frame = requestAnimationFrame(position);
       if (!cells.length || cells.some((cell) => !cell.isConnected)) {
-        const timeline = site.querySelector('.astrid-timeline-surface');
+        // The lightweight strip owns the landing until the mounted
+        // editor takes over. Rebind in place, keeping the flight clock.
+        const timeline = site.querySelector('.j-pending-timeline') ?? site.querySelector('.astrid-timeline-surface');
         const slots = prints.map((print) =>
           timeline?.querySelector<HTMLElement>(`[${ACTION_ID_ATTR}="lake-0${print.dataset.print}"]`),
         );

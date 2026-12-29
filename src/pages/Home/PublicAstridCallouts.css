@@ -437,7 +437,10 @@
   80%, to { stroke-dashoffset: -1; opacity: 1; }
 }
 @keyframes astrid-preview-result {
-  from { opacity: 0; transform: translateX(-8px) rotate(-8deg); }
+  /* Start exactly over the saved print, then slide into the second slot. */
+  from { opacity: 0; transform: translate(-6px, -7px) scale(.96); }
+  32% { opacity: 1; }
+  78% { transform: translate(.3px, .6px); }
 }
 @keyframes astrid-preview-trim {
   from, 20% { grid-template-columns: 42% 0% 19% 23% 38%; }
@@ -523,14 +526,16 @@
       animation: astrid-preview-pop 370ms ease-out calc(var(--preview-at) + 920ms) backwards;
     }
     & .astrid-beat-user:last-child { animation-delay: calc(var(--preview-at) + 1070ms); }
+    /* The sunrise is the saved result. Follow the two branches in turn
+       and add only the new forest print when the second signal arrives. */
     & .astrid-workflow-run {
-      animation: astrid-preview-patch 710ms linear var(--preview-at) 2;
+      animation: astrid-preview-patch 820ms linear var(--preview-at);
     }
-    & .astrid-workflow-result {
-      animation: astrid-preview-result 300ms ease-out calc(var(--preview-at) + 440ms) backwards;
+    & .astrid-callout-workflow g + g .astrid-workflow-run {
+      animation-delay: calc(var(--preview-at) + 375ms);
     }
     & .astrid-callout-workflow > :last-child .astrid-workflow-result {
-      animation-delay: calc(var(--preview-at) + 1150ms);
+      animation: astrid-preview-result 420ms ease-out calc(var(--preview-at) + 900ms) backwards;
     }
   }
 }

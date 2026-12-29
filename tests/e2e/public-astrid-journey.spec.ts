@@ -42,24 +42,19 @@ async function changeVisibility(page: Page, hidden: boolean) {
   await expect(page.locator(main)).toHaveAttribute('data-journey-paused', String(hidden));
 }
 
-async function expectWorkflowRoute(page: Page) {
-  await expect(page.locator('.j-window .j-extension-title small')).toContainText('Community workflow');
-  await expect(page.locator('.j-window .j-extension-title small')).toBeVisible();
-  await expect(page.locator('.j-runtime b')).toHaveText('Audio analysis');
-  // Compare screen coordinates, not percentages of the untilted plates.
-  await expect
-    .poll(() =>
-      page.locator('.j-analysis-route path').evaluate((node) => {
-        const wire = node as SVGPathElement;
-        const gap = (selector: string, distance: number) => {
-          const pin = document.querySelector(selector)!.getBoundingClientRect();
-          const point = wire.getPointAtLength(distance).matrixTransform(wire.getScreenCTM()!);
-          return Math.hypot(pin.left - point.x, pin.top - point.y);
-        };
-        return Math.max(gap('.j-model-slot i', 0), gap('.j-workflow-slot i', wire.getTotalLength()));
-      }),
-    )
-    .toBeLessThan(1.25);
+const layerNames = ['Runtime', 'Agent', 'Timeline', 'Panels', 'Preview'];
+function layers(page: Page) {
+  return page.getByRole('tablist', { name: 'Editor layers' });
+}
+async function expectLayer(page: Page, index: number) {
+  const name = layerNames[index];
+  await expect(layers(page).getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true');
+  const panel = page.getByRole('tabpanel', { name, exact: true });
+  const titles = ['Image to video', 'Beat-sync', 'Beat markers', '3D timeline', 'Amber orbit'];
+  const visuals = ['.j-nodes img', '.j-wave', '.j-strip', '.j-layer-view svg', '.j-orbit'];
+  await expect(panel.locator('.j-layer-title strong')).toHaveText(titles[index]);
+  await expect(panel.locator('.j-layer-title small')).toHaveText('0' + (index + 1) + ' / 05');
+  await expect(panel.locator(visuals[index])).toBeInViewport();
 }
 
 test('the phone request opens the example it names even on a return visit', async ({ page }) => {
@@ -70,7 +65,7 @@ test('the phone request opens the example it names even on a return visit', asyn
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60000,
   });
-  const question = 'Add a 3D view of the edit.';
+  const question = 'Animate this lake with Wan2GP.';
   const send = page.getByRole('link', { name: question, exact: true });
   await expect(send).toBeVisible();
   expect((await send.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
@@ -163,7 +158,7 @@ test('a short phone hands off the visible request from the end of its opening sc
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60000,
   });
-  const send = page.getByRole('link', { name: 'Add a 3D view of the edit.' });
+  const send = page.getByRole('link', { name: 'Animate this lake with Wan2GP.' });
   await expect(send).toBeVisible();
   // Check the first rendered position, before the words begin to move.
   // The hero is taller than the viewport and scrolls under the header.
@@ -305,7 +300,9 @@ test('the first press can be reversed while the desktop editor is still moving',
 test('a phone can return from Extend and use the editor before the first frame arrives', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await page.route('**/astrid/light-study/first-light.mp4', async (route) => {
     await held;
     await route.continue();
@@ -332,8 +329,16 @@ test('a phone can return from Extend and use the editor before the first frame a
   await play.click();
   await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15000 });
   await expect.poll(cover).toBe('none');
-  await expect.poll(async () => Number(await stage.locator('[data-preview-presented-frame]').first()
-    .getAttribute('data-preview-presented-frame'))).toBeGreaterThan(5);
+  await expect
+    .poll(async () =>
+      Number(
+        await stage
+          .locator('[data-preview-presented-frame]')
+          .first()
+          .getAttribute('data-preview-presented-frame'),
+      ),
+    )
+    .toBeGreaterThan(5);
   await expect(stage).toHaveAttribute('data-astrid-readiness-attempt', '0');
 });
 
@@ -420,23 +425,13 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
   const held = await playheadFrame('music');
   expect(held).toBeGreaterThan(5);
   await expect(frame).toHaveAttribute('data-preview-presented-frame', String(held));
-  await page.getByRole('tab', { name: 'Beat-sync' }).click();
-  await expectWorkflowRoute(page);
-  await page.getByRole('tab', { name: 'New model' }).click();
-  await expect(page.locator('.j-window .j-extension-title small')).toHaveText(/Example/);
-  await expect(page.locator('.j-window .j-extension-title small')).toBeVisible();
-  const gap = await page.locator('.j-model-route span').evaluate((option) => {
-    const tabs = [
-      ...document.querySelectorAll<HTMLElement>(
-        '.astrid-inspector-surface [role="tablist"].grid-cols-4 [role="tab"]',
-      ),
-    ].filter((tab) => tab.offsetWidth > 0);
-    const words = document.createRange();
-    words.selectNodeContents(tabs[tabs.length - 1]);
-    return option.getBoundingClientRect().left - words.getBoundingClientRect().right;
-  });
-  // The model takes the last slot at compact sizes. Keep the adjacent label clear.
-  expect(gap).toBeGreaterThan(3);
+  const tabs = layers(page).getByRole('tab');
+  await expect(tabs).toHaveText(layerNames);
+  for (const [index, name] of layerNames.entries()) {
+    await layers(page).getByRole('tab', { name, exact: true }).click();
+    await expectLayer(page, index);
+    expect(await playheadFrame('music')).toBe(held);
+  }
   await go(page, 'edit', 4);
   await expect(page.locator('.astrid-timeline-surface [data-action-id^="lake-"]')).toHaveCount(5);
   expect(await playheadFrame('music')).toBe(held);
@@ -560,33 +555,37 @@ test('one live editor carries the edit through jumps, manual steps and the Visio
   await expect(page.locator('.j-shot video')).toHaveCount(0);
   await go(page, 'extend', 2);
   await expect(sources).toHaveCount(0);
-  const model = page.getByRole('tab', { name: 'New model' });
-  await model.focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: '3D view' })).toBeFocused();
-  await expect(page.locator('.j-view svg')).toBeVisible();
-  await page.keyboard.press('ArrowRight');
-  await expectWorkflowRoute(page);
+  const tabs = layers(page).getByRole('tab');
+  await expect(tabs).toHaveText(layerNames);
+  await expect(layers(page)).toHaveAttribute('aria-orientation', 'vertical');
+  const preview = tabs.last();
+  await preview.focus();
+  // The stack climbs from Runtime at the bottom to Preview at the top.
+  for (const index of [0, 1, 2, 3]) {
+    await page.keyboard.press('ArrowUp');
+    await expect(tabs.nth(index)).toBeFocused();
+    await expectLayer(page, index);
+  }
   await page.keyboard.press('End');
-  await expect(model).toHaveAttribute('aria-selected', 'true');
+  await expectLayer(page, 4);
   if (browserName === 'chromium') {
     // When the system replaces the orange fill, selection must still be
     // distinguishable from focus, and follow the arrow key to a new tab.
     await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
-    await expect(model).toHaveCSS('text-decoration-line', 'underline');
-    await page.keyboard.press('ArrowLeft');
-    const beat = page.getByRole('tab', { name: 'Beat-sync' });
-    await expect(beat).toBeFocused();
-    await expect(beat).toHaveCSS('outline-style', 'solid');
-    await expect(beat).toHaveCSS('text-decoration-line', 'underline');
-    await expect(model).toHaveCSS('text-decoration-line', 'none');
+    await expect(preview).toHaveCSS('text-decoration-line', 'underline');
+    await page.keyboard.press('ArrowDown');
+    const panels = tabs.nth(3);
+    await expect(panels).toBeFocused();
+    await expect(panels).toHaveCSS('outline-style', 'solid');
+    await expect(panels).toHaveCSS('text-decoration-line', 'underline');
+    await expect(preview).toHaveCSS('text-decoration-line', 'none');
     await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'none' });
   }
   await go(page, 'edit', 4);
   await expect(sources).toHaveCount(5);
   await expect(sources.last()).toHaveCSS('opacity', '0.55');
   await expect(footer).toBeHidden();
-  await expect(page.locator('.j-history')).toContainText('extended A quiet finish');
+  await expect(page.locator('.j-rhythm')).toContainText('3 downbeats · 07 / 19 / 27 s');
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '6');
   // Reduced motion holds the finished edit with no playback controls.
   await expect(page.locator(currentReply)).toContainText('I stretched 9s of footage to 15s.');
@@ -634,6 +633,9 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   const offset = () => page.locator('.j-inbox').evaluate((el) => el.getBoundingClientRect().top);
   const beforeCloud = await offset();
   await expect(page.locator('.j-shot video')).toHaveCount(0);
+  const track = page.locator('.j-render-track');
+  await expect(track).toHaveAttribute('aria-label', 'Stills generated');
+  await expect(page.locator('.j-render-engine')).toContainText('Local GPU');
   const downloads: string[] = [];
   page.on('request', (request) => {
     if (/\/lake-0\d\.mp4$/.test(request.url())) downloads.push(request.url());
@@ -645,13 +647,10 @@ test('fast and reverse scrolling cannot leak a late animation into a different s
   await expect(page.locator('.j-thread')).toContainText('Make them vertical.');
   await expect(page.locator('.j-thread')).toContainText('Reframed to 9:16.');
   expect(Math.abs((await offset()) - beforeCloud)).toBeLessThan(1);
-  if ((page.viewportSize()?.width ?? 0) < 1100) {
-    await expect(page.getByText('Simulated results')).toHaveCount(0);
-    await expect(page.locator('.j-machines')).toContainText('Flux.1 dev');
-    await expect(page.locator('.j-machines')).toContainText('Wan 2.2');
-  } else {
-    await expect(page.locator('.j-readouts:visible .j-sample:visible')).toHaveText(['Example', 'Example']);
-  }
+  await expect(page.locator('.j-render-engine')).toContainText('Wan 2.2');
+  await expect(track).toHaveAttribute('aria-label', 'Clips in Source');
+  await expect(track).toHaveAttribute('aria-valuenow', '5');
+  await expect(page.locator('.j-render-count')).toHaveText('5/5');
   // The fifth shot rolls into the first again without another download.
   await expect
     .poll(
@@ -766,9 +765,9 @@ test.describe('live trim playback', () => {
     expect(first.error).toBeLessThan(0.5);
     expect(last.error).toBeLessThan(0.5);
     expect(last.width).toBeGreaterThan(last.destination);
-    const history = page.locator('.j-history');
+    await expect(page.locator('.j-history')).toHaveCount(0);
     const reply = page.locator(currentReply);
-    await expect(history).toContainText('Light study · 3 clips');
+    await expect(page.locator('.j-project')).toContainText('Light study');
     await expect(reply).toContainText('Closing the gap');
 
     // A real pause often lands at time zero. Scrub only the paused clip to
@@ -793,8 +792,7 @@ test.describe('live trim playback', () => {
     expect(middle.error).toBeLessThan(0.5);
     await changeVisibility(page, false);
     await expect.poll(async () => (await measure()).width).toBeCloseTo(first.destination, 1);
-    await expect(history).toContainText('You · trimmed First light');
-    await expect(history).toContainText('Astrid · moved two shots left');
+    await expect(page.locator('.j-edit')).toHaveAttribute('data-edit', '2');
     await expect(reply).toHaveText(/Closed the gap. That’s 26s of video/);
     await expect(reply).toHaveAttribute('data-pending', 'false');
     const opening = await clip.boundingBox();
@@ -1050,7 +1048,7 @@ test.describe('chapter reading palette', () => {
     });
   }
 
-  test('the heading and its label stay legible through dusk in both directions', async ({ page }) => {
+  test('the heading and its label stay legible in both directions without shifting local time', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await fixJourneyTime(page);
     // Measure a normal scroll through the chapters. With an initial fragment,
@@ -1089,12 +1087,9 @@ test.describe('chapter reading palette', () => {
         do {
           await new Promise(requestAnimationFrame);
           frames++;
-          // A fast palette update used to leave the previous panels on
-          // screen for one or more frames under the new reading colors.
+          // The local clock owns both the editor and the sky at every stop.
           if (paper.dataset.theme !== theme) firstChapter ??= paper.dataset.journey;
           const bg = luminance(getComputedStyle(paper).backgroundColor);
-          // The timeline should change from light to dark on the same
-          // frame as the paper behind the story, including on the way back.
           const row = paper.querySelector('[data-timeline-row-layout="managed"]')!;
           const track = luminance(getComputedStyle(row).backgroundColor);
           largestDifference = Math.max(largestDifference, Math.abs(bg - track));
@@ -1102,29 +1097,12 @@ test.describe('chapter reading palette', () => {
             const fg = luminance(getComputedStyle(el).color);
             minimum = Math.min(minimum, Math.max(bg / fg, fg / bg));
           }
-          if (Math.abs(bg - initial) > 0.5 && paper.getAnimations().length === 0) {
-            return { switched: true, minimum, firstChapter, largestDifference };
-          }
-          // Full-density WebKit without a hardware GPU can take seconds to
-          // present a frame. Keep sampling until the actual transition ends.
-        } while (performance.now() - start < 20_000);
-        // Distinguish a missed scroll from a long frame or an unfinished fade.
-        return {
-          switched: false,
-          firstChapter,
-          largestDifference,
-          minimum,
-          frames,
-          initial,
-          final: luminance(getComputedStyle(paper).backgroundColor),
-          section: paper.dataset.journey,
-          scrollY,
-          targetTop: chapter.getBoundingClientRect().top,
-          animations: paper.getAnimations().map((a) => a.playState),
-        };
+          if (Math.abs(bg - initial) > 0.01) firstChapter ??= paper.dataset.journey;
+        } while (performance.now() - start < 600 || frames < 3);
+        return { firstChapter, minimum, largestDifference, section: paper.dataset.journey };
       });
-      expect(sample.switched, id + ' ' + JSON.stringify(sample)).toBe(true);
-      expect(sample.firstChapter, id).toBe(id === 'edit' ? '4' : '3');
+      expect(sample.firstChapter, id).toBeUndefined();
+      expect(sample.section, id).toBe(id === 'edit' ? '4' : '3');
       expect(sample.minimum, id).toBeGreaterThanOrEqual(4.5);
       expect(sample.largestDifference, id).toBeLessThan(0.35);
     }
@@ -1146,12 +1124,15 @@ test('keyboard traversal reaches the conversation, minimizes it and returns home
   await expect(discover).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(site).toHaveAttribute('data-journey', '2');
-  const first = page.getByRole('tab', { name: '3D view' });
+  const first = page.getByRole('tab', { name: 'Runtime' });
   await first.focus();
   await expect(first).toBeFocused();
   const header = page.locator(conversationButton);
   const thread = page.locator('.j-thread');
   const y = await page.evaluate(() => scrollY);
+  // The tabs now live on the editor, before the story’s skip link.
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.j-home-link')).toBeFocused();
   if (pocket) {
     await expect(page.locator('.j-intro')).toHaveJSProperty('inert', true);
     for (const direction of [/Previous chapter/, /Next chapter/]) {
@@ -1179,12 +1160,10 @@ test('keyboard traversal reaches the conversation, minimizes it and returns home
   const readVision = page.getByRole('link', { name: 'Read the full vision' });
   await expect(readVision).toBeFocused();
   await expect(site).toHaveAttribute('data-journey', '5');
-  if (pocket) {
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: 'Check out the live demo' })).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
-    await expect(readVision).toBeFocused();
-  }
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Check out the live demo' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(readVision).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(header).toBeFocused();
   await expect(site).toHaveAttribute('data-journey', '4');
@@ -1201,6 +1180,86 @@ test.describe('desktop scroll and editor geometry', () => {
   // desktop density here. The touch tests exercise the device scale.
   test.use({ deviceScaleFactor: 1 });
 
+  test('the desktop request connects to a layer, then releases all five sources clear of chat', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await fixJourneyTime(page, '2026-10-20T12:30:00Z');
+    await page.goto('/home');
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60000,
+    });
+    await go(page, 'extend', 2);
+    const output = page.locator('.j-work');
+    const brand = page.getByRole('link', { name: 'Back to Astrid', exact: true });
+    await expect(brand).toBeInViewport();
+    await expect(brand).toHaveAttribute('href', '#tour-start');
+    const mark = (await brand.boundingBox())!;
+    const column = (await page.locator('#extend').boundingBox())!;
+    expect(Math.abs(mark.x - column.x)).toBeLessThan(2);
+    expect(mark.y).toBeLessThan(50);
+    await expect(page.locator('.astrid-brand-name')).toBeHidden();
+    const messenger = page.locator('.j-messenger');
+    await expect(page.locator('.j-draft')).toBeAttached();
+    await expect(page.locator('.j-exchange[data-current=true]')).toHaveAttribute(
+      'data-request-phase',
+      'working',
+    );
+    await expect(page.locator('.j-cable[data-positioned][data-incoming]')).toHaveCount(1);
+    await expect(page.locator(currentReply)).toContainText('Here’s a five-second clip');
+    const card = (await output.boundingBox())!;
+    const chat = (await messenger.boundingBox())!;
+    const connections = await page.locator('.j-cable').evaluate((svg) => {
+      const endpoints = (selector: string) => {
+        const path = svg.querySelector<SVGPathElement>(selector)!;
+        const origin = svg.getBoundingClientRect();
+        return [0, path.getTotalLength()].map((distance) => {
+          const point = path.getPointAtLength(distance);
+          return { x: origin.left + point.x, y: origin.top + point.y };
+        });
+      };
+      return { input: endpoints('.j-incoming path'), output: endpoints('.j-outgoing path') };
+    });
+    const [fromChat, intoWork] = connections.input;
+    const [fromWork, intoStack] = connections.output;
+    expect(Math.abs(fromChat.y - chat.y)).toBeLessThan(3);
+    expect(Math.abs(intoWork.y - card.y - card.height)).toBeLessThan(2);
+    expect(fromChat.y).toBeGreaterThan(intoWork.y);
+    expect(Math.abs(fromWork.x - card.x)).toBeLessThan(2);
+    expect(intoStack.x).toBeLessThan(fromWork.x);
+    const runtime = (await page.locator('.j-runtime').boundingBox())!;
+    expect(intoStack.y).toBeGreaterThan(runtime.y);
+    expect(intoStack.y).toBeLessThan(runtime.y + runtime.height);
+    expect(Math.abs(card.x - chat.x)).toBeLessThan(2);
+    expect(chat.y - card.y - card.height).toBeGreaterThan(0);
+    expect(chat.y - card.y - card.height).toBeLessThan(60);
+    expect(Math.abs((card.y + chat.y + chat.height) / 2 - 450)).toBeLessThan(2);
+    await layers(page).getByRole('tab', { name: 'Preview', exact: true }).click();
+    await expect(page.locator('.astrid-player-surface .j-orbit-film')).toBeVisible();
+    await expect(page.locator('.j-agent .j-tool-slot')).toContainText('Beat-sync');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await go(page, 'generate', 3);
+    const clips = page.locator('.astrid-timeline-surface [data-action-id^="lake-"]');
+    await expect(clips).toHaveCount(5);
+    await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
+    for (const width of [1440, 1100]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 580 });
+      await expect(brand).toBeInViewport();
+      await expect
+        .poll(async () => {
+          const [clip, inbox] = await Promise.all([clips.last().boundingBox(), messenger.boundingBox()]);
+          return inbox && clip && inbox.x + inbox.width <= width && clip.x + clip.width <= inbox.x;
+        })
+        .toBe(true);
+    }
+    await go(page, 'vision', 5);
+    await brand.click();
+    await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
+    await expect(page.locator('.astrid-brand-name')).toBeInViewport();
+    await expect(brand).toBeHidden();
+  });
+
   test('the hero and the next chapter move one pixel per pixel while the editor opens', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -1214,7 +1273,7 @@ test.describe('desktop scroll and editor geometry', () => {
         'h1',
         '.astrid-hero-actions',
         '#extend h2',
-        '#extend .j-tabs',
+        '#extend .j-deck',
         '#generate h2',
       ].map((s) => site.querySelector(s)!);
       const stage = site.querySelector('.astrid-editor-stage')!;
@@ -1305,7 +1364,7 @@ async function expectGridAtWindowBottom(page: Page) {
     .toBeLessThan(2);
 }
 
-test('a display cutout leaves room for both the installation log and the edit history', async ({ page }) => {
+test('a display cutout leaves room for the active layer and the project heading', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 606 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home#extend');
@@ -1325,15 +1384,15 @@ test('a display cutout leaves room for both the installation log and the edit hi
     });
   await expect.poll(async () => (await box('.j-stage')).top).toBeGreaterThanOrEqual(50);
   await expect(page.locator('.astrid-editor-stage')).toHaveCSS('box-shadow', 'none');
-  await page.getByRole('tab', { name: 'New model' }).click();
-  const last = await box('.j-install-log span:last-child');
+  await page.getByRole('tab', { name: 'Runtime' }).click();
+  const last = await box('.j-nodes img');
   expect(last.height).toBeGreaterThan(0);
-  expect(last.bottom).toBeLessThan((await box('.j-window .j-stamp')).top);
+  expect(last.bottom).toBeLessThan((await box('.j-layer-card')).bottom);
   await go(page, 'edit', 4);
   await expect(page.locator('.j-edit-actors')).toHaveAttribute('data-ready', 'true');
-  await expect.poll(async () => (await box('.j-history')).top).toBeGreaterThanOrEqual(50);
+  await expect.poll(async () => (await box('.j-project')).top).toBeGreaterThanOrEqual(50);
   await expect
-    .poll(async () => (await box('.astrid-timeline-surface')).top - (await box('.j-history')).bottom)
+    .poll(async () => (await box('.astrid-timeline-surface')).top - (await box('.j-project')).bottom)
     .toBeGreaterThan(2);
 
   await page.setViewportSize({ width: 852, height: 393 });
@@ -1364,12 +1423,12 @@ test('a shallow desktop can reach the hero actions and see the entire edit', asy
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await go(page, 'extend', 2);
   await expectGridAtWindowBottom(page);
-  await expect(page.locator('.j-window')).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator('.j-layer-card')).toBeInViewport({ ratio: 0.99 });
   await go(page, 'generate', 3);
   await expect(page.locator('.astrid-timeline-surface')).toBeInViewport({ ratio: 0.99 });
   await go(page, 'edit', 4);
   await expect(page.locator('.j-caption')).toBeInViewport({ ratio: 0.99 });
-  await expect(page.locator('.j-history')).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator('.j-rhythm')).toBeInViewport({ ratio: 0.99 });
   await go(page, 'vision', 5);
   await expect(page.locator('.j-lookup')).toBeInViewport({ ratio: 0.99 });
   await page.evaluate((y) => scrollTo(0, y), end);
@@ -1386,7 +1445,7 @@ test('a shallow desktop can reach the hero actions and see the entire edit', asy
   await page.evaluate(() => scrollTo(0, 0));
   await expect.poll(columns).toBeGreaterThan(original);
   await go(page, 'extend', 2);
-  await page.getByRole('tab', { name: 'New model' }).click();
+  await page.getByRole('tab', { name: 'Runtime' }).click();
   await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
   const transparent = await sky.evaluate((canvas: HTMLCanvasElement) => {
     const { width, height } = canvas;
@@ -1398,9 +1457,7 @@ test('a shallow desktop can reach the hero actions and see the entire edit', asy
   expect(transparent).toBeGreaterThan(0.05);
 });
 
-test('a small landscape phone leaves room for the film, Agent and the installation result', async ({
-  page,
-}) => {
+test('a small landscape phone leaves room for the film, Agent and the ComfyUI result', async ({ page }) => {
   const viewport = { width: 640, height: 360 };
   await page.setViewportSize(viewport);
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1422,12 +1479,12 @@ test('a small landscape phone leaves room for the film, Agent and the installati
   await expect.poll(() => panelHeight('.astrid-chat-surface')).toBeGreaterThan(100);
   await go(page, 'extend', 2);
   await expectGridAtWindowBottom(page);
-  await page.getByRole('tab', { name: 'New model' }).click();
-  const result = page.locator(".j-stack[data-example='2'] .j-window .j-stamp");
+  await page.getByRole('tab', { name: 'Runtime' }).click();
+  const result = page.locator(".j-stack[data-layer='0'] .j-layer-card .j-nodes img");
   await expect(result).toBeInViewport({ ratio: 0.99 });
   expect(
     await result.evaluate((el) => {
-      const box = el.closest('.j-window')!.getBoundingClientRect();
+      const box = el.closest('.j-layer-card')!.getBoundingClientRect();
       const stamp = el.getBoundingClientRect();
       return stamp.top >= box.top && stamp.bottom <= box.bottom;
     }),
@@ -1497,7 +1554,7 @@ test('one thread keeps its place and its unread count during reversals and rotat
   await expect(unread).toHaveText('3');
   await openConversation(page);
   await expect(unread).toHaveCount(0);
-  await expect(page.locator(currentPrompt)).toContainText('LTX-Video');
+  await expect(page.locator(currentPrompt)).toContainText('Mark those beats');
   const minimize = async () => {
     await header.click();
     await expect(header).toHaveAttribute('aria-expanded', 'false');
@@ -1674,17 +1731,20 @@ test.describe('phone conversation scrolling', () => {
   // phone layout with a native wheel on all engines.
   test.use({ isMobile: false, viewport: { width: 390, height: 844 } });
 
-  test('keeps gestures inside short and overflowing threads and anchors the latest reply', async ({ page }) => {
+  test('keeps gestures inside short and overflowing threads and anchors the latest reply', async ({
+    page,
+  }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/home#extend');
     await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
     await openConversation(page);
     const thread = page.locator('.j-thread');
     const start = await page.evaluate(() => scrollY);
-    const inset = () => thread.evaluate((el) => {
-      const last = el.querySelector('.j-exchange:last-child .j-bubble')!;
-      return el.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom;
-    });
+    const inset = () =>
+      thread.evaluate((el) => {
+        const last = el.querySelector('.j-exchange:last-child .j-bubble')!;
+        return el.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom;
+      });
     const wheel = async (target: string, delta: number) => {
       await page.locator(target).hover();
       await page.mouse.wheel(0, delta);
@@ -1890,7 +1950,7 @@ test('a direct chapter link lets the first Page Down move away from the focused 
     timeout: 60_000,
   });
   await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
-  await page.getByRole('tab', { name: '3D view' }).click();
+  await page.getByRole('tab', { name: 'Panels' }).click();
   const before = await page.evaluate(() => scrollY);
   await page.keyboard.press('PageDown');
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(before + 300);
@@ -2056,10 +2116,15 @@ test('the story follows the score without a transport or a soundtrack download',
   const track = page.locator('[data-action-id="music"]');
   const flags = () => track.evaluate((el) => getComputedStyle(el, '::before').visibility);
   await expect.poll(flags).toBe('hidden');
-  await page.locator('#example-1').click();
-  await expect.poll(flags).toBe('visible');
-  await expect(page.locator('.j-window .j-times time')).toHaveCount(3);
+  await layers(page).getByRole('tab', { name: 'Agent' }).click();
+  await expectLayer(page, 1);
+  await expect(page.locator('.j-layer-scene .j-beat')).toHaveCount(3);
   await expect(page.locator('#j-example-result')).toContainText('7, 19 and 27s');
+  await expect.poll(flags).toBe('hidden');
+  await layers(page).getByRole('tab', { name: 'Timeline' }).click();
+  await expectLayer(page, 2);
+  await expect(page.locator('.j-strip i')).toHaveCount(3);
+  await expect.poll(flags).toBe('visible');
   await go(page, 'generate', 3);
   await go(page, 'edit', 4);
   await expect.poll(flags).toBe('visible');
@@ -2071,7 +2136,9 @@ test('the story follows the score without a transport or a soundtrack download',
   await expect(page.locator('.j-story')).not.toContainText(
     /Replay|Pause|Transcript|Scripted demo|Simulated result/,
   );
-  await expect(page.locator('.j-history')).toContainText('extended A quiet finish');
+  await expect(page.locator('.j-history')).toHaveCount(0);
+  await expect(page.locator('.j-edit')).toHaveAttribute('data-edit', '6');
+  await expect(page.locator('.j-caption .j-pocket')).toContainText('27 s → You · 28 s');
   expect(audio).toEqual([]);
 });
 
@@ -2119,16 +2186,18 @@ test('a tall desktop keeps the selected tool on both sides of the next chapter',
   await page.goto('/home#extend');
   await expect(page.locator(main)).toHaveAttribute('data-journey', '2', { timeout: 60000 });
   await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
-  const beat = page.getByRole('tab', { name: 'Beat-sync' });
-  await beat.click();
-  await expect(beat).toHaveAttribute('aria-selected', 'true');
+  await layers(page).getByRole('tab', { name: 'Agent' }).click();
+  await expectLayer(page, 1);
   await go(page, 'generate', 3);
-  await expect(beat).toHaveAttribute('aria-selected', 'true');
+  // The tabs live on the editor surface and leave with it. The selected
+  // tool stays in the conversation and returns with the same layer.
+  await expect(layers(page)).toHaveCount(0);
+  await expect(page.locator('.j-thread')).toContainText('Saved Beat-sync');
   await go(page, 'extend', 2);
-  await expect(beat).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('.j-stack')).toHaveAttribute('data-example', '1');
+  await expectLayer(page, 1);
+  await expect(page.locator('.j-stack')).toHaveAttribute('data-layer', '1');
   await expect(page.locator(currentPrompt)).toContainText('beat-sync tool');
-  await expect(page.locator('.j-thread')).not.toContainText('LTX-Video');
+  await expect(page.locator('.j-thread')).not.toContainText('Mark those beats');
 });
 
 test('the first arrow stays put and keyboard Back finds the opening even with a stale hash', async ({
@@ -2170,24 +2239,25 @@ test('bringing a phone control into view keeps the example in place', async ({ p
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60000,
   });
+  await expect(layers(page).getByRole('tab')).toHaveText(layerNames);
   const shifts = await page.evaluate(() => {
-    const controls = ['#extend [role="tab"]', '.j-chat-heading', '.j-page-links a'];
+    const controls = [...document.querySelectorAll('.j-layer-button, .j-chat-heading, .j-page-links a')];
     // Model the scroll assistance used by keyboard and touch clients.
-    return controls.flatMap((selector) => {
-      const item = document.querySelector(selector)!;
+    return controls.flatMap((item) => {
+      const name = item.getAttribute('aria-label') ?? item.textContent;
       const start = scrollY;
       return (['start', 'end', 'center', 'nearest'] as const).map((block) => {
         item.scrollIntoView({ block, behavior: 'instant' });
         const distance = Math.abs(scrollY - start);
         scrollTo({ top: start, behavior: 'instant' });
-        return { selector, block, distance };
+        return { name, block, distance };
       });
     });
   });
   expect(shifts.filter(({ block, distance }) => distance > (block === 'nearest' ? 1 : 9))).toEqual([]);
-  await page.getByRole('tab', { name: '3D view' }).click();
+  await layers(page).getByRole('tab', { name: 'Panels' }).click();
+  await expectLayer(page, 3);
   await expect(page.locator(main)).toHaveAttribute('data-journey', '2');
-  await expect(page.getByRole('tab', { name: '3D view' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('3D starts once per chapter and releases the surface when leaving', async ({ page }) => {
@@ -2205,7 +2275,7 @@ test('3D starts once per chapter and releases the surface when leaving', async (
     HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
       apply(target, canvas, args) {
         const context = Reflect.apply(target, canvas, args);
-        const view = canvas.closest('.j-view');
+        const view = canvas.closest('.j-layer-view');
         if (view && args[0] === 'webgl2' && !context) view.dataset.noWebgl = 'true';
         return context;
       },
@@ -2215,10 +2285,17 @@ test('3D starts once per chapter and releases the surface when leaving', async (
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-revealed', 'true', {
     timeout: 60_000,
   });
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
   expect(sceneFiles).toHaveLength(0);
   await go(page, 'extend', 2, 'fragment');
-  await page.getByRole('tab', { name: '3D view' }).click();
-  const view = page.locator('.j-view');
+  // The tabs move with the editor. Wait until it has folded into place
+  // so activating Panels doesn't scroll the opening back into view.
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
+  await layers(page).getByRole('tab', { name: 'Panels' }).click();
+  await expectLayer(page, 3);
+  const view = page.locator('.j-layer-view');
   await expect
     .poll(
       () =>
@@ -2257,7 +2334,7 @@ test('the example stays readable without WebGL or lake video downloads', async (
     });
     HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
       apply(target, canvas, args) {
-        const view = canvas.closest('.j-view');
+        const view = canvas.closest('.j-layer-view');
         if (view && String(args[0]).startsWith('webgl')) {
           view.dataset.graphicsBlocked = 'true';
           return null;
@@ -2275,8 +2352,10 @@ test('the example stays readable without WebGL or lake video downloads', async (
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-revealed', 'true', {
     timeout: 60000,
   });
-  await page.getByRole('tab', { name: '3D view' }).click();
-  const view = page.locator('.j-view');
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+  await layers(page).getByRole('tab', { name: 'Panels' }).click();
+  await expectLayer(page, 3);
+  const view = page.locator('.j-layer-view');
   await expect(view).toHaveAttribute('data-graphics-blocked', 'true');
   await expect(view.locator('canvas')).toHaveCount(0);
   await expect(view.locator('svg')).toHaveCSS('opacity', '1');
@@ -2451,10 +2530,15 @@ test('one sheet and one next arrow stay in place as the opening changes both way
     for (const target of ['extend', 'generate', 'extend', 'tour-start']) {
       document.getElementById(target)!.scrollIntoView({ behavior: 'instant' });
       const start = performance.now();
+      // The scroll listener queues the chapter read for the next paint.
+      // On a busy WebKit compositor the first callback alone can consume
+      // the sample window. Inspect both frames even in that case.
+      let frames = 0;
       do {
         await new Promise(requestAnimationFrame);
         sample();
-      } while (performance.now() - start < 660);
+        frames++;
+      } while (frames < 2 || performance.now() - start < 660);
       chapters.push(site.dataset.journey);
     }
     return { connected: arrow.isConnected && rule.isConnected, drift, uncovered, overlap, chapters };
@@ -2497,13 +2581,14 @@ test('the example, the floating conversation and the chapter note share a steady
         title = bounds('h2'),
         description = bounds('.j-deck');
       const detail = rect(
-        chapter.id === 'extend' ? '.j-tabs' : chapter.id === 'generate' ? '.j-machines' : '.j-history',
+        chapter.id === 'extend' ? '.j-layer-card' : chapter.id === 'generate' ? '.j-lakes' : '.j-project',
       );
+      const lower = chapter.id === 'extend' ? rect('.j-layer-list') : example;
       return {
         order: [
           detail.top,
-          stage.top - detail.bottom,
-          stage.top - detail.top,
+          detail.top - stage.top,
+          lower.top - detail.bottom,
           icon.top - detail.bottom,
           Math.min(example.bottom, icon.bottom) - Math.max(example.top, icon.top) - 8,
           Math.min(example.right, icon.right) - Math.max(example.left, icon.left) - 8,
@@ -2551,26 +2636,43 @@ test('the example, the floating conversation and the chapter note share a steady
   expect(initial.line).toBe(still.line);
   const stack = page.locator('.j-stack');
   const parked = await stack.boundingBox();
-  for (const tool of ['3D view', 'Beat-sync', 'New model']) {
-    await page.getByRole('tab', { name: tool }).click();
-    const tabs = await page.locator('.j-tabs').boundingBox();
-    const window = await page.locator('.j-window').boundingBox();
-    expect(window!.y).toBeGreaterThanOrEqual(tabs!.y + tabs!.height - 1);
-    expect(window!.y + window!.height).toBeLessThanOrEqual(parked!.y + 1);
+  const tabs = layers(page).getByRole('tab');
+  await expect(tabs).toHaveText(layerNames);
+  let previousTop = parked!.y + parked!.height;
+  for (const [index, name] of layerNames.entries()) {
+    const tab = layers(page).getByRole('tab', { name, exact: true });
+    const row = (await tab.boundingBox())!;
+    expect(row.y + row.height).toBeLessThanOrEqual(previousTop + 1);
+    expect(row.y).toBeGreaterThanOrEqual(parked!.y - 1);
+    previousTop = row.y;
+    await tab.click();
+    await expectLayer(page, index);
+    const card = (await page.locator('.j-layer-card').boundingBox())!;
+    expect(card.y).toBeGreaterThanOrEqual(0);
+    expect(card.y + card.height).toBeLessThanOrEqual(parked!.y + 1);
     expect(await stack.boundingBox()).toEqual(parked);
   }
+  await expect(page.locator('.astrid-player-surface .j-orbit-film')).toBeVisible();
   expect(Math.abs(parked!.y + parked!.height / 2 - 844 / 2)).toBeLessThan(24);
+  // Navigate with the actual chapter buttons. WebKit can restore its
+  // previous snap target over scrollIntoView during a viewport change.
   await page.setViewportSize({ width: 320, height: 568 });
-  await go(page, 'generate', 3);
+  await next.click();
+  await expect(site).toHaveAttribute('data-journey', '3');
+  await expect(page.locator('[data-journey-timeline]')).toHaveAttribute('data-journey-timeline', '3');
   await verify('generate');
   for (const image of await page.locator('.j-shot .j-image').all()) {
     expect((await image.boundingBox())!.height).toBeGreaterThan(45);
   }
   await go(page, 'edit', 4);
   await verify('edit');
-  await expect(page.locator('.j-history p:visible')).toHaveCount(2);
+  await expect(page.locator('.j-project')).toContainText('3 clips · 28 s');
+  await expect(page.locator('.j-caption .j-pocket')).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator('.j-caption .j-pocket')).toContainText('27 s → You · 28 s');
   await page.setViewportSize({ width: 1024, height: 1366 });
-  await go(page, 'generate', 3);
+  await previous.click();
+  await expect(site).toHaveAttribute('data-journey', '3');
+  await expect(page.locator('[data-journey-timeline]')).toHaveAttribute('data-journey-timeline', '3');
   await page.locator('#edit').evaluate((chapter) =>
     scrollTo({
       top: scrollY + chapter.getBoundingClientRect().top - innerHeight * 0.67,
@@ -2628,7 +2730,7 @@ test('the last phone arrow releases into Vision and Back preserves the minimized
   await expect(read).toHaveAttribute('href', '/vision');
   await expect(read.locator('span')).toHaveCSS('text-decoration-line', 'underline');
   await expect(demo).toHaveAttribute('href', '/tools/video-editor');
-  // The sunset changes the text link, but the orange button needs dark ink throughout.
+  // The orange button needs dark ink at every hour.
   await expect(demo).toHaveCSS('color', 'rgb(36, 25, 14)');
   await demo.click({ trial: true });
   await page.goBack();
@@ -2709,7 +2811,7 @@ test('the phone keeps the words, controls and keyboard focus together during a s
     ),
   ).toEqual([]);
   await expect(phrase).toBeFocused();
-  await expect(phrase).toHaveText('editor-powered');
+  await expect(phrase).toHaveText('video editing');
   expect(await title.boundingBox()).toEqual(before);
   await role('app').focus();
   await page.keyboard.press('Space');

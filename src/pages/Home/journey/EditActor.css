@@ -1,3 +1,36 @@
+/* The tool mirrors the gain of the live music strip. Leave the beat
+   flags full height so they continue to mark the original positions. */
+.j-edit .j-rhythm {
+  background-image: linear-gradient(118deg, #fff2, transparent 37%, #ff8a400b);
+  box-shadow:
+    inset 0 1px 0 #ffffff35,
+    inset 0 -1px 0 #10090112,
+    var(--j-shadow);
+}
+.j-edit .j-rhythm strong svg {
+  color: var(--j-receipt);
+}
+.j-edit .j-bars {
+  transform-origin: 0 36px;
+  scale: 1 var(--edit-volume, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-edit[data-edit='4'] .j-bars {
+    transition: scale 480ms var(--j-ease);
+  }
+  [data-live='true'] .j-edit[data-edit='3'] .j-beat path {
+    animation: j-mark-beat 610ms ease-out var(--hit);
+  }
+}
+@keyframes j-mark-beat {
+  0%,
+  52% {
+    fill: var(--j-orange);
+    stroke: var(--j-orange);
+    filter: drop-shadow(0 0 3px #ff7a2ead);
+  }
+}
+
 .j-edit-actors {
   position: absolute;
   inset: 0;
@@ -12,6 +45,20 @@
 }
 .j-edit-actors[data-paused='true'] * {
   animation-play-state: paused !important;
+}
+/* The exposed strip is exactly the space between neighbouring clips.
+   The left edge follows the trim and the right edge closes with Astrid. */
+.j-trim-gap {
+  position: absolute;
+  left: var(--edit-first);
+  width: max(0px, var(--edit-incoming) - var(--edit-first));
+  top: var(--edit-rail);
+  height: var(--edit-depth);
+  background: repeating-linear-gradient(-45deg, #ff7a2e45 0 2px, #ff7a2e12 2px 8px);
+  box-shadow: inset 0 0 0 1px #ff7a2e88;
+  transition:
+    left var(--drag),
+    width var(--drag);
 }
 .j-hand {
   position: absolute;
@@ -30,6 +77,7 @@
   left: 18px;
   top: 19px;
   padding: 3px 9px;
+  white-space: nowrap;
   background: var(--j-orange);
   color: #271810;
   border-radius: 3px 12px 12px;
@@ -310,19 +358,52 @@
   box-shadow: 0 0 0 1px #311b0c55;
   transform-origin: bottom;
   opacity: 0;
-  animation: j-guide 320ms var(--j-ease) forwards;
+  animation: j-guide 320ms var(--j-ease) var(--strike) forwards;
+}
+/* The wave sends a cue up to the film. On the exact frame the moving
+   seam arrives, a glint travels back down to the downbeat. */
+.j-blade::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -2px;
+  width: 6px;
+  height: 6px;
+  background: #fff8cc;
+  box-shadow:
+    0 0 0 1px var(--j-orange),
+    0 0 8px 3px #ff7a2e;
+  opacity: 0;
+  animation: j-cut-glint 440ms ease-out calc(var(--strike) + 320ms);
+}
+.j-edit-actors[data-paused='true'] .j-blade::after,
+[data-journey-paused='true'] .j-edit .j-beat path {
+  animation-play-state: paused;
+}
+@keyframes j-cut-glint {
+  from {
+    opacity: 1;
+    scale: 1.4;
+  }
+  75%,
+  to {
+    translate: 0 calc(var(--edit-guide) - 3px);
+  }
+  75% {
+    opacity: 1;
+  }
 }
 .j-blade-first {
   left: var(--edit-first);
-  animation-delay: 200ms;
+  --strike: 200ms;
 }
 .j-blade-middle {
   left: var(--edit-middle);
-  animation-delay: 700ms;
+  --strike: 700ms;
 }
 .j-blade-last {
   left: var(--edit-last);
-  animation-delay: 1200ms;
+  --strike: 1200ms;
 }
 @keyframes j-guide {
   from {

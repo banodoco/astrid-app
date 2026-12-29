@@ -1,0 +1,233 @@
+import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import first from '../light-study-assets/first-light-thumb.webp?url';
+import middle from './passing-shapes-2s.webp?url';
+import last from '../light-study-assets/quiet-finish-thumb.webp?url';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS } from './journeyTiming';
+import { layers, conversations } from './journeyScript';
+import { StructureView } from './StructureView';
+import { Check } from 'lucide-react';
+import { RuntimeJob, RuntimePlate } from './RuntimeDemo';
+import { Orbit } from './Orbit';
+import { LayerSignal } from './LayerSignal';
+import { usePocketLayout } from './JourneyMessenger';
+import { layerTiming } from './journeyMotion';
+import { useExampleHandoff, useLayerLead } from './useExampleHandoff';
+import type { Director } from './useJourneyDirector';
+
+function BeatTimes() {
+  return (
+    <div className="j-beat-times">
+      {JOURNEY_DOWNBEATS.map((beat) => (
+        <span
+          key={beat}
+          style={
+            {
+              left: (100 * beat) / SCORE_SECONDS + '%',
+              '--second': beat,
+            } as CSSProperties
+          }
+        >
+          {beat} s
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Markers() {
+  return (
+    <div className="j-strip">
+      <div>
+        {[first, middle, last].map((src) => (
+          <img src={src} alt="" key={src} />
+        ))}
+      </div>
+      <BeatTimes />
+      {JOURNEY_DOWNBEATS.map((sec, i) => (
+        <i
+          key={sec}
+          style={
+            {
+              left: (100 * sec) / SCORE_SECONDS + '%',
+              '--i': i,
+            } as CSSProperties
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
+function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
+  return (
+    <div role="tablist" aria-label="Editor layers" aria-orientation="vertical" className="j-layer-list">
+      {layers.map(({ name }, i) => (
+        <button
+          key={name}
+          type="button"
+          className="j-layer-button"
+          id={'example-' + i}
+          role="tab"
+          aria-controls="j-example-result"
+          aria-selected={d.step === i}
+          aria-description={conversations[2][i][1]}
+          tabIndex={!leaving && d.step === i ? 0 : -1}
+          onClick={() => d.select(i)}
+          onKeyDown={(e) => {
+            const direction = {
+              ArrowUp: i + 1,
+              ArrowRight: i + 1,
+              ArrowLeft: i - 1,
+              ArrowDown: i - 1,
+              Home: 0,
+              End: layers.length - 1,
+            }[e.key];
+            if (direction === undefined) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const next = (direction + layers.length) % layers.length;
+            document.getElementById('example-' + next)?.focus({ preventScroll: true });
+            d.select(next);
+          }}
+        >
+          <span>{name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boolean; waveform: ReactNode }) {
+  const { host, step: n, take, withdrawing } = useExampleHandoff(d, leaving);
+  const { icon: Icon, tool, result, source } = layers[n];
+  const desktop = !usePocketLayout();
+  const lead = useLayerLead(d);
+  const [surfaces, setSurfaces] = useState<{
+    preview: Element | null;
+    tabs: Element | null;
+  }>();
+  useLayoutEffect(() => {
+    const site = host.current?.closest('.astrid-showcase');
+    if (!site || leaving || n < 3) return;
+    setSurfaces({
+      preview: site.querySelector('.astrid-player-surface'),
+      tabs: site.querySelector(".astrid-inspector-surface [role='tablist'].grid-cols-4"),
+    });
+  }, [n, host, d.settled, leaving]);
+  const live = d.playing && !d.reduced;
+  // Give the phone's graph time to settle with the editor before the
+  // first wire lights up. The other plates need no backend handoff.
+  const receive = desktop ? lead + layerTiming.receive : [3400, 2140, 1550, 1750, 1400][n];
+  const cue = n + '-' + take;
+  const timing = {
+    '--j-connect': lead + layerTiming.connect + 'ms',
+    '--j-load': lead + layerTiming.load + 'ms',
+    '--j-reveal': lead + layerTiming.reveal + 'ms',
+    '--j-receive': receive + 'ms',
+    '--j-job-start': (desktop ? lead : 0) + layerTiming.load + 'ms',
+    '--j-wire-change': (desktop ? lead + layerTiming.reveal : 820) + 'ms',
+  } as CSSProperties;
+  const active = !withdrawing && !d.paused && !d.reduced && d.settled;
+  return (
+    <div ref={host} style={timing} className="j-stack" data-layer={n} data-withdraw={withdrawing}>
+      <LayerButtons d={d} leaving={leaving} />
+      <div className="j-agent" aria-hidden="true">
+        <img src="/astrid-mink-provisional.webp" alt="" />
+        Astrid{' '}
+        <span className="j-tool-slot">
+          {n > 0 ? (
+            <>
+              <i className="j-tool-original">Tools</i>
+              <i className="j-tool-installed">Beat-sync</i>
+            </>
+          ) : (
+            'Tools'
+          )}
+        </span>
+        <span>Models</span>
+        <span>Workflows</span>
+      </div>
+      <RuntimePlate
+        key={'runtime-' + take}
+        showClip={n === 0 && d.settled && !d.reduced && !leaving}
+        paused={d.paused}
+      />
+      <div
+        className="j-work"
+        id="j-example-result"
+        role="tabpanel"
+        aria-live="off"
+        aria-labelledby={'example-' + d.step}
+      >
+        <div className="j-layer-card">
+          <div className="j-layer-title" key={'title' + n}>
+            <strong>
+              <Icon size={16} />
+              {tool}
+            </strong>
+            <small aria-hidden="true">0{n + 1} / 05</small>
+          </div>
+          <div className="j-layer-media" aria-hidden="true">
+            <div className="j-layer-view" hidden={n !== 3}>
+              <StructureView active={active && n === 3} />
+            </div>
+            {n !== 3 && (
+              <div key={n + '-' + take} className="j-layer-scene">
+                {n === 0 && <RuntimeJob />}
+                {n === 1 && (
+                  <div className="j-analysis">
+                    {waveform}
+                    <BeatTimes />
+                  </div>
+                )}
+                {n === 2 && <Markers />}
+                {n === 4 && (
+                  <Orbit
+                    active={active}
+                    preview={leaving ? null : surfaces?.preview}
+                    timed={live ? receive : 0}
+                  />
+                )}
+              </div>
+            )}
+            {desktop && live && n !== 0 && (
+              <div className="j-layer-loading" key={'load' + cue}>
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+              </div>
+            )}
+          </div>
+          {desktop && (
+            <div className="j-layer-receipt" key={'status' + cue} aria-hidden="true">
+              <div className="j-layer-progress">{source}</div>
+              <div className="j-layer-complete">
+                <Check size={14} />
+                {result}
+              </div>
+            </div>
+          )}
+          <span className="sr-only">{conversations[2][n][1]}</span>
+        </div>
+      </div>
+      {n >= 3 &&
+        !leaving &&
+        surfaces?.tabs &&
+        createPortal(
+          <span
+            className="j-installed-panel"
+            data-installing={live && n === 3}
+            style={{ animationDelay: receive - 210 + 'ms' }}
+            aria-hidden="true"
+          >
+            3D
+          </span>,
+          surfaces.tabs,
+        )}
+      {desktop && !leaving && <LayerSignal key={cue} index={n} settled={d.settled} />}
+    </div>
+  );
+}

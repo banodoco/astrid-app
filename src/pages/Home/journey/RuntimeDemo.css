@@ -1,0 +1,317 @@
+/* One stationary still bridges the graph and the video job. */
+.j-nodes {
+  background: #17172a;
+  color: #ffeddc;
+  font: 550 clamp(10px, min(4.2cqw, 8.5cqh), 15px)/1.1 system-ui;
+}
+.j-nodes > img {
+  position: absolute;
+  top: 15%;
+  left: 76%;
+  width: 20%;
+  height: 70%;
+  object-fit: cover;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px #fffaef40,
+    0 5px 15px #0007;
+}
+.j-graph,
+.j-job {
+  position: absolute;
+  inset: 0;
+}
+.j-graph {
+  visibility: hidden;
+  background:
+    radial-gradient(circle, #ffdbad2b 0.8px, transparent 1px) center / 10px 10px,
+    linear-gradient(140deg, #332920, #17120f);
+}
+.j-graph > svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  stroke: #ffa066;
+  stroke-width: 1.6;
+  fill: none;
+}
+.j-graph > svg path:nth-child(2) {
+  stroke: #edbeff;
+}
+.j-graph > svg path:nth-child(3) {
+  stroke: #8edbcf;
+}
+.j-nodes .j-backend {
+  position: absolute;
+  left: 4%;
+  top: 9%;
+  translate: 0 -50%;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 650;
+}
+.j-backend svg,
+.j-backend span {
+  width: 1.1em;
+  height: 1.1em;
+  color: #ffa469;
+}
+.j-graph > div:not(.j-backend) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  height: 18%;
+  border: 1px solid #ffdbbd44;
+  border-radius: 5px;
+  background: #463932;
+  box-shadow: 0 3px 7px #0004;
+}
+.j-graph :is(.j-sampler, .j-decode, .j-input)::after,
+.j-graph :is(.j-sampler, .j-decode)::before {
+  content: '';
+  position: absolute;
+  right: -3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffb47a;
+}
+/* The sampler takes three inputs. Its latent output runs down into Decode. */
+.j-graph .j-sampler::before {
+  left: -3px;
+  box-shadow:
+    0 -8cqh #ffb47a,
+    0 8cqh #ffb47a;
+}
+.j-graph .j-sampler::after {
+  right: auto;
+  bottom: -3px;
+  background: #edbeff;
+}
+.j-graph .j-decode::before {
+  left: -3px;
+  top: 76%;
+  translate: 0 -50%;
+  background: #8edbcf;
+}
+.j-input {
+  left: 4%;
+  width: 21%;
+  top: 18.33%;
+}
+.j-input:nth-of-type(3) {
+  top: 44.33%;
+}
+.j-input:nth-of-type(4) {
+  top: 70.33%;
+}
+.j-graph .j-sampler {
+  top: 33%;
+  left: 37.5%;
+  width: 26%;
+  height: 27% !important;
+  border-color: #ffaf71 !important;
+}
+.j-decode {
+  top: 73%;
+  left: 38%;
+  width: 24%;
+}
+.j-job {
+  font: 500 clamp(10px, min(4.8cqw, 10.2cqh), 16px)/1.36 var(--j-mono);
+  background: linear-gradient(120deg, #212441, #151328);
+  color: #eeeaff;
+}
+.j-job .j-backend {
+  font-family: system-ui;
+  color: #ecebff;
+  top: 12%;
+}
+.j-job .j-backend span {
+  width: auto;
+  color: #adacff;
+}
+.j-manifest {
+  position: absolute;
+  top: 57%;
+  left: 4%;
+  translate: 0 -50%;
+  white-space: pre;
+}
+.j-manifest > div:not(:first-child, :last-child) {
+  padding-left: 1ch;
+}
+.j-manifest i {
+  color: #c0b9ff;
+  font-style: normal;
+}
+.j-manifest b {
+  color: #9ee6d7;
+  font-weight: 500;
+}
+.j-manifest em {
+  color: #ffc687;
+  font-style: normal;
+}
+.j-runtime-model,
+.j-runtime-running {
+  visibility: hidden;
+}
+.j-runtime-running {
+  width: 2.1em;
+  height: 0.5em;
+  background: radial-gradient(circle, var(--j-orange) 0.18em, transparent 0.23em) 0 / calc(100% / 3) 100%;
+  mask: linear-gradient(90deg, #0005 30%, #000 50%, #0005 70%) 100% / 300% 100%;
+}
+.j-runtime-install {
+  color: var(--j-receipt);
+  font-weight: 600;
+}
+.j-runtime-media {
+  position: relative;
+  height: clamp(20px, 85%, 54px);
+  width: 26%;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px #615ca04a;
+}
+.j-runtime-media :is(img, video, .j-runtime-clip) {
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+}
+.j-runtime-clip > div {
+  position: absolute;
+  inset: 0;
+  padding-inline: 8%;
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font: 600 clamp(10px, 1.4cqw, 14px)/1 var(--j-mono);
+  background: #14142e48;
+  text-shadow: 0 1px 3px #201407;
+}
+.j-runtime-clip svg {
+  width: 0.85em;
+  height: 0.85em;
+}
+@container scene (height < 110px) {
+  .j-job {
+    font-size: clamp(9px, 11cqh, 11px);
+    line-height: 1.22;
+  }
+}
+@container scene (height < 82px) {
+  .j-backend svg,
+  .j-backend span {
+    display: none;
+  }
+  .j-job .j-backend {
+    top: 48%;
+    left: 1%;
+    transform: rotate(-90deg);
+  }
+  .j-manifest {
+    top: 50%;
+    left: 20%;
+    line-height: 1.1;
+  }
+  .j-nodes {
+    font-size: 9px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-stack[data-layer='0'] {
+    --job-open: calc(var(--j-job-start) + 270ms);
+    --clip-start: calc(var(--j-receive) - 145ms);
+    .j-graph,
+    .j-runtime-model {
+      visibility: visible;
+      animation: j-pack-graph 270ms ease-in var(--j-job-start) forwards;
+    }
+    .j-job {
+      animation: j-open-job 390ms var(--j-rise) var(--job-open) backwards;
+    }
+    .j-runtime-running {
+      animation: j-run-dots calc((var(--clip-start) - var(--job-open)) / 2) linear var(--job-open) 2;
+    }
+    .j-manifest {
+      animation: j-write-job 570ms steps(5) calc(var(--j-job-start) + 470ms) backwards;
+    }
+    .j-nodes > img {
+      animation: j-reframe-input 620ms var(--j-rise) calc(var(--j-job-start) + 120ms);
+    }
+    .j-runtime-install,
+    .j-runtime-clip {
+      animation: j-print-clip 340ms var(--j-rise) var(--clip-start) backwards;
+    }
+    .j-graph > svg {
+      animation: j-trace-graph 565ms ease-out calc(var(--j-job-start) - 535ms);
+    }
+  }
+  @keyframes j-pack-graph {
+    from {
+      clip-path: inset(0 0 0 0);
+      visibility: visible;
+    }
+    to {
+      clip-path: inset(0 0 0 100%);
+      visibility: hidden;
+    }
+  }
+  @keyframes j-open-job {
+    from {
+      clip-path: inset(0 0 0 100%);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+  @keyframes j-run-dots {
+    from {
+      mask-position: 100%;
+      visibility: visible;
+    }
+    to {
+      mask-position: 0%;
+      visibility: visible;
+    }
+  }
+  @keyframes j-write-job {
+    from {
+      clip-path: inset(0 0 100% 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+  @keyframes j-reframe-input {
+    45% {
+      scale: 1.1;
+      box-shadow:
+        0 0 0 2px #c5bfff,
+        0 0 18px #8274fe;
+    }
+  }
+  @keyframes j-print-clip {
+    from {
+      clip-path: inset(0 0 0 100%);
+      translate: 8px 0;
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+      translate: 0 0;
+    }
+  }
+  @keyframes j-trace-graph {
+    50% {
+      filter: brightness(1.7);
+      stroke-width: 3.2;
+    }
+  }
+}

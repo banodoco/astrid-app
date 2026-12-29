@@ -24,7 +24,9 @@ export function EditActor({ step, paused, reduced }: Props) {
     if (!host || !timeline) return;
     cuts.current = cutting ? beatCuts(host) : null;
     host.style.setProperty('--score-seconds', String(SCORE_SECONDS));
-    host.style.setProperty('--edit-dwell', delayFor(4, step) + 'ms');
+    host.style.setProperty('--edit-dwell', (delayFor(4, step) ?? 0) + 'ms');
+    const rhythm = host.parentElement?.querySelector<HTMLElement>('.j-rhythm');
+    rhythm?.style.setProperty('--edit-volume', String(mixAt(step).volume));
 
     // During a trim the actual clip edge is the cursor's anchor. A separate
     // left transition can start a frame late and freeze there on Pause.
@@ -80,6 +82,7 @@ export function EditActor({ step, paused, reduced }: Props) {
         // resolution. Keep her height and her physical pixels consistent.
         stride: Math.ceil(pixels / 2) / dpr,
         first: first.right,
+        incoming: 2 * middle.center - middle.right,
         middle: middle.right,
         // The incoming transition occupies its own pre-roll inside the
         // preceding shot. Measure against the complete 28-second music lane.
@@ -150,6 +153,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       data-paused={paused}
       data-reduced={reduced}
     >
+      {step <= 2 && <div className="j-trim-gap" />}
       {step >= 5 && (
         <>
           <div className="j-stretch">
@@ -174,7 +178,7 @@ export function EditActor({ step, paused, reduced }: Props) {
               strokeLinejoin="round"
             />
           </svg>
-          <span>You</span>
+          <span>{step === 4 ? `You · ${Math.round(mixAt(step).volume * 100)}%` : 'You'}</span>
         </div>
       </div>
       <div key={step} className="j-mink-anchor">

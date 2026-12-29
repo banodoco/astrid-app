@@ -47,7 +47,7 @@ const MOON_TWILIGHT_HOURS = 0.75;
  *  tuned in review. */
 export const ARC_RADIUS = 1.18;
 /** Height of the arc's top, as a share of the viewport height: high enough to clear the editor. */
-const ARC_PEAK = 0.07;
+export const ARC_PEAK = 0.07;
 /** Sun and moon radius as a share of the viewport height. */
 export const SKY_RADIUS = 1.25;
 const SYNODIC_MONTH_DAYS = 29.530588853;

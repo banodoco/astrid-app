@@ -1,5 +1,5 @@
 import { Component, createRef, type MutableRefObject, type ReactNode } from 'react';
-import { PHONE_FOLD_MS, connectorPrefix, isLowerPhoneLabel } from './publicAstridPhoneConnector';
+import { PHONE_FOLD_MS, PHONE_LAUNCHER_SIZE, connectorPrefix, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 
 export const CALLOUT_MOVE_MS = 720;
 // Alternate connector choreography: lead, partially retract at a controlled speed,
@@ -34,6 +34,7 @@ export interface CalloutMove {
   phase: CalloutTransitionPhase;
   started: number;
   settledAt?: number;
+  lowerLabel?: Animation;
   boxes: DOMRect[];
   destinations: DOMRect[];
   curves: number[][];
@@ -140,18 +141,17 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     if (!home || !card || !strip || !card.parentElement) return;
     home.dataset.phoneFold = '';
     const box = card.getBoundingClientRect();
-    const edge = strip.getBoundingClientRect();
+    const corner = phoneLauncher(strip.getBoundingClientRect());
     const assembly = card.parentElement;
     const scale = assembly.getBoundingClientRect().width / assembly.offsetWidth;
     if (!Number.isFinite(scale) || !scale || !box.width || !box.height) return this.clearFold();
-    // PublicAstridCallouts perches the 42px launcher at 62%, 56% of its box.
-    const dx = (edge.right - 42 * .12 - box.left - box.width / 2) / scale;
-    const dy = (edge.bottom - 42 * .06 - box.top - box.height / 2) / scale;
+    const dx = (corner.x - box.left - box.width / 2) / scale;
+    const dy = (corner.y - box.top - box.height / 2) / scale;
     // Keep scale and translate separate from the editor's transform. A
     // mid-fold scroll can then pull the card into the stack without a snap.
     const open = Number.parseFloat(getComputedStyle(card).scale) || 1;
     const fold = card.animate([
-      { translate: `${dx}px ${dy}px`, scale: `${42 * open / box.width} ${42 * open / box.height}`, borderRadius: '50%' },
+      { translate: `${dx}px ${dy}px`, scale: `${PHONE_LAUNCHER_SIZE * open / box.width} ${PHONE_LAUNCHER_SIZE * open / box.height}`, borderRadius: '50%' },
       { translate: '0 0', scale: String(open), borderRadius: '14px' },
     ], {
       duration: PHONE_FOLD_MS, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
@@ -274,6 +274,11 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       const home = this.fold && this.root.current?.closest<HTMLElement>('.astrid-public-site');
       const finish = !this.props.reducedMotion && home?.dataset.journey === '2'
         && home.dataset.astridVisualActive === 'true' && window.matchMedia(PHONE_QUERY).matches;
+      // A swipe can interrupt App → Agent. Turn that live animation
+      // back to the launcher before the messenger leaves it.
+      if (finish && previous.active && home?.hasAttribute('data-journey-fold') && this.fold) {
+        this.fold.updatePlaybackRate(this.fold.effect?.getTiming().direction === 'reverse' ? 3 : -3);
+      }
       this.stop(true, finish);
       return;
     }
@@ -436,12 +441,21 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       card.style.setProperty('translate', lift ? `0 ${-lift}px` : '0 0');
       card.style.setProperty('width', `${from.width}px`);
       card.style.setProperty('height', `${from.height}px`);
+      const linked = phone && isLowerPhoneLabel(card.dataset.callout);
       const animation = card.animate([
         frame(from, `translate(${dx}px, ${dy}px)`),
         frame(to, 'translate(0, 0)'),
       ], {
-        duration: CALLOUT_MOVE_MS, easing: 'cubic-bezier(.4, 0, .2, 1)',
+        duration: CALLOUT_MOVE_MS, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: linked ? 'both' : 'none',
       });
+      // This label changes which edge the line plugs into. WebKit may
+      // advance a compositor transform while the SVG still shows the
+      // previous frame. Let the connector paint both on the same clock.
+      if (linked && typeof animation.pause === 'function') {
+        animation.pause();
+        animation.currentTime = 0;
+        move.lowerLabel = animation;
+      }
       // Height and vertical offset share the shorter disclosure clock.
       // Width and horizontal motion keep the ordinary 720 ms handoff.
       const close = note && card.animate([
@@ -458,6 +472,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         card.style.removeProperty('height');
         for (const property of ['left', 'top', 'right', 'bottom']) card.style.removeProperty(property);
         content.style.removeProperty('width');
+        if (linked) animation.cancel();
         close?.cancel();
         note?.remove();
         outgoing.remove();

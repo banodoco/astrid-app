@@ -1,52 +1,80 @@
-import { Box, AudioLines, Cpu } from 'lucide-react';
+import { Box, AudioLines, Cpu, Aperture, Clapperboard } from 'lucide-react';
 import { ARRANGED_SECONDS, MIDDLE_RETIME, mixAt } from './journeyTiming';
 import type { Chapter } from './JourneyContext';
 
-// The pinned mobile note names the capability. The editor above it shows
-// the example. Keep both lines and the accessible heading in sync.
+// A single editorial source for the left column and the pinned phone note.
 export const chapters = [
   {
     tag: 'Make it yours',
-    title: 'Ask for a tool.',
-    accent: 'Keep it.',
-    description: 'See your edit in 3D, save a beat-sync tool or add a new model.',
-    pocket: {
-      title: 'A creative tool',
-      accent: 'that adapts live.',
-      description: 'Ask for a 3D timeline or a beat-sync tool as you edit.',
-    },
+    title: 'A creative tool',
+    accent: 'that adapts live.',
+    description: 'Pick a layer to see what your agent can build as you edit.',
   },
   {
     tag: 'Generate anywhere',
-    title: 'One scene.',
-    accent: 'Five takes.',
-    description: 'Make alternate shots on your computer. Animate them in the cloud.',
-    pocket: {
-      title: 'Every local model,',
-      accent: 'live in your editor.',
-      description: 'Run Flux on your GPU. Animate the shots with Wan in the cloud.',
-    },
+    title: 'Every local model,',
+    accent: 'live in your editor.',
+    description: 'Run Flux on your GPU. Animate the shots with Wan in the cloud.',
   },
   {
     tag: 'Create together',
-    title: 'The final cut',
-    accent: 'is yours.',
-    description: 'Astrid cuts to the beat. You hold the last shot one second longer.',
-    pocket: {
-      title: 'Work hands-on',
-      accent: 'with your agent.',
-      description: 'You trim the first shot. Astrid closes the gap and cuts to the beat.',
-    },
+    title: 'Work hands-on',
+    accent: 'with your agent.',
+    description: 'You trim the first shot. Astrid closes the gap and cuts to the beat.',
   },
 ];
-export const examples = ['3D view', 'Beat-sync', 'New model'];
-export const icons = [Box, AudioLines, Cpu];
+// The demo climbs from the local runtime to the picture on screen.
+// This is also the message order, including the opening Agent suggestion.
+export const layers = [
+  {
+    name: 'Runtime',
+    tool: 'Image to video',
+    source: 'Preparing the lake still',
+    result: '5s clip · Local GPU',
+    icon: Cpu,
+    pending: 'Animating the lake',
+  },
+  {
+    name: 'Agent',
+    tool: 'Beat-sync',
+    source: 'Light study · Audio track',
+    result: 'Beat-sync saved to Tools',
+    icon: AudioLines,
+    pending: 'Finding downbeats',
+  },
+  {
+    name: 'Timeline',
+    tool: 'Beat markers',
+    source: 'Three clips · 28 seconds',
+    result: 'Three markers on the timeline',
+    icon: Clapperboard,
+    pending: 'Placing markers',
+  },
+  {
+    name: 'Panels',
+    tool: '3D timeline',
+    source: 'Light study · Picture and sound',
+    result: '3D view added to Panels',
+    icon: Box,
+    pending: 'Building the view',
+  },
+  {
+    name: 'Preview',
+    tool: 'Amber orbit',
+    source: 'Building the wireframe',
+    result: 'Playing in Preview',
+    icon: Aperture,
+    pending: 'Rendering the orbit',
+  },
+] as const;
 const { sourceSeconds, speed } = MIDDLE_RETIME;
 export const conversations = {
   2: [
-    ['Add a 3D view of the edit.', 'Here are all three shots in timeline order.', 'Panels'],
+    ['Animate this lake with Wan2GP.', 'Here’s a five-second clip.', 'Runtime'],
     ['Build me a beat-sync tool.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
-    ['Set up LTX-Video on my GPU.', 'LTX-Video is ready on your GPU.', 'Runtime'],
+    ['Mark those beats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
+    ['Add a 3D view of the edit.', 'Here are all three shots in timeline order.', 'Panels'],
+    ['Render a loop of amber beads.', 'The orbit is rendering live in Preview.', 'Preview'],
   ],
   3: [
     [
@@ -79,14 +107,6 @@ export const conversations = {
     ],
   ],
 };
-export const historyRows = [
-  'You · trimmed First light',
-  'Astrid · moved two shots left',
-  'Astrid · synced all 3 shots',
-  'You · lowered the music',
-  'Astrid · slowed Passing shapes',
-  'You · extended A quiet finish',
-];
 
 // Several editing events can occur during one conversation turn.
 export function exchangeAt(chapter: Chapter, step: number) {
@@ -95,8 +115,4 @@ export function exchangeAt(chapter: Chapter, step: number) {
   if (step < 3) return 0;
   if (step < 5) return 1;
   return 2;
-}
-
-export function recentHistory(step: number) {
-  return historyRows.slice(Math.max(0, step - 4), step);
 }

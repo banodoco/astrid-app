@@ -6,14 +6,17 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type MouseEvent,
 } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ArrowUp, ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import type { Director } from './useJourneyDirector';
-import { runCountdown, type Countdown } from './journeyMotion';
+import { delayFor, layerTiming, runCountdown, type Countdown } from './journeyMotion';
+import { useLayerLead } from './useExampleHandoff';
 import { coverOpeningConversation, locateConversation } from './journeyLaunch';
 import { addMessage, delivery, type Message } from './journeyMessages';
+import './RequestMotion.css';
 
 const first: Message = {
   chapter: 1,
@@ -56,7 +59,7 @@ export function useOpeningInbox(origin: 'app' | 'agent' | null, agentSeen: boole
   );
   function reopen(event: MouseEvent<HTMLButtonElement>) {
     const page = event.currentTarget.closest<HTMLElement>('.astrid-public-site');
-    if (page) locateConversation(page);
+    if (page) locateConversation(page, 'history');
     trigger.current = event.currentTarget;
     setRequested(origin);
   }
@@ -104,27 +107,101 @@ function useConversationChoice(sends: number) {
   return { expanded, choose, pocket };
 }
 
-function useMessages({ d, waiting }: Props) {
+const longDraft = 1100;
+const draftDuration = (text: string) => (text.length < 24 ? 740 : longDraft);
+
+// Use the last part of the preceding hold for typing and the flight out
+// of the composer. Only the editor itself can start the reply clock.
+function usePromptCue(d: Director, enabled: boolean) {
+  const { section, readyStep: step, active, paused, take } = d;
+  const timer = useRef<Countdown | null>(null);
+  const [sentFor, setSentFor] = useState<string>();
+  const hold = (section === 4 && (step === 2 || step === 4)) || (section === 3 && step < 2);
+  const key = enabled && hold ? [section, step, take].join('/') : null;
+  useEffect(() => {
+    if (!key || !hold) {
+      timer.current = null;
+      setSentFor(undefined);
+      return;
+    }
+    if (!active || paused || key === sentFor) return;
+    const next = delivery(section, step + 1, true, false).message;
+    const wait = delayFor(section, step) - draftDuration(next.request) - 450;
+    return runCountdown(timer, key, wait, () => setSentFor(key));
+  }, [key, active, paused, section, step, hold, sentFor]);
+  return key !== null && key === sentFor;
+}
+
+function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) {
   const [messages, setMessages] = useState<Message[]>([first]);
   const timer = useRef<Countdown | null>(null);
+  const send = useRef<Countdown | null>(null);
   const parked = d.section === 5;
   const chapter = d.section === 5 ? 4 : d.section;
-  const { message, delay } =
+  const entry = useLayerLead(d);
+  const motion =
+    d.playing &&
+    !d.reduced &&
+    typeof Element !== 'undefined' &&
+    typeof Element.prototype.animate === 'function';
+  const early = usePromptCue(d, motion && !waiting && expanded);
+  const { message, delay: usualDelay } =
     chapter === 1
       ? { message: first, delay: 0 }
-      : delivery(chapter, d.readyStep, d.playing && !d.reduced, waiting);
+      : delivery(chapter, d.readyStep + Number(early), d.playing && !d.reduced, waiting);
   const { request, reply, pending, waiting: placeholder } = message;
+  const layer = chapter === 2 && !pocket && motion && !!usualDelay;
+  const lead = layer ? entry : 0;
+  // The phone's explicit suggestion already flies into the conversation.
+  // Sample the window once per turn so opening history can't replay a send.
+  const open = useRef(expanded);
   useLayoutEffect(() => {
-    if (parked) return;
-    if (chapter === 1) {
+    open.current = expanded;
+  }, [expanded]);
+  const compose =
+    motion && !!pending && !placeholder && !(pocket && chapter === 2 && d.readyStep === 0 && d.sends);
+  const duration = chapter === 2 ? layerTiming.send : draftDuration(request);
+  const delay = early
+    ? null
+    : layer
+      ? lead + layerTiming.receive
+      : compose && usualDelay
+        ? Math.max(usualDelay, duration + 540)
+        : usualDelay;
+  useLayoutEffect(() => {
+    send.current = null;
+    if (chapter === 1 || parked) {
       setMessages((history) => (history.at(-1)?.waiting ? history.slice(0, -1) : history));
-      timer.current = null;
+      if (!parked) timer.current = null;
       return;
     }
     const turn = { chapter, request, reply, pending, waiting: placeholder };
-    setMessages((history) => addMessage(history, turn));
+    const composing = compose && open.current;
+    setMessages((history) => {
+      const previous = history.find((item) => item.request === request);
+      if (!composing) {
+        // Rotation can hand the same pending line to the pocket layout.
+        const last = history.at(-1);
+        if (last?.waiting && last.request === request && !placeholder) return [...history.slice(0, -1), turn];
+        return addMessage(history, turn);
+      }
+      // A draft reserves its row, but cannot leave an unread message or
+      // an orphaned request if the visitor changes chapter before Send.
+      if (previous && !previous.waiting)
+        return addMessage(history, layer ? { chapter, request, reply } : turn);
+      return addMessage(history, { ...turn, waiting: true });
+    });
     if (!delay) timer.current = null;
-  }, [chapter, request, reply, pending, placeholder, delay, parked]);
+  }, [chapter, request, reply, pending, placeholder, delay, parked, layer, compose]);
+  const draft = compose && messages.at(-1)?.request === request && !!messages.at(-1)?.waiting;
+  useEffect(() => {
+    if (!draft || !d.active || d.paused) return;
+    return runCountdown(send, request, lead + duration, () => {
+      setMessages((history) =>
+        history.map((item) => (item.request === request ? { ...item, waiting: false } : item)),
+      );
+    });
+  }, [d.active, d.paused, draft, request, lead, duration]);
   useEffect(() => {
     if (parked || !delay || !d.active || d.paused) return;
     return runCountdown(timer, request, delay, () => {
@@ -132,7 +209,43 @@ function useMessages({ d, waiting }: Props) {
       setMessages((history) => addMessage(history, { chapter, request, reply }));
     });
   }, [d.active, d.paused, chapter, request, reply, delay, parked]);
-  return { messages, request };
+  return { messages, request, draft, duration, lead, preparing: motion && !!placeholder };
+}
+
+// This illustrative footer stays fixed while the reader scrolls the log.
+// Only the sent copy belongs in the accessible conversation.
+function Draft({
+  text,
+  lead,
+  duration,
+  running,
+}: {
+  text: string;
+  lead: number;
+  duration: number;
+  running: boolean;
+}) {
+  const line = useRef<HTMLSpanElement>(null);
+  const elapsed = useRef(0);
+  useLayoutEffect(() => {
+    const node = line.current;
+    if (!running || !node) return;
+    const origin = performance.now() - elapsed.current;
+    const writing = duration - 165;
+    let frame = 0;
+    const write = (now: number) => {
+      const progress = Math.max(0, (now - origin - lead) / writing);
+      const prefix = text.slice(0, Math.floor(progress * text.length));
+      if (node.textContent !== prefix) node.textContent = prefix;
+      if (progress < 1) frame = requestAnimationFrame(write);
+    };
+    frame = requestAnimationFrame(write);
+    return () => {
+      cancelAnimationFrame(frame);
+      elapsed.current = performance.now() - origin;
+    };
+  }, [text, lead, duration, running]);
+  return <span className="j-draft" ref={line} />;
 }
 
 // Mount the full response once, so it remains readable to assistive
@@ -157,19 +270,52 @@ interface ExchangeProps {
   current: boolean;
   running: boolean;
   live: boolean;
+  typing: boolean;
+  preparing: boolean;
 }
 
-function Exchange({ turn, current, running, live }: ExchangeProps) {
+function Exchange({ turn, current, running, live, typing, preparing }: ExchangeProps) {
+  const working = current && !turn.waiting && !!turn.pending;
+  const wasTyping = useRef(false);
+  const prompt = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const paper = prompt.current;
+    const sent = wasTyping.current;
+    wasTyping.current = typing;
+    if (!sent || !working || !paper || !live) return;
+    // Measure the natural width only once. The right edge stays anchored
+    // while the input folds into the message and clears space for Astrid.
+    paper.style.setProperty('--sent-width', paper.getBoundingClientRect().width + 'px');
+    paper.dataset.flight = '';
+    return () => {
+      delete paper.dataset.flight;
+      paper.style.removeProperty('--sent-width');
+    };
+  }, [typing, working, live]);
   return (
-    <div className="j-exchange" data-current={current}>
-      <p className="j-prompt">
-        <span className="astrid-visually-hidden">You · </span>
-        <span>{turn.request}</span>
+    <div
+      className="j-exchange"
+      data-current={current}
+      data-request-phase={typing ? 'typing' : working ? 'working' : preparing ? 'preparing' : undefined}
+      data-paused={!running || undefined}
+    >
+      <p ref={prompt} className="j-prompt" aria-hidden={typing || preparing || undefined}>
+        {!typing && (
+          <>
+            <span className="astrid-visually-hidden">You · </span>
+            <span>{turn.request}</span>
+          </>
+        )}
       </p>
-      <div className="j-bubble" data-pending={!!turn.pending} key={turn.pending ?? 'delivered'}>
+      <div
+        className="j-bubble"
+        data-pending={!!turn.pending}
+        key={turn.pending ?? 'delivered'}
+        aria-hidden={typing || undefined}
+      >
         <span className="astrid-visually-hidden">Astrid · </span>
         <Reply text={turn.pending || turn.reply} live={live && current && running && !turn.pending} />
-        {turn.pending && current && running && (
+        {turn.pending && current && running && !turn.waiting && (
           <span className="j-pulse" aria-hidden="true">
             <i />
             <i />
@@ -265,8 +411,12 @@ function useConversationScroll(
     const target = frameExchange(el, content, !!newest.current, pocket);
     if (target === undefined) return;
     last.current = { request, target, reading: false, take: d.take };
-    el.removeAttribute('data-reading-history');
-    setReading(false);
+    // A queued reply can replay during a synchronous layout update. Only
+    // reset an actual reader, or each replay can schedule another render.
+    if (el.hasAttribute('data-reading-history')) {
+      el.removeAttribute('data-reading-history');
+      setReading(false);
+    }
     const distance = target - top;
     if (!before || before.take !== d.take || d.reduced || Math.abs(distance) < 2 || !content.animate) return;
     const shift = Math.sign(distance) * Math.min(el.clientHeight, Math.abs(distance));
@@ -344,7 +494,14 @@ function useArrival(count: number, open: boolean, d: Director) {
 export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: Props) {
   const { expanded, choose, pocket } = useConversationChoice(d.sends);
   const header = useRef<HTMLButtonElement>(null);
-  const { messages, request: current } = useMessages({ d, waiting });
+  const {
+    messages,
+    request: current,
+    lead,
+    duration,
+    draft,
+    preparing,
+  } = useMessages({ d, waiting }, pocket, expanded);
   const atOpening = d.section === 1;
   const fromOpening = !!inbox?.open && atOpening;
   const insideAgent = fromOpening && inbox.insideAgent;
@@ -366,7 +523,14 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
   const delivered = messages.length - (messages.at(-1)?.waiting ? 1 : 0);
   const [readThrough, markRead] = useState(0);
   const unread = delivered - Math.max(agentSeen ? 1 : 0, readThrough);
-  const { reader, flow, onScroll, reading } = useConversationScroll(open, pocket, d, messages, request, unread);
+  const { reader, flow, onScroll, reading } = useConversationScroll(
+    open,
+    pocket,
+    d,
+    messages,
+    request,
+    unread,
+  );
   useLayoutEffect(() => {
     if (!open || reading || !d.active || d.section === 5) return;
     if (!agentSeen) onAgentRead?.(true);
@@ -452,12 +616,41 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
                           key={item.request}
                           turn={item}
                           current={item.request === request}
-                          running={d.active && !d.paused && item.chapter === d.section && !item.waiting}
-                          live={pocket && open && !reading && d.playing && !d.reduced}
+                          running={d.active && !d.paused && item.chapter === d.section}
+                          live={open && !reading && d.playing && !d.reduced}
+                          typing={draft && item.request === request}
+                          preparing={preparing && item.request === request && !!item.waiting}
                         />
                       ))}
                     </div>
                   </div>
+                </div>
+                <div
+                  className="j-composer"
+                  aria-hidden="true"
+                  data-typing={draft || undefined}
+                  data-paused={d.paused || undefined}
+                  style={
+                    draft
+                      ? ({
+                          '--draft-lead': lead + 'ms',
+                          '--draft-duration': duration + 'ms',
+                        } as CSSProperties)
+                      : undefined
+                  }
+                >
+                  {draft && (
+                    <Draft
+                      key={request}
+                      text={request}
+                      lead={lead}
+                      duration={duration}
+                      running={d.active && !d.paused}
+                    />
+                  )}
+                  <span className="j-draft-send">
+                    <ArrowUp size={17} strokeWidth={2.5} />
+                  </span>
                 </div>
               </div>
             </div>

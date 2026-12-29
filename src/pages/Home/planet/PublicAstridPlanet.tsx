@@ -1,3 +1,4 @@
+import { planetAngle } from './planetTime';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Rotate3d } from 'lucide-react';
@@ -7,7 +8,7 @@ import './PublicAstridPlanet.css';
 
 // Bake /living-planet/index.html?embed&angle=-122&zoom=2.40&hour=16&v=15 at 1800×1600, DPR 1, transparent and uncropped.
 const livingPlanetPoster = new URL('./living-planet-poster.png', import.meta.url).href;
-const defaults = { zoom: 2.40, x: 0, y: 0, angle: -122 };
+const defaults = { zoom: 2.40, x: 0, y: 0 };
 const sliders = [
   ['zoom', 'Zoom', .4, 3.6, .01],
   ['x', 'Left / right (X)', -500, 500, 1],
@@ -142,9 +143,9 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const softwareRenderer = hasSoftwareWebGLRenderer();
   const supported = live && !reduced && typeof WebGL2RenderingContext !== 'undefined' && !softwareRenderer;
-  const posterMode = onDemand || reduced || softwareRenderer;
+  const posterMode = onDemand || !supported;
   const canRender = supported && (!onDemand || exploring);
-  const graded = canRender || posterMode;
+
   const stageRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<import('./planetEngine').PlanetEngineAPI | null>(null);
   const [inView, setInView] = useState(true);
@@ -163,8 +164,8 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const [transitionLive, setTransitionLive] = useState(
     () => typeof document !== 'undefined' && !!document.documentElement.dataset.astridPageTransition);
   const [finished, setFinished] = useState(false);
-  const [adjustments, setAdjustments] = useState<Partial<typeof defaults>>({});
-  const tuning = { ...defaults, ...adjustments };
+  const [adjustments, setAdjustments] = useState<Partial<typeof defaults & { angle: number }>>({});
+  const tuning = { ...defaults, angle: planetAngle(session.getSnapshot().hours), ...adjustments };
   const [showTuner] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.has('tune-planet') || params.get('tune') === '1';
@@ -225,11 +226,12 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         stack.dataset.painted = '';
         if (initialEntrance.current) stack.dataset.armed = '';
       }
-      let hours = sky.hours;
+      let previous = sky;
       unsubscribe = session.subscribe(() => {
         const next = session.getSnapshot();
-        if (next.hours === hours) return;
-        hours = next.hours;
+        if (next.hours === previous.hours && next.times.sunrise === previous.times.sunrise &&
+            next.times.sunset === previous.times.sunset) return;
+        previous = next;
         paint(next);
       });
     };
@@ -241,7 +243,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [canRender, graded, finished, posterMode, session]);
+  }, [canRender, finished, posterMode, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -325,7 +327,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
           });
         },
         onTimeChange: session.setManualHours,
-      }, session.getSnapshot().hours);
+      }, session.getSnapshot());
       setEngine(scene);
     }).catch((error: unknown) => {
       if (mounted) console.error('Unable to start the Astrid planet.', error);
@@ -353,7 +355,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
 
   useEffect(() => {
     if (!engine || !active || !inView || !rendered) return;
-    const sync = () => engine.setTimeOfDay(session.getSnapshot().hours);
+    const sync = () => engine.setTimeOfDay(session.getSnapshot());
     sync();
     return session.subscribe(sync);
   }, [active, inView, engine, rendered, session]);
@@ -365,8 +367,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         '--tune-y': adjustments.y === undefined ? undefined : `${adjustments.y}px`,
       } as CSSProperties}>
       <div className="planet-stage" ref={stageRef}>
-        {!graded ? <img src={livingPlanetPoster} alt="" /> :
-          (!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true">
+        {(!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true">
             {(posterMode ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
             <img src={livingPlanetPoster} decoding="sync" alt="" />
           </div>}
@@ -396,7 +397,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
             <button type="button" onClick={() => {
               setAdjustments({});
               setCopied('');
-              engine.tune(defaults.zoom, defaults.angle);
+              engine.tune(defaults.zoom, planetAngle(session.getSnapshot().hours));
             }}>Reset</button>
             <button type="button" onClick={copyConfig}>
               {copied === config ? 'Copied' : copied === 'failed' ? 'Select text to copy' : 'Copy config'}

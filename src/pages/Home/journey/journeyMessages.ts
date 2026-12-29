@@ -1,5 +1,6 @@
+import { stillsReady } from './journeyMotion';
 import type { Chapter } from './JourneyContext';
-import { conversations, exchangeAt } from './journeyScript';
+import { conversations, exchangeAt, layers } from './journeyScript';
 
 export type Message = {
   chapter: number;
@@ -33,19 +34,32 @@ export function delivery(
   if (chapter === 4 && index === 0 && step < 2)
     return { message: { ...message, pending: 'Closing the gap' }, delay: null };
   if (chapter === 3 && step >= 2 && step < 7)
-    return { message: { ...message, pending: 'Animating the five shots' }, delay: null };
+    return {
+      message: { ...message, pending: 'Animating the five shots' },
+      delay: null,
+    };
   if (!live) return { message, delay: 0 };
   if (chapter === 2) {
-    const pending = ['Building the view', 'Finding downbeats', 'Installing LTX-Video'][index];
-    return { message: { ...message, pending }, delay: [2520, 2760, 2810][index] };
+    const { pending } = layers[index];
+    return {
+      message: { ...message, pending },
+      delay: [3480, 2310, 1700, 1900, 1550][index],
+    };
   }
   if (chapter === 3 && step < 2)
     return {
-      message: { ...message, pending: step ? 'Reframing' : 'Making five stills' },
-      delay: step ? 1550 : 2700,
+      message: {
+        ...message,
+        pending: step ? 'Reframing' : 'Making five stills',
+      },
+      delay: step ? 1550 : stillsReady,
     };
   if (chapter === 4) {
-    if (step === 3) return { message: { ...message, pending: 'Lining up the cuts' }, delay: 2000 };
+    if (step === 3)
+      return {
+        message: { ...message, pending: 'Lining up the cuts' },
+        delay: 2000,
+      };
     if (step === 5) return { message: { ...message, pending: 'Editing' }, delay: 820 };
   }
   return { message, delay: 0 };

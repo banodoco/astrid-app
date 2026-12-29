@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { recentHistory } from './journeyScript';
 import { addMessage, delivery } from './journeyMessages';
 import { nextStep, readingPosition, sectionAt, settleDelay, poseDuration } from './journeyMotion';
 
@@ -107,16 +106,10 @@ describe('chapter choreography', () => {
     const turn = delivery(4, 5, false, false).message;
     const complete = [turn];
     expect(addMessage(complete, delivery(4, 6, true, false).message)).toBe(complete);
-    expect(recentHistory(6)).toEqual([
-      'Astrid · synced all 3 shots',
-      'You · lowered the music',
-      'Astrid · slowed Passing shapes',
-      'You · extended A quiet finish',
-    ]);
   });
   it('loops only the tools and holds both the fifth print and the final cut', () => {
     expect(settleDelay - poseDuration).toBeGreaterThanOrEqual(200);
-    expect(nextStep(2, 2)).toBe(0);
+    expect([0, 1, 2, 3, 4].map((step) => nextStep(2, step))).toEqual([1, 2, 3, 4, 0]);
     expect(nextStep(3, 7)).toBe(7);
     expect(nextStep(4, 5)).toBe(6);
     expect(nextStep(4, 6)).toBe(6);

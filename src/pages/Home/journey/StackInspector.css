@@ -77,7 +77,7 @@
     }
   }
 
-  .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-inspector-panel-frame {
+  .astrid-public-site[data-journey='2'][data-journey-step='3'] .astrid-inspector-panel-frame {
     outline: 2px solid var(--j-orange);
     outline-offset: -2px;
   }
@@ -108,24 +108,6 @@
 
     [data-clip-inspector-read-only] > :first-child {
       display: none;
-    }
-  }
-}
-
-/* On a one-line panel the incoming model needs a fifth slot. Allow for
-   the unscaled option at the end of the cable, even on a narrow phone. */
-@media (max-width: 1099px), (max-height: 499px) {
-  .astrid-public-site[data-journey='2'][data-journey-step='2']
-    .astrid-surface.astrid-inspector-surface
-    [role='tablist'].grid-cols-4 {
-    padding-inline-end: 22%;
-
-    @media (max-width: 1099px) {
-      padding-inline-end: 9%;
-    }
-
-    @media (max-width: 640px) {
-      padding-inline-end: clamp(5%, 120px - 14vw, 28%);
     }
   }
 }

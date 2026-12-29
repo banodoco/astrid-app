@@ -17,10 +17,10 @@ function targets(section: Section, compact: boolean, height: number): Record<str
     const timeline: Pose = sources
       ? compact
         ? [0.5, 0.76, 0.98, 0.46, 0]
-        : [0.5, 0.77, 0.98, 0.4, 0]
+        : [0.5, 0.533, 0.98, 0.364, 0]
       : compact
         ? [0.5, (top + bottom) / 2, 0.99, bottom - top, 0]
-        : [0.5, 0.6775, 0.99, 0.585, 0];
+        : [0.5, 0.464, 0.99, 0.502, 0];
     const y = timeline[1];
     return {
       // Keep the preview's pitch and proportions until the timeline
@@ -145,7 +145,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         stageHeight = frame.offsetHeight;
       // Use the same footprint for the hidden preview on the way out and
       // back, including a direct link to a later chapter or a rotation.
-      const style = compact && frame.firstElementChild ? getComputedStyle(frame.firstElementChild) : null;
+      const style = frame.firstElementChild ? getComputedStyle(frame.firstElementChild) : null;
       const stackWidth =
         stageWidth * (parseFloat(style?.getPropertyValue('--j-stack-width') ?? '') / 100 || 1);
       const stackHeight =

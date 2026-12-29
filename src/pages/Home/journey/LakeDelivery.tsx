@@ -40,8 +40,8 @@ export function LakeDelivery({ landed, reduced }: Props) {
       const scale = start.height / height;
       const x = end.left + end.width / 2;
       const y = end.top + end.height / 2;
-      // Keep the moving copy behind its portrait and caption until it emerges.
-      const lip = shot.closest('.j-shot')?.getBoundingClientRect().bottom ?? start.bottom;
+      // Let the copy emerge below the tray without crossing its progress bar.
+      const lip = shot.closest('.j-lakes')?.getBoundingClientRect().bottom ?? start.bottom;
       const values = {
         lip: lip - bounds.top,
         x: start.left + start.width / 2 - x,

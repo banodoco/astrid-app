@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
-import { Check, Cloud, Monitor } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { Cpu, Film, Play } from 'lucide-react';
 import { LakeDelivery } from './LakeDelivery';
+import { LakeDiffusion } from './LakeDiffusion';
 import type { Director } from './useJourneyDirector';
+import './LakeTray.css';
 
 // On WebKit a new media element can download the whole movie on every
-// rotation, even with immutable response headers. Fetch just the active
-// shot, and keep up to five short clips (1.44 MB) while this tray rolls.
+// rotation, even with immutable response headers. Keep up to five short
+// clips (1.44 MB) while this tray rolls.
 function lakePlaylist() {
   const controller = new AbortController();
   const pending = new Map<number, Promise<string>>();
@@ -35,48 +38,32 @@ function lakePlaylist() {
   };
 }
 
-export function Stamp({ verb = 'built' }: { verb?: string }) {
+function RenderStatus({ step, complete }: { step: number; complete: number }) {
+  const clips = step >= 2;
   return (
-    <span className="j-stamp">
-      <Check size={14} />
-      {verb} by your agent
-    </span>
-  );
-}
-
-export function Readouts({ step }: { step: number }) {
-  return (
-    <div className="j-readouts">
-      <div>
-        <strong>
-          <Monitor size={16} />
-          Your machine
-          <span className="j-sample">Example</span>
-        </strong>
-        <Stamp verb="set up" />
-        <code>
-          ✓ Flux.1 dev via ComfyUI
-          <span data-pending={step === 0}>
-            <br />✓ 9:16 · Flux Fill
-          </span>
-        </code>
+    <div className="j-render-status">
+      <span className="j-render-engine">
+        {clips ? <Film /> : <Cpu />}
+        {clips ? 'Cloud · Wan 2.2' : step ? 'Local GPU · Flux Fill' : 'Local GPU · Flux'}
+        {clips && <span>· Wan2GP</span>}
+        {step === 0 && <span>· ComfyUI</span>}
+      </span>
+      <div
+        role="progressbar"
+        aria-label={clips ? 'Clips in Source' : 'Stills generated'}
+        aria-valuemin={0}
+        aria-valuemax={5}
+        aria-valuenow={complete}
+        className="j-render-track"
+      >
+        <i style={{ transform: `scaleX(${complete / 5})` }} />
       </div>
-      {/* On a phone the readouts sit in the document. Reserve their final
-          wrapping so starting the cloud job cannot move the next chapter. */}
-      <div key={String(step >= 2)} data-pending={step < 2}>
-        <strong>
-          <Cloud size={16} />
-          Cloud
-          <span className="j-sample">Example</span>
-        </strong>
-        {step < 2 && <span className="j-standby">Standing by</span>}
-        <Stamp verb="set up" />
-        <code>
-          Wan 2.2 via Wan2GP
-          <br />
-          {step < 7 ? 'Animating · ' + Math.max(0, step - 2) + '/5 ready' : '✓ 5 clips · 5 s each'}
-        </code>
-      </div>
+      {step === 0 && (
+        <span className="j-render-step">
+          Step <b /> / 100
+        </span>
+      )}
+      <span className="j-render-count">{complete}/5</span>
     </div>
   );
 }
@@ -107,9 +94,15 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
     }),
   );
   const [ambientClip, setClip] = useState(4);
+  // Count actual reveals and Source arrivals. Both pause with the editor,
+  // and a static frame never has to wait for an animation event.
+  const [developed, setDeveloped] = useState(0);
+  const denoising = d.step === 0 && d.playing && !d.reduced;
+  const complete = d.step >= 2 ? d.readyStep - 2 : denoising ? developed : 5;
   const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
   const video = useRef<HTMLVideoElement>(null);
   const rolling = d.step >= 2 && !d.reduced && d.settled;
+  const queueNext = d.step >= 2 && d.step < 6;
   const playlist = useRef<ReturnType<typeof lakePlaylist> | null>(null);
   const [failed, setFailed] = useState<number[]>([]);
   useEffect(() => {
@@ -152,6 +145,10 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
         if (!active) return;
         if (player.src !== url) player.src = url;
         void player.play().catch(() => {});
+        // During delivery, each middle shot has just 740ms on screen.
+        // Fetch its successor while this one plays. The normal get()
+        // handles any rejection when that shot actually becomes active.
+        if (queueNext) void sources.get(clip + 1).catch(() => {});
       },
       () => {
         if (active) setFailed((list) => [...new Set([...list, clip])]);
@@ -161,30 +158,17 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
       active = false;
       player.pause();
     };
-  }, [rolling, clip, d.paused]);
+  }, [rolling, clip, queueNext, d.paused]);
   return (
     <div className="j-tray" data-portrait={d.step > 0} data-framing={d.step === 1}>
-      <Readouts step={d.readyStep} />
-      <div className="j-lakes">
-        <div className="j-route">
-          <span>Lake at dawn</span>
-          <i />
-          <span>
-            {d.readyStep < 2
-              ? d.readyStep === 0
-                ? 'Five wide stills'
-                : 'Five portrait stills'
-              : d.readyStep < 7
-                ? 'Animating takes'
-                : '5 takes in Source'}
-          </span>
-        </div>
+      <div className="j-lakes" data-generating={denoising}>
         <div className="j-film">
           {shots.map(({ id, wide, portrait }, i) => (
             <div
               key={id}
               className="j-shot"
               data-shot={i + 1}
+              data-denoising={denoising && i >= developed}
               data-landed={i + 3 <= d.readyStep}
               style={{ '--i': i } as CSSProperties}
             >
@@ -192,17 +176,36 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                 <div className="j-image">
                   <img {...wide} alt="" />
                   <img {...portrait} alt="" />
-                  {rolling && clip === i && !failed.includes(i) && (
-                    <video
-                      ref={video}
-                      muted
-                      playsInline
-                      poster={portrait.src}
-                      onPlaying={(event) => {
-                        event.currentTarget.dataset.rolling = '';
+                  {denoising && i >= developed && (
+                    <i
+                      className="j-grain"
+                      onAnimationEnd={(event) => {
+                        if (event.animationName === 'j-denoise') {
+                          // WebKit can batch several reveals during the editor's
+                          // entrance. Paint the count with each finished still.
+                          flushSync(() => setDeveloped((count) => Math.max(count, i + 1)));
+                        }
                       }}
-                      onError={() => setFailed((list) => [...new Set([...list, i])])}
-                    />
+                    >
+                      {i === developed && <LakeDiffusion seed={i + 1} paused={d.paused} />}
+                    </i>
+                  )}
+                  {rolling && clip === i && !failed.includes(i) && (
+                    <>
+                      <video
+                        ref={video}
+                        muted
+                        playsInline
+                        poster={portrait.src}
+                        onPlaying={(event) => {
+                          event.currentTarget.dataset.rolling = '';
+                        }}
+                        onError={() => setFailed((list) => [...new Set([...list, i])])}
+                      />
+                      <div className="j-shot-duration" aria-hidden="true">
+                        <Play fill="currentColor" />0:05
+                      </div>
+                    </>
                   )}
                   {d.step > 0 && clip === i && (
                     <img className="j-shot-mink" src="/astrid-mink-provisional.webp" alt="" />
@@ -213,7 +216,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
             </div>
           ))}
         </div>
-        {d.step === 0 && <img className="j-lake-mink" src="/astrid-mink-provisional.webp" alt="" />}
+        <RenderStatus step={d.step} complete={complete} />
       </div>
       <LakeDelivery
         landed={Math.max(0, d.step - 2)}

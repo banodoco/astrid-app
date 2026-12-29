@@ -9,7 +9,7 @@ import {
   type PublicAstridSkySession,
 } from './publicAstridSkySession';
 import { createJourneyRaster } from './journey/journeyRaster';
-import { journeySkyOpacity } from './journey/journeySky';
+import { journeySkyFrame, journeySkyOpacity } from './journey/journeySky';
 import './PublicAstridSky.css';
 import { PUBLIC_ASTRID_SKY_LAYERS as SKY_LAYERS, type PublicAstridSkyLayer as SkyLayer } from './publicAstridSkyRenderer';
 
@@ -71,7 +71,7 @@ function useSkyGeometry(
     const register = () => session.registerGeometryRoot(root, selector, owner);
     if (!afterScroll) return register();
 
-    // A phone advances its sky once per chapter. Measuring moving text
+    // The finale reframes the sky while it moves. Measuring moving text
     // every frame would force all four layers to repaint on every scroll.
     let release: (() => void) | undefined;
     let timer: number;
@@ -187,17 +187,13 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
         const input = {
           columns,
           rows,
-          state: { ...snapshot.state, hours: snapshot.cloudHours },
+          ...journeySkyFrame(snapshot, columns - 2 * PARALLAX_MARGIN / PUBLIC_ASTRID_SKY_PIXEL, viewRows, rows),
           phase: snapshot.phase,
           // Strength is set for day and night; through twilight it moves between the two.
           intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
           // The planet may delay the first paint. Start Vision with the disc in place.
           reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
           tick: snapshot.tick,
-          path: settings.path,
-          size: settings.size[settings.path] * bodyScale,
-          lift: settings.lift[settings.path],
-          moonScale: settings.moonScale,
           quiet: quiet ?? undefined,
         };
         if (background) background.paint(input);

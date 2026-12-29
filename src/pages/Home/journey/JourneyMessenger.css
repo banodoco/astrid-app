@@ -114,7 +114,8 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-rows: var(--chat-head) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--chat-head) minmax(0, 1fr) auto;
   translate: 0 0;
 }
 .j-chat-heading {
@@ -177,8 +178,36 @@
 .j-messenger[data-open='false'] .j-chat-heading :is(strong, svg) {
   visibility: hidden;
 }
-.j-messenger[data-open='false'] .j-thread {
+.j-messenger[data-open='false'] :is(.j-thread, .j-composer) {
   visibility: hidden;
+}
+.j-composer {
+  position: relative;
+  grid-row: 3;
+  margin: 3px var(--chat-side) var(--chat-side);
+  padding: 8px 41px 8px 12px;
+  min-height: calc(1.35em + 16px);
+  border-radius: 18px;
+  font-size: var(--chat-size);
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  color: var(--astrid-ink);
+  background: color-mix(in srgb, currentColor 3%, var(--astrid-panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 19%, transparent);
+  user-select: none;
+  pointer-events: none;
+}
+.j-draft-send {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: calc(1.35em + 8px);
+  aspect-ratio: 1;
+  color: color-mix(in srgb, var(--astrid-ink) 52%, var(--astrid-panel));
+  background: color-mix(in srgb, var(--astrid-ink) 11%, transparent);
+  border-radius: 50%;
 }
 .j-unread {
   position: absolute;
@@ -328,13 +357,42 @@
 }
 @media (min-width: 1100px) {
   .j-messenger-pin {
-    --chat-right: calc(max(0px, (100% - 1312px) / 2) + var(--j-inset) - 14px);
-    --chat-bottom: var(--j-margin);
+    --chat-right: calc(max(0px, (100% - 1312px) / 2) + var(--j-inset));
+    --chat-width: clamp(231px, (min(100% - 360px, 952px) - 2 * var(--j-inset)) * 0.322, 310px);
+    --chat-bottom: calc(50svh - var(--j-scene) * 0.533);
     --chat-height: var(--j-envelope);
     --chat-head: 44px;
     --chat-gap: 6px;
     --chat-in: 6px 11px;
     --chat-return: calc(36px - var(--chat-height));
+  }
+
+  [data-journey='2'] .j-messenger-pin {
+    --chat-bottom: calc(50svh - var(--j-scene) * 0.46);
+    --chat-return: 0px;
+  }
+  @media (height >= 520px) {
+    /* The fifth source must still land clear of the conversation. Expand
+       towards the window edges, below the music and the active edit. */
+    [data-journey]:is([data-journey='3'], [data-journey='4'], [data-journey='5']) .j-messenger-pin {
+      --chat-width: clamp(250px, 42vw - 212px, 390px);
+      --chat-right: max(-40px, (100% - 100vw) / 2 + 14px);
+      --chat-bottom: max(10px, 50svh - var(--j-scene) * 0.616);
+      --chat-height: calc(50svh - var(--chat-bottom) - var(--j-scene) * 0.086);
+      --chat-size: clamp(13px, 1.1vw, 15px);
+      --chat-gap: 7px;
+      --chat-in: 7px 12px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) and (height >= 520px) {
+    .astrid-public-site:is([data-journey='2'], [data-journey='3'], [data-journey='4'])
+      .j-messenger[data-visible='true'] {
+      transition:
+        bottom 700ms var(--j-ease),
+        right 480ms var(--j-ease),
+        width 480ms var(--j-ease),
+        height 480ms var(--j-ease);
+    }
   }
 
   /* Keep the button on the corner even when the picture is centred on
@@ -512,7 +570,7 @@
   .j-chat-heading:hover svg {
     translate: 0 2px;
   }
-  .j-messenger[data-open='false'] .j-thread {
+  .j-messenger[data-open='false'] :is(.j-thread, .j-composer) {
     transition: visibility 0s 370ms;
   }
   .j-messenger .j-bubble {
@@ -540,7 +598,7 @@
   from {
     translate: 0 10px;
     scale: 0.84 0.88;
-    clip-path: inset(0 75% 0 0 round 14px);
+    clip-path: inset(0 100% 0 0 round 14px);
   }
   to {
     translate: 0 0;
@@ -559,9 +617,9 @@
   }
 }
 
-/* Agent starts with the conversation already open. Its title travels as a
-   single bar while the messages and plate underneath it part company. */
-@media (prefers-reduced-motion: no-preference) {
+/* Above the phone breakpoint the title travels as a single bar while
+   the messages and plate underneath it part company. */
+@media (width > 640px) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-chat-frame {
     clip-path: inset(0 0 calc(100% - var(--chat-head)) 0 round var(--chat-radius));
   }
@@ -579,7 +637,8 @@
     visibility: inherit;
   }
   .astrid-public-site[data-audience='agent'] .j-messenger .j-thread {
-    transition: clip-path 285ms var(--j-rise) 190ms;
+    /* Reveal the same exchange as the opening card finishes folding (16% of 760ms). */
+    transition: clip-path 285ms var(--j-rise) 122ms;
     clip-path: inset(0);
   }
   .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-thread {
@@ -592,18 +651,45 @@
     animation: j-recede 760ms linear both !important;
   }
   @keyframes j-recede {
+    /* Gather the transcript upward into its departing title bar. Clear
+       the old bubbles before the moving window opens over the timeline. */
+    0%,
+    16% {
+      z-index: 25;
+    }
     0% {
       clip-path: inset(11% 0 0 round 14px);
     }
-    12% {
-      clip-path: inset(24% 0 0 round 14px);
+    16% {
+      clip-path: inset(11% 0 89% round 14px);
     }
-    31%,
+    45%,
     83% {
       clip-path: inset(100% 0 0 round 14px);
     }
     100% {
       clip-path: inset(0 round 14px);
+    }
+  }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey-fold][data-audience='agent'] {
+    .j-messenger[data-visible='false'] .j-inbox {
+      opacity: 0;
+      transition:
+        translate 365ms var(--j-ease),
+        opacity 55ms ease var(--j-return-wait, 0ms);
+    }
+    &[data-journey='2'][data-journey-from='1'][data-journey-settled='false'] .j-messenger {
+      .j-inbox {
+        transition:
+          translate 420ms var(--j-ease) var(--j-fold-time),
+          opacity 45ms ease calc(var(--j-fold-time) - 45ms);
+      }
+      /* A sent prompt opens the same bubble after it arrives. */
+      &[data-open='true'] :is(.j-chat-dock, .j-chat-frame) {
+        transition-delay: var(--j-fold-time);
+      }
     }
   }
 }

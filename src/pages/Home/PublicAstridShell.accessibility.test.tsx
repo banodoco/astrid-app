@@ -198,8 +198,8 @@ describe('PublicAstridShell route announcements', () => {
       fireEvent.click(link);
       expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'agent');
     }
-    expect(screen.getByText('For example:')).toBeInTheDocument();
-    expect(screen.getByText('It works with popular tools, but you can also integrate anything you’d like.')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Open-source integrations' })).toBeVisible();
+    expect(screen.getByText('Use these tools or connect your own.')).toBeInTheDocument();
   });
 
   it('cancels a stale announcement when a switch is reversed mid-motion', async () => {

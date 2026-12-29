@@ -19,81 +19,9 @@
     clip-path: inset(0);
   }
 }
-@keyframes j-stamp {
-  from {
-    opacity: 0;
-    scale: 0.76;
-    rotate: -6deg;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .j-tabs::before {
-    transition: transform 360ms var(--j-ease);
-  }
-  .j-tabs button {
-    transition:
-      color 160ms ease,
-      scale 160ms ease;
-  }
-  .j-tabs button svg {
-    transition: translate 120ms ease;
-  }
-  .j-tabs button:active {
-    scale: 0.97;
-  }
-  .j-tabs button:hover svg {
-    translate: 0 -1px;
-  }
-  .j-progress {
-    position: absolute;
-    inset: auto 18% 4px;
-    border-radius: 2px;
-    height: 2px;
-    background: #542309ae;
-    transform-origin: left;
-    animation: j-progress var(--dwell) linear both;
-  }
-  /* The first tab's clock can mount after a pause during the entrance. */
-  [data-journey-paused='true'] .j-progress {
-    animation-play-state: paused;
-  }
-  /* If there is only one entry, keep it legible through the change. */
-  .j-history p:only-of-type {
-    --j-row-time: 0s;
-  }
-  @container illustration (height < 200px) {
-    .j-history {
-      --j-row-time: 0s;
-    }
-  }
-  .j-illustration[data-live='true'] .j-history p:last-child {
-    animation:
-      j-rise var(--j-row-time, 0.36s) var(--j-rise),
-      j-tint 1.2s linear;
-    border-radius: 4px;
-  }
-}
 /* This sprite has a transparent surround. Keep its footprint in the row. */
-.j-history p img,
 .j-agent img {
   transform: scale(1.7);
-}
-@keyframes j-progress {
-  from {
-    transform: scaleX(0);
-  }
-}
-@keyframes j-tint {
-  from {
-    background-color: #ff7a2e1a;
-  }
-  to {
-    background-color: transparent;
-  }
-}
-/* A settled cut should show the complete history immediately. */
-[data-journey='4'][data-journey-playing='false'] .j-history p {
-  animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .astrid-public-site[data-journey] :is(.j-stage, .j-story, .j-finale, .astrid-hero-copy, .astrid-showcase),

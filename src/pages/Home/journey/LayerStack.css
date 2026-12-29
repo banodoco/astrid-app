@@ -1,0 +1,572 @@
+/* Each layer has one hit area, from the legend to the far edge of its
+   actual editor surface. The five accessible controls climb from Runtime. */
+.j-layer-list {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.j-layer-button {
+  position: absolute;
+  left: -6%;
+  width: 76%;
+  height: 14%;
+  background: transparent;
+  color: var(--j-ink);
+  padding: 0;
+  border: 0;
+  display: flex;
+  align-items: center;
+  translate: 0 -50%;
+  font:
+    500 clamp(11px, 0.91vw, 14px)/1.2 system-ui,
+    sans-serif;
+  text-shadow: 0 0 10px var(--astrid-paper);
+  cursor: pointer;
+  touch-action: manipulation;
+  border-radius: 12px;
+}
+@media (width >= 1100px) {
+  .j-layer-button:nth-child(1) {
+    top: 82%;
+  }
+  .j-layer-button:nth-child(2) {
+    top: 67.5%;
+  }
+  .j-layer-button:nth-child(3) {
+    top: 52.5%;
+  }
+  .j-layer-button:nth-child(4) {
+    top: 36.6%;
+  }
+  .j-layer-button:nth-child(5) {
+    top: 17.4%;
+  }
+}
+[data-journey='2'] .j-illustration[data-leaving='false'] .j-layer-button {
+  pointer-events: auto;
+}
+.j-layer-button span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: flex-end;
+  width: 18%;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
+}
+.j-layer-button span::after {
+  content: '';
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0 #ff7a2e33;
+  transition: box-shadow 0.22s;
+}
+.j-layer-button:focus-visible {
+  outline: 2px solid var(--j-orange);
+  outline-offset: -2px;
+}
+.j-layer-button[aria-selected='true'] span {
+  color: var(--j-accent);
+  font-weight: 650;
+}
+.j-layer-button[aria-selected='true'] span::after {
+  box-shadow: 0 0 0 4px #ff7a2e44;
+  background: var(--j-orange);
+}
+@media (hover: hover) {
+  .j-layer-button:hover span::after {
+    box-shadow: 0 0 0 5px #ff7a2e44;
+  }
+}
+.j-stack[data-layer='0'] .j-runtime,
+.j-stack[data-layer='1'] .j-agent {
+  outline: 2px solid var(--j-orange);
+}
+.j-stack[data-layer] .j-work {
+  inset: 4% -2% auto auto;
+  width: 32%;
+  height: 45%;
+  z-index: 3;
+}
+.j-layer-card {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border: var(--j-edge);
+  border-radius: 16px;
+  background: var(--astrid-panel);
+  padding: 7px;
+  box-shadow: var(--j-shadow);
+  overflow: hidden;
+}
+.j-layer-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 11px;
+}
+.j-stage .j-layer-title strong {
+  font-size: clamp(13px, 1.1vw, 17px);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.j-layer-title strong svg {
+  color: var(--j-receipt);
+}
+.j-stage .j-layer-title small {
+  font: 11px/1 var(--j-mono);
+  color: var(--j-receipt);
+}
+.j-layer-media {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 42% 34%, #30271f, #110f0d 90%);
+  color: #ffcb98;
+}
+.j-layer-view,
+.j-layer-scene,
+.j-orbit,
+.j-nodes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.j-layer-scene {
+  display: grid;
+  place-items: center;
+  --j-ink: #ffebbe;
+  container: scene / size;
+}
+.j-analysis {
+  position: relative;
+  width: 86%;
+  aspect-ratio: 280/72;
+  max-height: 60%;
+  display: grid;
+}
+.j-layer-scene .j-wave {
+  width: 100%;
+  margin: 0;
+  height: 100%;
+  position: absolute;
+  color: var(--j-orange);
+}
+.j-beat-times {
+  position: absolute;
+  inset: auto 0 -7px;
+  height: 0;
+}
+.j-beat-times span {
+  position: absolute;
+  translate: -50% 0;
+  white-space: nowrap;
+  font: clamp(10px, 3.8cqw, 13px)/1.2 var(--j-mono);
+  color: #ffcb98;
+}
+.j-strip .j-beat-times {
+  bottom: calc(-14% - 7px);
+}
+@container scene (height < 110px) {
+  .j-beat-times {
+    display: none;
+  }
+}
+.j-layer-scene:has(.j-orbit) {
+  background:
+    linear-gradient(#ffeacf10 1px, transparent 1px) center / 18px 18px,
+    linear-gradient(90deg, #ffeacf10 1px, transparent 1px) center / 18px 18px;
+}
+.j-layer-scene:has(.j-orbit)::before {
+  content: 'Wireframe';
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  font: 10px/1 var(--j-mono);
+  color: #ffe1b2;
+}
+@container illustration (height < 390px) {
+  .j-layer-scene:has(.j-orbit)::before {
+    display: none;
+  }
+}
+.j-strip {
+  position: relative;
+  width: 88%;
+  height: clamp(24px, 45cqh, 19cqw);
+}
+.j-strip > div:first-child {
+  display: grid;
+  grid-template-columns: 8fr 12fr 8fr;
+  overflow: hidden;
+  border-radius: 5px;
+  gap: 2px;
+  height: 100%;
+}
+.j-strip img {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+}
+.j-strip i {
+  position: absolute;
+  width: 2px;
+  height: 150%;
+  bottom: -14%;
+  background: var(--j-orange);
+}
+.j-strip i::before {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 9px;
+  left: -4px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 100% 52%, 50% 100%, 0 52%);
+}
+@media (width < 1100px) {
+  .astrid-public-site[data-journey]:not([data-reading]) {
+    --j-extra: clamp(10px, 2.4svh, 32px);
+  }
+  .j-stack[data-layer] .j-work {
+    inset: auto 3% 102%;
+    width: 94%;
+    height: 68%;
+  }
+  .j-layer-button {
+    left: 0;
+    width: 92%;
+    height: 16.8%;
+    font-size: clamp(10px, 2.95cqw, 14px);
+    /* Match both scroll margins to the pinned surface. A native focus
+       scroll must not snap the rest of the page to the next chapter. */
+    --plates: 58cqh;
+    --center: calc(var(--j-opening) + 6px + 100cqh - var(--plates) * (1 - var(--layer-center)));
+    --clear: calc(0.084 * var(--plates) + 4px);
+    top: calc(100% * var(--layer-center));
+    scroll-margin-top: max(0px, var(--center) - var(--clear));
+    scroll-margin-bottom: max(0px, var(--j-window) - var(--center) - var(--clear));
+  }
+  .j-layer-button span {
+    width: 17%;
+    gap: 4px;
+  }
+  .j-layer-button span::after {
+    width: 4px;
+    height: 4px;
+  }
+  .j-layer-button:nth-child(1) {
+    --layer-center: 0.8825;
+  }
+  .j-layer-button:nth-child(2) {
+    --layer-center: 0.714;
+  }
+  .j-layer-button:nth-child(3) {
+    --layer-center: 0.53;
+  }
+  .j-layer-button:nth-child(4) {
+    --layer-center: 0.34;
+  }
+  .j-layer-button:nth-child(5) {
+    --layer-center: 0.15;
+  }
+  .j-stage .j-layer-title strong {
+    font-size: clamp(13px, 3.8cqw, 17px);
+  }
+  .j-note .j-deck {
+    max-width: 32ch;
+  }
+  @container illustration (width >= 430px) and (aspect-ratio >= 3/2) {
+    .j-stage .j-stack[data-layer] .j-work {
+      inset: 1% auto auto 103%;
+      height: 85%;
+      width: 83%;
+    }
+    .j-layer-button {
+      --plates: 100cqh;
+      font-size: clamp(9px, 1.55cqw, 13px);
+    }
+    .j-layer-button span {
+      width: 18%;
+    }
+  }
+  @container illustration (height < 350px) {
+    .j-layer-title {
+      padding: 2px 4px 6px;
+    }
+    .j-stage .j-layer-title strong {
+      font-size: 12px;
+    }
+    .j-layer-card {
+      padding: 5px;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-layer-button span,
+  .j-layer-card > :is(.j-layer-title, .j-layer-media) {
+    transition:
+      translate 0.15s ease-in,
+      clip-path 0.15s ease-in;
+    clip-path: inset(-12px -10px -12px -10px);
+  }
+  .j-layer-button[aria-selected='true'] span {
+    translate: 1px 0;
+  }
+  .j-layer-list:focus-within {
+    animation: none;
+  }
+  .j-stack[data-withdraw='true'] .j-layer-card > :is(.j-layer-title, .j-layer-media) {
+    translate: 0 -8px;
+    clip-path: inset(-10px -10px 100% -10px);
+  }
+  .j-layer-scene,
+  .j-layer-view:not([hidden]),
+  .j-layer-title {
+    animation: j-layer-open 380ms var(--j-rise) backwards;
+  }
+  [data-live='true'] .j-analysis .j-beat-times span {
+    animation: j-install-node 340ms var(--j-rise) calc(var(--j-wire-change) + var(--second) * 41ms) backwards;
+  }
+  [data-live='true'] .j-strip .j-beat-times span {
+    animation: j-install-node 310ms var(--j-rise) calc(var(--j-wire-change) + var(--second) * 32ms) backwards;
+  }
+  [data-live='true'] .j-strip i {
+    animation: j-marker-pin 0.38s var(--j-rise) calc(0.65s + var(--i) * 0.32s) backwards;
+  }
+  [data-live='true'] .j-orbit {
+    animation: j-draw-wire 980ms ease-in-out var(--j-wire-change) backwards;
+  }
+  @keyframes j-draw-wire {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
+  }
+  @keyframes j-install-node {
+    from {
+      scale: 0.2;
+      opacity: 0;
+    }
+  }
+  @keyframes j-marker-pin {
+    from {
+      scale: 1 0;
+      translate: 0 -10%;
+    }
+  }
+  @keyframes j-layer-open {
+    from {
+      transform: translateY(14px);
+      clip-path: inset(100% 0 0 round 6px);
+    }
+    to {
+      transform: translateY(0);
+      clip-path: inset(0 round 6px);
+    }
+  }
+  .j-illustration .j-layer-list {
+    animation: j-layer-open 0.54s var(--j-rise) 0.5s backwards;
+  }
+  .j-illustration[data-leaving='true'] .j-layer-list {
+    transition: clip-path 0.22s;
+    clip-path: inset(0 100% 0 0);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-stage .j-illustration[data-leaving='true'] .j-stack .j-runtime[data-lifting] {
+    transition: none;
+    translate: 0 0;
+    scale: 1;
+    clip-path: none;
+    transform-origin: center;
+    outline: none;
+    background: var(--astrid-panel);
+    box-shadow: 0 1px 5px #160a002b;
+    > * {
+      animation: j-runtime-dock 290ms var(--j-ease) both;
+    }
+  }
+  .j-stage:has(.j-illustration[data-leaving='true'] .j-runtime) .j-illustration .j-lakes {
+    --wait: 295ms;
+    --j-open: 335ms;
+    --dock: 0 0;
+    --fold: 1;
+    --shut: inset(100% 0 0 round 14px);
+  }
+  @keyframes j-runtime-dock {
+    to {
+      translate: 0 35%;
+      clip-path: inset(0 0 100%);
+    }
+  }
+}
+.astrid-public-site[data-journey='2'][data-journey-step='4'] .astrid-player-surface,
+.astrid-public-site[data-journey='2'][data-journey-step='2'] .astrid-timeline-surface {
+  outline: 3px solid var(--j-orange);
+}
+@media (min-width: 1100px) {
+  .j-stage .j-rhythm {
+    left: 1%;
+    width: 98%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 24px;
+  }
+  .j-rhythm .j-wave {
+    grid-area: 1/2/3/3;
+    margin: 0;
+    height: clamp(72px, 16svh, 148px);
+  }
+  .j-rhythm strong {
+    align-self: end;
+  }
+  .j-rhythm small {
+    align-self: start;
+  }
+}
+@media (forced-colors: active) {
+  .j-layer-button[aria-selected='true'] {
+    text-decoration: underline;
+  }
+  .j-layer-button:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+@media (min-width: 1100px) {
+  /* All five layers share one connector gutter. The output window and
+     the messenger meet at the centre, with an equal amount of overhang. */
+  .j-stage .j-stack[data-layer] .j-work {
+    inset: 4% -15.74% auto auto;
+    width: max(231px, 37.27%);
+    height: 43.5%;
+  }
+  .j-stage .j-lakes {
+    inset: 0 1% 66.5%;
+  }
+  .j-stage .j-rhythm {
+    bottom: 80.25%;
+    height: 22.25%;
+    padding-block: 8px;
+  }
+  .j-stage .j-rhythm .j-wave {
+    height: calc(var(--j-scene) * 0.18);
+  }
+  .j-stack .j-agent,
+  .j-stack .j-runtime {
+    font-size: clamp(12px, 1vw, 15px);
+    padding-inline: 8px;
+  }
+  .j-stack :is(.j-agent, .j-runtime) span {
+    font-size: clamp(11px, 0.92vw, 14px);
+    padding: 5px clamp(4px, 0.6vw, 10px);
+  }
+  .j-layer-button span {
+    width: 17%;
+  }
+}
+@media (min-width: 1100px) and (max-width: 1199px) {
+  .j-stack .j-agent span:last-child {
+    display: none;
+  }
+  .j-stage .j-stack .j-runtime {
+    width: 60%;
+  }
+  .j-layer-button {
+    font-size: 11px;
+  }
+}
+
+@media (width < 1100px) {
+  .j-stack:not([data-layer='0']) .j-agent .j-tool-slot {
+    font-weight: 550;
+    color: var(--j-receipt);
+    white-space: nowrap;
+  }
+  @container illustration (width < 348px) or (aspect-ratio >= 3/2) {
+    .j-stage .j-stack .j-agent span:last-child {
+      display: none;
+    }
+  }
+}
+
+/* Each installation stays on its own plate as the example climbs. */
+.j-stage .j-stack .j-runtime .j-runner,
+.j-stack .j-agent .j-tool-slot {
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.j-stack :is(.j-runner, .j-tool-slot) i {
+  grid-area: 1/1;
+  font-style: normal;
+}
+.j-stack .j-runtime .j-runner {
+  white-space: nowrap;
+}
+@media (width < 1100px) {
+  @container illustration (width < 365px) or (aspect-ratio >= 3/2) {
+    .j-stage .j-stack .j-runtime > div:first-of-type {
+      display: none;
+    }
+  }
+}
+.astrid-public-site[data-audience][data-journey='2']
+  .astrid-surface.astrid-inspector-surface
+  [role='tablist'].grid-cols-4:has(> .j-installed-panel) {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 0.7fr;
+}
+.j-installed-panel {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  color: #421d06;
+  background: #ffb27b;
+  border-radius: 6px;
+  font-weight: 650;
+  font-size: var(--j-tab-size, 16px);
+  scale: 1 var(--j-tab-fit, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-installed-panel[data-installing='true'] {
+    animation: j-swap-in 370ms var(--j-rise) backwards;
+  }
+  [data-journey-paused='true'] :is(.j-installed-panel, .j-orbit-film) {
+    animation-play-state: paused;
+  }
+  @media (width < 1100px), (height < 520px) {
+    [data-live='true'] .j-stack[data-layer='1'] .j-tool-original {
+      visibility: visible;
+      animation: j-swap-away 185ms ease-in calc(var(--j-receive) - 330ms) forwards;
+    }
+    [data-live='true'] .j-stack[data-layer='1'] .j-tool-installed {
+      animation: j-swap-in 330ms var(--j-rise) calc(var(--j-receive) - 160ms) backwards;
+    }
+  }
+  @keyframes j-swap-away {
+    to {
+      translate: 0 -80%;
+      opacity: 0;
+      visibility: hidden;
+    }
+  }
+  @keyframes j-swap-in {
+    from {
+      translate: 0 80%;
+      opacity: 0;
+    }
+  }
+}

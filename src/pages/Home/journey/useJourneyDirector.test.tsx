@@ -15,8 +15,7 @@ function setupDirector(phone = false) {
   });
   const session = {
     getSnapshot: () => ({ phone, reducedMotion: false }),
-    setScrollProgress: vi.fn(),
-    changesThemeAt: vi.fn().mockReturnValue(false),
+    setJourneyFocus: vi.fn(),
   } as unknown as PublicAstridSkySession;
   return { root, session };
 }
@@ -129,7 +128,7 @@ describe('chapter playback time', () => {
     // The first timer begins with the print, up to one paint before
     // this check. Settling the editor must not restart that timer.
     const duration = delayFor(3, 0);
-    expect(duration - 2700 - 420).toBeGreaterThanOrEqual(2000);
+    expect(duration - 7900 - 420).toBeGreaterThanOrEqual(2000);
     advance(settleDelay);
     advance(duration - settleDelay - 40);
     expect(view.result.current).toMatchObject({ section: 3, step: 0, settled: true });
@@ -235,6 +234,109 @@ describe('chapter playback time', () => {
     }
   });
 
+  it('moves immediately from the visible chapter even if the URL is stale and no hashchange arrives', () => {
+    const initial = location.href;
+    const original = history.state;
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 200);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
+    advance(32);
+    history.replaceState({ marker: 1 }, '', '#generate');
+    const replace = vi.spyOn(history, 'replaceState');
+    const push = vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    try {
+      act(() => view.result.current.moveChapter(1));
+      expect(replace).toHaveBeenCalledWith({ marker: 1 }, '', '#extend');
+      expect(push).toHaveBeenCalledExactlyOnceWith(null, '', '#generate');
+      expect(view.result.current.section).toBe(3);
+      expect(window.scrollY).toBe(1200);
+      act(() => view.result.current.moveChapter(-1));
+      expect(window.scrollY).toBe(200);
+      expect(view.result.current.section).toBe(2);
+      // Some embedded pages deny history writes. A local jump still works.
+      push.mockImplementation(() => {
+        throw new DOMException('Denied', 'SecurityError');
+      });
+      act(() => view.result.current.moveChapter(-1));
+      expect(window.scrollY).toBe(0);
+      expect(view.result.current.section).toBe(1);
+    } finally {
+      view.unmount();
+      replace.mockRestore();
+      push.mockRestore();
+      history.replaceState(original, '', initial);
+    }
+  });
+
+  it('retries a missed touch jump but releases it immediately on the next gesture', () => {
+    const initial = location.href;
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 200);
+    const scroll = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    vi.stubGlobal('scrollTo', scroll);
+    const push = vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      advance(32);
+      scroll.mockImplementationOnce(() => {});
+      act(() => view.result.current.moveChapter(1));
+      expect(view.result.current.section).toBe(3);
+      advance(16);
+      expect(window.scrollY).toBe(1200);
+      scroll.mockImplementationOnce(() => {});
+      act(() => view.result.current.moveChapter(-1));
+      window.dispatchEvent(new Event('touchstart'));
+      vi.stubGlobal('scrollY', 2200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(64);
+      expect(scroll).toHaveBeenCalledTimes(3);
+      expect(view.result.current.section).toBe(4);
+    } finally {
+      view.unmount();
+      push.mockRestore();
+      history.replaceState(history.state, '', initial);
+    }
+  });
+
+  it('keeps a cold deep link from reclaiming a successful first tap on the next paint', () => {
+    const initial = location.href;
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 200);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    document.body.appendChild(root.current);
+    history.replaceState(history.state, '', '#extend');
+    // Keep :target on the initial chapter during the simulated WebKit paints.
+    const push = vi.spyOn(history, 'pushState').mockImplementation(() => {});
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
+    try {
+      advance(32);
+      act(() => view.result.current.moveChapter(-1));
+      expect(window.scrollY).toBe(0);
+      vi.stubGlobal('scrollY', 200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(16);
+      expect(window.scrollY).toBe(0);
+      expect(view.result.current.section).toBe(1);
+      window.dispatchEvent(new Event('touchstart'));
+      vi.stubGlobal('scrollY', 200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      expect(view.result.current.section).toBe(2);
+    } finally {
+      view.unmount();
+      root.current.remove();
+      push.mockRestore();
+      history.replaceState(history.state, '', initial);
+    }
+  });
+
   it('restores the hero anchor when traversing to #tour-start with manual scroll restoration', () => {
     const initial = location.href;
     const { root, session } = setupDirector(true);
@@ -298,39 +400,39 @@ describe('chapter playback time', () => {
   });
 
   it.each([
-    { width: 390, reduced: false, usesBrowser: true },
-    { width: 844, reduced: false, usesBrowser: true },
-    { width: 390, reduced: true, usesBrowser: false },
-    { width: 1440, reduced: false, usesBrowser: false },
-  ])(
-    'does not cut short the last phone arrow at $width px (reduced = $reduced)',
-    ({ width, reduced, usesBrowser }) => {
-      const initial = location.href;
-      vi.stubGlobal('innerWidth', width);
-      vi.stubGlobal('innerHeight', 840);
-      const { root, session } = setupDirector();
-      const vision = root.current.querySelector('#vision')!;
-      vision.scrollIntoView = vi.fn();
-      const view = renderHook(() => useJourneyDirector(root, session, true, reduced, true));
-      try {
-        vi.stubGlobal('scrollY', 2200);
-        window.dispatchEvent(new Event('scroll'));
-        advance(32);
-        expect(view.result.current.section).toBe(4);
-        history.replaceState(history.state, '', '#vision');
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-        if (usesBrowser) expect(vision.scrollIntoView).not.toHaveBeenCalled();
-        else expect(vision.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
-        vi.stubGlobal('scrollY', 3200);
-        window.dispatchEvent(new Event('scroll'));
-        advance(32);
-        expect(view.result.current.section).toBe(5);
-      } finally {
-        view.unmount();
-        history.replaceState(history.state, '', initial);
-      }
-    },
-  );
+    { width: 390, reduced: false, smooth: true },
+    { width: 844, reduced: false, smooth: true },
+    { width: 390, reduced: true, smooth: false },
+    { width: 1440, reduced: false, smooth: false },
+  ])('restores the last arrow on Forward at $width px (reduced = $reduced)', ({ width, reduced, smooth }) => {
+    const initial = location.href;
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('innerHeight', 840);
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { root, session } = setupDirector();
+    const vision = root.current.querySelector('#vision')!;
+    vision.scrollIntoView = vi.fn();
+    const view = renderHook(() => useJourneyDirector(root, session, true, reduced, true));
+    try {
+      vi.stubGlobal('scrollY', 2200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      expect(view.result.current.section).toBe(4);
+      history.replaceState(history.state, '', '#vision');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      if (smooth) {
+        expect(window.scrollTo).toHaveBeenCalledWith({ top: 3200, behavior: 'smooth' });
+        expect(vision.scrollIntoView).not.toHaveBeenCalled();
+      } else expect(vision.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
+      vi.stubGlobal('scrollY', 3200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      expect(view.result.current.section).toBe(5);
+    } finally {
+      view.unmount();
+      history.replaceState(history.state, '', initial);
+    }
+  });
 
   it('tracks a finger in both directions through the chapter margin and eases only anchor jumps', () => {
     vi.stubGlobal('innerWidth', 390);
@@ -401,7 +503,7 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
-  it('keeps touch navigation live when reversing a day/night change before the next paint', () => {
+  it('keeps touch navigation live when reversing the Edit handoff before the next paint', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('innerHeight', 844);
     vi.stubGlobal('scrollY', 1200);
@@ -416,8 +518,11 @@ describe('chapter playback time', () => {
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     try {
       advance(32);
-      vi.mocked(session.changesThemeAt).mockReturnValue(true);
-      for (const [y, section] of [[2200, 4], [1200, 3], [200, 2]]) {
+      for (const [y, section] of [
+        [2200, 4],
+        [1200, 3],
+        [200, 2],
+      ]) {
         vi.stubGlobal('scrollY', y);
         window.dispatchEvent(new Event('scroll'));
         advance(16);
@@ -431,122 +536,7 @@ describe('chapter playback time', () => {
     }
   });
 
-  it('reveals the new paper from the score and invalidates a late turn on reversal', () => {
-    vi.stubGlobal('innerWidth', 390);
-    vi.stubGlobal('innerHeight', 844);
-    vi.stubGlobal('scrollY', 1200);
-    const { root, session } = setupDirector(true);
-    const score = document.createElement('span');
-    score.dataset.actionId = 'music';
-    score.getBoundingClientRect = () => new DOMRect(80, 320, 260, 38);
-    root.current.appendChild(score);
-    const html = document.documentElement;
-    const skipTransition = vi.fn();
-    const updates: Array<() => void> = [];
-    const startViewTransition = vi.fn((apply: () => void) => {
-      updates.push(apply);
-      return { skipTransition, finished: new Promise<void>(() => {}) };
-    });
-    const before = Object.getOwnPropertyDescriptor(document, 'startViewTransition');
-    Object.defineProperty(document, 'startViewTransition', {
-      configurable: true,
-      value: startViewTransition,
-    });
-    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
-    function scroll(y: number) {
-      vi.stubGlobal('scrollY', y);
-      window.dispatchEvent(new Event('scroll'));
-      advance(32);
-      return view.result.current.section;
-    }
-    try {
-      advance(32);
-      vi.mocked(session.changesThemeAt).mockReturnValue(true);
-      expect(scroll(2200)).toBe(3);
-      expect(startViewTransition).toHaveBeenCalledOnce();
-      expect(html.style.getPropertyValue('--j-slit')).toBe('339px');
-      act(() => updates[0]());
-      expect(view.result.current.section).toBe(4);
-      expect(scroll(1200)).toBe(3);
-      expect(skipTransition).toHaveBeenCalledOnce();
-      expect(html.hasAttribute('data-journey-exposure')).toBe(false);
-      expect(scroll(2200)).toBe(3);
-      expect(scroll(1200)).toBe(3);
-      act(() => updates[1]());
-      expect(view.result.current.section).toBe(3);
-    } finally {
-      view.unmount();
-      if (before) Object.defineProperty(document, 'startViewTransition', before);
-      else Reflect.deleteProperty(document, 'startViewTransition');
-    }
-    expect(html.hasAttribute('data-journey-exposure')).toBe(false);
-  });
-
-  it('approaches twilight only on the way into a different reading palette', () => {
-    vi.stubGlobal('innerWidth', 1440);
-    vi.stubGlobal('innerHeight', 1000);
-    const { root, session } = setupDirector();
-    const view = renderHook(({ reduced }) => useJourneyDirector(root, session, true, reduced, true), {
-      initialProps: { reduced: false },
-    });
-    advance(32);
-    const scroll = (y: number) => {
-      vi.stubGlobal('scrollY', y);
-      window.dispatchEvent(new Event('scroll'));
-      advance(32);
-      return [view.result.current.section, root.current.hasAttribute('data-twilight')];
-    };
-
-    // The light holds through the first handoff. The next one changes it.
-    expect(scroll(400)).toEqual([2, false]);
-    expect(scroll(800)).toEqual([3, false]);
-    vi.mocked(session.changesThemeAt).mockReturnValue(true);
-    expect(scroll(1000)).toEqual([3, false]);
-    expect(scroll(1290)).toEqual([3, true]);
-    expect(session.changesThemeAt).toHaveBeenLastCalledWith(2 / 3);
-    expect(scroll(1290)).toEqual([3, true]);
-    expect(scroll(1260)).toEqual([3, false]);
-    expect(scroll(1390)).toEqual([3, true]);
-    expect(scroll(1700)).toEqual([4, false]);
-    expect(scroll(1500)).toEqual([4, true]);
-    expect(session.changesThemeAt).toHaveBeenLastCalledWith(1 / 3);
-    expect(scroll(1460)).toEqual([3, false]);
-
-    expect(scroll(1510)).toEqual([3, true]);
-    view.rerender({ reduced: true });
-    expect(root.current.hasAttribute('data-twilight')).toBe(false);
-    expect(scroll(1530)).toEqual([3, false]);
-    expect(scroll(3100)).toEqual([5, false]);
-    view.unmount();
-  });
-
-  it('keeps the chapter light when returning to its own heading on a phone', () => {
-    vi.stubGlobal('innerWidth', 390);
-    vi.stubGlobal('innerHeight', 1000);
-    vi.stubGlobal('scrollY', 1200);
-    const { root, session } = setupDirector();
-    vi.mocked(session.changesThemeAt).mockReturnValue(true);
-    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
-    advance(32);
-    const scroll = (y: number) => {
-      vi.stubGlobal('scrollY', y);
-      window.dispatchEvent(new Event('scroll'));
-      advance(32);
-      return [view.result.current.section, root.current.hasAttribute('data-twilight')];
-    };
-
-    // The title rests at 1200. Looking back from the text is still
-    // inside this chapter, even when the previous one is a short tug away.
-    expect(scroll(1480)).toEqual([3, false]);
-    expect(scroll(1390)).toEqual([3, false]);
-    expect(scroll(1200)).toEqual([3, false]);
-    expect(scroll(1170)).toEqual([3, true]);
-    expect(scroll(1200)).toEqual([3, false]);
-    expect(scroll(1090)).toEqual([2, false]);
-    view.unmount();
-  });
-
-  it.each([390, 820])('moves the sky with the last sheet in both directions at %ipx', (width) => {
+  it.each([390, 820, 1440])('moves the sky with the last sheet in both directions at %ipx', (width) => {
     vi.stubGlobal('innerWidth', width);
     vi.stubGlobal('innerHeight', 1000);
     const { root, session } = setupDirector(width <= 640);
@@ -555,15 +545,15 @@ describe('chapter playback time', () => {
       vi.stubGlobal('scrollY', y);
       window.dispatchEvent(new Event('scroll'));
       advance(32);
-      return vi.mocked(session.setScrollProgress).mock.lastCall;
+      return vi.mocked(session.setJourneyFocus).mock.lastCall;
     };
-    expect(scroll(2200)).toEqual([32 / 48, 2 / 3]);
-    expect(scroll(2400)).toEqual([34 / 48, 2 / 3]);
-    expect(scroll(2700)).toEqual([40 / 48, 1]);
-    expect(scroll(3100)).toEqual([1, 1]);
-    expect(scroll(2700)).toEqual([40 / 48, 1]);
-    expect(scroll(2400)).toEqual([34 / 48, 2 / 3]);
-    expect(scroll(2200)).toEqual([32 / 48, 2 / 3]);
+    expect(scroll(2200)).toEqual([0]);
+    expect(scroll(2400)).toEqual([5 / 48]);
+    expect(scroll(2700)).toEqual([0.5]);
+    expect(scroll(3200)).toEqual([1]);
+    expect(scroll(2700)).toEqual([0.5]);
+    expect(scroll(2400)).toEqual([5 / 48]);
+    expect(scroll(2200)).toEqual([0]);
     view.unmount();
   });
 
@@ -650,7 +640,8 @@ describe('chapter playback time', () => {
     }
     const stage = element(root.current, 'j-stage');
     const lakes = element(element(stage, 'j-tray'), 'j-lakes');
-    const machines = element(root.current, 'j-machines');
+    const track = element(element(lakes, 'j-render-status'), 'j-render-track');
+    const image = element(lakes, 'j-image');
     const motion = (target: Element, type: { transitionProperty: string } | { animationName: string }) => ({
       ...type,
       effect: { target },
@@ -661,16 +652,13 @@ describe('chapter playback time', () => {
       motion(lakes, { transitionProperty: 'clip-path' }),
       motion(lakes, { transitionProperty: 'scale' }),
       motion(lakes, { transitionProperty: 'translate' }),
-      motion(machines, { animationName: 'j-join' }),
       motion(element(element(root.current, 'j-messenger'), 'j-sending'), { animationName: 'j-send-request' }),
       motion(element(root.current, 'j-page-rule'), { transitionProperty: 'transform' }),
     ];
     const action = [
-      motion(element(lakes, 'j-frame'), { animationName: 'j-print' }),
-      motion(element(lakes, 'j-image').appendChild(document.createElement('img')), {
-        transitionProperty: 'clip-path',
-      }),
-      motion(machines.appendChild(document.createElement('i')), { animationName: 'j-connect' }),
+      motion(element(image, 'j-grain'), { animationName: 'j-denoise' }),
+      motion(image.appendChild(document.createElement('img')), { animationName: 'j-focus' }),
+      motion(track.appendChild(document.createElement('i')), { transitionProperty: 'transform' }),
       motion(element(element(root.current, 'j-pulse'), 'dot'), { animationName: 'j-type' }),
     ];
     root.current.getAnimations = () => [...opening, ...action] as unknown as Animation[];
@@ -882,7 +870,7 @@ describe('chapter playback time', () => {
       return view;
     }
 
-    it('keeps Beat-sync selected and starts a fresh, finite slideshow only on request', () => {
+    it('keeps Beat-sync selected until a requested replay shows all five layers once', () => {
       const view = open(190, false);
       act(() => view.result.current.select(1));
       view.rerender({ active: true, reduced: true });
@@ -896,8 +884,12 @@ describe('chapter playback time', () => {
       act(() => view.result.current.pause(false));
       advance(80);
       expect(view.result.current.step).toBe(1);
+      for (const step of [2, 3, 4]) {
+        advance(slideshowDelay);
+        expect(view.result.current).toMatchObject({ step, playing: step < 4 });
+      }
       advance(slideshowDelay);
-      expect(view.result.current).toMatchObject({ step: 2, playing: false });
+      expect(view.result.current.step).toBe(4);
       view.unmount();
     });
 
@@ -960,6 +952,10 @@ describe('chapter playback time', () => {
     expect(view.result.current.step).toBe(0);
     advance(1);
     expect(view.result.current.step).toBe(1);
+    for (const step of [2, 3, 4, 0]) {
+      advance(exampleDelay);
+      expect(view.result.current.step).toBe(step);
+    }
     view.unmount();
   });
 
@@ -1095,6 +1091,10 @@ describe('chapter playback time', () => {
       anchors = [760, 1519, 2279, 3038];
       vi.stubGlobal('scrollY', anchors[2]);
       window.dispatchEvent(new Event('resize'));
+      advance(16);
+      // The compositor can reapply that stale snap index after the first
+      // portrait measurement, before the CSS viewport units settle.
+      vi.stubGlobal('scrollY', anchors[2]);
       advance(80);
       expect(window.scrollY).toBe(760);
       expect(view.result.current.section).toBe(2);

@@ -17,7 +17,6 @@ import {
 } from './journeyMotion';
 import { setJourneySky } from './journeySky';
 import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
-import { createJourneyExposure } from './journeyExposure';
 
 // Only a timed advance starts a delivery animation for the next shot.
 type Frame = { step: number; delivering?: boolean };
@@ -92,6 +91,7 @@ export function useJourneyDirector(
   // can restart the example without overriding the visitor’s choice.
   const [sends, setSends] = useState(0);
   const current = useRef<Section>(1);
+  const chapterMove = useRef<(direction: -1 | 1) => void>();
   // Backtracking should show the tool and the cut the visitor actually
   // saw. Jumping straight to a final frame could also invent an unread
   // reply about a different tool while they were scrolling up.
@@ -131,65 +131,63 @@ export function useJourneyDirector(
     let lookingUp = finale.hasAttribute('data-peak');
     let dirty = false;
     let resizing = false;
+    let landing: { section: Section; retries: number; oldTarget: Element | null } | undefined;
     const page = root.current;
-    const exposure = createJourneyExposure(page);
     let clearRequest: (() => void) | undefined;
     let stoppedRequest: typeof pendingRequest.current;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
     const intro = grid?.querySelector<HTMLElement>('.j-intro');
+    const wordmark = intro?.querySelector<HTMLElement>('.astrid-brand');
+    const home = page.querySelector<HTMLElement>('.j-home-link');
+    let pinAt = Infinity;
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function read() {
       frame = 0;
-      if (!tops.length && current.current === 1 && !location.hash && !window.scrollY) {
+      if (!landing && !tops.length && current.current === 1 && !location.hash && !window.scrollY) {
         lastRead = 0;
         return;
       }
       const resized = tops.length > 0 && viewportChanged();
       // WebKit can report the new innerHeight one frame before it updates
       // svh. Never choose a chapter against that intermediate layout.
-      if (resized && current.current > 1 && !resizing) {
+      if (resized && current.current > 1 && !resizing && !landing) {
         resizing = true;
         queue();
         return;
       }
       resizing = false;
+      const directed = landing?.section;
       if (dirty || !tops.length || resized) readBounds();
+      if (landing) {
+        const top = landing.section === 1 ? 0 : tops[landing.section - 2];
+        scrollToPosition(top, window.scrollY, snap);
+        // WebKit can restore a deep link even after scrollTo succeeded.
+        // While :target still points to the old chapter, check the next
+        // two paints too. A new gesture releases the destination at once.
+        const missed = Math.abs(window.scrollY - top) >= 1;
+        if ((missed || landing.oldTarget?.matches(':target')) && landing.retries-- > 0) queue();
+        else landing = undefined;
+      }
       const y = window.scrollY;
       // Preserve the fraction we asked for while the browser is still at
       // that pixel. WebKit rounds down, so repeated resizes would drift up.
       const travel = y - lastY;
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = window.innerWidth < 1100;
-      const next = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap);
+      page.toggleAttribute('data-brand-pinned', !phone && y >= pinAt);
+      const next =
+        landing?.section ??
+        sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap);
       // Desktop copy can still be in sight while the editor has moved on.
       const hideIntro = phone && next !== 1;
       if (intro && intro.inert !== hideIntro) intro.inert = hideIntro;
-      const progress = Math.max(0, Math.min(1, (y - tops[0]) / Math.max(1, tops[3] - tops[0])));
-      const boundary = Math.max(0, next - 2) / 3;
-      if (next !== current.current) {
-        const exchange = (next === 3 && current.current === 4) || (next === 4 && current.current === 3);
-        // A whole-page snapshot makes the document root the only tap target
-        // until it finishes. Keep the live panel transitions on touch screens.
-        const turn =
-          phone &&
-          !reduced &&
-          !resized &&
-          exchange &&
-          !window.matchMedia('(pointer: coarse)').matches &&
-          session.changesThemeAt(boundary);
-        if (exposure.defer(turn, read)) return;
-      }
-      // A pinned phone holds one sky per chapter. Once the Edit sheet
-      // starts lifting, let the disc travel with its edge. Measure before
-      // writing the playhead, even while the mobile toolbar is moving.
-      const lifting = phone && !reduced && next === 4 && y + height > tops[3];
+      // Follow the real edge in both directions. The resting position of
+      // the sky depends only on the visitor's clock, even after a jump.
+      const lifting = !reduced && next === 4 && y + height > tops[3];
       const box = next === 5 || lifting ? finale.getBoundingClientRect() : null;
-      let sky = phone || reduced ? boundary : progress;
-      if (phone && !reduced && box) {
-        const run = Math.max(1, Math.min(height, box.height));
-        const t = Math.max(0, Math.min(1, (height - box.top) / run));
-        sky = (2 + t * t * (3 - 2 * t)) / 3;
-      }
+      const run = box ? Math.max(1, Math.min(height, box.height)) : 1;
+      const t = box ? Math.max(0, Math.min(1, (height - box.top) / run)) : 0;
+      const sky = reduced ? Number(next === 5) : t * t * (3 - 2 * t);
       if (phone && playhead) {
         const read = readingPosition(tops, y, height, heroOverflow);
         if (read !== lastRead) {
@@ -205,22 +203,6 @@ export function useJourneyDirector(
           playhead.style.setProperty('--read', read + '%');
           lastRead = read;
         }
-      }
-
-      // Approach dusk or dawn on the way into a change of ink. Look ahead
-      // along the existing chapter thresholds. A reversal can turn back
-      // immediately and a flick never has to wait for a color animation.
-      if (next !== current.current || resized) {
-        page.removeAttribute('data-twilight');
-      } else if (!reduced && next > 1 && Math.abs(travel) >= 1) {
-        const ahead = y + Math.sign(travel) * height * 0.42;
-        const target = sectionAt(tops, ahead, height, phone, next, heroOverflow, snap);
-        // A backward glance at this chapter's title is still inside it.
-        // On a phone the preceding chapter sits within the look-ahead
-        // distance even at the exact position of a deep link.
-        const leaving = target > next || (target < next && y < tops[next - 2] - 1);
-        const approaching = leaving && target > 1 && session.changesThemeAt((target - 2) / 3);
-        page.toggleAttribute('data-twilight', approaching);
       }
 
       // Use the live bottom for the mink. Firefox and WebKit can anchor
@@ -244,7 +226,7 @@ export function useJourneyDirector(
       }
       stoppedRequest = undefined;
       if (next === current.current) {
-        setJourneySky(session, sky, boundary);
+        setJourneySky(session, sky);
         return;
       }
 
@@ -277,13 +259,13 @@ export function useJourneyDirector(
           settle(false);
           play(start);
         }
-        setJourneySky(session, sky, boundary);
+        setJourneySky(session, sky);
       }
       // The sky writes its palette directly. Start the new pose in the same
       // frame, or the browser can repaint the old editor in the new colors.
       // On the way home, change the phone's held request and direction
       // together so its entrance doesn't restart for one frame.
-      if (betweenChapters || foldingBack || request || returnFocus) flushSync(enter);
+      if (directed || betweenChapters || foldingBack || request || returnFocus) flushSync(enter);
       else enter();
       if (returnFocus) {
         const owner =
@@ -326,7 +308,7 @@ export function useJourneyDirector(
             h * (entryLine(index + 3, w < 1100) + 0.02),
         );
       let progress: number | null = null;
-      if (start !== undefined && viewportChanged()) {
+      if (!landing && start !== undefined && viewportChanged()) {
         const offset = lastY - start;
         if (Math.abs(offset) < 2) progress = 0;
         else if (width !== window.innerWidth) {
@@ -339,21 +321,29 @@ export function useJourneyDirector(
       // A phone toolbar can resize the viewport between two scroll frames.
       // Keep that first drag even if the finale moved with the toolbar.
       if (width < 1100 && width === window.innerWidth && Math.abs(y - lastY) >= 1) progress = null;
+      const rotatedStop = snap && progress === 0 && width !== window.innerWidth;
       if (!provisional) {
         dirty = false;
         width = window.innerWidth;
         height = window.innerHeight;
+        // The hero can be centred far down a tall screen. Hand the mark
+        // to the return link when their centres meet, independent of the
+        // chapter change. Neither element affects the copy's scroll path.
+        if (width >= 1100 && wordmark && home) {
+          const origin = wordmark.getBoundingClientRect();
+          const target = home.getBoundingClientRect();
+          pinAt = Math.max(1, y + origin.top - target.top + (origin.height - target.height) / 2);
+        }
         tops = anchors;
         snap = width < 1100 && getComputedStyle(document.documentElement).scrollSnapType === 'y mandatory';
       }
       if (progress === null || (provisional && start === anchors[index])) return;
       const target = anchors.findIndex((top) => Math.abs(top - y) < 1);
       // WebKit can preserve the snap index when rotation removes the tall
-      // opening's extra stops. Restore the chapter on the first measurement.
-      // A link or keyboard jump between the two frames still wins.
-      const resnapped = provisional && !resizing && snap && progress === 0 && width !== window.innerWidth;
+      // opening's extra stops. This can happen again on the settled frame.
+      // An explicit arrow uses its own destination throughout the resize.
       const clamped = target === anchors.length - 1 && y < lastY;
-      const jumped = y < 1 || (target >= 0 && target !== index && !clamped && !resnapped);
+      const jumped = y < 1 || (target >= 0 && target !== index && !clamped && !rotatedStop);
       if (!restoring && jumped && Math.abs(y - lastY) > 1) return;
       const top = anchors[index] + progress * track(anchors, window.innerWidth, window.innerHeight);
       if (!provisional) lastY = top;
@@ -380,7 +370,11 @@ export function useJourneyDirector(
       else syncPinnedEdge();
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
+    function interruptLanding() {
+      landing = undefined;
+    }
     function interruptRequest() {
+      interruptLanding();
       // A new touch can stop the smooth scroll without reversing it.
       // Safari versions without scrollend would otherwise send the old
       // request on the next visit. The originating click follows touchstart.
@@ -395,13 +389,19 @@ export function useJourneyDirector(
       queue();
     }
     function restoreRequest(event: PopStateEvent) {
+      interruptLanding();
       // Forward restores the example, without replaying the send gesture.
       if (event.state?.astridRequest && location.hash === '#extend' && current.current === 1) {
         pendingRequest.current = 'restore';
       }
     }
+    function revealFinale() {
+      window.scrollTo({ top: window.scrollY + finale.getBoundingClientRect().top, behavior: 'smooth' });
+    }
     function navigate(event?: HashChangeEvent) {
       if (event?.oldURL && new URL(event.oldURL).pathname === '/vision') return;
+      if (event?.newURL && event.newURL !== location.href) return;
+      interruptLanding();
       if (!location.hash) {
         if (event) window.scrollTo({ top: 0, behavior: 'instant' });
         return;
@@ -410,15 +410,20 @@ export function useJourneyDirector(
         location.hash === '#tour-start'
           ? page.querySelector<HTMLElement>('#tour-start')
           : sections.find((el) => '#' + el.id === location.hash);
-      // Let the phone finish its own scroll through a tall opening or
-      // into the finale. Direct loads still go straight to the fragment.
+      // With manual history restoration, Forward to a pushed fragment
+      // has no native scroll. Give it the same lift as the phone arrow.
+      if (event && !reduced && target === finale && current.current === 4 && window.innerWidth < 1100) {
+        revealFinale();
+        return;
+      }
+      // Let the phone finish a send through a tall opening. Direct loads
+      // still go straight to the fragment.
       const opening =
         target === sections[0] &&
         current.current === 1 &&
         heroOverflow > 0 &&
         typeof pendingRequest.current === 'function';
-      const lifting = target === finale && current.current === 4 && window.innerWidth < 1100;
-      if (target && (!event || reduced || !(opening || lifting))) {
+      if (target && (!event || reduced || !opening)) {
         target.scrollIntoView?.({ behavior: 'instant' });
         if (snap) {
           const y = window.scrollY;
@@ -434,6 +439,40 @@ export function useJourneyDirector(
       }
       queue();
     }
+    chapterMove.current = (direction) => {
+      const from = Math.min(4, current.current);
+      const to = (from + direction) as Section;
+      if (to < 1) return;
+      // Swipes can leave the destination in the URL. Give Back the actual
+      // departure, preserving a clean opening URL and its history state.
+      const origin = from === 1 ? '#tour-start' : '#' + chapterIds[from - 2];
+      const destination = to === 1 ? '#tour-start' : '#' + chapterIds[to - 2];
+      try {
+        if (location.hash !== origin && (from !== 1 || chapterIds.some((id) => location.hash === '#' + id))) {
+          history.replaceState(history.state, '', origin);
+        }
+        history.pushState(null, '', destination);
+      } catch (error) {
+        // Sandboxed previews may forbid history writes. The arrows still
+        // control the local page without a hashchange or a native link.
+        if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+      }
+      pendingRequest.current = undefined;
+      if (to === 5 && !reduced) {
+        landing = undefined;
+        revealFinale();
+        return;
+      }
+      const target = page.querySelector(':target');
+      landing = {
+        section: to,
+        retries: 2,
+        oldTarget: target && '#' + target.id !== destination ? target : null,
+      };
+      dirty = true;
+      cancelAnimationFrame(frame);
+      read();
+    };
     // Even reading the viewport can force layout during the hero's first
     // commit. Check for a restored scroll in the first frame instead.
     // An explicit chapter or a return from Vision needs its bounds now.
@@ -471,10 +510,13 @@ export function useJourneyDirector(
     window.addEventListener('hashchange', navigate);
     window.addEventListener('scrollend', finishScroll);
     window.addEventListener('touchstart', interruptRequest, { passive: true });
+    window.addEventListener('pointerdown', interruptLanding, { passive: true });
+    window.addEventListener('wheel', interruptLanding, { passive: true });
+    window.addEventListener('keydown', interruptLanding);
     window.addEventListener('popstate', restoreRequest);
     return () => {
+      chapterMove.current = undefined;
       if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
-      exposure.clear();
       clearRequest?.();
       observer.disconnect();
       window.removeEventListener('scroll', queue);
@@ -482,15 +524,17 @@ export function useJourneyDirector(
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('scrollend', finishScroll);
       window.removeEventListener('touchstart', interruptRequest);
+      window.removeEventListener('pointerdown', interruptLanding);
+      window.removeEventListener('wheel', interruptLanding);
+      window.removeEventListener('keydown', interruptLanding);
       window.removeEventListener('popstate', restoreRequest);
       cancelAnimationFrame(frame);
-      page.removeAttribute('data-twilight');
       setJourneySky(session, 0);
     };
   }, [root, session, active, reduced]);
 
   // Resolve a preference change before the tray or camera can start. Keep a
-  // chosen tab, comparison or paused frame. Only finish a running sequence.
+  // chosen layer, comparison or paused frame. Only finish a running sequence.
   const [previousReduction, rememberReduction] = useState(reduced);
   if (previousReduction !== reduced) {
     rememberReduction(reduced);
@@ -578,9 +622,6 @@ export function useJourneyDirector(
     const animations = page.getAnimations({ subtree: true }).filter((animation) => {
       const target = (animation.effect as KeyframeEffect | null)?.target;
       if (!(target instanceof Element) || animation.playState !== 'running') return false;
-      // Keep the request and its machine strip readable even at frame one.
-      // Their activity, reply, connection and progress still pause.
-      if ('animationName' in animation && animation.animationName === 'j-join') return false;
       // The reading palette must stay with the sky even when a visitor
       // presses Pause during the transition between day and night.
       if ('transitionProperty' in animation) {
@@ -603,9 +644,7 @@ export function useJourneyDirector(
       }
       // Freeze the trim in the original editor with its pointer. Keep
       // the thread, chapter controls and explanation available.
-      return target.closest(
-        '.j-stage, .j-pulse, .j-progress, .j-machines, .astrid-timeline-surface [data-action-id]',
-      );
+      return target.closest('.j-stage, .j-orbit-film, .j-pulse, .astrid-timeline-surface [data-action-id]');
     });
     animations.forEach((animation) => animation.pause());
     // The real editor adopts a snapshot asynchronously. A pause on the
@@ -722,6 +761,9 @@ export function useJourneyDirector(
 
     return {
       focusChapter,
+      moveChapter(direction: -1 | 1) {
+        chapterMove.current?.(direction);
+      },
       prepareRequest(link: HTMLAnchorElement, keyboard: boolean) {
         // A swipe home can leave #extend in the address bar. Record this
         // departure as well, so Back returns to the card just pressed.

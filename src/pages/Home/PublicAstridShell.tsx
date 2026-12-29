@@ -149,15 +149,15 @@ function HeroSubtitle({ audience, phone, onSwitch }: { audience: ExperienceState
       <p className="astrid-hero-subtitle" ref={sentence}>
         {(['app', 'agent'] as const).map((mode) => (
           <span key={mode} className="astrid-subtitle-variant" data-active={audience === mode} aria-hidden={audience !== mode}>
-            An <span className="astrid-subtitle-swap">
+            {mode === 'app' ? 'An' : 'A'} <span className="astrid-subtitle-swap">
               <button
                 type="button"
                 className="astrid-audience-phrase"
                 tabIndex={audience === mode ? undefined : -1}
                 onClick={() => onSwitch(mode === 'app' ? 'agent' : 'app')}
                 aria-label={mode === 'app' ? 'Switch to Agent' : 'Switch to App'}
-              >{mode === 'app' ? 'agent-powered' : 'editor-powered'}</button>
-              {mode === 'app' ? ' video editor' : ' creative agent'}
+              >{mode === 'app' ? 'agent-powered' : 'video editing'}</button>
+              {mode === 'app' ? ' video editor' : ' agent'}
             </span><span className="astrid-subtitle-tail"> for open models. You and Astrid share a timeline</span>.
           </span>
         ))}
@@ -830,9 +830,11 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             </div>
           </div>
         </div>
-        <section className="astrid-showcase" {...heroControls} aria-hidden={!atHero} aria-label={state.audience === 'app' ? 'App' : 'Agent'}>
+        <section className="astrid-showcase" aria-label={atHero ? (appView ? 'App' : 'Agent') : undefined}>
           <div
             className="astrid-editor-stage"
+            {...heroControls}
+            aria-hidden={!atHero}
             ref={editorStageRef}
             data-astrid-surface-owner={ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.id}
             data-editor-load-state={editorLoadStatus}
@@ -849,6 +851,14 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             aria-label={`${ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.title} editor preview`}
             tabIndex={-1}
             onClick={onStageClick}
+            onTransitionEnd={(event) => {
+              const page = mainRef.current;
+              if (!page?.hasAttribute('data-journey-fold') || !(event.target instanceof Element)
+                || !event.target.matches('.astrid-chat-surface')) return;
+              // Only wait for a returning messenger if it actually left the corner.
+              if (!atHero && event.propertyName === 'visibility') page.dataset.journeyFold = 'docked';
+              if (atHero && event.propertyName === 'scale') page.removeAttribute('data-journey-fold');
+            }}
           >
             <div
               className="astrid-editor-loading"

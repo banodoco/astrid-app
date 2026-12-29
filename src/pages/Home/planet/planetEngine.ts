@@ -1,3 +1,8 @@
+import type { PublicAstridSkySceneSnapshot } from '../publicAstridSkySession';
+import { planetAngle, planetSun } from './planetTime';
+
+type PlanetTime = Pick<PublicAstridSkySceneSnapshot, 'hours' | 'times'>;
+
 /**
  * Living planet engine boundary.
  *
@@ -9,7 +14,7 @@
  * the host keeps the frame connected until disposal.
  */
 export interface PlanetEngineAPI {
-  setTimeOfDay: (hours: number) => void;
+  setTimeOfDay: (time: PlanetTime) => void;
   finishDenoise: () => void;
   tune: (zoom: number, yawDeg: number) => void;
   setPaused: (paused: boolean) => void;
@@ -24,21 +29,22 @@ function wrapHours(hours: number): number {
   return ((hours % 24) + 24) % 24;
 }
 
-/** Upstream reads its initial time from `?hour=`; the host seeds it with page time. */
-function frameSrc(pageHours: number | undefined): string {
-  const hour = pageHours !== undefined && Number.isFinite(pageHours) ? wrapHours(pageHours) : 16;
-  return `living-planet/index.html?embed&angle=-122&zoom=2.40&hour=${hour.toFixed(4)}&v=26`;
+function frameSrc({ hours, times }: PlanetTime): string {
+  const hour = wrapHours(hours);
+  const params = new URLSearchParams({ angle: String(planetAngle(hour)), zoom: '2.40', hour: String(hour) });
+  for (const [key, value] of Object.entries(planetSun(times))) params.set(key, String(value));
+  return `living-planet/index.html?embed&${params}&v=27`;
 }
 
 export function initPlanetEngine(
   parent: HTMLDivElement,
   callbacks: { onReady: () => void; onLost: () => void; onTimeChange: (hours: number) => void },
-  pageHours: number,
+  initial: PlanetTime,
 ): PlanetEngineAPI {
   const frame = document.createElement('iframe');
   frame.className = FRAME_CLASS;
   frame.title = 'Astrid living planet, an interactive 3D scene';
-  frame.src = `${import.meta.env.BASE_URL ?? '/'}${frameSrc(pageHours)}`;
+  frame.src = `${import.meta.env.BASE_URL ?? '/'}${frameSrc(initial)}`;
   parent.append(frame);
 
   let disposed = false;
@@ -59,14 +65,16 @@ export function initPlanetEngine(
     // postMessage alone can land after the compositor has cleared the iframe.
     current?.addEventListener('webglcontextlost', lost, true);
     current?.defaultView?.addEventListener('pagehide', lost);
-    lastHours = pageHours;
+    lastHours = initial.hours;
+    lastSun = initial.times;
     sendPause();
   }
   frame.addEventListener('load', loaded);
 
   // The sky session synchronously publishes each scrub back to its subscribers.
   // Remember both directions at full precision, including sub-minute changes.
-  let lastHours = pageHours;
+  let lastHours = initial.hours;
+  let lastSun = initial.times;
   const onMessage = (event: MessageEvent) => {
     if (disposed || event.source !== frame.contentWindow || event.origin !== location.origin) return;
     const data = event.data as { type?: unknown; hours?: unknown; userDriven?: unknown } | null;
@@ -92,12 +100,13 @@ export function initPlanetEngine(
     finishDenoise: () => {
       if (!disposed) frame.contentWindow?.postMessage({ type: 'living-planet:denoise-finish' }, location.origin);
     },
-    setTimeOfDay: (hours: number) => {
+    setTimeOfDay: ({ hours, times }) => {
       if (disposed || !Number.isFinite(hours)) return;
       const next = wrapHours(hours);
-      if (Math.abs(next - lastHours) < 1e-9) return;
+      if (Math.abs(next - lastHours) < 1e-9 && lastSun.sunrise === times.sunrise && lastSun.sunset === times.sunset) return;
+      lastSun = times;
       lastHours = next;
-      frame.contentWindow?.postMessage({ type: SET_TIME_MESSAGE, hours: next }, location.origin);
+      frame.contentWindow?.postMessage({ type: SET_TIME_MESSAGE, hours: next, sun: planetSun(times) }, location.origin);
     },
     tune: (zoom, yawDeg) => {
       if (disposed) return;

@@ -1,26 +1,24 @@
 /* The manifesto starts in flow just below the sticky desktop bar. */
 .astrid-vision > .astrid-vision-manifesto {
   --opening: calc(100svh - 86px);
-  --hero-pad: 14px;
+  --hero-pad: clamp(16px, 3svh, 36px);
   --copy-gap: clamp(20px, 3vw, 44px);
   --column: min(100% - var(--astrid-vision-gutter) * 1.5, 1360px);
   --copy-width: min(36vw, 510px);
   /* WebGL alpha edges in the resting 1800 × 1600 frame at 2.40, -122°:
      land [353,426 → 1468,1397], Balloon House [1338,164 → 1484,475].
-     Center symmetrically on the full vertical silhouette [164..1397] so both
-     the balloon crown and island fill the opening boldly without dead space. */
-  --scene-width: calc(1468 - 353);
-  --scene-center-x: calc((353 + 1468) / 2);
-  --scene-center-y: calc((426 + 1397) / 2 + 95);
-  --slot-width: calc(50vw + var(--column) / 2 - var(--copy-width) - var(--copy-gap) + 220px);
+     Keep the whole silhouette inside the space beside the manifesto. The
+     live iframe and the poster have the same transparent margins. */
+  --scene-width: calc(1484 - 353);
+  --scene-height: calc(1397 - 164);
+  --scene-center-x: calc((353 + 1484) / 2);
+  --scene-center-y: calc((164 + 1397) / 2);
+  --slot-width: calc(var(--column) - var(--copy-width) - var(--copy-gap));
   --slot-center: calc(50% - var(--column) / 2 + var(--copy-width) + var(--copy-gap) + var(--slot-width) / 2);
-  --desktop-x: -137px;
-  --desktop-y: 75px;
-  /* Bold up-close desktop scale (equivalent to zoom=2.52 x=-137px y=75px at angle=-122°). */
   --disc: calc(min(
     var(--slot-width) / var(--scene-width),
-    (var(--opening) - var(--hero-pad) * 2) / 760
-  ) * 1600 / 2.8 * 1.05);
+    (var(--opening) - var(--hero-pad) * 2) / var(--scene-height)
+  ) * 1600 / 2.8);
   width: auto;
   margin-inline: calc(-1 * var(--astrid-vision-gutter));
   overflow-x: clip;
@@ -65,8 +63,8 @@
   position: absolute;
   left: var(--slot-center);
   top: 50%;
-  translate: calc(var(--desktop-x, 0px) + var(--tune-x) - 100% * var(--scene-center-x) / 1800)
-             calc(var(--desktop-y, 0px) + var(--tune-y) - 100% * var(--scene-center-y) / 1600);
+  translate: calc(var(--tune-x) - 100% * var(--scene-center-x) / 1800)
+             calc(var(--tune-y) - 100% * var(--scene-center-y) / 1600);
   user-select: none;
 }
 .planet-stage > :is(img, iframe, .planet-denoise) {
@@ -192,10 +190,7 @@
   .astrid-vision > .astrid-vision-manifesto {
     --column: calc(100% - var(--astrid-vision-gutter) * 2);
     --slot-center: 50%;
-    --scene-center-y: calc((164 + 1397) / 2);
     --disc: calc(90vw / var(--scene-width) * 1600 / 2.8);
-    --desktop-x: 0px;
-    --desktop-y: 0px;
     min-height: 0;
     padding-block: 26px 0;
   }
@@ -208,7 +203,7 @@
   .astrid-vision-hero-copy { width: 100%; }
   .astrid-vision-planet {
     position: relative;
-    height: calc(var(--disc) * 2.8 * (1397 - 164) / 1600);
+    height: calc(var(--disc) * 2.8 * var(--scene-height) / 1600);
   }
 
   .planet-tuner { right: 0; bottom: 4px; }

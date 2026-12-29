@@ -1,0 +1,126 @@
+import { useEffect, useRef } from 'react';
+
+// Only the active thumbnail needs a preview. Its final pixels always come
+// from the original full-resolution <img> underneath the dissolving grain.
+const width = 160;
+const height = 90;
+
+function ramp(t: number, from: number, to: number) {
+  const x = Math.max(0, Math.min(1, (t - from) / (to - from)));
+  return x * x * (3 - 2 * x);
+}
+
+function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: number) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const frame = ctx.createImageData(width, height);
+
+  // The same noise field survives successive steps. Coherent patches steer
+  // the silhouettes, smaller ones define the tree line and the reflection.
+  const expand = (w: number, h: number) => {
+    if (w !== width) ctx.drawImage(canvas, 0, 0, w, h, 0, 0, width, height);
+    return ctx.getImageData(0, 0, width, height).data;
+  };
+  const noise = (w: number, h: number) => {
+    const field = ctx.createImageData(w, h);
+    for (let i = 0; i < field.data.length; i++) {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      field.data[i] = i % 4 === 3 ? 255 : seed >>> 24;
+    }
+    ctx.putImageData(field, 0, 0);
+    return expand(w, h);
+  };
+
+  const detail = (w: number, h: number) => {
+    ctx.drawImage(image, 0, 0, w, h);
+    return expand(w, h);
+  };
+
+  const clouds = noise(15, 9);
+  const texture = noise(54, 30);
+  const grain = noise(width, height);
+  const shapes = detail(18, 10);
+  const ridges = detail(58, 33);
+  const lake = detail(width, height);
+
+  return (t: number) => {
+    const contours = ramp(t, 0.22, 0.64);
+    const edges = ramp(t, 0.51, 0.91);
+    const drift = 1 - ramp(t, 0.08, 0.69);
+    const scatter = 1 - ramp(t, 0.22, 0.92);
+    const wind = Math.cos(8 * t) * drift;
+    const turn = Math.sin(8 * t) * drift;
+    // Shift through green samples only. Crossing into the alpha
+    // channel would brighten the whole image every fourth frame.
+    const shimmer = Math.floor(t * 24) * 157 * 4 + 1;
+    const alpha = Math.round(ramp(t, 0, 0.13) * 255);
+    const pixels = frame.data;
+    let i = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++, i += 4) {
+        const a = clouds[i] - 128;
+        const b = clouds[i + 1] - 128;
+        // Let separate patches of the scene resolve at different times.
+        // The large, shifting shadows settle before the fine grain does.
+        const depth = clouds[i + 2] - 128;
+        const exposure = ramp(t + depth * 0.001, 0.04, 0.46);
+        const tint = (a * wind + b * turn) * 0.72;
+        const dx = a * 0.1 * drift + b * 0.05 * wind + (texture[i] - 128) * 0.035 * scatter;
+        const dy = b * 0.075 * drift - a * 0.035 * wind + (texture[i + 1] - 128) * 0.03 * scatter;
+        const sx = Math.max(0, Math.min(width - 1, Math.round(x + dx)));
+        const sy = Math.max(0, Math.min(height - 1, Math.round(y + dy)));
+        const sample = 4 * (sy * width + sx);
+        const dust = (grain[i] - 128) * 0.32 + (grain[(i + shimmer) % grain.length] - 128) * 0.15;
+        const light = (texture[i + 2] - 128) * 0.48 + dust;
+        for (let c = 0; c < 3; c++) {
+          const index = sample + c;
+          const base = shapes[index] + (ridges[index] - shapes[index]) * contours;
+          const color = base + (lake[index] - base) * edges;
+          const seedColor = 142 + (clouds[i + c] - 128) * 0.35 + (c === 1 ? -14 : 5);
+          pixels[i + c] = seedColor + (color - seedColor) * exposure + tint + light * scatter;
+        }
+        pixels[i + 3] = alpha;
+      }
+    }
+    ctx.putImageData(frame, 0, 0);
+  };
+}
+
+export function LakeDiffusion({ seed, paused }: { seed: number; paused: boolean }) {
+  const preview = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = preview.current;
+    const mask = canvas?.parentElement;
+    const image = mask?.parentElement?.querySelector('img');
+    const clock = mask
+      ?.getAnimations?.()
+      .find((move) => 'animationName' in move && move.animationName === 'j-denoise');
+    if (!canvas || !image || !clock?.effect || paused) return;
+    const effect = clock.effect;
+    let draw: ReturnType<typeof sampler>;
+    let frame = 0;
+    let last = -1;
+    // Use the CSS clock for both the counter and the image. A late decode,
+    // a dropped frame or a resumed tab goes straight to the matching step.
+    const paint = () => {
+      const t = effect.getComputedTiming().progress;
+      if (t == null || t >= 0.94) return;
+      const tick = Math.floor(t * 32);
+      if (t > 0 && tick !== last && image.naturalWidth) {
+        last = tick;
+        try {
+          draw ??= sampler(canvas, image, seed);
+          draw?.(t);
+        } catch {
+          // A blocked canvas read leaves the CSS grain and inline poster.
+          canvas.hidden = true;
+          return;
+        }
+      }
+      frame = requestAnimationFrame(paint);
+    };
+    paint();
+    return () => cancelAnimationFrame(frame);
+  }, [seed, paused]);
+  return <canvas aria-hidden="true" ref={preview} width={width} height={height} />;
+}

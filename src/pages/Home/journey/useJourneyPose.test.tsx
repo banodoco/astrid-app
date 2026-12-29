@@ -64,9 +64,9 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   expanded = true;
   vi.stubGlobal('innerWidth', 1440);
   act(() => measure());
-  // Edit starts at 38.5% and meets the same lower edge as Source at 97%.
+  // Edit and Source share a lower edge behind the floating conversation.
   // Fit three tracks into this strip, allowing 58px for its ruler and edges.
-  const projectedHeight = 680 * (0.97 - 0.385);
+  const projectedHeight = 680 * 0.502;
   const xScale = (952 * 0.99) / 902;
   expect(Number(strip.dataset.row)).toBe(Math.round((projectedHeight / xScale - 58) / 3));
   expect(host.dataset.journeyRefit).toBe('');

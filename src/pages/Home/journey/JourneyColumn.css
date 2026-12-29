@@ -4,14 +4,16 @@
 }
 
 @media (min-width: 1100px) {
-  /* The tool, Source and Edit share a lower edge at 97% of the stage.
-     Let the conversation cover 18px of that edge. Keep its extra height
-     outside the picture, with the same margin above and below the pair. */
+  /* One centre for the stage, the paired request and result, and the copy.
+     The last two scenes leave space for the overlapping conversation. */
   .astrid-public-site[data-journey] {
-    --j-envelope: clamp(134px, 24.5svh, 244px);
-    --j-scene: min(680px, 100svh - var(--j-envelope) - 13px);
-    --j-margin: calc((100svh - 0.97 * var(--j-scene) - var(--j-envelope) + 18px) / 2);
+    --j-scene: min(680px, 82svh);
+    --j-margin: calc((100svh - var(--j-scene)) / 2);
     --j-inset: 0px;
+    --j-envelope: calc(var(--j-scene) * 0.435);
+  }
+  .j-stage .j-illustration {
+    --j-stack-width: 86.4%;
   }
   .j-stage {
     height: var(--j-scene);
@@ -77,6 +79,8 @@
 
   .j-story {
     grid-area: 2 / 1;
+    /* Its fixed home link stays interactive above the closing sheet. */
+    z-index: 3;
     margin-block: 0;
     overflow-anchor: none;
   }
@@ -93,7 +97,28 @@
   .j-story .j-chapter .j-copy {
     position: relative;
     top: auto;
-    padding-block: clamp(32px, 9svh, 96px) 48px;
+    padding-block: 0;
+    min-height: max(410px, 78svh);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: start;
+    width: 100%;
+  }
+  .j-story .j-note {
+    display: block;
+    width: 100%;
+  }
+  .j-story .j-note h2 {
+    font-size: clamp(35px, 2.92vw, 43px);
+  }
+  .j-story .j-deck {
+    max-width: 29ch;
+    text-wrap: balance;
+  }
+  .j-story .j-note h2 span,
+  .j-story .j-note h2 em {
+    white-space: nowrap;
   }
 
   .j-copy h2 em {
@@ -102,17 +127,87 @@
   }
 
   .j-stage .j-edit .j-caption {
-    top: calc(97% + 13px);
+    top: calc(71.5% + 13px);
     left: 1%;
     right: auto;
-  }
-
-  .j-story .j-tabs {
-    margin-top: clamp(20px, 3svh, 32px);
   }
 
   .j-track .j-discover {
     top: calc(100svh + var(--j-hero-overflow, 0px) - 58px);
     bottom: auto;
+  }
+}
+
+/* The opening has its full lockup. As the editor takes over, give the
+   return link the same wordmark at the outer edge of the copy column. */
+.j-home-brand {
+  display: none;
+}
+@media (min-width: 1100px) {
+  .astrid-public-site[data-journey] .j-home-link {
+    position: fixed;
+    top: clamp(12px, 3.5svh, 42px);
+    left: auto;
+    z-index: 31;
+    padding: 0;
+    background: transparent;
+    text-decoration: none;
+    border-radius: 6px;
+    pointer-events: auto;
+    clip-path: none;
+  }
+  .j-home-link:focus-visible {
+    outline: 2px solid var(--astrid-accent);
+    outline-offset: 4px;
+  }
+  .j-home-link::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -50px -38px -21px -60px;
+    backdrop-filter: blur(14px);
+    background-color: color-mix(in srgb, var(--astrid-paper) 14%, transparent);
+    mask-image: radial-gradient(ellipse at 48% 58%, black 47%, transparent 76%);
+    pointer-events: none;
+  }
+  .j-home-skip {
+    display: none;
+  }
+  .j-home-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    font:
+      400 27px/normal Georgia,
+      'Times New Roman',
+      serif;
+    letter-spacing: -0.04em;
+  }
+  .j-home-brand > span {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 36px;
+    height: 36px;
+  }
+  .j-home-brand img {
+    width: 31px;
+    height: 31px;
+    image-rendering: pixelated;
+    transform: scale(2.2);
+  }
+  .astrid-public-site[data-brand-pinned] .astrid-brand > :is(.astrid-brand-mink-button, .astrid-brand-name),
+  .astrid-public-site:not([data-brand-pinned]) .j-home-link:not(:focus) {
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+  .j-home-brand > span {
+    transition: translate 215ms var(--j-rise);
+  }
+  .j-home-link:is(:hover, :focus-visible) .j-home-brand > span {
+    translate: 0 -3px;
   }
 }

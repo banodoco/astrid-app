@@ -28,7 +28,7 @@ function SuggestedRequest() {
     <a
       className="astrid-next"
       href="#extend"
-      aria-description="See the edit in three dimensions"
+      aria-description="Continue to the animation example"
       onClick={(event) => {
         if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         // Firefox can send a click count of one for Enter after a mouse click.

@@ -63,11 +63,23 @@ export function journeySnapshot(base: TimelineConfig, section: number, step: num
   if (section === 2) return config;
 
   tracks.push({ id: 'V2', kind: 'visual', label: 'Lake at dawn', role: 'source', volume: 0 });
+  // Three-second selects keep the landings in the visible part of
+  // Source, clear of the conversation. The five-second masters remain intact.
+  const selectSeconds = 3;
   const landed = section === 3 ? Math.max(0, step - 2) : 5;
   Object.keys(lakes)
     .slice(0, landed)
     .forEach((id, i) => {
-      config.clips.push({ id, asset: id, track: 'V2', label: id, at: i * 5, from: 0, to: 5, volume: 0 });
+      config.clips.push({
+        id,
+        asset: id,
+        track: 'V2',
+        label: id,
+        at: i * selectSeconds,
+        from: 0,
+        to: selectSeconds,
+        volume: 0,
+      });
     });
 
   const [first, middle, last] = config.clips;

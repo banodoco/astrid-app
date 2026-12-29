@@ -1,0 +1,227 @@
+/* Keep the sampling clock local to the digits. The editor and its five
+   pictures only need a React update when a whole image is ready. */
+@property --j-iteration {
+  syntax: '<integer>';
+  inherits: false;
+  initial-value: 100;
+}
+@counter-style j-step-digits {
+  system: extends decimal;
+  pad: 3 '0';
+}
+.j-render-status {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 2cqw, 14px);
+  font: 400 clamp(10px, 2.8cqw, 13px)/1.2 var(--j-mono);
+  white-space: nowrap;
+}
+.j-render-engine {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.j-render-engine svg {
+  height: 1.25em;
+  width: 1.25em;
+}
+.j-render-step {
+  counter-reset: iteration var(--j-iteration);
+  font-variant-numeric: tabular-nums;
+}
+.j-render-step b {
+  display: inline-block;
+  width: 3ch;
+  text-align: right;
+  font-weight: inherit;
+}
+.j-render-step b::before {
+  content: counter(iteration, j-step-digits);
+}
+.j-render-count {
+  color: var(--j-receipt);
+  font-size: 1.08em;
+  font-variant-numeric: tabular-nums;
+}
+.j-render-track {
+  flex: 1;
+  height: 5px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.j-render-track i {
+  display: block;
+  height: 100%;
+  background: var(--j-orange);
+  transform-origin: left;
+  border-radius: inherit;
+}
+@container illustration (width < 455px) {
+  .j-render-engine span {
+    display: none;
+  }
+}
+@container illustration (width < 570px) and (height >= 205px) {
+  .j-render-status {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 7px 0;
+    font-size: clamp(10px, 3.4cqw, 13px);
+  }
+  .j-render-step {
+    margin-right: 1em;
+  }
+  .j-render-track {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+}
+@container illustration (width < 300px) {
+  .j-render-engine svg {
+    display: none;
+  }
+  .j-render-step {
+    margin-right: 0.5em;
+    word-spacing: -0.22em;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Use the same focus colour for the developing print and the single
+     playing movie. Keep the duration off the poster until playback. */
+  .j-lakes {
+    --j-shot-ring: 0 0 0 clamp(1.25px, 0.3vw, 2px) var(--j-orange);
+  }
+  .j-image:has(video) {
+    box-shadow: var(--j-shot-ring);
+  }
+  .j-shot-duration {
+    display: none;
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 4px;
+    border-radius: 4px;
+    background: #19171ed6;
+    color: white;
+    font: 500 10px/1 var(--j-mono);
+  }
+  .j-shot-duration svg {
+    width: 9px;
+    height: 9px;
+  }
+  @container (width >= 55px) and (height >= 96px) {
+    video[data-rolling] + .j-shot-duration {
+      display: flex;
+    }
+  }
+  [data-portrait='true'] .j-render-track:not([aria-valuenow='0']) i {
+    transition: transform 125ms var(--j-rise);
+  }
+  /* The sampling clock repeats for each still while the same bar fills
+     over the entire batch. The fifth still is finished at 7700ms. */
+  .j-lakes[data-generating='true'] {
+    --exposure: 1350ms;
+    --begin: 950ms;
+  }
+  .j-lakes[data-generating='true'] .j-render-step {
+    animation: j-lake-sample var(--exposure) linear var(--begin) 5 both;
+  }
+  .j-lakes[data-generating='true'] .j-render-track i {
+    animation: j-lake-progress calc(5 * var(--exposure)) linear var(--begin) both;
+  }
+  .j-shot[data-denoising='true'] {
+    --start: calc(var(--begin) + var(--i) * var(--exposure));
+  }
+  .j-shot[data-denoising='true'] .j-image {
+    animation: j-focus var(--exposure) var(--j-rise) var(--start) backwards;
+  }
+  .j-shot[data-denoising='true'] > span {
+    animation: j-exposing var(--exposure) linear var(--start) backwards;
+  }
+  /* A still texture for queued shots, also used if a preview is unavailable. */
+  .j-grain {
+    --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='grain' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='.6'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23grain)' d='M0 0h64v64H0z'/%3E%3C/svg%3E");
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background:
+      var(--grain),
+      var(--grain) calc(20px * var(--i)) calc(37px * var(--i)) / 230px,
+      hsl(calc(342 + 11 * var(--i)) 23% 60%);
+    animation: j-denoise var(--exposure) linear var(--start) backwards;
+  }
+  .j-grain canvas {
+    width: 100%;
+    height: 100%;
+    vertical-align: top;
+  }
+  [data-journey-paused='true'] .j-lakes .j-render-step,
+  [data-journey-paused='true'] .j-lakes .j-render-track i,
+  [data-journey-paused='true'] .j-grain,
+  [data-journey-paused='true'] .j-shot[data-denoising='true'] .j-image,
+  [data-journey-paused='true'] .j-shot[data-denoising='true'] > span {
+    animation-play-state: paused;
+  }
+}
+@keyframes j-lake-sample {
+  0%,
+  3% {
+    --j-iteration: 0;
+  }
+  93%,
+  100% {
+    --j-iteration: 100;
+  }
+}
+@keyframes j-lake-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes j-focus {
+  from {
+    opacity: 0.62;
+    scale: 0.965;
+  }
+  21% {
+    opacity: 1;
+    scale: 1.015;
+    box-shadow: var(--j-shot-ring);
+  }
+  84% {
+    scale: 1.015;
+    box-shadow: var(--j-shot-ring);
+  }
+  to {
+    scale: 1;
+  }
+}
+@keyframes j-exposing {
+  from {
+    opacity: 0.78;
+  }
+  8%,
+  86% {
+    color: var(--j-receipt);
+    opacity: 1;
+  }
+}
+@keyframes j-denoise {
+  from,
+  53% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 0.82;
+  }
+  94%,
+  to {
+    opacity: 0;
+  }
+}

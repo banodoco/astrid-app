@@ -132,12 +132,6 @@
       --dock: -8% 2%;
       --fold: 0.86 0.92;
     }
-    .j-stack .j-label {
-      --wait: calc(535ms + var(--i) * 92ms);
-      --j-open: 355ms;
-      --dock: 36px 0;
-      --shut: inset(-8px 100% -8px 0);
-    }
   }
 
   .astrid-public-site[data-journey='2'][data-journey-from='1']
@@ -222,11 +216,6 @@
       transition:
         scale 215ms var(--j-rise) 465ms,
         visibility 0s 465ms;
-    }
-    .j-stack .j-label {
-      --j-close: calc(235ms - var(--i) * 18ms);
-      --dock: 36px 0;
-      --shut: inset(-8px 100% -8px 0);
     }
     .j-stack .j-work {
       --j-close: 325ms;
@@ -387,24 +376,14 @@
       --j-open: 230ms;
       --j-close: 180ms;
     }
-    .j-stack :is(.j-agent, .j-runtime, .j-work, .j-label) {
+    .j-stack :is(.j-agent, .j-runtime, .j-work) {
       --shut: inset(-8px);
       --fold: 0.97 0;
       --dock: 0 0;
       --hinge: center top;
     }
-    .j-stack .j-label {
-      /* The label is already centred by translateY(-50%). Keep the pin
-         still and open the type and its short leader at the same scale. */
-      --hinge: calc(100% - 2px) top;
-      --fold: 0;
-      --shut: inset(-8px -8cqw -8px -8px);
-      --wait: calc(510ms + var(--i) * 42ms);
-      --j-open: 205ms;
-      --j-close: 145ms;
-    }
     .j-stack .j-work {
-      /* Unroll the selected tool from just below its tabs. */
+      /* Unroll the selected result from the top of the stage. */
       --fold: 0.96 0.76;
       --shut: inset(0 0 100% round 14px);
       --hinge: center top;
@@ -438,30 +417,59 @@
       transition: none;
       translate: none;
     }
-    .j-tabs {
-      animation: none;
-      transform-origin: center bottom;
-      transition: scale 305ms var(--j-rise) 180ms;
-      @starting-style {
-        scale: 0.96 0;
+  }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  /* First minimise the same conversation as the App switch. Keep its
+     parent at the miniature's scale until the messenger takes the corner.
+     Transitions let a swipe turn around before either move finishes. */
+  .astrid-public-site[data-journey-fold][data-audience='agent'] {
+    --j-fold-time: 210ms;
+    &[data-journey-fold='docked'][data-journey='1'] {
+      --j-return-wait: 365ms;
+      --pull-time: 555ms cubic-bezier(0.35, 0, 0.16, 1);
+    }
+    &[data-journey='2'][data-journey-from='1'] {
+      --pull-time: 635ms var(--j-ease) var(--j-fold-time);
+      --pull-focus: 220ms ease 45ms;
+      --j-page-turn: 385ms cubic-bezier(0.44, 0, 0.18, 1) 145ms;
+      .astrid-surface.astrid-timeline-surface {
+        animation-delay: var(--j-fold-time) !important;
       }
     }
-  }
-  /* Make keyboard focus visible even during the tab entrance. */
-  .astrid-public-site[data-journey] #extend .j-tabs:focus-within {
-    transition: none;
-  }
-  /* Fold back the tab that was visible, even after the clock resets. */
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] #extend[data-held] .j-copy {
-    > .j-tabs {
-      visibility: visible;
+    &:not([data-journey='1']) .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+      --close: var(--j-fold-time) cubic-bezier(0.35, 0, 0.25, 1);
+      transform: none !important;
+      translate: var(--j-fold-to);
+      scale: var(--j-fold-size);
+      border-radius: 50%;
+      visibility: hidden !important;
+      animation: none !important;
+      transition:
+        translate var(--close),
+        scale var(--close),
+        border-radius var(--close),
+        visibility 0s var(--j-fold-time) !important;
+      > * {
+        visibility: inherit;
+        scale: none;
+        transition: none;
+      }
     }
-    .j-tabs {
-      transition: scale 160ms ease-in;
-      scale: 0;
+    &[data-journey='1']:not([data-phone-fold]) .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+      --unfold: 320ms var(--j-ease) var(--j-return-wait, 0ms);
+      transition:
+        translate var(--unfold),
+        scale var(--unfold),
+        border-radius var(--unfold),
+        visibility 0s var(--j-return-wait, 0ms) !important;
+    }
+    .j-stage .j-stack .j-agent {
+      background: var(--astrid-panel);
     }
   }
 }
+
 /* The send button sweeps across the typed line. Use the actual, sized
    request as the orange copy, then tuck the excess paper in on the way up. */
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {

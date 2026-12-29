@@ -733,6 +733,17 @@
   font-size: 12px;
   text-align: center;
 }
+/* Keep the lazy panel in the editor palette. Leave room for the pin in
+   the centre of the desktop card and the single row of tabs on phones. */
+.astrid-inspector-loading {
+  border-color: var(--astrid-line);
+  background: var(--astrid-panel);
+  color: var(--astrid-muted);
+  padding: 48px 8px 0;
+}
+@media (max-width: 640px) {
+  .astrid-inspector-loading { padding-block: 0; }
+}
 .astrid-inspector-load-error { color: #8c3e27; }
 .astrid-inspector-load-error button {
   min-height: 44px;
@@ -1252,7 +1263,6 @@
 .astrid-callout { --astrid-callout-width: 210px; --astrid-callout-overhang: -42px; }
 .astrid-callout[data-callout="effects"] { right: var(--astrid-callout-overhang); top: 2.5%; }
 .astrid-callout[data-callout="models"] { right: var(--astrid-callout-overhang); bottom: 25%; }
-.astrid-tablet-models { display: none; }
 .astrid-callout[data-callout="timeline"] { left: var(--astrid-callout-overhang); bottom: 3%; }
 .astrid-callout[data-callout="community"] { left: var(--astrid-callout-overhang); top: 12%; }
 .astrid-callout[data-callout="workflows"] { left: var(--astrid-callout-overhang); bottom: 14%; }
@@ -1748,8 +1758,6 @@
     --astrid-callout-width: min(242px, 45%);
     padding: 8px 12px;
   }
-  .astrid-tablet-models { display: inline; }
-  .astrid-wide-models { display: none; }
   .astrid-callout[data-callout="timeline"] { bottom: -4%; }
   .astrid-callout { --astrid-callout-width: 184px; --astrid-callout-overhang: -32px; padding: 10px 12px; }
   .astrid-callout p { font-size: 12px; }
@@ -2571,8 +2579,6 @@
     }
   }
 }
-
-.astrid-workflows-title-line { display: block; white-space: nowrap; }
 
 /* First arrival: assemble the ready surfaces out of depth, then present the labels.
    Independent translate preserves each panel's final perspective transform. The stage itself

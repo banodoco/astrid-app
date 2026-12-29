@@ -2,15 +2,27 @@ import type { Chapter, Section } from './JourneyContext';
 
 export const chapterIds = ['extend', 'generate', 'edit', 'vision'] as const;
 // A direct link to Vision leaves the finished cut on the page above it.
-export const lastStep = [0, 0, 2, 7, 6, 6];
+export const lastStep = [0, 0, 4, 7, 6, 6];
 export const poseDuration = 1360;
 export const settleDelay = poseDuration + 200;
 export const slideshowDelay = 1600;
-export const exampleDelay = 6500;
+// All chapter-two cues use the request as their origin. The first
+// request also gives the real editor time to unfold out of the hero.
+export const layerTiming = {
+  entry: 1450,
+  send: 1100,
+  connect: 1450,
+  load: 2040,
+  reveal: 2650,
+  receive: 4000,
+  dwell: 5950,
+} as const;
+export const exampleDelay: number = layerTiming.dwell;
+export const stillsReady = 7900;
 const dwell = {
-  2: [exampleDelay, exampleDelay, exampleDelay],
+  2: Array<number>(lastStep[2] + 1).fill(exampleDelay),
   // Print five pictures, then leave the full reply in view for two seconds.
-  3: [settleDelay + 3600, 3200, 2700, 740, 740, 740, 740, 5100],
+  3: [stillsReady + 2450, 3200, 2700, 740, 740, 740, 740, 5100],
   4: [2100, 2000, 3000, 3500, 2200, 3400],
 };
 
@@ -19,7 +31,7 @@ export interface Countdown {
   remaining: number;
 }
 
-// The edit and its history both stop when the reader pauses or hides the
+// The edit and its caption both stop when the reader pauses or hides the
 // tab. Resume the same step from its remaining time, never from the start.
 export function runCountdown(
   held: { current: Countdown | null },
@@ -38,14 +50,14 @@ export function runCountdown(
 
 // Leave the 520 ms drag or 800 ms crossfade visible before crediting
 // the edit. The three downbeats have their own two-second sequence.
-export function historyDelay(step: number) {
+export function captionDelay(step: number) {
   if (step === 3) return 2000;
   if (step === 1 || step === 4 || step === 6) return 600;
   return 820;
 }
 
 export function nextStep(section: Chapter, step: number) {
-  if (section === 2) return (step + 1) % 3;
+  if (section === 2) return (step + 1) % (lastStep[2] + 1);
   return Math.min(lastStep[section], step + 1);
 }
 

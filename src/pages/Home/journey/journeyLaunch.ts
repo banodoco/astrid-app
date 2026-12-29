@@ -1,25 +1,57 @@
+import { PHONE_LAUNCHER_SIZE, phoneLauncher } from '../publicAstridPhoneConnector';
+
+// Keep the fold in the editor's unscaled coordinates. A note or an
+// interrupted switch can have moved the card away from its layout box.
+function phoneFold(page: HTMLElement) {
+  const card = page.querySelector<HTMLElement>('.astrid-chat-surface');
+  const assembly = card?.parentElement;
+  const strip = page.querySelector('.astrid-timeline-surface');
+  if (!card?.offsetWidth || !card.offsetHeight || !assembly?.offsetWidth || !strip) return;
+  const base = assembly.getBoundingClientRect();
+  const scale = base.width / assembly.offsetWidth;
+  const edge = strip.getBoundingClientRect();
+  if (!scale || !edge.width || edge.bottom < 0 || edge.bottom > innerHeight) return;
+  const corner = phoneLauncher(edge);
+  const x = (corner.x - base.left) / scale - card.offsetLeft - card.offsetWidth / 2;
+  const y = (corner.y - base.top) / scale - card.offsetTop - card.offsetHeight / 2;
+  const size = PHONE_LAUNCHER_SIZE / scale;
+  card.style.setProperty('--j-fold-to', `${x}px ${y}px`);
+  card.style.setProperty('--j-fold-size', `${size / card.offsetWidth} ${size / card.offsetHeight}`);
+  return corner;
+}
+
 // The launcher and the thread live in different coordinate spaces. Measure
 // both while the original editor is still on screen. CSS can then reverse the
 // same path on a small upward scroll, even midway through the opening.
-export function locateConversation(page: HTMLElement) {
+export function locateConversation(page: HTMLElement, action: 'journey' | 'history' = 'journey') {
   const panel = page.querySelector<HTMLElement>('.j-messenger');
   const pin = panel?.querySelector<HTMLElement>('.j-inbox');
-  const selector =
-    page.dataset.audience === 'app'
-      ? '.astrid-agent-launcher'
-      : '.astrid-chat-surface [data-conversation-presentation] img';
-  const launch = page.querySelector(selector)?.getBoundingClientRect();
   if (!panel || !pin) return;
-  if (!launch?.width || launch.bottom < 0 || launch.y > innerHeight) {
-    panel.style.removeProperty('--j-launch');
-    return;
+  const app = page.dataset.audience === 'app';
+  if (app || action === 'history' || panel.hasAttribute('data-inside-agent')) {
+    page.removeAttribute('data-journey-fold');
   }
   // A reversal already has a valid origin. Keep its transition in flight.
   if (getComputedStyle(panel).visibility !== 'hidden') return;
+  const corner = !app && action === 'journey' && innerWidth <= 640 ? phoneFold(page) : undefined;
+  const selector = app
+    ? '.astrid-agent-launcher'
+    : '.astrid-chat-surface [data-conversation-presentation] img';
+  const launch = corner ? undefined : page.querySelector(selector)?.getBoundingClientRect();
+  const source =
+    corner ??
+    (launch?.width && launch.bottom >= 0 && launch.y <= innerHeight
+      ? { x: launch.left + launch.width / 2, y: launch.top + launch.height / 2 }
+      : undefined);
+  page.toggleAttribute('data-journey-fold', !!corner);
+  if (!source) {
+    panel.style.removeProperty('--j-launch');
+    return;
+  }
   const rect = panel.getBoundingClientRect();
-  const bubble = page.dataset.audience === 'app';
-  const x = launch.left + launch.width / 2 - (bubble ? rect.right : rect.left);
-  const y = launch.top + launch.height / 2 - (bubble ? rect.bottom : rect.top);
+  const bubble = app || innerWidth <= 640;
+  const x = source.x - (bubble ? rect.right : rect.left);
+  const y = source.y - (bubble ? rect.bottom : rect.top);
   const radius = bubble ? '+ var(--chat-dot) / 2' : '- var(--chat-head) / 2';
   panel.style.setProperty('--j-launch', `calc(${x}px ${radius}) calc(${y}px ${radius})`);
   // Commit the starting position before the new chapter changes the clip.

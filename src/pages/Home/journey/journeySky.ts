@@ -1,10 +1,7 @@
-import { DUSK_SWITCH } from '../publicAstridSkyRender';
-import type { PublicAstridSkySession } from '../publicAstridSkySession';
+import { ARC_PEAK, DUSK_SWITCH } from '../publicAstridSkyRender';
+import type { PublicAstridSkySceneSnapshot, PublicAstridSkySession } from '../publicAstridSkySession';
 
-// The sky can reach dawn before the chapter switches its paper. A full
-// strength night cloud on cream (or day cloud on indigo) obscures the copy.
-// Keep its silhouette through twilight. Let the sun return at full strength
-// and reserve a little contrast for type over the brightest moon craters.
+// Soften the art at twilight to keep the words legible as the ink switches.
 export function journeySkyOpacity(darkness: number) {
   const ramp = (value: number) => Math.min(1, Math.max(0, value));
   const dusk = darkness - DUSK_SWITCH.at;
@@ -14,17 +11,43 @@ export function journeySkyOpacity(darkness: number) {
   };
 }
 
-/** Pass zero on Home deactivation. The session keeps the original arc for the return from Vision. */
-export function setJourneySky(
-  session: PublicAstridSkySession,
-  progress: number,
-  sectionProgress = Math.round(progress * 3) / 3,
+export function setJourneySky(session: PublicAstridSkySession, focus: number) {
+  session.setJourneyFocus(Math.round(48 * Math.max(0, Math.min(1, focus))) / 48);
+}
+
+// The sky normally fills the whole background. Pull back to frame a
+// complete disc on the final sheet, allowing for the phone's overscan.
+// Keep local light, cloud position and lunar phase throughout the move.
+export function journeySkyFrame(
+  { state, settings, journeyFocus, cloudHours }: PublicAstridSkySceneSnapshot,
+  width: number,
+  height: number,
+  rows: number,
 ) {
-  const { phone, reducedMotion } = session.getSnapshot();
-  const step = (value: number) => Math.round(Math.max(0, Math.min(1, value)) * 48) / 48;
-  const section = step(sectionProgress);
-  // The last 16 positions belong to the moving sheet. Keep the ink
-  // on the same chapter stop through the lift and on the way back.
-  const pinned = reducedMotion || (phone && (section < 2 / 3 || progress < 2 / 3));
-  session.setScrollProgress(progress <= 0 ? 0 : pinned ? section : step(progress), section);
+  const scale = height / rows;
+  const path = settings.path;
+  const size = settings.size[path] * scale;
+  const lift = settings.lift[path];
+  if (!journeyFocus) {
+    return {
+      state: { ...state, hours: cloudHours },
+      size,
+      lift,
+      path,
+      moonScale: settings.moonScale,
+    };
+  }
+  const mix = (from: number, to: number) => from + journeyFocus * (to - from);
+  // During the gap after sunset or before sunrise the moon is normally
+  // below the horizon. Bring it up from the nearest edge on the last sheet.
+  const body = state.body === 'none' ? 'moon' : state.body;
+  const start = state.body === 'none' ? Number(state.hours < 12) : state.progress;
+  const radius = Math.min(0.39 * height, 0.41 * width) / rows;
+  return {
+    state: { ...state, body, progress: mix(start, 0.5), hours: cloudHours },
+    size: mix(size * (body === 'moon' ? settings.moonScale : 1), radius),
+    lift: mix(lift, ARC_PEAK - 0.5 + 0.05 * scale),
+    path: 'arc' as const,
+    moonScale: 1,
+  };
 }

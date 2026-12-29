@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
-import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel } from './publicAstridPhoneConnector';
+import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 import { readPublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
 import {
   PublicAstridCalloutLayout,
@@ -65,13 +65,12 @@ const PHONE_CLAMP_SELECTOR = '.astrid-chat-surface';
 const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'community',
-    title: 'The community’s intelligence',
-    body: 'Shared discoveries inform every agent decision.',
+    title: 'Shared knowledge',
+    body: 'Astrid can use tips shared by other editors.',
     target: '.astrid-chat-surface',
     at: [0, 0.2],
     side: 'right',
     phoneTitle: 'Open knowledge',
-    phoneBody: 'Astrid can use tips shared by other editors.',
     // On phones: straight down onto the top edge of the conversation window, above Astrid's avatar.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface [data-conversation-presentation] > div:first-child',
@@ -79,8 +78,8 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'workflows',
-    title: 'Leverages reusable agent workflows',
-    body: 'Community-built plans and tools for creative work.',
+    title: 'Reusable workflows',
+    body: 'Reuse a timing plan across edits, then adjust the cuts.',
     target: '.astrid-chat-surface',
     at: [0, 0.68],
     side: 'right',
@@ -93,12 +92,12 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'tools',
-    title: 'Integrated into many open-source tools',
-    body: 'It works with popular tools, but you can also integrate anything you’d like.',
+    title: 'Open-source tools',
+    body: 'Use these tools or connect your own.',
     target: '.astrid-chat-surface',
     at: [1, 0.42],
     side: 'left',
-    phoneTitle: 'Leverage open source tools',
+    phoneTitle: 'Open-source tools',
     phoneBody: 'Use these or connect your own.',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
     // the conversation and turns in to Astrid's reply as the footer tucks away.
@@ -144,7 +143,7 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     phoneSide: 'bottom',
     // On phones the inspector is a compact strip of tabs right under this chip: land inside the Effects
     // tab, in the middle of the clear space to the left of its label.
-    phoneTarget: '.astrid-inspector-surface [role="tablist"].grid-cols-4 > [role="tab"]:first-child',
+    phoneTarget: '.astrid-inspector-loading, .astrid-inspector-surface [role="tablist"].grid-cols-4 > [role="tab"]:first-child',
     phoneAt: [0.15, 0.5],
     // Tablets draw the inspector small and zoomed out, with the label just above it: land on its top
     // edge there too, instead of on the clip title in the middle of the card.
@@ -152,8 +151,8 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'timeline',
-    title: 'Do complex editing with your agents',
-    body: "Edit by hand or with your agent's help.",
+    title: 'Edit with Astrid',
+    body: 'Trim a shot by hand. Ask Astrid to close the gap.',
     // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
     // connector holds still when the timeline is scrolled.
     target: '.astrid-timeline-surface',
@@ -170,15 +169,14 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'models',
-    title: 'Your agent runs your local models',
-    body: 'It figures out how to get local models to do the job, and makes the generations run efficiently on your machine.',
+    title: 'Run models locally',
+    body: 'Astrid sets up the model and runs it on your machine.',
     target: '[data-astrid-agent-launcher]',
     at: [0.5, 0],
     // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets
     // it rises from the label hanging below the timeline to the launcher's lower edge.
     phoneAt: [0, 0.5],
-    phoneTitle: 'Your agent runs local models',
-    phoneBody: 'Astrid sets up the model and runs it on your machine.',
+    phoneTitle: 'Run models locally',
     tabletSide: 'top',
     tabletAt: [0.5, 1],
     side: 'bottom',
@@ -497,6 +495,15 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     function draw(time?: number) {
       if (!alive) return;
       frame = 0;
+      const move = moveRef.current;
+      const elapsed = move ? performance.now() - move.started : Infinity;
+      if (move?.lowerLabel) {
+        if (elapsed < CALLOUT_MOVE_MS) move.lowerLabel.currentTime = Math.max(0, elapsed);
+        else {
+          move.lowerLabel.finish();
+          move.lowerLabel = undefined;
+        }
+      }
       // Read every projected box before touching styles/SVG. Writes cannot force a later read in this
       // pass. One final pass after a tilt write measures the projection at its settled transform.
       const writes: Array<() => void> = [];
@@ -576,9 +583,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // hidden chat's desktop positioning box, which can move independently on resize.
         const box = launcherAnchor.getBoundingClientRect();
         const size = launcher.offsetWidth;
-        // On phones it perches on the miniature's lower right corner, overhanging into the gutter.
-        const left = phone ? box.right - size * .62 : box.left + box.width / 2 - size / 2;
-        const top = phone ? box.bottom - size * .56 : box.top + box.height / 2 - size / 2;
+        const centre = phone ? phoneLauncher(box, size) : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        const left = centre.x - size / 2;
+        const top = centre.y - size / 2;
         setAttribute(launcher, 'data-astrid-tracked', 'true');
         setStyle(launcher, 'left', `${left - originX}px`);
         setStyle(launcher, 'top', `${top - originY}px`);
@@ -586,14 +593,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         setStyle(launcher, 'bottom', 'auto');
       }
 
-      const move = moveRef.current;
       if (move && settledCanonicalEpoch.current !== move.epoch) {
         // A new epoch owns a new slot order and must not inherit a terminal
         // curve from the audience that is being replaced.
         settledCanonicalCurves.current = [];
         settledCanonicalEpoch.current = move.epoch;
       }
-      const elapsed = move ? performance.now() - move.started : Infinity;
       const retractUntil = phone ? CALLOUT_VACUUM_PHONE_RETRACT_MS : CALLOUT_VACUUM_RETRACT_MS;
       if (move && move.staggerIndices.length === 0) {
         // Freeze the breakpoint-aware introduction order for this epoch. A resize
@@ -1003,7 +1008,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         settledCanonicalEpoch.current = move.epoch;
         moveRef.current = null;
       }
-      if (trackedChanged || !settled || moving || waitingForLayout || connectorRetracting || connectorAnimating || introDrawing) schedule();
+      if (move?.lowerLabel || trackedChanged || !settled || moving || waitingForLayout || connectorRetracting || connectorAnimating || introDrawing) schedule();
     }
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     const observeGeometry = () => {
@@ -1139,14 +1144,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           }}
         >
           <div className="astrid-callout-content">
-          <h2>{callout.id === 'workflows' ? <><span className="astrid-workflows-title-line">Leverages reusable</span>{' '}<span className="astrid-workflows-title-line">agent workflows</span></> : callout.title}</h2>
-          {callout.id === 'tools' && <><p>For example:</p><IntegrationLinks /></>}
-          <p>{callout.id === 'models' ? (
-            <>
-              <span className="astrid-wide-models">{callout.body}</span>
-              <span className="astrid-tablet-models">{callout.phoneBody}</span>
-            </>
-          ) : callout.body}</p>
+            <h2>{callout.title}</h2>
+            {callout.id === 'tools' && <IntegrationLinks />}
+            <p>{callout.body}</p>
           </div>
         </article>
       ))}

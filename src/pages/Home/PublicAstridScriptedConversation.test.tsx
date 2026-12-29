@@ -5,6 +5,8 @@ import { LIGHT_STUDY_SCRIPT } from './content/light-study-v1/authored-script.ts'
 import { LIGHT_STUDY_PUBLIC_EXAMPLE } from './content/light-study-v1/public-example.ts';
 import { PublicAstridExampleProvider } from './publicAstridExample.tsx';
 import { PublicAstridScriptedConversation } from './PublicAstridScriptedConversation.tsx';
+import { JourneyContext } from './journey/JourneyContext.ts';
+import { conversations } from './journey/journeyScript.ts';
 import { createVerifiedPublicAstridExampleForTest, TEST_OUTPUT_CLIP_ID } from './__tests__/fixtures/verifiedPublicAstridExample.ts';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests } from '@/shared/state/selectionStore.ts';
 
@@ -33,6 +35,22 @@ describe('PublicAstridScriptedConversation', () => {
     expect(screen.queryByText(/unavailable until|simulated result/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open in Workspace Preview' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Replay/ })).not.toBeInTheDocument();
+  });
+
+  it('introduces the first animation request and preserves keyboard entry into the demo', () => {
+    const prepareRequest = vi.fn();
+    render(
+      <JourneyContext.Provider value={{ section: 1, step: 0, paused: false, reduced: false, prepareRequest }}>
+        <PublicAstridExampleProvider example={LIGHT_STUDY_PUBLIC_EXAMPLE}>
+          <PublicAstridScriptedConversation onOpenVerifiedResult={vi.fn()} />
+        </PublicAstridExampleProvider>
+      </JourneyContext.Provider>,
+    );
+    const link = screen.getByRole('link', { name: conversations[2][0][0] });
+    expect(link).toHaveAttribute('href', '#extend');
+    expect(link).toHaveAccessibleDescription('Continue to the animation example');
+    fireEvent.click(link, { detail: 0 });
+    expect(prepareRequest).toHaveBeenCalledWith(link, true);
   });
 
   it('offers a composer that explains the example instead of posting a message', async () => {

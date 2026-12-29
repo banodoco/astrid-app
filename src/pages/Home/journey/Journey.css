@@ -162,7 +162,7 @@
   /* In the desktop stack the film already fits inside its own player.
      Keep the panel's rounded border, but avoid clipping the tilted film
      twice more. The fallback picture still needs the outer corners. */
-  .astrid-public-site[data-journey]:not([data-journey='1'])
+  .astrid-public-site[data-journey='2'][data-journey-settled='true']
     .astrid-editor-stage[data-astrid-media-ready='true']
     .astrid-player-surface {
     contain: layout style;
@@ -195,7 +195,7 @@
   transition: none !important;
 }
 @media (max-width: 640px) {
-  .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-surface.astrid-inspector-surface {
+  .astrid-public-site[data-journey='2'][data-journey-step='3'] .astrid-surface.astrid-inspector-surface {
     outline: 3px solid var(--j-orange);
   }
 }
@@ -217,30 +217,11 @@
     --j-horizon: color-mix(in oklab, #b19aac, #58527c calc(var(--astrid-dusk-ink-page) * 100%));
     --j-afterglow: color-mix(in oklab, #f0c7b4, #302b54 calc(var(--astrid-dusk-ink-page) * 100%));
   }
-  .astrid-public-site[data-journey][data-twilight] {
-    --j-direction: 0.5;
-    --j-duration: 290ms;
-    --j-swing: --j-phase var(--j-duration) ease-out;
-  }
   .astrid-public-site[data-journey],
   .astrid-public-site[data-journey] .astrid-landing-grid:before,
   .astrid-public-site[data-journey] .astrid-timeline-surface .timeline-scroll,
   .astrid-public-site[data-journey] .astrid-sky,
-  .astrid-public-site[data-journey]
-    :is(
-      .j-eyebrow,
-      .j-label,
-      .j-finale a,
-      .j-tabs,
-      .j-history,
-      .j-window,
-      .j-readouts > div,
-      .j-rhythm,
-      .j-lakes,
-      .j-code,
-      .j-agent,
-      .j-runtime
-    ) {
+  .astrid-public-site[data-journey] :is(.j-eyebrow, .j-finale a, .j-rhythm, .j-lakes, .j-agent, .j-runtime) {
     --j-phase: var(--j-direction);
     --j-night: var(--astrid-dusk-ink-page);
     --j-twilight: min(1, 2 * max(var(--j-phase) - var(--j-night), var(--j-night) - var(--j-phase)));
@@ -275,22 +256,10 @@
     color: var(--j-ink);
     background-color: var(--j-paper);
   }
-  .astrid-public-site[data-journey]:not([data-journey='1'])
-    :is(.j-eyebrow, .j-label[data-lit='true'], .j-finale a:not(.j-finale-demo)) {
+  .astrid-public-site[data-journey]:not([data-journey='1']) :is(.j-eyebrow, .j-finale a:not(.j-finale-demo)) {
     color: color-mix(in oklab, var(--j-accent), var(--j-bold) calc(var(--j-twilight) * 100%));
   }
-  .astrid-public-site[data-journey]:not([data-journey='1'])
-    :is(
-      .j-tabs,
-      .j-history,
-      .j-window,
-      .j-readouts > div,
-      .j-rhythm,
-      .j-lakes,
-      .j-code,
-      .j-agent,
-      .j-runtime
-    ) {
+  .astrid-public-site[data-journey]:not([data-journey='1']) :is(.j-rhythm, .j-lakes, .j-agent, .j-runtime) {
     background-color: color-mix(
       in oklab,
       var(--j-card),
@@ -331,13 +300,10 @@
   pointer-events: auto;
 }
 .j-eyebrow,
-.j-label,
 .j-caption,
 .j-shot span,
-.j-stamp,
 .j-stage small,
-.j-stage code,
-.j-readouts code {
+.j-stage code {
   font: 400 12px/1.5 var(--j-mono);
 }
 .j-eyebrow {
@@ -365,36 +331,8 @@
   margin: 20px 0 0;
   text-wrap: pretty;
 }
-.j-tabs {
-  display: flex;
-  align-items: center;
-  font-size: 13px;
-}
-.j-tabs {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  background: var(--j-card);
-  border: var(--j-edge);
-  border-radius: 24px;
-  padding: 3px;
-  color: var(--astrid-ink);
-  margin-bottom: 14px;
-}
-.j-tabs::before {
-  content: '';
-  position: absolute;
-  inset: 3px auto 3px 3px;
-  width: calc((100% - 6px) / 3);
-  transform: translateX(calc(var(--chosen) * 100%));
-  background: var(--j-orange);
-  border-radius: 22px;
-}
 .j-copy button,
-.j-stage strong,
-.j-readouts strong,
-.j-stamp,
-.j-route span {
+.j-stage strong {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -409,41 +347,16 @@
   cursor: pointer;
   padding: 0 8px;
 }
-.j-tabs button {
-  position: relative;
-  min-height: 38px;
-  border-radius: 22px;
-  font-size: 12px;
-  padding: 0 5px;
-}
-.j-tabs button[aria-selected='true'] {
-  color: #24190e;
-}
-.j-tabs button[aria-selected='false']:hover {
-  background: color-mix(in srgb, currentColor 7%, transparent);
-}
 .j-copy button:focus-visible,
 .j-finale a:focus-visible {
   outline: 3px solid #ff7a2e;
   outline-offset: 3px;
   box-shadow: 0 0 0 7px #22180b;
 }
-.j-history p {
-  margin: 0;
-}
 .j-agent img {
   width: 22px;
   height: 22px;
   image-rendering: pixelated;
-}
-.j-stamp {
-  display: inline-flex;
-  border: 1px solid currentColor;
-  border-radius: 5px;
-  color: var(--astrid-accent);
-  padding: 3px 7px;
-  margin-top: 8px;
-  font-size: 11px;
 }
 .j-home-link {
   position: absolute;
@@ -526,6 +439,7 @@
 .j-finale p {
   max-width: 54ch;
   margin: 28px auto 18px;
+  text-wrap: balance;
 }
 .j-finale-actions {
   display: flex;
@@ -544,6 +458,7 @@
   text-decoration: none;
 }
 .j-finale-actions a span {
+  position: relative;
   text-decoration: underline;
   text-decoration-skip-ink: none;
   text-decoration-thickness: 1px;
@@ -558,6 +473,9 @@
   gap: 18px;
   font-size: 16px;
   font-weight: 600;
+  box-shadow:
+    inset 0 1px #fff6,
+    inset 0 -3px #8c2c0038;
 }
 @media (width < 540px) {
   .j-finale-actions {
@@ -566,6 +484,20 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* Let the rule trace the same distance as the arrow. */
+  .j-finale-actions a span::after {
+    content: '';
+    position: absolute;
+    inset: auto -6px 0 0;
+    height: 2px;
+    background: currentColor;
+    transform-origin: left;
+    scale: 0 1;
+    transition: scale 160ms var(--j-rise);
+  }
+  .j-finale-actions a:focus-visible span::after {
+    scale: 1;
+  }
   .j-finale a svg {
     transition: translate 160ms var(--j-rise);
   }
@@ -573,6 +505,9 @@
     translate: 6px 0;
   }
   @media (hover: hover) {
+    .j-finale-actions a:hover span::after {
+      scale: 1;
+    }
     .j-finale a:hover svg {
       translate: 6px 0;
     }
@@ -589,6 +524,7 @@
 }
 .astrid-public-site[data-journey] .j-finale a.j-finale-demo:active {
   background-color: #f39456;
+  box-shadow: inset 0 2px #8c2c0038;
 }
 .j-lookup {
   position: absolute;
@@ -603,6 +539,30 @@
 .j-finale[data-peak] .j-lookup {
   background-position: 100% 0;
 }
+/* The star the minks reach for in Vision's community illustration.
+   Keep it in the sprite's coordinate system as the page resizes. */
+.j-finale .j-lookup::before {
+  content: '';
+  position: absolute;
+  width: 27%;
+  aspect-ratio: 1;
+  right: 108%;
+  bottom: 114%;
+  background: url(/astrid-north-star-community-star.png) center / contain no-repeat;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(110%, 250%) scale(0.25);
+}
+@media (height < 580px) {
+  .j-finale .j-lookup::before {
+    /* Stay below the demo button when the actions fill the available space. */
+    bottom: 88%;
+  }
+}
+.j-finale[data-peak] .j-lookup::before {
+  opacity: 1;
+  transform: none;
+}
 @media (prefers-reduced-motion: no-preference) {
   /* Give the feet time to land before lifting both paws. A transition
      keeps the final pose when Home comes back into view from /vision. */
@@ -611,6 +571,11 @@
   }
   [data-journey-paused='false'] .j-finale[data-peak] .j-lookup {
     transition-delay: 235ms;
+  }
+  [data-journey-paused='false'] .j-finale[data-peak] .j-lookup::before {
+    transition:
+      opacity 180ms steps(3) 235ms,
+      transform 720ms var(--j-rise) 235ms;
   }
   /* Close the eye on the final 47 × 77 pose for one beat. */
   [data-journey-paused='false'] .j-finale[data-peak] .j-lookup::after {

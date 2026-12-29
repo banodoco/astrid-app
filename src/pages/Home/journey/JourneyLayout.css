@@ -3,67 +3,6 @@
   .j-work {
     container-type: inline-size;
   }
-  .j-extension-title small {
-    text-wrap: balance;
-  }
-  /* Leave room for the mascot above the chat and for a collapsed button
-     on the shortest screens. The receipt can wrap at larger text sizes. */
-  .j-window .j-stamp {
-    font: 520 clamp(11.25px, 5cqw, 12.5px)/1.32 system-ui;
-    max-width: calc(100% - min(22cqw, 72px));
-    text-wrap: balance;
-    text-align: left;
-    gap: 3px;
-    padding-inline: 4px;
-    letter-spacing: -0.02em;
-  }
-  .j-window .j-stamp svg {
-    flex: none;
-  }
-  .j-stack .j-times span:last-child {
-    font-size: clamp(10px, 4.8cqw, 12px);
-  }
-  @media (height >= 520px) {
-    .j-stage .j-stack .j-window {
-      padding-bottom: 32px;
-    }
-  }
-  @media (height < 605px) {
-    .j-code {
-      display: none;
-    }
-  }
-  @media (height < 520px) {
-    .j-worker {
-      display: none;
-    }
-    .j-window .j-stamp {
-      max-width: calc(100% - 54px);
-    }
-    .j-stack .j-view {
-      max-height: min(36svh, var(--j-scene) - 100px);
-    }
-  }
-  @container (max-width: 260px) {
-    .j-window small {
-      text-wrap: balance;
-    }
-    .j-window .j-times span:first-child {
-      display: block;
-
-      &::after {
-        content: none;
-      }
-    }
-  }
-  .j-label {
-    z-index: 3;
-    right: 92%;
-    font-size: 11px;
-  }
-  .j-label:first-child {
-    top: 13%;
-  }
   .j-lakes {
     padding: 10px 12px;
   }
@@ -79,11 +18,7 @@
   .j-copy h2 {
     font-size: 42px;
   }
-  .j-readouts > div {
-    padding: 8px 14px;
-  }
-  .j-rhythm,
-  .j-history {
+  .j-rhythm {
     padding: 12px;
   }
   .j-finale {
@@ -102,11 +37,6 @@
   }
 }
 /* The Audio analysis socket needs one unbroken line on the plate. */
-@media (min-width: 1100px) and ((max-width: 1370px) or (max-height: 460px)) {
-  [data-example='1'] .j-runner {
-    display: none;
-  }
-}
 @media (min-width: 1100px) and (max-height: 440px) {
   .j-runtime span,
   .j-runtime b,
@@ -123,54 +53,20 @@
     margin: 4px 0;
     max-height: 15svh;
   }
-  .j-history p {
-    line-height: 1.45;
-  }
-  .j-stage .j-code {
-    padding: 8px;
-    margin-bottom: 8px;
-  }
-  .j-view {
-    max-height: min(31svh, var(--j-scene) - 128px);
-  }
-  .j-stack .j-window {
-    padding: 10px;
-  }
-  .j-readouts code {
-    line-height: 1.32;
-  }
-  .j-readouts > div {
-    padding-block: 6px;
-  }
   .j-lakes {
     padding-block: 6px;
     row-gap: 6px;
   }
 }
 @media (min-width: 1100px) and (max-height: 530px) {
-  .j-window .j-wave {
-    display: block;
-    margin: 5px 0;
-  }
   .j-stage code {
     line-height: 1.3;
-  }
-  .j-tray > .j-readouts {
-    bottom: 76%;
   }
   .j-lakes {
     top: 26%;
   }
-  .j-history,
   .j-rhythm {
     padding: 8px 12px;
-  }
-  .j-history p {
-    font-size: 13px;
-    line-height: 1.3;
-  }
-  .j-history strong {
-    margin-bottom: 4px;
   }
   .j-rhythm .j-wave {
     max-height: 12svh;
@@ -186,33 +82,15 @@
   .j-finale h2 {
     max-width: 32ch;
   }
-  .j-tray .j-readouts > div {
-    display: grid;
-    grid-template-columns: auto auto;
-    align-items: center;
-    gap: 4px 10px;
-  }
-  .j-readouts .j-stamp,
-  .j-readouts code {
-    margin: 0;
-  }
-  .j-readouts code {
-    grid-column: 1/-1;
-  }
 }
 @media (min-width: 1100px) and (max-height: 340px) {
-  .j-extension-title small span,
-  .j-rhythm small,
-  .j-history strong {
+  .j-rhythm small {
     display: none;
   }
   .j-finale p {
     max-width: 80ch;
     margin: 10px auto 4px;
     font-size: 16px;
-  }
-  .j-readouts > div {
-    padding: 3px 10px;
   }
   .j-lakes {
     padding-block: 4px;
@@ -261,50 +139,8 @@
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-stage {
     overflow: visible;
   }
-  .j-tray > .j-readouts,
-  .j-wires,
-  .j-worker,
   .j-rhythm {
     display: none;
-  }
-  .j-sample {
-    position: absolute;
-    top: 0;
-    right: 12px;
-    translate: 0 -50%;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: var(--j-card);
-    border: var(--j-edge);
-    font-size: 10px;
-  }
-  /* Use the reserved cloud slot while the first stills are made locally.
-     Keep the final text in flow so nothing below moves when Wan starts. */
-  .j-standby {
-    position: absolute;
-    inset-inline: 10px;
-    margin-top: 8px;
-    font: 11px/1.5 var(--j-mono);
-  }
-  .j-readouts > div {
-    flex: 1;
-    min-width: 132px;
-    padding: 10px;
-  }
-  .j-readouts code {
-    font-size: 11px;
-  }
-  .j-readouts strong {
-    font-size: 13px;
-  }
-  .j-label {
-    font: clamp(9px, 3cqw, 11px)/1.2 system-ui;
-    gap: 3px;
-    right: 84%;
-  }
-  .j-label:after {
-    width: 4px;
-    height: 4px;
   }
   .j-agent,
   .j-runtime {
@@ -336,95 +172,10 @@
     width: 14px;
     height: 14px;
   }
-  .j-stack[data-example] .j-work {
-    inset: auto 0 calc(100% + 2cqh);
-    height: 40cqh;
-    width: 100%;
-  }
-  .j-window {
-    height: 100%;
-    display: grid;
-    grid-template-rows: 1fr 1fr;
-    padding: 8px 12px;
-    align-items: center;
-    gap: 5px;
-    grid-template-columns: 45% 53%;
-  }
-  .j-window .j-view,
-  .j-window .j-wave,
-  .j-window code {
-    grid-column: 2;
-    grid-row: 1/3;
-    aspect-ratio: auto;
-    margin: 0;
-    height: 100%;
-  }
-  .j-window strong {
-    font-size: 12px;
-  }
-  .j-window .j-stamp {
-    justify-self: start;
-    margin: 0;
-    font-size: 10px;
-    padding: 2px 3px;
-    display: inline-flex;
-    font: 11px/1.2 system-ui;
-  }
-  .j-window .j-extension-title small {
-    margin-top: 3px;
-    font: 11px/1.2 system-ui;
-  }
-  .j-window .j-extension-title small span,
-  [data-example='1'] code {
-    display: none;
-  }
-  .j-window code {
-    font: 11px/1.5 system-ui;
-    align-content: center;
-  }
-  @container illustration (min-height: 220px) {
-    .j-stack[data-example='1'] .j-window {
-      grid-template-rows: auto auto auto;
-      align-content: space-evenly;
-      row-gap: 3px;
-    }
-    .j-window .j-wave {
-      grid-row: 1/-1;
-    }
-    .j-window .j-times {
-      display: block;
-      grid-area: 2 / 1;
-      font: 11px/1.4 var(--j-mono);
-      white-space: nowrap;
-    }
-    .j-times span {
-      display: none;
-    }
-  }
-  @container illustration (min-height: 322px) {
-    .j-window .j-times span:last-child {
-      display: inline;
-      font: 11px/1.3 system-ui;
-    }
-  }
-  @container illustration (width < 378px) {
-    [data-example='1'] .j-runner {
-      display: none;
-    }
-  }
   @container illustration (width < 300px) {
     .j-runner,
-    .j-window .j-times,
     .j-agent img {
       display: none;
-    }
-    .j-stack[data-example='1'] .j-window {
-      grid-template-rows: auto auto;
-    }
-    .j-stack[data-example='1'] .j-stamp {
-      letter-spacing: -0.03em;
-      gap: 3px;
-      font-size: 10px;
     }
   }
   .j-lakes {
@@ -432,18 +183,8 @@
     padding: 8px;
     gap: 6px;
   }
-  .j-lake-mink {
-    width: 36px;
-  }
   .j-film {
     gap: 4px;
-  }
-  .j-route {
-    font: 11px system-ui;
-    gap: 5px;
-  }
-  .j-route span {
-    gap: 3px;
   }
   .j-shot span {
     font: 10px system-ui;
@@ -464,87 +205,23 @@
     width: 65px;
     height: 106px;
   }
-  .j-code {
-    display: none;
-  }
   .j-agent {
     width: 73%;
     left: 17%;
   }
-  .j-readouts .j-stamp {
-    font: 11px system-ui;
-  }
-  .j-tabs button {
-    min-height: 44px;
-  }
   .j-finale a {
     scroll-margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));
-  }
-  .j-window .j-stamp svg {
-    flex-shrink: 0;
   }
   .j-image img.j-shot-mink {
     width: 20px;
     bottom: 1px;
     left: 1px;
   }
-  .j-stack[data-example='2'] .j-window {
-    grid-template-columns: 40% 58%;
-    grid-template-rows: minmax(0, 1fr) 18px;
-    gap: 2px 6px;
-  }
-  .j-stack[data-example='2'] code {
-    grid-row: 1;
-    line-height: 1.28;
-  }
-  .j-stack[data-example='2'] .j-stamp {
-    grid-column: 1/-1;
-    justify-self: center;
-    white-space: nowrap;
-    margin-top: 3px;
-  }
 }
 /* Match the compact pose centres in useJourneyPose. The labels already
    travel with translate during a chapter turn. Centre the type separately. */
-@media (max-width: 1099px) {
-  .j-stack .j-label {
-    transform: translateY(-50%);
-    top: 71.4%;
-  }
-  .j-stack .j-label:first-child {
-    top: 15%;
-  }
-  .j-stack .j-label:nth-child(2) {
-    top: 34%;
-  }
-  .j-stack .j-label:nth-child(3) {
-    top: 53%;
-  }
-  .j-stack .j-label:nth-child(5) {
-    top: 88.25%;
-  }
-
-  /* Only the two recessed plates leave a gap beyond the dot. */
-  .j-stack .j-label:nth-child(-n + 2)::before {
-    content: '';
-    position: absolute;
-    left: calc(100% + 6px);
-    width: max(0px, (8 - 3 * var(--i)) * 1cqw - 11px);
-    height: 1px;
-    background: currentColor;
-    opacity: 0.3;
-  }
-}
 @media (min-width: 641px) and (max-width: 1099px) {
   @container illustration (min-width: 540px) and (min-height: 340px) {
-    .j-stack .j-label,
-    .j-stack .j-window :is(small, code, .j-stamp),
-    .j-stack .j-window .j-times span:last-child {
-      font-size: 13px;
-    }
-    .j-stack .j-window strong {
-      font-size: 15px;
-    }
     .j-stack :is(.j-agent, .j-runtime, .j-agent span, .j-runtime span, .j-runtime b) {
       font-size: 12px;
     }
@@ -598,89 +275,6 @@
   .j-runtime b {
     padding-inline: 2px;
   }
-  .j-readouts code {
-    font-size: 12px;
-  }
-  .j-tabs button {
-    font-size: 11px;
-    gap: 4px;
-    padding: 0 3px;
-  }
-  .j-tabs svg {
-    width: 12px;
-  }
-  .j-label {
-    font-size: 10px;
-  }
-  .j-window {
-    padding: 6px;
-    grid-template-columns: 44% 54%;
-  }
-  .j-window strong {
-    flex-wrap: wrap;
-    gap: 3px;
-  }
-  .j-window strong svg {
-    display: none;
-  }
-  .j-window .j-stamp {
-    border: none;
-    padding: 0;
-  }
-  .j-window code {
-    font-size: 10px;
-  }
-  .j-route {
-    font-size: 10px;
-    gap: 2px;
-  }
-}
-
-@container illustration (height < 278px) {
-  .j-stack[data-example='2'] .j-window {
-    padding-block: 4px;
-    grid-template-rows: minmax(0, 1fr) 15px;
-  }
-  .j-stack[data-example='2'] .j-stamp {
-    margin-top: 0;
-    border: none;
-    padding: 0;
-  }
-  .j-stack[data-example='2'] code {
-    font-size: 10px;
-    line-height: 1.16;
-  }
-}
-@container illustration (height < 200px) {
-  .j-window .j-extension-title small {
-    font-size: 10px;
-    margin-top: 1px;
-  }
-  .j-stack[data-example='2'] .j-window {
-    padding: 1px 5px;
-    grid-template-rows: minmax(0, 1fr) 13px;
-    row-gap: 1px;
-  }
-  .j-stack[data-example='2'] .j-window code {
-    display: block;
-    font: 10px/1 system-ui;
-  }
-  .j-stack[data-example='2'] .j-window .j-stamp {
-    font-size: 10px;
-  }
-  .j-stack[data-example='2'] .j-extension-title strong svg {
-    display: none;
-  }
-}
-@container illustration (height < 141px) {
-  .j-stack[data-example='2'] .j-window {
-    display: flex;
-    justify-content: space-around;
-    align-items: center;
-  }
-  .j-stack[data-example='2'] .j-window code {
-    display: none;
-  }
 }
 @container illustration (height < 180px) {
   .j-stack .j-runtime span,
@@ -690,32 +284,13 @@
     line-height: 1;
     font-size: 9px;
   }
-  .j-stack :is(.j-label, .j-runtime, .j-agent) {
+  .j-stack :is(.j-runtime, .j-agent) {
     font-size: 9px;
   }
   .j-stack .j-runtime svg,
   .j-stack .j-agent img {
     width: 11px;
     height: 11px;
-  }
-  .j-stack[data-example='1'] .j-window {
-    padding-block: 3px;
-    grid-template-rows: auto auto;
-    align-content: space-evenly;
-    row-gap: 1px;
-  }
-  .j-stack[data-example='1'] .j-stamp {
-    border: none;
-    padding: 0;
-  }
-  .j-stack[data-example='1'] .j-window strong {
-    font-size: 11px;
-  }
-  .j-stack[data-example='1'] .j-window strong svg {
-    display: none;
-  }
-  .j-stack[data-example='1'] .j-extension-title small {
-    font-size: 10px;
   }
 }
 /* A compact end frame when there is no vertical room for the full illustration. */
@@ -724,9 +299,6 @@
     inset: 2% 0 48%;
     gap: 2px;
     padding: 4px;
-  }
-  .j-lake-mink {
-    display: none;
   }
   .j-finale {
     padding: 18px 0 calc(74px + env(safe-area-inset-bottom, 0px));
@@ -760,10 +332,6 @@
 }
 /* Leave room for the lake images in landscape. */
 @media (max-width: 1099px) and (max-height: 399px) {
-  .j-window {
-    padding-block: 4px;
-    row-gap: 2px;
-  }
   .j-image {
     border-radius: 4px;
   }
@@ -807,13 +375,6 @@
   .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-stage {
     border-style: none;
   }
-  .j-tabs::before {
-    content: none;
-  }
-  .j-tabs button[aria-selected='true'] {
-    text-decoration: underline 2px;
-    text-underline-offset: 0.25em;
-  }
   .j-copy button:focus-visible,
   .j-finale a:focus-visible {
     outline: 3px solid Highlight;
@@ -843,7 +404,7 @@
   }
 }
 @media (width < 1100px) {
-  /* The selected tool opens directly below its tabs. Keep the editor at
+  /* The selected tool opens above the stack. Keep the editor at
      the centre of the screen and let the launcher sit on its last plate. */
   .j-stage .j-illustration {
     --j-stack-height: 58%;
@@ -852,8 +413,7 @@
     padding-right: max(4px, 54px - 7cqw);
   }
 
-  /* Keep type upright on the sloping surface. The LTX connector takes
-    the place of the last tab when the model is installed. */
+  /* Keep type upright on the sloping surface. */
   .astrid-public-site[data-journey='2'][data-audience]
     .astrid-inspector-surface
     [role='tablist'].grid-cols-4 {
@@ -867,72 +427,6 @@
       letter-spacing: -0.025em;
     }
   }
-  .astrid-public-site[data-journey='2'][data-journey-step='2']
-    .astrid-inspector-surface
-    [role='tablist'].grid-cols-4 {
-    padding-inline-end: 25%;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    > [role='tab']:last-child {
-      display: none;
-    }
-  }
-  @container illustration (min-height:290px) and (aspect-ratio <= 1.2) {
-    .j-stage .j-stack:is([data-example='0'], [data-example='1']) .j-window {
-      grid-template-columns: minmax(0, 1fr) max-content;
-      grid-template-rows: auto minmax(0, 1fr);
-      align-items: center;
-      padding: clamp(7px, 2.4cqw, 14px);
-      gap: clamp(4px, 1.9cqw, 10px);
-    }
-    .j-stage .j-window .j-extension-title {
-      grid-area: 1/1;
-    }
-    .j-stage .j-stack:not([data-example='2']) .j-extension-title strong {
-      font-size: clamp(13px, 3.8cqw, 18px);
-      white-space: nowrap;
-      letter-spacing: -0.03em;
-    }
-    .j-stage .j-stack[data-example='0'] .j-view,
-    .j-stage .j-stack[data-example='1'] .j-wave {
-      grid-area: 2/1/3/-1;
-      width: 100%;
-      height: 100%;
-    }
-    .j-stage .j-stack:is([data-example='0'], [data-example='1']) .j-stamp {
-      grid-area: 1/2;
-      white-space: nowrap;
-      border: none;
-      gap: 4px;
-      padding: 1px;
-    }
-    .j-stage .j-stack[data-example='1'] .j-window {
-      grid-template-rows: auto minmax(0, 1fr) auto;
-    }
-    .j-stage .j-stack[data-example='1'] .j-times {
-      display: flex;
-      align-items: center;
-      gap: 3px;
-      grid-area: 3/1/4/-1;
-      font: clamp(11px, 3.1cqw, 15px)/1.2 var(--j-mono);
-      min-height: 17px;
-      padding: 0 62px 0 3px;
-      white-space: nowrap;
-    }
-    .j-stage .j-stack .j-times span:first-child {
-      display: inline;
-    }
-    .j-stage .j-stack .j-times span:last-child {
-      display: none;
-    }
-  }
-  @container illustration (max-height:289px) {
-    .j-stage .j-stack .j-window .j-view {
-      grid-column: 2;
-    }
-    .j-stage .j-window .j-extension-title strong {
-      line-height: 1.15;
-    }
-  }
   @container illustration (width >= 430px) and (aspect-ratio >= 3/2) {
     .j-stage .j-illustration {
       --j-stack-height: 100%;
@@ -941,75 +435,15 @@
     .j-stage .j-stack .j-runtime {
       padding-right: 2px;
     }
-    .j-stage .j-stack .j-label {
-      font-size: clamp(9px, 1.9cqw, 11px);
-      right: 83%;
-    }
-    .j-stage .j-stack .j-runtime div:first-of-type,
+    .j-stage .j-stack .j-runtime > div:first-of-type,
     .j-stage .j-stack .j-runner {
       display: none;
     }
     .j-stage .j-stack :is(.j-agent, .j-runtime, .j-agent span, .j-runtime span, .j-runtime b) {
       font-size: 10px;
     }
-    .j-stage .j-stack[data-example] .j-work {
-      inset: 0 auto auto 103%;
-      width: calc(100cqw - 103%);
-      height: 100cqh;
-    }
-    .j-stage .j-stack[data-example] .j-window {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      padding: clamp(5px, 1.4cqw, 12px);
-      gap: 5px;
-    }
-    .j-stage .j-stack[data-example] .j-window .j-extension-title {
-      grid-area: 1/1;
-    }
-    .j-stage .j-stack[data-example] .j-extension-title strong {
-      font-size: clamp(12px, 2.4cqw, 16px);
-    }
-    .j-stage .j-stack .j-window .j-view,
-    .j-stage .j-stack .j-window .j-wave,
-    .j-stage .j-stack .j-window .j-install-log {
-      grid-area: 2/1/3/2;
-    }
-    .j-stage .j-stack[data-example='1'] .j-window {
-      grid-template-rows: auto minmax(0, 1fr) 24px;
-    }
-    .j-stage .j-stack[data-example='1'] .j-times {
-      display: block;
-      grid-area: 3/1/4/2;
-      white-space: nowrap;
-      line-height: 1.2;
-      padding-right: 42px;
-    }
-    .j-stage .j-stack .j-stamp,
-    .j-stage .j-stack .j-times span {
-      display: none;
-    }
-    .j-stage .j-stack[data-example='2'] .j-window {
-      grid-template-rows: auto minmax(0, 1fr) 24px;
-    }
-    .j-stage .j-stack[data-example='2'] .j-window .j-stamp {
-      display: inline-flex;
-      grid-area: 3/1/4/2;
-      white-space: nowrap;
-      border: none;
-      padding: 0;
-    }
-    .j-stage .j-stack[data-example='2'] .j-window :is(small, code) {
-      display: block;
-      font: 12px/1.5 system-ui;
-    }
   }
   @container illustration (430px <= width < 520px) and (aspect-ratio >= 3/2) {
-    .j-stage .j-stack .j-label {
-      font-size: 9px;
-      right: 84%;
-      gap: 2px;
-    }
     .j-stage .j-stack .j-agent img {
       display: none;
     }

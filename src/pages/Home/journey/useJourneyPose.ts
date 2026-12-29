@@ -23,6 +23,7 @@ const desktopTimeline = (depth: number): Pose => [0.5, filmTop + film - depth / 
 export const desktopScene = {
   '--j-panel-top': panelTop,
   '--j-panel-height': panel,
+  '--j-panel-gap': gap,
   '--j-gallery-height': panel + film - sourceFilm,
   '--j-pocket-film': pocketFilm,
   '--j-film-end': filmTop + film,

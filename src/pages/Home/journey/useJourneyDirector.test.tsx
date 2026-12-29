@@ -617,6 +617,30 @@ describe('chapter playback time', () => {
     }
   });
 
+  it('releases the desktop scroll as soon as the keyboard reaches the requested heading', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      act(() => view.result.current.goToChapter(GENERATE, true));
+      expect(window.scrollY).toBe(250);
+      // The next scroll can arrive before WebKit paints the focused heading.
+      vi.stubGlobal('scrollY', 2200);
+      act(() => window.dispatchEvent(new Event('scroll')));
+      advance(48);
+      expect(window.scrollY).toBe(2200);
+      expect(view.result.current.section).toBe(EXTEND);
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
   it('finishes a stalled desktop jump and respects Back before another jump starts moving', () => {
     const initial = location.href;
     const state = history.state;

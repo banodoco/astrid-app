@@ -341,7 +341,7 @@
     gap: 0;
   }
 }
-@media (max-width: 1099px), (max-height: 800px) {
+@media (width < 1100px) {
   .j-discover {
     display: none;
   }

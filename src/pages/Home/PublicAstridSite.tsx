@@ -131,7 +131,7 @@ export function PublicAstridSite() {
       }
     }
     const returnLink = saved?.fromBadge && window.innerWidth >= 1100 ? '.astrid-beta'
-      : saved?.section === 5 ? '#vision a' : null;
+      : saved?.section === 5 ? `#vision a[href="${VISION_PATH}"]` : null;
     const landing = page === 'home' && returnLink ? document.querySelector<HTMLElement>(returnLink) : null;
     const target = landing ?? document.querySelector<HTMLElement>(page === 'vision' ? '.astrid-vision' : '.astrid-public-site');
     target?.focus({ preventScroll: true });

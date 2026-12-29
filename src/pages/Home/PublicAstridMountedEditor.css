@@ -1,0 +1,11 @@
+/* Keep desktop wheel gestures on the page. Hidden overflow still lets the
+   playhead follow the film and the tour reposition the strip programmatically.
+   Touch layouts retain their horizontal scrub. */
+@media (hover: hover), (min-width: 1100px) {
+  .astrid-public-site[data-journey] .astrid-timeline-surface .timeline-scroll,
+  .astrid-public-site[data-journey] .astrid-inspector-surface [role='tabpanel'],
+  .astrid-public-site[data-journey] .astrid-inspector-surface [role='tabpanel'] > .overflow-auto {
+    overflow: hidden;
+    overscroll-behavior: auto;
+  }
+}

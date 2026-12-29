@@ -19,6 +19,38 @@ async function holdLivingPlanet(page: Page) {
 test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
 test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
 
+test.describe('desktop Vision', () => {
+  test.use({ hasTouch: false, isMobile: false });
+
+  test('the island fills the hero beside the copy with and without laptop browser chrome', async ({ page }) => {
+    await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1728, height: 975 });
+    await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+    const stage = page.locator('.planet-stage');
+    await expect(stage.locator('.planet-denoise[data-painted]')).toBeVisible();
+    for (const height of [975, 1117]) {
+      await page.setViewportSize({ width: 1728, height });
+      const island = await stage.evaluate(node => {
+        // The transparent 1800 × 1600 film includes a separate balloon above the island.
+        const frame = node.getBoundingClientRect();
+        const scale = frame.width / 1800;
+        const copy = document.querySelector('.astrid-vision-hero-copy')!.getBoundingClientRect();
+        return {
+          width: (1468 - 353) * scale,
+          center: frame.left + (1468 + 353) / 2 * scale,
+          gap: frame.left + 353 * scale - copy.right,
+          bottom: frame.top + 1397 * scale,
+        };
+      });
+      expect(island.width).toBeGreaterThan(height === 975 ? 820 : 890);
+      expect(Math.abs(island.center - 1135)).toBeLessThan(3);
+      expect(island.gap).toBeGreaterThan(40);
+      expect(island.bottom).toBeLessThan(height);
+    }
+  });
+});
+
 test('mobile Vision stays readable when scroll reveals never arrive', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });

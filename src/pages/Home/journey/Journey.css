@@ -339,6 +339,7 @@
   padding: 0 8px;
 }
 .j-copy button:focus-visible,
+.j-discover:focus-visible,
 .j-finale a:focus-visible {
   outline: 3px solid #ff7a2e;
   outline-offset: 3px;
@@ -389,26 +390,31 @@
 }
 .j-discover {
   position: absolute;
-  bottom: 8px;
   left: 50%;
   translate: -50% 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  font: 12px var(--j-mono);
+  justify-content: center;
+  width: 96px;
+  min-height: 44px;
   color: var(--j-ink);
-  padding: 14px 18px;
-  text-decoration: none;
+  border-radius: 12px;
 }
-.j-discover span {
-  font:
-    18px Georgia,
-    serif;
+.j-discover:is(:hover, :focus-visible) {
   color: var(--j-accent);
-  transition: translate 0.24s;
 }
-.j-discover:hover span {
-  translate: 0 3px;
+@media (prefers-reduced-motion: no-preference) {
+  /* One small nudge once the cards have landed. The hit area stays put. */
+  @keyframes j-invite {
+    45% { transform: translateY(4px); }
+  }
+  .j-discover svg {
+    animation: j-invite 720ms ease-in-out 2.4s;
+    transition: translate 240ms var(--j-rise);
+  }
+  .j-discover:is(:hover, :focus-visible) svg {
+    translate: 0 4px;
+  }
 }
 /* Vision */
 .j-finale {
@@ -425,13 +431,16 @@
   padding: 40px 0 170px;
 }
 .j-finale h2 {
-  font-size: clamp(64px, min(6.6vw, 10svh), 94px);
-  max-width: 19ch;
+  font-size: clamp(64px, min(7vw, 11svh), 104px);
+  max-width: 17ch;
   margin: auto;
 }
+.j-finale h2 em {
+  display: block;
+}
 .j-finale p {
-  max-width: 54ch;
-  margin: 28px auto 18px;
+  max-width: 52ch;
+  margin: 28px auto;
   text-wrap: balance;
 }
 .j-finale-actions {
@@ -439,36 +448,54 @@
   justify-content: center;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px 32px;
+  gap: 12px 14px;
 }
-.j-finale a {
-  font-size: 18px;
+.j-finale .j-finale-actions a {
   color: var(--j-accent);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   min-height: 48px;
   text-decoration: none;
-}
-.j-finale-actions a span {
-  position: relative;
-  text-decoration: underline;
-  text-decoration-skip-ink: none;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 5px;
-}
-.astrid-public-site[data-journey] .j-finale a.j-finale-demo {
-  background-color: var(--j-orange);
-  color: #24190e;
+  justify-content: space-between;
   text-shadow: none;
   border-radius: 12px;
   padding: 12px 18px;
   gap: 18px;
   font-size: 16px;
   font-weight: 600;
+}
+.astrid-public-site[data-journey] .j-finale a.j-finale-demo {
+  background-color: var(--j-orange);
+  color: #24190e;
   box-shadow:
     inset 0 1px #fff6,
     inset 0 -3px #8c2c0038;
+}
+@media (width > 640px) {
+  .j-finale-actions a {
+    min-width: 268px;
+  }
+  .astrid-public-site[data-journey] .j-finale .j-finale-actions a:not(.j-finale-demo) {
+    background: color-mix(in srgb, var(--astrid-panel) 84%, transparent);
+    color: var(--j-ink);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent),
+      inset 0 -3px color-mix(in srgb, currentColor 9%, transparent);
+  }
+}
+@media (width <= 640px) {
+  .j-finale .j-finale-actions a:not(.j-finale-demo) {
+    padding: 0;
+    gap: 10px;
+    font-weight: 400;
+    font-size: 18px;
+    text-shadow: 0 0 12px var(--astrid-paper);
+  }
+  .j-finale-actions a span {
+    text-decoration: underline;
+    text-decoration-skip-ink: none;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 5px;
+  }
 }
 @media (width < 540px) {
   .j-finale-actions {
@@ -477,20 +504,6 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* Let the rule trace the same distance as the arrow. */
-  .j-finale-actions a span::after {
-    content: '';
-    position: absolute;
-    inset: auto -6px 0 0;
-    height: 2px;
-    background: currentColor;
-    transform-origin: left;
-    scale: 0 1;
-    transition: scale 160ms var(--j-rise);
-  }
-  .j-finale-actions a:focus-visible span::after {
-    scale: 1;
-  }
   .j-finale a svg {
     transition: translate 160ms var(--j-rise);
   }
@@ -498,9 +511,6 @@
     translate: 6px 0;
   }
   @media (hover: hover) {
-    .j-finale-actions a:hover span::after {
-      scale: 1;
-    }
     .j-finale a:hover svg {
       translate: 6px 0;
     }

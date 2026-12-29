@@ -3,21 +3,25 @@
   --opening: calc(100svh - 86px);
   --hero-pad: clamp(16px, 3svh, 36px);
   --copy-gap: clamp(20px, 3vw, 44px);
-  --column: min(100% - var(--astrid-vision-gutter) * 1.5, 1360px);
+  --column: min(100% - var(--astrid-vision-gutter) * 1.5, 1600px);
   --copy-width: min(36vw, 510px);
   /* WebGL alpha edges in the resting 1800 × 1600 frame at 2.40, -122°:
      land [353,426 → 1468,1397], Balloon House [1338,164 → 1484,475].
-     Keep the whole silhouette inside the space beside the manifesto. The
-     live iframe and the poster have the same transparent margins. */
+     The live iframe and the poster have the same transparent margins. */
   --scene-width: calc(1484 - 353);
-  --scene-height: calc(1397 - 164);
+  --scene-top: 240;
+  --scene-height: calc(1397 - var(--scene-top));
   --scene-center-x: calc((353 + 1484) / 2);
-  --scene-center-y: calc((164 + 1397) / 2);
+  --scene-center-y: calc((var(--scene-top) + 1397) / 2);
   --slot-width: calc(var(--column) - var(--copy-width) - var(--copy-gap));
-  --slot-center: calc(50% - var(--column) / 2 + var(--copy-width) + var(--copy-gap) + var(--slot-width) / 2);
+  --slot-center: calc(50% + (var(--copy-width) + var(--copy-gap)) / 2);
+  /* Keep the established fit up to the old 1360px column. On wider
+     screens reserve extra room for the rotating cliffs. The balloon
+     can drift behind the bar without shrinking the whole island. */
+  --compact-slot: calc(min(var(--column), 1360px) - var(--copy-width) - var(--copy-gap));
   --disc: calc(min(
-    var(--slot-width) / var(--scene-width),
-    (var(--opening) - var(--hero-pad) * 2) / var(--scene-height)
+    max(var(--compact-slot) / var(--scene-width), var(--slot-width) / 1280),
+    (var(--opening) - 24px) / var(--scene-height)
   ) * 1600 / 2.8);
   width: auto;
   margin-inline: calc(-1 * var(--astrid-vision-gutter));
@@ -181,6 +185,7 @@
   .astrid-vision > .astrid-vision-manifesto {
     --column: calc(100% - var(--astrid-vision-gutter) * 2);
     --slot-center: 50%;
+    --scene-top: 164;
     /* Anchor the illustration to the small viewport so a retracting
        toolbar never pushes the headline away from the reader. */
     --disc: calc(min(88vw, clamp(260px, 43svh, 540px)) / var(--scene-width) * 1600 / 2.8);

@@ -7,6 +7,11 @@
   /* One centre for the stage, the paired request and result, and the copy.
      Generate and Edit leave space for the overlapping conversation. */
   .astrid-public-site[data-journey] {
+    /* Only the opening gives up a strip below the editor. Its top edge
+       remains the reference for the full-size scenes that follow. */
+    --j-editor-edge: clamp(8px, 100svh - 572px, 20px);
+    --j-editor-top: max(var(--j-editor-edge), 50svh - 340px);
+    --j-editor-height: clamp(514px, 100svh - 90px, 624px);
     --j-scene: min(680px, 82svh);
     --j-fold-shift: calc(var(--j-scene) * var(--j-chat-overhang) / 2);
     --j-margin: calc((100svh - var(--j-scene)) / 2);
@@ -18,7 +23,7 @@
   }
   .j-stage {
     height: var(--j-scene);
-    inset: calc(var(--j-hero-overflow, 0px) + var(--j-margin) - max(20px, 50svh - 340px)) 0 auto;
+    inset: calc(var(--j-hero-overflow, 0px) + var(--j-margin) - var(--j-editor-top)) 0 auto;
   }
   @media (height < 640px) {
     .astrid-public-site[data-journey] {
@@ -70,16 +75,36 @@
     min-height: clamp(520px, 100svh - 40px, 680px);
   }
 
+  /* The Beta link becomes fixed as the brand pins. Reserve its row
+     through that change and through the Vision label's hover expansion. */
+  .j-intro .astrid-brand {
+    align-self: stretch;
+  }
+
   .astrid-public-site[data-journey] .astrid-showcase {
     position: sticky;
-    top: calc(max(20px, 50svh - 340px) - var(--j-hero-overflow, 0px));
+    top: calc(var(--j-editor-top) - var(--j-hero-overflow, 0px));
+    grid-template-rows: var(--j-editor-height);
     grid-area: 1 / 2 / 3;
     align-self: start;
-    margin-block: 20px;
+    margin-block: var(--j-editor-edge);
+    z-index: 1;
+  }
+
+  /* The 16:9 player occupies 70% of the inner width. Reserve room for
+     a complete track and its ruler even on a shallow window. */
+  .astrid-public-site[data-journey] .astrid-editor-stage {
+    width: min(100%, (var(--j-editor-height) - 188px) * 16 / 9 / 0.7);
+    justify-self: center;
   }
 
   .astrid-public-site[data-journey][data-tall-opening] .astrid-showcase {
     min-height: calc(100svh + var(--j-hero-overflow, 0px) - 40px);
+    /* Extra pinning space must not intercept the link below the stage. */
+    pointer-events: none;
+  }
+  .astrid-public-site[data-journey='1'][data-tall-opening] .astrid-editor-stage {
+    pointer-events: auto;
   }
 
   /* When the conversation folds away, centre the two remaining panels.
@@ -151,8 +176,9 @@
   }
 
   .j-track .j-discover {
-    top: calc(100svh + var(--j-hero-overflow, 0px) - 58px);
-    bottom: auto;
+    /* Scroll with the introduction, slipping behind the pinned editor. */
+    grid-area: 1 / 2;
+    top: calc(var(--j-editor-top) + var(--j-editor-height) + 8px);
   }
 }
 

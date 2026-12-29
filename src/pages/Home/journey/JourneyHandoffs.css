@@ -97,6 +97,37 @@
     clip-path: var(--shut);
   }
 
+  /* Unfold the gallery from the ruler as the timeline lands. Put the
+     pivot one panel gap below the sheet so the gap opens with it. */
+  @media (min-width: 1100px) {
+    :is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
+      .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-lakes {
+      --hinge: center calc(100% + var(--j-scene) * var(--j-panel-gap));
+      --dock: 0 0;
+      --fold: 0.9 0;
+      --wait: 735ms;
+      --j-open: 565ms;
+      --j-close: 350ms;
+      clip-path: none;
+
+      /* Give the prints and type room before exposing them. A retained
+         sheet can change direction without waiting for the ruler again. */
+      > *:not([data-journey-paused='true'] *) {
+        transition: opacity 260ms ease-out calc(var(--wait) + 215ms);
+        @container style(--j-reopen: ready) {
+          transition-delay: 0ms;
+        }
+        @starting-style {
+          opacity: 0;
+        }
+      }
+      > :is([data-leaving='true'] *) {
+        opacity: 0;
+        transition: opacity 125ms ease-in;
+      }
+    }
+  }
+
   /* Keep the plate still until all five pictures have started lifting.
      The waveform opens underneath. The edge can turn around as soon as
      the reader scrolls back, even halfway through the last flight. */

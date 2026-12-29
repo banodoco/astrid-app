@@ -8,19 +8,19 @@ export const chapters = [
     tag: 'Generate anywhere',
     title: 'Every local model,',
     accent: 'live in your editor.',
-    description: 'Frame five shots with Ideogram. Animate them with Minimax H3.',
+    description: 'Your agent works out how to get the shot you want from local models.',
   },
   {
     tag: 'Create together',
     title: 'Work hands-on',
     accent: 'with your agent.',
-    description: 'You trim the first shot. Astrid closes the gap and cuts to the beat.',
+    description: 'You and your agent edit the same timeline, cut by cut.',
   },
   {
     tag: 'Make it yours',
     title: 'A creative tool',
     accent: 'that adapts live.',
-    description: 'Pick a layer to see what your agent can build as you edit.',
+    description: 'Every layer of Astrid adapts as you work, from runtime to preview.',
   },
 ];
 // The demo climbs from the local runtime to the picture on screen.

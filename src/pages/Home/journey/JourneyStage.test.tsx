@@ -915,6 +915,20 @@ describe('changing illustrations', () => {
     expect(container.querySelector('.j-edit-actors[data-reduced=true]')).toBeNull();
   });
 
+  it('keeps the developing gallery through a quick return to the opening and back', () => {
+    const view = render(<JourneyStage director={frame(1)} />);
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
+    const tray = view.container.querySelector('.j-lakes');
+    expect(tray).toBeTruthy();
+    view.rerender(<JourneyStage director={frame(1)} />);
+    expect(view.container.querySelector('[data-leaving=true] .j-lakes')).toBe(tray);
+    act(() => vi.advanceTimersByTime(150));
+    view.rerender(<JourneyStage director={frame(GENERATE)} />);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(view.container.querySelector('[data-leaving=false] .j-lakes')).toBe(tray);
+    expect(view.container.querySelector('.j-source-prints')).toBeNull();
+  });
+
   it('folds the same tray closed but stops its player on the first frame', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();

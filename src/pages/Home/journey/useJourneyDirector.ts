@@ -249,9 +249,16 @@ export function useJourneyDirector(
           landing.observedY = window.scrollY;
         }
         const missed = Math.abs(window.scrollY - top) >= 1;
-        // Verify two consecutive paints at the destination. A new gesture
-        // cancels immediately, and an unreachable anchor can't trap input.
-        if (!expired && (tapped || landing.failures < 3) && (landing.smooth || landing.stillFrames < 2))
+        // A desktop keyboard activation moves focus immediately. Once it
+        // lands, a scroll from the next control belongs to that control,
+        // even before WebKit has painted twice. Keep verifying snap stops.
+        const keyboardArrived = width >= 1100 && landing.card?.keyboard && !missed;
+        if (
+          !keyboardArrived &&
+          !expired &&
+          (tapped || landing.failures < 3) &&
+          (landing.smooth || landing.stillFrames < 2)
+        )
           queue();
         else {
           // A successful last attempt still owns this frame's request.

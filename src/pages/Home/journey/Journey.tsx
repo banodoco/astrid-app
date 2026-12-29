@@ -200,26 +200,36 @@ export const JourneyStory = memo(function JourneyStory({
 export const JourneyFinale = memo(function JourneyFinale({
   onOpenVision,
   copyRef,
+  phone,
 }: {
   onOpenVision?: () => void;
   copyRef?: RefObject<HTMLDivElement>;
+  phone?: boolean;
 }) {
   const visionLink = useInPageLink(onOpenVision);
+  const demo = (
+    <a key="demo" href={APP_ENTRY_PATH} className="j-finale-demo">
+      Check out the live demo
+      <ArrowRight size={18} aria-hidden="true" />
+    </a>
+  );
+  const vision = (
+    <a key="vision" href={VISION_PATH} {...visionLink}>
+      <span>Read the full vision</span>
+      <ArrowRight size={18} aria-hidden="true" />
+    </a>
+  );
   return (
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
       <div ref={copyRef}>
         <div className="j-eyebrow">The vision</div>
-        <h2 id="j-vision-title">What if your tools could help the next artist?</h2>
-        <p>The color picker you made for this lake could give another filmmaker their starting palette.</p>
+        <h2 id="j-vision-title">What if your tools <em>grew with you?</em></h2>
+        <p>
+          We want every layer of Astrid to adapt to how you create, drawing on tools and techniques
+          shared by the open-source community.
+        </p>
         <div className="j-finale-actions">
-          <a href={VISION_PATH} {...visionLink}>
-            <span>Read the full vision</span>
-            <ArrowRight size={18} aria-hidden="true" />
-          </a>
-          <a href={APP_ENTRY_PATH} className="j-finale-demo">
-            Check out the live demo
-            <ArrowRight size={18} aria-hidden="true" />
-          </a>
+          {phone ? [vision, demo] : [demo, vision]}
         </div>
       </div>
       <div className="j-lookup" aria-hidden="true">

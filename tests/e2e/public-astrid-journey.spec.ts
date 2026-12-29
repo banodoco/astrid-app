@@ -90,6 +90,38 @@ for (const desktop of [true, false]) {
   });
 }
 
+test('the desktop scroll cue stays centred below the editor and reaches Generate', async ({ page }) => {
+  await page.setViewportSize({ width: 1728, height: 975 });
+  await page.goto('/home?experience=app');
+  const stage = page.locator('.astrid-editor-stage');
+  await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 60_000 });
+  const cue = page.getByRole('link', { name: 'Scroll to find out more' });
+  for (const [width, height] of [[1728, 975], [1440, 800], [1280, 720], [1440, 580]]) {
+    await page.setViewportSize({ width, height });
+    await expect(cue).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => cue.evaluate((node) => {
+      const link = node.getBoundingClientRect();
+      const frame = document.querySelector('.astrid-editor-stage')!.getBoundingClientRect();
+      const x = link.x + link.width / 2;
+      return {
+        below: link.top >= frame.bottom && link.top - frame.bottom <= 16,
+        centred: Math.abs(x - frame.x - frame.width / 2) <= 1,
+        usable: node.contains(document.elementFromPoint(x, link.y + link.height / 2)),
+      };
+    })).toEqual({ below: true, centred: true, usable: true });
+  }
+  await cue.click();
+  await expect(page.locator(main)).toHaveAttribute('data-journey', '2');
+  await expect(page.locator('#generate-title')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
+  await page.locator('#vision').evaluate((node) => node.scrollIntoView({ behavior: 'instant' }));
+  const buttons = page.locator('.j-finale-actions a');
+  await expect(buttons).toHaveText(['Check out the live demo', 'Read the full vision']);
+  const [demo, vision] = await buttons.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()));
+  expect(vision.left).toBeGreaterThan(demo.right);
+  expect(vision.height).toBe(demo.height);
+});
+
 test('a stale fragment and a double click each leave exactly one way back to the hero', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -1466,13 +1498,16 @@ test('keyboard traversal reaches the conversation, minimizes it and returns home
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   expect(Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThan(2);
   await page.keyboard.press('Tab');
-  const readVision = page.getByRole('link', { name: 'Read the full vision' });
-  await expect(readVision).toBeFocused();
+  const demo = page.getByRole('link', { name: 'Check out the live demo' });
+  const vision = page.getByRole('link', { name: 'Read the full vision' });
+  const phone = (page.viewportSize()?.width ?? 0) <= 640;
+  const [firstAction, secondAction] = phone ? [vision, demo] : [demo, vision];
+  await expect(firstAction).toBeFocused();
   await expect(site).toHaveAttribute('data-journey', '5');
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Check out the live demo' })).toBeFocused();
+  await expect(secondAction).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(readVision).toBeFocused();
+  await expect(firstAction).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(header).toBeFocused();
   await expect(site).toHaveAttribute('data-journey', '4');

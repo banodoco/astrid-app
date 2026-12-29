@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from 'react';
 import { ArrowUpRight, ChevronDown } from 'lucide-react';
+import { PixelDownIcon } from './PublicAstridPixelIcons';
 import { retargetMotionTiming, type PublicAstridExperience, type PublicAstridMotionClock, type PublicAstridMotionTiming } from './publicAstridMotion';
 import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } from './publicAstridExampleSelection.ts';
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
@@ -9,7 +10,7 @@ import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
 import { MinkCircle } from './components/MinkCircle/MinkCircle';
 import './PublicAstridShell.css';
 import { chapterIds, sceneFor } from './journey/journeyMotion';
-import { JourneyContext } from './journey/JourneyContext';
+import { GENERATE, JourneyContext } from './journey/JourneyContext';
 import { useJourneyDirector } from './journey/useJourneyDirector';
 import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
 import { unreadLabel, useOpeningInbox } from './journey/JourneyMessenger';
@@ -275,7 +276,9 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const journeyReady = isPublicAstridReadinessUsable(readiness);
   const journey = useJourneyDirector(mainRef, skySession, visualActive, prefersReducedMotion, journeyReady);
   const visionLink = useInPageLink(onOpenVision);
-  const discoverLink = useInPageLink(visualActive ? () => journey.moveChapter(1) : undefined);
+  const discoverLink = useInPageLink(
+    visualActive ? (keyboard) => journey.goToChapter(GENERATE, keyboard) : undefined,
+  );
   const atHero = journey.section === 1;
   const atFinale = journey.section === 5;
   useEffect(() => {
@@ -1012,9 +1015,10 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
           <a
             className="j-discover"
             href={'#' + chapterIds[0]}
+            aria-label="Scroll to find out more"
             {...discoverLink}
           >
-            Explore the editor <span aria-hidden="true">↓</span>
+            <PixelDownIcon />
           </a>
         )}
       </section>
@@ -1026,7 +1030,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         onAgentRead={setHasViewedAgent}
       />
       </div>
-      <JourneyFinale onOpenVision={onOpenVision} copyRef={finaleCopyRef} />
+      <JourneyFinale onOpenVision={onOpenVision} copyRef={finaleCopyRef} phone={environment.phone} />
       </JourneyContext.Provider>
       {/* Mount after the copy so its ref exists when the sky registers
           the reading mask. Editor mutations don't affect this geometry. */}

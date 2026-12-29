@@ -633,6 +633,25 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     return () => window.clearTimeout(timer);
   }, [visualActive]);
 
+  // The home boot layer lifts without a fade. Even an inline WebP can
+  // miss that paint, exposing an empty monitor for one refresh. Decode
+  // just the opening still alongside the editor, never wait on the film.
+  useLayoutEffect(() => {
+    const stage = editorStageRef.current;
+    if (!stage || !atHero || !appView || !visualActive || !document.getElementById('boot')) return;
+    const poster = new Image();
+    if (!poster.decode) return;
+    stage.setAttribute('data-boot-hold', '');
+    const release = () => {
+      window.clearTimeout(deadline);
+      stage.removeAttribute('data-boot-hold');
+    };
+    const deadline = window.setTimeout(release, 180);
+    poster.src = ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.posterUrl;
+    void poster.decode().then(release, release);
+    return release;
+  }, [appView, atHero, visualActive]);
+
   // Before callouts mount, size the preview for readiness. Once revealed, their stage pass owns it.
   usePublicAstridPlayerHeight(editorStageRef, visualActive && !editorRevealed);
 

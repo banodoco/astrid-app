@@ -109,6 +109,10 @@ function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
 
 export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   const { host, step: n, take, withdrawing } = useExampleHandoff(d, leaving);
+  // Retain the real editor and its examples through a reversal. Only the
+  // request wire belongs to a visit, including a return to a pinned tab.
+  const [visit, setVisit] = useState({ leaving, id: 0 });
+  if (visit.leaving !== leaving) setVisit({ leaving, id: visit.id + Number(!leaving) });
   const { icon: Icon, tool, result, source } = layers[n];
   const desktop = !usePocketLayout();
   const lead = useLayerLead(d);
@@ -158,7 +162,8 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   const arrival = receive - 100;
   const cue = n + '-' + take;
   const timing = {
-    '--j-connect': connect + 'ms',
+    '--j-live-connect': connect + 'ms',
+    '--j-withdraw': layerTiming.withdraw + 'ms',
     '--j-load': lead + layerTiming.load + 'ms',
     '--j-reveal': lead + layerTiming.reveal + 'ms',
     '--j-receive': receive + 'ms',
@@ -288,11 +293,11 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
           surfaces.tabs,
         )}
       <LayerSignal
-        key={cue + '-' + d.reduced}
+        key={cue + '-' + d.reduced + '-' + visit.id}
         index={n}
         settled={d.settled}
         live={live}
-        direct={!live && active}
+        direct={!live && !d.paused && !d.reduced && !withdrawing && !leaving}
         leaving={leaving}
       />
     </div>

@@ -527,6 +527,43 @@
   .j-messenger[data-visible='false'] .j-inbox {
     translate: var(--j-launch, 0 0);
   }
+  /* Carry the editor's last geometry through the fold. On the way home
+     the chat and its launcher have different containing blocks. */
+  .astrid-public-site[data-journey='1'][data-audience='app'] .j-messenger[data-visible='false'] {
+    transition:
+      visibility 0s var(--j-launch-handoff, 0s),
+      bottom 560ms var(--j-ease),
+      right 560ms var(--j-ease),
+      width 560ms var(--j-ease),
+      height 560ms var(--j-ease);
+    .j-inbox {
+      transition: translate 560ms var(--j-ease);
+    }
+    .j-chat-frame,
+    .j-chat-dock {
+      transition-duration: 560ms;
+    }
+    .j-unread {
+      min-width: 18px;
+      height: 18px;
+      bottom: calc(var(--chat-dot) - 15px);
+      right: -4px;
+      background: #ed6b23;
+      box-shadow: none;
+      font-size: 10px;
+      line-height: 1;
+      transition: height 280ms ease, min-width 280ms ease, right 280ms ease, bottom 280ms ease;
+    }
+    .j-chat-avatar img {
+      scale: 1.1875;
+    }
+    @media (width <= 640px) {
+      --chat-dot: 42px;
+      .j-chat-avatar img {
+        scale: 1.357;
+      }
+    }
+  }
   .j-inbox {
     translate: 0 0;
     transition:
@@ -563,6 +600,7 @@
   @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
     /* Let the shrinking frame crop the still-visible conversation. The
        Agent entrance below otherwise hides the log on the first frame. */
+    .astrid-public-site[data-audience='app'] .j-messenger,
     .astrid-public-site .j-messenger[data-visible='true'] {
       &[data-open='false'] {
         --chat-rim-delay: 180ms;

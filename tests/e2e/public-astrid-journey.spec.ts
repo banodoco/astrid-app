@@ -2251,8 +2251,11 @@ test.describe('phone conversation scrolling', () => {
     expect(gap).toBeGreaterThan(0);
     await wheel('.j-thread', 600);
     await wheel(conversationButton, -600);
+    // The expanded messenger sits above the tabs at this width.
+    await page.locator(conversationButton).click();
     await page.locator('#example-1').click();
     await page.locator('#example-2').click();
+    await openConversation(page);
     await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(32);
     await expect.poll(async () => Math.abs((await inset()) - gap)).toBeLessThan(1);
     await wheel('.j-thread', 600);
@@ -2269,12 +2272,13 @@ test('crossing the previous bottom leaves later replies unread until they are se
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home#extend');
   await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
-  await openConversation(page);
   await page.locator('#example-1').click();
   await page.locator('#example-2').click();
+  await openConversation(page);
   const thread = page.locator('.j-thread');
   const header = page.locator(conversationButton);
   await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(32);
+  await thread.hover();
   const oldBottom = await thread.evaluate((el) => {
     const top = el.scrollTop;
     el.scrollTop = 0;
@@ -2305,13 +2309,14 @@ test('reading earlier messages keeps scrollback still as the example changes', a
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home#extend');
   await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
-  await openConversation(page);
   await page.locator('#example-1').click();
   await page.locator('#example-0').click();
+  await openConversation(page);
   await go(page, 'generate', 2);
   await go(page, 'edit', 3);
   const thread = page.locator('.j-thread');
   await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  await thread.hover();
   await thread.evaluate((el) => (el.scrollTop = 5));
   await expect(thread).toHaveAttribute('data-reading-history');
   const first = page.locator('.j-exchange').first();
@@ -2319,9 +2324,13 @@ test('reading earlier messages keeps scrollback still as the example changes', a
   await go(page, 'generate', 2);
   await expect(thread).toHaveAttribute('data-reading-history');
   expect(Math.abs((await first.boundingBox())!.y - before!.y)).toBeLessThan(1.5);
-  await thread.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.mouse.move(2, 2);
   await expect(thread).not.toHaveAttribute('data-reading-history');
+  const remaining = () => thread.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect.poll(remaining).toBeLessThan(2);
   await go(page, 'extend', 4);
+  await expect(thread.locator('.j-exchange:last-child')).toHaveAttribute('data-current', 'true');
+  await expect.poll(remaining).toBeLessThan(2);
   await expect(page.locator(currentPrompt)).toBeInViewport({ ratio: 0.99 });
   await expect(page.locator(currentReply)).toBeInViewport({ ratio: 0.99 });
 });

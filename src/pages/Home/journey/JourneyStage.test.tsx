@@ -5,7 +5,8 @@ import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JourneyFinale, JourneyStage, JourneyStory } from './Journey';
-import { poseDuration, runtimeTiming } from './journeyMotion';
+import { layerTiming, poseDuration, runtimeTiming } from './journeyMotion';
+import { spliceDuration } from './useExampleHandoff';
 import { useOpeningInbox } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
 
@@ -54,7 +55,11 @@ describe('changing illustrations', () => {
     view.rerender(<JourneyStory director={frame(EDIT)} />);
     expect(next).toHaveFocus();
     expect(next).toHaveAttribute('href', '#extend');
-    expect(view.container.querySelector('#generate .j-eyebrow')).toHaveTextContent('02 / Generate anywhere');
+    for (const selector of ['.j-story .j-eyebrow', '.j-page-index span']) {
+      expect(Array.from(view.container.querySelectorAll(selector), (label) => label.textContent)).toEqual([
+        'Generate anywhere', 'Create together', 'Make it yours',
+      ]);
+    }
     expect(view.getByRole('heading', { name: 'Every local model, live in your editor.' })).toBeVisible();
   });
 
@@ -263,7 +268,7 @@ describe('changing illustrations', () => {
       expect(getByRole('log')).toHaveTextContent('I added three markers to the edit.');
     });
 
-    it('follows growing replies at the bottom, but leaves a reader in the history', () => {
+    it('holds scrollback during hover and catches up on leave, including a replay', () => {
       const { getByRole, rerender } = render(<JourneyStory director={frame(EXTEND)} />);
       const header = getByRole('button', { name: 'Open conversation' });
       const log = getByRole('log');
@@ -283,17 +288,23 @@ describe('changing illustrations', () => {
       height += 20;
       act(() => vi.advanceTimersByTime(runtimeTiming.receive));
       expect(top).toBe(120);
+      fireEvent.pointerOver(log);
       log.scrollTop = 18;
       fireEvent.scroll(log);
       height += 90;
       rerender(<JourneyStory director={frame(GENERATE)} />);
       expect(top).toBe(18);
       expect(header).toHaveAttribute('aria-description', '1 unread message');
-      log.scrollTop = height;
-      fireEvent.scroll(log);
+      fireEvent.pointerOut(log);
+      expect(top).toBe(210);
       height += 20;
       act(() => vi.advanceTimersByTime(7900));
       expect(top).toBe(230);
+      log.scrollTop = 12;
+      fireEvent.scroll(log);
+      rerender(<JourneyStory director={frame(EXTEND)} />);
+      expect(top).toBe(230);
+      expect(log.querySelector('.j-exchange:last-child')).toHaveAttribute('data-current', 'true');
       expect(header).not.toHaveAttribute('aria-description');
     });
 
@@ -418,7 +429,9 @@ describe('changing illustrations', () => {
       expect(badge()).toHaveTextContent('2');
       rerender(<Opening chapter={1} />);
       expect(launcher).toHaveTextContent('1');
+      expect(badge()).toHaveTextContent('1');
       fireEvent.click(launcher);
+      expect(badge()).toBeNull();
       expect(launcher).toHaveTextContent('0');
       rerender(<Opening chapter={1} agent />);
       expect(queryByRole('log')).toBeNull();
@@ -435,7 +448,7 @@ describe('changing illustrations', () => {
       expect(getByRole('log')).toHaveTextContent('Animate this lake with Minimax H3.');
     });
 
-    it('keeps quick reversals in order and excludes editor failures from unread replies', () => {
+    it('brings the revisited turn to the bottom and excludes editor failures from unread replies', () => {
       const view = (chapter: Director['section'], ready = true) => (
         <JourneyStory director={frame(chapter)} ready={ready} />
       );
@@ -454,7 +467,7 @@ describe('changing illustrations', () => {
       rerender(view(GENERATE));
       act(() => vi.advanceTimersByTime(7900));
       expect(badge()).toBe('4');
-      expect(container.querySelectorAll('.j-prompt')[2]).toBe(earlier[2]);
+      expect(container.querySelectorAll('.j-prompt')[3]).toBe(earlier[2]);
       expect(container.querySelector('.j-exchange[data-current=true]')).toHaveTextContent(
         'Here are five wide shots',
       );
@@ -652,7 +665,7 @@ describe('changing illustrations', () => {
       rerender(stack(2, { paused: true }));
       advance(5000);
       rerender(stack(2));
-      advance(89);
+      advance(layerTiming.withdraw - 61);
       expect(container.querySelector('.j-color-tool')).toBeTruthy();
       advance(1);
       expect(container.querySelector('.j-color-tool')).toBeNull();
@@ -667,7 +680,7 @@ describe('changing illustrations', () => {
       rerender(selected(1));
       advance(60);
       rerender(selected(2));
-      advance(90);
+      advance(layerTiming.withdraw - 60);
       expect(container.querySelector('.j-layer-title')).toHaveTextContent('Beat markers');
       expect(container.querySelector('.j-color-tool')).toBeNull();
       rerender(stack(1, { paused: true, playing: false }));
@@ -699,7 +712,7 @@ describe('changing illustrations', () => {
       advance(4000);
       expect(container.querySelector('.j-color-tool')).toBeTruthy();
       rerender(tab(2));
-      advance(89);
+      advance(layerTiming.withdraw - 61);
       expect(container.querySelector('.j-color-tool')).toBeTruthy();
       advance(1);
       expect(container.querySelector('.j-strip')).toBeTruthy();
@@ -726,18 +739,18 @@ describe('changing illustrations', () => {
       const { container, rerender } = render(stack(0));
       expect(container.querySelector('.j-layer-view svg')).toBeNull();
       rerender(stack(3));
-      advance(150);
+      advance(layerTiming.withdraw);
       const view = container.querySelector('.j-layer-view svg');
       expect(view).toBeInTheDocument();
       rerender(stack(0));
-      advance(150);
+      advance(layerTiming.withdraw);
       const code = container.querySelector('.j-nodes');
       expect(code).toBeInTheDocument();
       rerender(stack(0, { take: 1 }));
-      advance(150);
+      advance(layerTiming.withdraw);
       expect(container.querySelector('.j-nodes')).not.toBe(code);
       rerender(stack(3, { take: 1 }));
-      advance(150);
+      advance(layerTiming.withdraw);
       expect(container.querySelector('.j-layer-view svg')).toBe(view);
     });
   });
@@ -950,9 +963,9 @@ describe('changing illustrations', () => {
     expect(view.container.querySelector('[data-leaving=true] .j-tray')).toBe(tray);
     expect(pause).toHaveBeenCalled();
     expect(view.container.querySelector('video')).toBeNull();
-    act(() => vi.advanceTimersByTime(390));
+    act(() => vi.advanceTimersByTime(spliceDuration - 1));
     expect(tray?.isConnected).toBe(true);
-    act(() => vi.advanceTimersByTime(1000));
+    act(() => vi.advanceTimersByTime(1));
     expect(tray?.isConnected).toBe(false);
   });
 
@@ -974,6 +987,7 @@ describe('changing illustrations', () => {
       view.rerender(<JourneyStage director={frame(section)} />);
     turn(EXTEND);
     const agent = view.container.querySelector('.j-agent');
+    const wire = view.container.querySelector('.j-cable');
     expect(agent).toBeTruthy();
     expect(view.container.querySelector('[data-fan] [inert] .j-rhythm')).toBe(score);
     expect(view.container.querySelector('[data-fan] [data-paused=true] .j-pointer')).toBe(pointer);
@@ -984,6 +998,8 @@ describe('changing illustrations', () => {
     expect(view.queryByRole('tab')).toBeNull();
     act(() => vi.advanceTimersByTime(275));
     turn(EXTEND);
+    expect(view.container.querySelector('.j-cable')).not.toBe(wire);
+    expect(view.container.querySelector('.j-cable')).toHaveAttribute('data-routing');
     act(() => vi.advanceTimersByTime(poseDuration));
     expect(view.container.querySelector('.j-agent')).toBe(agent);
     expect(view.container.querySelector('[data-fan], .j-rhythm, .j-source-prints')).toBeNull();

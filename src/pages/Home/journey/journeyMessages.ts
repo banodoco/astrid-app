@@ -70,7 +70,7 @@ export function delivery(
 
 // One turn per request. Astrid’s first acknowledgement is already part
 // of the conversation. A quick scroll can leave it without a result.
-// On returning, update the same row without reordering or recounting it.
+// Delivery updates the existing row. Only a new foreground cue may move it.
 // An editor loading or failing is only a placeholder, never a reply.
 export function addMessage(thread: Message[], next: Message): Message[] {
   const last = thread.at(-1);

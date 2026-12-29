@@ -21,7 +21,7 @@ export const slideshowDelay = 1600;
 // frame is docked. The layer lights on contact, before its job finishes.
 export const layerTiming = {
   entry: 220,
-  withdraw: 150,
+  withdraw: 230,
   send: 800,
   connect: 920,
   load: 2040,

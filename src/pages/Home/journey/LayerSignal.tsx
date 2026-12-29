@@ -29,9 +29,18 @@ interface SignalProps {
 export function LayerSignal({ index, settled, live, direct, leaving }: SignalProps) {
   // A tab selection gets one short handoff. Pausing mid-flight or
   // resuming a selection made while paused mustn't start a second one.
-  const [quick] = useState(direct);
+  const [{ quick, entering }] = useState({ quick: direct, entering: !settled && !leaving });
   const [delivered, deliver] = useState(false);
   const root = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    // The sheet survives a quick turn back from Edit. Rewind its hinge
+    // with the new cable, without remounting the visualiser or its media.
+    if (!entering) return;
+    const sheet = root.current?.parentElement?.querySelector('.j-layer-card');
+    for (const move of sheet?.getAnimations?.() ?? []) {
+      if ('animationName' in move && move.animationName === 'j-unfold-example') move.currentTime = 0;
+    }
+  }, [entering]);
   useLayoutEffect(() => {
     const svg = root.current;
     const site = svg?.closest('.astrid-public-site');
@@ -143,6 +152,7 @@ export function LayerSignal({ index, settled, live, direct, leaving }: SignalPro
     <svg
       className="j-cable"
       data-direct={quick}
+      data-arriving={(quick && entering) || undefined}
       data-routing={leaving || (!delivered && (live || quick)) || undefined}
       aria-hidden="true"
       ref={root}

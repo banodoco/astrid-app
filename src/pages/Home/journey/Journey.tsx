@@ -61,8 +61,8 @@ function ChapterLinks({ d, pocketMink }: { d: Director; pocketMink?: ReactNode }
           {/* This line shares the arrows' pin. Each chapter retains its own
               accessible label, including when the page becomes a column. */}
           <div className="j-page-index" aria-hidden="true">
-            {chapters.map(({ tag }, index) => (
-              <span key={tag}>0{index + 2} / {tag}</span>
+            {chapters.map(({ tag }) => (
+              <span key={tag}>{tag}</span>
             ))}
           </div>
           {pocketMink}
@@ -164,12 +164,7 @@ export const JourneyStory = memo(function JourneyStory({
                   }
                 >
                   <div className="j-note">
-                    <div className="j-eyebrow">
-                      <span>0</span>
-                      <span className="j-digit">{chapter}</span>
-                      <span className="j-slash"> / </span>
-                      <span className="j-tag">{tag}</span>
-                    </div>
+                    <div className="j-eyebrow">{tag}</div>
                     <h2 id={id + '-title'} tabIndex={-1} aria-label={title + ' ' + accent}>
                       <span>{title} </span>
                       <em>{accent}</em>

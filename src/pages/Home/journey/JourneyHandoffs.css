@@ -247,11 +247,15 @@
   }
   /* Reveal each action on the same paint that retires its print. */
   [data-journey-scene='edit'] .astrid-timeline-surface [data-source-arrival]:not([data-awaiting-print]) {
-    animation: j-source-select 210ms ease-out;
+    animation: j-source-select 370ms ease-out;
   }
   @keyframes j-source-select {
-    from {
+    0%, 24% {
       outline: 2px solid var(--j-orange);
+      outline-offset: -2px;
+    }
+    to {
+      outline: 2px solid transparent;
       outline-offset: -2px;
     }
   }

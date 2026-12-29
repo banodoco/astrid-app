@@ -99,12 +99,12 @@ export function useExampleHandoff(d: Director, leaving: boolean) {
   return { host, ...shown, withdrawing: changing && !leaving };
 }
 
-// Expose the remaining negatives quickly on an early scroll. Each one
-// still gets its own lift, descent and touchdown before Edit settles.
-const lead = 160;
-const interval = 90;
-const flight = 730;
-export const spliceDuration = lead + 4 * interval + flight + 110;
+// Five distinct touches, with the last one down before the first trim.
+const lead = 115;
+const interval = 170;
+const flight = 690;
+// Retain the last cell through its entire selection ring (370 ms).
+export const spliceDuration = lead + 4 * interval + flight + 380;
 
 function frameIn(box: DOMRect, bounds: DOMRect) {
   return {

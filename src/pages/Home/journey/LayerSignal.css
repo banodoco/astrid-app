@@ -54,6 +54,7 @@
   /* The wire, the hinge and the outgoing socket share a single clock.
      The display frame never scales, so measuring it won't move the wire. */
   .j-stack {
+    --j-connect: var(--j-live-connect);
     --approach: 310ms;
     --unfold: 505ms;
     --flight: 455ms;
@@ -66,9 +67,13 @@
       --flight: 290ms;
     }
     &:has(.j-cable[data-direct='true']) {
-      --approach: 115ms;
-      --unfold: 215ms;
-      --flight: 225ms;
+      --approach: 255ms;
+      --unfold: 415ms;
+      --flight: 385ms;
+    }
+    /* A saved choice is still an entrance. Let the messenger dock. */
+    &:has(.j-cable[data-arriving]) {
+      --j-connect: 790ms;
     }
   }
   .j-stack .j-layer-card {
@@ -77,8 +82,8 @@
       scale 400ms var(--j-rise),
       rotate 400ms var(--j-rise);
   }
-  /* The exit runs independently of the fold above. A quick reversal
-     can return the same sheet without replaying the original request. */
+  /* Hold the hinge where the reader turned. The outer scale/rotation
+     retracts the sheet without finishing a half-open request. */
   .j-illustration[data-leaving='true'] .j-stack .j-layer-card {
     scale: 0;
     rotate: x -63deg;
@@ -109,7 +114,11 @@
   }
   [data-live='true'] .j-stack[data-withdraw='false'] .j-layer-card,
   .j-stack[data-withdraw='false']:has(.j-cable[data-direct='true']) .j-layer-card {
-    animation: j-unfold-example var(--unfold) linear var(--contact) backwards;
+    animation: j-unfold-example var(--unfold) linear var(--contact) both;
+  }
+  .j-illustration[data-leaving='true'] .j-stack[data-withdraw] .j-layer-card,
+  .j-illustration[data-leaving='true'] .j-stack .j-cable * {
+    animation-play-state: paused;
   }
   @keyframes j-unfold-example {
     0% {
@@ -134,18 +143,21 @@
       transform: perspective(860px) rotateX(0) scale(1);
     }
   }
-  [data-live='true'] .j-stack[data-withdraw='true'] .j-layer-card {
+  .j-stack[data-withdraw='true'] .j-layer-card {
     transform-origin: inherit;
-    animation: j-fold-example 150ms ease-in forwards;
-  }
-  @keyframes j-fold-example {
-    to {
-      transform: perspective(860px) rotateX(-56deg) scale(0);
-    }
+    scale: 0;
+    rotate: x -56deg;
+    transition: scale var(--j-withdraw) ease-in, rotate var(--j-withdraw) ease-in;
   }
   .j-stack[data-withdraw='true'] .j-cable {
-    transition: opacity 115ms ease-in;
-    opacity: 0;
+    path:first-child {
+      stroke-dashoffset: 1;
+      transition: stroke-dashoffset 190ms ease-in;
+    }
+    :is(circle, polyline, .j-cable-pulse) {
+      transition: opacity 110ms ease-in;
+      opacity: 0;
+    }
   }
   /* A second pulse follows the same live cable when the work finishes. */
   [data-live='true'] .j-cable,

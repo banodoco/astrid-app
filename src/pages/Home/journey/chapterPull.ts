@@ -4,12 +4,12 @@ import { isStackedLayout } from '../publicAstridLayout';
 // centre must always escape, even when it sits inside the same radius.
 export function chapterPullDistance(start: number, y: number, offset: number, height: number) {
   const distance = Math.abs(offset);
-  if (distance < 1 || distance > Math.min(168, height * 0.18)) return 0;
+  if (distance < 1 || distance > Math.min(480, height * 0.42)) return 0;
   if (Math.abs(y - start) < 3) return 0;
   if ((y - start) * offset > 0) return offset;
   // A trackpad can coast a few pixels past the centre. Correct a small
   // overshoot only if the gesture began well on the other side.
-  return distance <= 36 && Math.abs(y + offset - start) > 48 ? offset : 0;
+  return distance <= Math.min(120, height * 0.12) && Math.abs(y + offset - start) > 64 ? offset : 0;
 }
 
 /** Native wheel / trackpad travel first, then a short, interruptible
@@ -32,20 +32,35 @@ export function createChapterPull(page: HTMLElement) {
     const height = window.innerHeight;
     // The note itself is fixed in document flow. Its children have a
     // small scroll-linked translation and would give a moving target.
+    const offsets: number[] = [];
+    if (!page.hasAttribute('data-tall-opening')) offsets.push(-y);
     for (const note of page.querySelectorAll('.j-story .j-note')) {
       const box = note.getBoundingClientRect();
       if (!box.height || box.height > height) continue;
-      const offset = box.top + (box.height - height) / 2;
+      offsets.push(box.top + (box.height - height) / 2);
+    }
+    const finale = page.querySelector('.j-finale')?.getBoundingClientRect();
+    if (finale?.height) offsets.push(Math.min(finale.top, document.documentElement.scrollHeight - height - y));
+    for (const offset of offsets.sort((a, b) => Math.abs(a) - Math.abs(b))) {
       const dy = chapterPullDistance(gesture.start, y, offset, height);
       if (!dy) continue;
       intent = undefined;
-      const began = performance.now();
-      const duration = 180 + Math.abs(dy) * 0.75;
+      let began: number | undefined;
+      const duration = 230 + Math.abs(dy) * 0.62;
       let expected = y;
       const tick = (now: number) => {
         frame = undefined;
         // A scrollbar drag, focus jump or late native momentum wins.
-        if (Math.abs(window.scrollY - expected) > 1 || document.hidden) return;
+        if (document.hidden) return;
+        if (Math.abs(window.scrollY - expected) > 1) {
+          // A delayed native wheel sample landed before the first paint.
+          if (began === undefined && (window.scrollY - y) * gesture.direction > 0) {
+            intent = gesture;
+            moved();
+          }
+          return;
+        }
+        began ??= now;
         const t = Math.min(1, Math.max(0, (now - began) / duration));
         expected = y + dy * t * t * (3 - 2 * t);
         window.scrollTo({ top: expected, behavior: 'instant' });

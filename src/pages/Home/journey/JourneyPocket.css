@@ -219,9 +219,6 @@
     margin: 0;
     font-size: clamp(11px, 2.9vw, 14px);
   }
-  .j-note .j-slash {
-    white-space: pre;
-  }
   .j-note h2 span {
     display: block;
   }

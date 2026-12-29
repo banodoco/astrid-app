@@ -39,7 +39,7 @@ test('desktop wheel gestures over the App preview move the page and leave zoom t
   }
 });
 
-test('desktop release eases the last few pixels toward a chapter without holding you there', async ({ page }) => {
+test('desktop release eases the end of a wheel gesture toward a chapter without holding you there', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home');
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
@@ -57,7 +57,7 @@ test('desktop release eases the last few pixels toward a chapter without holding
   const moveTo = async (y: number) => page.mouse.wheel(0, y - await position());
   await page.mouse.move(160, 450);
   for (const center of centers) {
-    await moveTo(center - 112);
+    await moveTo(center - 280);
     await waitForPosition(center);
     // A small wheel step away must not get pulled back after release.
     await page.mouse.wheel(0, 52);
@@ -65,8 +65,15 @@ test('desktop release eases the last few pixels toward a chapter without holding
     await page.waitForTimeout(500);
     expect(Math.abs(await position() - (center + 52))).toBeLessThanOrEqual(1);
   }
-  await moveTo(centers[1] + 90);
+  const vision = await page.locator('#vision').evaluate(el =>
+    Math.min(scrollY + el.getBoundingClientRect().top, document.documentElement.scrollHeight - innerHeight),
+  );
+  await moveTo(vision - 270);
+  await waitForPosition(vision);
+  await moveTo(centers[1] + 250);
   await waitForPosition(centers[1]);
+  await moveTo(245);
+  await waitForPosition(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await moveTo(centers[0] + 90);
   await waitForPosition(centers[0] + 90);

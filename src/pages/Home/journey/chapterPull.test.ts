@@ -28,7 +28,7 @@ describe('the last part of a desktop wheel gesture', () => {
       vi.advanceTimersByTime(330);
       vi.stubGlobal('scrollY', 578);
       pull.moved();
-      vi.advanceTimersByTime(340);
+      vi.advanceTimersByTime(100);
       vi.stubGlobal('scrollY', 689);
       pull.moved();
       vi.advanceTimersByTime(100);
@@ -46,18 +46,21 @@ describe('the last part of a desktop wheel gesture', () => {
     }
   });
 
-  it('only closes a short remaining distance in the direction of travel', () => {
+  it('catches an approach from nearly half a viewport but leaves room to stop between chapters', () => {
     expect(chapterPullDistance(430, 680, 120, 900)).toBe(120);
     expect(chapterPullDistance(1090, 920, -120, 900)).toBe(-120);
-    expect(chapterPullDistance(430, 680, 120, 600)).toBe(0);
-    expect(chapterPullDistance(430, 680, 200, 1500)).toBe(0);
+    expect(chapterPullDistance(430, 680, 290, 600)).toBe(0);
+    expect(chapterPullDistance(430, 680, 500, 1500)).toBe(0);
+    expect(chapterPullDistance(120, 510, 345, 900)).toBe(345);
+    expect(chapterPullDistance(1570, 1150, -315, 900)).toBe(-315);
     expect(chapterPullDistance(680, 680, 60, 900)).toBe(0);
   });
 
   it('can catch a slight overshoot, but never pulls a departing reader back', () => {
     expect(chapterPullDistance(400, 812, -12, 900)).toBe(-12);
     expect(chapterPullDistance(1000, 788, 12, 900)).toBe(12);
-    expect(chapterPullDistance(400, 880, -80, 900)).toBe(0);
+    expect(chapterPullDistance(400, 880, -80, 900)).toBe(-80);
+    expect(chapterPullDistance(400, 944, -144, 900)).toBe(0);
     expect(chapterPullDistance(800, 812, -12, 900)).toBe(0);
     expect(chapterPullDistance(800, 780, 20, 900)).toBe(0);
   });

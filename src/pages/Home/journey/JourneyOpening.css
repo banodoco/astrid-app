@@ -183,13 +183,6 @@
     }
   }
   .astrid-public-site[data-journey='1'][data-journey-from] {
-    .astrid-agent-launcher {
-      transition:
-        scale 240ms var(--j-rise) 535ms,
-        visibility 0s 535ms,
-        box-shadow 140ms ease,
-        transform 140ms ease;
-    }
     .astrid-preview-transport-outlet {
       transition:
         scale 215ms var(--j-rise) 465ms,
@@ -213,6 +206,17 @@
    first, then gather the whole card into that same point. Reverse the
    reading order on departure so the first note is the last to leave. */
 @media (prefers-reduced-motion: no-preference) {
+  /* The travelling avatar occupies this exact socket until the editor
+     has settled. Exchange the two discs on a single frame, at full size. */
+  .astrid-public-site[data-journey='1'][data-journey-from][data-audience='app'] {
+    --j-launch-handoff: 720ms;
+    .astrid-agent-launcher {
+      transition:
+        visibility 0s var(--j-launch-handoff),
+        box-shadow 140ms ease,
+        transform 140ms ease;
+    }
+  }
   .astrid-public-site[data-journey][data-audience] {
     --j-note-leave: 265ms;
     --j-note-home: 330ms;
@@ -272,7 +276,22 @@
           calc(var(--j-note-home) + var(--order) * var(--j-note-step));
       }
       .astrid-callout-connectors g {
-        --j-wire-time: 250ms var(--j-ease) calc(var(--j-note-home) + 112ms + var(--order) * var(--j-note-step));
+        --j-wire-time: 250ms var(--j-ease);
+      }
+      /* The tip is driven by the length of the painted path. Preserve
+         the old, partially drawn curve on a mid-departure reversal. */
+      .astrid-callouts:not([data-note-reversal]) .astrid-callout-connectors g {
+        --j-wire-time: 0s;
+        --j-replug: calc(var(--j-note-home) + 125ms + var(--order) * 78ms);
+        path {
+          animation: astrid-connector-draw 445ms ease-in-out var(--j-replug) backwards;
+        }
+        .astrid-callout-dot-start {
+          animation: astrid-dot-in 100ms ease-out var(--j-replug) backwards;
+        }
+        .astrid-callout-ping:not([data-astrid-reconnect-pulse]) {
+          animation: astrid-dot-ping 475ms var(--j-ease) calc(var(--j-replug) + 445ms);
+        }
       }
     }
   }
@@ -603,7 +622,7 @@
       visibility 0s 105ms;
   }
   .astrid-public-site[data-journey='1'][data-journey-from][data-audience='app']:not([data-phone-fold])
-    :is(.astrid-agent-launcher, .astrid-preview-transport-outlet):not(:focus-within) {
+    .astrid-preview-transport-outlet:not(:focus-within) {
     transition:
       scale 190ms var(--j-rise) 465ms,
       visibility 0s 465ms;

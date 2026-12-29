@@ -150,8 +150,13 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     }
     const turn = { chapter, request, reply, pending, waiting: placeholder };
     const composing = compose && open.current;
-    setMessages((history) => {
-      const previous = history.find((item) => item.request === request);
+    setMessages((thread) => {
+      // Only a foreground request changes the order. Reuse its keyed row,
+      // so playing the same turn again can never add to the badge count.
+      const previous = thread.find((item) => item.request === request);
+      const history = previous && previous !== thread.at(-1)
+        ? [...thread.filter((item) => item !== previous && !item.waiting), previous]
+        : thread;
       if (!composing) {
         // Rotation can hand the same pending line to the pocket layout.
         const last = history.at(-1);
@@ -308,16 +313,11 @@ function Exchange({ turn, current, running, live, typing, preparing }: ExchangeP
 // Frame the current exchange, plus as many whole earlier messages as fit.
 // All rows retain their native positions, so scrolling reveals the full log.
 // Measure offsets inside the flow, independent of the window's entrance.
-function frameExchange(viewport: HTMLElement, flow: HTMLElement, newest: boolean, pocket: boolean) {
-  const current = flow.querySelector<HTMLElement>(
-    newest ? '.j-exchange:last-child' : '.j-exchange[data-current="true"]',
-  );
+function frameExchange(viewport: HTMLElement, flow: HTMLElement, pocket: boolean) {
+  const current = flow.lastElementChild as HTMLElement | null;
   if (!current) return;
-  // The phone log grows upwards from a fixed bottom inset. When revisiting
-  // an earlier example, stop in the gap before the next request.
   if (pocket) {
-    const next = current.nextElementSibling as HTMLElement | null;
-    viewport.scrollTop = next ? next.offsetTop - viewport.clientHeight : viewport.scrollHeight;
+    viewport.scrollTop = viewport.scrollHeight;
     return viewport.scrollTop;
   }
   const end = current.offsetTop + current.offsetHeight;
@@ -339,7 +339,7 @@ function frameExchange(viewport: HTMLElement, flow: HTMLElement, newest: boolean
   flow.style.setProperty('--chat-leading', (atStart ? Math.max(pad, 4) : 12) + 'px');
   flow.style.setProperty('--chat-pad-end', pad + 'px');
   viewport.style.setProperty('--chat-trim', Math.max(0, pad - 4) + 'px');
-  viewport.scrollTop = current.offsetTop + current.offsetHeight + pad - height;
+  viewport.scrollTop = viewport.scrollHeight;
   return viewport.scrollTop;
 }
 
@@ -354,14 +354,23 @@ function useConversationScroll(
   const reader = useRef<HTMLDivElement>(null);
   const flow = useRef<HTMLDivElement>(null);
   const last = useRef<{ request: string; target: number; reading: boolean; take: number }>();
-  const newest = useRef<string>();
+  const held = useRef(false);
+  const deferred = useRef(false);
+  const [resume, setResume] = useState(0);
+  function release() {
+    held.current = false;
+    if (deferred.current) setResume((n) => n + 1);
+    deferred.current = false;
+  }
   const [reading, setReading] = useState(false);
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
     // All launchers start on the newest arrival after a reversal. Leave
     // the visitor's place in scrollback alone if nothing has arrived.
-    if (open && !wasOpen.current && unread) {
-      newest.current = request;
+    if (!open) {
+      held.current = false;
+      deferred.current = false;
+    } else if (!wasOpen.current && unread) {
       last.current = undefined;
     }
     wasOpen.current = open;
@@ -383,10 +392,20 @@ function useConversationScroll(
       content = flow.current;
     if (!open || !el || !content) return;
     const before = last.current;
-    if (before?.reading && before.take === d.take) return;
-    if (newest.current !== request) newest.current = undefined;
+    // A replay can change the request before React moves its existing
+    // row. Frame only the committed order, including a draft in progress.
+    if (messages.at(-1)?.request !== request && d.section !== 5) return;
+    if (held.current && before) {
+      deferred.current = true;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight > 3) {
+        before.reading = true;
+        el.setAttribute('data-reading-history', '');
+        setReading(true);
+      }
+      return;
+    }
     const top = el.scrollTop;
-    const target = frameExchange(el, content, !!newest.current, pocket);
+    const target = frameExchange(el, content, pocket);
     if (target === undefined) return;
     last.current = { request, target, reading: false, take: d.take };
     // A queued reply can replay during a synchronous layout update. Only
@@ -403,7 +422,7 @@ function useConversationScroll(
       easing: ease,
     });
     return () => move.cancel();
-  }, [messages, open, request, d.reduced, d.take, pocket]);
+  }, [messages, open, request, d.reduced, d.take, d.section, pocket, resume]);
   useLayoutEffect(() => {
     const el = reader.current,
       content = flow.current;
@@ -411,7 +430,11 @@ function useConversationScroll(
     const observer = new ResizeObserver(() => {
       const previous = last.current;
       if (previous && !previous.reading) {
-        const target = frameExchange(el, content, !!newest.current, pocket);
+        if (held.current) {
+          if (el.scrollHeight - el.scrollTop - el.clientHeight > 3) deferred.current = true;
+          return;
+        }
+        const target = frameExchange(el, content, pocket);
         if (target !== undefined) previous.target = target;
       }
     });
@@ -419,7 +442,10 @@ function useConversationScroll(
     observer.observe(content);
     return () => observer.disconnect();
   }, [open, pocket]);
-  return { reader, flow, onScroll, reading };
+  function hold() {
+    if (open) held.current = true;
+  }
+  return { reader, flow, onScroll, reading, hold, release };
 }
 
 // The badge counts the acknowledgement. Turn back from the picture only
@@ -517,7 +543,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
   const delivered = messages.length - (messages.at(-1)?.waiting ? 1 : 0);
   const [readThrough, markRead] = useState(0);
   const unread = delivered - Math.max(agentSeen ? 1 : 0, readThrough);
-  const { reader, flow, onScroll, reading } = useConversationScroll(
+  const { reader, flow, onScroll, reading, hold, release } = useConversationScroll(
     open,
     pocket,
     d,
@@ -536,7 +562,10 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
     header.current?.focus({ preventScroll: true });
   }
 
+  // The travelling disc finishes as the opening inbox. Keep chapter
+  // unread totals intact, but match the hero badge before the handoff.
   const badge = useArrival(unread, open, d);
+  const badgeCount = visible ? unread : agentSeen ? 0 : 1;
   // The fifth shot can still be in flight when playback stops. The thread
   // receives it only once the editor has actually accepted that print.
   const watching =
@@ -569,7 +598,14 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
           }}
         >
           <div className="j-inbox" data-paused={d.paused || !d.active || undefined}>
-            <div className="j-chat-frame">
+            <div
+              className="j-chat-frame"
+              onPointerOver={(event) => { if (event.pointerType !== 'touch') hold(); }}
+              onPointerLeave={(event) => { if (event.pointerType !== 'touch') release(); }}
+              onTouchStart={hold}
+              onTouchEnd={release}
+              onTouchCancel={release}
+            >
               <div className="j-chat-dock">
                 <button
                   type="button"
@@ -646,9 +682,9 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
                 </div>
               </div>
             </div>
-            {!open && unread > 0 && (
+            {!open && badgeCount > 0 && (
               <label htmlFor="j-conversation-control" className="j-unread" aria-hidden="true" ref={badge}>
-                <span>{unread}</span>
+                <span>{badgeCount}</span>
               </label>
             )}
           </div>

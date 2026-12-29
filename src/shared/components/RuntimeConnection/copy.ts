@@ -142,6 +142,11 @@ export function autostartOffAgentBrief(windows: boolean, localBuild = false): st
   return `Please update my Astrid installation on this computer. Start at sign-in is off, so update from a terminal and keep that choice off. Run exactly this command: ${command}. It succeeds when it ends with "Astrid updated" or "already up to date". If it fails, run this diagnostics command: ${doctor}, and give me the file path it reports. Don't try other fixes. Don't change or delete my Astrid workspace.`;
 }
 
+/** The agent brief for an Astrid its local launcher started (the Runtime's `local-launcher` reason): that folder's own update command, never the installer line. */
+export function localLauncherAgentBrief(): string {
+  return `Astrid on this computer was started from an Astrid folder with npm run dev:local, so that folder's launcher owns its update. Run exactly this command in that folder: ${LOCAL_UPDATE_COMMAND}. It prints the result; tell me the message it printed and its exit code. If it refused or failed, report that instead of trying something else: don't run the installer over this installation and don't try other fixes. Don't change or delete my Astrid workspace.`;
+}
+
 /**
  * A Pinokio install (the Runtime reports identity.managed_by pinokio) updates in Pinokio, never with a shell command.
  * The same words as the resolver's UPDATE_IN_PINOKIO_ACTION (resolveUpdate.ts), the App's existing Pinokio copy.
@@ -161,6 +166,16 @@ export const LOCAL_SETUP = {
   startCommand: 'npm run dev:local',
   /** The first-open address resumes at connection: `entryFor` sends `?connect=1` straight there. */
   openUrl: 'http://127.0.0.1:5180/tools/video-editor?connect=1',
+} as const;
+
+/**
+ * A local dev workspace's repair: its launcher owns both halves, so a degraded Runtime is repaired by restarting
+ * dev:local, never with the installer line. The command is the launcher's own start command.
+ */
+export const LOCAL_REPAIR = {
+  title: 'Restart Astrid',
+  description: 'Part of Astrid is not working. Stop it with Ctrl+C, then run this command in the Astrid folder to start it again. Your workspace and saved setup choices stay as they are.',
+  command: LOCAL_SETUP.startCommand,
 } as const;
 
 /** Optional Pinokio route for installing the fully local app. */

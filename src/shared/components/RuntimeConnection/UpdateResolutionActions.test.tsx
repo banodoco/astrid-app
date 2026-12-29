@@ -312,3 +312,34 @@ describe('windows-upgrade-unsupported', () => {
     expect(screen.getByText(ASTRID_COMMANDS.macLinux, { exact: true })).toBeInTheDocument();
   });
 });
+
+describe('local launcher card (Plan 30 LA-5)', () => {
+  // What the hosted page holds for a source Astrid that dev:local's launcher started: the Runtime's status-only reason.
+  const launcherOperation = {
+    available: false, pending: false, fresh: true, error: null, installType: 'source', updateReason: 'local-launcher',
+    status: { available: false, self_update: false, state: 'none', reason: 'local-launcher' }, start: vi.fn(),
+  } as unknown as InstallerUpdateView;
+  const launcherResolution = () => resolveUpdate({ installType: 'source', updateReason: 'local-launcher', updateNowAvailable: true }, 'settings');
+
+  it('on hosted astrid.haus, names the launcher once and offers the npm run update line, never the installer line or Update now', () => {
+    runtime.origin = HOSTED_ORIGIN;
+    render(<UpdateResolutionActions resolution={launcherResolution()} operation={launcherOperation} />);
+    expect(screen.getAllByText(INSTALLER_UPDATE_REASON_MESSAGES['local-launcher'])).toHaveLength(1);
+    expect(screen.getByRole('code')).toHaveTextContent(LOCAL_UPDATE_COMMAND);
+    expect(screen.getByRole('button', { name: 'Copy instructions for your agent' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Update( now)?$/ })).toBeNull();
+    expect(document.body.textContent).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+    expect(document.body.textContent).not.toContain('Run the command below to update it');
+  });
+
+  it('the agent brief hands over npm run update, not the installer line', async () => {
+    const clipboard = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+    runtime.origin = HOSTED_ORIGIN;
+    render(<UpdateResolutionActions resolution={launcherResolution()} operation={launcherOperation} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy instructions for your agent' }));
+    await waitFor(() => expect(clipboard).toHaveBeenCalledOnce());
+    expect(clipboard.mock.calls[0][0]).toContain(`Run exactly this command in that folder: ${LOCAL_UPDATE_COMMAND}.`);
+    expect(clipboard.mock.calls[0][0]).not.toContain(ASTRID_COMMANDS.macLinuxUpdate);
+  });
+});

@@ -1,7 +1,7 @@
 import { lstat, rename, rm, cp } from 'node:fs/promises';
 import { resolve, join, basename, relative, isAbsolute, sep } from 'node:path';
 import {
-  UpdateError, selectUpdateTarget, preflightUpdate, prepareUpdate,
+  UpdateError, selectUpdateTarget, preflightUpdate, prepareUpdate, appendAppUpdateLog,
   moveCheckout, restoreCheckout, releasePreparation,
 } from './local-update-checkout.mjs';
 import { journalSettled, readUpdateJournal, installedBackendRelease } from './local-update-backend.mjs';
@@ -120,7 +120,7 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
       throw error;
     }
   };
-  return async function update() {
+  const runUpdate = async function update() {
     // The same journal must be recovered before selecting any served target.
     // `purpose: update` makes a recovery here this update's own result: not
     // updated (exit 3). The launcher's start-time recovery does not send it.
@@ -129,15 +129,16 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
     if (recovered.status === 'recovered') return { status: 'recovered', message: 'The interrupted update was restored and Astrid is running. Run npm run update again to check for a new release.' };
     const target = await selectTarget({ cwd });
     // Up to date only when both halves are: the App checkout contains the target
-    // AND the installed backend's release, read without preparing anything, has
-    // reached it. An older or unreadable backend takes the normal update path,
-    // whose backend transaction updates it or settles it as already current.
+    // AND the installed backend's release, as the Agent's resolver answers for it
+    // without preparing anything, has reached it. An older or unreadable backend
+    // takes the normal update path, whose backend transaction updates it or
+    // settles it as already current.
     if (target.upToDate) {
-      const installed = await backendRelease(backend.root);
+      const installed = await backendRelease(backend);
       if (Number.isSafeInteger(installed) && installed >= target.release) return { status: 'up-to-date', message: 'Astrid is up to date.' };
     }
     await preflight({ cwd, ...target });
-    const prepared = await prepare({ cwd, target });
+    const prepared = await prepare({ cwd, target, preparationDirectory: backend.root });
     let priorBuild;
     try { priorBuild = await editor.captureIdentity?.(); }
     catch (error) { await release({ cwd, state: prepared }); throw error; }
@@ -173,6 +174,17 @@ export function createLocalUpdater({ cwd, backend, editor, session, backendUpdat
         if (retained) await release({ cwd, state: app }).catch(() => {});
         retained = undefined;
       }
+      throw error;
+    }
+  };
+  // The App half's own log records the run's outcome beside the selected install's records.
+  return async function update() {
+    try {
+      const result = await runUpdate();
+      await appendAppUpdateLog(backend?.root, [`update: ${result.status}`]);
+      return result;
+    } catch (error) {
+      await appendAppUpdateLog(backend?.root, [`update: failed: ${error instanceof Error ? error.message : String(error)}`]);
       throw error;
     }
   };

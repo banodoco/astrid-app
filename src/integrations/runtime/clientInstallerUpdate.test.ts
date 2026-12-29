@@ -214,9 +214,10 @@ describe('the App update-status schema kept outside the versioned contract', () 
   });
 
   it('leaves the versioned contract schema_digest and the full-v2 ABI unchanged', () => {
-    // `SCHEMA_DIGEST` is mirrored from the Runtime contract; UR-16b adds this App-side schema without
-    // listing the route in the generated operation set, so neither the digest nor the ABI may move.
-    expect(SCHEMA_DIGEST).toBe('sha256:b5c178e460975878651bbacd35813e0338dab26599d8c2c964b2a27ca30c3e61');
+    // `SCHEMA_DIGEST` is mirrored from the Runtime contract pinned on release/19/main; UR-16b adds this
+    // App-side schema without listing the route in the generated operation set, so neither the digest nor
+    // the ABI may move. This literal tracks release/19/main's Runtime pin (runtime-pin-3b296494).
+    expect(SCHEMA_DIGEST).toBe('sha256:3b29649468d8f7efb220b45bf43798e0cfe39caa1f6eacd458a20fda3981a5f2');
     expect(RUNTIME_SCHEMA_DIGEST).toBe(SCHEMA_DIGEST);
     expect(supportsFullV2Commit()).toBe(true);
     expect(OPERATIONS as readonly string[]).not.toContain('updateStatus');

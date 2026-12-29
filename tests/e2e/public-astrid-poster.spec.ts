@@ -1,0 +1,58 @@
+import { expect, test } from '@playwright/test';
+import { fixJourneyTime } from './support/journeyTime';
+
+test('the opening poster hands off directly to the picture on a slow night load', async ({ page, isMobile }) => {
+  await fixJourneyTime(page, '2026-03-20T23:00:00Z');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/astrid/light-study/first-light.mp4', async route => {
+    await waiting;
+    await route.continue().catch(() => undefined);
+  });
+
+  // Sampling just the settled state misses the opaque loading layer that
+  // used to show for a single frame between the poster and the live film.
+  await page.addInitScript(() => {
+    const sample = () => {
+      const stage = document.querySelector<HTMLElement>('.astrid-editor-stage');
+      const surface = stage?.querySelector('.astrid-player-surface > div');
+      if (stage?.dataset.revealed === 'true' && surface) {
+        const poster = getComputedStyle(surface, '::after').backgroundImage !== 'none';
+        const cover = surface.querySelector('[data-testid="preview-first-frame-cover"]');
+        if (poster && !stage.dataset.testSawPoster) stage.dataset.testSawPoster = 'yes';
+        if (!poster && cover && Number(getComputedStyle(cover).opacity) > 0) stage.dataset.testSawBlink = 'yes';
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  const stage = page.locator('.astrid-editor-stage');
+  const play = stage.getByRole('button', { name: 'Play', exact: true });
+  try {
+    await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+    await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
+    await expect(stage).toHaveAttribute('data-test-saw-poster', 'yes');
+    await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    await expect(play).toBeInViewport();
+  } finally {
+    release();
+  }
+  // Hit the visible control directly. Scrolling a sticky player into
+  // view before clicking it can advance the journey in Chromium.
+  const box = await play.boundingBox();
+  if (!box) throw new Error('The playback control disappeared during handoff');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  if (isMobile) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15_000 });
+  await expect.poll(() => stage.locator('.astrid-player-surface > div').first().evaluate(
+    el => getComputedStyle(el, '::after').backgroundImage,
+  )).toBe('none');
+  await expect.poll(() => stage.locator('[data-preview-presented-frame]').first().evaluate(
+    el => Number(el.getAttribute('data-preview-presented-frame')),
+  )).toBeGreaterThan(5);
+  await expect(stage).not.toHaveAttribute('data-test-saw-blink');
+  await expect(stage.getByTestId('preview-first-frame-cover')).toHaveCount(0);
+});

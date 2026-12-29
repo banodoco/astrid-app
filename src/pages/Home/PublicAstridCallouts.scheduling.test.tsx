@@ -244,12 +244,12 @@ describe('bounded stage passes', () => {
         }
       } else {
         expect(animate).toHaveBeenCalledWith(
-          [{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }],
-          expect.objectContaining({ duration: 420, delay: 300, fill: 'backwards' }),
+          [{ translate: '0 80px' }, { translate: '0 0' }],
+          expect.objectContaining({ duration: 560 }),
         );
         expect(animate).toHaveBeenCalledWith(
-          [expect.objectContaining({ opacity: 1 }), expect.objectContaining({ opacity: 0 })],
-          expect.objectContaining({ duration: 300, fill: 'forwards' }),
+          [{ translate: '0 0' }, { translate: '0 -80px' }],
+          expect.objectContaining({ duration: 560, fill: 'forwards' }),
         );
       }
       expect(view.container.querySelectorAll('article > .astrid-callout-outgoing')).toHaveLength(3);
@@ -616,6 +616,23 @@ describe('bounded stage passes', () => {
     expect(Number(endpoint.getAttribute('cx'))).toBe(150);
     expect(Number(endpoint.getAttribute('cy'))).toBe(140);
     expect(frames.size).toBe(0);
+  });
+
+  it.each([false, true])('keeps the card hinge and wire on the same pin during a return (phone=%s)', (isPhone) => {
+    phone = isPhone;
+    const view = render(<Stage />);
+    settle();
+    const card = view.container.querySelector<HTMLElement>('article[data-callout="timeline"]')!;
+    const wire = view.container.querySelector('path[data-callout="timeline"]')!.parentElement!;
+    const hinge = phone ? '93.0px 80.0px' : '27.0px 0.0px';
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
+    expect(wire.style.getPropertyValue('--j-note-pin')).toBe(phone ? '193px 180px' : '127px 100px');
+    Object.defineProperty(card, 'getBoundingClientRect', { value: () => new DOMRect(124, 120, 45, 36) });
+    view.rerender(<Stage />);
+    settle();
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
   });
 
   it('reads all callout/stage boxes before writes and stops after stable scroll/resize bursts', () => {

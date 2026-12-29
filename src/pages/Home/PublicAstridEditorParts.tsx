@@ -96,6 +96,7 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
       ref={previewRef}
       config={playback}
       silentPreview={silentPreview}
+      firstFrameCover="host"
       initialTime={currentTime}
       currentTime={currentTime}
       onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}

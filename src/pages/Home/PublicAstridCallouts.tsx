@@ -1195,7 +1195,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             else cardRefs.current.delete(callout.id);
           }}
         >
-          <div className="astrid-callout-content">
+          <div className="astrid-callout-content" data-card-audience={audience}>
             {callout.id !== 'tools' && <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />}
             <ChapterLink title={callout.title} chapter={callout.chapter} />
             <p>{callout.body}</p>

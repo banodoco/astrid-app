@@ -167,37 +167,7 @@
       transform var(--j-reset-player);
   }
 
-  /* First retract the lines, then take the cards back towards their anchor.
-     Leave their measured layout boxes in place. On return the existing SVG
-     tip tracker follows the pathLength=1 stroke back out to the live panel. */
-  .astrid-public-site[data-journey][data-audience] .astrid-callouts {
-    transition:
-      visibility 0s,
-      opacity 0s;
-  }
   .astrid-public-site[data-journey][data-audience]:not([data-journey='1']) {
-    .astrid-callouts {
-      transition-delay: 315ms;
-    }
-    .astrid-callout-connectors path {
-      stroke-dashoffset: 1;
-      transition: stroke-dashoffset 140ms ease-in-out;
-    }
-    .astrid-callout-connectors circle {
-      visibility: hidden;
-    }
-    .astrid-callout {
-      --tuck: 215ms var(--j-ease) calc(55ms + 20ms * var(--astrid-callout-index, 0));
-      clip-path: inset(0 100% 0 0 round 8px);
-      translate: -28px 0;
-      transition:
-        clip-path var(--tuck),
-        translate var(--tuck);
-    }
-    .astrid-callout:is([data-callout='timeline'], [data-callout='community'], [data-callout='workflows']) {
-      clip-path: inset(0 0 0 100% round 8px);
-      translate: 28px 0;
-    }
     :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
       scale: 0.01;
       transition:
@@ -205,27 +175,7 @@
         visibility 0s 130ms;
     }
   }
-  .astrid-public-site[data-journey='1'] .astrid-callout {
-    clip-path: inset(-84px round 8px);
-  }
   .astrid-public-site[data-journey='1'][data-journey-from] {
-    /* Reveal the links when the cards start to open. Otherwise the
-       browser can try to focus a still-clipped card behind the editor. */
-    &[data-audience] .astrid-callouts {
-      transition-delay: 320ms;
-    }
-    .astrid-callout {
-      --untuck: 320ms var(--j-ease) calc(320ms + 32ms * var(--astrid-callout-index, 0));
-      transition:
-        clip-path var(--untuck),
-        translate var(--untuck);
-    }
-    .astrid-callout-connectors path {
-      transition: stroke-dashoffset 290ms ease-in-out calc(490ms + 32ms * var(--astrid-callout-index, 0));
-    }
-    .astrid-callout-dot-start {
-      transition: visibility 0s calc(490ms + 32ms * var(--astrid-callout-index, 0));
-    }
     .astrid-agent-launcher {
       transition:
         scale 240ms var(--j-rise) 535ms,
@@ -252,6 +202,72 @@
   }
 }
 
+/* The paper and the wire meet at the orange pin. Draw the wire back
+   first, then gather the whole card into that same point. Reverse the
+   reading order on departure so the first note is the last to leave. */
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey][data-audience] {
+    --j-note-leave: 265ms;
+    --j-note-home: 330ms;
+    --j-note-step: 27ms;
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --j-note-leave: 225ms;
+      --j-note-home: 435ms;
+      --j-note-step: 19ms;
+    }
+    .astrid-callouts {
+      opacity: 1;
+      transition: visibility 0s var(--j-note-wait, 0ms);
+    }
+    :is(.astrid-callout, .astrid-callout-connectors g) {
+      --order: var(--astrid-callout-index);
+      @media (width <= 640px) {
+        --order: var(--astrid-mobile-callout-index);
+      }
+    }
+    &:is(:not([data-journey='1']), [data-journey-from]) {
+      .astrid-callout {
+        transform-origin: var(--j-note-pin, center);
+      }
+      .astrid-callout-connectors g {
+        transform-box: view-box;
+        transform-origin: var(--j-note-pin, center);
+        /* The independent scale still belongs to disclosure occlusion. */
+        transition:
+          transform var(--j-wire-time),
+          scale 180ms ease;
+      }
+    }
+    &:not([data-journey='1']) {
+      --j-note-wait: calc(var(--j-note-leave) + 2 * var(--j-note-step));
+      .astrid-callout {
+        scale: 0;
+        transition: scale var(--j-note-leave) cubic-bezier(0.52, 0, 0.36, 1)
+          calc((2 - var(--order)) * var(--j-note-step));
+      }
+      .astrid-callout-connectors g {
+        --j-wire-time: 175ms cubic-bezier(0.47, 0, 0.33, 1) calc((2 - var(--order)) * 12ms);
+        transform: scale(0);
+      }
+    }
+    &[data-journey='1'][data-journey-from] {
+      /* Keep links out of the tab order until the cards begin to open. */
+      --j-note-wait: var(--j-note-home);
+      .astrid-callouts[data-note-reversal] {
+        --j-note-home: 0ms;
+        --j-note-step: 0ms;
+      }
+      .astrid-callout {
+        transition: scale 355ms cubic-bezier(0.21, 0.76, 0.28, 1)
+          calc(var(--j-note-home) + var(--order) * var(--j-note-step));
+      }
+      .astrid-callout-connectors g {
+        --j-wire-time: 250ms var(--j-ease) calc(var(--j-note-home) + 112ms + var(--order) * var(--j-note-step));
+      }
+    }
+  }
+}
+
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* The pinned stage must have the same containing block on both sides.
      Otherwise the outgoing labels jump by the height of the brand row. */
@@ -263,21 +279,12 @@
   /* Keep the same offscreen endpoints when returning via Generate. */
   .astrid-public-site[data-journey]:not([data-journey='1']) {
     --pull-head: calc(-100% - var(--j-safe-top) - 16px);
-    --pull-chip: 0.96 0;
-    --pull-wire: 1;
-    --pull-pin: 0;
     --pull-brand: 325ms cubic-bezier(0.52, 0, 0.21, 1);
-    --pull-label: 185ms var(--j-ease);
-    --pull-line: 110ms ease-in;
-    --pull-hide: 200ms;
   }
   /* A jump from any chapter should bring the controls back from under
      the editor's edge, just as a one-chapter swipe does. */
   .astrid-public-site[data-journey='1'][data-journey-from] {
     --pull-brand: 355ms var(--j-rise) 140ms;
-    --pull-label: 270ms var(--j-rise) 480ms;
-    --pull-line: 160ms ease-out 570ms;
-    --pull-hide: 0ms;
   }
   .astrid-public-site[data-journey]:is(:not([data-journey='1']), [data-journey-from]) {
     .astrid-hero-copy {
@@ -289,28 +296,6 @@
       opacity: 1;
       translate: 0 var(--pull-head, 0px);
       transition: translate var(--pull-brand);
-    }
-    .astrid-callouts {
-      opacity: 1;
-      transition: visibility 0s var(--pull-hide);
-    }
-    .astrid-callout {
-      transform-origin: center bottom;
-      scale: var(--pull-chip, 1);
-      transition: scale var(--pull-label);
-    }
-    .astrid-callout:is([data-callout='models'], [data-callout='tools']) {
-      transform-origin: center top;
-    }
-    .astrid-callout-connectors path {
-      stroke-dashoffset: var(--pull-wire, 0);
-      transition: stroke-dashoffset var(--pull-line);
-    }
-    .astrid-callout-connectors circle {
-      transform-box: fill-box;
-      transform-origin: center;
-      scale: var(--pull-pin, 1);
-      transition: scale var(--pull-line);
     }
   }
 

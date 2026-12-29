@@ -116,11 +116,15 @@
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (height >= 640px) {
   .astrid-callouts .astrid-callout:is([data-callout="community"], [data-callout="workflows"], [data-callout="tools"]) {
     padding: 12px 14px 14px;
+  }
+  /* Both faces briefly share a frame. Keep the taller preview with
+     the Agent copy while it rolls into or out of an App card. */
+  .astrid-callouts .astrid-callout-content[data-card-audience="agent"] {
     & .astrid-callout-preview {
       height: clamp(52px, 8.5svh, 84px);
       margin-bottom: 12px;
     }
-    & .astrid-callout-content > p {
+    & > p {
       margin-top: 6px;
       line-height: 1.4;
     }

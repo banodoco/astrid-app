@@ -25,7 +25,7 @@ export const CALLOUT_VACUUM_RESIDUAL_RATIO = 0.2;
 // moving connectors follow the new S-bend with a soft tail instead of taking a
 // large fraction of a recomputed baseline on one compositor frame.
 export const CALLOUT_CURVE_HANDOFF_MS = 480;
-const CALLOUT_CONTENT_FADE_OUT_MS = 300;
+const CALLOUT_ROLL_MS = 560;
 const PHONE_TITLE_SWAP_MS = 420;
 const PHONE_LABEL = '.astrid-callout-toggle > span:first-child';
 export type CalloutTransitionPhase = 'retracting' | 'waiting-for-layout' | 'extending' | 'canonicalizing';
@@ -111,6 +111,26 @@ function keepClosingNote(card: HTMLElement, previous: HTMLElement) {
   return body;
 }
 
+// Capture the last painted pin once, before the editor starts moving.
+// The wire uses stage coordinates, the paper uses its own border box.
+// Reversing halfway through a return must keep the original hinge.
+function pinCallouts(root: HTMLElement) {
+  const stage = root.getBoundingClientRect();
+  const pins = [...root.querySelectorAll('article')].map(card => {
+    const dot = root.querySelector(`.astrid-callout-dot-start[data-callout="${card.dataset.callout}"]`);
+    const box = card.getBoundingClientRect();
+    if (!dot?.parentElement || !dot.hasAttribute('cx') || box.width < card.offsetWidth - 1) return null;
+    const x = Number(dot.getAttribute('cx'));
+    const y = Number(dot.getAttribute('cy'));
+    return { card, wire: dot.parentElement, x, y, px: x + stage.left - box.left, py: y + stage.top - box.top };
+  });
+  for (const pin of pins) {
+    if (!pin) continue;
+    pin.wire.style.setProperty('--j-note-pin', `${pin.x}px ${pin.y}px`);
+    pin.card.style.setProperty('--j-note-pin', `${pin.px.toFixed(1)}px ${pin.py.toFixed(1)}px`);
+  }
+}
+
 /** Capture before React changes audience attributes/layout; a layout-effect cleanup is too late.
  * Persistent slots let interrupted switches start from the actual currently painted geometry. */
 export class PublicAstridCalloutLayout extends Component<Props> {
@@ -173,6 +193,14 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   }
 
   getSnapshotBeforeUpdate(previous: Props): Snapshot | null {
+    if (!this.props.reducedMotion && previous.active !== this.props.active) {
+      const root = this.root.current!;
+      if (!this.props.active) pinCallouts(root);
+      // A quick turn should open from the visible size without waiting
+      // for the editor's usual return delay.
+      root.toggleAttribute('data-note-reversal', this.props.active && [...root.querySelectorAll('article')]
+        .some(card => card.getAnimations?.().some(a => 'transitionProperty' in a && a.transitionProperty === 'scale')));
+    }
     if (previous.audience === this.props.audience || !this.props.active || this.props.reducedMotion) return null;
     const root = this.root.current!;
     const origin = root.getBoundingClientRect();
@@ -395,7 +423,6 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       const padding = getComputedStyle(card);
       content.style.width = `${content.getBoundingClientRect().width}px`;
       const horizontalPadding = parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight);
-      const outgoingScale = Math.max(.78, Math.min(1, to.height / Math.max(1, from.height), to.width / Math.max(1, from.width)));
       const outgoing = document.createElement('div');
       outgoing.className = 'astrid-callout-outgoing';
       outgoing.setAttribute('aria-hidden', 'true');
@@ -499,19 +526,19 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         ];
       }
 
-      // On wide screens the cards keep travelling after the old copy clears.
-      const fadeIn = content.animate([
-        { opacity: 0, translate: '0 4px' },
-        { opacity: 1, translate: '0 0' },
-      ], {
-        duration: CALLOUT_MOVE_MS - CALLOUT_CONTENT_FADE_OUT_MS, delay: CALLOUT_CONTENT_FADE_OUT_MS,
-        easing: 'cubic-bezier(.22,.61,.36,1)', fill: 'backwards',
-      });
-      const fadeOut = outgoing.animate([
-        {opacity: 1, translate: '0 0', scale: '1'},
-        {opacity: 0, translate: '0 -4px', scale: `${outgoingScale}`},
-      ], {duration: CALLOUT_CONTENT_FADE_OUT_MS, easing: 'ease-in', fill: 'forwards'});
-      return [animation, fadeIn, fadeOut];
+      // Clip any earlier roll at the edge where it was interrupted.
+      outgoing.style.height = `${from.height}px`;
+      outgoing.style.overflow = 'clip';
+      // Roll both faces through the travelling frame on one clock. Use
+      // the height of the upper face, so unequal cards never overlap or
+      // leave an empty frame in the middle. Reverse on the way to App.
+      const rise = this.props.audience === 'agent' ? from.height : -to.height;
+      const roll = { duration: CALLOUT_ROLL_MS, easing: 'cubic-bezier(.44, 0, .2, 1)' };
+      return [
+        animation,
+        content.animate([{ translate: `0 ${rise}px` }, { translate: '0 0' }], roll),
+        outgoing.animate([{ translate: '0 0' }, { translate: `0 ${-rise}px` }], { ...roll, fill: 'forwards' }),
+      ];
     });
   }
 

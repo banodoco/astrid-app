@@ -178,8 +178,33 @@
   position: relative;
   width: 86%;
   aspect-ratio: 280/72;
-  max-height: 60%;
+  max-height: 50%;
   display: grid;
+}
+.j-scan-track {
+  position: absolute;
+  inset: auto 0 calc(50% + 28cqh);
+  display: flex;
+  justify-content: space-between;
+  font: clamp(10px, 3.9cqw, 14px)/1.4 var(--j-mono);
+  color: #ffebcf;
+}
+.j-scan-track > div {
+  height: 1.4em;
+  overflow: hidden;
+  text-align: right;
+  color: #ffb375;
+}
+.j-scan-track span {
+  display: block;
+}
+.j-scan-track span:not(:last-child) {
+  margin-top: -1.4em;
+}
+@container scene (height < 110px) {
+  .j-scan-track {
+    display: none;
+  }
 }
 .j-layer-scene .j-wave {
   width: 100%;
@@ -388,6 +413,15 @@
   [data-live='true'] .j-analysis .j-beat-times span {
     animation: j-install-node 310ms var(--j-rise)
       calc(var(--scan-start) + var(--second) * var(--scan-duration) / 28 + 80ms) backwards;
+  }
+  [data-live='true'] .j-scan-track span:not(:last-child) {
+    animation: j-count-beat 180ms var(--j-rise)
+      calc(var(--scan-start) + var(--second) * var(--scan-duration) / 28) backwards;
+  }
+  @keyframes j-count-beat {
+    from {
+      margin-top: 0;
+    }
   }
   [data-live='true'] .j-strip :where(i, .j-beat-times span) {
     --pin: calc(var(--j-wire-change) + var(--second) * 25ms);

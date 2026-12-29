@@ -106,13 +106,30 @@ function ChapterLinks({ d }: { d: Director }) {
           <div className="j-page-rule" aria-hidden="true">
             <i />
           </div>
+          {/* This line shares the arrows' pin. Each chapter retains its own
+              accessible label, including when the page becomes a column. */}
+          <div className="j-page-index" aria-hidden="true">
+            0
+            <span>
+              {chapters.map(({ tag }, index) => (
+                <span key={tag}>{index + 2}</span>
+              ))}
+            </span>
+            {' / '}
+            <span>
+              {chapters.map(({ tag }) => (
+                <span key={tag}>{tag}</span>
+              ))}
+            </span>
+          </div>
           <a
             ref={previous}
-            aria-hidden={page === 1}
+            role={page === 1 ? 'link' : undefined}
+            aria-disabled={page === 1 || undefined}
             tabIndex={page === 1 ? -1 : undefined}
-            href={'#' + (page <= 2 ? 'tour-start' : chapterIds[page - 3])}
-            aria-label={page === 1 ? undefined : 'Previous chapter · ' + stops[page - 2]}
-            {...arrow(-1)}
+            href={page === 1 ? undefined : '#' + (page === 2 ? 'tour-start' : chapterIds[page - 3])}
+            aria-label={page === 1 ? 'Previous chapter' : 'Previous chapter · ' + stops[page - 2]}
+            {...(page === 1 ? {} : arrow(-1))}
           >
             <ArrowUp size={20} />
           </a>
@@ -218,7 +235,7 @@ export const JourneyStory = memo(function JourneyStory({
                       <span className="j-slash"> / </span>
                       <span className="j-tag">{tag}</span>
                     </div>
-                    <h2 id={id + '-title'} aria-label={title + ' ' + accent}>
+                    <h2 id={id + '-title'} tabIndex={-1} aria-label={title + ' ' + accent}>
                       <span>{title} </span>
                       <em>{accent}</em>
                     </h2>

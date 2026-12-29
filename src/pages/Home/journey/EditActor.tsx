@@ -1,11 +1,12 @@
 import { beatCuts } from './beatCuts';
 import { captionDelay, delayFor } from './journeyMotion';
-import { ARRANGED_SECONDS, MIDDLE_RETIME, SCORE_SECONDS, mixAt } from './journeyTiming';
+import { ARRANGED_SECONDS, JOURNEY_DOWNBEATS, MIDDLE_RETIME, SCORE_SECONDS, mixAt } from './journeyTiming';
 import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import './EditActor.css';
 
 type Props = { step: number; paused: boolean; reduced: boolean };
+const holdSeconds = SCORE_SECONDS - JOURNEY_DOWNBEATS[2];
 
 export function EditActor({ step, paused, reduced }: Props) {
   const layer = useRef<HTMLDivElement>(null);
@@ -23,20 +24,26 @@ export function EditActor({ step, paused, reduced }: Props) {
       ?.querySelector<HTMLElement>('.astrid-timeline-surface');
     if (!host || !timeline) return;
     cuts.current = cutting ? beatCuts(host) : null;
-    host.style.setProperty('--score-seconds', String(SCORE_SECONDS));
     host.style.setProperty('--edit-dwell', (delayFor(4, step) ?? 0) + 'ms');
-    host.style.setProperty('--edit-credit', captionDelay(step) + 'ms');
     const rhythm = host.parentElement?.querySelector<HTMLElement>('.j-rhythm');
+    host.parentElement?.style.setProperty('--edit-credit', captionDelay(step) + 'ms');
+    host.parentElement?.style.setProperty('--edit-note', holdSeconds + 's');
     rhythm?.style.setProperty('--edit-volume', String(mixAt(step).volume));
 
     // During a trim the actual clip edge is the cursor's anchor. A separate
     // left transition can start a frame late and freeze there on Pause.
     const trimId = step === 1 ? 'light-study-01' : step === 6 ? 'light-study-03' : null;
     const hand = host.querySelector<HTMLElement>('.j-hand');
+    const tail = host.querySelector<HTMLElement>('.j-tail');
     let edge: HTMLElement | null = null;
+    let beat = 0;
     const followEdge = () => {
       if (!edge || !hand) return;
-      hand.style.left = edge.getBoundingClientRect().right - host.getBoundingClientRect().left + 'px';
+      const right = edge.getBoundingClientRect().right - host.getBoundingClientRect().left;
+      hand.style.left = right + 'px';
+      // The editor can adopt the new out point a frame after the gesture.
+      // Keep the fill between the fixed beat and the actual moving edge.
+      if (tail) tail.style.width = Math.max(0, right - beat) + 'px';
     };
     const trim = trimId ? new ResizeObserver(followEdge) : null;
 
@@ -77,12 +84,15 @@ export function EditActor({ step, paused, reduced }: Props) {
       cuts.current?.update([first.slot, middle.slot, last.slot], audio.slot);
       const pixels = window.innerWidth < 1100 || dpr < 2 ? 2 : 3;
       const span = (audio.right - audio.center) * 2;
+      const hold = (span * holdSeconds) / SCORE_SECONDS;
+      beat = audio.right - hold;
       // The tool and the cut list share one horizontal clock. Offset from
       // the panel's padding edge, independent of chat and its vertical fold.
       if (rhythm && rhythm.offsetWidth) {
         const zero = audio.right - span - rhythm.offsetLeft - rhythm.clientLeft;
         rhythm.style.setProperty('--edit-zero', px(zero));
         rhythm.style.setProperty('--edit-width', px(span));
+        rhythm.style.setProperty('--edit-hold', px(hold));
         if (cutting) {
           // Short windows hide the times. Leave from the panel edge there.
           const label = rhythm.querySelector<HTMLElement>('.j-edit-score span');
@@ -103,6 +113,8 @@ export function EditActor({ step, paused, reduced }: Props) {
         // preceding shot. Measure against the complete 28-second music lane.
         fade: (span / SCORE_SECONDS) * mixAt(step).fade,
         last: last.right,
+        beat,
+        hold,
         carry: middle.center,
         watch: lake?.center ?? middle.center,
         source: lake ? lake.top + lake.height * (window.innerWidth <= 640 ? 0.88 : 0.52) : first.top,
@@ -172,13 +184,26 @@ export function EditActor({ step, paused, reduced }: Props) {
       {step >= 5 && (
         <>
           <div className="j-stretch">
-            <span>{MIDDLE_RETIME.speed}×</span>
+            <span>
+              {MIDDLE_RETIME.sourceSeconds}s → {MIDDLE_RETIME.sourceSeconds / MIDDLE_RETIME.speed}s ·{' '}
+              {MIDDLE_RETIME.speed}×
+            </span>
           </div>
-          <div className="j-crossfade" />
+          <div className="j-crossfade">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+              <path d="M0 0L100 100M0 100L100 0" vectorEffect="non-scaling-stroke" />
+            </svg>
+          </div>
         </>
       )}
-      {step >= 6 && <div className="j-tail" />}
+      {step >= 6 && (
+        <>
+          <div className="j-tail" />
+          <div className="j-note-decay" />
+        </>
+      )}
       <div className="j-hand">
+        {step === 4 && !reduced && <div className="j-gain" />}
         <div key={step} className="j-pointer">
           <svg width="26" height="28" viewBox="0 0 26 28">
             <path
@@ -195,7 +220,7 @@ export function EditActor({ step, paused, reduced }: Props) {
               : step === 4
                 ? `You · ${Math.round(mixAt(step).volume * 100)}%`
                 : 'You'}
-            {step === 6 && <b> · +1 s</b>}
+            {step === 6 && <b> · +{holdSeconds} s</b>}
           </span>
         </div>
       </div>

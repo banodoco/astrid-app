@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import { retargetMotionTiming, type PublicAstridExperience, type PublicAstridMotionClock, type PublicAstridMotionTiming } from './publicAstridMotion';
 import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } from './publicAstridExampleSelection.ts';
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
@@ -196,10 +196,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   // The rendered intro guard must also match the current audience: callout
   // componentDidUpdate reads layout before our effects can retire this state.
   const [directEntryAudience, setDirectEntryAudience] = useState<ExperienceState['audience'] | null>(() => state.audience);
-  const [hasViewedAgent, setHasViewedAgent] = useState(() => state.audience === 'agent');
-  useEffect(() => {
-    if (state.audience === 'agent') setHasViewedAgent(true);
-  }, [state.audience]);
   const [transportOutlet, setTransportOutlet] = useState<HTMLDivElement | null>(null);
   const editorStageRef = useRef<HTMLDivElement>(null);
   const editorFailurePanelRef = useRef<HTMLDivElement>(null);
@@ -313,7 +309,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     labelDuration: 216,
   });
   const appView = state.audience === 'app';
-  const { inbox, count, reopen } = useOpeningInbox(atHero ? state.audience : null, hasViewedAgent);
+  const { inbox, count, reopen, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(atHero ? state.audience : null);
   const agentView = state.audience === 'agent';
   const playerRef = useInactiveSurface(!appView);
   const transportRef = useInactiveSurface<HTMLDivElement>(!appView);
@@ -354,8 +350,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     motionClockRef.current = timing.duration ? { startedAt, duration: timing.duration, from: previous, to: state } : null;
     setMotionTiming(timing);
     stateRef.current = state;
-    // A keyboard user on the switch or the dashed phrase can reverse the
-    // change in place. The launcher still takes them into the conversation.
+    // Keep focus on the desktop switch or inline phrase when using the keyboard.
+    // The launcher takes focus into the conversation and receives it back.
     pendingAudienceFocusRef.current = document.activeElement?.closest('.astrid-audience-switch, .astrid-audience-phrase')
       ? null
       : state.audience === 'agent' ? 'agent' : 'launcher';
@@ -685,7 +681,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   };
 
   // In Agent, the editor recedes behind the conversation; clicking that background brings App forward.
-  // Keyboard users switch with the App/Agent toggle beside the hero copy.
+  // The minimize button also returns keyboard focus to the launcher.
   // A phone tap outside a note dismisses it first. On desktop the labels
   // pass events through, so also test the area where each one is drawn.
   const returnToAppFromStage = (x: number, y: number, target: Element, stage: HTMLElement) => {
@@ -854,6 +850,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             aria-label={`${ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.title} editor preview`}
             tabIndex={-1}
             onClick={onStageClick}
+            onKeyDown={(event) => {
+              if (!atHero || !agentView || inbox.open || event.key !== 'Escape' || event.defaultPrevented) return;
+              if (event.currentTarget.querySelector('.astrid-callout[data-open="true"]')) return;
+              event.preventDefault();
+              updateState({ audience: 'app' });
+            }}
             onTransitionEnd={(event) => {
               const page = mainRef.current;
               if (!page?.hasAttribute('data-journey-fold') || !(event.target instanceof Element)
@@ -903,19 +905,32 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                   onTimelineReady={onEditorTimelineReady}
                   onOpenVerifiedResult={openVerifiedResult}
                   preloadConversation={editorRevealed}
-                  conversationHeaderAction={agentView && reopen && (
-                    <button
-                      type="button"
-                      className="astrid-resume"
-                      aria-expanded={inbox.open}
-                      aria-controls="j-response"
-                      aria-description={unreadLabel(count)}
-                      tabIndex={inbox.open ? -1 : undefined}
-                      onClick={reopen}
-                    >
-                      All messages
-                      {count > 0 && <span aria-hidden="true">{count}</span>}
-                    </button>
+                  conversationHeaderAction={agentView && (
+                    <div className="astrid-conversation-actions">
+                      {reopen && (
+                        <button
+                          type="button"
+                          className="astrid-resume"
+                          aria-expanded={inbox.open}
+                          aria-controls="j-response"
+                          aria-description={unreadLabel(count)}
+                          tabIndex={inbox.open ? -1 : undefined}
+                          onClick={reopen}
+                        >
+                          All messages
+                          {count > 0 && <span aria-hidden="true">{count}</span>}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="astrid-minimize"
+                        aria-label="Minimize conversation"
+                        tabIndex={inbox.open ? -1 : undefined}
+                        onClick={() => updateState({ audience: 'app' })}
+                      >
+                        <ChevronDown size={18} aria-hidden="true" />
+                      </button>
+                    </div>
                   )}
                   conversationActive={visualActive && atHero && agentView && editorRevealed}
                 />
@@ -976,7 +991,10 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 aria-expanded={reopen ? inbox.open : undefined}
                 tabIndex={inbox.open ? -1 : undefined}
                 title={reopen ? 'Open conversation' : 'Open Agent conversation'}
-                onClick={reopen ?? (() => updateState({ audience: 'agent' }))}
+                onClick={reopen ?? (() => {
+                  setHasViewedAgent(true);
+                  updateState({ audience: 'agent' });
+                })}
               >
                 <img src="/astrid-mink-provisional.webp" alt="" />
                 {count > 0 && <span aria-hidden="true">{count}</span>}

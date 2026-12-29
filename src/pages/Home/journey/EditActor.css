@@ -49,7 +49,38 @@
   transform-origin: 0 36px;
   scale: 1 var(--edit-volume, 1);
 }
+.j-original-level {
+  opacity: 0;
+}
+/* Leave the initial peaks in pencil while the editor pulls the envelope
+   down. The handle sits on the same edge as the pointer in both layouts. */
+.j-gain {
+  position: absolute;
+  width: var(--edit-span);
+  translate: -50% -50%;
+  height: 1px;
+  background: var(--j-receipt);
+  opacity: 0;
+}
+.j-gain::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  translate: -50% -50%;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--j-receipt);
+  border-radius: 50%;
+  background: var(--astrid-panel);
+}
 @media (prefers-reduced-motion: no-preference) {
+  [data-live='true'] .j-edit[data-edit='4'] .j-original-level {
+    --gain-opacity: 0.24;
+    animation: j-gain-drag 1380ms ease-out;
+  }
+  .j-gain {
+    animation: j-gain-drag 1380ms ease-out;
+  }
   [data-live='true'] .j-edit[data-edit='4'] .j-bars {
     transition: scale 480ms var(--j-ease);
   }
@@ -58,6 +89,12 @@
   }
   [data-live='true'] .j-edit[data-edit='3'] .j-edit-score span {
     animation: j-beat-time 610ms ease-out var(--hit);
+  }
+}
+@keyframes j-gain-drag {
+  0%,
+  77% {
+    opacity: var(--gain-opacity, 1);
   }
 }
 @keyframes j-beat-time {
@@ -630,6 +667,7 @@
   border-radius: 4px;
   background: var(--astrid-panel);
   font: 12px var(--j-mono);
+  white-space: nowrap;
 }
 .j-crossfade {
   position: absolute;
@@ -638,10 +676,16 @@
   left: calc(var(--edit-middle) - var(--edit-fade));
   top: var(--edit-rail);
   border: 1px dashed var(--j-orange);
-  background: linear-gradient(to bottom right, #ff7a2e66 48%, var(--j-orange) 49% 51%, #ff7a2e18 52%);
+  background: linear-gradient(to right, #ff7a2e38, #ff7a2e12 50%, #ff7a2e38);
   transition:
     left var(--drag),
     width var(--drag);
+}
+.j-crossfade svg {
+  width: 100%;
+  height: 100%;
+  stroke: var(--j-orange);
+  stroke-width: 1.5;
 }
 /* Draw the bracket along the moving clip. Unfold the overlap from its
    incoming seam only once that seam has arrived. */
@@ -688,19 +732,32 @@
   }
 }
 
-/* The extra second is the last twenty-eighth of the actual score.
-   The orange fill grows with the same clock as the trim handle. */
+/* Hold the last beat still as the picture extends into the dying note.
+   The score above and the music lane below share the same interval. */
 .j-tail {
   position: absolute;
   top: var(--edit-rail);
-  left: calc(var(--edit-last) - var(--edit-span) / var(--score-seconds));
-  width: calc(var(--edit-span) / var(--score-seconds));
+  left: var(--edit-beat);
+  width: var(--edit-hold);
   height: var(--edit-depth);
   background: linear-gradient(to right, #ff782b22, #ff782b66);
   border-left: 1.5px dashed var(--j-orange);
   border-right: 2px solid var(--j-orange);
   border-radius: 0 6px 6px 0;
-  transform-origin: left center;
+}
+.j-note-decay {
+  position: absolute;
+  inset: 0 auto 0 calc(100% - var(--edit-hold));
+  width: var(--edit-hold);
+  background: linear-gradient(to right, #ff782b45, #ff782b0d);
+  border-right: 2px solid var(--j-orange);
+}
+.j-edit-actors .j-note-decay {
+  inset: calc(var(--edit-rail) + var(--edit-guide)) auto auto var(--edit-beat);
+  height: calc(var(--edit-score) - var(--edit-guide) - 2px);
+}
+[data-journey-paused='true'] .j-edit :is(.j-original-level, .j-note-decay) {
+  animation-play-state: paused !important;
 }
 /* Keep one name pinned to the handle. Unfold the extra second as the
    caption credits the editor, then let just the arrow withdraw. */
@@ -712,11 +769,21 @@
   font: inherit;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .j-tail {
-    animation: j-overlap var(--drag) backwards;
+  [data-live='true'] .j-edit .j-note-decay {
+    animation: j-ring-out var(--edit-note) linear var(--edit-credit) backwards;
   }
   .j-pointer b {
     animation: j-trim-result 320ms var(--j-ease) var(--edit-credit) backwards;
+  }
+}
+@keyframes j-ring-out {
+  from {
+    width: 0;
+    background-color: #ff782b80;
+  }
+  to {
+    width: var(--edit-hold);
+    background-color: transparent;
   }
 }
 @keyframes j-trim-result {

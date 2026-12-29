@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
+import { measureLakePrint } from './useExampleHandoff';
 
 type Props = { landed: number; reduced: boolean };
 
@@ -34,36 +35,11 @@ export function LakeDelivery({ landed, reduced }: Props) {
       const end = slot.getBoundingClientRect();
       if (!end.width || !end.height || !start.width || !start.height) return;
 
-      // Always project an undistorted 16:9 master. The two masks are
-      // center crops, even when the editor has very short, wide rows.
-      const width = Math.max(end.width, (end.height * 16) / 9);
-      const height = (width * 9) / 16;
-      const scale = start.height / height;
-      const x = end.left + end.width / 2;
-      const y = end.top + end.height / 2;
+      const place = measureLakePrint(bounds, start, end, slot);
       // Let the copy emerge below the tray without crossing its progress bar.
       const lip = shot.closest('.j-lakes')?.getBoundingClientRect().bottom ?? start.bottom;
-      const values = {
-        lip: lip - bounds.top,
-        x: start.left + start.width / 2 - x,
-        y: start.top + start.height / 2 - y,
-        left: x - bounds.left - width / 2,
-        top: y - bounds.top - height / 2,
-        width,
-        height,
-        crop: Math.max(0, (width - start.width / scale) / 2),
-        edge: (width - end.width) / 2,
-        trim: (height - end.height) / 2,
-      };
-      const poster = getComputedStyle(slot);
-      for (const name of ['--j-shot', '--j-lake-preview']) {
-        host.style.setProperty(name, poster.getPropertyValue(name));
-      }
-      for (const [name, value] of Object.entries(values)) {
-        host.style.setProperty('--drop-' + name, value + 'px');
-      }
-      host.style.setProperty('--drop-scale', String(scale));
-      host.style.setProperty('--drop-tilt', Math.sign(values.x) * -3 + 'deg');
+      place(host);
+      host.style.setProperty('--drop-lip', lip - bounds.top + 'px');
       receiving = slot;
       // The next movie may already be playing. Release the measured
       // portrait only when its matching cell is ready for the print.

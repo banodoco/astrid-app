@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import first from '../light-study-assets/first-light-thumb.webp?url';
 import middle from './passing-shapes-2s.webp?url';
 import last from '../light-study-assets/quiet-finish-thumb.webp?url';
-import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, MUSIC_URL, SCORE_SECONDS, waveformPath } from './journeyTiming';
 import { layers, conversations } from './journeyScript';
 import { StructureView } from './StructureView';
 import { Check, MessageCircle } from 'lucide-react';
@@ -31,6 +31,24 @@ function BeatTimes() {
           {beat} s
         </span>
       ))}
+    </div>
+  );
+}
+
+// Each detected marker rolls the previous reading out of the register.
+// The final count is also the static view for direct selection.
+function ScanTrack() {
+  return (
+    <div className="j-scan-track">
+      {MUSIC_URL.split('/').pop()}
+      <div>
+        {JOURNEY_DOWNBEATS.map((beat, n) => (
+          <span key={beat} style={{ '--second': beat } as CSSProperties}>
+            {n ? n + (n === 1 ? ' downbeat' : ' downbeats') : SCORE_SECONDS + ' s'}
+          </span>
+        ))}
+        <span>{JOURNEY_DOWNBEATS.length} downbeats</span>
+      </div>
     </div>
   );
 }
@@ -215,6 +233,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
                 {n === 0 && <RuntimeJob />}
                 {n === 1 && (
                   <div className="j-analysis">
+                    <ScanTrack />
                     {waveform}
                     <BeatTimes />
                   </div>
@@ -233,7 +252,7 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
                 )}
               </div>
             )}
-            {desktop && live && n !== 0 && (
+            {desktop && live && n > 1 && (
               <div className="j-layer-loading" key={'load' + cue}>
                 <span />
                 <span />

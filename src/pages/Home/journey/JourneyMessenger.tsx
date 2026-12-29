@@ -34,11 +34,17 @@ export interface OpeningInbox {
 
 // Until the first trip through the editor, the launcher introduces the
 // Agent view. On the way back it reopens the very same thread and count.
-export function useOpeningInbox(origin: 'app' | 'agent' | null, agentSeen: boolean) {
+export function useOpeningInbox(origin: 'app' | 'agent' | null) {
+  const [hasViewedAgent, setHasViewedAgent] = useState(origin === 'agent');
   const [unread, setUnread] = useState<number>();
   const [requested, setRequested] = useState<typeof origin>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const open = !!origin && origin === requested;
+  // Direct links and history navigation can reveal the opening exchange
+  // without activating the mascot. Keep that read when the card folds up.
+  useLayoutEffect(() => {
+    if (origin === 'agent') setHasViewedAgent(true);
+  }, [origin]);
   useLayoutEffect(() => {
     if (!open) {
       trigger.current = null;
@@ -61,11 +67,15 @@ export function useOpeningInbox(origin: 'app' | 'agent' | null, agentSeen: boole
     const page = event.currentTarget.closest<HTMLElement>('.astrid-public-site');
     if (page) locateConversation(page, 'history');
     trigger.current = event.currentTarget;
+    setHasViewedAgent(true);
+    setUnread(0);
     setRequested(origin);
   }
   return {
     inbox,
-    count: unread ?? (agentSeen ? 0 : 1),
+    hasViewedAgent,
+    setHasViewedAgent,
+    count: unread ?? (hasViewedAgent ? 0 : 1),
     reopen: unread === undefined ? undefined : reopen,
   };
 }
@@ -274,6 +284,16 @@ interface ExchangeProps {
   preparing: boolean;
 }
 
+function TypingDots() {
+  return (
+    <span className="j-pulse" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 function Exchange({ turn, current, running, live, typing, preparing }: ExchangeProps) {
   const working = current && !turn.waiting && !!turn.pending;
   const wasTyping = useRef(false);
@@ -315,13 +335,7 @@ function Exchange({ turn, current, running, live, typing, preparing }: ExchangeP
       >
         <span className="astrid-visually-hidden">Astrid · </span>
         <Reply text={turn.pending || turn.reply} live={live && current && running && !turn.pending} />
-        {turn.pending && current && running && !turn.waiting && (
-          <span className="j-pulse" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-        )}
+        {turn.pending && current && running && !turn.waiting && <TypingDots />}
       </div>
     </div>
   );
@@ -444,6 +458,29 @@ function useConversationScroll(
   return { reader, flow, onScroll, reading };
 }
 
+// The badge counts the acknowledgement. Turn back from the picture only
+// when that same line becomes a result while the conversation is tucked away.
+function ChatAvatar({ turn }: { turn?: Message }) {
+  const avatar = useRef<HTMLSpanElement>(null);
+  const watching = useRef<string>();
+  useLayoutEffect(() => {
+    const node = avatar.current;
+    const before = watching.current;
+    watching.current = turn?.pending ? turn.request : undefined;
+    if (!node || !turn || turn.pending || before !== turn.request) return;
+    node.dataset.received = '';
+    return () => {
+      delete node.dataset.received;
+    };
+  }, [turn]);
+  return (
+    <span ref={avatar} className="j-chat-avatar" data-working={!!turn?.pending || undefined}>
+      <img src="/astrid-mink-provisional.webp" alt="" />
+      {turn?.pending && <TypingDots />}
+    </span>
+  );
+}
+
 // Roll just the number. The launcher stays under the visitor's finger.
 // Read state, resizing, and a return from the hero never replay the cue.
 function useArrival(count: number, open: boolean, d: Director) {
@@ -459,6 +496,7 @@ function useArrival(count: number, open: boolean, d: Director) {
       !digit ||
       count <= from ||
       open ||
+      d.paused ||
       d.reduced ||
       !d.active ||
       d.section === 1 ||
@@ -468,14 +506,18 @@ function useArrival(count: number, open: boolean, d: Director) {
     digit.dataset.before = from ? String(from) : '';
     // On the first move let the button land on the corner of the editor
     // before rolling the digit. Later replies arrive in place.
-    const delay = d.section === 2 && from === 1 ? 365 : 0;
+    const landing = d.section === 2 && !d.settled;
+    // After reading the opening exchange, leave the corner empty through
+    // the fold. A new "1" belongs to the lake, not the card just closed.
+    const fresh = landing && from === 0;
+    const delay = fresh ? 710 : landing ? 365 : 0;
     const nudge = element.animate(
       [
-        { transform: 'translateY(0) scale(1)' },
-        { transform: 'translateY(-2px) scale(1.12)', offset: 0.38 },
+        { transform: fresh ? 'translateY(2px) scale(.6)' : 'translateY(0) scale(1)', opacity: fresh ? 0 : 1 },
+        { transform: 'translateY(-2px) scale(1.12)', offset: 0.38, opacity: 1 },
         { transform: 'translateY(0) scale(1)' },
       ],
-      { duration: 310, delay, easing: 'ease-out' },
+      { duration: 310, delay, easing: 'ease-out', fill: 'backwards' },
     );
     const roll = digit.animate([{ translate: '0 100%' }, { translate: '0 0' }], {
       duration: 250,
@@ -487,7 +529,7 @@ function useArrival(count: number, open: boolean, d: Director) {
       nudge.cancel();
       roll.cancel();
     };
-  }, [count, open, d.active, d.reduced, d.section]);
+  }, [count, open, d.active, d.paused, d.reduced, d.section, d.settled]);
   return badge;
 }
 
@@ -548,6 +590,12 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
   }
 
   const badge = useArrival(unread, open, d);
+  // The fifth shot can still be in flight when playback stops. The thread
+  // receives it only once the editor has actually accepted that print.
+  const watching =
+    !open && !d.reduced && !waiting
+      ? messages.find((item) => item.chapter === d.section && item.request === request && !item.waiting)
+      : undefined;
   const status = open ? 'Minimize conversation' : 'Open conversation';
   const notice = unreadLabel(unread);
   return (
@@ -574,7 +622,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
             }
           }}
         >
-          <div className="j-inbox">
+          <div className="j-inbox" data-paused={d.paused || !d.active || undefined}>
             <div className="j-chat-frame">
               <div className="j-chat-dock">
                 <button
@@ -592,9 +640,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead, inbox }: 
                     choose(true);
                   }}
                 >
-                  <span className="j-chat-avatar">
-                    <img src="/astrid-mink-provisional.webp" alt="" />
-                  </span>
+                  <ChatAvatar turn={watching} />
                   <strong>Astrid</strong>
                   <ChevronDown size={18} aria-hidden="true" />
                 </button>

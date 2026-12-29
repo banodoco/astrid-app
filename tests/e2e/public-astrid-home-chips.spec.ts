@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 // Exercise the production Home and original decoded media. Apple WebKit owns
@@ -8,6 +8,12 @@ const folder = 'test-results/vision-captures';
 function record(name: string, value: unknown) {
   mkdirSync(folder, { recursive: true });
   writeFileSync(`${folder}/${name}.json`, JSON.stringify(value, null, 2));
+}
+
+async function chooseExperience(page: Page, mode: string) {
+  const home = page.locator('.astrid-public-site');
+  if ((await home.getAttribute('data-audience')) === mode) return;
+  await home.locator('.astrid-subtitle-variant[data-active="true"] button').tap();
 }
 
 test.describe('feedback follow-up mobile capability cards', () => {
@@ -42,7 +48,7 @@ test.describe('feedback follow-up mobile capability cards', () => {
       const from = direction === 0 ? 'app' : 'agent';
       const to = direction === 0 ? 'agent' : 'app';
       for (const pair of pairs) {
-        await page.locator(`.astrid-audience-switch button[data-audience="${from}"]`).tap();
+        await chooseExperience(page, from);
         await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-audience', from);
         await page.waitForTimeout(1300);
         const chip = page.locator(`article[data-callout="${pair[direction]}"]`);
@@ -68,7 +74,7 @@ test.describe('feedback follow-up mobile capability cards', () => {
             sample();
           }, { capture: true, once: true });
         });
-        await page.locator(`.astrid-audience-switch button[data-audience="${to}"]`).tap();
+        await chooseExperience(page, to);
         await expect.poll(() => page.evaluate(() => (window as unknown as { chipTraceDone: boolean }).chipTraceDone), { timeout: 15000 }).toBe(true);
         const frames = await page.evaluate(() => (window as unknown as { chipTrace: { mode: string; cards: { id: string; height: number; body: number; expanded: string | null }[] }[] }).chipTrace);
         const incoming = frames.filter(frame => frame.mode === to);
@@ -85,13 +91,13 @@ test.describe('feedback follow-up mobile capability cards', () => {
       }
     }
     await page.screenshot({ path: `${folder}/feedback-home-chips-${info.project.name}.png` });
-    await page.locator('.astrid-audience-switch button[data-audience="app"]').tap();
+    await chooseExperience(page, 'app');
     await page.waitForTimeout(1000);
     await page.locator('article[data-callout="effects"] .astrid-callout-toggle').tap();
     await page.waitForTimeout(300);
-    await page.locator('.astrid-audience-switch button[data-audience="agent"]').tap();
+    await chooseExperience(page, 'agent');
     await page.waitForTimeout(70);
-    await page.locator('.astrid-audience-switch button[data-audience="app"]').tap();
+    await chooseExperience(page, 'app');
     await page.waitForTimeout(1100);
     await expect(page.locator('.astrid-callouts > article[data-open="true"]')).toHaveCount(0);
     expect(await page.locator('.astrid-callout-content .astrid-callout-body').evaluateAll(nodes => nodes.every(node => node.getBoundingClientRect().height < 1))).toBe(true);
@@ -245,7 +251,7 @@ test.describe('landscape tablet visible viewport', () => {
       await page.goto('/home', { waitUntil: 'domcontentloaded' });
       await expect(page.locator('.astrid-callouts > article')).toHaveCount(3, { timeout: 60000 });
       const home = page.locator('.astrid-public-site');
-      if (audience === 'agent') await home.getByRole('button', { name: 'Agent', exact: true }).tap();
+      if (audience === 'agent') await chooseExperience(page, 'agent');
       await expect(home).toHaveAttribute('data-audience', audience);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(1800);
@@ -277,7 +283,7 @@ test.describe('landscape tablet visible viewport', () => {
           viewport: innerHeight, scroll: scrollY, document: document.documentElement.scrollHeight,
           heroHeight: node.querySelector('.astrid-landing-grid')!.getBoundingClientRect().height,
           home: node.getBoundingClientRect().toJSON(), minimum: getComputedStyle(node).minHeight,
-          controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions', '.astrid-hero-note'].map(selector => ({
+          controls: ['.astrid-brand', 'h1', '.astrid-hero-subtitle', '.astrid-hero-actions', '.astrid-hero-note'].map(selector => ({
             selector, rect: node.querySelector(selector)!.getBoundingClientRect().toJSON(),
           })),
         }));

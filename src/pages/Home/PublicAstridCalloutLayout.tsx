@@ -27,7 +27,7 @@ export const CALLOUT_VACUUM_RESIDUAL_RATIO = 0.2;
 export const CALLOUT_CURVE_HANDOFF_MS = 480;
 const CALLOUT_CONTENT_FADE_OUT_MS = 300;
 const PHONE_TITLE_SWAP_MS = 420;
-const PHONE_LABEL = '.astrid-callout-toggle > span:first-child';
+const PHONE_LABEL = '.astrid-callout-link > span:first-child';
 export type CalloutTransitionPhase = 'retracting' | 'waiting-for-layout' | 'extending' | 'canonicalizing';
 export interface CalloutMove {
   epoch: number;
@@ -478,7 +478,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         outgoing.remove();
       };
       // Roll each label through its slot with the sentence below the editor.
-      // Moving just the type keeps the live plus and its whole hit area still.
+      // Moving just the type keeps the live chapter and disclosure targets still.
       const label = phone && content.querySelector<HTMLElement>(PHONE_LABEL);
       if (label) {
         const rise = this.props.audience === 'agent' ? to.height : -to.height;

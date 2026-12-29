@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicAstridCallouts } from './PublicAstridCallouts';
+import { JourneyContext } from './journey/JourneyContext';
 import { followPhoneLabel } from './publicAstridPhoneConnector';
 import {
   CALLOUT_VACUUM_EXTEND_MS,
@@ -123,7 +124,7 @@ describe('bounded stage passes', () => {
     try {
       const view = render(<Stage chatAvailable={false} />);
       settle();
-      const paths = [...view.container.querySelectorAll<SVGPathElement>('path')];
+      const paths = [...view.container.querySelectorAll<SVGPathElement>('.astrid-callout-connectors path')];
       const before = paths.map(path => path.getAttribute('d'));
       view.rerender(<Stage audience="agent" chatAvailable={false} />);
       now = 360;
@@ -217,13 +218,13 @@ describe('bounded stage passes', () => {
       const view = render(<Stage />);
       settle();
       const cards = [...view.container.querySelectorAll('article')];
-      const paths = [...view.container.querySelectorAll('path')];
+      const paths = [...view.container.querySelectorAll('.astrid-callout-connectors path')];
       const oldPath = paths[0].getAttribute('d');
       view.rerender(<Stage audience="agent" />);
       const stage = view.getByTestId('stage');
       const sample = () => { fireEvent.transitionRun(stage); paint(); };
       expect([...view.container.querySelectorAll('article')]).toEqual(cards);
-      expect([...view.container.querySelectorAll('path')]).toEqual(paths);
+      expect([...view.container.querySelectorAll('.astrid-callout-connectors path')]).toEqual(paths);
       expect(animate).toHaveBeenCalledTimes(9);
       if (isPhone) {
         expect(animate).toHaveBeenCalledWith(
@@ -235,9 +236,11 @@ describe('bounded stage passes', () => {
           expect.objectContaining({ duration: 420, fill: 'forwards' }),
         );
         for (const card of cards) {
-          const toggle = card.querySelector(':scope > .astrid-callout-content button');
-          expect(animate.mock.contexts).toContain(toggle?.firstElementChild);
-          expect(animate.mock.contexts).not.toContain(toggle);
+          const content = card.querySelector(':scope > .astrid-callout-content')!;
+          const link = content.querySelector('.astrid-callout-link')!;
+          expect(animate.mock.contexts).toContain(link.firstElementChild);
+          expect(animate.mock.contexts).not.toContain(link);
+          expect(animate.mock.contexts).not.toContain(content.querySelector('button'));
         }
       } else {
         expect(animate).toHaveBeenCalledWith(
@@ -552,7 +555,7 @@ describe('bounded stage passes', () => {
     try {
       const view = render(<Stage />);
       settle();
-      const paths = [...view.container.querySelectorAll<SVGPathElement>('path')];
+      const paths = [...view.container.querySelectorAll<SVGPathElement>('.astrid-callout-connectors path')];
       const before = paths.map(path => path.getAttribute('d'));
       view.rerender(<Stage audience="agent" />);
       now = 1320;
@@ -627,7 +630,7 @@ describe('bounded stage passes', () => {
     settle();
     const stage = view.getByTestId('stage');
     expect(stage.style.getPropertyValue('--astrid-player-height')).toBe('39.375px');
-    expect(stage.querySelector('path')!.getAttribute('d')).toMatch(/^M/);
+    expect(stage.querySelector('.astrid-callout-connectors path')!.getAttribute('d')).toMatch(/^M/);
     events = [];
     fireEvent.scroll(stage);
     fireEvent.scroll(window);
@@ -723,6 +726,50 @@ describe('bounded stage passes', () => {
   });
 });
 
+it.each([false, true])('links each audience preview to its own example (phone=%s)', (isPhone) => {
+  phone = isPhone;
+  const goToChapter = vi.fn();
+  const renderStage = (audience: 'app' | 'agent') => (
+    <JourneyContext.Provider value={{ section: 1, step: 0, paused: false, reduced: true, goToChapter }}>
+      <Stage audience={audience} reducedMotion />
+    </JourneyContext.Provider>
+  );
+  const view = render(renderStage('app'));
+  const destinations = { effects: '#extend', models: '#generate', timeline: '#edit', community: '#extend', tools: '#generate', workflows: '#edit' };
+  for (const audience of ['app', 'agent'] as const) {
+    view.rerender(renderStage(audience));
+    const cards = view.container.querySelectorAll<HTMLElement>('.astrid-callouts article');
+    expect(cards).toHaveLength(3);
+    for (const card of cards) {
+      const link = card.querySelector<HTMLAnchorElement>('.astrid-callout-link')!;
+      const href = destinations[card.dataset.callout as keyof typeof destinations];
+      const chapter = 2 + ['#extend', '#generate', '#edit'].indexOf(href);
+      expect(link).toHaveAttribute('href', href);
+      expect(link).toHaveAccessibleName(new RegExp('chapter ' + chapter));
+      expect(card.querySelector('.astrid-callout-preview') !== null).toBe(!phone);
+      goToChapter.mockClear();
+      expect(fireEvent.click(link, { detail: 1 })).toBe(false);
+      expect(fireEvent.click(link, { detail: 0 })).toBe(false);
+      for (const key of ['shiftKey', 'metaKey', 'ctrlKey', 'altKey']) {
+        expect(fireEvent.click(link, { [key]: true })).toBe(true);
+      }
+      if (phone) {
+        const toggle = card.querySelector('button')!;
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      }
+      expect(goToChapter.mock.calls).toEqual([[chapter, false], [chapter, true]]);
+    }
+  }
+  const integrations = view.container.querySelectorAll<HTMLAnchorElement>('a[data-integration]');
+  expect(integrations).toHaveLength(4);
+  for (const link of integrations) {
+    expect(link.closest('.astrid-callout-link')).toBeNull();
+    expect(link.href).toMatch(/^https:\/\/github\.com\//);
+  }
+});
+
 it('keeps a phone note open through a scroll or a press on its text', () => {
   phone = true;
   const view = render(<Stage audience="agent" />);
@@ -746,7 +793,7 @@ it('returns Escape to its phone button and closes the note when focus moves on',
   phone = true;
   render(<Stage audience="agent" />);
   const button = document.querySelector<HTMLButtonElement>('article[data-callout="tools"] button')!;
-  const link = document.querySelector<HTMLAnchorElement>('article[data-callout="tools"] a')!;
+  const link = document.querySelector<HTMLAnchorElement>('article[data-callout="tools"] a[data-integration]')!;
   const other = document.querySelector<HTMLButtonElement>('article[data-callout="community"] button')!;
   fireEvent.click(button);
   act(() => link.focus());

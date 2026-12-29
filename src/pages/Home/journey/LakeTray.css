@@ -37,6 +37,8 @@
   background: color-mix(in srgb, currentColor 14%, transparent);
   border-radius: 5px;
   overflow: hidden;
+  /* One length of film per still, then the same five slots for Source. */
+  mask: linear-gradient(90deg, #000 calc(100% - 2px), transparent 0) 0 0 / calc((100% + 2px) / 5) 100%;
 }
 .j-render-track i {
   display: block;
@@ -97,6 +99,13 @@
     content: '';
     top: 0;
     bottom: 0;
+    /* A pair of registration marks holds the original shoreline between
+       the crop corners, even as the prints change rows on a phone. */
+    background:
+      linear-gradient(90deg, #ffe6ad 14%, transparent 14% 86%, #ffe6ad 86%) center var(--waterline) / 100% 2px
+        no-repeat,
+      linear-gradient(90deg, #271724b8 14%, transparent 14% 86%, #271724b8 86%) center var(--waterline) / 100%
+        4px no-repeat;
     box-shadow: 0 0 0 220px #18101e91;
     opacity: 0;
     animation: j-crop-matte 1100ms ease calc(var(--i) * 75ms);
@@ -137,7 +146,8 @@
     left: 5px;
     align-items: center;
     gap: 3px;
-    padding: 3px 4px;
+    padding: 3px 4px 5px;
+    overflow: hidden;
     border-radius: 4px;
     background: #19171ed6;
     color: white;
@@ -146,6 +156,16 @@
   .j-shot-duration svg {
     width: 9px;
     height: 9px;
+  }
+  .j-shot-duration::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--j-orange);
+    transform: scaleX(var(--played, 0));
+    transform-origin: left;
+    transition: transform 160ms linear;
   }
   @container (width >= 55px) and (height >= 96px) {
     video[data-rolling] + .j-shot-duration {
@@ -193,6 +213,8 @@
   }
   [data-journey-paused='true'] .j-lakes .j-render-track i,
   [data-journey-paused='true'] .j-delivery[data-ready='true']::before,
+  [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::before,
+  [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::after,
   [data-journey-paused='true'] .j-image[data-journey-sending],
   [data-journey-paused='true'] .j-shot-duration,
   [data-journey-paused='true'] .j-grain,

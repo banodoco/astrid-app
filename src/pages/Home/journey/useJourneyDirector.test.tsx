@@ -47,6 +47,33 @@ describe('chapter playback time', () => {
     vi.unstubAllGlobals();
   });
 
+  it('goes directly to the Agent cut and releases the shortcut on a wheel gesture', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { root, session } = setupDirector();
+    root.current.dataset.audience = 'agent';
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      act(() => view.result.current.goToChapter(4));
+      expect(location.hash).toBe('#edit');
+      expect(scrollTo).toHaveBeenCalledWith({ top: 2250, behavior: 'smooth' });
+      vi.stubGlobal('scrollY', 200);
+      act(() => window.dispatchEvent(new Event('scroll')));
+      advance(32);
+      expect(view.result.current).toMatchObject({ section: 4, step: 3 });
+      act(() => window.dispatchEvent(new Event('wheel')));
+      advance(32);
+      expect(view.result.current).toMatchObject({ section: 2, step: 0 });
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
   it('keeps the chosen tool and the actual last generation on a round trip', () => {
     const view = enterExamples();
     const jump = (y: number) => {

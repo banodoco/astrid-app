@@ -2,7 +2,10 @@ import { Cpu, Play, Workflow } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import './RuntimeDemo.css';
 
-const still = '/astrid/journey/lake-01.webp';
+const frame = 'lake-01.webp';
+const still = '/astrid/journey/' + frame;
+const latent = 'M151.5 89 V110';
+const pixels = 'M185 123 C220 123 192 69 216 69';
 
 // Both backends use the same picture. Keep it on screen as the workflow
 // folds away, then load it into the image-to-video job.
@@ -16,8 +19,13 @@ export function RuntimeJob() {
         </div>
         <svg viewBox="0 0 300 150" preserveAspectRatio="none">
           <path d="M75 41 C102 41 91 58 113 58 M75 80 C102 80 91 70 113 70 M75 119 C107 119 92 82 113 82" />
-          <path d="M151.5 89 V110 M185 123 C220 123 195 75 228 75" />
+          <path d={latent} />
           <path d="M75 41 C106 41 87 130 116 130" />
+          <path d={pixels} />
+          <g className="j-decode-flow">
+            <path d={latent} pathLength="1" />
+            <path d={pixels} pathLength="1" />
+          </g>
         </svg>
         <div className="j-input">FLUX</div>
         <div className="j-input">Prompt</div>
@@ -29,21 +37,25 @@ export function RuntimeJob() {
         <div className="j-backend">
           <span>{'{ }'}</span>Wan2GP
         </div>
-        <div className="j-manifest">
-          <div>{'{'}</div>
-          <div>
-            <i>"model"</i>: <b>"Wan 2.2"</b>,
-          </div>
-          <div>
-            <i>"input"</i>: <b>"lake.png"</b>,
-          </div>
-          <div>
-            <i>"seconds"</i>: <em>5</em>
-          </div>
-          <div>{'}'}</div>
-        </div>
       </div>
       <img src={still} alt="" />
+      <div className="j-manifest">
+        <div>{'{'}</div>
+        <div>
+          <i>"model"</i>: <b>"Wan 2.2"</b>,
+        </div>
+        <div className="j-input-line">
+          <span>
+            <i>"input"</i>: "
+          </span>
+          <b>{frame}</b>
+          <span>",</span>
+        </div>
+        <div>
+          <i>"seconds"</i>: <em>5</em>
+        </div>
+        <div>{'}'}</div>
+      </div>
     </div>
   );
 }

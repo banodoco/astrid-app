@@ -26,6 +26,64 @@ const currentPrompt = '.j-exchange[data-current="true"] .j-prompt';
 const currentReply = '.j-exchange[data-current="true"] .j-bubble';
 const conversationButton = '.j-chat-heading';
 
+for (const desktop of [true, false]) {
+  test(`hero cards open the pictured example on ${desktop ? 'desktop' : 'mobile'}`, async ({ page }) => {
+    await page.setViewportSize(desktop ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: desktop ? 'no-preference' : 'reduce' });
+    await page.goto('/home');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60000,
+    });
+    await expect(site.locator('.astrid-audience-switch')).toBeVisible({ visible: desktop });
+    const cases = [
+      ['timeline', 'edit', 4, desktop ? 0 : 2],
+      ['effects', 'extend', 2, 4],
+      ['models', 'generate', 3, 0],
+      ['community', 'extend', 2, 1],
+      ['tools', 'generate', 3, 0],
+      ['workflows', 'edit', 4, 3],
+    ] as const;
+    for (const [name, id, chapter, step] of cases) {
+      if (name === 'community') {
+        await site.getByRole('button', { name: desktop ? 'Agent' : 'Switch to Agent', exact: true }).click();
+        await expect(site).toHaveAttribute('data-audience', 'agent');
+      }
+      const link = site.locator(`article[data-callout="${name}"]`).getByRole('link', { name: /, chapter / });
+      await expect(link).toHaveAttribute('href', '#' + id);
+      if (name === 'models') await link.press('Enter');
+      else if (desktop) await link.click();
+      else await link.tap();
+      await expect(page).toHaveURL(new RegExp('#' + id + '$'));
+      await expect(site).toHaveAttribute('data-journey', String(chapter));
+      await expect(site).toHaveAttribute('data-journey-step', String(step));
+      await expect(site.locator('#' + id + '-title')).toBeInViewport();
+      if (name === 'models') await expect(site.locator('#generate-title')).toBeFocused();
+      if (name === 'timeline') {
+        await expect(site.locator('.j-thread')).not.toContainText('Animate this lake with Wan2GP.');
+        await expect(site.locator('.j-thread')).not.toContainText('Use Flux on my GPU');
+      }
+      await page.goBack();
+      await expect(site).toHaveAttribute('data-journey', '1');
+      await expect(site.locator('h1')).toBeInViewport();
+    }
+  });
+}
+
+test('opening the mobile conversation consumes its first badge immediately', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/home');
+  const launcher = page.locator('.astrid-agent-launcher');
+  await expect(launcher).toHaveText('1', { timeout: 60000 });
+  await launcher.tap();
+  await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
+  await expect(page.locator('.j-unread')).toHaveCount(0);
+  await page.locator('.astrid-minimize').tap();
+  await expect(launcher).toHaveText('');
+  await expect(launcher).toHaveAccessibleName('Open Agent');
+  await expect(page.locator('.j-unread')).toHaveCount(0);
+});
+
 async function openConversation(page: Page) {
   const button = page.locator(conversationButton);
   if ((await button.getAttribute('aria-expanded')) === 'false') await button.click();
@@ -203,7 +261,7 @@ test('a short phone hands off the visible request from the end of its opening sc
       }),
   );
   await expect(page).toHaveURL(/#extend$/);
-  await page.locator('.astrid-audience-switch [data-audience="app"]').evaluate((button) => {
+  await page.locator('.astrid-minimize').evaluate((button) => {
     (button as HTMLElement).click();
   });
   await expect(root).toHaveAttribute('data-audience', 'app');
@@ -214,7 +272,7 @@ test('a short phone hands off the visible request from the end of its opening sc
   await expect(page.locator(currentPrompt)).not.toHaveAttribute('data-sent');
 });
 
-test('a direct return from Vision brings the phone switch back in reach with its heading', async ({
+test('a direct return from Vision brings the inline phone action back in reach with its heading', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -225,10 +283,10 @@ test('a direct return from Vision brings the phone switch back in reach with its
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60000,
   });
-  const button = root.locator('.astrid-audience-switch button[data-audience="agent"]').first();
+  const button = root.locator('.astrid-subtitle-variant[data-active="true"] .astrid-audience-phrase').first();
   const result = await button.evaluate(async (control) => {
     const site = control.closest('main')!;
-    const bar = control.closest('.astrid-audience-switch')!;
+    const bar = control.closest('.astrid-hero-subtitle')!;
     const title = site.querySelector('h1')!;
     const sheet = bar.closest('.j-sheet')!;
     const edge = site.querySelector('.j-page-rule')!;
@@ -245,7 +303,7 @@ test('a direct return from Vision brings the phone switch back in reach with its
       if (rect.bottom > innerHeight || rect.top < 0) continue;
       const x = rect.left + rect.width / 2;
       const y = rect.top + rect.height / 2;
-      // The title and switch travel on one clipped sheet. Until the center
+      // The title and subtitle travel on one clipped sheet. Until the center
       // crosses the paper edge the editor above it owns that point.
       if (y < edge.getBoundingClientRect().top) continue;
       const gap = bar.getBoundingClientRect().top - title.getBoundingClientRect().top;
@@ -255,13 +313,15 @@ test('a direct return from Vision brings the phone switch back in reach with its
       if (!control.contains(document.elementFromPoint(x, y))) missed++;
       if (visible >= 3 && !sheet.getAnimations().length) break;
     } while (performance.now() - start < 5000);
-    return { visible, missed, drift, motion: getComputedStyle(sheet).transitionProperty };
+    const style = getComputedStyle(sheet);
+    return { visible, missed, drift, motion: style.transitionProperty, clip: style.clipPath, y: style.translate };
   });
   expect(result.visible).toBeGreaterThanOrEqual(3);
   expect(result.missed).toBe(0);
   expect(result.drift).toBeLessThan(1);
-  expect(result.motion).toContain('translate');
-  expect(result.motion).toContain('clip-path');
+  expect(result.motion).toContain('--j-turn');
+  expect(result.clip).toContain('inset');
+  expect(result.y).not.toBe('none');
   await button.click();
   await expect(root).toHaveAttribute('data-audience', 'agent');
 });
@@ -441,7 +501,7 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
   await expect.poll(() => playheadFrame('light-study-01')).toBe(held);
   await expect(frame).toHaveAttribute('data-preview-presented-frame', String(held));
   for (const audience of ['App', 'Agent']) {
-    await page.getByRole('button', { name: audience, exact: true }).click();
+    if (audience === 'Agent') await page.getByRole('button', { name: 'Switch to Agent' }).click();
     const geometry = await stage.evaluate((el, mode) => {
       const rect = el.getBoundingClientRect();
       const panel = el.querySelector(mode === 'App' ? '.astrid-player-surface' : '.astrid-chat-surface')!;
@@ -1577,7 +1637,8 @@ test('a display cutout leaves room for the active layer and the project heading'
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await expect(root).toHaveAttribute('data-journey', '1');
   expect((await box('.astrid-brand')).left).toBeGreaterThanOrEqual(59);
-  expect((await box('.astrid-audience-switch')).right).toBeLessThanOrEqual(852 - 59);
+  await expect(page.locator('.astrid-audience-switch')).toBeHidden();
+  expect((await box('.j-page-links a:last-child')).right).toBeLessThanOrEqual(852 - 59);
 });
 
 test('a shallow desktop can reach the hero actions and see the entire edit', async ({ page }) => {
@@ -1649,7 +1710,7 @@ test('a small landscape phone leaves room for the film, Agent and the ComfyUI re
   await expect(grid.locator('.astrid-hero-actions')).toBeInViewport({ ratio: 0.95 });
   await expect(grid.getByRole('button', { name: 'Play', exact: true })).toBeInViewport();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
-  await grid.getByRole('button', { name: 'Agent', exact: true }).click();
+  await grid.locator('.astrid-agent-launcher').click();
   await expect.poll(() => panelHeight('.astrid-chat-surface')).toBeGreaterThan(100);
   await go(page, 'extend', 2);
   await expectGridAtWindowBottom(page);
@@ -1675,7 +1736,9 @@ test('a short landscape hero scrolls naturally and its Agent panels stay sharp',
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-revealed', 'true', {
     timeout: 60000,
   });
-  const agent = grid.getByRole('button', { name: 'Agent', exact: true });
+  const agent = grid.locator('.astrid-agent-launcher');
+  // The launcher follows the timeline on this taller-than-screen editor.
+  await agent.scrollIntoViewIfNeeded();
   await expect(agent).toBeInViewport();
   await agent.click();
   await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
@@ -2386,7 +2449,10 @@ test('the first arrow stays put and keyboard Back finds the opening even with a 
   const next = page.getByRole('link', { name: /Next chapter/ });
   await expect(next).toHaveAttribute('href', '#extend');
   await expect(next).toBeInViewport({ ratio: 0.99 });
-  await expect(page.getByRole('link', { name: /Previous chapter/ })).toHaveCount(0);
+  const previous = page.getByRole('link', { name: /Previous chapter/ });
+  await expect(previous).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(previous).not.toHaveAttribute('href');
   const button = await next.elementHandle();
   const first = (await next.boundingBox())!;
   await next.press('Enter');
@@ -2931,7 +2997,7 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   const phrase = page.locator('.astrid-subtitle-variant[data-active="true"] button');
   const state = page.locator(main);
   const title = page.locator('.astrid-hero-subtitle');
-  const role = (mode: string) => page.locator('.astrid-audience-switch [data-audience="' + mode + '"]');
+  await expect(page.locator('.astrid-audience-switch')).toBeHidden();
   const before = await title.boundingBox();
   await phrase.focus();
   await page.keyboard.press('Enter');
@@ -2987,39 +3053,30 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   await expect(phrase).toBeFocused();
   await expect(phrase).toHaveText('video editing');
   expect(await title.boundingBox()).toEqual(before);
-  await role('app').focus();
   await page.keyboard.press('Space');
   await expect(state).toHaveAttribute('data-audience', 'app');
-  await expect(role('app')).toBeFocused();
+  await expect(phrase).toBeFocused();
   await expect(phrase).toHaveText('agent-powered');
   await expect(state).not.toHaveAttribute('data-phone-fold', '');
   await expect(page.locator('.astrid-callout-outgoing')).toHaveCount(0);
-  await expect(role('app')).toBeFocused();
-  await expect(role('app')).toHaveAccessibleName('App');
-  await expect(role('agent')).toHaveAccessibleName('Agent');
 
-  // Moving focus ahead of a press must leave the visible selection on App.
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const unselected = await role('agent').evaluate((node) => getComputedStyle(node).backgroundColor);
-  await page.keyboard.press('Tab');
-  await expect(role('agent')).toBeFocused();
-  await expect(role('agent')).toHaveCSS('background-color', unselected);
-  await expect(role('agent')).toHaveCSS('outline-style', 'solid');
-  await expect(role('app')).toHaveAttribute('aria-pressed', 'true');
-  if (browserName === 'chromium') {
-    await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
-    await expect(role('app')).toHaveCSS('text-decoration-line', 'underline');
-    await expect(role('agent')).toHaveCSS('text-decoration-line', 'none');
-    await page.keyboard.press('Enter');
-    await expect(role('agent')).toHaveCSS('text-decoration-line', 'underline');
-    await expect(role('app')).toHaveCSS('text-decoration-line', 'none');
-  }
+  if (browserName === 'chromium') await page.emulateMedia({ forcedColors: 'active' });
+  const launcher = page.locator('.astrid-agent-launcher');
+  await launcher.focus();
+  await expect(launcher).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(state).toHaveAttribute('data-audience', 'agent');
+  const minimize = page.locator('.astrid-minimize');
+  await minimize.focus();
+  await expect(minimize).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(launcher).toBeFocused();
+  await expect(launcher.locator('span')).toHaveCount(0);
 
   // A wide, short phone moves the timeline inward. Leave enough room for
   // the launcher and aim at its outer edge before it becomes the reply.
   await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'none' });
-  await role('app').focus();
-  await page.keyboard.press('Enter');
   await page.setViewportSize({ width: 640, height: 360 });
   await expect(state).toHaveAttribute('data-audience', 'app');
   await expect
@@ -3192,6 +3249,8 @@ test('phone notes make room for both speakers and keep the close button under th
   await expect(tools).toBeFocused();
   await expect(tools).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Tab');
+  await expect(page.locator('article[data-callout="workflows"] .astrid-callout-link')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(control('workflows')).toBeFocused();
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -3242,7 +3301,7 @@ test('phone notes make room for both speakers and keep the close button under th
     const bottom = button.getBoundingClientRect().bottom;
     const chat = document.querySelector('.astrid-chat-surface')!;
     const start = chat.getBoundingClientRect().top;
-    document.querySelector<HTMLButtonElement>('.astrid-audience-switch [data-audience="app"]')!.click();
+    document.querySelector<HTMLButtonElement>('.astrid-minimize')!.click();
     // Read the first committed pose. A busy browser can already be
     // halfway to the launcher by the next animation frame.
     await Promise.resolve();

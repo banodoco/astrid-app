@@ -6,9 +6,9 @@
 }
 .j-nodes > img {
   position: absolute;
-  top: 15%;
-  left: 76%;
-  width: 20%;
+  top: 11%;
+  left: 72%;
+  width: 24%;
   height: 70%;
   object-fit: cover;
   border-radius: 6px;
@@ -35,11 +35,18 @@
   stroke-width: 1.6;
   fill: none;
 }
-.j-graph > svg path:nth-child(2) {
+.j-graph > svg > path:nth-child(2) {
   stroke: #edbeff;
 }
-.j-graph > svg path:nth-child(3) {
+.j-graph > svg > path:nth-child(3) {
   stroke: #8edbcf;
+}
+.j-decode-flow {
+  stroke: #fffae5;
+  stroke-linecap: round;
+  stroke-width: 3;
+  stroke-dasharray: 0.18 1;
+  visibility: hidden;
 }
 .j-nodes .j-backend {
   position: absolute;
@@ -118,10 +125,13 @@
   left: 38%;
   width: 24%;
 }
-.j-job {
-  font: 500 clamp(10px, min(4.8cqw, 10.2cqh), 16px)/1.36 var(--j-mono);
-  background: linear-gradient(120deg, #212441, #151328);
+.j-job,
+.j-manifest {
+  font: 500 clamp(9px, min(4.05cqw, 10.2cqh), 16px)/1.4 var(--j-mono);
   color: #eeeaff;
+}
+.j-job {
+  background: linear-gradient(120deg, #212441, #151328);
 }
 .j-job .j-backend {
   font-family: system-ui;
@@ -149,6 +159,9 @@
 .j-manifest b {
   color: #9ee6d7;
   font-weight: 500;
+}
+.j-input-line b {
+  display: inline-block;
 }
 .j-manifest em {
   color: #ffc687;
@@ -201,9 +214,15 @@
   width: 0.85em;
   height: 0.85em;
 }
+@container scene (width < 260px) {
+  .j-manifest {
+    letter-spacing: -0.035em;
+  }
+}
 @container scene (height < 110px) {
-  .j-job {
-    font-size: clamp(9px, 11cqh, 11px);
+  .j-job,
+  .j-manifest {
+    font-size: clamp(9px, min(4.05cqw, 11cqh), 11px);
     line-height: 1.22;
   }
 }
@@ -213,13 +232,15 @@
     display: none;
   }
   .j-job .j-backend {
-    top: 48%;
-    left: 1%;
+    top: 50%;
+    left: 5%;
+    translate: -50% -50%;
     transform: rotate(-90deg);
   }
   .j-manifest {
     top: 50%;
-    left: 20%;
+    left: 10%;
+    letter-spacing: min(0px, 2.36cqw - 1ch);
     line-height: 1.1;
   }
   .j-nodes {
@@ -241,8 +262,29 @@
     .j-runtime-running {
       animation: j-run-dots calc((var(--clip-start) - var(--job-open)) / 2) linear var(--job-open) 2;
     }
-    .j-manifest {
-      animation: j-write-job 570ms steps(5) calc(var(--j-job-start) + 470ms) backwards;
+    .j-manifest > div:not(.j-input-line),
+    .j-input-line span {
+      animation: j-write-job 130ms ease-out calc(var(--job-open) + 175ms) backwards;
+    }
+    .j-manifest > div:nth-child(2) {
+      animation-delay: calc(var(--job-open) + 285ms);
+    }
+    .j-input-line span {
+      animation-delay: calc(var(--job-open) + 395ms);
+    }
+    .j-manifest > div:nth-child(4) {
+      animation-delay: calc(var(--job-open) + 590ms);
+    }
+    .j-manifest > div:last-child {
+      animation-delay: calc(var(--job-open) + 685ms);
+    }
+    .j-input-line b {
+      animation: j-place-file 560ms var(--j-ease) var(--job-open) backwards;
+    }
+    @container scene (height < 82px) {
+      .j-input-line b {
+        animation: j-write-job 130ms ease-out calc(var(--job-open) + 395ms) backwards;
+      }
     }
     .j-nodes > img {
       animation: j-reframe-input 620ms var(--j-rise) calc(var(--j-job-start) + 120ms);
@@ -251,8 +293,12 @@
     .j-runtime-clip {
       animation: j-print-clip 340ms var(--j-rise) var(--clip-start) backwards;
     }
-    .j-graph > svg {
-      animation: j-trace-graph 565ms ease-out calc(var(--j-job-start) - 535ms);
+    .j-decode-flow path {
+      animation: j-trace-graph 235ms linear calc(var(--j-job-start) - 685ms);
+    }
+    .j-decode-flow path:last-child {
+      animation-delay: calc(var(--j-job-start) - 425ms);
+      animation-duration: 390ms;
     }
   }
   @keyframes j-pack-graph {
@@ -285,10 +331,19 @@
   }
   @keyframes j-write-job {
     from {
-      clip-path: inset(0 0 100% 0);
+      opacity: 0;
     }
-    to {
-      clip-path: inset(0 0 0 0);
+  }
+  /* The decoded file is the input value itself. Its centre sits 17
+     monospace characters into the middle line once the job opens. */
+  @keyframes j-place-file {
+    from {
+      translate: calc(79cqw - 17ch) 33cqh;
+      scale: 0.86;
+    }
+    70% {
+      color: #fffce7;
+      text-shadow: 0 0 10px #9ee6d7;
     }
   }
   @keyframes j-reframe-input {
@@ -310,9 +365,13 @@
     }
   }
   @keyframes j-trace-graph {
-    50% {
-      filter: brightness(1.7);
-      stroke-width: 3.2;
+    from {
+      visibility: visible;
+      stroke-dashoffset: 0.18;
+    }
+    to {
+      visibility: visible;
+      stroke-dashoffset: -1;
     }
   }
 }

@@ -172,6 +172,39 @@
   background: var(--astrid-selection);
   color: var(--astrid-selection-ink);
 }
+/* The pinned mobile note has its chapter controls beside the CTA.
+   The launcher and the inline phrase open the conversation there. */
+@media (max-width: 1099px) {
+  .astrid-audience-switch { display: none; }
+}
+.astrid-conversation-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: -6px;
+}
+.astrid-conversation-actions .astrid-resume { margin-right: 0; }
+.astrid-minimize {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin-block: -10px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  border: none;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+.astrid-minimize:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+.astrid-minimize:focus-visible { outline: 2px solid var(--astrid-accent); outline-offset: -3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-minimize svg { transition: translate 180ms ease-out; }
+  .astrid-minimize:is(:hover, :focus-visible) svg { translate: 0 2px; }
+}
 .astrid-audience-phrase {
   margin: 0;
   padding: 0;
@@ -197,8 +230,6 @@
 .astrid-landing-grid {
   width: min(100%, 1312px);
   margin: 0 auto;
-  /* No separate header: the brand and App/Agent toggle live in the hero column so the whole
-     editor fits a 14–16" laptop viewport without scrolling. */
   padding: 20px 0;
   /* Fill the viewport but keep the hero column exactly as tall as the stage, centred. */
   min-height: 100svh;
@@ -1701,7 +1732,7 @@
   .astrid-landing-grid {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     grid-template-areas:
-      "brand switch"
+      "brand brand"
       "title detail"
       "stage stage"
       "note note";
@@ -1714,7 +1745,6 @@
   }
   .astrid-hero-copy { display: contents; }
   .astrid-hero-copy .astrid-brand { grid-area: brand; align-self: center; margin: 0; }
-  .astrid-hero-copy .astrid-audience-switch { grid-area: switch; justify-self: end; align-self: center; margin: 0; }
   .astrid-hero-copy h1 { grid-area: title; max-width: 12ch; margin: 10px 0 0; font-size: clamp(52px, 7.2vw, 74px); }
   .astrid-hero-detail { grid-area: detail; max-width: none; padding-bottom: 4px; }
   .astrid-hero-subtitle { max-width: none; font-size: 17px; }
@@ -1765,7 +1795,7 @@
 
 /* Tablet and small-laptop widths (641–1099px), upright or on their side: one screen, never scrolled, like
    the phone. The brand and social links sit in a slim header, the stage takes all the height that is
-   left and is drawn as large as fits it, and the headline, sentence, App/Agent switch and call to action
+   left and is drawn as large as fits it, and the headline, sentence and call to action
    share a bar pinned to the bottom. The demo itself is the full one, with every card written out.
    Screens under 600px tall (a phone on its side) keep the scrolling stacked page instead: the full demo
    cannot be drawn legibly in what a pinned bar would leave them. */
@@ -1775,10 +1805,7 @@
     position: relative;
     height: 100%;
     min-height: 0;
-    /* The bar: headline over its sentence on the left; switch and call to action on the right, the
-       same size and shape, centred as one block against the text. */
     --astrid-bar-control: 48px;
-    --astrid-bar-gap: 10px;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
@@ -1806,7 +1833,7 @@
     pointer-events: none;
   }
   .astrid-hero-detail { display: contents; }
-  .astrid-hero-copy :is(h1, .astrid-hero-detail > *, .astrid-audience-switch) { position: relative; z-index: 1; }
+  .astrid-hero-copy :is(h1, .astrid-hero-detail > *) { position: relative; z-index: 1; }
   .astrid-hero-copy h1 {
     grid-area: title;
     align-self: end;
@@ -1820,9 +1847,6 @@
   .astrid-hero-emphasis { display: inline; }
   .astrid-hero-detail > :first-child { grid-area: sub; align-self: start; }
   .astrid-hero-subtitle { max-width: none; margin: 0; font-size: clamp(15px, 1.9vw, 17.5px); }
-  /* Both controls share the right-hand cell: equal heights, pushed apart from its centre line, so the
-     pair sits centred on the text however the headline wraps. */
-  .astrid-hero-copy .astrid-audience-switch,
   .astrid-hero-actions {
     grid-area: actions;
     align-self: center;
@@ -1831,20 +1855,6 @@
     max-width: none;
     margin-top: 20px;
   }
-  .astrid-hero-copy .astrid-audience-switch {
-    min-width: 0;
-    height: var(--astrid-bar-control);
-    margin-bottom: calc(var(--astrid-bar-control) + var(--astrid-bar-gap));
-    border-radius: 12px;
-  }
-  .astrid-audience-switch button { min-height: 0; height: 100%; }
-  /* Beside the orange call to action the switch goes quiet, as on the phone. */
-  .astrid-audience-switch {
-    --astrid-selection: var(--astrid-ink);
-    --astrid-selection-ink: var(--astrid-paper);
-    --astrid-selection-radius: 9px;
-  }
-  .astrid-hero-actions { margin-top: calc(20px + var(--astrid-bar-control) + var(--astrid-bar-gap)); }
   .astrid-button { min-height: var(--astrid-bar-control); border-radius: 12px; }
   .astrid-hero-note { grid-area: note; justify-self: end; margin: 0; padding: 0; }
   .astrid-hero-note .astrid-social-links { margin: 0 -8px 0 0; }
@@ -1876,12 +1886,12 @@
 @media (min-width: 641px) and (max-width: 1099px) and (min-height: 600px) and (min-aspect-ratio: 1/1) {
   .astrid-landing-grid {
     --astrid-bar-control: 46px;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "brand brand note"
-      "stage stage stage"
-      "title switch cta"
-      "sub switch cta";
+      "brand note"
+      "stage stage"
+      "title cta"
+      "sub cta";
     column-gap: 12px;
     row-gap: 4px;
     padding: 8px 0 16px;
@@ -1889,7 +1899,6 @@
   .astrid-landing-grid::after { margin-bottom: -16px; }
   .astrid-hero-copy h1 { padding-top: 14px; font-size: clamp(22px, 2.9vw, 30px); white-space: nowrap; }
   .astrid-hero-subtitle { font-size: 14px; line-height: 1.3; }
-  .astrid-hero-copy .astrid-audience-switch { grid-area: switch; width: clamp(150px, 17vw, 180px); margin: 14px 0 0 12px; }
   .astrid-hero-actions { grid-area: cta; width: clamp(180px, 23vw, 240px); margin-top: 14px; }
   .astrid-showcase { padding: 8px 36px 30px; }
 }
@@ -1900,7 +1909,7 @@
 }
 
 /* Phone (≤640px): the hero occupies the first screen. A slim header holds the brand and social links.
-   The demo fills the space above the headline, App/Agent switch and call to action.
+   The demo fills the space above the headline and call to action.
    The labels are one-line chips inside the demo's frame, above and
    below the composition; tapping one unfolds its body over the nearest panel, and each keeps its
    connector. Short screens tighten the footer and the demo rather than scrolling. */
@@ -1917,12 +1926,10 @@
     min-height: 0;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto minmax(0, 1fr) auto auto;
-    /* The social links ride in the header; the App/Agent switch sits in the footer's corner, under
-       the thumb. */
     grid-template-areas:
       "brand note"
       "stage stage"
-      "title switch"
+      "title title"
       "detail detail";
     align-items: start;
     align-content: stretch;
@@ -1943,23 +1950,15 @@
     backdrop-filter: blur(10px);
     pointer-events: none;
   }
-  .astrid-hero-copy :is(h1, .astrid-hero-detail, .astrid-audience-switch) { position: relative; z-index: 1; }
+  .astrid-hero-copy :is(h1, .astrid-hero-detail) { position: relative; z-index: 1; }
   .astrid-brand { min-height: 40px; gap: 8px; }
   .astrid-brand-name { font-size: 22px; }
-  /* Beside the orange call to action the switch goes quiet: the chosen side is marked in ink, so the
-     footer has one orange button, not two. */
-  /* Centred on the headline's two lines (its margin matches the headline's top padding). */
-  .astrid-hero-copy .astrid-audience-switch { align-self: center; min-width: 0; margin-top: 12px; }
-  .astrid-audience-switch button { min-height: 34px; padding-inline: 14px; }
-  .astrid-audience-switch { --astrid-selection: var(--astrid-ink); --astrid-selection-ink: var(--astrid-paper); }
   .astrid-hero-copy h1 {
     align-self: center;
     max-width: none;
     margin: 0;
     padding-top: 12px;
-    /* Leave room for both side gutters, the switch and its gap. Keep "its"
-       on the first line across the serif fallbacks on narrow phones. */
-    --astrid-phone-title-fit: max(20px, (100vw - 175px) / 7.25);
+    --astrid-phone-title-fit: (100vw - 32px) / 7.25;
     font-size: min(clamp(24px, 7.2vw, 30px), var(--astrid-phone-title-fit));
     text-wrap: balance;
     letter-spacing: -.05em;
@@ -2302,7 +2301,6 @@
    footer and slimmer panels, so the demo keeps its room and nothing scrolls. */
 @media (max-width: 640px) and (max-height: 700px) {
   .astrid-hero-copy h1 { padding-top: 9px; font-size: clamp(19px, 5.6vw, 22px); line-height: 1.15; }
-  .astrid-hero-copy .astrid-audience-switch { margin-top: 9px; }
   .astrid-hero-subtitle { font-size: 13px; }
   .astrid-mobile-hero-subtitles { margin: 4px 0 8px; }
   .astrid-button { min-height: 44px; }
@@ -2317,21 +2315,18 @@
   .astrid-hero-detail .astrid-mobile-hero-subtitles { margin: 3px 0 7px; }
   .astrid-hero-copy h1 { padding-bottom: 0; }
   .astrid-brand { min-height: 36px; }
-  .astrid-audience-switch button { min-height: 30px; }
   .astrid-showcase { padding: 4px 0 6px; }
   .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 13px; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
 }
 /* Tall screens have room to spare: give it to the headline, the chips and the panels. */
 @media (max-width: 640px) and (min-height: 780px) {
   .astrid-hero-copy h1 { padding-top: 16px; font-size: min(clamp(28px, 8.4vw, 36px), var(--astrid-phone-title-fit)); }
-  .astrid-hero-copy .astrid-audience-switch { margin-top: 16px; }
   .astrid-hero-subtitle { font-size: 15.5px; }
   .astrid-mobile-hero-subtitles { margin: 10px 0 16px; }
   .astrid-button { min-height: 52px; }
   .astrid-landing-grid { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   .astrid-landing-grid::after { margin-bottom: calc(-1 * max(16px, env(safe-area-inset-bottom))); }
   .astrid-brand { min-height: 44px; }
-  .astrid-audience-switch button { min-height: 38px; }
   .astrid-editor-stage { --astrid-phone-chip: 42px; --astrid-phone-gap: 24px; --astrid-phone-scale: .86; --astrid-phone-inset-ratio: .05; }
 
   .astrid-callout h2 { font-size: 13.5px; }
@@ -2702,12 +2697,11 @@
   }
 }
 
-/* Narrow phones: tighter chips and switch. */
+/* Narrow phones: tighter chips. */
 @media (max-width: 360px) {
   .astrid-editor-stage { --astrid-phone-chat-scale: .96; }
   .astrid-callout-toggle { padding: 0 7px 0 9px; gap: 4px; }
   .astrid-callout-toggle-icon { flex-basis: 14px; width: 14px; }
-  .astrid-audience-switch button { padding-inline: 12px; }
   .astrid-brand { gap: 5px; }
   .astrid-callout[data-callout="models"] { --astrid-callout-width: calc(100% - 24px - 56px); }
 }

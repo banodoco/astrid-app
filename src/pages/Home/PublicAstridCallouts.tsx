@@ -1,8 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
+import { ArrowDown } from 'lucide-react';
+import { useJourney, type Chapter } from './journey/JourneyContext';
+import { chapterIds } from './journey/journeyMotion';
+import { chapters } from './journey/journeyScript';
+import { followInPage } from './publicAstridLinks';
 import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
 import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 import { readPublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
+import { PublicAstridCalloutPreview } from './PublicAstridCalloutPreview';
+import './PublicAstridCallouts.css';
 import {
   PublicAstridCalloutLayout,
   CALLOUT_CURVE_HANDOFF_MS,
@@ -26,6 +33,7 @@ type CalloutSide = 'left' | 'right' | 'top' | 'bottom';
 
 interface CalloutDefinition {
   id: string;
+  chapter: Chapter;
   title: string;
   body: string;
   /** Selector resolved inside the editor stage. */
@@ -53,9 +61,9 @@ interface CalloutDefinition {
   phoneTarget?: string;
   /** Fraction along the card edge where the phone connector leaves. */
   phoneAnchor?: number;
-  /** A shorter title for the phone's one-line chip, which unfolds to show the body when tapped. */
+  /** Leave a separate touch target for the phone's disclosure button. */
   phoneTitle: string;
-  /** Body copy for the unfolded phone card, when the full sentence would cover the demo. */
+  /** Shorten an open note when it would cover a message on small phones. */
   phoneBody?: string;
 }
 
@@ -65,12 +73,14 @@ const PHONE_CLAMP_SELECTOR = '.astrid-chat-surface';
 const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'community',
+    chapter: 2,
     title: 'Shared knowledge',
-    body: 'Astrid can use tips shared by other editors.',
+    body: 'Build a beat finder other editors can reuse.',
     target: '.astrid-chat-surface',
     at: [0, 0.2],
     side: 'right',
-    phoneTitle: 'Open knowledge',
+    phoneTitle: 'Shared tools',
+    phoneBody: 'Build a beat finder to share.',
     // On phones: straight down onto the top edge of the conversation window, above Astrid's avatar.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface [data-conversation-presentation] > div:first-child',
@@ -78,13 +88,14 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'workflows',
+    chapter: 4,
     title: 'Reusable workflows',
-    body: 'Reuse a timing plan across edits, then adjust the cuts.',
+    body: 'Use Beat-sync to cut three shots to the beat.',
     target: '.astrid-chat-surface',
     at: [0, 0.68],
     side: 'right',
-    phoneTitle: 'Agent workflows',
-    phoneBody: 'Reuse a plan for tasks like timing an edit.',
+    phoneTitle: 'Sync cuts',
+    phoneBody: 'Cut on the beat with Beat-sync.',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface .justify-end > .rounded-2xl',
@@ -92,13 +103,14 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'tools',
+    chapter: 3,
     title: 'Open-source tools',
-    body: 'Use these tools or connect your own.',
+    body: 'Make stills in ComfyUI. Animate with Wan2GP.',
     target: '.astrid-chat-surface',
     at: [1, 0.42],
     side: 'left',
     phoneTitle: 'Open-source tools',
-    phoneBody: 'Use these or connect your own.',
+    phoneBody: 'Run Flux in ComfyUI.',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
     // the conversation and turns in to Astrid's reply as the footer tucks away.
     phoneSide: 'left',
@@ -133,13 +145,14 @@ function IntegrationLinks() {
 const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
+    chapter: 2,
     title: 'Live-code effects',
-    body: 'Describe an effect and watch Astrid build it.',
+    body: 'Make amber beads pulse to the beat.',
     // Target the whole card so the connector also works with no clip selected.
     target: '.astrid-inspector-surface',
     at: [0.5, 0.5],
     side: 'bottom',
-    phoneTitle: 'Live-code effects',
+    phoneTitle: 'Live effects',
     phoneSide: 'bottom',
     // On phones the inspector is a compact strip of tabs right under this chip: land inside the Effects
     // tab, in the middle of the clear space to the left of its label.
@@ -151,8 +164,9 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'timeline',
+    chapter: 4,
     title: 'Edit with Astrid',
-    body: 'Trim a shot by hand. Ask Astrid to close the gap.',
+    body: 'You trim a shot. Astrid closes the gap.',
     // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
     // connector holds still when the timeline is scrolled.
     target: '.astrid-timeline-surface',
@@ -163,14 +177,15 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     // the timeline's top edge, just inside its top right corner.
     phoneAt: [0.955, 0],
     side: 'top',
-    phoneTitle: 'Agent editing',
+    phoneTitle: 'Edit together',
     phoneSide: 'bottom',
     phoneAnchor: 0.93,
   },
   {
     id: 'models',
+    chapter: 3,
     title: 'Run models locally',
-    body: 'Astrid sets up the model and runs it on your machine.',
+    body: 'Render five lake views with Flux on your GPU.',
     target: '[data-astrid-agent-launcher]',
     at: [0.5, 0],
     // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets
@@ -183,6 +198,26 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     phoneSide: 'right',
   },
 ];
+
+function ChapterLink({ chapter, title }: { chapter: Chapter; title: string }) {
+  const { goToChapter } = useJourney();
+  return (
+    <h2>
+      <a
+        className="astrid-callout-link"
+        href={'#' + chapterIds[chapter - 2]}
+        aria-label={`${title}, chapter ${chapter}, ${chapters[chapter - 2].tag}`}
+        onClick={(event) => followInPage(event, goToChapter && (() => goToChapter(chapter, event.detail === 0)))}
+      >
+        <span>{title}</span>
+        <span className="astrid-callout-destination" aria-hidden="true">
+          <span>0{chapter}</span>
+          <ArrowDown size={14} />
+        </span>
+      </a>
+    </h2>
+  );
+}
 
 interface PointerTilt {
   current: { x: number; y: number };
@@ -426,7 +461,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   const moveRef = useRef<CalloutMove | null>(null);
   const settledCanonicalCurves = useRef<number[][]>([]);
   const settledCanonicalEpoch = useRef<number | undefined>(undefined);
-  // Phones show each card as a one-line chip; tapping one unfolds its body over the demo, one at a time.
+  // The phone's title is a direct chapter link. Only the separate + unfolds a note over the demo.
   const phone = usePhoneLayout();
   const bodyIdPrefix = useId();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -1110,18 +1145,19 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
               its subject: inheriting an outgoing grid-row transition gives another
               slot a temporary expanded destination and a snap at the end. */}
           <div key={callout.id} className="astrid-callout-content">
-            <h2>
+            <div className="astrid-callout-heading">
+              <ChapterLink title={callout.phoneTitle} chapter={callout.chapter} />
               <button
                 type="button"
                 className="astrid-callout-toggle"
+                aria-label={`Details about ${callout.phoneTitle}`}
                 aria-expanded={openId === callout.id}
                 aria-controls={`${bodyIdPrefix}${callout.id}`}
                 onClick={() => setOpenId(current => current === callout.id ? null : callout.id)}
               >
-                <span>{callout.phoneTitle}</span>
                 <span className="astrid-callout-toggle-icon" aria-hidden="true" />
               </button>
-            </h2>
+            </div>
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
                 {callout.id === 'tools' && <IntegrationLinks />}
@@ -1144,9 +1180,10 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           }}
         >
           <div className="astrid-callout-content">
-            <h2>{callout.title}</h2>
-            {callout.id === 'tools' && <IntegrationLinks />}
+            <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
+            <ChapterLink title={callout.title} chapter={callout.chapter} />
             <p>{callout.body}</p>
+            {callout.id === 'tools' && <IntegrationLinks />}
           </div>
         </article>
       ))}

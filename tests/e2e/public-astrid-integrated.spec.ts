@@ -116,7 +116,7 @@ test('A01/A02/A03/A10/A13 production entries and repeated retained-state history
     await page.getByRole('link', { name: 'Astrid home' }).click();
     await surface(page, 'home');
   }
-  await page.getByRole('button', { name: 'App', exact: true }).click();
+  await page.getByRole('button', { name: 'Switch to App' }).click();
   await expect(page.locator('main.astrid-public-site')).toHaveAttribute('data-audience', 'app');
   await shot(page, info, 'returned-app');
 });

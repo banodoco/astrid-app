@@ -203,7 +203,7 @@ test('iPad keeps the hero fitted and lets the journey scroll below it', async ({
         const geometry = await home.evaluate(node => ({
           height: innerHeight, y: scrollY, scrollHeight: document.documentElement.scrollHeight,
           hero: node.querySelector('.astrid-landing-grid')!.getBoundingClientRect().toJSON(), home: node.getBoundingClientRect().toJSON(),
-          controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions'].map(selector => {
+          controls: ['.astrid-brand', 'h1', '.astrid-hero-subtitle', '.astrid-hero-actions'].map(selector => {
             const box = node.querySelector(selector)!.getBoundingClientRect();
             return { selector, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
           }),

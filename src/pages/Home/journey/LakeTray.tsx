@@ -50,7 +50,7 @@ function RenderStatus({ step, complete, iteration }: RenderStatusProps) {
     <div className="j-render-status">
       <span className="j-render-engine">
         {clips ? <Cloud /> : <Cpu />}
-        {clips ? 'Cloud · Wan 2.2' : step ? 'Local GPU · Flux Fill' : 'Local GPU · Flux'}
+        {clips ? 'Cloud · Wan 2.2' : step ? 'Local · Center crop' : 'Local GPU · Flux'}
         {clips && <span>· Wan2GP</span>}
         {step === 0 && <span>· ComfyUI</span>}
       </span>
@@ -100,11 +100,13 @@ export function createLakeStills() {
 }
 
 export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof createLakeStills> }) {
+  // The reflection axis in each master, as a fraction of picture height.
+  // A center crop keeps that point in the same place in the portrait.
   const [shots] = useState(() =>
-    [1, 2, 3, 4, 5].map((n) => {
-      const id = 'lake-0' + n;
+    [0.58, 0.63, 0.56, 0.6, 0.57].map((waterline, i) => {
+      const id = 'lake-0' + (i + 1);
       const path = '/astrid/journey/' + id;
-      return { id, wide: still(path + '-wide.webp'), portrait: still(path + '.webp') };
+      return { id, waterline, wide: still(path + '-wide.webp'), portrait: still(path + '.webp') };
     }),
   );
   const [ambientClip, setClip] = useState(4);
@@ -116,6 +118,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
   const complete = d.step >= 2 ? d.readyStep - 2 : denoising ? developed : 5;
   const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
   const video = useRef<HTMLVideoElement>(null);
+  const duration = useRef<HTMLDivElement>(null);
   const rolling = d.step >= 2 && !d.reduced && d.settled;
   const queueNext = d.step >= 2 && d.step < 6;
   const playlist = useRef<ReturnType<typeof lakePlaylist> | null>(null);
@@ -178,14 +181,14 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
     <div className="j-tray" data-portrait={d.step > 0} data-framing={d.step === 1}>
       <div className="j-lakes" data-generating={denoising}>
         <div className="j-film">
-          {shots.map(({ id, wide, portrait }, i) => (
+          {shots.map(({ id, waterline, wide, portrait }, i) => (
             <div
               key={id}
               className="j-shot"
               data-shot={i + 1}
               data-denoising={denoising && i >= developed}
               data-landed={i + 3 <= d.readyStep}
-              style={{ '--i': i } as CSSProperties}
+              style={{ '--i': i, '--waterline': waterline * 100 + '%' } as CSSProperties}
             >
               <div className="j-frame">
                 <div className="j-image">
@@ -203,7 +206,12 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                       }}
                     >
                       {i === developed && (
-                        <LakeDiffusion seed={i + 1} paused={d.paused} iteration={iteration} />
+                        <LakeDiffusion
+                          seed={i + 1}
+                          waterline={waterline}
+                          paused={d.paused}
+                          iteration={iteration}
+                        />
                       )}
                     </i>
                   )}
@@ -217,9 +225,17 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                         onPlaying={(event) => {
                           event.currentTarget.dataset.rolling = '';
                         }}
+                        onTimeUpdate={({ currentTarget: player }) => {
+                          // Follow the film, including stalls and the partial
+                          // first plays while each Source print is travelling.
+                          if (player === video.current && player.duration > 0) {
+                            const played = player.currentTime / player.duration;
+                            duration.current?.style.setProperty('--played', String(played));
+                          }
+                        }}
                         onError={() => setFailed((list) => [...new Set([...list, i])])}
                       />
-                      <div className="j-shot-duration" aria-hidden="true">
+                      <div ref={duration} className="j-shot-duration" aria-hidden="true">
                         <Play fill="currentColor" />
                         0:05
                       </div>

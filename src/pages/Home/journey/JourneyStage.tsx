@@ -13,6 +13,7 @@ import {
 import type { Director } from './useJourneyDirector';
 import { EditActor } from './EditActor';
 import { createLakeStills, LakeTray } from './LakeTray';
+import { useSourceHandoff } from './useExampleHandoff';
 
 const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: boolean }) {
   const bars = waveformPath({
@@ -29,6 +30,7 @@ const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: b
       preserveAspectRatio={matchTrack ? 'none' : undefined}
       aria-hidden="true"
     >
+      {matchTrack && <path className="j-original-level" d={bars} stroke="currentColor" strokeWidth="1.7" />}
       <path className="j-bars" d={bars} stroke="currentColor" strokeWidth="1.7" />
       {JOURNEY_DOWNBEATS.map((sec, i) => (
         <g
@@ -72,7 +74,7 @@ function editNote(step: number, shown: number) {
     case 4:
       return {
         icon: MousePointer2,
-        text: `You · Lowered music to ${Math.round(mixAt(shown).volume * 100)}%`,
+        text: `You · Music 100% → ${Math.round(mixAt(shown).volume * 100)}%`,
       };
     case 5:
       return {
@@ -83,8 +85,8 @@ function editNote(step: number, shown: number) {
     case 6:
       return {
         icon: MousePointer2,
-        text: `Beat-sync · ${last} s → You · ${SCORE_SECONDS} s`,
-        desktop: `You · Held the last shot past the beat to ${SCORE_SECONDS} s`,
+        text: `Beat · ${last} s → You · ${SCORE_SECONDS} s · Let it ring`,
+        desktop: `You · Held the shot to ${SCORE_SECONDS} s as the last note faded`,
       };
     default:
       return {
@@ -142,6 +144,7 @@ function Edit({ d }: { d: Director }) {
         </strong>
         <div className="j-edit-score">
           <Waveform matchTrack />
+          {step === 6 && <div className="j-note-decay" />}
           {JOURNEY_DOWNBEATS.map((beat, i) => (
             <span
               key={beat}
@@ -196,6 +199,17 @@ const Illustration = memo(function Illustration({ d, still, leaving = false }: I
   );
 });
 
+function SourceHandoff({ landed }: { landed: number }) {
+  const carrier = useSourceHandoff(landed);
+  return (
+    <div className="j-source-prints" ref={carrier} aria-hidden="true">
+      {Array.from({ length: 5 - landed }, (_, i) => (
+        <i key={i} />
+      ))}
+    </div>
+  );
+}
+
 export const JourneyStage = memo(function JourneyStage({ director: d }: { director: Director }) {
   const [last, remember] = useState<Director>();
   const [still] = useState(createLakeStills);
@@ -204,21 +218,29 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
   // illustration off the page and can return with the same actors.
   const scene = Math.min(4, d.section);
   const outgoing = animate && last?.section !== scene ? last : undefined;
+  const splice =
+    outgoing?.section === 3 && scene === 4
+      ? 'edit'
+      : outgoing?.section === 4 && scene === 3
+        ? 'generate'
+        : undefined;
+  const settled = !outgoing && animate && d.settled && d.section !== 5 ? d : undefined;
   useEffect(() => {
     if (!outgoing) {
       // A quick flick must never resurrect an example that didn't settle.
-      remember(animate && d.settled && d.section !== 5 ? d : undefined);
+      remember(settled);
       return;
     }
     // Allow the last plate to close. Reversing before then reuses that
     // element, so CSS can turn it around at its current position.
     const timer = window.setTimeout(() => remember(undefined), 720);
     return () => clearTimeout(timer);
-  }, [d, animate, outgoing]);
+  }, [settled, outgoing]);
   return (
-    <div className="j-stage" aria-hidden={d.section !== 2}>
+    <div className="j-stage" aria-hidden={d.section !== 2} data-splice={splice}>
       {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving />}
       {d.section !== 1 && <Illustration key={scene} d={d} still={still} />}
+      {splice === 'edit' && outgoing && <SourceHandoff landed={Math.max(0, outgoing.readyStep - 2)} />}
     </div>
   );
 });

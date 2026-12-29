@@ -96,6 +96,141 @@
     scale: var(--fold, 1);
     clip-path: var(--shut);
   }
+
+  /* The two tools occupy exactly the same desktop plate. Keep the score
+     under the prints. The playhead peels them back in Source order, then
+     runs the very same cut backwards on a return to Generate. */
+  @media (min-width: 1100px) {
+    .j-stage[data-splice] {
+      --splice: 655ms cubic-bezier(0.35, 0.06, 0.48, 0.98) both;
+    }
+    .j-stage[data-splice='generate'] {
+      --splice-direction: reverse;
+    }
+    .j-stage[data-splice] .j-illustration[data-leaving] :is(.j-rhythm, .j-lakes) {
+      transition: --j-phase var(--j-duration) steps(4);
+      translate: none;
+      scale: none;
+      clip-path: none;
+    }
+    .astrid-public-site .j-stage[data-splice] .j-illustration .j-lakes {
+      z-index: 1;
+      background-color: var(--astrid-panel);
+      box-shadow: none;
+      animation: j-splice var(--splice) var(--splice-direction, normal);
+    }
+    .j-stage[data-splice] .j-lakes::after {
+      content: '';
+      position: absolute;
+      inset: -1px;
+      background: var(--j-orange);
+      animation: j-splice-head var(--splice) var(--splice-direction, normal);
+    }
+    .j-stage[data-splice] .j-edit-score .j-wave {
+      animation: j-splice-wave var(--splice) var(--splice-direction, normal);
+    }
+    @keyframes j-splice {
+      from {
+        clip-path: inset(0);
+      }
+      to {
+        clip-path: inset(0 0 0 100%);
+      }
+    }
+    @keyframes j-splice-head {
+      from {
+        clip-path: inset(0 calc(100% - 2px) 0 0);
+      }
+      to {
+        clip-path: inset(0 -2px 0 0);
+      }
+    }
+    @keyframes j-splice-wave {
+      from {
+        transform: scaleY(0.08);
+      }
+      to {
+        transform: scaleY(1);
+      }
+    }
+  }
+
+  /* On a phone the music is in the real timeline. Its top moves from
+     53% to 14.1% of the stage. Withdraw the strip above that rising edge
+     and let the project name take over its top margin. */
+  @media (max-width: 1099px) {
+    .j-stage[data-splice] .j-tray .j-lakes {
+      --dock: 0 -5%;
+      --fold: 1;
+      --shut: inset(0 0 100% round 14px);
+      --j-open: 960ms;
+      --wait: 305ms;
+    }
+    .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-lakes {
+      --move: 620ms cubic-bezier(0.42, 0, 0.54, 0.89) 55ms;
+    }
+    .j-stage[data-splice] .j-edit .j-project {
+      --dock: 0 10px;
+      --wait: 570ms;
+    }
+  }
+  /* The five real timeline cells stay mounted. Already delivered prints
+     come back to full exposure in order. New ones open under their print. */
+  .astrid-timeline-surface [data-source-arrival] {
+    animation: j-source-select 295ms ease-out var(--arrival);
+  }
+  .astrid-timeline-surface [data-source-arrival='new'] {
+    animation:
+      j-source-select 235ms ease-out var(--arrival),
+      j-source-wait var(--arrival) step-end;
+  }
+  @keyframes j-source-wait {
+    from {
+      visibility: hidden;
+    }
+  }
+  @keyframes j-source-select {
+    0%,
+    45% {
+      opacity: 1;
+      outline: 2px solid var(--j-orange);
+      outline-offset: -2px;
+    }
+  }
+  .j-source-prints {
+    position: absolute;
+    inset: 0;
+    transform-origin: top left;
+    z-index: 4;
+    visibility: hidden;
+  }
+  .j-source-prints[data-ready] i {
+    position: absolute;
+    top: var(--drop-top);
+    left: var(--drop-left);
+    width: var(--drop-width);
+    height: var(--drop-height);
+    animation:
+      j-toss var(--flight) cubic-bezier(0.26, 0, 0.18, 1) var(--launch) backwards,
+      j-drop var(--flight) cubic-bezier(0.35, 0, 0.24, 1) var(--launch) backwards;
+  }
+  @media (min-width: 1100px) {
+    .j-source-prints[data-ready] i {
+      animation-name: j-toss-clear, j-drop;
+    }
+  }
+  .j-source-prints[data-ready] i::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      var(--j-shot) center / cover no-repeat,
+      var(--j-lake-preview) center / cover no-repeat;
+    animation: j-unfold var(--flight) ease-in-out var(--launch) backwards;
+  }
+  .j-stage:has(.j-source-prints[data-ready]) .j-shot[data-landed='false'] .j-image {
+    visibility: hidden;
+  }
   .j-shot-mink {
     animation: j-peek 260ms var(--j-rise) 90ms backwards;
   }

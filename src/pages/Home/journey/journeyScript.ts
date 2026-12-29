@@ -29,15 +29,15 @@ export const layers = [
   {
     name: 'Runtime',
     tool: 'Image to video',
-    source: 'ComfyUI · Lake still',
-    result: 'Wan2GP · 5s on your GPU',
+    source: 'ComfyUI · First frame',
+    result: '120 frames · 24 fps · Local GPU',
     icon: Cpu,
     pending: 'Animating the lake',
   },
   {
     name: 'Agent',
     tool: 'Beat-sync',
-    source: 'Light study · Audio track',
+    source: 'Scanning for downbeats',
     result: 'Beat-sync saved to Tools',
     icon: AudioLines,
     pending: 'Finding downbeats',
@@ -45,7 +45,7 @@ export const layers = [
   {
     name: 'Timeline',
     tool: 'Beat markers',
-    source: 'Beat-sync · 28 seconds',
+    source: 'Beat-sync · 3 downbeats',
     result: '3 markers · Cuts unchanged',
     icon: Clapperboard,
     pending: 'Placing markers',
@@ -61,7 +61,7 @@ export const layers = [
   {
     name: 'Preview',
     tool: 'Amber orbit',
-    source: 'Lake clip · Beat-sync',
+    source: 'Beat markers → Bead size',
     result: 'Orbit pulses on each beat',
     icon: Aperture,
     pending: 'Rendering the orbit',
@@ -71,20 +71,20 @@ const { sourceSeconds, speed } = MIDDLE_RETIME;
 export const conversations = {
   2: [
     ['Animate this lake with Wan2GP.', 'Here’s a five-second clip.', 'Runtime'],
-    ['Build me a beat-sync tool.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
+    ['Build a tool to find downbeats.', 'Saved Beat-sync. It found beats at 7, 19 and 27s.', 'Agent'],
     ['Mark those beats on my timeline.', 'I added three markers to the edit.', 'Timeline'],
     ['Show the shots and beats in 3D.', 'I added a 3D timeline to Panels.', 'Panels'],
     ['Pulse amber beads over the lake.', 'The orbit follows your three markers in Preview.', 'Preview'],
   ],
   3: [
     [
-      'Use Flux on my GPU for five dawn shots of the lake.',
+      'Use Flux on my GPU for five views of the lake at dawn. Low mist, warm light.',
       'Here are five wide shots.',
       'Local · Flux · ComfyUI',
     ],
-    ['Make them vertical.', 'Reframed to 9:16.', 'Local · Flux Fill'],
+    ['Make them vertical. Keep the waterline in place.', 'Reframed to 9:16.', 'Local · Center crop'],
     [
-      'Animate these five lake shots in the cloud with Wan.',
+      'Use Wan in the cloud. Let the water ripple for 5s in each shot.',
       'Five 9:16 clips added to Source.',
       'Cloud · Wan · Wan2GP',
     ],
@@ -96,13 +96,13 @@ export const conversations = {
       'arrange · 3 clips',
     ],
     [
-      'Use Beat-sync on the three Light study clips.',
+      'Use Beat-sync to cut all three shots on the beat.',
       'Done. Every cut lands on a beat.',
       'beat-sync · 3 downbeats',
     ],
     [
-      'Slow the middle shot. Crossfade into the last one.',
-      `I stretched ${sourceSeconds}s of footage to ${sourceSeconds / speed}s.`,
+      'Slow the shapes as they meet. Dissolve into the last shot.',
+      `I stretched ${sourceSeconds}s of footage to ${sourceSeconds / speed}s. The shots overlap for ${mixAt(5).fade}s.`,
       `${speed}× · ${mixAt(5).fade}s crossfade`,
     ],
   ],

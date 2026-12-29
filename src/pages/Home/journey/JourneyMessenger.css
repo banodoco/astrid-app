@@ -139,6 +139,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 .j-chat-avatar {
+  position: relative;
   height: var(--chat-head);
   width: var(--chat-head);
   flex: none;
@@ -532,6 +533,67 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* Face the work while the reply is pending. The same three dots as
+     the open thread fit above the nose, clear of the count and the rim. */
+  .j-chat-avatar[data-working] img {
+    transform: scaleX(-1);
+  }
+  .j-chat-avatar .j-pulse {
+    position: absolute;
+    top: 19%;
+    left: 25%;
+    margin: 0;
+    gap: 2px;
+    color: var(--j-receipt);
+    pointer-events: none;
+  }
+  /* Turn through the editor mink's seated pose, then look back at the
+     count. Only the sprite moves, leaving the focus ring and target fixed. */
+  .j-chat-avatar[data-received] img {
+    animation: j-look-back 620ms step-end;
+  }
+  .j-chat-avatar[data-received]::after {
+    content: '';
+    position: absolute;
+    inset: 0 2px 0 -2px;
+    scale: 1.16;
+    background: url(/astrid-mink-front.png) center / contain no-repeat;
+    image-rendering: pixelated;
+    opacity: 0;
+    pointer-events: none;
+    animation: j-mink-nod 620ms step-end;
+  }
+  .j-inbox[data-paused] .j-chat-avatar :is(img, i),
+  .j-inbox[data-paused] .j-chat-avatar::after {
+    animation-play-state: paused;
+  }
+  @keyframes j-look-back {
+    from {
+      opacity: 0;
+    }
+    86% {
+      opacity: 1;
+    }
+  }
+  @keyframes j-mink-nod {
+    from {
+      opacity: 1;
+    }
+    12% {
+      translate: 0 -2px;
+    }
+    40% {
+      translate: 0 1px;
+      background-image: url(/astrid-mink-focus.png);
+    }
+    56% {
+      translate: 0 0;
+      background-image: url(/astrid-mink-front.png);
+    }
+    86% {
+      opacity: 0;
+    }
+  }
   .j-messenger {
     transition: visibility 0s;
   }

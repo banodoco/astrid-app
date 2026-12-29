@@ -18,6 +18,8 @@ import {
 import { setJourneySky } from './journeySky';
 import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
 
+type CardDestination = { chapter: Chapter; keyboard: boolean };
+
 // Only a timed advance starts a delivery animation for the next shot.
 type Frame = { step: number; delivering?: boolean };
 function changeFrame(frame: Frame, action: number | { advance: Chapter } | 'received'): Frame {
@@ -91,7 +93,7 @@ export function useJourneyDirector(
   // can restart the example without overriding the visitor’s choice.
   const [sends, setSends] = useState(0);
   const current = useRef<Section>(1);
-  const chapterMove = useRef<(direction: -1 | 1) => void>();
+  const chapterMove = useRef<(to: Section, preview?: CardDestination) => void>();
   // Backtracking should show the tool and the cut the visitor actually
   // saw. Jumping straight to a final frame could also invent an unread
   // reply about a different tool while they were scrolling up.
@@ -132,6 +134,7 @@ export function useJourneyDirector(
     let dirty = false;
     let resizing = false;
     let landing: { section: Section; retries: number; oldTarget: Element | null } | undefined;
+    let preview: CardDestination | undefined;
     const page = root.current;
     let clearRequest: (() => void) | undefined;
     let stoppedRequest: typeof pendingRequest.current;
@@ -175,9 +178,15 @@ export function useJourneyDirector(
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = window.innerWidth < 1100;
       page.toggleAttribute('data-brand-pinned', !phone && y >= pinAt);
-      const next =
+      const visible =
         landing?.section ??
         sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap);
+      // A card can skip two chapters. Let the column scroll normally, but
+      // only start the requested example and its conversation on the right.
+      if (resized || travel < -1) preview = undefined;
+      const card = preview;
+      const next = card && visible !== 1 ? card.chapter : visible;
+      if (card?.chapter === visible) preview = undefined;
       // Desktop copy can still be in sight while the editor has moved on.
       const hideIntro = phone && next !== 1;
       if (intro && intro.inert !== hideIntro) intro.inert = hideIntro;
@@ -243,7 +252,7 @@ export function useJourneyDirector(
       page.dataset.journeyFrom = String(current.current);
       page.dataset.journeyDirection = next < current.current ? 'up' : 'down';
       const turnPage = sharesEdit(current.current, next);
-      const visit = next === 1 || next === 5 || opening ? undefined : visits.current[next];
+      const visit = next === 1 || next === 5 || opening || card ? undefined : visits.current[next];
       current.current = next;
       function enter() {
         setSection(next);
@@ -254,7 +263,14 @@ export function useJourneyDirector(
           const animate = next !== 1 && next !== 5 && !reduced && !pausedRef.current;
           const start = animate && (visit?.playing ?? true);
           const frozen = next === 2 ? 0 : lastStep[next];
-          if (visit && (!visit.playing || animate)) setStep(visit.step);
+          if (card && next === card.chapter) {
+            const agent = page.dataset.audience === 'agent';
+            // App shows the amber orbit and the first trim. Agent shows
+            // the Beat-sync tool and its cuts. Both introduce the lake.
+            if (next === 2) setStep(agent ? 1 : 4);
+            if (next === 3) setStep(0);
+            if (next === 4) setStep(agent ? 3 : start ? 0 : 2);
+          } else if (visit && (!visit.playing || animate)) setStep(visit.step);
           else setStep(start || opening ? 0 : frozen);
           settle(false);
           play(start);
@@ -265,15 +281,15 @@ export function useJourneyDirector(
       // frame, or the browser can repaint the old editor in the new colors.
       // On the way home, change the phone's held request and direction
       // together so its entrance doesn't restart for one frame.
-      if (directed || betweenChapters || foldingBack || request || returnFocus) flushSync(enter);
+      if (directed || card || betweenChapters || foldingBack || request || returnFocus) flushSync(enter);
       else enter();
+      if (card?.keyboard && next === card.chapter)
+        sections[next - 2].querySelector('h2')?.focus({ preventScroll: true });
       if (returnFocus) {
         const owner =
           page.dataset.audience === 'app'
             ? '.astrid-agent-launcher'
-            : window.innerWidth <= 640
-              ? '.astrid-next'
-              : '.astrid-audience-switch [aria-pressed="true"]';
+            : '.astrid-minimize';
         page.querySelector<HTMLElement>(owner)?.focus({ preventScroll: true });
       }
       if (request) clearRequest = deliverRequest(page, request, reduced);
@@ -372,6 +388,8 @@ export function useJourneyDirector(
     }
     function interruptLanding() {
       landing = undefined;
+      if (preview) queue();
+      preview = undefined;
     }
     function interruptRequest() {
       interruptLanding();
@@ -382,6 +400,7 @@ export function useJourneyDirector(
         pendingRequest.current = undefined;
     }
     function finishScroll() {
+      if (preview && current.current === preview.chapter) interruptLanding();
       if (!heroOverflow || reduced || typeof pendingRequest.current !== 'function') return;
       // The final scroll and scrollend can arrive in the same frame.
       // Let read() decide whether the request reached the editor.
@@ -402,6 +421,15 @@ export function useJourneyDirector(
       if (event?.oldURL && new URL(event.oldURL).pathname === '/vision') return;
       if (event?.newURL && event.newURL !== location.href) return;
       interruptLanding();
+      if (event && window.innerWidth >= 1100 && (!location.hash || location.hash === '#tour-start')) {
+        // Back can interrupt a card's native smooth scroll with one last
+        // compositor delta queued. Recheck the origin on the next paint.
+        // As with every other landing, fresh user input cancels the check.
+        landing = { section: 1, retries: 2, oldTarget: null };
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        queue();
+        return;
+      }
       if (!location.hash) {
         if (event) window.scrollTo({ top: 0, behavior: 'instant' });
         return;
@@ -439,10 +467,8 @@ export function useJourneyDirector(
       }
       queue();
     }
-    chapterMove.current = (direction) => {
+    chapterMove.current = (to, card) => {
       const from = Math.min(4, current.current);
-      const to = (from + direction) as Section;
-      if (to < 1) return;
       // Swipes can leave the destination in the URL. Give Back the actual
       // departure, preserving a clean opening URL and its history state.
       const origin = from === 1 ? '#tour-start' : '#' + chapterIds[from - 2];
@@ -458,6 +484,16 @@ export function useJourneyDirector(
         if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
       }
       pendingRequest.current = undefined;
+      preview = card;
+      if (card && window.innerWidth >= 1100) {
+        landing = undefined;
+        const target = sections[to - 2];
+        const box = (target.querySelector('.j-note') ?? target).getBoundingClientRect();
+        const top = window.scrollY + box.top + (box.height - window.innerHeight) / 2;
+        window.scrollTo({ top, behavior: reduced ? 'instant' : 'smooth' });
+        queue();
+        return;
+      }
       if (to === 5 && !reduced) {
         landing = undefined;
         revealFinale();
@@ -773,8 +809,12 @@ export function useJourneyDirector(
 
     return {
       focusChapter,
+      goToChapter(chapter: Chapter, keyboard = false) {
+        chapterMove.current?.(chapter, { chapter, keyboard });
+      },
       moveChapter(direction: -1 | 1) {
-        chapterMove.current?.(direction);
+        const next = Math.min(4, current.current) + direction;
+        if (next >= 1) chapterMove.current?.(next as Section);
       },
       prepareRequest(link: HTMLAnchorElement, keyboard: boolean) {
         // A swipe home can leave #extend in the address bar. Record this

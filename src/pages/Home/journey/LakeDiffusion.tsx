@@ -10,7 +10,7 @@ function ramp(t: number, from: number, to: number) {
   return x * x * (3 - 2 * x);
 }
 
-function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: number) {
+function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: number, waterline: number) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const frame = ctx.createImageData(width, height);
@@ -42,14 +42,9 @@ function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: numbe
   const shapes = detail(18, 10);
   const ridges = detail(58, 33);
   const lake = detail(width, height);
+  const shore = Math.round(height * waterline);
 
   return (t: number) => {
-    const contours = ramp(t, 0.22, 0.64);
-    const edges = ramp(t, 0.51, 0.91);
-    const drift = 1 - ramp(t, 0.08, 0.69);
-    const scatter = 1 - ramp(t, 0.22, 0.92);
-    const wind = Math.cos(8 * t) * drift;
-    const turn = Math.sin(8 * t) * drift;
     // Shift through green samples only. Crossing into the alpha
     // channel would brighten the whole image every fourth frame.
     const shimmer = Math.floor(t * 24) * 157 * 4 + 1;
@@ -57,18 +52,32 @@ function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: numbe
     const pixels = frame.data;
     let i = 0;
     for (let y = 0; y < height; y++) {
+      // Resolve the ridge first, then its reflection out from the bank.
+      // Mirror only the coarse noise. The ripple texture and all image
+      // samples still belong to the actual water in this shot.
+      const water = y >= shore;
+      const reflected = water ? (2 * (shore - y) - 1) * width * 4 : 0;
+      const delay = 0.24 * ramp(y, shore - 2, height - 1);
+      const phase = Math.max(0, (t - delay) / (1 - delay));
+      const contours = ramp(phase, 0.22, 0.64);
+      const edges = ramp(phase, 0.51, 0.91);
+      const drift = 1 - ramp(phase, 0.08, 0.69);
+      const scatter = 1 - ramp(phase, 0.22, 0.92);
+      const wind = Math.cos(8 * phase) * drift;
+      const turn = Math.sin(8 * phase) * drift;
       for (let x = 0; x < width; x++, i += 4) {
-        const a = clouds[i] - 128;
-        const b = clouds[i + 1] - 128;
+        const patch = i + reflected;
+        const a = clouds[patch] - 128;
+        const b = clouds[patch + 1] - 128;
         // Let separate patches of the scene resolve at different times.
         // The large, shifting shadows settle before the fine grain does.
-        const depth = clouds[i + 2] - 128;
-        const exposure = ramp(t + depth * 0.001, 0.04, 0.46);
+        const depth = clouds[patch + 2] - 128;
+        const exposure = ramp(phase + depth * 0.001, 0.04, 0.46);
         const tint = (a * wind + b * turn) * 0.72;
         const dx = a * 0.1 * drift + b * 0.05 * wind + (texture[i] - 128) * 0.035 * scatter;
         const dy = b * 0.075 * drift - a * 0.035 * wind + (texture[i + 1] - 128) * 0.03 * scatter;
         const sx = Math.max(0, Math.min(width - 1, Math.round(x + dx)));
-        const sy = Math.max(0, Math.min(height - 1, Math.round(y + dy)));
+        const sy = Math.max(0, Math.min(height - 1, Math.round(y + (water ? -dy : dy))));
         const sample = 4 * (sy * width + sx);
         const dust = (grain[i] - 128) * 0.32 + (grain[(i + shimmer) % grain.length] - 128) * 0.15;
         const light = (texture[i + 2] - 128) * 0.48 + dust;
@@ -88,11 +97,12 @@ function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: numbe
 
 type Props = {
   seed: number;
+  waterline: number;
   paused: boolean;
   iteration: RefObject<HTMLElement>;
 };
 
-export function LakeDiffusion({ seed, paused, iteration }: Props) {
+export function LakeDiffusion({ seed, waterline, paused, iteration }: Props) {
   const preview = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = preview.current;
@@ -121,7 +131,7 @@ export function LakeDiffusion({ seed, paused, iteration }: Props) {
         if (step === 100) return;
         if (step && image.naturalWidth && !canvas.hidden) {
           try {
-            draw ??= sampler(canvas, image, seed);
+            draw ??= sampler(canvas, image, seed, waterline);
             draw?.(step / 100);
           } catch {
             // A blocked canvas read leaves the CSS grain and inline poster.
@@ -133,6 +143,6 @@ export function LakeDiffusion({ seed, paused, iteration }: Props) {
     };
     paint();
     return () => cancelAnimationFrame(frame);
-  }, [seed, paused, iteration]);
+  }, [seed, waterline, paused, iteration]);
   return <canvas aria-hidden="true" ref={preview} width={width} height={height} />;
 }

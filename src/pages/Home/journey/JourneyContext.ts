@@ -7,6 +7,7 @@ export interface JourneyFrame {
   step: number;
   paused: boolean;
   reduced: boolean;
+  goToChapter?: (chapter: Chapter, keyboard?: boolean) => void;
   prepareRequest?: (link: HTMLAnchorElement, keyboard: boolean) => void;
 }
 

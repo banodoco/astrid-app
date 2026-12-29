@@ -20,6 +20,7 @@ export function LakeDelivery({ landed, reduced }: Props) {
     const observer = new MutationObserver(deliver);
     function release() {
       observer.disconnect();
+      shot?.removeAttribute('data-journey-sending');
       receiving?.removeAttribute('data-journey-incoming');
       host?.removeAttribute('data-ready');
       window.removeEventListener('resize', release);
@@ -64,6 +65,9 @@ export function LakeDelivery({ landed, reduced }: Props) {
       host.style.setProperty('--drop-scale', String(scale));
       host.style.setProperty('--drop-tilt', Math.sign(values.x) * -3 + 'deg');
       receiving = slot;
+      // The next movie may already be playing. Release the measured
+      // portrait only when its matching cell is ready for the print.
+      shot.setAttribute('data-journey-sending', '');
       slot.setAttribute('data-journey-incoming', '');
       host.dataset.ready = 'true';
     }

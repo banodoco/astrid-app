@@ -167,7 +167,7 @@ export const JourneyStory = memo(function JourneyStory({
             <span>
               <img src="/astrid-mink-provisional.webp" alt="" />
             </span>
-            Astrid
+            <span className="j-home-word">Astrid</span>
           </span>
         </a>
         {([2, 3, 4] as const).map((chapter) => {
@@ -271,7 +271,9 @@ export const JourneyFinale = memo(function JourneyFinale({
           </a>
         </div>
       </div>
-      <div className="j-lookup" aria-hidden="true" />
+      <div className="j-lookup" aria-hidden="true">
+        <span className="j-star" />
+      </div>
     </section>
   );
 });

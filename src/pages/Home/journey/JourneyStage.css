@@ -127,7 +127,7 @@
     transform: translateX(280px);
   }
 }
-[data-edit='3'] .j-beat {
+[data-edit='3'] :is(.j-beat, .j-edit-score span, .j-blade) {
   --hit: calc(200ms + var(--i) * 500ms);
 }
 @keyframes j-scan {
@@ -240,11 +240,11 @@
   transition: clip-path 1.1s var(--j-ease) calc(0.12s + var(--i) * 0.075s);
 }
 .j-image video {
-  clip-path: inset(56% 0 44%);
+  opacity: 0;
 }
 .j-image video[data-rolling] {
-  clip-path: inset(0);
-  transition: clip-path 240ms var(--j-rise);
+  opacity: 1;
+  transition: opacity 180ms ease-out;
 }
 [data-portrait='true'] .j-image {
   width: min(100cqw, 56.25cqh);
@@ -258,7 +258,7 @@
   position: absolute;
   inset: 4px;
   border: 1px solid #fff9eede;
-  visibility: hidden;
+  opacity: 0;
   mask:
     linear-gradient(to right, #000 20%, transparent 20% 80%, #000 80%),
     linear-gradient(to bottom, #000 12%, transparent 12% 88%, #000 88%);
@@ -266,18 +266,17 @@
   animation: j-frame 1.23s var(--j-ease) calc(var(--i) * 0.075s);
 }
 @keyframes j-frame {
-  0%,
-  100% {
-    visibility: visible;
-    scale: 1.6;
+  from {
+    scale: 1.18 1;
   }
-  18%,
-  78% {
-    visibility: visible;
+  12%,
+  82% {
+    opacity: 1;
     scale: 1;
   }
 }
 .j-delivery {
+  --flight: 440ms;
   position: absolute;
   clip-path: inset(var(--drop-lip, 0px) 0 0);
   inset: 0;
@@ -304,11 +303,11 @@
 }
 .j-delivery[data-ready='true'] i {
   animation:
-    j-toss 440ms cubic-bezier(0.26, 0, 0.18, 1),
-    j-drop 440ms cubic-bezier(0.35, 0, 0.24, 1);
+    j-toss var(--flight) cubic-bezier(0.26, 0, 0.18, 1),
+    j-drop var(--flight) cubic-bezier(0.35, 0, 0.24, 1);
 }
 .j-delivery[data-ready='true'] i::before {
-  animation: j-unfold 440ms ease-in-out;
+  animation: j-unfold var(--flight) ease-in-out;
 }
 [data-journey-paused='true'] .j-delivery[data-ready='true'] i,
 [data-journey-paused='true'] .j-delivery[data-ready='true'] i::before {
@@ -351,11 +350,12 @@
     clip-path: inset(0 var(--drop-crop) round 3px);
     scale: var(--drop-scale);
   }
-  36%,
-  62% {
-    clip-path: inset(0 29% round 5px);
+  /* Travel as the very same portrait until the print clears the cuts.
+     Open out onto the banks as it decelerates into the Source cell. */
+  48% {
+    clip-path: inset(0 var(--drop-crop) round 5px);
     rotate: var(--drop-tilt);
-    scale: 0.68;
+    scale: 0.78;
   }
   to {
     clip-path: inset(var(--drop-trim) var(--drop-edge) round 6px);

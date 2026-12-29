@@ -2,9 +2,9 @@
    exist only during the trip between the two pages. */
 /* The mink morphs image to image (the same picture on both pages, only scaled), not via home's cropping
    frame, so it resizes in one move rather than overshooting. */
-:root[data-astrid-page-transition] :is(.astrid-brand-mink:not(.astrid-brand-mink-glint), .astrid-vision-brand img) { view-transition-name: astrid-brand-mink; }
-:root[data-astrid-page-transition] :is(.astrid-brand-name, .astrid-vision-brand span) { view-transition-name: astrid-brand-name; }
-:root[data-astrid-page-transition] :is(.astrid-beta, .astrid-vision-hero .astrid-vision-eyebrow) { view-transition-name: astrid-vision-label; }
+:root[data-astrid-page-transition-style="shared"] :is(.astrid-brand-mink:not(.astrid-brand-mink-glint), .astrid-vision-brand img) { view-transition-name: astrid-brand-mink; }
+:root[data-astrid-page-transition-style="shared"] :is(.astrid-brand-name, .astrid-vision-brand span) { view-transition-name: astrid-brand-name; }
+:root[data-astrid-page-transition-style="shared"] :is(.astrid-beta, .astrid-vision-hero .astrid-vision-eyebrow) { view-transition-name: astrid-vision-label; }
 /* Vision's label is a block; sized to its text, it morphs to and from the stamp without stretching. */
 .astrid-vision-hero .astrid-vision-eyebrow { width: fit-content; }
 /* Home while Vision is open: folded to no height and clipped, so it takes no room and nothing of it shows
@@ -20,6 +20,12 @@
 [data-astrid-page-away] * { view-transition-name: none !important; }
 /* Retained/background Home keeps its CSS animation positions without doing hidden visual work. */
 [data-astrid-visual-active="false"] * { animation-play-state: paused !important; }
+
+/* The retained header may have been condensed when it was parked.
+   Capture its final geometry as soon as the saved scroll is applied. */
+:root[data-astrid-page-transition="vision"] .astrid-vision-bar :is(.astrid-vision-brand, .astrid-vision-brand-name) {
+  transition: none;
+}
 
 /* The brand and the label glide across while everything else changes around them. */
 :root[data-astrid-page-transition]::view-transition-group(astrid-brand-mink),
@@ -39,7 +45,8 @@
 /* Each page's content moves as one piece: into Vision the home page steps back as the vision rises into
    place, and coming home reverses it. The page itself (paper and sky) is the same on both, so its plain
    crossfade reads as nothing changing behind them. */
-:root[data-astrid-page-transition] .astrid-landing-grid { view-transition-name: astrid-home-content; }
+:root[data-astrid-page-transition-style="shared"] .astrid-landing-grid,
+:root[data-astrid-page-transition-style="finale"] .j-finale { view-transition-name: astrid-home-content; }
 :root[data-astrid-page-transition] .astrid-vision-manifesto { view-transition-name: astrid-vision-content; }
 @keyframes astrid-page-recede { to { opacity: 0; transform: scale(.98); } }
 @keyframes astrid-page-rise { from { opacity: 0; transform: translateY(14px); } }
@@ -78,30 +85,91 @@
 :root[data-astrid-page-transition]::view-transition-old(root),
 :root[data-astrid-page-transition]::view-transition-new(root) { animation-duration: 640ms; }
 
+/* The stage contains the poster, denoise canvases and the live world.
+   Capture them together. The engine already parks for the duration. */
+:root:is([data-astrid-page-transition-style="shared"], [data-astrid-page-transition-style="finale"]) .planet-stage {
+  view-transition-name: astrid-vision-world;
+}
+@keyframes astrid-world-arrive {
+  from { opacity: 0; transform: translate(-6%, -6%) scale(.66); }
+  36% { opacity: 1; }
+  to { opacity: 1; transform: none; }
+}
+:root[data-astrid-page-transition-style="shared"]::view-transition-new(astrid-vision-world) {
+  animation: astrid-world-arrive 660ms cubic-bezier(.2, .62, .2, 1) 210ms both;
+}
+:root[data-astrid-page-transition-style="shared"]::view-transition-old(astrid-vision-world) {
+  animation: astrid-world-arrive 285ms cubic-bezier(.2, .62, .2, 1) reverse both;
+}
+
+/* At the end of the tour the star above the mink's paws opens into
+   the planet. Let the browser interpolate its actual bounds, including
+   the stacked phone layout. Exchange the two images while still small. */
+@keyframes astrid-star-release {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+:root[data-astrid-page-transition-style="finale"] {
+  & .astrid-public-site[data-astrid-lifecycle="active"] .j-star { view-transition-name: astrid-vision-world; }
+  & .astrid-public-site[data-astrid-lifecycle="active"] .j-finale .j-eyebrow,
+  & .astrid-vision-hero .astrid-vision-eyebrow {
+    width: fit-content;
+    view-transition-name: astrid-vision-label;
+  }
+  & .j-finale .j-eyebrow { margin-inline: auto; }
+  &::view-transition-group(astrid-vision-world) {
+    animation-duration: 820ms;
+    animation-timing-function: cubic-bezier(.53, .02, .22, 1);
+  }
+  &::view-transition-old(astrid-vision-world),
+  &::view-transition-new(astrid-vision-world) {
+    height: 100%;
+    object-fit: contain;
+    mix-blend-mode: normal;
+    animation: astrid-star-release 130ms linear 90ms both;
+  }
+  &::view-transition-new(astrid-vision-world) { animation-direction: reverse; }
+  /* Clear the headline before the world rises past it. On return,
+     wait for the balloon house to clear the links before they appear. */
+  &::view-transition-old(astrid-home-content) { animation-duration: 265ms; }
+  &[data-astrid-page-transition="home"] {
+    &::view-transition-new(astrid-home-content) {
+      animation-delay: 495ms;
+      animation-duration: 425ms;
+    }
+    &::view-transition-group(astrid-vision-world) { animation-timing-function: cubic-bezier(.58, 0, .4, .98); }
+    &::view-transition-old(astrid-vision-world),
+    &::view-transition-new(astrid-vision-world) { animation-delay: 565ms; }
+  }
+}
+
 /* Past the page's edges (an overscroll at the top or bottom) the browser shows the root's background, which
    the app theme paints a pale green. On the public pages it takes the page's paper instead, so at night
    the overscroll is as dark as the page. */
 :root:has(:is(.astrid-public-site, .astrid-vision)),
 :root:has(:is(.astrid-public-site, .astrid-vision)) body { background-color: var(--astrid-root-paper, #f7f4ed); }
 
-/* Scrolled switches use one snapshot pair, not off-screen moving anchors. */
-:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"]) :is(.astrid-public-site, .astrid-vision),
-:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"]) :is(.astrid-public-site, .astrid-vision) * {
-  view-transition-name: none !important;
-}
-/* The usual astrid-panels capture name implicitly flattens the tilt boundary.
-   These modes remove that name, so preserve its projection explicitly: otherwise
-   the nested Z offsets enlarge the player until the transition marker clears.
-   Keep the child composition's 3D transforms and pointer rotation unchanged. */
-:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"]) .astrid-editor-tilt {
-  transform-style: flat;
-}
-:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-group(root) { animation: none; }
-:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-old(root) {
-  animation: none; opacity: 1; mix-blend-mode: normal;
-}
-:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-new(root) {
-  animation: none; mix-blend-mode: normal;
+/* Only the opening needs separate editor panels. At other reading positions
+   keep them in the page capture so off-screen layers cannot fly in. */
+:root[data-astrid-page-transition-style="finale"] .j-track * { view-transition-name: none !important; }
+:root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"],
+         [data-astrid-page-transition-style="pinned"]) {
+  & :is(.astrid-public-site, .astrid-vision),
+  & :is(.astrid-public-site, .astrid-vision) * { view-transition-name: none !important; }
+  /* The panels' usual capture name flattens the tilt boundary. Preserve
+     that projection so the nested Z offsets cannot enlarge the player. */
+  & .astrid-editor-tilt { transform-style: flat; }
+  &::view-transition-group(root) { animation: none; }
+  &::view-transition-old(root) { animation: none; opacity: 1; mix-blend-mode: normal; }
+  &::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+  @media (prefers-reduced-motion: no-preference) {
+    &::view-transition-new(root) {
+      animation: astrid-page-turn 520ms cubic-bezier(.5, 0, .15, 1) both;
+    }
+    &[data-astrid-page-transition="home"]::view-transition-new(root) {
+      --astrid-page-edge: inset(0 0 100% round 0 0 50% 50% / 0 0 6% 6%);
+    }
+  }
 }
 
 /* When the two pages are at different reading positions, reveal the
@@ -118,12 +186,6 @@
       translate: 0 0;
     }
   }
-  :root:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-new(root) {
-    animation: astrid-page-turn 520ms cubic-bezier(.5, 0, .15, 1) both;
-  }
-  :root[data-astrid-page-transition="home"]:is([data-astrid-page-transition-style="sheet"], [data-astrid-page-transition-style="brand"])::view-transition-new(root) {
-    --astrid-page-edge: inset(0 0 100% round 0 0 50% 50% / 0 0 6% 6%);
-  }
   :root[data-astrid-page-transition="vision"]:has(.astrid-public-site[data-journey="5"])::view-transition-new(root) {
     --astrid-page-lift: 18px;
   }
@@ -132,17 +194,38 @@
   }
 }
 
+/* The pinned link uses its own visible copy of the wordmark. Keep that
+   pair intact as it crosses to the sticky header, even on a deep return. */
+@media (min-width: 1100px) {
+  :root:is([data-astrid-page-transition-style="pinned"], [data-astrid-page-transition-style="finale"], [data-astrid-page-transition-style="brand"]) {
+    & .astrid-public-site[data-astrid-lifecycle="active"][data-brand-pinned] .j-home-brand img,
+    & .astrid-vision .astrid-vision-brand img { view-transition-name: astrid-brand-mink !important; }
+    & .astrid-public-site[data-astrid-lifecycle="active"][data-brand-pinned] .j-home-word,
+    & .astrid-vision .astrid-vision-brand-name { view-transition-name: astrid-brand-name !important; }
+  }
+  :root[data-astrid-page-transition-style="pinned"] {
+    & .astrid-public-site[data-astrid-lifecycle="active"] .astrid-beta,
+    & .astrid-vision-hero .astrid-vision-eyebrow { view-transition-name: astrid-vision-label !important; }
+    &::view-transition-group(astrid-brand-mink),
+    &::view-transition-group(astrid-brand-name),
+    &::view-transition-group(astrid-vision-label) {
+      animation-duration: 580ms;
+      animation-timing-function: cubic-bezier(.5, 0, .15, 1);
+    }
+  }
+}
+
 /* Keep the visible mink shared on a scrolled return. Retained
    Home must not acquire the same name before the navigation commit. */
 :root[data-astrid-page-transition-style="brand"] .astrid-vision .astrid-vision-brand img,
-:root[data-astrid-page-transition-style="brand"] .astrid-public-site[data-astrid-lifecycle="active"] .astrid-brand-mink:not(.astrid-brand-mink-glint) {
+:root[data-astrid-page-transition-style="brand"] .astrid-public-site[data-astrid-lifecycle="active"]:not([data-brand-pinned]) .astrid-brand-mink:not(.astrid-brand-mink-glint) {
   view-transition-name: astrid-brand-mink !important;
 }
 
 /* The condensed desktop header has a zero-width name. Lend its capture
    the natural width without moving the live navigation. On a phone the
    mink moves on its own and the letters arrive after the old menu folds. */
-:root[data-astrid-page-transition-style="brand"] .astrid-public-site[data-astrid-lifecycle="active"] .astrid-brand-name {
+:root[data-astrid-page-transition-style="brand"] .astrid-public-site[data-astrid-lifecycle="active"]:not([data-brand-pinned]) .astrid-brand-name {
   view-transition-name: astrid-brand-name !important;
 }
 @media (min-width: 641px) {

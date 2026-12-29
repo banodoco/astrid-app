@@ -1,4 +1,4 @@
-import { levelAt } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS, levelAt } from './journeyTiming';
 import * as THREE from 'three';
 
 export type SceneSize = { width: number; height: number; ratio: number };
@@ -101,19 +101,24 @@ export function renderStructure(
     scene.add(marker);
     return marker;
   }
-  for (const {
-    position: { x },
-  } of planes) {
-    line(
-      [
-        [x, -1, 0],
-        [x, 0.12, 0],
-      ],
-      0xffc899,
-      0.5,
+  // The markers belong to the score. They stay at 7, 19 and 27 seconds
+  // while the camera turns, independent of the three picture centres.
+  for (const beat of JOURNEY_DOWNBEATS) {
+    const x = -2.7 + (5.4 * beat) / SCORE_SECONDS;
+    const marker = new THREE.Shape();
+    marker.moveTo(-0.12, 0.06);
+    marker.lineTo(0.12, 0.06);
+    marker.lineTo(0.02, -0.11);
+    marker.lineTo(0.02, -1);
+    marker.lineTo(-0.02, -1);
+    marker.lineTo(-0.02, -0.11);
+    marker.closePath();
+    const flag = new THREE.Mesh(
+      new THREE.ShapeGeometry(marker),
+      new THREE.MeshBasicMaterial({ color: amber }),
     );
-    dot(x, 0, 0.073, amber);
-    dot(x, -1, 0.037, 0xfff0d7);
+    flag.position.set(x, 0, 0.01);
+    scene.add(flag);
   }
 
   const wave = Array.from({ length: 240 }, (_, i) => {

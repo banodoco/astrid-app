@@ -491,6 +491,67 @@ describe('room scroll snapshot ownership', () => {
     expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition-style');
   });
 
+  it('restores both reading positions on history traversal but opens a fresh link at the manifesto', async () => {
+    await mountedHome();
+    deferTransitions();
+    vi.stubGlobal('innerWidth', 1440);
+    const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
+    const badge = screen.getByRole('link', { name: 'Vision' });
+    home.toggleAttribute('data-brand-pinned', true);
+    const scroll = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(210);
+    badge.focus();
+    fireEvent.click(badge);
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('pinned');
+    await update(transitions[0]);
+    await finish(transitions[0]);
+
+    scroll.mockReturnValue(1350);
+    historyAt('/home?experience=app');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('brand');
+    await update(transitions[1]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 210, behavior: 'instant' });
+    expect(badge).toHaveFocus();
+    await finish(transitions[1]);
+
+    scroll.mockReturnValue(210);
+    historyAt('/vision');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('sheet');
+    await update(transitions[2]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 1350, behavior: 'instant' });
+    await finish(transitions[2]);
+
+    scroll.mockReturnValue(1350);
+    historyAt('/home?experience=app');
+    await update(transitions[3]);
+    await finish(transitions[3]);
+    scroll.mockReturnValue(210);
+    fireEvent.click(badge);
+    await update(transitions[4]);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 0, behavior: 'instant' });
+    await finish(transitions[4]);
+  });
+
+  it('pairs the raised star and globe in both directions and returns focus to the finale', async () => {
+    await mountedHome();
+    deferTransitions();
+    const home = document.querySelector<HTMLElement>('.astrid-public-site')!;
+    const link = screen.getByRole('link', { name: 'Read the full vision' });
+    home.dataset.journey = '5';
+    home.querySelector('.j-finale')!.toggleAttribute('data-peak', true);
+    const scroll = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(3300);
+    fireEvent.click(link);
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('finale');
+    await update(transitions[0]);
+    await finish(transitions[0]);
+    scroll.mockReturnValue(0);
+    historyAt('/home?experience=app');
+    expect(document.documentElement.dataset.astridPageTransitionStyle).toBe('finale');
+    await update(transitions[1]);
+    expect(link).toHaveFocus();
+    await finish(transitions[1]);
+    expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition-style');
+  });
+
   it('leaves same-page hash navigation to the journey director', async () => {
     await mountedHome();
     deferTransitions();

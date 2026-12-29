@@ -3,7 +3,7 @@ import first from '../light-study-assets/first-light-thumb.webp?url';
 import middle from './passing-shapes-2s.webp?url';
 import last from '../light-study-assets/quiet-finish-thumb.webp?url';
 
-import { levelAt } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS, levelAt } from './journeyTiming';
 import type { StructureScene } from './StructureViewScene';
 import { loadStructure } from './structureLoader';
 import { createStructureWorker } from './structureWorker';
@@ -13,22 +13,25 @@ const clips = [first, middle, last];
 // Project the three clip centres and local image axes from the first camera
 // pose into the 300 × 220 SVG. No Three import on the hero or still path.
 const firstPose = [
-  { pin: [75.09, 94.62], foot: [77.38, 136.02], image: 'matrix(1.059 -.167 .053 .965 73.63 68.06)' },
-  { pin: [154.04, 110.83], foot: [153.91, 155.22], image: 'matrix(1.061 -.199 -.003 1.041 154.13 82.23)' },
-  { pin: [248.22, 130.17], foot: [244.66, 177.98], image: 'matrix(1.044 -.240 -.084 1.13 250.52 99.20)' },
+  'matrix(1.059 -.167 .053 .965 73.63 68.06)',
+  'matrix(1.061 -.199 -.003 1.041 154.13 82.23)',
+  'matrix(1.044 -.240 -.084 1.13 250.52 99.20)',
 ];
 
 // The same world-space waveform as the renderer, projected onto the
 // camera's opening plane. Perspective makes the peaks closer at the left.
+function project(x: number, y: number) {
+  const scale = 517.51 / (10.5106 - 0.462242 * x - 0.360043 * y);
+  const u = 150 + scale * (0.868625 * x + 0.082085);
+  const v = 110 - scale * (-0.178391 * x + 0.932936 * y - 0.016858);
+  return u.toFixed(2) + ',' + v.toFixed(2);
+}
 function stillWave() {
   return Array.from({ length: 240 }, (_, i) => {
     const x = -2.7 + (i * 5.4) / 239;
     const h = 0.02 + levelAt(i, 240) * 0.21;
     const y = -0.57 + (i % 2 ? h : -h);
-    const scale = 517.51 / (10.5106 - 0.462242 * x - 0.360043 * y);
-    const u = 150 + scale * (0.868625 * x + 0.082085);
-    const v = 110 - scale * (-0.178391 * x + 0.932936 * y - 0.016858);
-    return u.toFixed(2) + ',' + v.toFixed(2);
+    return project(x, y);
   }).join(' ');
 }
 
@@ -160,17 +163,24 @@ export function StructureView({ active }: { active: boolean }) {
         <path d="M46.98 88.84L291.18 138.99" stroke="#ff782b" opacity=".8" />
         <path d="M50.03 129.16L285.87 188.32" stroke="#ffddb5" opacity=".42" />
         <polyline points={bars} fill="none" stroke="#e9b58e" opacity=".75" />
-        {firstPose.map(({ pin, foot, image }, i) => (
-          <g key={clips[i]}>
-            <path d={`M${pin}L${foot}`} stroke="#ffc899" opacity=".5" />
-            <circle cx={pin[0]} cy={pin[1]} r="3.5" fill="#ff782b" />
-            <circle cx={foot[0]} cy={foot[1]} r="1.7" fill="#fff0d7" />
-            <g transform={image}>
-              <image href={clips[i]} x="-33" y="-23" width="66" height="46" preserveAspectRatio="none" />
-              <rect x="-33" y="-23" width="66" height="46" fill="none" stroke="#ffce97" />
-            </g>
+        {firstPose.map((image, i) => (
+          <g key={clips[i]} transform={image}>
+            <image href={clips[i]} x="-33" y="-23" width="66" height="46" preserveAspectRatio="none" />
+            <rect x="-33" y="-23" width="66" height="46" fill="none" stroke="#ffce97" />
           </g>
         ))}
+        {JOURNEY_DOWNBEATS.map((beat) => {
+          const x = -2.7 + (5.4 * beat) / SCORE_SECONDS;
+          return (
+            <path
+              key={beat}
+              fill="#ff782b"
+              stroke="#ff782b"
+              strokeWidth="1.6"
+              d={`M${project(x, -1)}L${project(x, 0)}l-5,-3h10l-5,8z`}
+            />
+          );
+        })}
       </svg>
       <span
         style={{ position: 'absolute', left: '6%', bottom: '5%', font: '10px monospace', color: '#cfbfae' }}

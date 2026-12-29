@@ -158,19 +158,6 @@
     .astrid-surface {
     will-change: transform, opacity;
   }
-
-  /* In the desktop stack the film already fits inside its own player.
-     Keep the panel's rounded border, but avoid clipping the tilted film
-     twice more. The fallback picture still needs the outer corners. */
-  .astrid-public-site[data-journey='2'][data-journey-settled='true']
-    .astrid-editor-stage[data-astrid-media-ready='true']
-    .astrid-player-surface {
-    contain: layout style;
-    overflow: visible;
-    & > div {
-      overflow: visible;
-    }
-  }
 }
 /* A film strip always passes in front of the upper plates. Once
    covered, release their layers. Visibility reverses immediately. */
@@ -541,8 +528,7 @@
 }
 /* The star the minks reach for in Vision's community illustration.
    Keep it in the sprite's coordinate system as the page resizes. */
-.j-finale .j-lookup::before {
-  content: '';
+.j-finale .j-star {
   position: absolute;
   width: 27%;
   aspect-ratio: 1;
@@ -554,12 +540,12 @@
   transform: translate(110%, 250%) scale(0.25);
 }
 @media (height < 580px) {
-  .j-finale .j-lookup::before {
+  .j-finale .j-star {
     /* Stay below the demo button when the actions fill the available space. */
     bottom: 88%;
   }
 }
-.j-finale[data-peak] .j-lookup::before {
+.j-finale[data-peak] .j-star {
   opacity: 1;
   transform: none;
 }
@@ -572,7 +558,7 @@
   [data-journey-paused='false'] .j-finale[data-peak] .j-lookup {
     transition-delay: 235ms;
   }
-  [data-journey-paused='false'] .j-finale[data-peak] .j-lookup::before {
+  [data-journey-paused='false'] .j-finale[data-peak] .j-star {
     transition:
       opacity 180ms steps(3) 235ms,
       transform 720ms var(--j-rise) 235ms;

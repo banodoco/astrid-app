@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 // Only the active thumbnail needs a preview. Its final pixels always come
 // from the original full-resolution <img> underneath the dissolving grain.
@@ -86,7 +86,13 @@ function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: numbe
   };
 }
 
-export function LakeDiffusion({ seed, paused }: { seed: number; paused: boolean }) {
+type Props = {
+  seed: number;
+  paused: boolean;
+  iteration: RefObject<HTMLElement>;
+};
+
+export function LakeDiffusion({ seed, paused, iteration }: Props) {
   const preview = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = preview.current;
@@ -100,27 +106,33 @@ export function LakeDiffusion({ seed, paused }: { seed: number; paused: boolean 
     let draw: ReturnType<typeof sampler>;
     let frame = 0;
     let last = -1;
-    // Use the CSS clock for both the counter and the image. A late decode,
-    // a dropped frame or a resumed tab goes straight to the matching step.
+    // At 94% the grain has cleared and the original is fully visible.
+    // Sample the reveal once per preview frame, including after a pause.
+    // Updating just the digits keeps the editor off this clock.
     const paint = () => {
       const t = effect.getComputedTiming().progress;
-      if (t == null || t >= 0.94) return;
-      const tick = Math.floor(t * 32);
-      if (t > 0 && tick !== last && image.naturalWidth) {
+      if (t == null) return;
+      const progress = Math.min(1, t / 0.94);
+      const tick = Math.floor(progress * 32);
+      if (tick !== last) {
         last = tick;
-        try {
-          draw ??= sampler(canvas, image, seed);
-          draw?.(t);
-        } catch {
-          // A blocked canvas read leaves the CSS grain and inline poster.
-          canvas.hidden = true;
-          return;
+        const step = Math.round(progress * 100);
+        if (iteration.current) iteration.current.textContent = String(step).padStart(3, '0');
+        if (step === 100) return;
+        if (step && image.naturalWidth && !canvas.hidden) {
+          try {
+            draw ??= sampler(canvas, image, seed);
+            draw?.(step / 100);
+          } catch {
+            // A blocked canvas read leaves the CSS grain and inline poster.
+            canvas.hidden = true;
+          }
         }
       }
       frame = requestAnimationFrame(paint);
     };
     paint();
     return () => cancelAnimationFrame(frame);
-  }, [seed, paused]);
+  }, [seed, paused, iteration]);
   return <canvas aria-hidden="true" ref={preview} width={width} height={height} />;
 }

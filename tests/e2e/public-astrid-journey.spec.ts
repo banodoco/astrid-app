@@ -525,6 +525,49 @@ test('returning from scrolled Vision reveals Home without mixing the two pages o
   }
 });
 
+test('the closing star travels to the Vision globe and back to the same keyboard link', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route('**/vision.json', (route) => route.fulfill({ json: visionFixture() }));
+  await page.goto('/home#vision');
+  const read = page.getByRole('link', { name: 'Read the full vision' });
+  await expect(page.locator('#vision[data-peak] .j-star')).toHaveCSS('opacity', '1', { timeout: 60000 });
+  const html = page.locator('html');
+  const supported = await page.evaluate(() => {
+    if (!document.startViewTransition) return false;
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = ((update: () => void) => {
+      const root = document.documentElement;
+      const entering = root.dataset.astridPageTransition === 'vision';
+      const name = (selector: string) => getComputedStyle(document.querySelector(selector)!).viewTransitionName;
+      const from = name(entering ? '.j-star' : '.planet-stage');
+      const transition = start(update);
+      void transition.ready.then(
+        () => {
+          const to = name(entering ? '.planet-stage' : '.j-star');
+          root.dataset[entering ? 'worldIn' : 'worldOut'] = [from, to].join('/');
+        },
+        () => {},
+      );
+      return transition;
+    }) as typeof document.startViewTransition;
+    return true;
+  });
+  await read.press('Enter');
+  await expect(page.locator('.astrid-vision')).toBeVisible();
+  await expect(html).not.toHaveAttribute('data-astrid-page-transition');
+  await page.getByRole('link', { name: 'Astrid home', exact: true }).press('Enter');
+  await expect(page.locator(main)).toHaveAttribute('data-astrid-lifecycle', 'active');
+  await expect(html).not.toHaveAttribute('data-astrid-page-transition');
+  await expect(read).toBeFocused();
+  await expect(read).toBeInViewport();
+  await expect(page.locator('#vision')).toHaveAttribute('data-peak');
+  if (supported) {
+    for (const direction of ['in', 'out']) {
+      await expect(html).toHaveAttribute('data-world-' + direction, 'astrid-vision-world/astrid-vision-world');
+    }
+  }
+});
+
 test('one live editor carries the edit through jumps, manual steps and the Vision round trip', async ({
   page,
   browserName,
@@ -585,7 +628,8 @@ test('one live editor carries the edit through jumps, manual steps and the Visio
   await expect(sources).toHaveCount(5);
   await expect(sources.last()).toHaveCSS('opacity', '0.55');
   await expect(footer).toBeHidden();
-  await expect(page.locator('.j-rhythm')).toContainText('3 downbeats · 07 / 19 / 27 s');
+  await expect(page.locator('.j-rhythm small')).toHaveText('3 downbeats');
+  await expect(page.locator('.j-edit-score span')).toHaveText(['7 s', '19 s', '27 s']);
   await expect(page.locator(main)).toHaveAttribute('data-journey-step', '6');
   // Reduced motion holds the finished edit with no playback controls.
   await expect(page.locator(currentReply)).toContainText('I stretched 9s of footage to 15s.');
@@ -1180,6 +1224,41 @@ test.describe('desktop scroll and editor geometry', () => {
   // desktop density here. The touch tests exercise the device scale.
   test.use({ deviceScaleFactor: 1 });
 
+  test('the original Beta link stays beside the pinned mark and returns to the same edit', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/vision.json', (route) => route.fulfill({ json: visionFixture() }));
+    await page.goto('/home');
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60000,
+    });
+    const tag = page.locator('.astrid-beta');
+    const original = await tag.elementHandle();
+    await expect(tag).toHaveAccessibleName('Vision');
+    await expect(tag.locator('.astrid-beta-tag')).toHaveText('BETA');
+    for (const [width, height] of [[1440, 900], [1100, 580], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      await go(page, 'edit', 4);
+      await expect(page.locator(main)).toHaveAttribute('data-brand-pinned');
+      await expect(tag).toBeInViewport({ ratio: 1 });
+      const mark = (await page.locator('.j-home-link').boundingBox())!;
+      const badge = (await tag.boundingBox())!;
+      expect(Math.abs(badge.x - mark.x - mark.width - 6)).toBeLessThan(2);
+      expect(Math.abs(badge.y - mark.y - 5)).toBeLessThan(2);
+      await tag.click({ trial: true });
+    }
+    await tag.click();
+    await expect(page.locator('.astrid-vision')).toBeVisible();
+    await page.getByRole('link', { name: 'Astrid home', exact: true }).click();
+    await expect(page.locator(main)).toHaveAttribute('data-astrid-lifecycle', 'active');
+    await expect(page.locator(main)).toHaveAttribute('data-journey', '4');
+    await expect(tag).toBeInViewport();
+    expect(await tag.evaluate((link, before) => link === before, original)).toBe(true);
+    await page.locator('.j-home-link').click();
+    await expect(page.locator(main)).not.toHaveAttribute('data-brand-pinned');
+    await expect(tag).toBeInViewport();
+  });
+
   test('the desktop editor recenters when chat is minimized and restores its overlap on reopen', async ({
     page,
   }) => {
@@ -1198,6 +1277,21 @@ test.describe('desktop scroll and editor geometry', () => {
       ] as const) {
         await go(page, id, section);
         await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true');
+        if (section === 4) {
+          // Measure the actual projected flags, not the width of the SVG box.
+          const error = () =>
+            page.locator('.j-edit-score .j-beat').evaluateAll((flags) => {
+              const music = document.querySelector('[data-action-id="music"]')!.getBoundingClientRect();
+              if (flags.length !== 3 || !music.width) return Infinity;
+              return Math.max(
+                ...flags.map((flag, i) => {
+                  const x = (flag as SVGGraphicsElement).getScreenCTM()!.e;
+                  return Math.abs(x - music.left - (music.width * [7, 19, 27][i]) / 28);
+                }),
+              );
+            });
+          await expect.poll(error).toBeLessThan(2);
+        }
         const measure = () =>
           page.evaluate((selector) => {
             const box = (query: string) => document.querySelector(query)!.getBoundingClientRect();
@@ -2743,7 +2837,7 @@ test('the example, the floating conversation and the chapter note share a steady
   }
   await go(page, 'edit', 4);
   await verify('edit');
-  await expect(page.locator('.j-project')).toContainText('3 clips · 28 s');
+  await expect(page.locator('.j-project')).toContainText('Beat-sync · 7 / 19 / 27 s');
   await expect(page.locator('.j-caption .j-pocket')).toBeInViewport({ ratio: 0.99 });
   await expect(page.locator('.j-caption .j-pocket')).toContainText('27 s → You · 28 s');
   await page.setViewportSize({ width: 1024, height: 1366 });

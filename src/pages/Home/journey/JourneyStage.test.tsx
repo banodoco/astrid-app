@@ -829,15 +829,19 @@ describe('lake playback', () => {
       finish('j-denoise');
       expect(track).toHaveAttribute('aria-valuenow', String(i));
       expect(counter).toHaveTextContent(i + '/5');
-      // Replacing the sampler would restart its CSS clock on every still.
+      // Reuse the readout as each successive frame is developed.
       expect(container.querySelector('.j-render-step')).toBe(sampler);
       expect(grain()).toHaveLength(5 - i);
     }
+    const output = () => container.querySelector('.j-render-output');
+    expect(output()).toHaveTextContent('16:9 stills');
     rerender(scene(1));
     expect(container.querySelector('.j-render-step')).toBeNull();
+    expect(output()).toHaveTextContent('16:9 → 9:16');
     expect(counter).toHaveTextContent('5/5');
     rerender(scene(2));
     expect(track).toHaveAttribute('aria-label', 'Clips in Source');
+    expect(output()).toHaveTextContent('Clips in Source');
     expect(counter).toHaveTextContent('0/5');
     rerender(scene(0, 1));
     expect(grain()).toHaveLength(5);
@@ -886,8 +890,10 @@ describe('lake playback', () => {
     expect(number('lip')).toBeCloseTo(150);
     expect(carrier.style.getPropertyValue('--j-shot')).toContain('lake-01-wide.webp');
     expect(carrier.style.getPropertyValue('--j-lake-preview')).toContain('01.webp');
+    expect(image).toHaveAttribute('data-journey-sending');
     expect(slot).toHaveAttribute('data-journey-incoming');
     fireEvent(window, new Event('resize'));
+    expect(image).not.toHaveAttribute('data-journey-sending');
     expect(slot).not.toHaveAttribute('data-journey-incoming');
     expect(carrier).not.toHaveAttribute('data-ready');
   });

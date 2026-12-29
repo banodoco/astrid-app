@@ -48,7 +48,9 @@ export function RuntimeJob() {
   );
 }
 
-export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: boolean }) {
+// The same five-second master becomes the background of the orbit.
+// Only its current destination needs a decoder.
+export function LakeClip({ paused }: { paused: boolean }) {
   const clip = useRef<HTMLVideoElement>(null);
   // Keep the decoded frame on the plate while paused. The browser handles
   // initial autoplay when the wipe first exposes the muted clip.
@@ -58,6 +60,20 @@ export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: 
     if (paused && !video.paused) video.pause();
     if (!paused && video.paused && video.readyState) void video.play().catch(() => {});
   }, [paused]);
+  return (
+    <video
+      ref={clip}
+      src="/astrid/journey/lake-01.mp4"
+      poster={still}
+      playsInline
+      muted
+      autoPlay={!paused}
+      loop
+    />
+  );
+}
+
+export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: boolean }) {
   return (
     <div className="j-runtime" aria-hidden="true">
       <Cpu />
@@ -70,17 +86,7 @@ export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: 
       <div className="j-runtime-media">
         <img src={still} alt="" />
         <div className="j-runtime-clip">
-          {showClip && (
-            <video
-              ref={clip}
-              src="/astrid/journey/lake-01.mp4"
-              poster={still}
-              playsInline
-              muted
-              autoPlay={!paused}
-              loop
-            />
-          )}
+          {showClip && <LakeClip paused={paused} />}
           <div>
             <Play fill="currentColor" />
             0:05

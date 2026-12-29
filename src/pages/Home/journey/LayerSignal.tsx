@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import './LayerSignal.css';
 
 const targets = [
@@ -12,12 +12,23 @@ const targets = [
 // Route the result out of the work card and into the active editor plate.
 function cable(x: number, y: number, lane: number, endX: number, endY: number) {
   const r = Math.min(15, Math.abs(lane - x), Math.abs(endX - lane), Math.abs(endY - y) / 2);
-  const dx = Math.sign(endX - x) * r;
+  const start = Math.sign(lane - x) * r;
+  const end = Math.sign(endX - lane) * r;
   const dy = Math.sign(endY - y) * r;
-  return `M${x},${y} H${lane - dx} q${dx},0 ${dx},${dy} V${endY - dy} q0,${dy} ${dx},${dy} H${endX}`;
+  return `M${x},${y} H${lane - start} q${start},0 ${start},${dy} V${endY - dy} q0,${dy} ${end},${dy} H${endX}`;
 }
 
-export function LayerSignal({ index, settled }: { index: number; settled: boolean }) {
+interface SignalProps {
+  index: number;
+  settled: boolean;
+  desktop: boolean;
+  direct: boolean;
+}
+
+export function LayerSignal({ index, settled, desktop, direct }: SignalProps) {
+  // A tab selection gets one short handoff. Pausing mid-flight or
+  // resuming a selection made while paused mustn't start a second one.
+  const [quick] = useState(direct);
   const root = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
     const svg = root.current;
@@ -35,22 +46,28 @@ export function LayerSignal({ index, settled }: { index: number; settled: boolea
       const frame = inbox.getBoundingClientRect();
       if (!origin.width || !p.width || !out.width) return;
 
-      // A bounding box corner moves away from a tilted plate. Project
-      // the midpoint of the right edge through its actual CSS transform.
+      const above = out.bottom <= origin.top;
+      // Project the right edge through the plate's tilt. The closed
+      // messenger covers Runtime's corner, so land on its top lip.
       const m = new DOMMatrixReadOnly(getComputedStyle(plate).transform);
-      const x = p.left - origin.left + (p.width + plate.offsetWidth * m.m11) / 2;
-      const y = p.top - origin.top + (p.height + plate.offsetWidth * m.m12) / 2;
+      const topLip = above && index === 0;
+      const x = topLip
+        ? p.right - origin.left - 14
+        : p.left - origin.left + (p.width + plate.offsetWidth * m.m11) / 2;
+      const y = topLip ? p.top - origin.top : p.top - origin.top + (p.height + plate.offsetWidth * m.m12) / 2;
       // The request leaves the top of chat, straight into the underside
       // of the work card. Moving replies cannot pull the line into the log.
       const sourceY = frame.top - origin.top;
       const inputY = out.bottom - origin.top;
       const inputX = out.left - origin.left + out.width / 2;
-      const workX = out.left - origin.left;
-      const workY = out.top - origin.top + out.height * 0.53;
-      const lane = (workX + x) / 2;
+      // On phones, take the right gutter around the intervening plates.
+      // Landscape layouts have the same leftward route as desktop.
+      const workX = (above ? out.right : out.left) - origin.left;
+      const workY = above ? inputY - 20 : out.top - origin.top + out.height * 0.53;
+      const lane = above ? origin.width - 1 : (workX + x) / 2;
       const open = chat.dataset.open === 'true' && !chat.querySelector('[data-reading-history]');
-      svg.toggleAttribute('data-incoming', open && sourceY > inputY);
-      svg.toggleAttribute('data-positioned', workX > x);
+      svg.toggleAttribute('data-incoming', desktop && open && sourceY > inputY);
+      svg.toggleAttribute('data-positioned', above ? settled && lane > x : workX > x);
       const incoming = `M${inputX},${sourceY} V${inputY}`;
       const outgoing = cable(workX, workY, lane, x, y);
       for (const path of svg.querySelectorAll('path')) {
@@ -100,9 +117,9 @@ export function LayerSignal({ index, settled }: { index: number; settled: boolea
       site.removeEventListener('transitionend', request);
       chat.removeEventListener('animationend', request);
     };
-  }, [index, settled]);
+  }, [index, settled, desktop]);
   return (
-    <svg className="j-cable" aria-hidden="true" ref={root}>
+    <svg className="j-cable" data-direct={quick} aria-hidden="true" ref={root}>
       <g className="j-incoming">
         <path pathLength="1" />
         <polyline points="-4,2 0,-2 4,2" />

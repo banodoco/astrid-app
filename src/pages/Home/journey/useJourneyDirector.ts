@@ -591,9 +591,10 @@ export function useJourneyDirector(
   // clip within a frame. The deadline covers a missing slot or cancelled
   // animation, including on the fifth shot after the clock has stopped.
   const receipt = useRef<Countdown | null>(null);
-  const readyStep = delivering && !reduced ? step - 1 : step;
+  const inFlight = !!delivering && !reduced;
+  const readyStep = inFlight ? step - 1 : step;
   useEffect(() => {
-    if (!delivering || reduced) {
+    if (!inFlight) {
       receipt.current = null;
       return;
     }
@@ -606,12 +607,21 @@ export function useJourneyDirector(
       }
     };
     page?.addEventListener('animationend', receive);
-    const cancel = runCountdown(receipt, step, 700, () => setStep('received'));
+    // On a slow frame the editor can mount the slot well into the hold.
+    // Give that print one more flight to finish. Missing or cancelled
+    // slots still resolve at the first deadline, including after a resize.
+    let grace: number | undefined;
+    const cancel = runCountdown(receipt, step, 700, () => {
+      if (page?.querySelector(`.j-delivery[data-print="${step - 2}"][data-ready="true"]`)) {
+        grace = window.setTimeout(() => setStep('received'), 700);
+      } else setStep('received');
+    });
     return () => {
       cancel();
+      clearTimeout(grace);
       page?.removeEventListener('animationend', receive);
     };
-  }, [delivering, reduced, stopped, step, root]);
+  }, [inFlight, stopped, step, root]);
   const holdExample = stopped || (section === 5 && settled);
   const liveEdit = section >= 4 && playing && settled;
   useLayoutEffect(() => {
@@ -697,9 +707,11 @@ export function useJourneyDirector(
     const key = [section, step, take, reduced].join('/');
     const duration = reduced ? slideshowDelay : delayFor(section, step);
     return runCountdown(countdown, key, duration, () => {
-      if (current.current === section) setStep({ advance: section });
+      // The next print reuses this one's carrier. If it is still busy,
+      // the receipt resumes this countdown with zero time remaining.
+      if (current.current === section && !inFlight) setStep({ advance: section });
     });
-  }, [section, step, stopped, playing, settled, reduced, take, ready]);
+  }, [section, step, stopped, playing, settled, reduced, take, ready, inFlight]);
 
   useLayoutEffect(() => {
     const target = focused.current;

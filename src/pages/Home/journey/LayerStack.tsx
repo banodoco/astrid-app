@@ -3,10 +3,10 @@ import { createPortal } from 'react-dom';
 import first from '../light-study-assets/first-light-thumb.webp?url';
 import middle from './passing-shapes-2s.webp?url';
 import last from '../light-study-assets/quiet-finish-thumb.webp?url';
-import { JOURNEY_DOWNBEATS, SCORE_SECONDS } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming';
 import { layers, conversations } from './journeyScript';
 import { StructureView } from './StructureView';
-import { Check } from 'lucide-react';
+import { Check, MessageCircle } from 'lucide-react';
 import { RuntimeJob, RuntimePlate } from './RuntimeDemo';
 import { Orbit } from './Orbit';
 import { LayerSignal } from './LayerSignal';
@@ -35,26 +35,42 @@ function BeatTimes() {
   );
 }
 
-function Markers() {
+// Keep the same signal under the cut strip and the orbit rig. The beat
+// markers are independent of clip boundaries until the later edit.
+const score = waveformPath({
+  count: 112,
+  x: 1,
+  y: 36,
+  spacing: 2.5,
+  amplitude: 27,
+});
+
+function Markers({ clips = false }: { clips?: boolean }) {
   return (
-    <div className="j-strip">
-      <div>
-        {[first, middle, last].map((src) => (
-          <img src={src} alt="" key={src} />
-        ))}
-      </div>
+    <div className={clips ? 'j-strip' : 'j-orbit-score'}>
+      {clips && (
+        <div>
+          {[first, middle, last].map((src) => (
+            <img src={src} alt="" key={src} />
+          ))}
+        </div>
+      )}
+      <svg viewBox="0 0 280 72" preserveAspectRatio="none">
+        <path d={score} stroke="currentColor" strokeWidth="1.8" />
+      </svg>
       <BeatTimes />
-      {JOURNEY_DOWNBEATS.map((sec, i) => (
+      {JOURNEY_DOWNBEATS.map((sec) => (
         <i
           key={sec}
           style={
             {
               left: (100 * sec) / SCORE_SECONDS + '%',
-              '--i': i,
+              '--second': sec,
             } as CSSProperties
           }
         />
       ))}
+      {!clips && <span className="j-orbit-cursor" />}
     </div>
   );
 }
@@ -110,23 +126,39 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
   useLayoutEffect(() => {
     const site = host.current?.closest('.astrid-showcase');
     if (!site || leaving || n < 3) return;
-    setSurfaces({
-      preview: site.querySelector('.astrid-player-surface'),
-      tabs: site.querySelector(".astrid-inspector-surface [role='tablist'].grid-cols-4"),
+    const preview = site.querySelector('.astrid-player-surface');
+    const inspector = site.querySelector('.astrid-inspector-surface');
+    const findTabs = () => inspector?.querySelector("[role='tablist'].grid-cols-4") ?? null;
+    const tabs = findTabs();
+    setSurfaces({ preview, tabs });
+    // On a direct link the inspector can still be loading when someone
+    // selects Panels. Install the tab as soon as its real host mounts.
+    if (!inspector || tabs) return;
+    const ready = new MutationObserver(() => {
+      const target = findTabs();
+      if (!target) return;
+      ready.disconnect();
+      setSurfaces({ preview, tabs: target });
     });
+    ready.observe(inspector, { childList: true, subtree: true });
+    return () => ready.disconnect();
   }, [n, host, d.settled, leaving]);
   const live = d.playing && !d.reduced;
   // Give the phone's graph time to settle with the editor before the
   // first wire lights up. The other plates need no backend handoff.
   const receive = desktop ? lead + layerTiming.receive : [3400, 2140, 1550, 1750, 1400][n];
+  // The preview and inspector live outside the stack. Give both the
+  // same instant as the socket, just before the chat confirms the change.
+  const arrival = receive - 100;
   const cue = n + '-' + take;
   const timing = {
     '--j-connect': lead + layerTiming.connect + 'ms',
     '--j-load': lead + layerTiming.load + 'ms',
     '--j-reveal': lead + layerTiming.reveal + 'ms',
     '--j-receive': receive + 'ms',
+    '--j-arrival': arrival + 'ms',
     '--j-job-start': (desktop ? lead : 0) + layerTiming.load + 'ms',
-    '--j-wire-change': (desktop ? lead + layerTiming.reveal : 820) + 'ms',
+    '--j-wire-change': (desktop ? lead + layerTiming.reveal : 325) + 'ms',
   } as CSSProperties;
   const active = !withdrawing && !d.paused && !d.reduced && d.settled;
   return (
@@ -167,6 +199,12 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
               {tool}
             </strong>
             <small aria-hidden="true">0{n + 1} / 05</small>
+            {!desktop && (
+              <span className="j-layer-request" aria-hidden="true">
+                <MessageCircle size={13} />
+                {conversations[2][n][0]}
+              </span>
+            )}
           </div>
           <div className="j-layer-media" aria-hidden="true">
             <div className="j-layer-view" hidden={n !== 3}>
@@ -181,13 +219,17 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
                     <BeatTimes />
                   </div>
                 )}
-                {n === 2 && <Markers />}
+                {n === 2 && <Markers clips />}
                 {n === 4 && (
-                  <Orbit
-                    active={active}
-                    preview={leaving ? null : surfaces?.preview}
-                    timed={live ? receive : 0}
-                  />
+                  <>
+                    <Orbit
+                      active={active}
+                      preview={leaving ? null : surfaces?.preview}
+                      timed={live ? arrival : 0}
+                      motion={!d.reduced && d.settled}
+                    />
+                    <Markers />
+                  </>
                 )}
               </div>
             )}
@@ -220,14 +262,16 @@ export function LayerStack({ d, leaving, waveform }: { d: Director; leaving: boo
           <span
             className="j-installed-panel"
             data-installing={live && n === 3}
-            style={{ animationDelay: receive - 210 + 'ms' }}
+            style={{ animationDelay: arrival + 'ms' }}
             aria-hidden="true"
           >
             3D
           </span>,
           surfaces.tabs,
         )}
-      {desktop && !leaving && <LayerSignal key={cue} index={n} settled={d.settled} />}
+      {!leaving && (
+        <LayerSignal key={cue} index={n} settled={d.settled} desktop={desktop} direct={!live && active} />
+      )}
     </div>
   );
 }

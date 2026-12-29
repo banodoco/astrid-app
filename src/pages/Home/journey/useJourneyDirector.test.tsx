@@ -194,6 +194,36 @@ describe('chapter playback time', () => {
     view.unmount();
   });
 
+  it('keeps a late print alive until it lands and bounds the wait if its event is lost', () => {
+    vi.stubGlobal('scrollY', 1200);
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    advance(32);
+    advance(settleDelay);
+    advance(delayFor(3, 0) - settleDelay);
+    for (const step of [1, 2]) advance(delayFor(3, step));
+
+    const carrier = root.current.appendChild(document.createElement('div'));
+    carrier.className = 'j-delivery';
+    carrier.dataset.print = '1';
+    carrier.dataset.ready = 'true';
+    const print = carrier.appendChild(document.createElement('i'));
+    advance(delayFor(3, 3) + 100);
+    expect(view.result.current).toMatchObject({ step: 3, readyStep: 2 });
+    const landing = new Event('animationend', { bubbles: true });
+    Object.defineProperty(landing, 'animationName', { value: 'j-drop' });
+    act(() => {
+      print.dispatchEvent(landing);
+    });
+    advance(1);
+    expect(view.result.current).toMatchObject({ step: 4, readyStep: 3 });
+    carrier.dataset.print = '2';
+    advance(1400);
+    advance(1);
+    expect(view.result.current).toMatchObject({ step: 5, readyStep: 4 });
+    view.unmount();
+  });
+
   it('waits for a real box before measuring the pinned edge on first paint', () => {
     vi.stubGlobal('scrollY', 0);
     vi.stubGlobal('innerHeight', 700);

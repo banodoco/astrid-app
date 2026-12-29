@@ -7,6 +7,7 @@ import { VISION_PATH } from './publicAstridLinks';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 import { usePublicAstridEnvironment } from './publicAstridLifecycle';
 import { readPublicAstridExperience, usePublicAstridNavigation, writePublicAstridExperience } from './publicAstridNavigation';
+import { roomTransition } from './publicAstridTransition';
 import type { PublicAstridExperience } from './publicAstridMotion';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
 import { PublicAstridSkyPreview } from './PublicAstridSkyPreview.tsx';
@@ -24,9 +25,13 @@ function chapterTops() {
 // The URL fragment may be several chapters behind the visitor. Remember the
 // visible chapter and its position in the viewport before Home is set aside.
 function saveHomeScroll(y: number) {
-  const section = Number(document.querySelector<HTMLElement>('.astrid-public-site')?.dataset.journey ?? 1) as Section;
+  const home = document.querySelector<HTMLElement>('.astrid-public-site');
+  const section = Number(home?.dataset.journey ?? 1) as Section;
+  const pinned = !!home?.hasAttribute('data-brand-pinned');
+  const finale = section === 5 && !!home?.querySelector('.j-finale[data-peak]');
+  const fromBadge = pinned && document.activeElement?.matches('.astrid-beta');
   const top = section === 1 ? 0 : chapterTops()[section - 2];
-  return { y, section, offset: (y - top) / window.innerHeight };
+  return { y, section, pinned, finale, fromBadge, offset: (y - top) / window.innerHeight };
 }
 
 function homeScrollTarget(saved: ReturnType<typeof saveHomeScroll> | null) {
@@ -44,14 +49,8 @@ function pageAtLocation(): PublicAstridPage {
   return window.location.pathname === VISION_PATH ? 'vision' : 'home';
 }
 
-/**
- * Home and Vision & Issues are two rooms of one page rather than two page loads, so moving between them is
- * a single View Transition: the brand glides between the hero and Vision's header, the BETA stamp opens
- * out into Vision's "Vision & Issues" label (and folds back into the stamp on the way home), and the rest
- * follows as the home page recedes behind Vision. Both pages share one sky.
- * Home stays mounted while Vision is open, so coming back keeps App/Agent, the editor and the scroll
- * position exactly as they were.
- */
+/** Both pages share one sky. Keep the editor mounted while reading Vision
+ * so returning to any chapter preserves its selection and playback state. */
 export function PublicAstridSite() {
   const [page, setPage] = useState<PublicAstridPage>(pageAtLocation);
   const [homeMounted, setHomeMounted] = useState(page === 'home');
@@ -70,6 +69,7 @@ export function PublicAstridSite() {
   const lastHistoryChangeRef = useRef(0);
   const homeUrlRef = useRef(page === 'home' ? window.location.href : '/');
   const homeScrollRef = useRef<ReturnType<typeof saveHomeScroll> | null>(null);
+  const visionScrollRef = useRef(0);
   const locationRef = useRef(new URL(window.location.href));
 
   // This room switch owns its scroll targets. Native history restoration
@@ -83,19 +83,19 @@ export function PublicAstridSite() {
     };
   }, []);
 
-  const show = useCallback((next: PublicAstridPage) => {
+  const show = useCallback((next: PublicAstridPage, historyTravel = false) => {
     const nextExperience = next === 'home' ? readPublicAstridExperience() : null;
     const outgoingScroll = window.scrollY;
-    const incomingScroll = next === 'vision' ? 0 : homeScrollRef.current?.y ?? 0;
-    // The mink stays visible in the scrolled Vision header. Carry it
-    // back to the opening while the page rolls in beneath it.
-    // Do not restore off-screen hero/label morphs or change scroll ownership.
-    const scrolled = outgoingScroll > 72 || incomingScroll > 72;
-    const presentation = !scrolled ? 'shared'
-      : next === 'home' && incomingScroll <= 72 ? 'brand' : 'sheet';
+    const leavingHome = pageRef.current === 'home' && next === 'vision';
+    const home = leavingHome ? saveHomeScroll(outgoingScroll) : homeScrollRef.current;
+    // A fresh link always opens the manifesto. History traversal returns to
+    // the reader's place in Vision, including its condensed header.
+    const visionY = next === 'home' ? outgoingScroll : historyTravel ? visionScrollRef.current : 0;
+    const presentation = roomTransition(home, visionY, next === 'home');
     const commit = () => {
       const previous = pageRef.current;
-      if (previous === 'home' && next === 'vision') homeScrollRef.current = saveHomeScroll(outgoingScroll);
+      if (leavingHome) homeScrollRef.current = home;
+      if (previous !== next) visionScrollRef.current = visionY;
       pageRef.current = next;
       document.title = PUBLIC_ASTRID_SHARE_PAGES[next].title;
       setPage(next);
@@ -120,12 +120,13 @@ export function PublicAstridSite() {
     pendingFocusRef.current = null;
     // Keep keyboard navigation in the finale after returning from its link.
     // Focusing the root here would send the next Tab back through all four chapters.
-    const landing = page === 'home' && homeScrollRef.current?.section === 5
-      ? document.querySelector<HTMLElement>('#vision a')
-      : null;
+    const saved = homeScrollRef.current;
+    const returnLink = saved?.fromBadge && window.innerWidth >= 1100 ? '.astrid-beta'
+      : saved?.section === 5 ? '#vision a' : null;
+    const landing = page === 'home' && returnLink ? document.querySelector<HTMLElement>(returnLink) : null;
     const target = landing ?? document.querySelector<HTMLElement>(page === 'vision' ? '.astrid-vision' : '.astrid-public-site');
     target?.focus({ preventScroll: true });
-    window.scrollTo({ left: 0, top: page === 'vision' ? 0 : homeScrollTarget(homeScrollRef.current), behavior: 'instant' });
+    window.scrollTo({ left: 0, top: page === 'vision' ? visionScrollRef.current : homeScrollTarget(saved), behavior: 'instant' });
   }, [page, environment.visible]);
 
   useEffect(() => {
@@ -137,7 +138,7 @@ export function PublicAstridSite() {
       locationRef.current = next;
       // The journey director handles fragment changes without a room transition.
       if (previous.pathname === next.pathname && previous.search === next.search && previous.hash !== next.hash) return;
-      show(pageAtLocation());
+      show(pageAtLocation(), true);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);

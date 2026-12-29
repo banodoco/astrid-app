@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Cpu, Film, Play } from 'lucide-react';
+import { Cloud, Cpu, Play } from 'lucide-react';
 import { LakeDelivery } from './LakeDelivery';
 import { LakeDiffusion } from './LakeDiffusion';
 import type { Director } from './useJourneyDirector';
@@ -38,12 +38,18 @@ function lakePlaylist() {
   };
 }
 
-function RenderStatus({ step, complete }: { step: number; complete: number }) {
+type RenderStatusProps = {
+  step: number;
+  complete: number;
+  iteration: RefObject<HTMLElement>;
+};
+
+function RenderStatus({ step, complete, iteration }: RenderStatusProps) {
   const clips = step >= 2;
   return (
     <div className="j-render-status">
       <span className="j-render-engine">
-        {clips ? <Film /> : <Cpu />}
+        {clips ? <Cloud /> : <Cpu />}
         {clips ? 'Cloud · Wan 2.2' : step ? 'Local GPU · Flux Fill' : 'Local GPU · Flux'}
         {clips && <span>· Wan2GP</span>}
         {step === 0 && <span>· ComfyUI</span>}
@@ -58,11 +64,19 @@ function RenderStatus({ step, complete }: { step: number; complete: number }) {
       >
         <i style={{ transform: `scaleX(${complete / 5})` }} />
       </div>
-      {step === 0 && (
-        <span className="j-render-step">
-          Step <b /> / 100
-        </span>
-      )}
+      <span className={step === 0 ? 'j-render-step' : 'j-render-result'}>
+        {step === 0 && complete < 5 ? (
+          <>
+            Denoise <span>· Step </span>
+            <b ref={iteration} />
+            /100
+          </>
+        ) : (
+          <span className="j-render-output">
+            {clips ? 'Clips in Source' : step ? '16:9 → 9:16' : '16:9 stills'}
+          </span>
+        )}
+      </span>
       <span className="j-render-count">{complete}/5</span>
     </div>
   );
@@ -97,6 +111,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
   // Count actual reveals and Source arrivals. Both pause with the editor,
   // and a static frame never has to wait for an animation event.
   const [developed, setDeveloped] = useState(0);
+  const iteration = useRef<HTMLElement>(null);
   const denoising = d.step === 0 && d.playing && !d.reduced;
   const complete = d.step >= 2 ? d.readyStep - 2 : denoising ? developed : 5;
   const clip = d.step < 7 ? Math.max(0, d.step - 2) : ambientClip;
@@ -187,7 +202,9 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                         }
                       }}
                     >
-                      {i === developed && <LakeDiffusion seed={i + 1} paused={d.paused} />}
+                      {i === developed && (
+                        <LakeDiffusion seed={i + 1} paused={d.paused} iteration={iteration} />
+                      )}
                     </i>
                   )}
                   {rolling && clip === i && !failed.includes(i) && (
@@ -203,7 +220,8 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                         onError={() => setFailed((list) => [...new Set([...list, i])])}
                       />
                       <div className="j-shot-duration" aria-hidden="true">
-                        <Play fill="currentColor" />0:05
+                        <Play fill="currentColor" />
+                        0:05
                       </div>
                     </>
                   )}
@@ -216,7 +234,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
             </div>
           ))}
         </div>
-        <RenderStatus step={d.step} complete={complete} />
+        <RenderStatus step={d.step} complete={complete} iteration={iteration} />
       </div>
       <LakeDelivery
         landed={Math.max(0, d.step - 2)}

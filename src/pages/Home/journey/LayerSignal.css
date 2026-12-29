@@ -36,6 +36,87 @@
   stroke-width: 2;
 }
 
+/* Start the real timeline scan only once the signal has arrived. */
+.astrid-public-site[data-journey='2']:has(.j-stack[data-layer='2']) {
+  --scan-start: 1470ms;
+  --scan-duration: 700ms;
+  @media (min-width: 1100px) and (min-height: 520px) {
+    --scan-start: 3920ms;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .j-stack[data-withdraw='true'] .j-cable {
+    transition: opacity 115ms ease-in;
+    opacity: 0;
+  }
+  /* Carry a single point of light from the work card into the socket.
+     Manually chosen examples have already skipped the typing and work. */
+  [data-live='true'] .j-cable,
+  .j-cable[data-direct='true'] {
+    --arrival: var(--j-arrival);
+    --flight: 490ms;
+    &[data-direct='true'] {
+      --arrival: 385ms;
+      --flight: 270ms;
+    }
+    --launch: calc(var(--arrival) - var(--flight));
+    .j-outgoing path {
+      stroke-dasharray: 1;
+      animation: j-plug-in var(--flight) ease-in-out var(--launch) backwards;
+    }
+    .j-outgoing .j-cable-pulse {
+      stroke: #ffac58;
+      stroke-width: 6;
+      stroke-dasharray: 0.005 1;
+      animation: j-carry-result var(--flight) ease-in-out var(--launch) both;
+    }
+    .j-outgoing polyline {
+      animation: j-plug-mark 160ms ease calc(var(--launch) + var(--flight) / 2) backwards;
+    }
+    .j-outgoing circle {
+      animation: j-socket 295ms var(--j-rise) calc(var(--launch) - 85ms) backwards;
+    }
+    .j-outgoing circle:last-of-type {
+      animation-delay: calc(var(--arrival) - 55ms);
+    }
+  }
+  @keyframes j-plug-in {
+    from {
+      stroke-dashoffset: 1;
+    }
+  }
+  @keyframes j-socket {
+    from {
+      scale: 0;
+    }
+    65% {
+      scale: 1.35;
+    }
+  }
+  @keyframes j-plug-mark {
+    from {
+      stroke-width: 0;
+    }
+  }
+  @keyframes j-carry-result {
+    0%,
+    100% {
+      visibility: hidden;
+    }
+    0% {
+      stroke-dashoffset: 0.005;
+    }
+    1%,
+    99% {
+      visibility: visible;
+    }
+    100% {
+      stroke-dashoffset: -1;
+    }
+  }
+}
+
 @media (min-width: 1100px) and (min-height: 520px) {
   .j-stage .j-layer-card {
     grid-template-rows: auto minmax(0, 1fr) auto;
@@ -76,63 +157,33 @@
     color: var(--j-receipt);
     font-weight: 550;
   }
-  .j-stack .j-wave {
+  .j-stack .j-analysis {
     --scan-start: var(--j-reveal);
-    --scan-duration: 1170ms;
+    --scan-duration: 830ms;
     --pass-start: var(--j-receive);
     --pass-duration: 1650ms;
-  }
-  .astrid-public-site[data-journey='2']:has(.j-stack[data-layer='2']) {
-    --scan-start: 2600ms;
-    --scan-duration: 965ms;
   }
   .j-layer-loading {
     display: none;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .j-stack[data-withdraw='true'] .j-cable {
-      transition: scale 145ms ease-in;
-      transform-origin: right;
-      scale: 0.97 1;
-    }
     .j-stack[data-withdraw='true'] .j-layer-receipt {
       transition: clip-path 130ms ease-in;
       clip-path: inset(0 0 100%);
     }
     [data-live='true'] .j-stack {
-      .j-cable path {
+      .j-incoming path {
         stroke-dasharray: 1;
         animation: j-plug-in 430ms ease-in-out var(--j-connect) backwards;
       }
       .j-incoming polyline {
         animation: j-plug-mark 160ms ease calc(var(--j-connect) + 165ms) backwards;
       }
-      .j-cable circle {
+      .j-incoming circle {
         animation: j-socket 295ms var(--j-rise) var(--j-connect) backwards;
       }
       .j-incoming circle:last-of-type {
         animation-delay: calc(var(--j-load) - 190ms);
-      }
-      /* Let the inner workings finish before sending their output left.
-         The final socket lands with the new tool, markers or render. */
-      .j-outgoing path {
-        animation-delay: calc(var(--j-receive) - 650ms);
-        animation-duration: 510ms;
-      }
-      .j-outgoing .j-cable-pulse {
-        stroke: #fff9de;
-        stroke-width: 2.3;
-        stroke-dasharray: 0.07 1;
-        animation: j-carry-result 510ms ease-in-out calc(var(--j-receive) - 585ms) both;
-      }
-      .j-outgoing polyline {
-        animation: j-plug-mark 160ms ease calc(var(--j-receive) - 315ms) backwards;
-      }
-      .j-outgoing circle {
-        animation-delay: calc(var(--j-receive) - 685ms);
-      }
-      .j-outgoing circle:last-of-type {
-        animation-delay: calc(var(--j-receive) - 185ms);
       }
       .j-layer-loading {
         position: absolute;
@@ -182,15 +233,12 @@
       .j-layer-complete {
         animation: j-status-in 360ms var(--j-rise) calc(var(--j-receive) - 440ms) backwards;
       }
-      .j-strip i {
-        animation-delay: calc(var(--j-reveal) + var(--i) * 320ms);
-      }
       &[data-layer='1'] .j-tool-original {
         visibility: visible;
         animation: j-status-out 230ms ease calc(var(--j-receive) - 350ms) forwards;
       }
       &[data-layer='1'] .j-tool-installed {
-        animation: j-status-in 360ms var(--j-rise) calc(var(--j-receive) - 200ms) backwards;
+        animation: j-status-in 360ms var(--j-rise) var(--j-arrival) backwards;
       }
     }
     @keyframes j-work-start {
@@ -225,40 +273,6 @@
         visibility: hidden;
       }
     }
-    @keyframes j-plug-in {
-      from {
-        stroke-dashoffset: 1;
-      }
-    }
-    @keyframes j-socket {
-      from {
-        scale: 0;
-      }
-      65% {
-        scale: 1.35;
-      }
-    }
-    @keyframes j-plug-mark {
-      from {
-        stroke-width: 0;
-      }
-    }
-    @keyframes j-carry-result {
-      0%,
-      100% {
-        visibility: hidden;
-      }
-      0% {
-        stroke-dashoffset: 0.08;
-      }
-      1%,
-      99% {
-        visibility: visible;
-      }
-      100% {
-        stroke-dashoffset: -1;
-      }
-    }
   }
 }
 .j-layer-progress::before {
@@ -275,10 +289,21 @@
   width: 100%;
   height: 100%;
   z-index: 4;
-  object-fit: contain;
   border-radius: inherit;
-  background: radial-gradient(ellipse at 42% 34%, #fffcf6, #efe9df);
+  background: #2b2332 url('/astrid/journey/lake-01.webp') center 43% / cover;
+  overflow: hidden;
   pointer-events: none;
+}
+.j-orbit-film :is(canvas, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 43%;
+}
+.j-orbit-film canvas {
+  background: radial-gradient(ellipse at center, #26142a73, #1811251a);
 }
 @media (prefers-reduced-motion: no-preference) {
   .j-orbit-film[data-timed='true'] {

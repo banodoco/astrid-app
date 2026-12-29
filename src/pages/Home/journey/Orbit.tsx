@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS } from './journeyTiming';
+import { LakeClip } from './RuntimeDemo';
 
 // Both cameras use the same torus knot, clock and perspective projection.
 // Preserve the path order for the wire, then sort by depth for the beads.
@@ -35,20 +37,24 @@ export function Orbit({
   active,
   preview,
   timed,
+  motion,
 }: {
   active: boolean;
   preview?: Element | null;
   timed: number;
+  motion: boolean;
 }) {
   const view = useRef<HTMLCanvasElement>(null);
   const projection = useRef<HTMLCanvasElement>(null);
-  const phase = useRef(0.25);
+  const elapsed = useRef(0);
   useLayoutEffect(() => {
     const canvas = view.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
     const display = projection.current;
     const film = display?.getContext('2d');
+    const cursor = canvas.parentElement?.querySelector<HTMLElement>('.j-orbit-cursor');
+    const markers = cursor?.parentElement?.querySelectorAll('i');
     const gold = film?.createRadialGradient(-0.4, -0.5, 0.02, -0.22, -0.26, 1.3);
     ['#fffbea', '#ffca68', '#fa7419', '#86310a', '#ffc04d'].forEach((color, i) =>
       gold?.addColorStop([0, 0.17, 0.48, 0.86, 1][i], color),
@@ -60,9 +66,25 @@ export function Orbit({
       if (!ctx) return;
       if (active) raf = requestAnimationFrame(draw);
       if (last && time - last < 32) return;
-      if (last) phase.current += Math.min(time - last, 80) * 0.0007;
+      if (last) elapsed.current += Math.min(time - last, 80);
       last = time;
-      const points = project(phase.current);
+      // Audition the three markers as a compressed pass over the score.
+      // One clock drives the cursor, wire and material, even across a pause.
+      const progress = (elapsed.current % 3000) / 3000;
+      const seconds = progress * SCORE_SECONDS;
+      let pulse = 0;
+      for (const [i, beat] of JOURNEY_DOWNBEATS.entries()) {
+        const age =
+          elapsed.current < 3000 ? seconds - beat : (seconds - beat + SCORE_SECONDS) % SCORE_SECONDS;
+        const hit = age < 0 ? 0 : Math.max(0, 1 - age / 3) ** 2;
+        // The flag catches light at the same instant as the beads, with
+        // no independent animation to drift when the visitor pauses.
+        const marker = markers?.[i];
+        if (marker) marker.style.backgroundColor = hit > 0.18 ? '#fff5cb' : '';
+        pulse = Math.max(pulse, hit);
+      }
+      if (cursor) cursor.style.translate = progress * 100 + '%';
+      const points = project(0.25 + elapsed.current * 0.0007);
       const unit = clear(ctx);
       if (!unit) return;
       ctx.lineWidth = Math.max(0.018, 0.72 / unit);
@@ -76,8 +98,9 @@ export function Orbit({
         film.fillStyle = gold;
       }
       for (const point of points.sort((a, b) => a.depth - b.depth)) {
-        const { x, y, radius, depth } = point;
-        ctx.strokeStyle = depth > 0 ? '#ffe2b3' : '#bc7848';
+        const { x, y, depth } = point;
+        const radius = point.radius * (1 + pulse * 0.65);
+        ctx.strokeStyle = pulse > 0.45 ? '#fff5cb' : depth > 0 ? '#ffe2b3' : '#bc7848';
         ctx.beginPath();
         ctx.arc(x, y, radius, 0, Math.PI * 2);
         ctx.stroke();
@@ -126,13 +149,15 @@ export function Orbit({
       <canvas className="j-orbit" ref={view} />
       {preview &&
         createPortal(
-          <canvas
-            ref={projection}
+          <span
             className="j-orbit-film"
             data-timed={timed > 0}
             style={{ animationDelay: timed + 'ms' }}
             aria-hidden="true"
-          />,
+          >
+            {motion && <LakeClip paused={!active} />}
+            <canvas ref={projection} />
+          </span>,
           preview,
         )}
     </>

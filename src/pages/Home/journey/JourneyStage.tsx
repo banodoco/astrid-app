@@ -1,13 +1,20 @@
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { AudioLines, Check } from 'lucide-react';
+import { AudioLines, Check, MousePointer2 } from 'lucide-react';
 import { type Countdown, captionDelay, runCountdown } from './journeyMotion';
 import { LayerStack } from './LayerStack';
-import { JOURNEY_DOWNBEATS, MIDDLE_RETIME, SCORE_SECONDS, waveformPath, mixAt } from './journeyTiming';
+import {
+  ARRANGED_SECONDS,
+  JOURNEY_DOWNBEATS,
+  MIDDLE_RETIME,
+  SCORE_SECONDS,
+  waveformPath,
+  mixAt,
+} from './journeyTiming';
 import type { Director } from './useJourneyDirector';
 import { EditActor } from './EditActor';
 import { createLakeStills, LakeTray } from './LakeTray';
 
-const Waveform = memo(function Waveform() {
+const Waveform = memo(function Waveform({ matchTrack = false }: { matchTrack?: boolean }) {
   const bars = waveformPath({
     count: 112,
     x: 1,
@@ -16,7 +23,12 @@ const Waveform = memo(function Waveform() {
     amplitude: 27,
   });
   return (
-    <svg className="j-wave" viewBox="0 0 280 72" aria-hidden="true">
+    <svg
+      className="j-wave"
+      viewBox="0 0 280 72"
+      preserveAspectRatio={matchTrack ? 'none' : undefined}
+      aria-hidden="true"
+    >
       <path className="j-bars" d={bars} stroke="currentColor" strokeWidth="1.7" />
       {JOURNEY_DOWNBEATS.map((sec, i) => (
         <g
@@ -33,6 +45,55 @@ const Waveform = memo(function Waveform() {
     </svg>
   );
 });
+
+// A gesture gets one line below the strip. Keep the last beat as a
+// reference while the editor drags the picture beyond Astrid's cut.
+function editNote(step: number, shown: number) {
+  const [first, middle, last] = JOURNEY_DOWNBEATS;
+  if (step === 3 && shown < 3) return { icon: AudioLines, text: 'Astrid · Using Beat-sync' };
+  if (step === 6 && shown < 6) return { icon: AudioLines, text: `Beat-sync · last beat at ${last} s` };
+  switch (shown) {
+    case 1:
+      return {
+        icon: MousePointer2,
+        text: `You · Trimmed ${SCORE_SECONDS - ARRANGED_SECONDS} s from First light`,
+      };
+    case 2:
+      return {
+        icon: Check,
+        text: `Astrid · Closed the gap · ${ARRANGED_SECONDS} s`,
+      };
+    case 3:
+      return {
+        icon: AudioLines,
+        text: `Beat-sync · last beat at ${last} s`,
+        desktop: `Astrid · Cut at ${first}, ${middle} and ${last} s`,
+      };
+    case 4:
+      return {
+        icon: MousePointer2,
+        text: `You · Lowered music to ${Math.round(mixAt(shown).volume * 100)}%`,
+      };
+    case 5:
+      return {
+        icon: Check,
+        text: `Astrid · ${MIDDLE_RETIME.speed}× · ${mixAt(shown).fade} s crossfade`,
+        desktop: `Astrid · ${MIDDLE_RETIME.speed}× Passing shapes · ${mixAt(shown).fade} s crossfade`,
+      };
+    case 6:
+      return {
+        icon: MousePointer2,
+        text: `Beat-sync · ${last} s → You · ${SCORE_SECONDS} s`,
+        desktop: `You · Held the last shot past the beat to ${SCORE_SECONDS} s`,
+      };
+    default:
+      return {
+        icon: Check,
+        text: '5 alternate takes in Source',
+        desktop: 'Light study · 5 alternate takes in Source',
+      };
+  }
+}
 
 // Keep the caption in sync with the move on the timeline.
 function EditNotes({ d }: { d: Director }) {
@@ -51,36 +112,14 @@ function EditNotes({ d }: { d: Director }) {
     return runCountdown(held, step, captionDelay(step), () => publish(step));
   }, [live, paused, step, record]);
 
-  const shown = live ? record : step;
+  const { icon: Icon, text, desktop } = editNote(step, live ? record : step);
   return (
     <div className="j-caption">
-      {step === 3 && shown < 3 ? (
-        <span className="j-pocket">
-          <AudioLines />
-          Astrid · Using Beat-sync
-        </span>
-      ) : shown < 3 ? (
-        <span className="j-pocket">
-          <Check />5 alternate takes in Source
-        </span>
-      ) : (
-        <span className="j-pocket">
-          <AudioLines />
-          Beat-sync ·{' '}
-          {shown < 6
-            ? `last beat at ${JOURNEY_DOWNBEATS[2]} s`
-            : `${JOURNEY_DOWNBEATS[2]} s → You · ${SCORE_SECONDS} s`}
-        </span>
-      )}
-      <span className="j-full-caption">
-        {step === 3 && shown < 3
-          ? 'Astrid · Using Beat-sync'
-          : step < 3
-            ? 'Light study · 5 alternate takes in Source'
-            : step < 5
-              ? 'Beat-sync · Cuts at 7, 19 and 27 s'
-              : `${MIDDLE_RETIME.speed}× Passing shapes  /  ${mixAt(step).fade} s crossfade`}
+      <span className="j-pocket">
+        <Icon />
+        {text}
       </span>
+      <span className="j-full-caption">{desktop ?? text}</span>
     </div>
   );
 }
@@ -91,7 +130,9 @@ function Edit({ d }: { d: Director }) {
     <div className="j-edit" data-edit={step}>
       <div className="j-project j-pocket">
         <strong>Light study</strong>
-        <span>3 clips · {SCORE_SECONDS} s</span>
+        <span>
+          {step < 3 ? `3 clips · ${SCORE_SECONDS} s` : `Beat-sync · ${JOURNEY_DOWNBEATS.join(' / ')} s`}
+        </span>
       </div>
       <EditNotes key={d.take} d={d} />
       <div className="j-rhythm">
@@ -99,8 +140,23 @@ function Edit({ d }: { d: Director }) {
           <AudioLines size={16} />
           Beat-sync
         </strong>
-        <Waveform />
-        <small>{step < 3 ? 'Tool built by your agent' : '3 downbeats · 07 / 19 / 27 s'}</small>
+        <div className="j-edit-score">
+          <Waveform matchTrack />
+          {JOURNEY_DOWNBEATS.map((beat, i) => (
+            <span
+              key={beat}
+              style={
+                {
+                  left: `${(100 * beat) / SCORE_SECONDS}%`,
+                  '--i': i,
+                } as CSSProperties
+              }
+            >
+              {beat} s
+            </span>
+          ))}
+        </div>
+        <small>{step < 3 ? 'Saved to Tools' : '3 downbeats'}</small>
       </div>
       {/* A reduced-motion deep link can arrive before the editor. Its
           zero-delay settle still waits for the real timeline to mount. */}

@@ -110,6 +110,35 @@
   justify-content: space-between;
   padding: 6px 6px 11px;
 }
+.j-layer-request {
+  display: none;
+}
+/* The pocket messenger normally stays closed. Keep its actual prompt
+   with the tool, without opening the log over the artwork. */
+@container illustration (width >= 296px) and (height >= 390px) {
+  .j-layer-title:has(.j-layer-request) {
+    flex-wrap: wrap;
+    row-gap: 5px;
+    padding-block: 4px 8px;
+  }
+  .j-stage .j-layer-title:has(.j-layer-request) small {
+    margin: 0;
+  }
+  .j-layer-request {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    font: 500 clamp(11px, 3.2cqw, 13px)/1.2 system-ui;
+    letter-spacing: -0.02em;
+    color: var(--j-receipt);
+  }
+  @container illustration (aspect-ratio >= 3 / 2) and (width < 660px) {
+    .j-layer-request {
+      display: none;
+    }
+  }
+}
 .j-stage .j-layer-title strong {
   font-size: clamp(13px, 1.1vw, 17px);
   display: flex;
@@ -171,9 +200,6 @@
   font: clamp(10px, 3.8cqw, 13px)/1.2 var(--j-mono);
   color: #ffcb98;
 }
-.j-strip .j-beat-times {
-  bottom: calc(-14% - 7px);
-}
 @container scene (height < 110px) {
   .j-beat-times {
     display: none;
@@ -184,23 +210,43 @@
     linear-gradient(#ffeacf10 1px, transparent 1px) center / 18px 18px,
     linear-gradient(90deg, #ffeacf10 1px, transparent 1px) center / 18px 18px;
 }
-.j-layer-scene:has(.j-orbit)::before {
-  content: 'Wireframe';
-  position: absolute;
-  left: 8px;
-  bottom: 6px;
-  font: 10px/1 var(--j-mono);
-  color: #ffe1b2;
+.j-orbit {
+  height: 68%;
 }
-@container illustration (height < 390px) {
-  .j-layer-scene:has(.j-orbit)::before {
+.j-strip,
+.j-orbit-score {
+  position: relative;
+  width: 86%;
+  height: clamp(24px, 46cqh, 29cqw);
+}
+.j-orbit-score {
+  position: absolute;
+  height: 16%;
+  bottom: max(25px, 15%);
+}
+.j-orbit-cursor {
+  position: absolute;
+  inset: -2px 0;
+  border-left: 1.5px solid #ffe6c1;
+}
+.j-strip > svg,
+.j-orbit-score > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #f5b177;
+}
+.j-strip > svg {
+  height: 30%;
+  margin-top: 1cqh;
+}
+@container scene (height < 145px) {
+  .j-orbit-score {
+    bottom: 12%;
+  }
+  .j-orbit-score .j-beat-times {
     display: none;
   }
-}
-.j-strip {
-  position: relative;
-  width: 88%;
-  height: clamp(24px, 45cqh, 19cqw);
 }
 .j-strip > div:first-child {
   display: grid;
@@ -208,7 +254,7 @@
   overflow: hidden;
   border-radius: 5px;
   gap: 2px;
-  height: 100%;
+  height: calc(70% - 1cqh);
 }
 .j-strip img {
   width: 100%;
@@ -217,14 +263,17 @@
   min-height: 0;
   object-fit: cover;
 }
-.j-strip i {
+.j-strip i,
+.j-orbit-score i {
   position: absolute;
   width: 2px;
-  height: 150%;
-  bottom: -14%;
+  translate: -50% 0;
+  height: calc(100% + 10px);
+  bottom: 0;
   background: var(--j-orange);
 }
-.j-strip i::before {
+.j-strip i::before,
+.j-orbit-score i::before {
   content: '';
   position: absolute;
   width: 10px;
@@ -334,14 +383,25 @@
   .j-layer-title {
     animation: j-layer-open 380ms var(--j-rise) backwards;
   }
+  /* Plant the three flags at the scored positions, then set the
+     corresponding time below each pin as it touches the waveform. */
   [data-live='true'] .j-analysis .j-beat-times span {
-    animation: j-install-node 340ms var(--j-rise) calc(var(--j-wire-change) + var(--second) * 41ms) backwards;
+    animation: j-install-node 310ms var(--j-rise)
+      calc(var(--scan-start) + var(--second) * var(--scan-duration) / 28 + 80ms) backwards;
   }
-  [data-live='true'] .j-strip .j-beat-times span {
-    animation: j-install-node 310ms var(--j-rise) calc(var(--j-wire-change) + var(--second) * 32ms) backwards;
+  [data-live='true'] .j-strip :where(i, .j-beat-times span) {
+    --pin: calc(var(--j-wire-change) + var(--second) * 25ms);
+    animation: j-install-node 270ms var(--j-rise) calc(var(--pin) + 115ms) backwards;
   }
   [data-live='true'] .j-strip i {
-    animation: j-marker-pin 0.38s var(--j-rise) calc(0.65s + var(--i) * 0.32s) backwards;
+    transform-origin: top;
+    animation: j-marker-pin 310ms var(--j-rise) var(--pin) backwards;
+  }
+  @media (width < 1100px), (height < 520px) {
+    [data-live='true'] .j-analysis {
+      --scan-start: 420ms;
+      --scan-duration: 1100ms;
+    }
   }
   [data-live='true'] .j-orbit {
     animation: j-draw-wire 980ms ease-in-out var(--j-wire-change) backwards;
@@ -363,7 +423,7 @@
   @keyframes j-marker-pin {
     from {
       scale: 1 0;
-      translate: 0 -10%;
+      translate: -50% -10%;
     }
   }
   @keyframes j-layer-open {
@@ -552,7 +612,7 @@
       animation: j-swap-away 185ms ease-in calc(var(--j-receive) - 330ms) forwards;
     }
     [data-live='true'] .j-stack[data-layer='1'] .j-tool-installed {
-      animation: j-swap-in 330ms var(--j-rise) calc(var(--j-receive) - 160ms) backwards;
+      animation: j-swap-in 330ms var(--j-rise) var(--j-arrival) backwards;
     }
   }
   @keyframes j-swap-away {

@@ -10,6 +10,41 @@
 .j-edit .j-rhythm strong svg {
   color: var(--j-receipt);
 }
+/* Register the three saved marks with the score below. The initial fit
+   reserves the desktop track header while the timeline unfolds. */
+@media (min-width: 1100px) {
+  .j-stage .j-edit .j-rhythm {
+    grid-template-columns: auto;
+    align-content: center;
+  }
+  .j-edit .j-edit-score {
+    position: absolute;
+    top: 50%;
+    translate: 0 -50%;
+    left: var(--edit-zero, 152px);
+    width: var(--edit-width, calc(100% - 157px));
+  }
+  .j-edit .j-edit-score .j-wave {
+    display: block;
+    margin: 0;
+  }
+  .j-edit-score span {
+    position: absolute;
+    top: 100%;
+    translate: -50% 0;
+    font: 12px/1.1 var(--j-mono);
+    color: var(--j-ink);
+    white-space: nowrap;
+  }
+  .j-edit .j-rhythm small {
+    margin: 0;
+  }
+}
+@media (min-width: 1100px) and (height < 570px) {
+  .j-edit-score span {
+    display: none;
+  }
+}
 .j-edit .j-bars {
   transform-origin: 0 36px;
   scale: 1 var(--edit-volume, 1);
@@ -20,6 +55,15 @@
   }
   [data-live='true'] .j-edit[data-edit='3'] .j-beat path {
     animation: j-mark-beat 610ms ease-out var(--hit);
+  }
+  [data-live='true'] .j-edit[data-edit='3'] .j-edit-score span {
+    animation: j-beat-time 610ms ease-out var(--hit);
+  }
+}
+@keyframes j-beat-time {
+  0%,
+  52% {
+    color: var(--j-receipt);
   }
 }
 @keyframes j-mark-beat {
@@ -126,7 +170,8 @@
 .j-edit-actors:is([data-cue='3'], [data-cue='5']) .j-pointer {
   animation: j-approach 520ms var(--j-ease) calc(var(--edit-dwell) - 680ms) both;
 }
-.j-edit-actors:is([data-cue='1'], [data-cue='4'], [data-cue='6']) .j-pointer {
+.j-edit-actors:is([data-cue='1'], [data-cue='4']) .j-pointer,
+.j-edit-actors[data-cue='6'] .j-pointer svg {
   animation:
     j-press 720ms both,
     j-release 320ms ease-in 1060ms forwards;
@@ -135,7 +180,7 @@
   --withdraw: 26px -18px;
 }
 [data-cue='6'] .j-pointer {
-  --withdraw: 8px -20px;
+  --withdraw: -18px 12px;
 }
 .j-edit-actors[data-cue='2'] .j-hand,
 .j-edit-actors[data-reduced='true']:is([data-cue='3'], [data-cue='5']) .j-hand {
@@ -366,14 +411,25 @@
   height: var(--edit-guide);
   width: 2px;
   margin-left: -1px;
+  animation: j-clear-guides 420ms ease-in 2240ms forwards;
+}
+@keyframes j-clear-guides {
+  to {
+    opacity: 0;
+  }
+}
+.j-blade::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: var(--j-orange);
   box-shadow: 0 0 0 1px #311b0c55;
   transform-origin: bottom;
   opacity: 0;
-  animation: j-guide 320ms var(--j-ease) var(--strike) forwards;
+  animation: j-guide 320ms var(--j-ease) var(--hit) forwards;
 }
-/* The wave sends a cue up to the film. On the exact frame the moving
-   seam arrives, a glint travels back down to the downbeat. */
+/* Meet the rising guide at the cut, then follow it down into Music.
+   The compact layout starts at the cut because its score is in Music. */
 .j-blade::after {
   content: '';
   position: absolute;
@@ -386,11 +442,34 @@
     0 0 0 1px var(--j-orange),
     0 0 8px 3px #ff7a2e;
   opacity: 0;
-  animation: j-cut-glint 440ms ease-out calc(var(--strike) + 320ms);
+  --glint: j-cut-glint 440ms ease-out calc(var(--hit) + 320ms);
+  animation: var(--glint);
 }
+@media (min-width: 1100px) {
+  .j-blade::after {
+    animation:
+      j-beat-drop 320ms ease-in var(--hit),
+      var(--glint);
+  }
+}
+@keyframes j-beat-drop {
+  from {
+    translate: 0 calc(-1 * var(--edit-drop));
+    scale: 0.6;
+  }
+  25% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    scale: 1.4;
+  }
+}
+.j-edit-actors[data-paused='true'] .j-blade::before,
 .j-edit-actors[data-paused='true'] .j-blade::after,
-[data-journey-paused='true'] .j-edit .j-beat path {
-  animation-play-state: paused;
+[data-journey-paused='true'] .j-edit .j-edit-score span,
+[data-journey-paused='true'] .j-edit .j-beat :is(path, circle) {
+  animation-play-state: paused !important;
 }
 @keyframes j-cut-glint {
   from {
@@ -407,15 +486,15 @@
 }
 .j-blade-first {
   left: var(--edit-first);
-  --strike: 200ms;
+  --i: 0;
 }
 .j-blade-middle {
   left: var(--edit-middle);
-  --strike: 700ms;
+  --i: 1;
 }
 .j-blade-last {
   left: var(--edit-last);
-  --strike: 1200ms;
+  --i: 2;
 }
 @keyframes j-guide {
   from {
@@ -623,45 +702,30 @@
   border-radius: 0 6px 6px 0;
   transform-origin: left center;
 }
-.j-tail span {
-  position: absolute;
-  top: -23px;
-  right: 0;
-  white-space: nowrap;
-  font: 600 12px/1.2 system-ui;
-  color: #271810;
-  background: var(--j-orange);
-  padding: 2px 7px;
-  border-radius: 10px 10px 2px 10px;
+/* Keep one name pinned to the handle. Unfold the extra second as the
+   caption credits the editor, then let just the arrow withdraw. */
+.j-pointer b {
+  display: inline-block;
+  vertical-align: bottom;
+  white-space: pre;
+  overflow: hidden;
+  font: inherit;
 }
-@media (width < 1100px) {
-  .j-tail span {
-    font-size: 10px;
-    top: -18px;
-    padding: 2px 6px;
-  }
-}
-
-/* Follow the handle as the final second is added. The receipt appears
-   when the pointer leaves and stays put on the finished cut. */
 @media (prefers-reduced-motion: no-preference) {
-  .j-edit-actors[data-cue='6'][data-reduced='false'] .j-tail {
+  .j-tail {
     animation: j-overlap var(--drag) backwards;
-    span {
-      animation: j-trim-result 260ms var(--j-rise) 1140ms backwards;
-    }
+  }
+  .j-pointer b {
+    animation: j-trim-result 320ms var(--j-ease) var(--edit-credit) backwards;
   }
 }
 @keyframes j-trim-result {
   from {
-    translate: 0 6px;
-    clip-path: inset(100% 0 0 0 round 5px);
+    max-width: 0;
+    opacity: 0;
   }
   to {
-    translate: 0;
-    clip-path: inset(0 round 5px);
+    max-width: 4em;
+    opacity: 1;
   }
-}
-.j-edit-actors[data-cue='6'][data-reduced='true'] .j-pointer span {
-  display: none;
 }

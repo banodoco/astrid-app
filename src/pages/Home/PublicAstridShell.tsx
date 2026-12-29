@@ -795,13 +795,15 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               <span className="astrid-visually-hidden">(beta)</span>
               {/* The beta stamp doubles as the way into the Vision page: what we're building
                   toward, and what's still open, is the natural companion to "this is a beta". */}
-              <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" onClick={(event) => followInPage(event, onOpenVision)}>
-                <span className="astrid-beta-tag" aria-hidden="true">BETA</span>
-                <span className="astrid-beta-link">
-                  <span className="astrid-beta-link-text">Vision</span>
-                  <ArrowUpRight size={10} strokeWidth={2.2} aria-hidden="true" />
-                </span>
-              </a>
+              <span className="astrid-beta-anchor">
+                <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" onClick={(event) => followInPage(event, onOpenVision)}>
+                  <span className="astrid-beta-tag" aria-hidden="true">BETA</span>
+                  <span className="astrid-beta-link">
+                    <span className="astrid-beta-link-text">Vision</span>
+                    <ArrowUpRight size={10} strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                </a>
+              </span>
             </div>
             <div className="j-sheet">
               <nav className="astrid-audience-switch" aria-label="Explore Astrid">

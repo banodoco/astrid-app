@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
-import { finishPublicTransition } from './publicAstridTransition';
+import { finishPublicTransition, type roomTransition } from './publicAstridTransition';
 import type { PublicAstridEnvironment } from './publicAstridLifecycle';
 import type { PublicAstridExperience } from './publicAstridMotion';
 
@@ -30,9 +30,10 @@ type TransitionDocument = Document & { startViewTransition?: (update: () => void
  * without inserting a duplicate badge or changing either page's layout. */
 function prepareBrandBeta(origin: DOMRect, minkOrigin: DOMRect) {
   const home = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
-  const word = home?.querySelector('.astrid-brand-name')?.getBoundingClientRect();
+  const pinned = home?.hasAttribute('data-brand-pinned') && window.innerWidth >= 1100;
+  const word = home?.querySelector(pinned ? '.j-home-word' : '.astrid-brand-name')?.getBoundingClientRect();
   const beta = home?.querySelector('.astrid-beta')?.getBoundingClientRect();
-  const mink = home?.querySelector<HTMLElement>('.astrid-brand-mink:not(.astrid-brand-mink-glint)');
+  const mink = home?.querySelector<HTMLElement>(pinned ? '.j-home-brand img' : '.astrid-brand-mink:not(.astrid-brand-mink-glint)');
   const minkBox = mink?.getBoundingClientRect();
   const minkStyle = mink ? getComputedStyle(mink) : null;
   const minkWidth = Number.parseFloat(minkStyle?.width ?? '');
@@ -101,7 +102,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     }
   }, [clearMarker]);
 
-  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: 'shared' | 'brand' | 'sheet' = 'shared') => {
+  const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: ReturnType<typeof roomTransition> = 'shared') => {
     invalidate();
     const id = operationRef.current;
     let wordmarkOrigin: DOMRect | null = null;

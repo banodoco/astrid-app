@@ -1,6 +1,6 @@
 import { beatCuts } from './beatCuts';
-import { delayFor } from './journeyMotion';
-import { MIDDLE_RETIME, SCORE_SECONDS, mixAt } from './journeyTiming';
+import { captionDelay, delayFor } from './journeyMotion';
+import { ARRANGED_SECONDS, MIDDLE_RETIME, SCORE_SECONDS, mixAt } from './journeyTiming';
 import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import './EditActor.css';
@@ -25,6 +25,7 @@ export function EditActor({ step, paused, reduced }: Props) {
     cuts.current = cutting ? beatCuts(host) : null;
     host.style.setProperty('--score-seconds', String(SCORE_SECONDS));
     host.style.setProperty('--edit-dwell', (delayFor(4, step) ?? 0) + 'ms');
+    host.style.setProperty('--edit-credit', captionDelay(step) + 'ms');
     const rhythm = host.parentElement?.querySelector<HTMLElement>('.j-rhythm');
     rhythm?.style.setProperty('--edit-volume', String(mixAt(step).volume));
 
@@ -76,6 +77,20 @@ export function EditActor({ step, paused, reduced }: Props) {
       cuts.current?.update([first.slot, middle.slot, last.slot], audio.slot);
       const pixels = window.innerWidth < 1100 || dpr < 2 ? 2 : 3;
       const span = (audio.right - audio.center) * 2;
+      // The tool and the cut list share one horizontal clock. Offset from
+      // the panel's padding edge, independent of chat and its vertical fold.
+      if (rhythm && rhythm.offsetWidth) {
+        const zero = audio.right - span - rhythm.offsetLeft - rhythm.clientLeft;
+        rhythm.style.setProperty('--edit-zero', px(zero));
+        rhythm.style.setProperty('--edit-width', px(span));
+        if (cutting) {
+          // Short windows hide the times. Leave from the panel edge there.
+          const label = rhythm.querySelector<HTMLElement>('.j-edit-score span');
+          const origin = label?.offsetHeight ? label : rhythm;
+          const bottom = origin.getBoundingClientRect().bottom - stage.top;
+          host.style.setProperty('--edit-drop', px(Math.max(0, first.top - bottom - 6)));
+        }
+      }
       const anchors = {
         unit: pixels / dpr,
         // The running strip was drawn at twice the seated sprite's
@@ -162,11 +177,7 @@ export function EditActor({ step, paused, reduced }: Props) {
           <div className="j-crossfade" />
         </>
       )}
-      {step >= 6 && (
-        <div className="j-tail">
-          <span>You · +1 s</span>
-        </div>
-      )}
+      {step >= 6 && <div className="j-tail" />}
       <div className="j-hand">
         <div key={step} className="j-pointer">
           <svg width="26" height="28" viewBox="0 0 26 28">
@@ -178,7 +189,14 @@ export function EditActor({ step, paused, reduced }: Props) {
               strokeLinejoin="round"
             />
           </svg>
-          <span>{step === 4 ? `You · ${Math.round(mixAt(step).volume * 100)}%` : 'You'}</span>
+          <span>
+            {step === 1
+              ? `You · −${SCORE_SECONDS - ARRANGED_SECONDS} s`
+              : step === 4
+                ? `You · ${Math.round(mixAt(step).volume * 100)}%`
+                : 'You'}
+            {step === 6 && <b> · +1 s</b>}
+          </span>
         </div>
       </div>
       <div key={step} className="j-mink-anchor">

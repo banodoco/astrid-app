@@ -95,7 +95,23 @@ let decoding: Promise<HTMLCanvasElement> | undefined;
 function decodePoster(image: HTMLImageElement) {
   // Reuse the fallback image's same-origin request. A separate fetch can
   // download it twice on mobile, competing with the 3D mesh.
-  return decoding ??= image.decode().then(() => {
+  if (decoding) return decoding;
+  const ready = typeof image.decode === 'function'
+    ? image.decode()
+    : new Promise<void>((resolve, reject) => {
+        const finish = () => {
+          image.removeEventListener('load', finish);
+          image.removeEventListener('error', finish);
+          if (image.naturalWidth) resolve();
+          else reject(new Error('Planet poster unavailable'));
+        };
+        if (image.complete) finish();
+        else {
+          image.addEventListener('load', finish);
+          image.addEventListener('error', finish);
+        }
+      });
+  return decoding = ready.then(() => {
     const sample = document.createElement('canvas');
     sample.width = stillCols;
     sample.height = gridRows(stillCols);

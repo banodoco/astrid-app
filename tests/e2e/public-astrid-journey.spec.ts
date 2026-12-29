@@ -95,7 +95,7 @@ test('the desktop scroll cue stays centred below the editor and reaches Generate
   await page.goto('/home?experience=app');
   const stage = page.locator('.astrid-editor-stage');
   await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 60_000 });
-  const cue = page.getByRole('link', { name: 'Scroll to find out more' });
+  const cue = page.getByRole('link', { name: 'Scroll to explore' });
   for (const [width, height] of [[1728, 975], [1440, 800], [1280, 720], [1440, 580]]) {
     await page.setViewportSize({ width, height });
     await expect(cue).toBeInViewport({ ratio: 1 });

@@ -395,25 +395,43 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 96px;
+  gap: 9px;
+  padding-inline: 14px;
   min-height: 44px;
+  font: 12px/1.35 var(--j-mono);
+  white-space: nowrap;
+  text-decoration: none;
   color: var(--j-ink);
   border-radius: 12px;
+}
+.j-discover svg {
+  width: 17px;
+  height: 21px;
 }
 .j-discover:is(:hover, :focus-visible) {
   color: var(--j-accent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* One small nudge once the cards have landed. The hit area stays put. */
+  /* Carry a glint down the two pixels into the arrow. The type and
+     hit area stay still, and the cue rests after the cards have landed. */
+  @keyframes j-glint {
+    40% { fill: #ff9a48; opacity: 1; transform: translateY(1px); }
+  }
   @keyframes j-invite {
-    45% { transform: translateY(4px); }
+    40% { transform: translateY(3px); }
+  }
+  .j-discover rect {
+    animation: j-glint 440ms ease-in-out 2.2s;
+  }
+  .j-discover rect + rect {
+    animation-delay: 2.34s;
   }
   .j-discover svg {
-    animation: j-invite 720ms ease-in-out 2.4s;
+    animation: j-invite 660ms ease-in-out 2.48s;
     transition: translate 240ms var(--j-rise);
   }
   .j-discover:is(:hover, :focus-visible) svg {
-    translate: 0 4px;
+    translate: 0 3px;
   }
 }
 /* Vision */

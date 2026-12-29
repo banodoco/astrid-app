@@ -1015,10 +1015,9 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
           <a
             className="j-discover"
             href={'#' + chapterIds[0]}
-            aria-label="Scroll to find out more"
             {...discoverLink}
           >
-            <PixelDownIcon />
+            Scroll to explore <PixelDownIcon />
           </a>
         )}
       </section>

@@ -148,6 +148,7 @@ export function useJourneyDirector(
     bookmark.current = undefined;
     let heroOverflow = 0;
     let snap = false;
+    let desktopStops: (number | undefined)[] = [];
     const finale = sections[3];
     const playhead = root.current.querySelector<HTMLElement>('.j-page-rule i');
     let lastRead: number | undefined;
@@ -157,7 +158,7 @@ export function useJourneyDirector(
     let landing: Landing | undefined;
     let confirmed: { move: Landing; until: number } | undefined;
     const page = root.current;
-    const pull = reduced ? null : createChapterPull(page);
+    const pull = reduced ? null : createChapterPull(page, queue);
     let clearRequest: (() => void) | undefined;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
     const intro = grid?.querySelector<HTMLElement>('.j-intro');
@@ -168,6 +169,9 @@ export function useJourneyDirector(
     function destinationTop({ section, card }: Landing) {
       if (section === 1) return 0;
       if (card && !isStackedLayout()) {
+        const stop = desktopStops[section - 1];
+        if (stop !== undefined) return stop;
+        // A direct link still centres an oversized or text-only section.
         const target = sections[section - 2];
         const box = (target.querySelector('.j-note') ?? target).getBoundingClientRect();
         return window.scrollY + box.top + (box.height - window.innerHeight) / 2;
@@ -298,7 +302,10 @@ export function useJourneyDirector(
       if (Math.abs(travel) >= 1) lastY = y;
       const phone = isStackedLayout();
       page.toggleAttribute('data-brand-pinned', !phone && y >= pinAt);
-      const visible = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap, departure);
+      const visible = sectionAt(
+        tops, y, window.innerHeight, phone, current.current, heroOverflow, snap, departure,
+        pull?.active ? desktopStops : undefined,
+      );
       // A card can skip two chapters. Only its requested example should
       // run while the desktop column scrolls past the others.
       const card = directed?.card;
@@ -359,8 +366,19 @@ export function useJourneyDirector(
       const wheeling = !phone && !directed && timestamp < wheelUntil;
       const passing = timestamp < coastUntil || (crossing && (wheeling || edge || directed?.smoothHome));
       if (passing) queue();
+      else if (!directed && pull?.active) {
+        // Only a committed frame may choose the wheel's landing point.
+        // Skip the intermediate poses of a fling and replace the target
+        // on reversal, even if the previous glide had already started.
+        const target = desktopStops[next - 1];
+        // The extra height of a tall introduction or finale is readable
+        // space, even when scrolling back towards the edge of the story.
+        const inside = (next === 1 && y < heroOverflow) || (next === 5 && target !== undefined && y > target);
+        pull.present(y, inside ? undefined : target, next !== current.current);
+      }
       // Only a chapter we actually opened can be the departure for the
       // next handoff. A fast pass over a stop must not move its trigger.
+      if (!passing && atPeak) departure = 5;
       if (!passing && next !== 5) {
         const offset = next === 1 ? y - heroOverflow : y - tops[next - 2];
         if (offset >= -height * (phone ? 0.10 : 0.17) && offset <= height * 0.10) departure = next;
@@ -490,6 +508,19 @@ export function useJourneyDirector(
           pinAt = Math.max(1, y + origin.top - target.top + (origin.height - target.height) / 2);
         }
         tops = anchors;
+        // Read the same stable note boxes for section changes, links
+        // and wheel landings. The animated text inside them can move.
+        if (!isStackedLayout(width)) {
+          desktopStops = [
+            heroOverflow,
+            ...sections.map((section) => {
+              if (section === finale) return Math.min(anchors[3], document.documentElement.scrollHeight - height);
+              const box = section.querySelector('.j-note')?.getBoundingClientRect();
+              if (!box?.height || box.height > height) return undefined;
+              return y + box.top + (box.height - height) / 2;
+            }),
+          ];
+        }
         snap = isStackedLayout(width) && getComputedStyle(document.documentElement).scrollSnapType === 'y mandatory';
       }
       if (progress === null || (provisional && start === anchors[index])) return;

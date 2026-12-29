@@ -1,31 +1,38 @@
-import { entryLine } from './journeyMotion';
 import { isStackedLayout } from '../publicAstridLayout';
 
-// Only finish an approach to a reading position. A wheel step away from
-// centre must always escape, even when it sits inside the same radius.
-export function chapterPullDistance(start: number, y: number, offset: number, height: number, finale = false) {
-  const distance = Math.abs(offset);
-  // Vision is a whole sheet rising into view. Once it owns the scene,
-  // carry a downward approach to its leading edge. A turn back toward
-  // the editor, or scrolling within an oversized sheet, remains native.
-  const closing = finale && offset > 0 && y > start;
-  const reach = closing ? height * entryLine(5, false) : Math.min(480, height * 0.42);
-  if (distance < 1 || distance > reach) return 0;
-  if (Math.abs(y - start) < 3) return 0;
-  if ((y - start) * offset > 0) return offset;
-  // A trackpad can coast a few pixels past the centre. Correct a small
-  // overshoot only if the gesture began well on the other side.
-  return distance <= Math.min(120, height * 0.12) && Math.abs(y + offset - start) > 64 ? offset : 0;
+// Only the chapter which owns the picture can request a landing. A new
+// picture completes its move even if momentum went past its centre.
+// Before a change, allow small steps *away* from a resting chapter.
+export function chapterPullDistance(start: number, y: number, target: number, changed: boolean) {
+  const offset = target - y;
+  if (Math.abs(offset) < 1) return 0;
+  if (changed) return offset;
+  if (Math.abs(y - start) < 3 || (y - start) * offset <= 0) return 0;
+  return offset;
 }
 
+type Gesture = {
+  start: number;
+  direction: number;
+  y: number;
+  time: number;
+  speed: number;
+  released: boolean;
+  target?: number;
+};
+
 /** Native wheel / trackpad travel first, then a short, interruptible
- * finish. Touch snapping, links, focus and history own their own stops. */
-export function createChapterPull(page: HTMLElement) {
-  let intent: { start: number; direction: number; y: number; time: number; speed: number } | undefined;
+ * finish. The director supplies the reading position for the section it
+ * actually opened, including after a fast pass or a reversal. */
+export function createChapterPull(page: HTMLElement, requestRead: () => void) {
+  let intent: Gesture | undefined;
+  let changed = false;
   let timer: number | undefined;
   let frame: number | undefined;
+  let expected = 0;
   function cancel() {
     intent = undefined;
+    changed = false;
     window.clearTimeout(timer);
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
@@ -34,66 +41,56 @@ export function createChapterPull(page: HTMLElement) {
     const gesture = intent;
     if (!gesture || isStackedLayout() || document.hidden || !page.isConnected) return cancel();
     const y = window.scrollY;
-    if ((y - gesture.start) * gesture.direction <= 0) return cancel();
-    const height = window.innerHeight;
-    // The note itself is fixed in document flow. Its children have a
-    // small scroll-linked translation and would give a moving target.
-    const offsets: number[] = [];
-    if (!page.hasAttribute('data-tall-opening')) offsets.push(-y);
-    for (const note of page.querySelectorAll('.j-story .j-note')) {
-      const box = note.getBoundingClientRect();
-      if (!box.height || box.height > height) continue;
-      offsets.push(box.top + (box.height - height) / 2);
+    if (y !== gesture.y) {
+      moved();
+      return requestRead();
     }
-    const finale = page.querySelector('.j-finale')?.getBoundingClientRect();
-    const closing = finale?.height ? Math.min(finale.top, document.documentElement.scrollHeight - height - y) : undefined;
-    if (closing !== undefined) offsets.push(closing);
-    for (const offset of offsets.sort((a, b) => Math.abs(a) - Math.abs(b))) {
-      const dy = chapterPullDistance(gesture.start, y, offset, height, offset === closing);
-      if (!dy) continue;
-      intent = undefined;
-      // Hand native travel to a Hermite curve with a matching first
-      // tangent and zero exit speed. Bound large wheel deltas and start
-      // a short overshoot correction from rest, never in reverse.
-      const duration = 240 + Math.abs(dy) * 0.6;
-      const slope = dy * gesture.direction > 0
-        ? Math.min(1.65, (gesture.speed * duration) / Math.abs(dy))
-        : 0;
-      const began = performance.now();
-      let painted = false;
-      let expected = y;
-      const tick = (now: number) => {
-        frame = undefined;
-        // A scrollbar drag, focus jump or late native momentum wins.
-        if (document.hidden) return;
-        if (Math.abs(window.scrollY - expected) > 1) {
-          // A delayed native wheel sample landed before the first paint.
-          if (!painted && (window.scrollY - y) * gesture.direction > 0) {
-            intent = gesture;
-            moved();
-          }
-          return;
-        }
-        painted = true;
-        const t = Math.min(1, Math.max(0, (now - began) / duration));
-        const progress = t * t * (3 - 2 * t) + slope * t * (1 - t) ** 2;
-        expected = y + dy * progress;
-        window.scrollTo({ top: expected, behavior: 'instant' });
-        if (t < 1) frame = requestAnimationFrame(tick);
-      };
-      frame = requestAnimationFrame(tick);
+    if ((y - gesture.start) * gesture.direction <= 0) return cancel();
+    gesture.released = true;
+    // The last wheel sample may still be crossing an intermediate
+    // chapter. Wait for the director's decision at this exact position.
+    if (gesture.target === undefined) return requestRead();
+    const dy = chapterPullDistance(gesture.start, y, gesture.target, changed);
+    if (!dy) {
+      // WebKit can split one wheel tick across several slow paints. A
+      // pause just before the handoff does not retire the whole gesture.
+      changed = false;
+      gesture.released = false;
+      timer = window.setTimeout(cancel, 800);
       return;
     }
-    // A native wheel animation can deliver another scroll sample after
-    // an unusually slow paint, even if the first stopped outside range.
-    timer = window.setTimeout(cancel, 800);
+    intent = undefined;
+    // Carry native speed into a Hermite curve. Start an overshoot
+    // correction at rest and cap the trip from the opening on tall screens.
+    const duration = Math.min(680, 240 + Math.abs(dy) * 0.6);
+    const slope = dy * gesture.direction > 0
+      ? Math.min(1.65, (gesture.speed * duration) / Math.abs(dy))
+      : 0;
+    const began = performance.now();
+    expected = y;
+    const tick = (now: number) => {
+      frame = undefined;
+      if (document.hidden || !page.isConnected) return cancel();
+      if (Math.abs(window.scrollY - expected) > 1) {
+        // More native travel arrived mid-correction. Keep the outstanding
+        // change but discard its old destination until the next sample.
+        intent = gesture;
+        moved();
+        return requestRead();
+      }
+      const t = Math.min(1, Math.max(0, (now - began) / duration));
+      const progress = t * t * (3 - 2 * t) + slope * t * (1 - t) ** 2;
+      const arrived = Math.abs(dy * (1 - progress)) < 1;
+      expected = y + dy * (arrived ? 1 : progress);
+      window.scrollTo({ top: expected, behavior: 'instant' });
+      if (!arrived) frame = requestAnimationFrame(tick);
+      else changed = false;
+    };
+    frame = requestAnimationFrame(tick);
   }
   function moved() {
     if (!intent) return;
     window.clearTimeout(timer);
-    // WebKit can deliver wheel well before its first scroll. Only time
-    // the release once the document has moved. The next frame is then
-    // free to paint the correction without racing a second timer.
     const y = window.scrollY;
     if (y !== intent.y) {
       const now = performance.now();
@@ -102,24 +99,47 @@ export function createChapterPull(page: HTMLElement) {
       intent.speed = elapsed > 80 || !intent.speed ? speed : 0.35 * intent.speed + 0.65 * speed;
       intent.time = now;
       intent.y = y;
+      intent.target = undefined;
     }
-    const advanced = (y - intent.start) * intent.direction > 0;
+    intent.released = false;
     // WebKit can deliver the first scroll more than a second after
-    // wheel when the compositor is busy. This is only an expiry for
-    // unconsumed input. A scroll immediately switches to the short
-    // release, and new input cancels both. Check the actual position
-    // on expiry too, in case the scroll event itself is still queued.
+    // wheel when the compositor is busy. Only time the short release
+    // after the document has actually moved.
+    const advanced = (y - intent.start) * intent.direction > 0;
     timer = window.setTimeout(finish, advanced ? 34 : 1600);
   }
   function wheel(event: WheelEvent, previousY: number) {
-    const direction = Math.sign(event.deltaY);
-    const prior = intent?.direction === direction ? intent : undefined;
-    cancel();
     if (isStackedLayout() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
       Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
-      (event.target instanceof Element && event.target.closest('.j-messenger'))) return;
-    intent = prior ?? { start: previousY, direction, y: previousY, time: performance.now(), speed: 0 };
+      (event.target instanceof Element && event.target.closest('.j-messenger'))) return cancel();
+    const direction = Math.sign(event.deltaY);
+    // A trackpad can send another tick after the glide has begun. Give
+    // control back to the reader without forgetting a chapter change.
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      // The last programmatic scroll may not have fired its event yet.
+      previousY = expected;
+      frame = undefined;
+    }
+    if (intent?.direction !== direction) {
+      intent = { start: previousY, direction, y: previousY, time: performance.now(), speed: 0, released: false };
+    }
     moved();
   }
-  return { wheel, moved, cancel };
+  function present(y: number, target: number | undefined, switched: boolean) {
+    if (!intent) return;
+    changed ||= switched;
+    // The animation frame can observe an offset before its scroll event.
+    if (y !== intent.y) moved();
+    // Oversized chapters can be read freely. Still keep the rest of
+    // this wheel tick in case it crosses into the next chapter.
+    intent.target = target ?? y;
+    if (intent.released) finish();
+  }
+  return {
+    wheel, moved, present, cancel,
+    get active() {
+      return !!intent || frame !== undefined;
+    },
+  };
 }

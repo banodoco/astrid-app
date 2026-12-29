@@ -87,3 +87,41 @@ test('desktop release eases the end of a wheel gesture toward a chapter without 
   await page.waitForTimeout(500);
   expect(Math.abs(await position() - (centers[0] + 90))).toBeLessThanOrEqual(1);
 });
+
+test('the example that opens also owns the desktop wheel landing in either direction', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const stops = await page.evaluate(() => [
+    0,
+    ...Array.from(document.querySelectorAll('.j-story .j-note'), node => {
+      const box = node.getBoundingClientRect();
+      return scrollY + box.top + (box.height - innerHeight) / 2;
+    }),
+    Math.min(scrollY + document.querySelector('#vision')!.getBoundingClientRect().top,
+      document.documentElement.scrollHeight - innerHeight),
+  ]);
+  expect(stops).toHaveLength(5);
+  await page.mouse.move(160, 450);
+  const settle = async (delta: number, section: number) => {
+    await page.mouse.wheel(0, delta);
+    await expect.poll(() => page.evaluate(([number, stop]) =>
+      Number(document.querySelector('main[data-journey]')?.getAttribute('data-journey')) === number &&
+      Math.abs(scrollY - stop) <= 1, [section, stops[section - 1]]),
+    { message: 'align example and heading for section ' + section }).toBe(true);
+  };
+  // Each tick opens the example while its heading is still outside
+  // the old attraction radius. No follow-up input should be needed.
+  await settle(108, 2);
+  await settle(279, 3);
+  await settle(279, 4);
+  await settle(486, 5);
+  await settle(-690, 4);
+  await settle(-435, 3);
+  await settle(-435, 2);
+  await settle(-495, 1);
+  // One flick can pass the first example altogether.
+  await settle(1098, 3);
+});

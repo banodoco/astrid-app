@@ -133,6 +133,7 @@ export function sectionAt(
   heroOverflow = 0,
   snap = false,
   departure?: Section,
+  desktopStops?: readonly (number | undefined)[],
 ): Section {
   // A retained page can have no layout boxes yet. All four anchors then
   // report the same position, even when the previous scroll was nonzero.
@@ -144,6 +145,17 @@ export function sectionAt(
   // delta here would change the threshold under a resting finger.
   const lead = (candidate: number) =>
     departure === candidate - 1 ? 1 : departure === candidate ? -1 : 0;
+  // On the way back, open the previous example by the time its
+  // heading is nearer. Keep the same departure until we reach the stop,
+  // so a small reversal cannot immediately reopen the other example.
+  function boundary(candidate: number, entry: number) {
+    if (!desktopStops || !departure || departure < candidate) return entry;
+    const previous = desktopStops[candidate - 2];
+    const next = desktopStops[candidate - 1];
+    if (previous === undefined || next === undefined) return entry;
+    const midpoint = (previous + next) / 2;
+    return Math.max(entry, midpoint + (current < candidate ? height * 0.06 : 0));
+  }
   if (snap) {
     // All four pinned screens share the same distance. Measure it from
     // the stops themselves so a moving browser toolbar cannot shift them.
@@ -152,7 +164,7 @@ export function sectionAt(
       const line = (current < candidate ? 0.46 : 0.54) + lead(candidate) * 0.10;
       if (y < tops[candidate - 2] - stride * line) return (candidate - 1) as Section;
     }
-  } else if (y < heroOverflow + height * (current === 1 ? 0.1 : 0.04)) return 1;
+  } else if (y < boundary(2, heroOverflow + height * (current === 1 ? 0.1 : 0.04))) return 1;
   // The first two pinned chapters each span 90svh. Keep their trigger
   // lines fixed when browser chrome moves. Vision uses the live sheet edge.
   const span = tops[1] - tops[0];
@@ -165,7 +177,7 @@ export function sectionAt(
     const advance = candidate === 5 || phone ? 0 : lead(candidate) * 0.06;
     const line = entryLine(candidate, phone) + advance + (candidate <= current ? 0.06 : 0);
     const viewport = candidate === 5 ? height : pinnedHeight;
-    if (tops[candidate - 2] > y + viewport * line) break;
+    if (boundary(candidate, tops[candidate - 2] - viewport * line) > y) break;
     section = candidate;
   }
   return section;

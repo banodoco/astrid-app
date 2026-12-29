@@ -30,6 +30,23 @@ describe('chapter choreography', () => {
     expect(sectionAt(tops, 2450, 1000, false, 5)).toBe(3);
     expect(sectionAt(tops, -30, 1000, false, 5)).toBe(1);
   });
+  it('changes at the visual handoff going down and at the heading midpoint coming back', () => {
+    const anchors = [900, 1656, 2412, 3384];
+    const stops = [0, 801, 1557, 2313, 3384];
+    const at = (y: number, current: 1 | 2 | 3 | 4 | 5, from = current) =>
+      sectionAt(anchors, y, 900, false, current, 0, false, from, stops);
+    expect(at(89, 1)).toBe(1);
+    expect(at(90, 1)).toBe(2);
+    expect(at(1007, 2)).toBe(2);
+    expect(at(1008, 2)).toBe(3);
+    expect(at(1002, 3, 2)).toBe(3);
+    expect(at(1178, 3)).toBe(2);
+    expect(at(1182, 2, 3)).toBe(2);
+    expect(at(1250, 2, 3)).toBe(3);
+    expect(at(400, 2)).toBe(1);
+    expect(at(2848, 5)).toBe(4);
+    expect(at(1770, 5)).toBe(3);
+  });
   it('holds a pose across a small reversal and uses the phone trigger line', () => {
     expect(sectionAt(tops, 1750, 1000, false, 2)).toBe(2);
     expect(sectionAt(tops, 1750, 1000, false, 3)).toBe(3);

@@ -254,6 +254,40 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'out-of-date');
   });
 
+  it('keeps the last verified copy, out of date, while a new revision is checked', async () => {
+    let finish!: (value: ClipCopyResult) => void; const fake = client();
+    fake.lookup.mockResolvedValueOnce(result()).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(tree(fake)); await screen.findByTestId('clip-copy-video');
+    view.rerender(tree(fake, config('revision-2')));
+    expect(screen.getByTestId('clip-copy-video')).toHaveAttribute('src', '/objects/copy.webm');
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'checking');
+    expect(screen.getByText('Out of date')).toBeInTheDocument();
+    await act(async () => { finish(result({ revision: 'revision-2' })); });
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'current');
+  });
+
+  it('never promotes the kept copy to current when the new revision check fails', async () => {
+    const fake = client();
+    fake.lookup.mockResolvedValueOnce(result()).mockRejectedValueOnce(new Error('Connection interrupted'));
+    const view = render(tree(fake)); await screen.findByTestId('clip-copy-video');
+    view.rerender(tree(fake, config('revision-2')));
+    expect(await screen.findByText('Connection interrupted')).toBeInTheDocument();
+    expect(screen.getByTestId('clip-copy-video')).toBeInTheDocument();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'failed');
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+  });
+
+  it('does not lend a copy to another project or timeline', async () => {
+    let finish!: (value: ClipCopyResult) => void; const fake = client();
+    fake.lookup.mockResolvedValueOnce(result()).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(tree(fake)); await screen.findByTestId('clip-copy-video');
+    view.rerender(tree(fake, config(), host(), { timelineId: 'other-timeline' }));
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    view.rerender(tree(fake, config(), host(), { project: { projectId: 'other' } }));
+    expect(screen.queryByTestId('clip-copy-video')).not.toBeInTheDocument();
+    expect(finish).toBeDefined();
+  });
+
   it('uses the middle contact-sheet still in Safari with the supported-browser message', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(SAFARI);
     render(tree(client())); expect(await screen.findByText('Preview in Chrome or Firefox')).toBeInTheDocument();

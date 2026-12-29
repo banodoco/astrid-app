@@ -12,7 +12,9 @@ import type { ResolvedTimelineConfig } from '../../types/index.ts';
 import type { ClipCopyClient } from '../../lib/clipCopyClient.ts';
 import { clipCopyFixtureResult, type ClipCopyFormat } from './clipCopy.ts';
 
-/** `?copy=mov` points every tile at the HEVC-alpha candidate; the default is the VP9-alpha one. */
+/** `?copy=mov` points every tile at the HEVC-alpha candidate; the default is the VP9-alpha one.
+ *  The MOV is a pinned fixture: no production copy declares it yet, so this page is the only
+ *  way the editor Player is made to play it. */
 const copyFormat: ClipCopyFormat = new URLSearchParams(location.search).get('copy') === 'mov' ? 'mov' : 'webm';
 
 const modes = ['live', 'current', 'out-of-date', 'never-rendered', 'in-progress', 'failed', 'disabled', 'blocked', 'unknown'];

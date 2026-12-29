@@ -37,8 +37,17 @@ let server: Server | undefined;
  * No Linux encoder can stand in for that file: ffmpeg/libx265 writes neither Apple's `almo`
  * alpha-mode box nor any alpha layer, so an HEVC MOV from it would carry no transparency at all.
  * The sample-entry check below fails on such a stand-in rather than passing quietly.
+ *
+ * That Safari run played the MOV on a separate video-and-canvas page, not the editor Player, and
+ * the Agent's `_encode_clip_copy` emits only `clip.webm` (libvpx-vp9), so no managed copy the App
+ * can obtain today is a MOV. The still-only limitation therefore stands for the editor: the
+ * HEVC-alpha MOV is claimed as natively played by the editor Player only where this harness
+ * decodes its frames through the production Player, which is WebKit on macOS. Everywhere else the
+ * MOV candidate must keep CR-5's middle still, and no engine may refuse either candidate.
  */
 const FORMATS = ['webm', 'mov'] as const;
+/** Only WebKit on macOS has an HEVC-alpha decoder; the MOV's decoded editor-Player claim is made there alone. */
+const MOV_DECODES_IN_PLAYER = engine === 'webkit' && process.platform === 'darwin';
 type Format = (typeof FORMATS)[number];
 
 /** The artwork each candidate carries, as fractions of its own duration. The WebM steps red,
@@ -286,7 +295,7 @@ async function witness(page: Page, format: Format): Promise<Witness> {
   const state = await copy.getAttribute('data-copy-state');
   const videos = await page.getByTestId('clip-copy-video').count();
   if (videos === 0) {
-    // Either CR-5's still fallback, or the notice for a copy this engine already refused.
+    // CR-5's still fallback, or the failure notice for a copy this engine refused (the caller fails that).
     const still = page.locator('[data-testid="clip-copy-middle-still"] img');
     if (await still.count() === 0) return { state, videos, stillWidth: 0, decoded: false, frames: [] };
     // The still is CR-5 keeping this candidate away from an engine it was not proved in, and it
@@ -347,23 +356,24 @@ it(`witnesses the locked alpha proxy formats over a coloured underlay in ${engin
     const evidence = [`engine=${engine} version=${browser!.version()}`];
     const seen: Partial<Record<Format, Witness>> = {};
     for (const format of FORMATS) {
+      if (format === 'mov' && engine === 'webkit' && !MOV_DECODES_IN_PLAYER) {
+        // Off macOS this WebKit has no HEVC-alpha decoder, so the editor-Player MOV claim stays
+        // unproved here; say so rather than let a refusal or a still stand in for decoded frames.
+        evidence.push(`format=mov unproved in the editor Player: webkit on ${process.platform} cannot decode HEVC alpha`);
+        continue;
+      }
       const verdict = await witness(page, format);
       seen[format] = verdict;
       evidence.push(`format=${format} state=${verdict.state} videos=${verdict.videos} still=${verdict.stillWidth} `
         + verdict.frames.map(frame => `[underlay=${frame.underlay} artwork=${frame.artwork} `
           + `centroid-x=${frame.centroidX.toFixed(1)} rgb=${frame.dominant.join(',')}]`).join(' '));
+      // An engine that refuses a candidate fails the witness: a refusal is not a played frame.
+      expect(verdict.state, `${format}: the copy is not current`).toBe('current');
       if (verdict.decoded) {
-        // CR-5 handed this engine the declared copy and the engine played it: prove it, whichever
-        // format it is doing this for.
+        // CR-5 handed this engine the declared copy and the engine played it: prove it.
         expectProven(verdict.frames, format, ARTWORK[format].colours);
-      } else if (verdict.state === 'failed') {
-        // The engine refused the copy. CR-5 must report that rather than keep the copy looking
-        // played, and the format is simply not one this engine carries.
-        await page.getByText('Clip preview failed to load').waitFor();
-        expect(verdict.frames, `${format}: a refused copy carries no played frames`).toEqual([]);
       } else {
         // CR-5 kept its still fallback for this candidate: the renderer's middle frame.
-        expect(verdict.state, `${format}: the copy is not current`).toBe('current');
         expect(verdict.videos, `${format}: the still fallback renders no video`).toBe(0);
         expect(verdict.stillWidth, `${format}: the still fallback`).toBe(960);
         expect(verdict.frames, `${format}: the still fallback carries no played frames`).toEqual([]);
@@ -372,6 +382,9 @@ it(`witnesses the locked alpha proxy formats over a coloured underlay in ${engin
     // The WebM candidate is the one Chromium and Firefox carry, so it has to be played and never
     // quietly replaced; WebKit is the engine CR-5 keeps on the still for it.
     expect(seen.webm?.decoded, `${engine} did not play the VP9-alpha WebM candidate`).toBe(engine !== 'webkit');
+    // The MOV candidate is decoded by the editor Player where an HEVC-alpha decoder exists and
+    // is the still everywhere else; either way its frames, not its refusal, are the evidence.
+    if (seen.mov) expect(seen.mov.decoded, `${engine} on ${process.platform}: the HEVC-alpha MOV candidate`).toBe(MOV_DECODES_IN_PLAYER);
     expect(errors).toEqual([]);
     console.log(evidence.join('\n'));
   } finally { await page.close(); }

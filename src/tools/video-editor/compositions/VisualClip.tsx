@@ -32,6 +32,7 @@ import {
 import { mediaCrossOrigin } from '@/shared/lib/media/mediaCrossOrigin';
 import {
   CLIP_COPY_PROXY_MEDIA_TYPES,
+  clipCopyCarriedForward,
   clipCopyFailure,
   clipCopyPlayback,
   clipCopyRequestKey,
@@ -56,14 +57,25 @@ export const RenderedClipSequence: FC<{
   clip: ResolvedTimelineClip;
   fps: number;
   selection: ClipCopySelection | null;
+  /** The saved timeline the clip belongs to; a copy is only kept within one project, timeline and clip. */
+  timeline?: string | null;
   enabled: boolean;
-}> = ({ clip, fps, selection, enabled }) => {
+}> = ({ clip, fps, selection, timeline = null, enabled }) => {
   const suppliedClient = useContext(ClipCopyClientContext);
   const client = useMemo(() => suppliedClient ?? createClipCopyClient(), [suppliedClient]);
   const environment = useRemotionEnvironment();
   const selectionKey = selection ? JSON.stringify(selection) : '';
   const allowed = enabled && !!selectionKey && !environment.isRendering && !environment.isClientSideRendering;
-  const empty = (): ClipCopyView => ({ selectionKey, result: null, busy: allowed, rendering: false, error: null, retrySameRequest: false });
+  const scope = selection && timeline ? JSON.stringify([selection.project, timeline, selection.clip]) : '';
+  // The last verified copy for this project, timeline and clip. It survives revision changes and
+  // failed checks, but never crosses to another clip, timeline or project.
+  const kept = useRef<{ scope: string; revision: string; result: ClipCopyResult } | null>(null);
+  const carried = (): ClipCopyResult | null => {
+    const last = kept.current;
+    if (!last || !scope || last.scope !== scope) return null;
+    return last.revision === selection?.revision ? last.result : clipCopyCarriedForward(last.result);
+  };
+  const empty = (): ClipCopyView => ({ selectionKey, result: carried(), busy: allowed, rendering: false, error: null, retrySameRequest: false });
   const [view, setView] = useState<ClipCopyView>(empty);
   const [mediaFailed, setMediaFailed] = useState(false);
   const action = useRef<((render: boolean) => void) | null>(null);
@@ -79,7 +91,7 @@ export const RenderedClipSequence: FC<{
     let controller: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let operation = { kind: 'lookup' as 'lookup' | 'render', key: clipCopyRequestKey() };
-    let previous: ClipCopyResult | null = null;
+    let previous: ClipCopyResult | null = carried();
     let uncertain = false;
     let busy = false;
     const run = async () => {
@@ -93,6 +105,8 @@ export const RenderedClipSequence: FC<{
         const failure = clipCopyFailure(result);
         // A failed newer attempt must not erase the last usable copy.
         previous = result.copy ? result : previous?.copy ? { ...result, copy: previous.copy } : result;
+        // Only a settled, unfailed response is a verified copy worth keeping for the next revision.
+        if (!failure && result.copy) kept.current = { scope, revision: selected.revision, result };
         busy = !failure && result.phase !== 'complete';
         uncertain = false;
         setView({ selectionKey, result: previous, busy, rendering: operation.kind === 'render', error: failure, retrySameRequest: false });
@@ -113,9 +127,10 @@ export const RenderedClipSequence: FC<{
     };
     void run();
     return () => { active = false; controller?.abort(); clearTimeout(timer); action.current = null; };
-  }, [client, selectionKey, allowed]);
+  }, [client, selectionKey, allowed, scope]);
 
-  // Never paint a previous project's/revision's response during the effect turn.
+  // Never paint another project's, timeline's or clip's response during the effect turn; the same
+  // clip's last verified copy stays, marked out of date, while a new revision is checked.
   const current = view.selectionKey === selectionKey ? view : empty();
   const copy = allowed ? current.result?.copy : null;
   const hasCopy = !!copy && !mediaFailed;

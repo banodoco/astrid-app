@@ -238,6 +238,15 @@ export function createClipCopyClient(
 
 export const clipCopyRequestKey = () => `clip-preview-${globalThis.crypto.randomUUID()}`;
 
+/**
+ * The last verified copy, carried to another saved revision of the same clip. The server judged it
+ * under the revision it was approved for, so a different revision can only show it as stale.
+ */
+export function clipCopyCarriedForward(result: ClipCopyResult): ClipCopyResult {
+  const { copy } = result;
+  return copy === null ? result : { ...result, copy: { ...copy, current: false, copy_status: 'stale' } };
+}
+
 export function clipCopyFailure(result: ClipCopyResult): string | null {
   if (!['failed', 'cancelled', 'cancel_requested'].includes(result.task.state)) return null;
   const detail = result.task.result;

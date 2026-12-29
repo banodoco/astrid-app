@@ -1348,7 +1348,7 @@ const VisualTrack: FC<VisualTrackProps> = ({
     && !runtime.shots?.canonicalDraft && runtime.timelineEditability?.checkTimeline?.().allowed !== false;
   const renderedPreview = (clip: ResolvedTimelineClip) => (
     <RenderedClipSequence key={clip.id} clip={clip} fps={fps} enabled={copyPreviewEnabled}
-      selection={clipCopySelection(renderConfig, runtime?.project?.projectId, clip.id)} />
+      selection={clipCopySelection(renderConfig, runtime?.project?.projectId, clip.id)} timeline={runtime?.timelineId} />
   );
   const sortedClips = sortClipsByAt(clips);
   if (sortedClips.length === 0) {

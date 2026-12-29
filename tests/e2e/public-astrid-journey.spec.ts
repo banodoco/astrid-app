@@ -5,12 +5,19 @@ import { visionFixture } from '../fixtures/public-vision';
 // Allow the cold editor to load and one complete, real-time generation sequence to run.
 test.describe.configure({ timeout: 100_000 });
 
-async function go(page: Page, id: string, section: number, via: 'scroll' | 'fragment' = 'scroll') {
+async function go(page: Page, id: string, section: number, via: 'scroll' | 'fragment' | 'PageUp' = 'scroll') {
   if (via === 'fragment') {
     await page.evaluate((target) => {
       location.hash = target;
     }, id);
     await expect(page).toHaveURL(new RegExp('#' + id + '$'));
+  } else if (via === 'PageUp') {
+    await page.keyboard.press('PageUp');
+    // The title switches before native snapping finishes. Verify that
+    // the requested page actually landed before sending another key.
+    await expect
+      .poll(() => page.locator('#' + id).evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
+      .toBeLessThan(1.5);
   } else {
     await page.locator('#' + id).evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
   }
@@ -2321,13 +2328,14 @@ test('chapter links return to the page visible after a free scroll', async ({ pa
   await here('generate', 2);
   await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
   const next = page.getByRole('link', { name: /Next chapter/ });
-  // The second swipe starts with the destination already in the address bar.
+  // After Forward, use real input to interrupt the browser's snap correction.
+  // A scripted scroll during those frames looks just like a stale snap.
   for (const stale of ['generate', 'extend']) {
     const before = await page.evaluate(() => {
       history.replaceState({ ...history.state, marker: 'retained' }, '');
       return history.length;
     });
-    await go(page, 'edit', 3);
+    await go(page, 'edit', 3, stale === 'generate' ? 'scroll' : 'PageUp');
     await expect(page).toHaveURL(home + '#' + stale);
     expect(await page.evaluate(() => history.length)).toBe(before);
     if (stale === 'generate') await next.click();
@@ -2340,7 +2348,8 @@ test('chapter links return to the page visible after a free scroll', async ({ pa
     await page.goForward();
     await here('extend', 4);
   }
-  await go(page, 'generate', 2);
+  await go(page, 'edit', 3, 'PageUp');
+  await go(page, 'generate', 2, 'PageUp');
   await page.getByRole('link', { name: /Previous chapter/ }).click();
   await here('tour-start', 1);
   await page.goBack();

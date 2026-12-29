@@ -1,8 +1,9 @@
-import { memo, useLayoutEffect, useRef, type MouseEvent, type RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import { APP_ENTRY_PATH } from '@/app/entryClassification';
 import { followInPage, VISION_PATH } from '../publicAstridLinks';
 import { chapterIds } from './journeyMotion';
+import { useChapterLink } from './useChapterLink';
 import type { Director } from './useJourneyDirector';
 import { chapters } from './journeyScript';
 import { JourneyMessenger } from './JourneyMessenger';
@@ -34,72 +35,12 @@ function ChapterLinks({ d }: { d: Director }) {
     }
   }, [page]);
 
-  // A tap on a moving, pinned link can finish without a compatibility
-  // click. Accept a single stationary touch and leave a swipe to the page.
-  const touch = useRef<
-    { id: number; x: number; y: number; page: Director['section']; moved?: boolean } | 'handled'
-  >();
-  function isTap(finger: React.Touch) {
-    const start = touch.current;
-    return (
-      start &&
-      start !== 'handled' &&
-      finger.identifier === start.id &&
-      Math.hypot(finger.clientX - start.x, finger.clientY - start.y) <= 10
-    );
-  }
-
-  function arrow(direction: -1 | 1): React.AnchorHTMLAttributes<HTMLAnchorElement> {
-    return {
-      onPointerDown() {
-        touch.current = undefined;
-      },
-      onTouchStart(event) {
-        const finger = event.touches[0];
-        touch.current =
-          event.touches.length === 1
-            ? { id: finger.identifier, x: finger.clientX, y: finger.clientY, page }
-            : undefined;
-      },
-      onTouchMove(event) {
-        const start = touch.current;
-        if (event.touches.length !== 1) touch.current = undefined;
-        else if (start && start !== 'handled' && !isTap(event.touches[0])) start.moved = true;
-      },
-      onTouchCancel() {
-        touch.current = undefined;
-      },
-      onTouchEnd(event) {
-        const start = touch.current;
-        if (!start || start === 'handled' || event.touches.length) return;
-        // A thumb can drift beyond our tap radius and still earn a native
-        // click inside the link. Suppress only a duplicate activation.
-        if (start.moved || !isTap(event.changedTouches[0])) return;
-        touch.current = 'handled';
-        if (event.cancelable) event.preventDefault();
-        // A fling can move the chapter under a stationary thumb between
-        // press and release. Follow the link the reader actually pressed.
-        d.moveChapter(direction, start.page);
-      },
-      onClick(event: MouseEvent<HTMLAnchorElement>) {
-        if (
-          event.defaultPrevented ||
-          event.button ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey
-        )
-          return;
-        event.preventDefault();
-        // A non-cancelable touch can still emit a click. Enter and assistive
-        // activation have no click count and must always work.
-        if (!event.detail) d.moveChapter(direction);
-        else if (touch.current !== 'handled') d.moveChapter(direction, touch.current?.page);
-        touch.current = undefined;
-      },
-    };
-  }
+  const back = useChapterLink(
+    d.active ? (keyboard) => (keyboard ? d.moveChapter(-1) : d.moveChapter(-1, page)) : undefined,
+  );
+  const forward = useChapterLink(
+    d.active ? (keyboard) => (keyboard ? d.moveChapter(1) : d.moveChapter(1, page)) : undefined,
+  );
 
   return (
     <div className="j-page-range j-pocket">
@@ -139,7 +80,7 @@ function ChapterLinks({ d }: { d: Director }) {
             tabIndex={page === 1 ? -1 : undefined}
             href={page === 1 ? undefined : '#' + (page === 2 ? 'tour-start' : chapterIds[page - 3])}
             aria-label={page === 1 ? 'Previous chapter' : 'Previous chapter · ' + stops[page - 2]}
-            {...arrow(-1)}
+            {...back}
           >
             <ArrowUp size={20} />
           </a>
@@ -147,7 +88,7 @@ function ChapterLinks({ d }: { d: Director }) {
             ref={next}
             href={'#' + chapterIds[page - 1]}
             aria-label={'Next chapter · ' + stops[page]}
-            {...arrow(1)}
+            {...forward}
           >
             <ArrowDown size={20} />
           </a>

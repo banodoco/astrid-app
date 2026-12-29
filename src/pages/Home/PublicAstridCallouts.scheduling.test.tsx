@@ -754,8 +754,16 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
         expect(link.closest('.astrid-callout-body')).not.toHaveAttribute('inert');
       }
       expect(link).toHaveAttribute('href', href);
-      expect(link).toHaveAccessibleName(new RegExp('chapter ' + chapter));
-      expect(card.querySelector('.astrid-callout-preview')).toBeInTheDocument();
+      expect(link).toHaveAccessibleName(/, go to (Generate anywhere|Create together|Make it yours)$/);
+      expect(link.querySelector('.astrid-callout-destination')).toHaveTextContent(/^$/);
+      expect(card.querySelectorAll('.astrid-callout-preview, .astrid-integration-logos')).toHaveLength(1);
+      if (card.dataset.callout === 'tools') {
+        expect(card.querySelectorAll('.astrid-integration-logos img')).toHaveLength(4);
+        expect(card.querySelector('.astrid-callout-prints')).toBeNull();
+      }
+      if (phone && card.dataset.callout === 'workflows') {
+        expect(card.querySelector('button')).toHaveAccessibleName('Details about Agent workflows');
+      }
       goToChapter.mockClear();
       expect(fireEvent.click(link, { detail: 1 })).toBe(false);
       expect(fireEvent.click(link, { detail: 0 })).toBe(false);
@@ -771,6 +779,39 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
     expect(link.closest('.astrid-callout-link')).toBeNull();
     expect(link.href).toMatch(/^https:\/\/github\.com\//);
   }
+});
+
+it('activates the open tools link on release even when there is no click', () => {
+  phone = true;
+  const goToChapter = vi.fn();
+  const view = render(
+    <JourneyContext.Provider value={{ section: 1, step: 0, paused: false, reduced: true, goToChapter }}>
+      <Stage audience="agent" reducedMotion />
+    </JourneyContext.Provider>,
+  );
+  const card = view.container.querySelector('article[data-callout="tools"]')!;
+  fireEvent.click(card.querySelector('button')!);
+  const link = card.querySelector('.astrid-callout-link')!;
+  const finger = { identifier: 1, clientX: 307, clientY: 481 };
+  const press = () => fireEvent.touchStart(link, { touches: [finger] });
+  const lift = () => fireEvent.touchEnd(link, { touches: [], changedTouches: [finger] });
+
+  press();
+  fireEvent.touchMove(link, { touches: [{ ...finger, clientY: 420 }] });
+  lift();
+  press();
+  fireEvent.touchCancel(link);
+  lift();
+  expect(goToChapter).not.toHaveBeenCalled();
+
+  press();
+  fireEvent.resize(window);
+  expect(lift()).toBe(false);
+  expect(goToChapter).toHaveBeenCalledExactlyOnceWith(2, false);
+  fireEvent.click(link, { detail: 1 });
+  expect(goToChapter).toHaveBeenCalledOnce();
+  fireEvent.click(link, { detail: 0 });
+  expect(goToChapter).toHaveBeenLastCalledWith(2, true);
 });
 
 it('keeps a phone note open through a scroll or a press on its text', () => {

@@ -8,6 +8,9 @@ import { LIGHT_STUDY_VERIFIED_RESULT } from './verified-result.ts';
 import { LIGHT_STUDY_METADATA } from './metadata.ts';
 import { LIGHT_STUDY_SCRIPT } from './authored-script.ts';
 
+// Both the split loader and the packed public entry consume the same export.
+export { LIGHT_STUDY_PUBLIC_EXAMPLE as example };
+
 const steps: ScriptedReplayScript['steps'] = LIGHT_STUDY_SCRIPT.steps.map((step) => ({
   id: step.id,
   title: step.title,

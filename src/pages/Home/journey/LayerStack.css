@@ -191,19 +191,14 @@
     display: none;
   }
 }
-.j-layer-scene:has(.j-orbit) {
-  background:
-    linear-gradient(#ffeacf10 1px, transparent 1px) center / 18px 18px,
-    linear-gradient(90deg, #ffeacf10 1px, transparent 1px) center / 18px 18px;
-}
 .j-orbit {
-  height: 68%;
+  height: min(69%, calc(86% - 32px));
 }
 .j-orbit-score {
   position: absolute;
   width: 86%;
-  height: 16%;
-  bottom: max(25px, 15%);
+  height: 14%;
+  bottom: clamp(22px, 12%, 32px);
 }
 .j-orbit-cursor {
   position: absolute;
@@ -217,8 +212,11 @@
   color: #f5b177;
 }
 @container scene (height < 145px) {
+  .j-orbit {
+    height: calc(76% - 10px);
+  }
   .j-orbit-score {
-    bottom: 12%;
+    bottom: 8%;
   }
   .j-orbit-score .j-beat-times {
     display: none;
@@ -343,14 +341,15 @@
     animation: j-layer-open 380ms var(--j-rise) backwards;
   }
   [data-live='true'] .j-orbit {
-    animation: j-draw-wire 980ms ease-in-out var(--j-wire-change) backwards;
+    animation: j-render-orbit 640ms var(--j-rise) var(--j-orbit-start) backwards;
   }
-  @keyframes j-draw-wire {
+  @keyframes j-render-orbit {
     from {
-      clip-path: inset(0 100% 0 0);
+      clip-path: circle(0% at 50% 50%);
+      scale: .85;
     }
     to {
-      clip-path: inset(0);
+      clip-path: circle(65% at 50% 50%);
     }
   }
   @keyframes j-layer-open {

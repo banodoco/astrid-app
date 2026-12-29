@@ -2280,7 +2280,6 @@
     & > .astrid-closing-note { inset-block: 0 var(--astrid-phone-chip); }
   }
   .astrid-callout:is([data-callout="tools"], [data-callout="models"]) p:only-child { padding-block: 12px 3px; }
-  .astrid-callout .astrid-integration-logos + p { padding-bottom: 4px; line-height: 1.28; text-align: center; text-wrap: balance; }
   .astrid-callout-body-inner > * {
     translate: 0 var(--astrid-note-start, -9px);
     transition: translate 260ms cubic-bezier(.22, .61, .36, 1);

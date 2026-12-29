@@ -191,8 +191,11 @@ export function createPublicAstridSkyGeometry(): PublicAstridSkyGeometry {
       for (const element of root.querySelectorAll<HTMLElement>(target.selector)) resizeObserver.observe(element);
     }
     if (typeof MutationObserver === 'function') {
-      mutationObserver = new MutationObserver(() => {
+      mutationObserver = new MutationObserver((changes) => {
         if (!target || target.generation !== expectedGeneration) return;
+        // Vision's reading root also contains the fixed sky. Its parallax
+        // transforms cannot move the copy. Keep mixed batches for reflow.
+        if (changes.length && changes.every(({ target }) => target instanceof Element && target.closest('.astrid-sky'))) return;
         resizeObserver?.disconnect();
         if (resizeObserver) {
           resizeObserver.observe(root);

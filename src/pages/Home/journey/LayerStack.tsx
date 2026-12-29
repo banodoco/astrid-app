@@ -158,7 +158,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
     '--j-arrival': arrival + 'ms',
     '--j-job-start': intro + runtimeTiming.switchAt + 'ms',
     '--j-rewind': runtimeTiming.dwell - 350 + 'ms',
-    '--j-wire-change': (desktop ? lead + layerTiming.reveal : 325) + 'ms',
+    '--j-orbit-start': (desktop ? lead + layerTiming.reveal : 160) + 'ms',
   } as CSSProperties;
   const active = !withdrawing && !d.paused && !d.reduced && d.settled;
   return (

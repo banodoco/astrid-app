@@ -18,10 +18,8 @@
 .astrid-callout-destination {
   display: flex;
   align-items: center;
-  gap: 2px;
+  flex: none;
   color: var(--jump-ink);
-  font: 500 11px/1 var(--j-mono, monospace);
-  letter-spacing: 0;
 }
 .astrid-callout-link:focus-visible {
   outline: 2px solid var(--jump-ink);
@@ -59,9 +57,6 @@
     z-index: 2;
     pointer-events: auto;
   }
-}
-@media (width < 1100px) {
-  .astrid-callout-destination > span { display: none; }
 }
 @media (641px <= width < 1100px) {
   .astrid-callout-preview { display: none; }
@@ -104,7 +99,6 @@
   }
   .astrid-callout-link:active .astrid-callout-destination { scale: .92; }
   .astrid-callout-outgoing .astrid-callout-toggle-icon { visibility: hidden; }
-  .astrid-callout[data-callout="tools"] .astrid-callout-preview { margin-top: 9px; }
 }
 @media (width <= 640px) and (height <= 700px) {
   .astrid-callout[data-compact] .astrid-integration-logos {
@@ -138,6 +132,30 @@
   .astrid-callout .astrid-integration-logos img {
     width: 28px;
     height: 28px;
+  }
+}
+
+/* Give the two Agent thumbnails a taller frame and use the same inset
+   for the tool grid. Short screens keep space between the left notes. */
+@media (width >= 1100px) and (height >= 640px) {
+  .astrid-callouts .astrid-callout:is([data-callout="community"], [data-callout="workflows"], [data-callout="tools"]) {
+    padding: 12px 14px 14px;
+    & .astrid-callout-preview {
+      height: clamp(52px, 8.5svh, 84px);
+      margin-bottom: 12px;
+    }
+    & .astrid-callout-content > p {
+      margin-top: 6px;
+      line-height: 1.4;
+    }
+    & .astrid-integration-logos {
+      margin-top: 12px;
+      gap: 8px;
+    }
+    & .astrid-integration-logos img {
+      width: 32px;
+      height: 32px;
+    }
   }
 }
 @media (width >= 1100px), (width <= 640px) {

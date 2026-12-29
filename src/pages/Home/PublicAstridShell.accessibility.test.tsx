@@ -203,7 +203,7 @@ describe('PublicAstridShell route announcements', () => {
       expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'agent');
     }
     expect(screen.getByRole('list', { name: 'Open-source integrations' })).toBeVisible();
-    expect(screen.getByRole('link', { name: /Open-source tools, chapter 2/ })).toHaveAttribute('href', '#generate');
+    expect(screen.getByRole('link', { name: /Open-source tools, go to Generate anywhere/ })).toHaveAttribute('href', '#generate');
   });
 
   it('cancels a stale announcement when a switch is reversed mid-motion', async () => {

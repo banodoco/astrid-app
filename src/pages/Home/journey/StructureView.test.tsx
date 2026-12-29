@@ -212,6 +212,46 @@ describe('the illustrated 3D panel', () => {
     expect(renderStructure).toHaveBeenCalledTimes(2);
   });
 
+  it('counts only playing time while waiting for the first frame and ignores late replies', async () => {
+    const view = render(<StructureView active />);
+    await settle();
+    const [worker] = workers;
+    worker.reply('initialized');
+    await settle(4000);
+    view.rerender(<StructureView active={false} />);
+    await settle(9000);
+    view.rerender(<StructureView active />);
+    await settle(240 + 3900);
+    expect(renderStructure).not.toHaveBeenCalled();
+    await settle(100);
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ type: 'dispose' });
+    expect(renderStructure).toHaveBeenCalledOnce();
+    const svg = view.container.querySelector('svg')!;
+    worker.reply('frame');
+    expect(svg.style.opacity).not.toBe('0');
+    const firstFrame = vi.mocked(renderStructure).mock.calls[0][2];
+    firstFrame();
+    await settle(9000);
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(local.dispose).not.toHaveBeenCalled();
+    expect(svg.style.opacity).toBe('0');
+  });
+
+  it('retires a stalled local renderer and keeps the animated SVG even if a texture arrives late', async () => {
+    vi.stubGlobal('Worker', undefined);
+    const view = render(<StructureView active />);
+    await settle();
+    const firstFrame = vi.mocked(renderStructure).mock.calls[0][2];
+    const cursor = view.container.querySelector('[data-cursor]')!;
+    const opening = cursor.getAttribute('transform');
+    await settle(8500);
+    expect(local.dispose).toHaveBeenCalledOnce();
+    expect(view.container.querySelector('canvas')).toBeNull();
+    firstFrame();
+    expect(view.container.querySelector('svg')?.style.opacity).toBe('1');
+    expect(cursor.getAttribute('transform')).not.toBe(opening);
+  });
+
   it('defers the local fallback when a worker times out behind another example', async () => {
     const view = render(<StructureView active />);
     await settle();

@@ -394,12 +394,15 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     controlListeners.forEach((listener) => listener());
   }
 
-  // Scroll changes the camera only. Do not publish a second clock or a
-  // chapter palette while the reader is moving into the finale.
+  // Reveal, twinkle and scroll only animate the current scene. Keep the
+  // latest clock (including any replay), sun times and reading palette.
+  const publishRaster = (journeyFocus = snapshot.journeyFocus) => {
+    snapshot = { ...snapshot, reveal, tick, journeyFocus };
+    listeners.forEach(listener => listener());
+  };
   const setJourneyFocus = (focus: number) => {
     if (destroyed || paletteTarget?.owner === 'vision' || snapshot.journeyFocus === focus) return;
-    snapshot = { ...snapshot, journeyFocus: focus };
-    listeners.forEach(listener => listener());
+    publishRaster(focus);
   };
 
   const cancelFrame = (frame: number) => { if (frame) window.cancelAnimationFrame(frame); };
@@ -419,7 +422,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
       if (!mounted || id !== revealOperation || !environment.visible) return;
       const progress = Math.min(1, (time - startedAt) / REVEAL_MS);
       reveal = 1 - (1 - progress) ** 3;
-      emit(false);
+      publishRaster();
       if (progress < 1) revealFrame = window.requestAnimationFrame(step);
       else revealFrame = 0;
     };
@@ -471,6 +474,18 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     snapshot = { ...snapshot, now: now() };
     emit(true);
   };
+  const syncTwinkle = () => {
+    const active = mounted && environment.visible && !environment.reducedMotion && !environment.phone && settings.enabled;
+    if (active && ambientTimer === null) {
+      ambientTimer = window.setInterval(() => {
+        tick += 1;
+        publishRaster();
+      }, AMBIENT_TICK_MS);
+    } else if (!active && ambientTimer !== null) {
+      window.clearInterval(ambientTimer);
+      ambientTimer = null;
+    }
+  };
   const mount = () => {
     if (mounted) return;
     // React StrictMode intentionally exercises setup → cleanup → setup. The
@@ -483,12 +498,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(onClock, CLOCK_TICK_MS);
-    ambientTimer = window.setInterval(() => {
-      if (environment.visible && !environment.reducedMotion && !environment.phone && settings.enabled) {
-        tick += 1;
-        emit(false);
-      }
-    }, AMBIENT_TICK_MS);
+    syncTwinkle();
     emit(true);
     if (reveal === 0) startReveal();
   };
@@ -500,7 +510,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     revealOperation += 1;
     visibilityOperation += 1;
     if (clockTimer !== null) window.clearInterval(clockTimer);
-    if (ambientTimer !== null) window.clearInterval(ambientTimer);
+    syncTwinkle();
     if (visibilityTimer !== null) window.clearTimeout(visibilityTimer);
     cancelFrame(replayFrame);
     cancelFrame(revealFrame);
@@ -524,6 +534,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     const changed = next.visible !== environment.visible || next.reducedMotion !== environment.reducedMotion || next.phone !== environment.phone;
     environment = next;
     if (!changed) return;
+    syncTwinkle();
     visibilityOperation += 1;
     if (!next.visible || next.reducedMotion) {
       stopReplay(false);
@@ -546,6 +557,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
   };
   const setSettings = (next: PublicAstridSkySettings) => {
     settings = cloneSettings(next);
+    syncTwinkle();
     emit(true);
   };
   const patchSettings = (patch: Partial<PublicAstridSkySettings>) => setSettings({ ...settings, ...patch });

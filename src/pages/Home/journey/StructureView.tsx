@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { animateStructureStill, StructureViewStill } from './StructureViewStill';
 import type { StructureScene } from './StructureViewScene';
+import { runCountdown } from './journeyMotion';
 import { loadStructure } from './structureLoader';
 import { createStructureWorker } from './structureWorker';
 
@@ -73,6 +74,7 @@ export function StructureView({ active }: { active: boolean }) {
     let stopped = false;
     let fallback: StructureScene | undefined;
     let painted = false;
+    let pauseWait: (() => void) | undefined;
     let size = '';
     function measure() {
       const { clientWidth: width, clientHeight: height } = canvas;
@@ -84,20 +86,34 @@ export function StructureView({ active }: { active: boolean }) {
     }
     const observer = new ResizeObserver(measure);
     function attach(view: StructureScene) {
-      scene.current = view;
+      // Initialization doesn't guarantee a frame. A stalled texture can
+      // leave either renderer spinning. Count only time spent playing,
+      // including across repeat visits to this example.
+      const wait = { current: null };
+      scene.current = {
+        ...view,
+        play(active) {
+          pauseWait?.();
+          pauseWait = active && !painted ? runCountdown(wait, 'frame', 8000, fail) : undefined;
+          view.play(active);
+        },
+      };
       observer.observe(canvas);
       measure();
-      view.play(running.current);
+      scene.current.play(running.current);
     }
     function firstFrame() {
       if (stopped) return;
       painted = true;
+      pauseWait?.();
+      pauseWait = undefined;
       canvas.style.opacity = '1';
       if (still) still.style.opacity = '0';
     }
     function cleanup() {
       if (stopped) return;
       stopped = true;
+      pauseWait?.();
       observer.disconnect();
       canvas.removeEventListener('webglcontextlost', fail);
       if (still) still.style.opacity = '1';

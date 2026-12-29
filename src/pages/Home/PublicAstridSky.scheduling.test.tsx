@@ -94,6 +94,7 @@ describe('active sky scheduling', () => {
     const geometry = root();
     const view = render(<PublicAstridSky session={owner} geometryRoot={geometry} quietBehind=".reading" />);
     settle();
+    const height = vi.spyOn(view.container.querySelector<HTMLElement>('.astrid-sky')!, 'clientHeight', 'get');
     const raster = vi.spyOn(owner.renderer, 'paint');
     act(() => { owner.setManualHours(2); owner.setManualHours(3); owner.setManualHours(4); });
     expect(frames.size).toBe(1);
@@ -107,6 +108,7 @@ describe('active sky scheduling', () => {
     act(() => window.dispatchEvent(event));
     settle();
     expect(view.container.querySelector('canvas')!.style.transform).not.toBe(before);
+    expect(height).not.toHaveBeenCalled();
     expect(raster).not.toHaveBeenCalled();
     contexts.forEach((context) => { expect(context.putImageData).not.toHaveBeenCalled(); expect(context.createImageData).not.toHaveBeenCalled(); });
     view.unmount();

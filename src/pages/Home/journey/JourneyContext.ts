@@ -9,6 +9,7 @@ export type Chapter = typeof GENERATE | typeof EDIT | typeof EXTEND;
 export type Section = 1 | Chapter | 5;
 export interface JourneyFrame {
   section: Section;
+  active?: boolean;
   step: number;
   paused: boolean;
   reduced: boolean;

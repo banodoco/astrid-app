@@ -30,6 +30,7 @@ type Landing = Jump & {
   stillFrames: number;
   observedY?: number;
   failures: number;
+  retryAt?: number;
   deadline: number;
 };
 
@@ -49,6 +50,22 @@ function scrollToPosition(top: number, from: number, throughStops: boolean) {
     const reached = window.scrollY;
     if (reached <= Math.min(from, top) || reached >= Math.max(from, top)) break;
     from = reached;
+  }
+}
+
+// A native snap can reject even an instant scroll. Give the document one
+// unsnapped write to the real anchor, then restore its swipe policy before
+// returning control to the browser. No gesture or unmount can strand it.
+function recoverSnap(target: Element | null, top: number) {
+  const style = document.documentElement.style;
+  const previous = style.scrollSnapType;
+  const priority = style.getPropertyPriority('scroll-snap-type');
+  style.setProperty('scroll-snap-type', 'none', 'important');
+  try {
+    target?.scrollIntoView?.({ behavior: 'instant', block: 'start' });
+    if (Math.abs(window.scrollY - top) >= 1) window.scrollTo({ top, behavior: 'instant' });
+  } finally {
+    style.setProperty('scroll-snap-type', previous, priority);
   }
 }
 
@@ -129,6 +146,7 @@ export function useJourneyDirector(
     let dirty = false;
     let resizing = false;
     let landing: Landing | undefined;
+    let confirmed: { move: Landing; until: number } | undefined;
     const page = root.current;
     let clearRequest: (() => void) | undefined;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
@@ -153,6 +171,16 @@ export function useJourneyDirector(
         return;
       }
       const resized = tops.length > 0 && viewportChanged();
+      // A compositor can resume the pre-tap fling after several quiet
+      // paints. Watch for that late scroll without polling a settled page.
+      // Any new input or viewport change ends the watch.
+      if (confirmed) {
+        if (resized || performance.now() >= confirmed.until) confirmed = undefined;
+        else if (Math.abs(window.scrollY - confirmed.move.observedY!) >= 1) {
+          landing = confirmed.move;
+          confirmed = undefined;
+        }
+      }
       // WebKit can report the new innerHeight one frame before it updates
       // svh. Never choose a chapter against that intermediate layout.
       if (resized && current.current > 1 && !resizing && !landing) {
@@ -173,7 +201,9 @@ export function useJourneyDirector(
       let directed = landing;
       if (landing) {
         const top = destinationTop(landing);
-        const expired = performance.now() >= landing.deadline;
+        const now = performance.now();
+        const expired = now >= landing.deadline;
+        const tapped = snap && !!(landing.pressed || landing.card);
         const arrived = Math.abs(window.scrollY - top) < 1;
         // A native smooth scroll may never start, or finish at an intervening
         // snap stop. Follow it while it moves, then complete a stalled jump.
@@ -188,30 +218,46 @@ export function useJourneyDirector(
           // its movement before writing a different physical position.
           const moving =
             landing.observedY === undefined
-              ? !!landing.pressed &&
-                snap &&
-                window.scrollY > 1 &&
-                !tops.some((y) => Math.abs(window.scrollY - y) < 1)
+              ? tapped && window.scrollY > 1 && !tops.some((y) => Math.abs(window.scrollY - y) < 1)
               : Math.abs(window.scrollY - landing.observedY) >= 1;
           landing.stillFrames =
             arrived && !moving && landing.observedY !== undefined ? landing.stillFrames + 1 : 0;
-          if (!arrived && (!snap || !moving || resized || expired)) {
-            scrollToPosition(top, window.scrollY, snap);
-            if (Math.abs(window.scrollY - top) >= 1) landing.failures++;
+          if (!arrived && (expired || resized || ((!snap || !moving) && now >= (landing.retryAt ?? 0)))) {
+            if (tapped && landing.failures > 0) {
+              const target =
+                landing.section === 1 ? page.querySelector('#tour-start') : sections[landing.section - 2];
+              recoverSnap(target, top);
+            } else scrollToPosition(top, window.scrollY, snap);
+            if (Math.abs(window.scrollY - top) >= 1) {
+              // Three rapid writes can all run before a phone releases
+              // momentum. Back off until the bounded deadline instead.
+              if (++landing.failures >= 2 && tapped) landing.retryAt = now + 80;
+            } else {
+              landing.failures = 0;
+              landing.retryAt = undefined;
+            }
           }
           landing.observedY = window.scrollY;
         }
         const missed = Math.abs(window.scrollY - top) >= 1;
         // Verify two consecutive paints at the destination. A new gesture
         // cancels immediately, and an unreachable anchor can't trap input.
-        if (!expired && landing.failures < 3 && (landing.smooth || landing.stillFrames < 2)) queue();
+        if (!expired && (tapped || landing.failures < 3) && (landing.smooth || landing.stillFrames < 2))
+          queue();
         else {
           // A successful last attempt still owns this frame's request.
           if (missed) directed = undefined;
           // A tap on the last frame of a swipe can leave Chromium at the
           // right pixel with the old snap target. Confirm the settled pixel
           // once so a later toolbar resize preserves the chosen chapter.
-          else if (snap && !expired) window.scrollTo({ top: window.scrollY, behavior: 'instant' });
+          else if (snap && !expired) {
+            if (tapped)
+              confirmed = {
+                move: landing,
+                until: Math.min(now + 250, landing.deadline),
+              };
+            window.scrollTo({ top: window.scrollY, behavior: 'instant' });
+          }
           landing = undefined;
         }
         // Don't animate or send the prompt until its jump actually lands.
@@ -421,6 +467,7 @@ export function useJourneyDirector(
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
     function interruptLanding(event?: Event) {
+      confirmed = undefined;
       if (!landing) return;
       // Another link may still be receiving its click. Keep the pending
       // destination until activation, or until a touch turns into a drag.
@@ -439,6 +486,7 @@ export function useJourneyDirector(
       queue();
     }
     function jumpTo(section: Section, options: Jump, smooth: boolean, initialLoad = false) {
+      confirmed = undefined;
       landing = {
         ...options,
         section,

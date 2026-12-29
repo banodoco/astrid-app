@@ -133,13 +133,14 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     // same-process iframe whose startup runs multi-second long tasks on this page's main
     // thread; that starved the first `paint()`, leaving `.astrid-sky canvas` without a
     // width. Only the raster stays on the frame loop.
+    const coarse = window.matchMedia?.('(pointer: coarse)');
     const measureScene = () => {
-      const bleed = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches ? TOUCH_SKY_BLEED : 0;
+      const bleed = coarse?.matches ? TOUCH_SKY_BLEED : 0;
       const columns = Math.ceil((window.innerWidth + 2 * PARALLAX_MARGIN) / PUBLIC_ASTRID_SKY_PIXEL);
       // Read the CSS large-viewport frame, not toolbar-sensitive innerHeight.
       // The fallback also supports non-layout test environments and older engines.
-      const measuredHeight = skyRef.current?.clientHeight
-        ? Math.max(1, skyRef.current.clientHeight - 2 * bleed) : window.innerHeight;
+      const cssHeight = skyRef.current?.clientHeight;
+      const measuredHeight = cssHeight ? Math.max(1, cssHeight - 2 * bleed) : window.innerHeight;
       const orientation = window.screen.orientation?.angle ?? 0;
       const previousFrame = sceneFrame.current;
       // Some embedded iOS browsers resize even the large-viewport frame as
@@ -150,7 +151,7 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
       sceneFrame.current = { width: window.innerWidth, height: viewHeight, orientation, touch: bleed > 0 };
       const viewRows = Math.ceil((viewHeight + 2 * PARALLAX_MARGIN) / PUBLIC_ASTRID_SKY_PIXEL);
       const rows = viewRows + 2 * Math.ceil(bleed / PUBLIC_ASTRID_SKY_PIXEL);
-      return { bleed, columns, rows, viewRows };
+      return { columns, rows, viewRows };
     };
     const applyLayerSize = ({ columns, rows, viewRows }: SkySceneGeometry) => {
       const bleedOffset = `${-(rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL}px`;
@@ -170,6 +171,10 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
       if (alive && !frame) frame = window.requestAnimationFrame(paint);
     };
     const invalidate = () => { rasterDirty = true; schedule(); };
+    // The fixed CSS frame only changes with the viewport or pointer mode.
+    // Recheck it on first paint after mount, then keep animation off layout.
+    let viewport: SkySceneGeometry | undefined;
+    const resize = () => { viewport = undefined; invalidate(); };
     function paint() {
       if (!alive) return;
       frame = 0;
@@ -177,13 +182,16 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
       const snapshot = session.getSnapshot();
       if (!snapshot.visible || !snapshot.settings.enabled) return;
       const settings = snapshot.settings;
-      const { columns, rows, viewRows } = measureScene();
-      // The sun and moon are sized from the canvas height; keep them the size the window alone would give.
-      const bodyScale = viewRows / rows;
-      session.setGeometryViewport(columns, rows, { pixel: PUBLIC_ASTRID_SKY_PIXEL, left: PARALLAX_MARGIN, top: PARALLAX_MARGIN + (rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL });
-      const geometry = session.getGeometrySnapshot();
-      const quiet = geometry.columns === columns && geometry.rows === rows ? geometry.quiet : null;
+      if (!viewport) {
+        viewport = measureScene();
+        const { columns, rows, viewRows } = viewport;
+        session.setGeometryViewport(columns, rows, { pixel: PUBLIC_ASTRID_SKY_PIXEL, left: PARALLAX_MARGIN, top: PARALLAX_MARGIN + (rows - viewRows) / 2 * PUBLIC_ASTRID_SKY_PIXEL });
+        applyLayerSize(viewport);
+      }
       if (rasterDirty) {
+        const { columns, rows, viewRows } = viewport;
+        const geometry = session.getGeometrySnapshot();
+        const quiet = geometry.columns === columns && geometry.rows === rows ? geometry.quiet : null;
         const input = {
           columns,
           rows,
@@ -200,28 +208,30 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
         else {
           session.renderer.paint(input, canvasRefs.current);
           publishTone(input.state.night);
+          // Keep the moon the size the viewport alone would give, without bleed.
+          const moonSize = settings.size[settings.path] * (viewRows / rows);
+          const nextMoonKey = [rows, snapshot.phase, moonSize, settings.moonScale].join('|');
+          if (nextMoonKey !== moonKey) {
+            moonKey = nextMoonKey;
+            if (idleHandle !== null) cancelIdle(idleHandle);
+            idleHandle = idle(() => {
+              idleHandle = null;
+              if (alive && session.getSnapshot().visible) session.renderer.prepareMoon(rows, snapshot.phase, moonSize, settings.moonScale);
+            });
+          }
         }
       }
       rasterDirty = false;
-      applyLayerSize({ columns, rows, viewRows });
       for (const layer of SKY_LAYERS) {
         const canvas = canvasRefs.current[layer];
         if (!canvas) continue;
         const transform = `translate3d(${snapshot.parallaxX * PARALLAX_DEPTH[layer]}px, ${snapshot.parallaxY * SCROLL_DEPTH[layer]}px, 0)`;
         if (canvas.style.transform !== transform) canvas.style.transform = transform;
       }
-      const nextMoonKey = [rows, snapshot.phase, settings.size[settings.path] * bodyScale, settings.moonScale].join('|');
-      if (!background && nextMoonKey !== moonKey) {
-        moonKey = nextMoonKey;
-        if (idleHandle !== null) cancelIdle(idleHandle);
-        idleHandle = idle(() => {
-          idleHandle = null;
-          if (alive && session.getSnapshot().visible) session.renderer.prepareMoon(rows, snapshot.phase, settings.size[settings.path] * bodyScale, settings.moonScale);
-        });
-      }
     }
     const cleanups = [session.subscribeRaster(invalidate), session.subscribeGeometry(invalidate), session.subscribeParallax(schedule)];
-    window.addEventListener('resize', invalidate);
+    window.addEventListener('resize', resize);
+    coarse?.addEventListener?.('change', resize);
     // Size the layers now: the geometry is already known, and a starved first frame
     // must not leave the sky undimensioned.
     applyLayerSize(measureScene());
@@ -232,7 +242,8 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
       window.cancelAnimationFrame(frame);
       if (idleHandle !== null) cancelIdle(idleHandle);
       cleanups.forEach((cleanup) => cleanup());
-      window.removeEventListener('resize', invalidate);
+      window.removeEventListener('resize', resize);
+      coarse?.removeEventListener?.('change', resize);
       session.renderer.invalidate();
     };
   }, [active, geometryOwner, offloadRaster, session, settings.enabled]);

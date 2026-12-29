@@ -3,7 +3,7 @@ import { ArrowDown } from 'lucide-react';
 import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
 import { chapterIds } from './journey/journeyMotion';
 import { chapters } from './journey/journeyScript';
-import { followInPage } from './publicAstridLinks';
+import { useChapterLink } from './journey/useChapterLink';
 import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
 import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
@@ -87,11 +87,11 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
     id: 'workflows',
     chapter: EDIT,
     title: 'Reusable workflows',
-    body: 'Let Astrid time your cuts to the music.',
+    body: 'Save steps for Astrid to repeat.',
     target: '.astrid-chat-surface',
     at: [0, 0.68],
     side: 'right',
-    phoneTitle: 'Sync cuts',
+    phoneTitle: 'Agent workflows',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface .justify-end > .rounded-2xl',
@@ -195,18 +195,18 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
 ];
 
 function ChapterLink({ chapter, title, compact = false }: { chapter: Chapter; title: string; compact?: boolean }) {
-  const { goToChapter } = useJourney();
+  const { active, goToChapter } = useJourney();
+  const navigation = useChapterLink(active !== false && goToChapter ? (keyboard) => goToChapter(chapter, keyboard) : undefined);
   const link = (
     <a
       className="astrid-callout-link"
       href={'#' + chapterIds[chapter - 2]}
-      aria-label={`${title}, chapter ${chapter}, ${chapters[chapter - 2].tag}`}
-      onClick={(event) => followInPage(event, goToChapter && (() => goToChapter(chapter, event.detail === 0)))}
+      aria-label={`${title}, go to ${chapters[chapter - 2].tag}`}
+      {...navigation}
     >
       {!compact && <span>{title}</span>}
       <span className="astrid-callout-destination" aria-hidden="true">
-        <span>0{chapter}</span>
-        <ArrowDown size={compact ? 17 : 14} />
+        <ArrowDown size={17} />
       </span>
     </a>
   );
@@ -1156,8 +1156,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             </h2>
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
-                <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
-                {callout.id === 'tools' && <IntegrationLinks />}
+                {callout.id === 'tools' ? <IntegrationLinks /> : (
+                  <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
+                )}
                 {/* A real focus target keeps a touch on the text from being
                     redirected to the nearby close button. Skip it on Tab. */}
                 <p tabIndex={-1}>{callout.body}</p>
@@ -1178,7 +1179,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           }}
         >
           <div className="astrid-callout-content">
-            <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
+            {callout.id !== 'tools' && <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />}
             <ChapterLink title={callout.title} chapter={callout.chapter} />
             <p>{callout.body}</p>
             {callout.id === 'tools' && <IntegrationLinks />}

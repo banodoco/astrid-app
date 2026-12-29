@@ -60,14 +60,15 @@ for (const desktop of [true, false]) {
       if (!desktop) {
         const toggle = card.getByRole('button', { name: /Details about/ });
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-        await expect(card.getByRole('link', { name: /, chapter / })).toHaveCount(0);
+        await expect(card.getByRole('link', { name: /, go to / })).toHaveCount(0);
         await toggle.tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         await expect(card.locator('.astrid-callout-body p')).toBeVisible();
-        await expect(card.locator('.astrid-callout-preview')).toBeInViewport({ ratio: 0.99 });
+        await expect(card.locator(name === 'tools' ? '.astrid-integration-logos' : '.astrid-callout-preview')).toBeInViewport({ ratio: 0.99 });
         if (name === 'community') await expect(card.locator('.astrid-callout-palette b')).toHaveCount(5);
       }
-      const link = card.getByRole('link', { name: /, chapter / });
+      const link = card.getByRole('link', { name: /, go to / });
+      await expect(link.locator('.astrid-callout-destination')).toHaveText('');
       await expect(link).toHaveAttribute('href', '#' + id);
       if (name === 'models') await link.press('Enter');
       else if (desktop) await link.click();
@@ -3356,7 +3357,7 @@ test('phone notes show previews without shifting the chat, composer or close but
     page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const card = '.astrid-callout[data-open="true"]';
-      const preview = rect(card + ' .astrid-callout-preview');
+      const preview = rect(card + ' :is(.astrid-callout-preview, .astrid-integration-logos)');
       const arrow = rect(card + ' .astrid-callout-link');
       const hit = document.elementFromPoint(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
       const button = rect('article[data-callout="tools"] .astrid-callout-toggle');
@@ -3375,6 +3376,9 @@ test('phone notes show previews without shifting the chat, composer or close but
   await expect(tools).toHaveAttribute('aria-expanded', 'true');
   await stable();
   await expect.poll(positions).toEqual({ y: box.y, preview: true, link: true, legible: true });
+  const toolCard = page.locator('article[data-callout="tools"]');
+  await expect(toolCard.locator('.astrid-callout-prints')).toHaveCount(0);
+  await expect(toolCard.locator('p')).toHaveCSS('text-align', 'left');
   await tap();
   await expect(tools).toHaveAttribute('aria-expanded', 'false');
   await expect(request).toBeVisible();

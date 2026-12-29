@@ -359,6 +359,65 @@ describe('chapter playback time', () => {
     }
   });
 
+  it.each(['arrow', 'card'])('recovers a blocked %s through a delayed snap without trapping a new swipe', (source) => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const original = style.cssText;
+    style.setProperty('scroll-snap-type', 'y mandatory', 'important');
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', source === 'arrow' ? 200 : 0);
+    // Ignore programmatic scrolling for substantially longer than three
+    // paints, then accept only an explicit jump to an unsnapped anchor.
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { root, session } = setupDirector(true);
+    const anchor = root.current.querySelector('#edit')!;
+    const releaseAt = performance.now() + 180;
+    anchor.scrollIntoView = vi.fn(() => {
+      expect(style.scrollSnapType).toBe('none');
+      if (performance.now() >= releaseAt) vi.stubGlobal('scrollY', 1200);
+    });
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
+    const push = vi.spyOn(history, 'pushState');
+    try {
+      advance(32);
+      act(() => {
+        if (source === 'arrow') view.result.current.moveChapter(1);
+        else view.result.current.goToChapter(EDIT);
+      });
+      advance(96);
+      expect(window.scrollY).toBe(source === 'arrow' ? 200 : 0);
+      expect(style.scrollSnapType).toBe('y mandatory');
+      expect(style.getPropertyPriority('scroll-snap-type')).toBe('important');
+      advance(224);
+      expect(window.scrollY).toBe(1200);
+      expect(view.result.current.section).toBe(EDIT);
+
+      // A late compositor update is not another navigation. Neither the
+      // history entry nor the example should be started twice.
+      vi.stubGlobal('scrollY', 200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(96);
+      expect(window.scrollY).toBe(1200);
+      expect(view.result.current.section).toBe(EDIT);
+      expect(push).toHaveBeenCalledOnce();
+
+      window.dispatchEvent(new Event('touchstart'));
+      vi.stubGlobal('scrollY', 200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(2000);
+      expect(window.scrollY).toBe(200);
+      expect(view.result.current.section).toBe(GENERATE);
+      expect(style.scrollSnapType).toBe('y mandatory');
+    } finally {
+      view.unmount();
+      push.mockRestore();
+      style.cssText = original;
+      history.replaceState(state, '', initial);
+    }
+  });
+
   it('finishes a stalled desktop jump and respects Back before another jump starts moving', () => {
     const initial = location.href;
     const state = history.state;

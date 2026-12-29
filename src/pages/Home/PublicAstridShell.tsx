@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import { retargetMotionTiming, type PublicAstridExperience, type PublicAstridMotionClock, type PublicAstridMotionTiming } from './publicAstridMotion';
 import { ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA, loadActivePublicAstridExample } from './publicAstridExampleSelection.ts';
 import type { PublicAstridMountedEditorProps } from './PublicAstridMountedEditor.tsx';
+import { isEditorImportFailure, loadEditorPayload } from './publicEditorDelivery';
 import { PublicAstridCallouts } from './PublicAstridCallouts.tsx';
 import { PublicAstridHeroCta } from './PublicAstridHeroCta.tsx';
 import { MinkCircle } from './components/MinkCircle/MinkCircle';
@@ -48,21 +49,21 @@ const EDITOR_RELOAD_PENDING_KEY = 'astrid-public-editor-reload-pending';
 const EDITOR_REVEAL_TIMEOUT_MS = 2_500;
 const EDITOR_LOADER_RETIRE_TIMEOUT_MS = 850;
 
-async function loadPublicAstridMountedEditor() {
+async function loadSplitEditor() {
   const [module, example] = await Promise.all([
     import('./PublicAstridMountedEditor.tsx'),
     loadActivePublicAstridExample(),
   ]);
-  const MountedEditor = module.PublicAstridMountedEditor;
+  return { PublicAstridMountedEditor: module.PublicAstridMountedEditor, example };
+}
+
+async function loadPublicAstridMountedEditor(attempt = 0) {
+  const { PublicAstridMountedEditor: MountedEditor, example } = await loadEditorPayload(loadSplitEditor, attempt);
   return {
     default: (props: Omit<PublicAstridMountedEditorProps, 'example'>) => (
       <MountedEditor {...props} example={example} />
     ),
   };
-}
-
-function isDynamicImportFailure(error: Error): boolean {
-  return /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Loading chunk|ChunkLoadError|MIME type/i.test(error.message);
 }
 
 interface EditorChunkBoundaryProps {
@@ -92,7 +93,7 @@ class EditorChunkBoundary extends Component<EditorChunkBoundaryProps, EditorChun
   }
 
   static getDerivedStateFromError(error: Error): Partial<EditorChunkBoundaryState> {
-    if (!isDynamicImportFailure(error)) throw error;
+    if (!isEditorImportFailure(error)) throw error;
     return { error };
   }
 
@@ -609,8 +610,14 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     setLoaderRetired(false);
     setConversationReady(false);
     setEditorAttempt(nextAttempt);
-    setLazyPublicAstridMountedEditor(() => lazy(loadPublicAstridMountedEditor));
+    setLazyPublicAstridMountedEditor(() => lazy(() => loadPublicAstridMountedEditor(nextAttempt)));
   }, []);
+
+  useEffect(() => {
+    if (editorLoadStatus !== 'failed' || !visualActive) return;
+    window.addEventListener('online', retryEditorChunk);
+    return () => window.removeEventListener('online', retryEditorChunk);
+  }, [editorLoadStatus, retryEditorChunk, visualActive]);
 
   const reloadEditorPage = useCallback(() => {
     try {

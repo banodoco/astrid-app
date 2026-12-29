@@ -116,6 +116,25 @@ describe('changing illustrations', () => {
     expect(moveChapter).toHaveBeenLastCalledWith(-1);
   });
 
+  it('keeps the other arrow live after a release with no click and preserves native links while inactive', () => {
+    const moveChapter = vi.fn();
+    const view = render(<JourneyStory director={frame(EDIT, { moveChapter })} />);
+    const next = view.getByRole('link', { name: /Next chapter/ });
+    const up = view.getByRole('link', { name: /Previous chapter/ });
+    const finger = { identifier: 1, clientX: 120, clientY: 400 };
+    fireEvent.touchStart(next, { touches: [finger] });
+    fireEvent.touchEnd(next, { touches: [], changedTouches: [finger] });
+    fireEvent.click(up, { detail: 1 });
+    expect(moveChapter.mock.calls).toEqual([[1, EDIT], [-1, EDIT]]);
+
+    // An early return tap can precede the visibility effect reinstalling
+    // the director. Keep the real href usable in that interval.
+    view.rerender(<JourneyStory director={frame(EDIT, { active: false, moveChapter })} />);
+    expect(next).toHaveAttribute('href', '#extend');
+    expect(fireEvent.click(next, { detail: 1 })).toBe(true);
+    expect(moveChapter).toHaveBeenCalledTimes(2);
+  });
+
   it('accepts a browser click when the thumb shifted inside the button before release', () => {
     const moveChapter = vi.fn();
     const view = render(<JourneyStory director={frame(EDIT, { moveChapter })} />);

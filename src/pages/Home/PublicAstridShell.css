@@ -1251,7 +1251,7 @@
   padding: 0;
   list-style: none;
 }
-.astrid-integration-logos a {
+.astrid-integration-logos li {
   display: flex;
   min-height: 56px;
   min-width: 0;
@@ -1260,17 +1260,12 @@
   justify-content: center;
   gap: 3px;
   padding: 3px 0;
-  border-radius: 5px;
   color: var(--astrid-ink, #25241f);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
   text-align: center;
-  text-decoration: none;
-  pointer-events: auto;
 }
-.astrid-integration-logos a:hover { background: color-mix(in srgb, #ed6b23 12%, transparent); }
-.astrid-integration-logos a:focus-visible { outline: 2px solid #ed6b23; outline-offset: 2px; }
 .astrid-integration-logos img {
   display: block;
   box-sizing: border-box;
@@ -1282,7 +1277,7 @@
   background: #080808;
   object-fit: contain;
 }
-.astrid-integration-logos a:not([data-integration="comfyui"]) img {
+.astrid-integration-logos li:not([data-integration="comfyui"]) img {
   padding: 1px;
   filter: brightness(1.22) contrast(1.1);
 }
@@ -2408,7 +2403,7 @@
     margin: 0;
     padding: 9px 7px 5px;
   }
-  .astrid-integration-logos a { gap: 3px; min-height: 46px; padding: 0; font-size: 10px; letter-spacing: -.02em; }
+  .astrid-integration-logos li { gap: 3px; min-height: 46px; padding: 0; font-size: 10px; letter-spacing: -.02em; }
   .astrid-integration-logos span { white-space: nowrap; overflow-wrap: normal; }
   .astrid-integration-logos img { width: 28px; height: 28px; }
 

@@ -1,6 +1,8 @@
-import { useId } from 'react';
-import { AudioLines, Cpu, MousePointer2, Play, Repeat2, Scissors, UserRound } from 'lucide-react';
+import { useId, type CSSProperties } from 'react';
+import { AudioLines, Repeat2, Scissors, UserRound } from 'lucide-react';
+import { EDITOR_TOUR_MEDIA } from '@/tools/video-editor/tour/tourMedia';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './journey/JourneyContext';
+import { createLakeSampler } from './journey/LakeDiffusion';
 import type { PublicAstridAudience } from './publicAstridMotion';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journey/journeyTiming';
 import sunrise from './journey/lake-previews/01.webp?url';
@@ -9,7 +11,6 @@ import peaks from './journey/lake-previews/03.webp?url';
 import forest from './journey/lake-previews/04.webp?url';
 import mountains from './journey/lake-previews/05.webp?url';
 
-const lakeViews = [sunrise, trees, peaks, forest, mountains];
 const waveform = waveformPath({ count: 84, x: 1, y: 20, spacing: 2, amplitude: 15 });
 
 // A single mask threads the three layers of light around the projected
@@ -25,51 +26,112 @@ function AmberOrbit() {
         <mask id={thread}>
           <path d={orbit} pathLength="1" stroke="white" strokeWidth="7" strokeDasharray="1" />
         </mask>
-        <g mask={`url(#${thread})`}>
-          <path d={orbit} stroke="#ad400a" strokeWidth="4.3" strokeDasharray=".1 4.2" />
-          <path d={orbit} stroke="#ff9e2f" strokeWidth="3.6" strokeDasharray=".1 4.2" transform="translate(0 -.4)" />
-          <path d={orbit} stroke="#fff9cd" strokeWidth="2" strokeDasharray=".1 4.2" transform="translate(-.3 -1)" />
+        <g className="astrid-orbit-knot">
+          <g mask={`url(#${thread})`}>
+            <path d={orbit} stroke="#ad400a" strokeWidth="4.3" strokeDasharray=".1 4.2" />
+            <path d={orbit} stroke="#ff9e2f" strokeWidth="3.6" strokeDasharray=".1 4.2" transform="translate(0 -.4)" />
+            <path d={orbit} stroke="#fff9cd" strokeWidth="2" strokeDasharray=".1 4.2" transform="translate(-.3 -1)" />
+          </g>
+          <g className="astrid-orbit-comet">
+            <path d={orbit} pathLength="100" stroke="#ff8d24" strokeWidth="4" strokeDasharray="15 85" />
+            <path d={orbit} pathLength="100" stroke="#fff8b6" strokeWidth="2" strokeDasharray="8 92" />
+            <path d={orbit} pathLength="100" stroke="#fff" strokeWidth="5" strokeDasharray=".2 99.8" />
+          </g>
         </g>
       </svg>
     </div>
   );
 }
 
+// A small contact sheet of the same progressively resolved pixels as
+// Generate. Build only on first play, then let CSS step through the strip.
+const samples = 18;
+function expose(canvas: HTMLCanvasElement, seed: number, waterline: number) {
+  const image = canvas.previousElementSibling;
+  if (canvas.dataset.ready || !(image instanceof HTMLImageElement)) return;
+  if (!image.complete) {
+    image.addEventListener('load', () => {
+      if (canvas.isConnected && canvas.getAnimations().length) expose(canvas, seed, waterline);
+    }, { once: true });
+    return;
+  }
+  if (!image.naturalWidth) return;
+  const frame = document.createElement('canvas');
+  frame.width = canvas.width;
+  frame.height = canvas.height / samples;
+  try {
+    const sheet = canvas.getContext('2d');
+    const draw = createLakeSampler(frame, image, seed, waterline);
+    if (!sheet || !draw) return;
+    for (let i = 0; i < samples; i++) {
+      draw(.13 + .84 * i / (samples - 1));
+      sheet.drawImage(frame, 0, i * frame.height);
+    }
+    canvas.dataset.ready = 'true';
+  } catch {
+    // A blocked canvas read leaves the original poster and the transfer.
+    canvas.hidden = true;
+  }
+}
+
+const gallery = [forest, EDITOR_TOUR_MEDIA.guide.thumbUrl, trees, EDITOR_TOUR_MEDIA.stills[3].thumbUrl, peaks];
+const exposures = [
+  { src: EDITOR_TOUR_MEDIA.stills[1].thumbUrl, seed: 2, waterline: 1 },
+  { src: mountains, seed: 5, waterline: .57 },
+];
+
 function LocalRender() {
   return (
-    <div className="astrid-callout-render">
-      <div className="astrid-render-source">
-        <img src={peaks} alt="" />
-      </div>
-      <span className="astrid-render-chip">
-        <Cpu size={21} />
-      </span>
-      <div className="astrid-render-film">
-        <img src={peaks} alt="" />
-        <Play size={16} fill="currentColor" strokeWidth={1.4} />
+    <div className="astrid-callout-render" style={{ '--samples': samples } as CSSProperties}>
+      <div className="astrid-render-scene">
+        <div className="astrid-render-source">
+          {exposures.map(({ src, seed, waterline }) => (
+            <div key={seed}>
+              <img src={src} alt="" />
+              <canvas width={96} height={54 * samples} onAnimationStart={e => expose(e.currentTarget, seed, waterline)} />
+            </div>
+          ))}
+        </div>
+        <svg className="astrid-render-arrow" viewBox="0 0 16 12" fill="currentColor">
+          <path d="M0 5H2V7H0ZM4 5H11V3H9V1H11V3H13V5H15V7H13V9H11V11H9V9H11V7H4Z" />
+        </svg>
+        <div className="astrid-render-gallery">
+          <div className="astrid-render-slot">
+            {exposures.map(({ src, seed }) => <img key={seed} src={src} alt="" />)}
+          </div>
+          {gallery.map(src => <img key={src} src={src} alt="" />)}
+        </div>
       </div>
     </div>
   );
 }
 
-// Each pointer stays attached to its own clip as the first cut is
-// shortened by two seconds, then Astrid slides the rest into the gap.
+function EditorCursor({ name }: { name: 'You' | 'Astrid' }) {
+  return (
+    <span className="astrid-edit-pointer">
+      <svg viewBox="0 0 18 18">
+        <path d="M1 1L16 8.5 9.5 10 6 16Z" stroke="#18162d" strokeWidth="1.7" fill="currentColor" strokeLinejoin="round" />
+      </svg>
+      <span>{name}</span>
+    </span>
+  );
+}
+
+// Each pointer rides its own clip edge. You shorten the opening, then
+// Astrid slides the rest into the space you left above the music.
 function Edit() {
   return (
     <div className="astrid-callout-edit">
-      <div className="astrid-edit-clips">
-        {lakeViews.map((shot, i) => (
-          <div key={shot}>
-            <img src={shot} alt="" />
-            {(i === 0 || i === 2) && (
-              <MousePointer2 size={17} stroke="#1c1c2b" strokeWidth={1.8} fill="currentColor" />
-            )}
-          </div>
-        ))}
-      </div>
       <svg className="astrid-callout-score" viewBox="0 0 168 40" preserveAspectRatio="none">
         <path d={waveform} stroke="currentColor" strokeWidth="1.4" />
       </svg>
+      <div className="astrid-edit-clips">
+        <div><EditorCursor name="You" /></div>
+        <div><EditorCursor name="Astrid" /></div>
+        <div />
+        <div />
+      </div>
+      <i className="astrid-edit-playhead" />
     </div>
   );
 }
@@ -80,8 +142,10 @@ function SharedBeats() {
       <g transform="translate(7 5) scale(.6 1)">
         <path d={waveform} stroke="#575778" strokeWidth="1.7" />
         <path d={waveform} className="astrid-beat-scan" stroke="#cfbfff" strokeWidth="1.7" />
+        <path d={waveform} className="astrid-beat-sweep" stroke="#ffedaf" strokeWidth="2.6" opacity="0" />
         {JOURNEY_DOWNBEATS.map((beat, i) => (
-          <g key={beat} transform={`translate(${168 * beat / SCORE_SECONDS} 0)`}>
+          <g key={beat} transform={`translate(${168 * beat / SCORE_SECONDS} 0)`}
+            className="astrid-beat-hit" style={{ animationDelay: `${640 * beat / SCORE_SECONDS}ms` }}>
             <path className="astrid-beat-pin" d="M-6 0H6V5L1 9V38H-1V9L-6 5Z" fill="#ff985a"
               style={{ animationDelay: `calc(var(--preview-at) + ${210 + i * 120}ms)` }} />
           </g>
@@ -116,11 +180,15 @@ function AgentWorkflow() {
             <path d={d} stroke={color} />
             <path d={d} className="astrid-workflow-run" pathLength="1" strokeDasharray=".25 1"
               opacity="0" stroke="#fff9df" strokeWidth="2.5" />
+            <path d={d} className="astrid-workflow-signal" pathLength="1" strokeDasharray=".17 1"
+              opacity="0" stroke="#fff9df" strokeWidth="3.6" />
           </g>
         ))}
       </g>
       <rect x="7" y="11" width="27" height="26" rx="7" fill="#fff1d8" />
-      <Repeat2 x="11" y="14.5" width="19" height="19" stroke="#593823" strokeWidth="2.5" />
+      <g className="astrid-workflow-repeat">
+        <Repeat2 x="11" y="14.5" width="19" height="19" stroke="#593823" strokeWidth="2.5" />
+      </g>
       <rect x="69" y="2" width="22" height="20" rx="5" fill="#ffc48e" />
       <Scissors x="72.5" y="4.5" width="15" height="15" stroke="#63321c" />
       <rect x="69" y="26" width="22" height="20" rx="5" fill="#a2e3dc" />

@@ -116,21 +116,21 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
 ];
 
 const INTEGRATIONS = [
-  { id: 'comfyui', name: 'ComfyUI', href: 'https://github.com/Comfy-Org/ComfyUI' },
-  { id: 'wan2gp', name: 'Wan2GP', href: 'https://github.com/deepbeepmeep/Wan2GP' },
-  { id: 'hyperframes', name: 'HyperFrames', href: 'https://github.com/heygen-com/hyperframes' },
-  { id: 'ai-toolkit', name: 'AI Toolkit', href: 'https://github.com/ostris/ai-toolkit' },
+  { id: 'comfyui', name: 'ComfyUI' },
+  { id: 'wan2gp', name: 'Wan2GP' },
+  { id: 'hyperframes', name: 'HyperFrames' },
+  { id: 'ai-toolkit', name: 'AI Toolkit' },
 ] as const;
 
-function IntegrationLinks() {
+function IntegrationLogos() {
   return (
     <ul className="astrid-integration-logos" aria-label="Open-source integrations">
-      {INTEGRATIONS.map(({ id, name, href }) => (
-        <li key={id}>
-          <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${name} on GitHub`} data-integration={id}>
+      {INTEGRATIONS.map(({ id, name }) => (
+        <li key={id} data-integration={id}>
+          <div className="astrid-tool-mark">
             <img src={`/integration-logos/${id}.webp`} alt="" decoding="async" width={32} height={32} />
-            <span>{name}</span>
-          </a>
+          </div>
+          <span>{name}</span>
         </li>
       ))}
     </ul>
@@ -486,7 +486,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      // Return from an integration link before its list becomes inert.
+      // Return from the chapter link before closing its disclosure.
       if (card?.contains(document.activeElement)) {
         card.querySelector<HTMLButtonElement>('.astrid-callout-toggle')?.focus({ preventScroll: true });
       }
@@ -1177,7 +1177,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             </h2>
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
-                {callout.id === 'tools' ? <IntegrationLinks /> : (
+                {callout.id === 'tools' ? <IntegrationLogos /> : (
                   <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
                 )}
                 <ChapterLink sentence={callout.body} title={callout.phoneTitle} chapter={callout.chapter} />
@@ -1200,7 +1200,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             {callout.id !== 'tools' && <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />}
             <ChapterLink title={callout.title} chapter={callout.chapter} />
             <p>{callout.body}</p>
-            {callout.id === 'tools' && <IntegrationLinks />}
+            {callout.id === 'tools' && <IntegrationLogos />}
           </div>
         </article>
       ))}

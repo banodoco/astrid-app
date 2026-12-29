@@ -3,15 +3,14 @@ import { useEffect, useRef, type RefObject } from 'react';
 // Only the active thumbnail needs a preview. Its final pixels always come
 // from the original full-resolution <img> underneath the dissolving grain.
 export const DENOISE_STEPS = 30;
-const width = 160;
-const height = 90;
 
 function ramp(t: number, from: number, to: number) {
   const x = Math.max(0, Math.min(1, (t - from) / (to - from)));
   return x * x * (3 - 2 * x);
 }
 
-function sampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: number, waterline: number) {
+export function createLakeSampler(canvas: HTMLCanvasElement, image: HTMLImageElement, seed: number, waterline: number) {
+  const { width, height } = canvas;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const frame = ctx.createImageData(width, height);
@@ -114,7 +113,7 @@ export function LakeDiffusion({ seed, waterline, paused, iteration }: Props) {
       .find((move) => 'animationName' in move && move.animationName === 'j-denoise');
     if (!canvas || !image || !clock?.effect || paused) return;
     const effect = clock.effect;
-    let draw: ReturnType<typeof sampler>;
+    let draw: ReturnType<typeof createLakeSampler>;
     let frame = 0;
     let last = -1;
     // At 94% the grain has cleared and the original is fully visible.
@@ -131,7 +130,7 @@ export function LakeDiffusion({ seed, waterline, paused, iteration }: Props) {
         if (step === DENOISE_STEPS) return;
         if (step && image.naturalWidth && !canvas.hidden) {
           try {
-            draw ??= sampler(canvas, image, seed, waterline);
+            draw ??= createLakeSampler(canvas, image, seed, waterline);
             draw?.(step / DENOISE_STEPS);
           } catch {
             // A blocked canvas read leaves the CSS grain and inline poster.
@@ -144,5 +143,5 @@ export function LakeDiffusion({ seed, waterline, paused, iteration }: Props) {
     paint();
     return () => cancelAnimationFrame(frame);
   }, [seed, waterline, paused, iteration]);
-  return <canvas aria-hidden="true" ref={preview} width={width} height={height} />;
+  return <canvas aria-hidden="true" ref={preview} width={160} height={90} />;
 }

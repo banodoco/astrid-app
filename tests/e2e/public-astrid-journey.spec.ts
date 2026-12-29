@@ -66,7 +66,11 @@ for (const desktop of [true, false]) {
         await expect(card.locator('.astrid-callout-body p')).toBeVisible();
         await expect(card.locator(name === 'tools' ? '.astrid-integration-logos' : '.astrid-callout-preview')).toBeInViewport({ ratio: 0.99 });
         if (name === 'community') await expect(card.locator('.astrid-beat-pin')).toHaveCount(3);
-        if (name === 'workflows') await expect(card.locator('.astrid-workflow-result image')).toBeVisible();
+        if (name === 'workflows') {
+          const results = card.locator('.astrid-workflow-result image');
+          await expect(results).toHaveCount(2);
+          for (const result of await results.all()) await expect(result).toBeVisible();
+        }
       }
       const link = card.getByRole('link', { name: /, go to / });
       await expect(link.locator('.astrid-callout-destination')).toHaveText('');
@@ -1732,7 +1736,7 @@ test.describe('desktop scroll and editor geometry', () => {
     await expect(brand).toBeHidden();
   });
 
-  test('the hero and the next chapter move one pixel per pixel while the editor opens', async ({ page }) => {
+  test('the hero and chapter anchors follow every pixel while only the words ease through centre', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home');
@@ -1744,15 +1748,18 @@ test.describe('desktop scroll and editor geometry', () => {
         '.astrid-brand',
         'h1',
         '.astrid-hero-actions',
-        '#generate h2',
-        '#generate .j-deck',
-        '#edit h2',
+        '#generate .j-note',
+        '#edit .j-note',
       ].map((s) => site.querySelector(s)!);
+      const words = [...site.querySelectorAll('#generate .j-note > *')];
       const stage = site.querySelector('.astrid-editor-stage')!;
+      const supported = CSS.supports('animation-timeline: view()') &&
+        CSS.supports('animation-range: cover calc(50% - 180px) cover calc(50% + 180px)');
       const sample = () => {
         const editor = stage.getBoundingClientRect();
         return {
           scroll: scrollY,
+          words: words.map((el) => el.getBoundingClientRect().top + scrollY),
           chapter: site.getAttribute('data-journey'),
           ink: nodes.map((n) => {
             const b = n.getBoundingClientRect();
@@ -1764,30 +1771,45 @@ test.describe('desktop scroll and editor geometry', () => {
       };
       const samples = [sample()];
       // Cross both chapter thresholds slowly, pause partway and reverse.
+      const note = nodes[3].getBoundingClientRect();
+      const center = Math.round(note.top + (note.height - innerHeight) / 2);
       for (const y of [
-        26, 77, 89, 90, 92, 118, 229, 345, 455, 545, 715, 827, 900, 1100, 895, 431, 216, 51, 37, 35, 13, 0,
+        26, 77, 89, 90, 92, 118, 229, 345, 455, 545, center - 60, center, center + 60,
+        1100, center + 60, center, center - 60, 431, 216, 51, 37, 35, 13, 0,
       ]) {
         window.scrollTo({ top: y, behavior: 'instant' });
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
+        if (Math.abs(scrollY - y) > 1) throw Error('A chapter took over the scroll at ' + y);
         samples.push(sample());
       }
-      return samples;
+      return { samples, center, supported };
     });
-    const first = track[0];
+    const first = track.samples[0];
     const positions = (s: typeof first) => [...s.ink.flat(), ...s.editor];
-    expect(track.at(-1)?.chapter).toBe('1');
-    expect(track.some((sample) => sample.chapter === '2')).toBe(true);
-    for (const sample of track) {
+    expect(track.samples.at(-1)?.chapter).toBe('1');
+    expect(track.samples.some((sample) => sample.chapter === '2')).toBe(true);
+    for (const sample of track.samples) {
       expect(sample.intact).toBe(true);
       const delta = Math.max(
         ...positions(sample).map((value, index) => Math.abs(value - positions(first)[index])),
       );
       expect(delta, 'displacement at scroll position ' + sample.scroll).toBeLessThan(0.75);
+      const distance = track.center - sample.scroll;
+      const offset = sample.words[0] - first.words[0];
+      for (const [i, y] of sample.words.entries()) {
+        expect(Math.abs(y - first.words[i] - offset)).toBeLessThan(0.75);
+      }
+      if (track.supported && Math.abs(distance) === 60) {
+        expect(Math.abs(distance + offset)).toBeLessThan(50);
+        expect(Math.abs(offset)).toBeLessThan(22);
+      } else if (!track.supported || Math.abs(distance) >= 180 || distance === 0) {
+        expect(Math.abs(offset)).toBeLessThan(0.75);
+      }
     }
     // Both pieces of copy occupy the same vertical flow at the midpoint.
-    const middle = track.find((sample) => sample.scroll === 455)!;
+    const middle = track.samples.find((sample) => sample.scroll === 455)!;
     const actions = middle.ink[2],
       chapter = middle.ink[3];
     expect(actions[1] + actions[3] - middle.scroll).toBeGreaterThan(0);
@@ -3487,7 +3509,8 @@ test('phone notes show previews without shifting the chat, composer or close but
   await tools.focus();
   await page.keyboard.press('Space');
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'ComfyUI on GitHub' })).toBeFocused();
+  await expect(toolCard.getByRole('link')).toBeFocused();
+  await expect(toolCard.getByRole('link')).toHaveAttribute('href', '#generate');
   await page.keyboard.press('Escape');
   await expect(tools).toBeFocused();
   await expect(tools).toHaveAttribute('aria-expanded', 'false');
@@ -3911,4 +3934,68 @@ test.describe('hero thumbnail entrances', () => {
       )).toBe(0);
     });
   }
+});
+
+test.describe('desktop hero responses', () => {
+  test.use({ hasTouch: false, isMobile: false, deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
+
+  test('each illustration responds once to hover and keyboard focus, with one destination per card', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=app');
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    await page.evaluate(() => {
+      document.addEventListener('animationstart', (event) => {
+        if (!(event.target instanceof Element) || !event.animationName.startsWith('astrid-inspect-')) return;
+        const card = event.target.closest<HTMLElement>('article[data-callout]');
+        if (card) card.dataset.responses = [card.dataset.responses, event.animationName].join(' ');
+      });
+    });
+    // The discover link immediately follows the three cards in both views.
+    // Traverse back from there with real key presses. A script focus after
+    // a pointer visit does not necessarily request a visible focus ring.
+    const groups = [
+      [['models', 'shot', 1], ['effects', 'comet', 1], ['timeline', 'scrub', 1]],
+      [['workflows', 'route', 2], ['tools', 'pair', 4], ['community', 'sweep', 1]],
+    ] as const;
+    for (const [index, group] of groups.entries()) {
+      if (index === 1) await page.getByRole('button', { name: 'Agent', exact: true }).click();
+      const cards = group.map(([name, action, instances]) => {
+        const card = page.locator(`article[data-callout="${name}"]`);
+        const link = card.getByRole('link');
+        const count = async () => (await card.getAttribute('data-responses'))
+          ?.split(' ').filter((value) => value === 'astrid-inspect-' + action).length ?? 0;
+        return { name, card, link, count, instances };
+      });
+      for (const { name, card, link, count, instances } of cards) {
+        await expect(link).toHaveCount(1);
+        await link.hover();
+        await expect.poll(count).toBe(instances);
+        if (name === 'models') {
+          await expect(card.locator('.astrid-render-source canvas[data-ready]')).toHaveCount(2);
+          await expect(card.locator('.astrid-render-gallery > *')).toHaveCount(6);
+        }
+        await page.mouse.move(1, 1);
+        await expect(link).toHaveCSS('--inspect-animation', 'none');
+      }
+      await page.locator('.j-discover').focus();
+      for (const { link, count, instances } of cards) {
+        await page.keyboard.press('Shift+Tab');
+        await expect(link).toBeFocused();
+        await expect.poll(count).toBe(2 * instances);
+      }
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const logos = page.locator('.astrid-integration-logos');
+    const icon = logos.locator('img').first();
+    const box = (await icon.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await expect(logos.locator('a')).toHaveCount(0);
+    await expect(logos.locator('..').getByRole('link')).toHaveCSS('--inspect-animation', 'none');
+    await page.mouse.click(x, y);
+    await expect(page).toHaveURL(/#generate$/);
+  });
 });

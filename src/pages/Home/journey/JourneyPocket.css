@@ -829,7 +829,7 @@
     column-gap: 2px;
     margin-inline: -5px;
   }
-  .astrid-callouts .astrid-integration-logos a {
+  .astrid-callouts .astrid-integration-logos li {
     font-size: 10px;
     letter-spacing: -0.02em;
   }

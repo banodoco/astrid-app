@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode, type ReactNode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { __getSelectionStateForTests, __resetSelectionStoreForTests, userSelectTimelineClip } from '@/shared/state/selectionStore.ts';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
@@ -184,26 +184,17 @@ describe('PublicAstridShell route announcements', () => {
     announcements.disconnect();
   });
 
-  it('links each named open-source integration without switching away from Agent', async () => {
+  it('names the open-source tools with a single chapter destination', async () => {
     vi.useRealTimers();
     render(<PublicAstridShell />);
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
-    for (const [name, repository] of [
-      ['ComfyUI', 'Comfy-Org/ComfyUI'],
-      ['Wan2GP', 'deepbeepmeep/Wan2GP'],
-      ['HyperFrames', 'heygen-com/hyperframes'],
-      ['AI Toolkit', 'ostris/ai-toolkit'],
-    ]) {
-      const link = await screen.findByRole('link', { name: `${name} on GitHub` }, { timeout: 4_500 });
-      expect(link).toHaveAttribute('href', `https://github.com/${repository}`);
-      expect(link).toHaveAttribute('target', '_blank');
-      link.focus();
-      expect(link).toHaveFocus();
-      fireEvent.click(link);
-      expect(screen.getByRole('main')).toHaveAttribute('data-audience', 'agent');
-    }
-    expect(screen.getByRole('list', { name: 'Open-source integrations' })).toBeVisible();
-    expect(screen.getByRole('link', { name: /Open-source tools, go to Generate anywhere/ })).toHaveAttribute('href', '#generate');
+    const tools = await screen.findByRole('list', { name: 'Open-source integrations' }, { timeout: 4_500 });
+    expect(within(tools).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'ComfyUI', 'Wan2GP', 'HyperFrames', 'AI Toolkit',
+    ]);
+    const card = within(tools.closest('article')!);
+    expect(card.getByRole('link')).toHaveAccessibleName('Open-source tools, go to Generate anywhere');
+    expect(card.getByRole('link')).toHaveAttribute('href', '#generate');
   });
 
   it('cancels a stale announcement when a switch is reversed mid-motion', async () => {

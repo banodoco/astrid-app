@@ -184,6 +184,31 @@
   }
 }
 
+/* Only the words ease towards the centre of the pinned editor. The note
+   itself is the unmoving measurement for both the timeline and card links.
+   A wheel, fling or reversal always travels its full native distance. */
+@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) and (animation-range: cover calc(50% - 120px) cover calc(50% + 120px)) {
+    @keyframes j-chapter-center {
+      from, to { translate: 0 0; }
+      33.333% { translate: 0 calc(-1 * var(--j-pull)); }
+      66.667% { translate: 0 var(--j-pull); }
+    }
+
+    .j-story .j-note {
+      view-timeline-name: --j-midpoint;
+      --j-pull: min(2.25svh, 20px);
+      --j-reach: min(20svh, 180px);
+    }
+
+    .j-story .j-note > * {
+      animation: j-chapter-center auto ease-in-out;
+      animation-timeline: --j-midpoint;
+      animation-range: cover calc(50% - var(--j-reach)) cover calc(50% + var(--j-reach));
+    }
+  }
+}
+
 /* The opening has its full lockup. As the editor takes over, give the
    return link the same wordmark at the outer edge of the copy column. */
 .astrid-beta-anchor {

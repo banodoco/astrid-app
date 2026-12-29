@@ -1,4 +1,7 @@
 .astrid-callout {
+  /* Set to the guaranteed-invalid value on inspection. Each miniature
+     then supplies its own keyframes as the var() fallback. */
+  --inspect-animation: none;
   --jump-ink: color-mix(in oklab, #a94714, #ff9959 calc(var(--astrid-dusk-ink, 0) * 100%));
 }
 .astrid-callout-link {
@@ -29,8 +32,7 @@
   border-radius: 9px;
 }
 
-/* One real chapter link per card. The four independent repository links
-   paint above its hit area, so their hover and focus stay local. */
+/* The chapter link covers the whole card, including the tool logos. */
 @media (width > 640px) {
   /* The editor's global heading style is positioned. Use the card itself
      as the containing block for the link's transparent overlay. */
@@ -53,11 +55,6 @@
   .astrid-callout-link:focus-visible::after {
     outline: 2px solid var(--jump-ink);
     outline-offset: 3px;
-  }
-  .astrid-callout .astrid-integration-logos {
-    position: relative;
-    z-index: 2;
-    pointer-events: auto;
   }
 }
 @media (641px <= width < 1100px) {
@@ -104,13 +101,13 @@
   .astrid-callout[data-compact] .astrid-integration-logos {
     padding-block: 5px 2px;
   }
-  .astrid-callout[data-compact] .astrid-integration-logos a {
+  .astrid-callout[data-compact] .astrid-integration-logos li {
     min-height: 44px;
   }
 }
 
-/* The miniatures use the same five lakes and the journey's
-   inline lake posters. No extra video players or playback clocks. */
+/* Use the journey's inline lake posters and the editor's Lantern
+   Valley thumbnails. No extra video players or playback clocks. */
 @media (width >= 1100px) {
   .astrid-callouts .astrid-callout {
     padding: 9px 11px 11px;
@@ -124,7 +121,7 @@
     margin: 8px -2px -3px;
     gap: 2px;
   }
-  .astrid-callout .astrid-integration-logos a {
+  .astrid-callout .astrid-integration-logos li {
     min-height: 44px;
     font-size: 10px;
     padding: 2px;
@@ -191,119 +188,181 @@
     filter: drop-shadow(0 1px 2px #4e1b06);
   }
 
-  /* The local model turns a print into a strip of moving film. */
+  .astrid-orbit-comet { opacity: 0; }
+
+  /* Reserve the same composition at every card size. The source is
+     2.25 cells wide and three cells away from its place in Gallery. */
   .astrid-callout-render {
+    container-type: size;
     height: 100%;
     display: grid;
-    grid-template-columns: minmax(0, .66fr) 30% minmax(0, 1fr);
-    grid-template-rows: 100%;
-    padding: 4px 7px;
-    background: radial-gradient(ellipse at 42% 100%, #254e58, #142634 75%);
+    place-items: center;
+    background: radial-gradient(ellipse at 42% 85%, #1a4850, #0b212d);
   }
-  .astrid-render-source,
-  .astrid-render-film {
+  .astrid-render-scene {
     position: relative;
-    border-radius: 2px;
-    overflow: hidden;
+    width: min(100% - 12px, 410cqh);
+    aspect-ratio: 5;
+    color: #99f5e1;
   }
   .astrid-render-source {
-    rotate: -4deg;
-    border: 1.5px solid #fff3da;
-    box-shadow: 0 2px 4px #071421b0;
+    position: absolute;
+    inset: 0 64% 0 0;
+    overflow: hidden;
+    border-radius: 3px;
+    box-shadow: 0 0 0 1px #a5e1e2bb, 0 2px 6px #041827;
   }
-  .astrid-render-source::after {
-    content: '';
+  .astrid-render-source > div,
+  .astrid-render-source canvas,
+  .astrid-render-slot img {
     position: absolute;
     inset: 0;
-    background:
-      repeating-conic-gradient(#ffdaa277 0 25%, #53487088 0 50%) 0 0 / 4px 4px,
-      repeating-conic-gradient(#69436388 0 25%, transparent 0 50%) 0 0 / 7px 5px;
-    opacity: 0;
   }
-  .astrid-render-chip {
+  .astrid-render-source canvas {
+    width: 100%;
+    height: calc(var(--samples) * 100%);
+    transform: translateY(-100%);
+  }
+  /* The opening frame is grain, even during the card's landing delay
+     or while a slow connection is still fetching the tiny poster. */
+  .astrid-render-source canvas:not([data-ready]) {
+    background: #85748a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='36'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23n)' d='M0 0h64v36H0z'/%3E%3C/svg%3E");
+  }
+  .astrid-render-source > :last-child,
+  .astrid-render-slot img:last-child { opacity: 0; }
+  .astrid-render-arrow {
+    position: absolute;
+    top: 50%;
+    left: 37.5%;
+    width: 9%;
+    translate: 0 -50%;
+  }
+  .astrid-render-gallery {
     display: grid;
-    grid-template-columns: 1fr min(48%, 26px) 1fr;
-    align-items: center;
-    gap: 3px;
-    color: #97ecde;
-  }
-  .astrid-render-chip svg { width: 100%; height: auto; }
-  .astrid-render-chip::before,
-  .astrid-render-chip::after {
-    content: '';
-    height: 2px;
-    background: currentColor;
-    transform-origin: left;
-  }
-  .astrid-render-film {
-    padding-inline: 5px;
-    background: #080f18;
-  }
-  .astrid-render-film::after {
-    content: '';
     position: absolute;
-    inset: 0;
-    border-inline: 1.5px solid #080f18;
+    inset: 0 0 0 48%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(2, 4fr);
+    row-gap: calc(100% / 9);
+    column-gap: calc(100% / 26);
+  }
+  .astrid-render-gallery img {
+    min-height: 0;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px #bad4e25c;
+  }
+  .astrid-render-slot {
+    position: relative;
+    z-index: 1;
     background:
-      repeating-linear-gradient(#a9bdc6 0 2px, #080f18 2px 5px) left / 2px 100% no-repeat,
-      repeating-linear-gradient(#a9bdc6 0 2px, #080f18 2px 5px) right / 2px 100% no-repeat,
-      linear-gradient(to right, #080f18 4px, transparent 4px calc(100% - 4px), #080f18 0);
+      linear-gradient(currentColor 0 0) center / 7px 1px no-repeat,
+      linear-gradient(currentColor 0 0) center / 1px 7px no-repeat,
+      #9efbe225;
+    border-radius: 2px;
   }
-  .astrid-render-film svg {
-    position: absolute;
-    inset: 0;
-    margin: auto;
-    border-radius: 50%;
-    height: min(68%, 23px);
-    width: auto;
-    aspect-ratio: 1;
-    color: #fff9ee;
-    background: #131729bb;
-    padding: 3px;
+  .astrid-render-slot img {
+    transform-origin: left top;
+    box-shadow: 0 0 0 1.5px currentColor;
   }
 
+  /* Keep the two name tags on opposite sides of the working track
+     and leave a continuous waveform under the cut. */
   .astrid-callout-edit {
+    container-type: size;
     height: 100%;
-    display: grid;
-    grid-template-rows: 67% 33%;
+    position: relative;
+    background:
+      repeating-linear-gradient(90deg, #c0c6ff8c 0 1px, transparent 1px 24px) 0 0 / 100% 6px no-repeat,
+      repeating-linear-gradient(90deg, #c0c6ff73 0 1px, transparent 1px 6px) 0 0 / 100% 3px no-repeat,
+      linear-gradient(110deg, #27274b, #151931);
+  }
+  .astrid-callout-score {
+    position: absolute;
+    top: 68%;
+    width: 100%;
+    height: 27%;
+    color: #80e7d8;
+    background: #165359;
   }
   .astrid-edit-clips {
+    position: absolute;
+    top: 29%;
+    height: 34%;
+    width: 100%;
     display: grid;
-    grid-template-columns: 3fr 0fr 5fr 5fr 5fr 5fr 5fr;
+    grid-template-columns: 34% 0% 19% 23% 38%;
     grid-template-rows: 100%;
-    min-height: 0;
+    background: repeating-linear-gradient(-45deg, #e0dfff2b 0 2px, transparent 2px 5px);
   }
   .astrid-edit-clips > div {
     position: relative;
     min-width: 0;
-    margin-right: 1px;
+    margin-right: 2px;
+    border-radius: 2px;
+    background: #4774c3;
+    box-shadow: inset 0 0 0 1px #bbdeff8f;
+  }
+  .astrid-edit-clips > :nth-child(2) { grid-column: 3; background: #9173dc; }
+  .astrid-edit-clips > :nth-child(3) { background: #6445aa; }
+  .astrid-edit-clips > :has(.astrid-edit-pointer)::after {
+    content: '';
+    position: absolute;
+    inset: 2px 2px 2px auto;
+    border-right: 2px solid #ebeaff;
+  }
+  .astrid-edit-pointer {
+    position: absolute;
+    display: flex;
+    align-items: flex-start;
+    top: 50%;
+    left: 100%;
+    font: 700 clamp(8.5px, min(6.5cqw, 24cqh), 11px)/1 system-ui, sans-serif;
+    color: #ff904d;
+    filter: drop-shadow(0 1px 1px #15102fc9);
+    z-index: 2;
+    transform-origin: top left;
+  }
+  .astrid-edit-pointer svg {
+    width: min(1.7em, 42cqh);
+    flex: none;
+  }
+  .astrid-edit-pointer span {
+    margin: max(0px, 46cqh - 1.48em) 0 0 -.24em;
+    padding: .2em .45em .28em;
+    background: #ff904d;
+    color: #251529;
+    border-radius: 2px 5px 5px;
+  }
+  .astrid-edit-clips > :first-child .astrid-edit-pointer {
+    inset: auto 0 50% auto;
+    flex-direction: row-reverse;
+    align-items: end;
     color: #fff9e9;
+    transform-origin: bottom right;
+    & svg { rotate: 180deg; }
+    & span {
+      margin: 0 -.24em max(0px, 39cqh - 1.48em) 0;
+      background: #fff9e9;
+      border-radius: 5px 5px 2px;
+    }
   }
-  .astrid-edit-clips img {
+  .astrid-edit-playhead {
     position: absolute;
-    border-radius: 3px;
+    inset: 4% auto 0 75%;
+    width: 1.5px;
+    background: #ffd475;
+    box-shadow: 0 0 3px #24120773;
   }
-  .astrid-edit-clips > :nth-child(2) { grid-column: 3; }
-  .astrid-edit-clips > :nth-child(3) { color: #ff8e47; }
-  .astrid-edit-clips > :has(svg) img {
-    outline: 1.5px solid currentColor;
-    outline-offset: -1.5px;
-  }
-  .astrid-edit-clips svg {
+  .astrid-edit-playhead::before {
+    content: '';
     position: absolute;
-    top: 45%;
-    left: calc(100% - 3px);
-    z-index: 1;
-    filter: drop-shadow(0 1px 1px #161225a6);
+    left: 50%;
+    translate: -50% 0;
+    width: 8px;
+    height: 8px;
+    background: inherit;
+    clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
   }
-  .astrid-callout-score {
-    display: block;
-    width: 100%;
-    height: 100%;
-    color: #ffaf73;
-    background: #262038;
-  }
-
   .astrid-callout-beats,
   .astrid-callout-workflow {
     display: block;
@@ -319,8 +378,7 @@
   }
 }
 
-/* Join each pair on a two-column card, or the whole row on a phone.
-   Keep the lines behind the four separate repository hit areas. */
+/* Join each pair on a two-column card, or the whole row on a phone. */
 .astrid-integration-logos li {
   position: relative;
   --icon-lag: 0ms;
@@ -358,16 +416,45 @@
   46%, 69%, 91% { transform: scale(1.055); }
   57%, 80%, to { transform: scale(1); }
 }
+@keyframes astrid-inspect-knot {
+  from { transform: rotateX(0) rotate(0) scale(1); }
+  26% { transform: rotateX(35deg) rotate(-17deg) scale(1.24); }
+  76% { transform: rotateX(385deg) rotate(8deg) scale(1.13); }
+  to { transform: rotateX(360deg) rotate(0) scale(1); }
+}
+@keyframes astrid-inspect-comet {
+  from { opacity: 0; stroke-dashoffset: 0; }
+  8%, 86% { opacity: 1; }
+  to { opacity: 0; stroke-dashoffset: 200; }
+}
 @keyframes astrid-preview-develop {
-  from { opacity: .94; }
-  60% { opacity: .42; }
-  to { opacity: 0; background-position: 5px 9px, 8px 7px; }
+  from { transform: translateY(0); }
+  to { transform: translateY(-100%); }
+}
+@keyframes astrid-inspect-develop {
+  from { transform: translateY(0); }
+  to { transform: translateY(-100%); }
 }
 @keyframes astrid-preview-run {
   from { transform: scaleX(0); }
 }
 @keyframes astrid-preview-shot {
-  from { transform: scale(1.4) translateX(10%); }
+  from { opacity: 0; transform: translateX(-300%) scale(2.25); }
+  from, 44% { box-shadow: 0 0 0 .75px currentColor; }
+  6% { opacity: 1; }
+  44% { transform: translate(-136%, 20%) rotate(-7deg) scale(1.56); }
+  78% { transform: translateX(4%) scale(.91); }
+  90% { transform: scale(1.06); box-shadow: 0 0 0 2px #dcfff9, 0 0 9px currentColor; }
+}
+@keyframes astrid-inspect-shot {
+  from { opacity: 0; transform: translateX(-300%) scale(2.25); }
+  from, 42% { box-shadow: 0 0 0 .75px currentColor; }
+  5% { opacity: 1; }
+  42% { transform: translate(-150%, 6%) rotate(7deg) scale(1.64); }
+  78% { transform: translateX(3%) scale(.95); box-shadow: 0 0 0 2px #dcfff9, 0 0 9px currentColor; }
+}
+@keyframes astrid-inspect-gallery {
+  45% { transform: translateY(-8%) rotate(-6deg) scale(1.12); }
 }
 @keyframes astrid-preview-pop {
   from { transform: translateY(5px) rotate(-8deg) scale(.7); opacity: .4; }
@@ -389,12 +476,28 @@
   from { opacity: 0; transform: translateX(-8px) rotate(-8deg); }
 }
 @keyframes astrid-preview-trim {
-  from, 18% { grid-template-columns: 5fr 0fr 5fr 5fr 5fr 5fr 3fr; }
-  44%, 62% { grid-template-columns: 3fr 2fr 5fr 5fr 5fr 5fr 3fr; }
+  from, 20% { grid-template-columns: 42% 0% 19% 23% 38%; }
+  48%, 64% { grid-template-columns: 34% 8% 19% 23% 38%; }
 }
 @keyframes astrid-preview-grab {
-  from { transform: translate(11px, 8px); opacity: .25; }
-  30% { transform: scale(.87); }
+  from { transform: translate(var(--reach, 9px), 2px); opacity: 0; }
+  25% { opacity: 1; }
+  32% { transform: scale(.83); }
+  78% { transform: scale(1.04); }
+}
+@keyframes astrid-inspect-cut {
+  24%, 36% { grid-template-columns: 34% 8% 19% 23% 38%; }
+  57%, 66% { grid-template-columns: 42% 0% 19% 23% 38%; }
+}
+@keyframes astrid-inspect-scrub {
+  22%, 36% { left: 34%; }
+  57% { left: 42%; }
+  73% { left: 61%; }
+  87% { left: 79%; }
+}
+@keyframes astrid-inspect-press {
+  24% { scale: .8; }
+  55% { scale: 1.08; }
 }
 
 /* Start the thumbnail as its own card lands. Opening a disclosure or
@@ -415,32 +518,27 @@
     & .astrid-callout-orbit svg {
       animation: astrid-preview-pulse 1620ms ease var(--preview-at) backwards;
     }
-    & .astrid-render-source::after {
-      animation: astrid-preview-develop 440ms steps(7) var(--preview-at) backwards;
+    & .astrid-render-source > :first-child canvas {
+      animation: astrid-preview-develop 1080ms steps(var(--samples)) var(--preview-at) backwards;
     }
-    & .astrid-render-chip::before, & .astrid-render-chip::after {
-      animation: astrid-preview-run 175ms ease-out calc(var(--preview-at) + 230ms) backwards;
-    }
-    & .astrid-render-chip svg {
-      animation: astrid-preview-pop 290ms ease-out calc(var(--preview-at) + 330ms) backwards;
-    }
-    & .astrid-render-chip::after { animation-delay: calc(var(--preview-at) + 460ms); }
-    & .astrid-render-film {
-      animation: astrid-preview-scan 420ms ease-out calc(var(--preview-at) + 520ms) backwards;
-    }
-    & .astrid-render-film img {
-      animation: astrid-preview-shot 990ms ease-out calc(var(--preview-at) + 540ms) backwards;
-    }
-    & .astrid-render-film svg {
-      animation: astrid-preview-pop 330ms ease-out calc(var(--preview-at) + 1070ms) backwards;
+    & .astrid-render-slot img:first-child {
+      animation: astrid-preview-shot 620ms ease-in-out calc(var(--preview-at) + 1160ms) backwards;
     }
     & .astrid-edit-clips {
-      animation: astrid-preview-trim 1330ms cubic-bezier(.22, .61, .36, 1) var(--preview-at) backwards;
+      animation:
+        astrid-preview-trim 1330ms cubic-bezier(.22, .61, .36, 1) var(--preview-at) backwards,
+        var(--inspect-animation, astrid-inspect-cut) 1360ms cubic-bezier(.22, .61, .36, 1);
     }
-    & .astrid-edit-clips svg {
-      animation: astrid-preview-grab 650ms ease-out var(--preview-at) backwards;
+    & .astrid-edit-pointer {
+      animation:
+        astrid-preview-grab 640ms ease-out calc(var(--preview-at) + var(--grab-at, 0ms)) backwards,
+        var(--inspect-animation, astrid-inspect-press) 530ms ease var(--press-at, 320ms);
     }
-    & .astrid-edit-clips > :nth-child(3) svg { animation-delay: calc(var(--preview-at) + 550ms); }
+    & .astrid-edit-clips > :nth-child(2) {
+      --grab-at: 590ms;
+      --press-at: 0ms;
+      --reach: -9px;
+    }
     & .astrid-integration-logos img {
       animation: astrid-preview-pop 410ms ease-out calc(var(--preview-at) + var(--icon-lag)) backwards;
     }
@@ -473,57 +571,127 @@
   }
 }
 
+@keyframes astrid-inspect-sweep {
+  from { clip-path: inset(0 100% 0 -18%); opacity: 1; }
+  to { clip-path: inset(0 -18% 0 100%); opacity: 1; }
+}
+@keyframes astrid-inspect-hit {
+  30% { translate: 0 -3px; stroke: #fff3bc; stroke-width: 2px; }
+  65% { translate: 0 1px; }
+}
+@keyframes astrid-inspect-receive {
+  38% { scale: 1.16; fill: #fff8df; stroke: #ffad69; }
+}
+@keyframes astrid-inspect-route {
+  from { stroke-dashoffset: .17; opacity: 1; }
+  to { stroke-dashoffset: -1; opacity: 1; }
+}
+@keyframes astrid-inspect-pair {
+  38% { translate: calc(9px * var(--partner)) -4px; rotate: calc(11deg * var(--partner)); }
+  65% { translate: calc(-2px * var(--partner)) 0; rotate: calc(-4deg * var(--partner)); }
+}
+
 /* A held pose for each result. Keep hover separate from the entrance
    animations and keep touch browsers out of their emulated hover state. */
 @media (prefers-reduced-motion: no-preference) {
-  .astrid-callout:has(.astrid-callout-link:focus-visible) { --inspect: 1; }
-  .astrid-integration-logos a:focus-visible { --inspect-tool: 1; }
-  @media (hover: hover) {
-    .astrid-callout:has(.astrid-callout-link:hover) { --inspect: 1; }
-    .astrid-integration-logos a:hover { --inspect-tool: 1; }
+  .astrid-callout:has(.astrid-callout-link:focus-visible) {
+    --inspect: 1;
+    --inspect-animation: initial;
+  }
+  @media (hover: hover) and (width > 640px) {
+    .astrid-callout:has(.astrid-callout-link:hover) {
+      --inspect: 1;
+      --inspect-animation: initial;
+    }
   }
   .astrid-callout-link::after { transition: box-shadow 180ms ease; }
   .astrid-callout-destination svg {
     translate: 0 calc(2px * var(--inspect, 0));
     transition: translate 220ms ease;
   }
-  .astrid-callout-orbit svg {
-    rotate: calc(12deg * var(--inspect, 0));
-    transition: rotate 600ms ease;
+  .astrid-orbit-knot {
+    transform-origin: center;
+    animation: var(--inspect-animation, astrid-inspect-knot) 1350ms ease-in-out;
   }
-  .astrid-render-film img {
-    scale: calc(1 + .18 * var(--inspect, 0));
-    transition: scale 720ms ease-out;
+  .astrid-orbit-comet {
+    animation: var(--inspect-animation, astrid-inspect-comet) 1350ms linear;
   }
-  .astrid-edit-clips svg {
-    translate: calc(-4px * var(--inspect, 0)) calc(-3px * var(--inspect, 0));
-    transition: translate 300ms ease;
+  .astrid-callout-orbit img {
+    scale: calc(1 + .26 * var(--inspect, 0));
+    transition: scale 940ms cubic-bezier(.22, .61, .36, 1);
   }
-  .astrid-edit-clips > :nth-child(3) svg {
-    translate: calc(5px * var(--inspect, 0)) calc(-3px * var(--inspect, 0));
-    transition-delay: 80ms;
+  .astrid-render-source > :last-child,
+  .astrid-render-slot img:last-child {
+    opacity: var(--inspect, 0);
+    transition: opacity 140ms ease;
   }
-  .astrid-beat-user {
-    scale: calc(1 + .12 * var(--inspect, 0));
-    transition: scale 320ms ease;
+  .astrid-render-source > :last-child canvas {
+    animation: var(--inspect-animation, astrid-inspect-develop) 650ms steps(var(--samples));
   }
-  .astrid-beat-user:last-child { transition-delay: 90ms; }
+  .astrid-render-slot img:last-child {
+    animation: var(--inspect-animation, astrid-inspect-shot) 510ms ease-in-out 690ms backwards;
+  }
+  .astrid-render-gallery > img {
+    animation: var(--inspect-animation, astrid-inspect-gallery) 320ms ease 1040ms;
+    &:nth-child(3), &:nth-child(5) { animation-delay: 1110ms; }
+    &:last-child { animation-delay: 1180ms; }
+  }
+  .astrid-edit-playhead {
+    animation: var(--inspect-animation, astrid-inspect-scrub) 1360ms ease;
+  }
+  /* A bright band reads the waveform. The pins tick at the same
+     positions used to draw them, then the two recipients respond. */
+  .astrid-beat-sweep {
+    transform-box: fill-box;
+    animation: var(--inspect-animation, astrid-inspect-sweep) 640ms linear;
+  }
+  .astrid-beat-hit {
+    animation-name: var(--inspect-animation, astrid-inspect-hit);
+    animation-duration: 280ms;
+  }
+  .astrid-beat-user > circle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: var(--inspect-animation, astrid-inspect-receive) 420ms ease-out 610ms;
+  }
+  .astrid-beat-user:last-child > circle { animation-delay: 740ms; }
+
+  /* Follow both paths from the repeat button to the two outputs.
+     The fan stays open for inspection, and closes without a delay. */
+  .astrid-workflow-repeat,
   .astrid-workflow-result {
     transform-box: fill-box;
     transform-origin: center;
-    rotate: calc(-9deg * var(--inspect, 0));
-    transition: rotate 360ms ease, translate 360ms ease;
+  }
+  .astrid-workflow-repeat {
+    rotate: calc(180deg * var(--inspect, 0));
+    transition: rotate 400ms var(--j-rise);
+  }
+  .astrid-workflow-signal {
+    animation: var(--inspect-animation, astrid-inspect-route) 540ms linear 80ms;
+  }
+  .astrid-callout-workflow g + g .astrid-workflow-signal { animation-delay: 250ms; }
+  .astrid-workflow-result {
+    rotate: calc(-10deg * var(--inspect, 0));
+    translate: calc(-9px * var(--inspect, 0)) calc(-3px * var(--inspect, 0));
+    transition: rotate 440ms var(--j-rise), translate 440ms var(--j-rise);
+    transition-delay: calc(500ms * var(--inspect, 0));
   }
   .astrid-callout-workflow > :last-child .astrid-workflow-result {
-    rotate: calc(5deg * var(--inspect, 0));
-    translate: calc(3px * var(--inspect, 0)) calc(2px * var(--inspect, 0));
+    rotate: calc(8deg * var(--inspect, 0));
+    translate: calc(3px * var(--inspect, 0)) calc(4px * var(--inspect, 0));
+    transition-delay: calc(640ms * var(--inspect, 0));
   }
+
+  /* Each pair leans in towards its plus sign. The names stay put. */
   .astrid-integration-logos li::before {
     opacity: calc(.65 + .35 * var(--inspect, 0));
     transition: opacity 240ms ease;
   }
-  .astrid-integration-logos img {
-    translate: 0 calc(-2px * var(--inspect-tool, 0));
-    transition: translate 240ms ease;
+  .astrid-tool-mark {
+    --partner: 1;
+    animation: var(--inspect-animation, astrid-inspect-pair) 570ms ease-in-out;
   }
+  .astrid-integration-logos li:nth-child(even) .astrid-tool-mark { --partner: -1; }
+  .astrid-integration-logos li:nth-child(n+3) .astrid-tool-mark { animation-delay: 190ms; }
 }

@@ -816,12 +816,9 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
       expect(goToChapter.mock.calls).toEqual([[chapter, false], [chapter, true]]);
     }
   }
-  const integrations = view.container.querySelectorAll<HTMLAnchorElement>('a[data-integration]');
+  const integrations = view.container.querySelectorAll('li[data-integration]');
   expect(integrations).toHaveLength(4);
-  for (const link of integrations) {
-    expect(link.closest('.astrid-callout-link')).toBeNull();
-    expect(link.href).toMatch(/^https:\/\/github\.com\//);
-  }
+  expect(view.container.querySelector('article[data-callout="tools"] a[target]')).toBeNull();
 });
 
 it('activates the open tools link on release even when there is no click', () => {
@@ -892,7 +889,7 @@ it('returns Escape to its phone button and closes the note when focus moves on',
   phone = true;
   render(<Stage audience="agent" />);
   const button = document.querySelector<HTMLButtonElement>('article[data-callout="tools"] button')!;
-  const link = document.querySelector<HTMLAnchorElement>('article[data-callout="tools"] a[data-integration]')!;
+  const link = document.querySelector<HTMLAnchorElement>('article[data-callout="tools"] .astrid-callout-link')!;
   const other = document.querySelector<HTMLButtonElement>('article[data-callout="community"] button')!;
   fireEvent.click(button);
   act(() => link.focus());

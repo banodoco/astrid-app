@@ -150,15 +150,18 @@ describe('CR-5 per-clip preview dispatch and states', () => {
     expect(fake.render).not.toHaveBeenCalled();
   });
 
-  it('settles on complete with no copy or only an out-of-date copy and stops polling', async () => {
+  it.each([
+    ['no copy', false, 'Render clip', 'never-rendered'],
+    ['only an out-of-date copy', true, 'Render again', 'out-of-date'],
+  ] as const)('settles on complete with %s and stops polling', async (_name, stale, button, copyState) => {
     vi.useFakeTimers();
     const fake = client(result({ copy: false, phase: 'copy', state: 'running' }));
     fake.lookup.mockResolvedValueOnce(result({ copy: false, phase: 'copy', state: 'running' }))
-      .mockResolvedValue(result({ copy: false, phase: 'complete' }));
+      .mockResolvedValue(stale ? result({ current: false, phase: 'complete' }) : result({ copy: false, phase: 'complete' }));
     render(tree(fake)); await act(async () => {});
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(screen.getByRole('button', { name: 'Render clip' })).toBeEnabled();
-    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', 'never-rendered');
+    expect(screen.getByRole('button', { name: button })).toBeEnabled();
+    expect(screen.getByTestId('rendered-clip')).toHaveAttribute('data-copy-state', copyState);
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(fake.lookup).toHaveBeenCalledTimes(2); expect(fake.render).not.toHaveBeenCalled();
   });

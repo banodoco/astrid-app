@@ -22,13 +22,13 @@ export function useInPageLink(activate?: Activate): AnchorHTMLAttributes<HTMLAnc
   }>();
   const release = useRef<{ time: number; go?: Activate }>();
 
-  function withinTap(finger: Touch | undefined) {
+  function withinTap(finger: Touch | undefined, radius: number) {
     const start = press.current;
     return (
       start &&
       finger &&
       finger.identifier === start.id &&
-      Math.hypot(finger.clientX - start.x, finger.clientY - start.y) <= 10
+      Math.hypot(finger.clientX - start.x, finger.clientY - start.y) <= radius
     );
   }
 
@@ -40,6 +40,7 @@ export function useInPageLink(activate?: Activate): AnchorHTMLAttributes<HTMLAnc
   if (!activate) return {};
   return {
     onPointerDown: reset,
+    onPointerCancel: reset,
     onContextMenu: reset,
     onTouchCancel: reset,
     onTouchStart(event) {
@@ -50,11 +51,14 @@ export function useInPageLink(activate?: Activate): AnchorHTMLAttributes<HTMLAnc
     },
     onTouchMove(event) {
       if (event.touches.length !== 1) reset();
-      else if (press.current && !withinTap(event.touches[0])) press.current.moved = true;
+      else if (press.current && !withinTap(event.touches[0], 10)) press.current.moved = true;
     },
     onTouchEnd(event) {
       const start = press.current;
-      const tap = !start?.moved && withinTap(event.changedTouches[0]);
+      // The browser can report up to 15px of drift at release without
+      // a touchmove. If the toolbar shifted the link, no click follows.
+      // Keep the tighter limit for an observed drag and honor pointercancel.
+      const tap = !start?.moved && withinTap(event.changedTouches[0], 15);
       reset();
       if (!start || event.touches.length || event.defaultPrevented || modified(event)) return;
       // A small drift inside the link can still earn a native click.

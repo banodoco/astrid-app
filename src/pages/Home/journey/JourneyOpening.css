@@ -433,21 +433,24 @@
      parent at the miniature's scale until the messenger takes the corner.
      Transitions let a swipe turn around before either move finishes. */
   .astrid-public-site[data-journey-fold][data-audience='agent'] {
-    --j-fold-time: 210ms;
+    /* Start the launcher on the last stretch of the flight. Its previous
+       delayed start left two nearly stationary shapes at the join. */
+    --j-fold-time: 175ms;
+    --j-pickup: calc(var(--j-fold-time) - 48ms);
     &[data-journey-fold='docked'][data-journey='1'] {
       --j-return-wait: 365ms;
       --pull-time: 555ms cubic-bezier(0.35, 0, 0.16, 1);
     }
     &:not([data-journey='1'])[data-journey-from='1'] {
-      --pull-time: 635ms var(--j-ease) var(--j-fold-time);
+      --pull-time: 600ms var(--j-ease) var(--j-pickup);
       --pull-focus: 220ms ease 45ms;
-      --j-page-turn: 385ms cubic-bezier(0.44, 0, 0.18, 1) 145ms;
+      --j-page-turn: 400ms cubic-bezier(0.32, 0, 0.18, 1) 65ms;
       .astrid-surface.astrid-timeline-surface {
-        animation-delay: var(--j-fold-time) !important;
+        animation-delay: var(--j-pickup) !important;
       }
     }
     &:not([data-journey='1']) .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      --close: var(--j-fold-time) cubic-bezier(0.35, 0, 0.25, 1);
+      --close: var(--j-fold-time) cubic-bezier(0.2, 0.55, 0.27, 1);
       transform: none !important;
       translate: var(--j-fold-to);
       scale: var(--j-fold-size);

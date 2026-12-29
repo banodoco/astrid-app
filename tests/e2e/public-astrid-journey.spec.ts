@@ -47,7 +47,7 @@ for (const desktop of [true, false]) {
       ['timeline', 'edit', 3, desktop ? 0 : 2],
       ['effects', 'extend', 4, 4],
       ['models', 'generate', 2, 0],
-      ['community', 'extend', 4, 1],
+      ['community', 'extend', 4, 2],
       ['tools', 'generate', 2, 0],
       ['workflows', 'edit', 3, 3],
     ] as const;
@@ -65,7 +65,8 @@ for (const desktop of [true, false]) {
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         await expect(card.locator('.astrid-callout-body p')).toBeVisible();
         await expect(card.locator(name === 'tools' ? '.astrid-integration-logos' : '.astrid-callout-preview')).toBeInViewport({ ratio: 0.99 });
-        if (name === 'community') await expect(card.locator('.astrid-callout-palette b')).toHaveCount(5);
+        if (name === 'community') await expect(card.locator('.astrid-beat-pin')).toHaveCount(3);
+        if (name === 'workflows') await expect(card.locator('.astrid-workflow-result image')).toBeVisible();
       }
       const link = card.getByRole('link', { name: /, go to / });
       await expect(link.locator('.astrid-callout-destination')).toHaveText('');
@@ -3573,6 +3574,46 @@ test('Vision fills the phone as the toolbar retracts and a refresh restores the 
 test.describe('mobile chapter gestures', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 
+  test('a tap after Vision survives the toolbar moving the arrow away', async ({ page, browserName }) => {
+    await page.goto('/home');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    await page.locator('.astrid-beta').tap();
+    await page.locator('.astrid-vision-brand').tap();
+    await expect(site).toHaveAttribute('data-astrid-lifecycle', 'active');
+    const next = page.getByRole('link', { name: /Next chapter/ });
+    await next.tap();
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await next.tap();
+    await expect(site).toHaveAttribute('data-journey', '3');
+
+    const up = page.getByRole('link', { name: /Previous chapter/ });
+    const shorter = { width: 390, height: 744 };
+    if (browserName === 'chromium') {
+      const box = (await up.boundingBox())!;
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.round(box.y + box.height / 2);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await page.setViewportSize(shorter);
+      // This drift alone would still generate a click. With the old
+      // contact below the viewport, only the touch release reaches the link.
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 12, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      // Playwright exposes only atomic taps on WebKit.
+      await page.setViewportSize(shorter);
+      await up.tap();
+    }
+    await expect(page).toHaveURL('/home#generate');
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await expect
+      .poll(() => page.locator('#generate').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
+      .toBeLessThan(2);
+  });
+
   test('a chapter tap survives a native snap, a stale fragment and a reload', async ({ page, browserName }) => {
     await page.goto('/home#edit');
     const site = page.locator(main);
@@ -3742,4 +3783,97 @@ test.describe('mobile chapter press during momentum', () => {
       .toBeLessThan(2);
     await expect(site).toHaveAttribute('data-journey', pressed === '#extend' ? '4' : '3');
   });
+});
+
+test('all three chapter labels share the arrow baseline on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent');
+  const site = page.locator(main);
+  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const centers = [];
+  for (const chapter of [2, 3, 4]) {
+    const down = site.locator('.j-page-links a:last-of-type');
+    await down.click();
+    await expect(site).toHaveAttribute('data-journey', String(chapter));
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 10_000 });
+    const label = site.locator('.j-page-index > span').nth(chapter - 2);
+    await expect(label).toHaveText(new RegExp('^0' + chapter + ' / '));
+    const offset = await label.evaluate((node) => {
+      const center = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top + rect.height / 2;
+      };
+      return center(node) - center(document.querySelector('.j-page-links a:last-of-type')!);
+    });
+    expect(Math.abs(offset)).toBeLessThan(1);
+    centers.push(offset);
+  }
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(0.25);
+});
+
+test.describe('hero thumbnail entrances', () => {
+  test.use({ hasTouch: true });
+
+  for (const phone of [false, true]) {
+    test(`each hero thumbnail runs once on ${phone ? 'disclosure' : 'arrival'}`, async ({ page }) => {
+      await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.addInitScript(() => {
+        document.addEventListener('animationstart', (event) => {
+          const el = event.target;
+          if (!(el instanceof Element) || !event.animationName.startsWith('astrid-preview-')) return;
+          const card = el.closest<HTMLElement>('article[data-callout]');
+          if (card && el.closest('.astrid-callout-content')) {
+            card.dataset.previewStarts = [...(card.dataset.previewStarts?.split(' ') ?? []), event.animationName].join(' ');
+          }
+        });
+      });
+      await page.goto('/home?experience=app');
+      const site = page.locator(main);
+      await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+        timeout: 60_000,
+      });
+      for (const [name, cue, count] of [
+        ['timeline', 'trim', 1], ['effects', 'pulse', 1], ['models', 'shot', 1],
+        ['community', 'cue', 3], ['workflows', 'patch', 2], ['tools', 'pop', 4],
+      ] as const) {
+        if (name === 'community') {
+          await site.getByRole('button', { name: phone ? 'Switch to Agent' : 'Agent', exact: true }).click();
+        }
+        const card = site.locator('article[data-callout="' + name + '"]');
+        const button = card.locator(':scope > .astrid-callout-content .astrid-callout-toggle');
+        const starts = async () => (await card.getAttribute('data-preview-starts'))
+          ?.split(' ').filter((value) => value === 'astrid-preview-' + cue).length ?? 0;
+        if (phone) {
+          expect(await starts()).toBe(0);
+          await button.tap();
+        }
+        await expect.poll(starts).toBe(count);
+        if (phone) {
+          await button.tap();
+          if (name === 'tools') {
+            await button.tap();
+            await expect.poll(starts).toBe(count * 2);
+          }
+        } else {
+          await card.hover();
+          await expect.poll(() => card.evaluate((node) =>
+            node.getAnimations({ subtree: true }).filter((animation) =>
+              animation instanceof CSSAnimation && animation.animationName.startsWith('astrid-preview-')
+            ).length
+          )).toBe(0);
+          expect(await starts()).toBe(count);
+        }
+      }
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await expect.poll(() => site.locator('.astrid-callouts').evaluate((node) =>
+        node.getAnimations({ subtree: true }).filter((animation) =>
+          animation instanceof CSSAnimation && animation.animationName.startsWith('astrid-preview-')
+        ).length
+      )).toBe(0);
+    });
+  }
 });

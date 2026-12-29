@@ -188,14 +188,63 @@
     position: absolute;
     filter: drop-shadow(0 1px 2px #451805);
   }
-  .astrid-callout-prints {
+  .astrid-callout-render {
     height: 100%;
-    display: flex;
-    gap: 3px;
-    background: color-mix(in oklab, white, #202438 calc(var(--astrid-dusk, 0) * 100%));
+    display: grid;
+    grid-template-columns: minmax(0, .8fr) 28% minmax(0, 1fr);
+    grid-template-rows: 100%;
+    padding: 3px;
+    background: linear-gradient(110deg, #393245, #1d1b2f);
   }
-  .astrid-callout-prints img {
+  .astrid-render-source,
+  .astrid-render-film {
+    position: relative;
     border-radius: 3px;
+    overflow: hidden;
+  }
+  .astrid-render-source::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      repeating-conic-gradient(#ffdaa277 0 25%, #53487088 0 50%) 0 0 / 4px 4px,
+      repeating-conic-gradient(#69436388 0 25%, transparent 0 50%) 0 0 / 7px 5px;
+    opacity: 0;
+  }
+  .astrid-render-chip {
+    display: grid;
+    grid-template-columns: 1fr 44% 1fr;
+    align-items: center;
+    gap: 2px;
+    color: #ffbb81;
+  }
+  .astrid-render-chip svg { width: 100%; height: auto; }
+  .astrid-render-chip::before,
+  .astrid-render-chip::after {
+    content: '';
+    height: 1.5px;
+    background: currentColor;
+    transform-origin: left;
+  }
+  .astrid-render-film svg {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    border-radius: 50%;
+    height: min(68%, 23px);
+    width: auto;
+    aspect-ratio: 1;
+    color: #fff9ee;
+    background: #191428be;
+    padding: 3px;
+  }
+  .astrid-render-film::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    transform-origin: left;
+    background: #ff9753;
   }
   .astrid-callout-score {
     display: block;
@@ -204,25 +253,17 @@
     color: #ff9559;
     background: linear-gradient(110deg, #303448, #181a2b 61%);
   }
-  .astrid-callout-palette {
-    display: grid;
-    grid-template-columns: minmax(0, 5fr) repeat(5, 1fr);
-    grid-template-rows: 100%;
+  .astrid-callout-beats,
+  .astrid-callout-workflow {
+    display: block;
+    width: 100%;
     height: 100%;
-    padding: 3px;
-    gap: 2px;
-    & > div { position: relative; }
-    & img, & b { border-radius: 3px; }
-    & img { object-fit: fill; }
-    & i {
-      position: absolute;
-      translate: -50% -50%;
-      width: 5px;
-      height: 5px;
-      border: 1px solid white;
-      border-radius: 50%;
-      box-shadow: 0 0 2px #150626;
-    }
+    background: linear-gradient(115deg, #393245, #1d1b2f);
+  }
+  .astrid-callout-workflow {
+    background:
+      radial-gradient(circle, #a397c141 .8px, transparent 1px) center / 8px 8px,
+      #242136;
   }
   .astrid-callout-edit {
     height: 100%;
@@ -231,7 +272,7 @@
   }
   .astrid-callout-edit > div {
     display: grid;
-    grid-template-columns: 5fr 0fr 5fr 5fr 5fr 5fr 3fr;
+    grid-template-columns: 3fr 0fr 5fr 5fr 5fr 5fr 5fr;
     grid-template-rows: 100%;
     min-height: 0;
   }
@@ -241,13 +282,10 @@
     border-right: 2px solid #151929;
   }
   .astrid-callout-edit img:nth-child(2) { grid-column: 3; }
-  .astrid-callout-edit[data-sync='false'] img:first-child {
+  .astrid-callout-edit img:first-child {
     border-right-color: #ff7b32;
     outline: 1px solid #ff7b32;
     outline-offset: -1px;
-  }
-  .astrid-callout-edit[data-sync='true'] > div {
-    grid-template-columns: 3fr 0fr 5fr 5fr 5fr 5fr 5fr;
   }
 }
 
@@ -258,79 +296,103 @@
   25%, 68%, 96% { scale: 1.07; filter: drop-shadow(0 0 3px #ffae42); }
   45%, 85% { scale: 1; }
 }
-@keyframes astrid-preview-glint {
-  from { background-position: 100% 0; }
-  to { background-position: 0 0; }
+@keyframes astrid-preview-develop {
+  from { opacity: .94; }
+  60% { opacity: .42; }
+  to { opacity: 0; background-position: 5px 9px, 8px 7px; }
 }
-@keyframes astrid-preview-print {
-  from { filter: blur(4px) saturate(.35); opacity: .48; }
+@keyframes astrid-preview-run {
+  from { transform: scaleX(0); }
 }
-@keyframes astrid-preview-pick {
-  from { opacity: 0; scale: 2.8; }
-  70% { scale: .8; }
+@keyframes astrid-preview-shot {
+  from { transform: scale(1.22) translateX(6%); }
 }
-@keyframes astrid-preview-swatch {
-  from { opacity: 0; translate: -8px 0; }
+@keyframes astrid-preview-pop {
+  from { transform: translateY(3px) scale(.7); opacity: .48; }
+  66% { transform: translateY(-1px) scale(1.075); }
+  to { transform: none; opacity: 1; }
+}
+@keyframes astrid-preview-patch {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes astrid-preview-result {
+  from { opacity: 0; transform: translateX(-6px); }
 }
 @keyframes astrid-preview-cue {
-  from { opacity: 0; scale: 1 0; }
+  from { opacity: 0; transform: translateY(-8px); }
 }
 @keyframes astrid-preview-trim {
+  from { grid-template-columns: 5fr 0fr 5fr 5fr 5fr 5fr 3fr; }
   35%, 55% { grid-template-columns: 3fr 2fr 5fr 5fr 5fr 5fr 3fr; }
   to { grid-template-columns: 3fr 0fr 5fr 5fr 5fr 5fr 5fr; }
 }
-@keyframes astrid-preview-sync {
-  33% { grid-template-columns: 3fr 0fr 4fr 6fr 5fr 5fr 5fr; }
-  66% { grid-template-columns: 3fr 0fr 4fr 4fr 7fr 5fr 5fr; }
-  to { grid-template-columns: 3fr 0fr 4fr 4fr 4fr 5fr 8fr; }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .astrid-callout-link::after { transition: box-shadow 180ms ease; }
   .astrid-callout-destination svg { transition: translate 220ms ease; }
   .astrid-callout-link:is(:hover, :focus-visible) .astrid-callout-destination svg { translate: 0 2px; }
 }
-@media (width >= 1100px) and (prefers-reduced-motion: no-preference) {
-  /* Catch the light once, on the same stagger as each connector tip. */
-  [data-astrid-direct-entry] .astrid-callout-preview::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(110deg, transparent 39%, #fffadc55 50%, transparent 61%) 0 0 / 300% 100%;
-    animation: astrid-preview-glint 580ms ease-in-out var(--astrid-endpoint-start);
-  }
-}
+/* Start the thumbnail as its own card lands. Opening a disclosure or
+   returning to the hero restarts it. Hovering and moving the pointer do
+   not restart it, and outgoing copies never run a second sequence. */
 @media (prefers-reduced-motion: no-preference) {
-  .astrid-callout[data-open="true"] .astrid-callout-content,
-  .astrid-callout:not([data-compact]) .astrid-callout-content:has(.astrid-callout-link:is(:hover, :focus-visible)) {
+  .astrid-callout[data-open="true"] { --preview-at: 105ms; }
+  .astrid-callout:not([data-compact]) {
+    --preview-at: calc(510ms + 85ms * var(--astrid-callout-index));
+  }
+  [data-astrid-direct-entry] .astrid-callout:not([data-compact]) {
+    --preview-at: calc(var(--astrid-callout-start) + var(--astrid-card-duration) - 65ms);
+  }
+  .astrid-public-site[data-journey="1"] .astrid-callout:is([data-open="true"], :not([data-compact])):not([data-callout-ghost]) > .astrid-callout-content {
     & .astrid-callout-orbit svg {
-      animation: astrid-preview-pulse 1.65s ease;
+      animation: astrid-preview-pulse 1200ms ease var(--preview-at);
     }
     & .astrid-callout-orbit path[stroke-dasharray] {
-      animation: astrid-preview-orbit 1.65s linear;
+      animation: astrid-preview-orbit 1200ms ease-out var(--preview-at);
     }
-    & .astrid-callout-prints img {
-      animation: astrid-preview-print 540ms ease-out backwards;
+    & .astrid-render-source::after {
+      animation: astrid-preview-develop 440ms steps(7) var(--preview-at) backwards;
     }
-    & .astrid-callout-prints img:nth-child(2) { animation-delay: 120ms; }
-    & .astrid-callout-prints img:nth-child(3) { animation-delay: 240ms; }
-    & .astrid-callout-prints img:nth-child(4) { animation-delay: 360ms; }
-    & .astrid-callout-prints img:nth-child(5) { animation-delay: 480ms; }
-    & .astrid-callout-palette i {
-      animation: astrid-preview-pick 280ms ease-out backwards;
+    & .astrid-render-chip::before, & .astrid-render-chip::after {
+      animation: astrid-preview-run 155ms ease-out calc(var(--preview-at) + 230ms) backwards;
     }
-    & .astrid-callout-palette b {
-      animation: astrid-preview-swatch 290ms ease-out backwards;
+    & .astrid-render-chip svg {
+      animation: astrid-preview-pop 290ms ease-out calc(var(--preview-at) + 315ms) backwards;
     }
-    & .astrid-callout-score path[fill] {
-      transform-origin: center top;
-      animation: astrid-preview-cue 270ms ease-out backwards;
+    & .astrid-render-chip::after { animation-delay: calc(var(--preview-at) + 420ms); }
+    & .astrid-render-film img {
+      animation: astrid-preview-shot 850ms ease-out calc(var(--preview-at) + 460ms) backwards;
     }
-    & .astrid-callout-score path:nth-child(3) { animation-delay: 350ms; }
-    & .astrid-callout-score path:nth-child(4) { animation-delay: 700ms; }
+    & .astrid-render-film::after {
+      animation: astrid-preview-run 665ms ease-out calc(var(--preview-at) + 480ms) backwards;
+    }
+    & .astrid-render-film svg {
+      animation: astrid-preview-pop 330ms ease-out calc(var(--preview-at) + 790ms) backwards;
+    }
+    & .astrid-integration-logos img {
+      animation: astrid-preview-pop 360ms ease-out calc(var(--preview-at) + var(--icon-lag, 0ms)) backwards;
+    }
+    & .astrid-integration-logos li:nth-child(2) { --icon-lag: 75ms; }
+    & .astrid-integration-logos li:nth-child(3) { --icon-lag: 150ms; }
+    & .astrid-integration-logos li:nth-child(4) { --icon-lag: 225ms; }
+    & .astrid-beat-pin {
+      animation: astrid-preview-cue 220ms ease-out backwards;
+    }
+    & .astrid-tool-users {
+      animation: astrid-preview-result 300ms ease-out calc(var(--preview-at) + 500ms) backwards;
+    }
+    & .astrid-callout-workflow > g:first-child > path {
+      stroke-dasharray: 1;
+      animation: astrid-preview-patch 715ms ease-in-out var(--preview-at) backwards;
+    }
+    & .astrid-callout-workflow > g:first-child > path + path {
+      animation-delay: calc(var(--preview-at) + 100ms);
+    }
+    & .astrid-workflow-result {
+      animation: astrid-preview-result 300ms ease-out calc(var(--preview-at) + 765ms) backwards;
+    }
     & .astrid-callout-edit > div {
-      animation: astrid-preview-trim 1.1s cubic-bezier(.22, .61, .36, 1) forwards;
+      animation: astrid-preview-trim 980ms cubic-bezier(.22, .61, .36, 1) var(--preview-at) backwards;
     }
-    & .astrid-callout-edit[data-sync='true'] > div { animation-name: astrid-preview-sync; }
   }
 }

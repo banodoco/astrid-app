@@ -139,10 +139,9 @@
     transition: none;
   }
 
-  /* The chapter number belongs to the controls. Keep the 0 and slash
-     registered and turn only the digit and tag, a line at a time. Both
-     strips can change direction from any fractional position. Leave the
-     single-row and enlarged-text layouts to their own controls. */
+  /* Roll complete labels in equal grid tracks. On iOS a fractional
+     line box can round differently from the distance travelled. Keep
+     each pair of digits, slash and tag on a single text baseline. */
   @media (height > 350px) {
     .astrid-public-site:not([data-reading]) {
       .j-note .j-eyebrow {
@@ -157,8 +156,13 @@
         left: calc(var(--j-gutter) + 4px);
         bottom: calc(var(--j-base) + var(--j-cap) / 2);
         translate: 0 50%;
-        display: flex;
-        height: 1.5em;
+        display: grid;
+        grid-auto-rows: 100%;
+        align-items: center;
+        /* WebKit snaps each grid track to CSS pixels but translates the
+           strip by the fractional line height. One whole-pixel pitch
+           prevents 0.5px of drift per turn at a 375px viewport. */
+        height: 20px;
         overflow: clip;
         white-space: pre;
         font: 400 clamp(11px, 2.9vw, 14px) / 1.5 var(--j-mono);
@@ -167,10 +171,10 @@
         color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
         transition: translate var(--j-page-turn);
       }
-      .j-page-index span {
-        display: block;
-      }
       .j-page-index > span {
+        display: flex;
+        align-items: center;
+        height: 100%;
         translate: 0 min(0%, (1 - var(--j-turn, 0)) * 100%);
       }
       &[data-journey='1'] .j-page-index {

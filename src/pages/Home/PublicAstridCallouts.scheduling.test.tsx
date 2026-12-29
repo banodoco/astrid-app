@@ -836,25 +836,37 @@ it('activates the open tools link on release even when there is no click', () =>
   fireEvent.click(card.querySelector('button')!);
   const link = card.querySelector('.astrid-callout-link')!;
   const finger = { identifier: 1, clientX: 307, clientY: 481 };
+  const drift = { ...finger, clientX: finger.clientX - 12 };
   const press = () => fireEvent.touchStart(link, { touches: [finger] });
-  const lift = () => fireEvent.touchEnd(link, { touches: [], changedTouches: [finger] });
+  const lift = (end = finger) => fireEvent.touchEnd(link, { touches: [], changedTouches: [end] });
 
   press();
   fireEvent.touchMove(link, { touches: [{ ...finger, clientY: 420 }] });
   lift();
   press();
+  fireEvent.touchMove(link, { touches: [drift] });
+  lift(drift);
+  press();
   fireEvent.touchCancel(link);
+  lift();
+  press();
+  fireEvent.pointerCancel(link, { pointerType: 'touch' });
   lift();
   expect(goToChapter).not.toHaveBeenCalled();
 
   press();
   fireEvent.resize(window);
-  expect(lift()).toBe(false);
+  // A tap can drift a little without generating touchmove. If the toolbar
+  // moved the link during contact, the browser may never send its click.
+  expect(lift(drift)).toBe(false);
   expect(goToChapter).toHaveBeenCalledExactlyOnceWith(2, false);
   fireEvent.click(link, { detail: 1 });
   expect(goToChapter).toHaveBeenCalledOnce();
   fireEvent.click(link, { detail: 0 });
   expect(goToChapter).toHaveBeenLastCalledWith(2, true);
+  press();
+  expect(lift()).toBe(false);
+  expect(goToChapter).toHaveBeenLastCalledWith(2, false);
 });
 
 it('keeps a phone note open through a scroll or a press on its text', () => {

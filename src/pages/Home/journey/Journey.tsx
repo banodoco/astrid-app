@@ -60,18 +60,9 @@ function ChapterLinks({ d }: { d: Director }) {
           {/* This line shares the arrows' pin. Each chapter retains its own
               accessible label, including when the page becomes a column. */}
           <div className="j-page-index" aria-hidden="true">
-            0
-            <span>
-              {chapters.map(({ tag }, index) => (
-                <span key={tag}>{index + 2}</span>
-              ))}
-            </span>
-            {' / '}
-            <span>
-              {chapters.map(({ tag }) => (
-                <span key={tag}>{tag}</span>
-              ))}
-            </span>
+            {chapters.map(({ tag }, index) => (
+              <span key={tag}>0{index + 2} / {tag}</span>
+            ))}
           </div>
           <a
             ref={previous}

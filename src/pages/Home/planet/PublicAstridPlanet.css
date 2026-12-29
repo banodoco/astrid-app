@@ -203,6 +203,20 @@
   .planet-tuner { right: 0; bottom: 4px; }
 }
 
+/* Let the orbiting balloon pass under the bar on a phone. Keep the land
+   clear of the title and use the recovered height for the source link.
+   The same box positions the still, 3D world and touch surface. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .astrid-vision > .astrid-vision-manifesto {
+    --disc: calc(min(92vw, clamp(240px, 46svh, 510px)) / var(--scene-width) * 1600 / 2.8);
+    --copy-gap: 16px;
+    padding-block-start: 0;
+  }
+  .astrid-vision-planet {
+    margin-top: clamp(-48px, 15svh - 138px, -6px);
+  }
+}
+
 .astrid-vision > .astrid-vision-chapters {
   width: min(100%, 1360px);
   margin-top: clamp(32px, 4.5vw, 64px);

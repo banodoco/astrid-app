@@ -699,8 +699,8 @@
     &:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] .j-messenger {
       .j-inbox {
         transition:
-          translate 420ms var(--j-ease) var(--j-fold-time),
-          opacity 45ms ease calc(var(--j-fold-time) - 45ms);
+          translate 295ms cubic-bezier(0.18, 0.46, 0.24, 1) var(--j-pickup),
+          opacity 48ms ease var(--j-pickup);
       }
       /* A sent prompt opens the same bubble after it arrives. */
       &[data-open='true'] :is(.j-chat-dock, .j-chat-frame) {

@@ -1019,6 +1019,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const effect = animation.effect;
         return typeof KeyframeEffect !== 'undefined' && effect instanceof KeyframeEffect && effect.target instanceof HTMLElement
           && effect.getTiming().iterations !== Infinity
+          // Thumbnail motion is clipped inside fixed frames. Its transforms
+          // cannot move either endpoint, even during the staggered entrance.
+          && !effect.target.closest('.astrid-callout-preview, .astrid-integration-logos')
           && effect.getKeyframes().some((keyframe) => ['transform', 'translate', 'scale', 'rotate', ...TRACKED_PROPERTIES].some((property) => keyframe[property] !== undefined));
       });
       // A final WAAPI frame can be missed by the geometry epsilon. Treat the end

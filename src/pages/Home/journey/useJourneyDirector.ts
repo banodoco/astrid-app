@@ -124,6 +124,7 @@ export function useJourneyDirector(
   // A phone can turn while this tab is asleep. Keep the last measured
   // anchors so the first frame back can map the old reading position.
   const bookmark = useRef<{ tops: number[]; width: number; height: number; lastY: number }>();
+  const cachedChapter = useRef<Section>();
   const focused = useRef<HTMLElement | null>(null);
   const countdown = useRef<Countdown | null>(null);
   const pausedRef = useRef(false);
@@ -204,7 +205,9 @@ export function useJourneyDirector(
         const top = destinationTop(landing);
         const now = performance.now();
         const expired = now >= landing.deadline;
-        const tapped = snap && !!(landing.pressed || landing.card);
+        // A restored phone can temporarily lose its coarse-pointer layout.
+        // A blocked tap still needs time to land while snap is unavailable.
+        const tapped = width < 1100 && !!(landing.pressed || landing.card);
         const arrived = Math.abs(window.scrollY - top) < 1;
         // A native smooth scroll may never start, or finish at an intervening
         // snap stop. Follow it while it moves, then complete a stalled jump.
@@ -352,9 +355,9 @@ export function useJourneyDirector(
           const frozen = next === EXTEND ? 0 : lastStep[next];
           if (card && next === card.chapter) {
             const agent = page.dataset.audience === 'agent';
-            // Both views use the lake. Agent opens the shared color picker
+            // Both views use the lake. Agent opens the shared beat markers
             // and synced cuts. App opens the orbit and the first trim.
-            if (next === EXTEND) setStep(agent ? 1 : 4);
+            if (next === EXTEND) setStep(agent ? 2 : 4);
             if (next === GENERATE) setStep(0);
             if (next === EDIT) setStep(agent ? 3 : start ? 0 : 2);
           } else if (visit && (!visit.playing || animate)) setStep(visit.step);
@@ -474,8 +477,7 @@ export function useJourneyDirector(
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
     function interruptLanding(event?: Event) {
-      confirmed = undefined;
-      if (!landing) return;
+      if (!landing && !confirmed) return;
       // Another link may still be receiving its click. Keep the pending
       // destination until activation, or until a touch turns into a drag.
       if (
@@ -486,6 +488,8 @@ export function useJourneyDirector(
         event.target.closest('a[href^="#"]')
       )
         return;
+      confirmed = undefined;
+      if (!landing) return;
       // Clearing the example alone leaves a native scroll running underneath
       // a new gesture. Stop that scroll at its current position as well.
       if (landing.smooth) window.scrollTo({ top: window.scrollY, behavior: 'instant' });
@@ -493,14 +497,19 @@ export function useJourneyDirector(
       queue();
     }
     function jumpTo(section: Section, options: Jump, smooth: boolean, initialLoad = false) {
+      // Another arrow can land cleanly while the first tap's interrupted
+      // fling is still pending. Only the newest destination may correct it.
+      const now = performance.now();
+      const interruptedSnap = landing?.interruptedSnap || (confirmed && now < confirmed.until);
       confirmed = undefined;
       landing = {
         ...options,
         section,
         smooth,
+        interruptedSnap,
         stillFrames: 0,
         failures: 0,
-        deadline: performance.now() + 1800,
+        deadline: now + 1800,
       };
       dirty = true;
       if (smooth) {
@@ -521,6 +530,23 @@ export function useJourneyDirector(
         cancelAnimationFrame(frame);
         read();
       }
+    }
+    function rememberPage(event: PageTransitionEvent) {
+      if (!event.persisted || window.innerWidth >= 1100) return;
+      const section = current.current;
+      const top = section === 1 ? 0 : tops[section - 2];
+      // Leave a reader between stops at their actual scroll position.
+      if (Math.abs(window.scrollY - top) < 1) cachedChapter.current = section;
+    }
+    function restorePage() {
+      const section = cachedChapter.current;
+      if (!section) return;
+      cachedChapter.current = undefined;
+      // A cached document can return with new anchors but the old pixel
+      // offset. Re-measure without following a stale fragment or adding history.
+      cancelAnimationFrame(frame);
+      frame = 0;
+      jumpTo(section, {}, false, true);
     }
     function navigate(event?: HashChangeEvent) {
       if (event?.oldURL && new URL(event.oldURL).pathname === '/vision') return;
@@ -591,7 +617,7 @@ export function useJourneyDirector(
     if (initial.current) {
       initial.current = false;
       navigate();
-    }
+    } else restorePage();
     // Measure one line that is outside both phone layouts. Using the
     // chapter text itself as a probe would cause a resize feedback loop.
     const line = page.querySelector('.j-home-link');
@@ -618,6 +644,8 @@ export function useJourneyDirector(
     window.addEventListener('scroll', queue, { passive: true });
     window.addEventListener('resize', measure);
     window.addEventListener('hashchange', navigate);
+    window.addEventListener('pagehide', rememberPage);
+    window.addEventListener('pageshow', restorePage);
     window.addEventListener('touchstart', interruptLanding, { passive: true });
     window.addEventListener('touchmove', interruptLanding, { passive: true });
     window.addEventListener('pointerdown', interruptLanding, { passive: true });
@@ -632,6 +660,8 @@ export function useJourneyDirector(
       window.removeEventListener('scroll', queue);
       window.removeEventListener('resize', measure);
       window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('pagehide', rememberPage);
+      window.removeEventListener('pageshow', restorePage);
       window.removeEventListener('touchstart', interruptLanding);
       window.removeEventListener('touchmove', interruptLanding);
       window.removeEventListener('pointerdown', interruptLanding);

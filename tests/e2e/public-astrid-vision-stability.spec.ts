@@ -399,3 +399,16 @@ test('latest wording, quiet empty previews, straight faded underline and optical
     await expect(dialog).toHaveCount(0);
   }
 });
+
+test('the mobile manifesto keeps its repository credit in the opening view', async ({ page }) => {
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/vision');
+  await page.evaluate(() => document.fonts.ready);
+  for (const viewport of [{ width: 375, height: 667 }, { width: 393, height: 722 }, { width: 393, height: 852 }]) {
+    await page.setViewportSize(viewport);
+    await expect(page.locator('.astrid-vision-source-attribution')).toBeInViewport({ ratio: 0.99 });
+    await expect(page.locator('.astrid-vision-planet')).toBeInViewport({ ratio: 0.99 });
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  }
+});

@@ -76,6 +76,31 @@ describe('chapter playback time', () => {
     }
   });
 
+  it('opens Agent’s shared Beat markers even when a restored phone has no snap stops yet', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    const available = performance.now() + 180;
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => {
+      if (performance.now() >= available) vi.stubGlobal('scrollY', top);
+    });
+    const { root, session } = setupDirector(true);
+    root.current.dataset.audience = 'agent';
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      act(() => view.result.current.goToChapter(EXTEND));
+      advance(320);
+      expect(window.scrollY).toBe(2200);
+      expect(view.result.current).toMatchObject({ section: EXTEND, step: 2 });
+      expect(location.hash).toBe('#extend');
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
   it('keeps the chosen tool and the actual last generation on a round trip', () => {
     const view = enterExamples();
     const jump = (y: number) => {
@@ -430,6 +455,101 @@ describe('chapter playback time', () => {
       carry(200);
       advance(2000);
       expect(window.scrollY).toBe(200);
+      expect(view.result.current.section).toBe(GENERATE);
+    } finally {
+      view.unmount();
+      style.scrollSnapType = previousSnap;
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it.each([16, 64])('keeps the second arrow through the first fling’s delayed snap after %ims', (gap) => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const previousSnap = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 2110);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    const link = root.current.appendChild(document.createElement('a'));
+    link.href = '#generate';
+    document.body.appendChild(root.current);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      advance(32);
+      act(() => view.result.current.moveChapter(-1));
+      advance(gap);
+      expect(window.scrollY).toBe(1200);
+      link.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      link.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      act(() => view.result.current.moveChapter(-1));
+      advance(64);
+      expect(window.scrollY).toBe(200);
+      // The old fling resumes after the second tap has already settled.
+      vi.stubGlobal('scrollY', 2200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(64);
+      expect(window.scrollY).toBe(200);
+      expect(view.result.current.section).toBe(GENERATE);
+      expect(location.hash).toBe('#generate');
+
+      link.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      link.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      vi.stubGlobal('scrollY', 1200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(64);
+      expect(view.result.current.section).toBe(EDIT);
+    } finally {
+      view.unmount();
+      root.current.remove();
+      style.scrollSnapType = previousSnap;
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it.each([true, false])('restores a cached chapter against fresh phone anchors (suspended = %s)', (suspended) => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const previousSnap = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 1519);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    let first = 760;
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, first + i * 759 - window.scrollY, 390, 759);
+    });
+    const view = renderHook(({ active }) => useJourneyDirector(root, session, active, false, true), {
+      initialProps: { active: true },
+    });
+    try {
+      advance(32);
+      expect(view.result.current.section).toBe(EDIT);
+      // A swipe may have left an unrelated fragment in the address bar.
+      history.replaceState(state, '', '#extend');
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      if (suspended) view.rerender({ active: false });
+      // A restored document can change its snap layout without resizing.
+      style.scrollSnapType = 'none';
+      first = 186;
+      vi.stubGlobal('scrollY', 760);
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      if (suspended) view.rerender({ active: true });
+      window.dispatchEvent(new Event('scroll'));
+      advance(80);
+      expect(window.scrollY).toBe(945);
+      expect(view.result.current.section).toBe(EDIT);
+      expect(location.hash).toBe('#extend');
+      act(() => view.result.current.moveChapter(-1));
+      advance(80);
+      expect(window.scrollY).toBe(186);
       expect(view.result.current.section).toBe(GENERATE);
     } finally {
       view.unmount();

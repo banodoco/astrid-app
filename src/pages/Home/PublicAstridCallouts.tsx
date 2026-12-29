@@ -3,7 +3,7 @@ import { ArrowDown } from 'lucide-react';
 import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
 import { chapterIds } from './journey/journeyMotion';
 import { chapters } from './journey/journeyScript';
-import { useChapterLink } from './journey/useChapterLink';
+import { useInPageLink } from './useInPageLink';
 import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
 import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
@@ -194,23 +194,31 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
 ];
 
-function ChapterLink({ chapter, title, compact = false }: { chapter: Chapter; title: string; compact?: boolean }) {
+function ChapterLink({ chapter, title, sentence }: { chapter: Chapter; title: string; sentence?: string }) {
   const { active, goToChapter } = useJourney();
-  const navigation = useChapterLink(active !== false && goToChapter ? (keyboard) => goToChapter(chapter, keyboard) : undefined);
+  const navigation = useInPageLink(active !== false && goToChapter ? (keyboard) => goToChapter(chapter, keyboard) : undefined);
+  const arrow = (
+    <span className="astrid-callout-destination" aria-hidden="true">
+      <ArrowDown size={sentence ? 15 : 17} />
+    </span>
+  );
+  // Keep the arrow with the last word even in the narrowest disclosure.
+  const split = sentence ? sentence.lastIndexOf(' ') + 1 : 0;
   const link = (
     <a
       className="astrid-callout-link"
       href={'#' + chapterIds[chapter - 2]}
-      aria-label={`${title}, go to ${chapters[chapter - 2].tag}`}
+      aria-label={`${sentence?.replace(/\.$/, '') ?? title}, go to ${chapters[chapter - 2].tag}`}
       {...navigation}
     >
-      {!compact && <span>{title}</span>}
-      <span className="astrid-callout-destination" aria-hidden="true">
-        <ArrowDown size={17} />
-      </span>
+      {sentence ? (
+        <>{sentence.slice(0, split)}<span className="astrid-callout-tail">{sentence.slice(split)}{arrow}</span></>
+      ) : (
+        <><span>{title}</span>{arrow}</>
+      )}
     </a>
   );
-  return compact ? link : <h2>{link}</h2>;
+  return sentence ? <p>{link}</p> : <h2>{link}</h2>;
 }
 
 interface PointerTilt {
@@ -520,6 +528,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     const { target: targetTilt, current: currentTilt } = motion;
     const phoneQuery = window.matchMedia(PHONE_MEDIA_QUERY);
     const tabletQuery = window.matchMedia(TABLET_MEDIA_QUERY);
+    // CSSOM rounds fractional pixels and normalizes transforms. Remember both
+    // forms so a stable pose can sleep, but repair cleared or replaced styles.
+    const applied = new WeakMap<HTMLElement, Map<string, { value: string; serialized: string }>>();
     const schedule = () => {
       if (alive && !frame) frame = window.requestAnimationFrame(draw);
     };
@@ -540,9 +551,17 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       const writes: Array<() => void> = [];
       let trackedChanged = false;
       const setStyle = (element: HTMLElement, name: string, value: string) => {
-        if (element.style.getPropertyValue(name) === value) return;
-        trackedChanged = true;
-        writes.push(() => element.style.setProperty(name, value));
+        const current = element.style.getPropertyValue(name);
+        const last = applied.get(element)?.get(name);
+        if (current === value || (last?.value === value && last.serialized === current)) return;
+        writes.push(() => {
+          element.style.setProperty(name, value);
+          const serialized = element.style.getPropertyValue(name);
+          if (serialized !== current) trackedChanged = true;
+          let properties = applied.get(element);
+          if (!properties) applied.set(element, properties = new Map());
+          properties.set(name, { value, serialized });
+        });
       };
       const setAttribute = (element: Element, name: string, value: string) => writes.push(() => {
         if (element.getAttribute(name) !== value) element.setAttribute(name, value);
@@ -587,8 +606,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         motion.lastFrame = undefined;
       }
       const transform = reducedMotion || phone ? '' : `rotateX(${(currentTilt.y * -PARALLAX_TILT_X_DEG).toFixed(3)}deg) rotateY(${(currentTilt.x * PARALLAX_TILT_Y_DEG).toFixed(3)}deg)`;
-      const tiltChanged = !!tilt && tilt.style.transform !== transform;
-      if (tiltChanged) setStyle(tilt!, 'transform', transform);
+      if (tilt) setStyle(tilt, 'transform', transform);
 
       // Riders (the transport) are glued to their host's rendered box on every frame, in both
       // audiences: the host's CSS transition runs through the whole journey, so the sampled box is
@@ -1159,10 +1177,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
                 {callout.id === 'tools' ? <IntegrationLinks /> : (
                   <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
                 )}
-                {/* A real focus target keeps a touch on the text from being
-                    redirected to the nearby close button. Skip it on Tab. */}
-                <p tabIndex={-1}>{callout.body}</p>
-                <ChapterLink compact title={callout.phoneTitle} chapter={callout.chapter} />
+                <ChapterLink sentence={callout.body} title={callout.phoneTitle} chapter={callout.chapter} />
               </div>
             </div>
           </div>

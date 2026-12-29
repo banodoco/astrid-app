@@ -164,6 +164,14 @@ describe('public Astrid sky session', () => {
       expect(instant.startViewTransition).not.toHaveBeenCalled();
       expect(instant.page.dataset.theme).toBe('dark');
       instant.session.destroy();
+
+      vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+        matches: query.includes('pointer: coarse'),
+      } as MediaQueryList));
+      const touch = crossing(false);
+      expect(touch.startViewTransition).not.toHaveBeenCalled();
+      expect(touch.page.dataset.theme).toBe('dark');
+      touch.session.destroy();
     } finally {
       delete (document as { startViewTransition?: unknown }).startViewTransition;
       vi.useRealTimers();

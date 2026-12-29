@@ -364,8 +364,7 @@
     &[data-audience='app']:not([data-phone-fold]) .astrid-surface.astrid-chat-surface {
       visibility: hidden !important;
     }
-    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface > div,
-    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface::after {
+    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface > div {
       transition:
         scale var(--pull-time),
         transform var(--pull-time);

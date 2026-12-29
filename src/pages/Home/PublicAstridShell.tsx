@@ -17,7 +17,8 @@ import { desktopScene, useJourneyPose } from './journey/useJourneyPose';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { usePublicAstridLayoutGlide } from './usePublicAstridLayoutGlide';
 import { usePublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
-import { followInPage, VISION_PATH } from './publicAstridLinks';
+import { VISION_PATH } from './publicAstridLinks';
+import { useInPageLink } from './useInPageLink';
 import { usePublicAstridEnvironment, type PublicAstridEnvironment, type PublicAstridLifecycle } from './publicAstridLifecycle';
 import { readPublicAstridExperience, usePublicAstridNavigation, writePublicAstridExperience } from './publicAstridNavigation';
 import {
@@ -273,6 +274,8 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const finaleCopyRef = useRef<HTMLDivElement>(null);
   const journeyReady = isPublicAstridReadinessUsable(readiness);
   const journey = useJourneyDirector(mainRef, skySession, visualActive, prefersReducedMotion, journeyReady);
+  const visionLink = useInPageLink(onOpenVision);
+  const discoverLink = useInPageLink(visualActive ? () => journey.moveChapter(1) : undefined);
   const atHero = journey.section === 1;
   const atFinale = journey.section === 5;
   useEffect(() => {
@@ -463,7 +466,9 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     };
     const inspectMedia = () => {
       if (!visualActiveRef.current || editorAttemptRef.current !== attempt) return;
-      const video = stageElement.querySelector<HTMLVideoElement>('.astrid-player-surface video');
+      // Only the composition owns the opening poster. A layer demo can
+      // portal its own video into the same surface while this one loads.
+      const video = stageElement.querySelector<HTMLVideoElement>('.astrid-player-surface > div video');
       if (video !== currentVideo) {
         currentVideo?.removeEventListener('loadeddata', onMediaReady);
         currentVideo?.removeEventListener('canplay', onMediaReady);
@@ -801,7 +806,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               {/* The beta stamp doubles as the way into the Vision page: what we're building
                   toward, and what's still open, is the natural companion to "this is a beta". */}
               <span className="astrid-beta-anchor">
-                <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" onClick={(event) => followInPage(event, onOpenVision)}>
+                <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" {...visionLink}>
                   <span className="astrid-beta-tag" aria-hidden="true">BETA</span>
                   <span className="astrid-beta-link">
                     <span className="astrid-beta-link-text">Vision</span>
@@ -1007,7 +1012,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
           <a
             className="j-discover"
             href={'#' + chapterIds[0]}
-            onClick={(event) => followInPage(event, () => journey.moveChapter(1))}
+            {...discoverLink}
           >
             Explore the editor <span aria-hidden="true">↓</span>
           </a>

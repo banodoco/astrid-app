@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { JOURNEY_DOWNBEATS, SCORE_SECONDS, levelAt } from './journeyTiming';
+import { startAfterLead } from './journeyMotion';
 import './BeatExamples.css';
 
 function clock(seconds: number) {
@@ -66,8 +67,16 @@ export function BeatTimeline({
       if (elapsed.current >= delay) paint();
     }
     paint();
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
+    const cancelStart = startAfterLead(delay - elapsed.current, draw);
+    return () => {
+      cancelStart();
+      cancelAnimationFrame(frame);
+      // Remember the unpainted lead only. Once the playhead is moving,
+      // resume from the last displayed frame without a fractional jump.
+      if (elapsed.current < delay) {
+        elapsed.current = Math.min(delay, elapsed.current + Math.max(0, performance.now() - last));
+      }
+    };
   }, [active, delay, duration]);
   return (
     <div className="j-strip" ref={host}>

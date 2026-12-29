@@ -642,6 +642,46 @@ describe('bounded stage passes', () => {
     expect(frames.size).toBe(0);
   });
 
+  it.each([true, false])('parks after the browser rounds rider positions and normalizes tilt (phone=%s)', (isPhone) => {
+    phone = isPhone;
+    const view = render(<Stage active={false} />);
+    const stage = view.getByTestId('stage');
+    const player = stage.querySelector<HTMLElement>('.astrid-player-surface')!;
+    const rider = stage.querySelector<HTMLElement>('.astrid-preview-transport-outlet')!;
+    const tilt = stage.querySelector<HTMLElement>('.astrid-editor-tilt')!;
+    let left = 25.46875;
+    player.getBoundingClientRect = () => new DOMRect(left, 100, 100, 80);
+    // Native CSS declarations serialize differently across browsers. jsdom
+    // normally echoes the authored strings and misses an endless redraw.
+    const write = rider.style.setProperty.bind(rider.style);
+    rider.style.setProperty = vi.fn<CSSStyleDeclaration['setProperty']>((name, value) => {
+      write(name, name === 'left' && value ? parseFloat(value).toFixed(4) + 'px' : value);
+    });
+    const rotate = tilt.style.setProperty.bind(tilt.style);
+    tilt.style.setProperty = vi.fn<CSSStyleDeclaration['setProperty']>((name, value) => {
+      rotate(name, value?.replaceAll('0.000deg', '0deg') ?? '');
+    });
+    view.rerender(<Stage />);
+    paint();
+    expect(rider.style.left).toBe('35.4688px');
+    expect(frames.size).toBe(0);
+    expect(rider.style.setProperty).toHaveBeenCalledTimes(4);
+    expect(tilt.style.setProperty).toHaveBeenCalledTimes(isPhone ? 0 : 1);
+    left += 10;
+    fireEvent.resize(window);
+    paint();
+    expect(rider.style.left).toBe('45.4688px');
+    expect(frames.size).toBe(1);
+    paint();
+    expect(frames.size).toBe(0);
+    expect(rider.style.setProperty).toHaveBeenCalledTimes(5);
+    // Restore a detached or externally cleared inline value on invalidation.
+    rider.style.removeProperty('left');
+    fireEvent.resize(window);
+    settle();
+    expect(rider.style.left).toBe('45.4688px');
+  });
+
   it('carries the pointer pose through a switch and advances by time between paints', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -748,6 +788,9 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
         const toggle = card.querySelector('button')!;
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
         expect(card.querySelector('.astrid-callout-heading a')).toBeNull();
+        expect(link.parentElement?.tagName).toBe('P');
+        expect(link.textContent).toBe(card.querySelector('p')?.textContent);
+        expect(link.querySelector('.astrid-callout-tail svg')).toBeInTheDocument();
         expect(link.closest('.astrid-callout-body')).toHaveAttribute('inert');
         fireEvent.click(toggle);
         expect(toggle).toHaveAttribute('aria-expanded', 'true');

@@ -2013,7 +2013,7 @@
   .astrid-editor-stage[data-audience="agent"] {
     flex: 0 1 calc(var(--astrid-phone-rail) * 2
       + (var(--astrid-phone-inspector) + var(--astrid-phone-timeline) + 12px) * var(--astrid-phone-scale)
-      + (100vw - 26px) * (1 - 2 * var(--astrid-phone-inset-ratio)) * .5625 + 2px);
+      + (100vw - 26px) * (1 - 2 * var(--astrid-phone-inset-ratio)) * .635 + 2px);
   }
   .astrid-editor-stage[data-audience="agent"] {
     cursor: auto;
@@ -2038,10 +2038,28 @@
     left: 0; right: auto; top: 0; bottom: auto; width: 100%; height: var(--astrid-phone-inspector); padding: 4px;
     transform: none;
   }
-  .astrid-public-site[data-audience="app"] .astrid-player-surface {
-    left: 0; top: calc(var(--astrid-phone-inspector) + 6px); bottom: calc(var(--astrid-phone-timeline) + 6px);
-    width: 100%; height: auto; aspect-ratio: auto; padding: 5px;
+  /* The editor owns the 16:9 composition. Frame its centre inside a 4:3
+     monitor on phones, without stretching the image or shifting between
+     App and Agent. Portalled effects still fill the whole monitor. */
+  .astrid-public-site[data-audience] .astrid-player-surface {
+    inset: calc(var(--astrid-phone-inspector) + 6px) 0 auto;
+    margin-inline: auto;
+    justify-self: center;
+    height: calc(100% - var(--astrid-phone-inspector) - var(--astrid-phone-timeline) - 12px);
+    width: auto;
+    max-width: 100%;
+    aspect-ratio: 4 / 3;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    padding: 5px;
     transform: none;
+  }
+  .astrid-public-site[data-audience] .astrid-player-surface > div {
+    min-height: 0 !important;
+    justify-self: center;
+    width: auto !important;
+    min-width: 100%;
+    aspect-ratio: 16 / 9;
   }
   .astrid-public-site[data-audience="app"] .astrid-timeline-surface {
     left: 0; top: auto; bottom: 0; width: 100%; height: var(--astrid-phone-timeline);
@@ -2085,10 +2103,6 @@
   }
   /* The editor settles in its App boxes behind the conversation. */
   .astrid-public-site[data-audience="agent"] :is(.astrid-player-surface, .astrid-timeline-surface) { transform: none; }
-  .astrid-public-site[data-audience="agent"] .astrid-player-surface {
-    left: 0; top: calc(var(--astrid-phone-inspector) + 6px); bottom: calc(var(--astrid-phone-timeline) + 6px);
-    width: 100%; height: auto; aspect-ratio: auto; padding: 5px;
-  }
   .astrid-public-site[data-audience="agent"] .astrid-timeline-surface {
     left: 0; top: auto; bottom: 0; width: 100%; height: var(--astrid-phone-timeline);
   }
@@ -2314,7 +2328,7 @@
   .astrid-hero-copy h1 { padding-bottom: 0; }
   .astrid-brand { min-height: 36px; }
   .astrid-showcase { padding: 4px 0 6px; }
-  .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 13px; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
+  .astrid-editor-stage { --astrid-phone-chip: 34px; --astrid-phone-gap: 8px; --astrid-phone-scale: .68; --astrid-phone-inset-ratio: .11; }
 }
 /* Tall screens have room to spare: give it to the headline, the chips and the panels. */
 @media (max-width: 640px) and (min-height: 780px) {

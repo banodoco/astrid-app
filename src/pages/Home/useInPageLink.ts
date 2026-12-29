@@ -1,5 +1,5 @@
 import { useRef, type AnchorHTMLAttributes, type Touch } from 'react';
-import { followInPage } from '../publicAstridLinks';
+import { followInPage } from './publicAstridLinks';
 
 type Activate = (keyboard: boolean) => void;
 
@@ -8,11 +8,11 @@ function modified(event: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; 
 }
 
 /**
- * WebKit can omit the click on a moving link. Keep the destination from
- * touchstart, even if a fling changes the pinned arrow before release.
+ * A moving link can lose its click to a different target. Commit the
+ * destination at contact, even if the chapter or header changes under it.
  * Swipes, context menus and modified activations stay with the browser.
  */
-export function useChapterLink(activate?: Activate): AnchorHTMLAttributes<HTMLAnchorElement> {
+export function useInPageLink(activate?: Activate): AnchorHTMLAttributes<HTMLAnchorElement> {
   const press = useRef<{
     id: number;
     x: number;

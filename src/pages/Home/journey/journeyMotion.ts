@@ -21,6 +21,7 @@ export const slideshowDelay = 1600;
 // request also gives the real editor time to unfold out of the hero.
 export const layerTiming = {
   entry: 1450,
+  withdraw: 150,
   send: 1100,
   connect: 1450,
   load: 2040,
@@ -31,6 +32,9 @@ export const layerTiming = {
 // The Runtime sample is two separate operations. Leave enough time to
 // follow the graph, then read the job it hands the finished image to.
 export const runtimeTiming = { switchAt: 3800, receive: 5300, dwell: 8500 } as const;
+// Milliseconds from the request on a phone. After Runtime the incoming
+// card mounts one withdrawal later. Its local clock starts at that point.
+export const pocketResultAt = [runtimeTiming.receive, 2310, 1700, 1900, 1550] as const;
 export const exampleDelay: number = layerTiming.dwell;
 export const stillsReady = 7900;
 const dwell = {
@@ -43,6 +47,22 @@ const dwell = {
 export interface Countdown {
   key: string | number;
   remaining: number;
+}
+
+// Sleep through the lead-in instead of asking the compositor for an
+// identical frame every refresh. The caller retains its active elapsed
+// time, so pausing before the first frame preserves the remaining lead.
+export function startAfterLead(delay: number, draw: FrameRequestCallback) {
+  let frame = 0;
+  const start = () => {
+    frame = requestAnimationFrame(draw);
+  };
+  const timer = delay > 0 ? window.setTimeout(start, delay) : undefined;
+  if (timer === undefined) start();
+  return () => {
+    window.clearTimeout(timer);
+    cancelAnimationFrame(frame);
+  };
 }
 
 // The edit and its caption both stop when the reader pauses or hides the
@@ -62,10 +82,12 @@ export function runCountdown(
   };
 }
 
-// Leave the 520 ms drag or 800 ms crossfade visible before crediting
-// the edit. The three downbeats have their own two-second sequence.
+// The pointer releases, then the caption, reply and mink acknowledge
+// the same edit. Keep the three downbeats on their two-second sequence.
 export function captionDelay(step: number) {
+  if (step === 2) return 1280;
   if (step === 3) return 2000;
+  if (step === 5) return 1480;
   if (step === 1 || step === 4 || step === 6) return 600;
   return 820;
 }

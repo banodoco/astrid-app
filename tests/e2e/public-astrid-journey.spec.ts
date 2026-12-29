@@ -488,10 +488,20 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
       const { width, height } = button.getBoundingClientRect();
       return Math.min(width, height) >= 44 && Math.abs(width - height) < 1;
     });
-    return { squares, offset: Math.abs(center(control) - center(preview)) };
+    const monitor = preview.getBoundingClientRect();
+    return {
+      squares,
+      offset: Math.abs(center(control) - center(preview)),
+      framing: monitor.width / monitor.height,
+      filmOffset: Math.abs(center(preview.firstElementChild!) - center(preview)),
+      stageOffset: Math.abs(center(preview) - innerWidth / 2),
+    };
   });
   expect(geometry.squares).toEqual([true, true]);
   expect(geometry.offset).toBeLessThan(1);
+  expect(geometry.framing).toBeCloseTo(4 / 3, 2);
+  expect(geometry.filmOffset).toBeLessThan(1);
+  expect(geometry.stageOffset).toBeLessThan(1);
   const frame = stage.locator('.astrid-player-surface [data-preview-decoded-frame="true"]').first();
   await play.click();
   await expect
@@ -569,6 +579,43 @@ test('phone playback keeps its frame and the reduced-motion hero fits after retu
   }
 });
 
+test('the mobile film and its frame return together from Generate without a zoom overshoot', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#generate');
+  const site = page.locator(main);
+  await expect(site).toHaveAttribute('data-journey', '2');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  const samples = await site.evaluate(async (root) => {
+    const panel = root.querySelector('.astrid-player-surface')!;
+    const film = panel.querySelector(':scope > div')!;
+    const sample = () => {
+      const box = panel.getBoundingClientRect();
+      const picture = film.getBoundingClientRect();
+      return {
+        ratio: picture.width / box.width,
+        center: Math.abs(box.left + box.width / 2 - picture.left - picture.width / 2),
+        width: picture.width,
+      };
+    };
+    root.querySelector<HTMLAnchorElement>('.j-page-links a')!.click();
+    const frames = [];
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      frames.push(sample());
+    } while (performance.now() - start < 1050);
+    return frames;
+  });
+  await expect(site).toHaveAttribute('data-journey', '1');
+  const last = samples[samples.length - 1];
+  for (const sample of samples) {
+    expect(sample.center).toBeLessThan(1);
+    expect(Math.abs(sample.ratio - last.ratio)).toBeLessThan(0.025);
+    expect(sample.width).toBeLessThanOrEqual(last.width + 2);
+  }
+});
+
 test('returning from scrolled Vision reveals Home without mixing the two pages of type', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.route(
@@ -622,14 +669,27 @@ test('returning from scrolled Vision reveals Home without mixing the two pages o
   await expect(html).not.toHaveAttribute('data-astrid-page-transition');
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  if (supported) {
+  const direct = await page.evaluate(() => matchMedia('(pointer: coarse), (max-width: 1099px)').matches);
+  if (direct) {
+    await expect(html).not.toHaveAttribute('data-depart-mink');
+    // While the incoming heading eases into place, the actual controls
+    // are already available to a finger anywhere inside the visible bar.
+    const controls = ['.astrid-beta'];
+    if (await page.evaluate(() => innerWidth < 1100)) controls.push('.j-page-links a:last-of-type');
+    for (const selector of controls) {
+      const live = await page.locator(selector).evaluate((link) => {
+        const { x, y, width, height } = link.getBoundingClientRect();
+        return link.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(live).toBe(true);
+    }
+  } else if (supported) {
     await expect(html).toHaveAttribute('data-return-clip', /^inset\(/);
     await expect(html).toHaveAttribute('data-return-opacity', '1');
-    const phone = await page.evaluate(() => matchMedia('(max-width: 640px)').matches);
     expect(await html.getAttribute('data-depart-mink')).toBe('astrid-brand-mink');
     expect(await html.getAttribute('data-return-mink')).toBe('astrid-brand-mink');
     expect(await html.getAttribute('data-return-beta')).toBe('astrid-brand-beta');
-    expect(await html.getAttribute('data-return-links')).toBe(phone ? 'astrid-home-links' : 'none');
+    expect(await html.getAttribute('data-return-links')).toBe('none');
   }
 });
 
@@ -669,7 +729,12 @@ test('the closing star travels to the Vision globe and back to the same keyboard
   await expect(read).toBeFocused();
   await expect(read).toBeInViewport();
   await expect(page.locator('#vision')).toHaveAttribute('data-peak');
-  if (supported) {
+  const direct = await page.evaluate(() => matchMedia('(pointer: coarse), (max-width: 1099px)').matches);
+  if (direct) {
+    await expect(html).not.toHaveAttribute('data-world-in');
+    await expect(html).not.toHaveAttribute('data-world-out');
+    await expect(page.locator('.astrid-vision[hidden] .planet-stage')).toBeAttached();
+  } else if (supported) {
     for (const direction of ['in', 'out']) {
       await expect(html).toHaveAttribute('data-world-' + direction, 'astrid-vision-world/astrid-vision-world');
     }

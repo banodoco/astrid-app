@@ -47,7 +47,7 @@ export function useExampleHandoff(d: Director, leaving: boolean) {
     pending.current = target;
     // The real tabs respond immediately. One short withdrawal serves all
     // intervening keypresses, then we present just the latest selection.
-    return runCountdown(held, 'withdraw', 150, () => {
+    return runCountdown(held, 'withdraw', layerTiming.withdraw, () => {
       show({ step, take });
     });
   }, [changing, step, take, reduced, paused, settled, playing, leaving]);

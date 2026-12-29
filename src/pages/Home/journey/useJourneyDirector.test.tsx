@@ -255,7 +255,7 @@ describe('chapter playback time', () => {
     try {
       act(() => view.result.current.moveChapter(1));
       expect(replace).toHaveBeenCalledWith({ marker: 1 }, '', '#generate');
-      expect(push).toHaveBeenCalledExactlyOnceWith(null, '', '#edit');
+      expect(push).toHaveBeenCalledExactlyOnceWith({ astridJourneyFrom: '#generate' }, '', '#edit');
       expect(view.result.current.section).toBe(3);
       expect(window.scrollY).toBe(1200);
       act(() => view.result.current.moveChapter(-1));
@@ -273,6 +273,52 @@ describe('chapter playback time', () => {
       replace.mockRestore();
       push.mockRestore();
       history.replaceState(original, '', initial);
+    }
+  });
+
+  it('keeps one Back stop per chapter when a swipe retraces the last arrow', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, true, true));
+    const push = vi.spyOn(history, 'pushState');
+    const replace = vi.spyOn(history, 'replaceState');
+    const swipeBack = () => {
+      window.dispatchEvent(new Event('touchstart'));
+      vi.stubGlobal('scrollY', 200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+      expect(view.result.current.section).toBe(GENERATE);
+      expect(location.hash).toBe('#edit');
+    };
+    try {
+      act(() => view.result.current.moveChapter(1));
+      act(() => view.result.current.moveChapter(1));
+      expect(push).toHaveBeenCalledTimes(2);
+      for (let i = 0; i < 2; i++) {
+        swipeBack();
+        act(() => view.result.current.moveChapter(1));
+        expect(window.scrollY).toBe(1200);
+        expect(view.result.current.section).toBe(EDIT);
+        expect(push).toHaveBeenCalledTimes(2);
+      }
+
+      // Another feature can adopt a chapter entry. Keep its state on
+      // the departure even if the visitor retraces exactly the same path.
+      history.replaceState({ ...history.state, marker: 'retained' }, '');
+      swipeBack();
+      act(() => view.result.current.moveChapter(1));
+      expect(replace).toHaveBeenCalledWith(expect.objectContaining({ marker: 'retained' }), '', '#generate');
+      expect(push).toHaveBeenCalledTimes(3);
+    } finally {
+      view.unmount();
+      push.mockRestore();
+      replace.mockRestore();
+      history.replaceState(state, '', initial);
     }
   });
 
@@ -299,6 +345,39 @@ describe('chapter playback time', () => {
       expect(view.result.current.section).toBe(GENERATE);
     } finally {
       view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it('releases a clean tap after two paints so a new native scroll can take over', () => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const previousSnap = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollY', 200);
+    const scroll = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    vi.stubGlobal('scrollTo', scroll);
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, false));
+    try {
+      advance(32);
+      act(() => view.result.current.moveChapter(1));
+      advance(48);
+      expect(view.result.current.section).toBe(EDIT);
+      expect(window.scrollY).toBe(1200);
+      scroll.mockClear();
+      // Assistive scrolling and scrollIntoView need not have touchstart.
+      vi.stubGlobal('scrollY', 2200);
+      window.dispatchEvent(new Event('scroll'));
+      advance(80);
+      expect(view.result.current.section).toBe(EXTEND);
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      style.scrollSnapType = previousSnap;
       history.replaceState(state, '', initial);
     }
   });

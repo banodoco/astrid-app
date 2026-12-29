@@ -1,9 +1,9 @@
 import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import { APP_ENTRY_PATH } from '@/app/entryClassification';
-import { followInPage, VISION_PATH } from '../publicAstridLinks';
+import { VISION_PATH } from '../publicAstridLinks';
 import { chapterIds } from './journeyMotion';
-import { useChapterLink } from './useChapterLink';
+import { useInPageLink } from '../useInPageLink';
 import type { Director } from './useJourneyDirector';
 import { chapters } from './journeyScript';
 import { JourneyMessenger } from './JourneyMessenger';
@@ -35,10 +35,10 @@ function ChapterLinks({ d }: { d: Director }) {
     }
   }, [page]);
 
-  const back = useChapterLink(
+  const back = useInPageLink(
     d.active ? (keyboard) => (keyboard ? d.moveChapter(-1) : d.moveChapter(-1, page)) : undefined,
   );
-  const forward = useChapterLink(
+  const forward = useInPageLink(
     d.active ? (keyboard) => (keyboard ? d.moveChapter(1) : d.moveChapter(1, page)) : undefined,
   );
 
@@ -111,6 +111,7 @@ export const JourneyStory = memo(function JourneyStory({
   agentSeen?: boolean;
   onAgentRead?: (seen: true) => void;
 }) {
+  const homeLink = useInPageLink(d.active ? d.goHome : undefined);
   return (
     <>
       <div className="j-story">
@@ -119,11 +120,7 @@ export const JourneyStory = memo(function JourneyStory({
           className="j-home-link"
           href="#tour-start"
           aria-label="Back to Astrid"
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-            event.preventDefault();
-            d.goHome(event.detail === 0);
-          }}
+          {...homeLink}
         >
           <span className="j-home-skip">Back to Astrid</span>
           <span className="j-home-brand" aria-hidden="true">
@@ -216,6 +213,7 @@ export const JourneyFinale = memo(function JourneyFinale({
   onOpenVision?: () => void;
   copyRef?: RefObject<HTMLDivElement>;
 }) {
+  const visionLink = useInPageLink(onOpenVision);
   return (
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
       <div ref={copyRef}>
@@ -223,7 +221,7 @@ export const JourneyFinale = memo(function JourneyFinale({
         <h2 id="j-vision-title">What if your tools could help the next artist?</h2>
         <p>The color picker you made for this lake could give another filmmaker their starting palette.</p>
         <div className="j-finale-actions">
-          <a href={VISION_PATH} onClick={(event) => followInPage(event, onOpenVision)}>
+          <a href={VISION_PATH} {...visionLink}>
             <span>Read the full vision</span>
             <ArrowRight size={18} aria-hidden="true" />
           </a>

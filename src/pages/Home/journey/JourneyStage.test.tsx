@@ -561,9 +561,13 @@ describe('changing illustrations', () => {
       advance(1200);
       view.rerender(edit(2, true));
       advance(5000);
-      expect(current()).toHaveTextContent('Closed the gap');
+      expect(current()).toHaveTextContent('Closing the gap');
       view.rerender(edit(2));
-      advance(250);
+      advance(79);
+      expect(current()).toHaveTextContent('Closing the gap');
+      advance(1);
+      expect(current()).toHaveTextContent('Closed the gap');
+      advance(170);
       expect(current()).toHaveAttribute('data-request-phase', 'typing');
       advance(1100);
       expect(current()).toHaveTextContent('Keep my first cut.');
@@ -575,6 +579,68 @@ describe('changing illustrations', () => {
       expect(current()).toHaveTextContent('Lining up the cuts');
       advance(1);
       expect(current()).toHaveTextContent('Your cut stays at 3s. I cut at 7, 11 and 15s');
+    });
+
+    function editScene(step: number, extra: Partial<Director> = {}) {
+      const director = frame(EDIT, { step, settled: true, ...extra });
+      return (
+        <>
+          <JourneyStory director={director} />
+          <JourneyStage director={director} />
+        </>
+      );
+    }
+
+    it('starts the Beat-sync reply and caption when the actor mounts on a direct jump', () => {
+      const { container, rerender } = render(editScene(3, { settled: false }));
+      const note = container.querySelector('.j-caption .j-pocket');
+      const thread = container.querySelector('.j-thread');
+      advance(3500);
+      expect(note).toHaveTextContent('Using Beat-sync');
+      expect(thread).toHaveTextContent('Lining up the cuts');
+      rerender(editScene(3));
+      advance(1999);
+      expect(note).toHaveTextContent('Using Beat-sync');
+      expect(thread).toHaveTextContent('Lining up the cuts');
+      advance(1);
+      expect(note).toHaveTextContent('Beat-sync · 7 / 11 / 15 s');
+      expect(thread).toHaveTextContent('I cut at 7, 11 and 15s');
+    });
+
+    it.each(['open', 'minimized'])('credits the retime on the same frame with chat %s', (chat) => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      const open = chat === 'open';
+      const scene = (step: number, active = true) =>
+        editScene(step, { sends: Number(open), active, paused: !active });
+      const { container, rerender } = render(scene(4));
+      const avatar = container.querySelector('.j-chat-avatar');
+      const note = container.querySelector('.j-caption .j-pocket');
+      const thread = container.querySelector('.j-thread');
+      advance(650);
+      if (open) expect(container.querySelector('.j-draft')).toBeInTheDocument();
+      advance(1550);
+      rerender(scene(5));
+      advance(1000);
+      rerender(scene(5, false));
+      advance(5000);
+      rerender(scene(5));
+      advance(479);
+      expect(thread).toHaveTextContent('Editing');
+      expect(note).not.toHaveTextContent('0.5×');
+      expect(avatar).not.toHaveAttribute('data-received');
+      advance(1);
+      expect(thread).toHaveTextContent('Each 4s shot now lasts 8s.');
+      expect(note).toHaveTextContent('0.5×');
+      if (open) expect(avatar).not.toHaveAttribute('data-received');
+      else expect(avatar).toHaveAttribute('data-received');
+    });
+
+    it('shows the completed edit immediately on a reduced-motion jump', () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      const { container } = render(editScene(3, { settled: false, reduced: true }));
+      expect(container.querySelector('.j-caption .j-pocket')).toHaveTextContent('Beat-sync · 7 / 11 / 15 s');
+      expect(container.querySelector('.j-thread')).toHaveTextContent('I cut at 7, 11 and 15s');
+      expect(container.querySelector('.j-chat-avatar')).not.toHaveAttribute('data-received');
     });
 
     it('holds a half-closed example on pause and preserves the card and renderer', () => {
@@ -755,7 +821,7 @@ describe('changing illustrations', () => {
     }
     rerender(view(2));
     expect(container.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
-    act(() => vi.advanceTimersByTime(819));
+    act(() => vi.advanceTimersByTime(1279));
     expect(thread).toHaveTextContent('Closing the gap');
     expect(thread).not.toHaveTextContent('Closed the gap.');
     act(() => vi.advanceTimersByTime(1));
@@ -775,7 +841,7 @@ describe('changing illustrations', () => {
         <JourneyStage director={director} />
       </>,
     );
-    act(() => vi.advanceTimersByTime(820));
+    act(() => vi.advanceTimersByTime(1480));
     expect(container.querySelector('.j-exchange:last-child .j-bubble')).toHaveTextContent(
       'Each 4s shot now lasts 8s.',
     );

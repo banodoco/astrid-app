@@ -47,6 +47,7 @@ type DeferredTransition = {
 };
 let transitions: DeferredTransition[];
 let motion: boolean;
+let coarse: boolean;
 let hidden: boolean;
 let frames: Map<number, FrameRequestCallback>;
 let queries: Map<string, Set<() => void>>;
@@ -123,6 +124,7 @@ beforeEach(() => {
   frames = new Map();
   queries = new Map();
   motion = false;
+  coarse = false;
   hidden = false;
   // Start with an explicit App URL to exercise both audience paths.
   window.history.replaceState(null, '', '/home?experience=app');
@@ -134,7 +136,9 @@ beforeEach(() => {
     if (!queries.has(media)) queries.set(media, new Set());
     const listeners = queries.get(media)!;
     return {
-      media, get matches() { return media.includes('prefers-reduced-motion') && motion; },
+      media, get matches() {
+        return (media.includes('prefers-reduced-motion') && motion) || (media.includes('pointer: coarse') && coarse);
+      },
       onchange: null,
       addEventListener: (_event: string, listener: () => void) => listeners.add(listener),
       removeEventListener: (_event: string, listener: () => void) => listeners.delete(listener),
@@ -192,10 +196,12 @@ describe('public Site lifecycle and navigation ownership', () => {
     await mountedHome();
     const stage = document.querySelector('.astrid-editor-stage')!;
     const player = stage.querySelector('.astrid-player-surface')!;
+    const composition = document.createElement('div');
     const video = document.createElement('video');
     Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_METADATA });
     await act(async () => {
-      player.append(video);
+      composition.append(video);
+      player.append(composition);
       // WebKit can fire Remotion's frame callback before the native picture is available.
       player.setAttribute('data-astrid-preview-frame-ready', 'true');
     });
@@ -205,6 +211,25 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
     Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA });
     fireEvent.loadedData(video);
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
+  });
+
+  it('does not release the opening poster when the separate Preview overlay decodes', async () => {
+    previewLoad.decoded = false;
+    await mountedHome();
+    const stage = document.querySelector('.astrid-editor-stage')!;
+    const player = stage.querySelector('.astrid-player-surface')!;
+    const overlay = document.createElement('span');
+    overlay.className = 'j-orbit-film';
+    const clip = document.createElement('video');
+    Object.defineProperty(clip, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA });
+    await act(async () => {
+      overlay.append(clip);
+      player.append(overlay);
+    });
+    fireEvent.loadedData(clip);
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+    await act(async () => player.setAttribute('data-astrid-preview-frame-ready', 'true'));
     expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
   });
 
@@ -279,6 +304,36 @@ describe('public Site lifecycle and navigation ownership', () => {
     view.unmount();
     expect(frames.size).toBe(0);
     for (const listeners of queries.values()) expect(listeners.size).toBe(0);
+  });
+
+  it('keeps the first real touch live on every Vision return without a document capture', async () => {
+    coarse = true;
+    await mountedHome();
+    deferTransitions();
+    const home = document.querySelector('.astrid-public-site')!;
+    const forward = home.querySelector('.j-page-links a:last-of-type')!;
+    const contact = { identifier: 0, clientX: 340, clientY: 780 };
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    const tap = (target: Element) => {
+      fireEvent.touchStart(target, { touches: [contact] });
+      fireEvent.touchEnd(target, { touches: [], changedTouches: [contact] });
+    };
+    for (let trip = 0; trip < 3; trip++) {
+      tap(screen.getByRole('link', { name: 'Vision' }));
+      expect(home.parentElement).toHaveAttribute('inert');
+      tap(screen.getByRole('link', { name: 'Astrid home' }));
+      expect(back).toHaveBeenCalledTimes(trip + 1);
+      historyAt('/home?experience=app');
+      expect(home.parentElement).not.toHaveAttribute('inert');
+      expect(forward.isConnected).toBe(true);
+      tap(forward);
+      expect(location.hash).toBe('#generate');
+      fireEvent.click(home.querySelector('.j-page-links a:first-of-type')!);
+      expect(location.hash).toBe('#tour-start');
+      expect(document.documentElement).not.toHaveAttribute('data-astrid-page-transition');
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(transitions).toHaveLength(0);
   });
 
   it('restores App immediately on a same-page return and rejects the deferred Vision commit', async () => {

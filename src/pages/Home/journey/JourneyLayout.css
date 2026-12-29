@@ -383,17 +383,16 @@
   height: var(--j-stack-height, 100%);
 }
 
-.astrid-public-site[data-journey]:not([data-journey='1']) .astrid-player-surface {
+.astrid-public-site[data-journey-scene='extend'] .astrid-player-surface {
   background-color: #f8f5ee;
   > div {
     scale: var(--j-preview-fit, 1);
-    transform: scale(var(--j-preview-zoom, 1));
     mask-image: linear-gradient(to right, transparent, #000 17%, #000 83%, transparent);
   }
 }
 @media (min-width: 1100px) {
-  .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-player-surface > div {
-    transform: skewX(15deg) scale(var(--j-preview-zoom, 1));
+  .astrid-public-site[data-journey-scene='extend'] .astrid-player-surface > div {
+    transform: skewX(15deg);
   }
 }
 @media (width < 1100px) {

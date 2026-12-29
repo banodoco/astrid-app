@@ -17,6 +17,21 @@ function advance(ms: number) {
 }
 
 describe('the timeline example', () => {
+  it('sleeps through the lead and keeps the remaining delay while hidden', () => {
+    const frames = vi.spyOn(window, 'requestAnimationFrame');
+    const timeline = (active: boolean) => <BeatTimeline active={active} delay={2180} duration={4900} score="" />;
+    const view = render(timeline(true));
+    advance(1800);
+    view.rerender(timeline(false));
+    advance(5000);
+    view.rerender(timeline(true));
+    advance(379);
+    expect(frames).not.toHaveBeenCalled();
+    advance(1);
+    expect(frames).toHaveBeenCalledTimes(1);
+    view.unmount();
+    frames.mockRestore();
+  });
   it('leaves the completed timeline visible on a still first render', () => {
     const view = render(<BeatTimeline active={false} delay={250} duration={4900} score="" />);
     expect(view.container.querySelector('.j-strip')).not.toHaveAttribute('data-planted');

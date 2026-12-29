@@ -508,9 +508,13 @@
   @keyframes j-glance {
     from {
       content: url(/astrid-mink-front.png);
+      /* Both sprites use a 128px cell. Align the front pose to the
+         profile's centre and bottom edge, independent of chat size. */
+      translate: -1.5625% .78125%;
     }
     to {
       content: normal;
+      translate: 0;
     }
   }
   .j-messenger {

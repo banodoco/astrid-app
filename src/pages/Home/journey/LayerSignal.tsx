@@ -38,8 +38,9 @@ export function LayerSignal({ index, settled, desktop, direct }: SignalProps) {
     const chat = site?.querySelector<HTMLElement>('.j-messenger');
     if (!svg || !plate || !card || !chat || !site) return;
 
+    const inbox = chat.querySelector('.j-chat-frame') || chat;
+    const anchors = [plate, card, inbox, svg];
     const draw = () => {
-      const inbox = chat.querySelector('.j-chat-frame') || chat;
       const origin = svg.getBoundingClientRect();
       const p = plate.getBoundingClientRect();
       const out = card.getBoundingClientRect();
@@ -102,20 +103,26 @@ export function LayerSignal({ index, settled, desktop, direct }: SignalProps) {
     };
     draw();
     const observer = new ResizeObserver(request);
-    for (const element of [plate, card, chat, svg]) observer.observe(element);
+    for (const element of anchors) observer.observe(element);
     const changes = new MutationObserver(request);
     changes.observe(chat, {
       subtree: true,
       attributeFilter: ['data-open', 'data-reading-history'],
     });
-    site.addEventListener('transitionend', request);
-    chat.addEventListener('animationend', request);
+    // Transforms move an endpoint without resizing it. Only a moving
+    // anchor or its ancestor can do this. Each word, dot and badge in
+    // the conversation can finish an animation without moving the frame.
+    const onMotionEnd = ({ target }: Event) => {
+      if (target instanceof Element && anchors.some((anchor) => target.contains(anchor))) request();
+    };
+    site.addEventListener('transitionend', onMotionEnd);
+    site.addEventListener('animationend', onMotionEnd);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       changes.disconnect();
-      site.removeEventListener('transitionend', request);
-      chat.removeEventListener('animationend', request);
+      site.removeEventListener('transitionend', onMotionEnd);
+      site.removeEventListener('animationend', onMotionEnd);
     };
   }, [index, settled, desktop]);
   return (

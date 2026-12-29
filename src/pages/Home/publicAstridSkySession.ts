@@ -22,7 +22,7 @@ import {
 } from './publicAstridLocation';
 import { createPublicAstridSkyGeometry, type PublicAstridSkyFrame, type PublicAstridSkyGeometry, type PublicAstridSkyGeometrySnapshot } from './publicAstridSkyGeometry';
 import { createPublicAstridSkyRenderer, type PublicAstridSkyRenderer } from './publicAstridSkyRenderer';
-import { finishPublicTransition } from './publicAstridTransition';
+import { finishPublicTransition, needsLiveControls } from './publicAstridTransition';
 
 const DAY_MS = 864e5;
 const CLOCK_TICK_MS = 60_000;
@@ -362,7 +362,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
       // hour or a hidden or reduced-motion page changes at once.
       const washes = !releasing && paletteTarget !== null && snapshot.palette.theme !== controlsSnapshot.palette.theme && !replay
         && settings.hours === null && environment.visible && !environment.reducedMotion
-        && typeof (document as DuskWashDocument).startViewTransition === 'function';
+        && typeof (document as DuskWashDocument).startViewTransition === 'function' && !needsLiveControls();
       if (washes) {
         washing = true;
         washPalette(() => {
@@ -415,12 +415,14 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     if (notify) emit(true);
   };
   const startReveal = () => {
-    if (!mounted || environment.reducedMotion || reveal >= 1 || revealFrame) return;
+    if (!mounted || !environment.visible || environment.reducedMotion || reveal >= 1 || revealFrame) return;
     const id = ++revealOperation;
-    const startedAt = performanceNow();
+    // Resume the cubic reveal from its last painted phase, even when
+    // the page was parked or the owner was remounted before first paint.
+    const startedAt = performanceNow() - REVEAL_MS * (1 - Math.cbrt(1 - reveal));
     const step = (time: number) => {
       if (!mounted || id !== revealOperation || !environment.visible) return;
-      const progress = Math.min(1, (time - startedAt) / REVEAL_MS);
+      const progress = Math.max(0, Math.min(1, (time - startedAt) / REVEAL_MS));
       reveal = 1 - (1 - progress) ** 3;
       publishRaster();
       if (progress < 1) revealFrame = window.requestAnimationFrame(step);
@@ -500,7 +502,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     clockTimer = window.setInterval(onClock, CLOCK_TICK_MS);
     syncTwinkle();
     emit(true);
-    if (reveal === 0) startReveal();
+    startReveal();
   };
   const destroy = () => {
     if (destroyed) return;
@@ -510,11 +512,15 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     revealOperation += 1;
     visibilityOperation += 1;
     if (clockTimer !== null) window.clearInterval(clockTimer);
+    clockTimer = null;
     syncTwinkle();
     if (visibilityTimer !== null) window.clearTimeout(visibilityTimer);
+    visibilityTimer = null;
     cancelFrame(replayFrame);
     cancelFrame(revealFrame);
     cancelFrame(parallaxFrame);
+    replayFrame = 0;
+    revealFrame = 0;
     parallaxFrame = 0;
     lastParallaxTime = undefined;
     geometry.destroy();

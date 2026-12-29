@@ -29,6 +29,7 @@ type Landing = Jump & {
   smooth: boolean;
   stillFrames: number;
   observedY?: number;
+  interruptedSnap?: boolean;
   failures: number;
   retryAt?: number;
   deadline: number;
@@ -220,6 +221,10 @@ export function useJourneyDirector(
             landing.observedY === undefined
               ? tapped && window.scrollY > 1 && !tops.some((y) => Math.abs(window.scrollY - y) < 1)
               : Math.abs(window.scrollY - landing.observedY) >= 1;
+          // A press inside the final scroll event can already be exactly
+          // on an anchor, one frame before the director observes it.
+          if (tapped && (moving || (landing.observedY === undefined && Math.abs(window.scrollY - lastY) >= 1)))
+            landing.interruptedSnap = true;
           landing.stillFrames =
             arrived && !moving && landing.observedY !== undefined ? landing.stillFrames + 1 : 0;
           if (!arrived && (expired || resized || ((!snap || !moving) && now >= (landing.retryAt ?? 0)))) {
@@ -229,6 +234,7 @@ export function useJourneyDirector(
               recoverSnap(target, top);
             } else scrollToPosition(top, window.scrollY, snap);
             if (Math.abs(window.scrollY - top) >= 1) {
+              if (tapped) landing.interruptedSnap = true;
               // Three rapid writes can all run before a phone releases
               // momentum. Back off until the bounded deadline instead.
               if (++landing.failures >= 2 && tapped) landing.retryAt = now + 80;
@@ -248,10 +254,11 @@ export function useJourneyDirector(
           // A successful last attempt still owns this frame's request.
           if (missed) directed = undefined;
           // A tap on the last frame of a swipe can leave Chromium at the
-          // right pixel with the old snap target. Confirm the settled pixel
-          // once so a later toolbar resize preserves the chosen chapter.
+          // right pixel with the old snap target.
           else if (snap && !expired) {
-            if (tapped)
+            // Confirm the snap index for future resizes. Only an
+            // interrupted snap can need further correction after that.
+            if (landing.interruptedSnap)
               confirmed = {
                 move: landing,
                 until: Math.min(now + 250, landing.deadline),
@@ -545,8 +552,18 @@ export function useJourneyDirector(
       const origin = from === 1 ? '#tour-start' : '#' + chapterIds[from - 2];
       const destination = to === 1 ? '#tour-start' : '#' + chapterIds[to - 2];
       try {
-        const state = jump.request ? { astridRequest: true } : null;
-        if (retarget) history.replaceState(state, '', destination);
+        const state = jump.request ? { astridRequest: true } : { astridJourneyFrom: origin };
+        // A swipe may have retraced the last link. Back already points
+        // to that chapter, so rewriting this entry to the same departure
+        // and pushing again would create two identical stops. Only reuse
+        // an entry owned entirely by the journey.
+        const entry = history.state;
+        const retraced =
+          !jump.request &&
+          location.hash !== origin &&
+          entry?.astridJourneyFrom === origin &&
+          Object.keys(entry).length === 1;
+        if (retarget || retraced) history.replaceState(state, '', destination);
         else {
           if (
             location.hash !== origin &&

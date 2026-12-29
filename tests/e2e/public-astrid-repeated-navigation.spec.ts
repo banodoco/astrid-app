@@ -1,10 +1,28 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test.use({
   isMobile: true,
   hasTouch: true,
   viewport: { width: 390, height: 844 },
 });
+
+async function landed(page: Page, id: string, section: string) {
+  await expect(page).toHaveURL(new RegExp('#' + id + '$'));
+  await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-journey', section);
+  // The fragment can change before the browser finishes snapping.
+  await expect
+    .poll(() =>
+      page.locator('#' + id).evaluate(async (el) => {
+        let error = 0;
+        for (let frame = 0; frame < 3; frame++) {
+          await new Promise(requestAnimationFrame);
+          error = Math.max(error, Math.abs(el.getBoundingClientRect().top));
+        }
+        return error;
+      }),
+    )
+    .toBeLessThan(2);
+}
 
 test('the Open-source tools arrow survives a toolbar resize on a return visit', async ({
   page,
@@ -19,17 +37,10 @@ test('the Open-source tools arrow survives a toolbar resize on a return visit', 
   });
   const down = page.getByRole('link', { name: /Next chapter/ });
   const up = page.getByRole('link', { name: /Previous chapter/ });
-  const landed = async (id: string, section: string) => {
-    await expect(page).toHaveURL(new RegExp('#' + id + '$'));
-    await expect(site).toHaveAttribute('data-journey', section);
-    await expect
-      .poll(() => page.locator('#' + id).evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
-      .toBeLessThan(2);
-  };
   await down.tap();
-  await landed('generate', '2');
+  await landed(page, 'generate', '2');
   await up.tap();
-  await landed('tour-start', '1');
+  await landed(page, 'tour-start', '1');
 
   const card = site.locator('article[data-callout="tools"]');
   await card.locator('.astrid-callout-toggle').tap();
@@ -42,7 +53,9 @@ test('the Open-source tools arrow survives a toolbar resize on a return visit', 
       arrow.evaluate((el) => {
         const { x, y, width, height } = el.getBoundingClientRect();
         const hit = document.elementFromPoint(x + width / 2, y + height / 2);
-        return height > 24 && el.closest('a')?.contains(hit);
+        // The small arrow and the sentence together form one full-size link.
+        const link = el.closest('a');
+        return height > 0 && !!link && link.getBoundingClientRect().height >= 44 && link.contains(hit);
       }),
     )
     .toBe(true);
@@ -63,9 +76,51 @@ test('the Open-source tools arrow survives a toolbar resize on a return visit', 
     await page.touchscreen.tap(x, y);
     await page.setViewportSize(shorter);
   }
-  await landed('generate', '2');
+  await landed(page, 'generate', '2');
   await page.goBack();
-  await landed('tour-start', '1');
+  await landed(page, 'tour-start', '1');
   await down.tap();
-  await landed('generate', '2');
+  await landed(page, 'generate', '2');
+});
+
+test('a press on the returning chapter bar survives a resize after reading Vision', async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 714 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#extend');
+  const site = page.locator('.astrid-public-site');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+  const up = page.getByRole('link', { name: /Previous chapter/ });
+  const down = page.getByRole('link', { name: /Next chapter/ });
+  const box = (await up.boundingBox())!;
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 2);
+  const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+  await down.tap();
+  await landed(page, 'vision', '5');
+  await page.locator('#vision a[href="/vision"]').tap();
+  await expect(site).toHaveAttribute('data-astrid-lifecycle', 'retained');
+  await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
+
+  // Skip the finale. Tap the returning bar as soon as the chapter is in
+  // place. A locator would wait for the full-page snapshot to disappear.
+  await page.evaluate(() => history.go(-2));
+  await page.waitForSelector('.astrid-public-site[data-astrid-lifecycle="active"][data-journey="4"]');
+  if (cdp) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(async () => (await up.boundingBox())!.y).toBeGreaterThan(box.y + 44);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } else {
+    await page.touchscreen.tap(x, y);
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+  await landed(page, 'edit', '3');
+  await down.tap();
+  await landed(page, 'extend', '4');
+  await up.tap();
+  await landed(page, 'edit', '3');
 });

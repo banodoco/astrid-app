@@ -102,10 +102,11 @@ function editNote(step: number, shown: number) {
 
 // Keep the caption in sync with the move on the timeline.
 function EditNotes({ d }: { d: Director }) {
-  const { step, paused } = d;
-  // An outgoing illustration keeps the last visible row as its panel closes.
-  const live = d.playing && !d.reduced && (d.settled || paused);
-  const [record, publish] = useState(step);
+  const { step, paused, settled } = d;
+  // A direct jump can mount mid-edit before the actor has come onstage.
+  // Keep the preceding caption until the new gesture earns its credit.
+  const live = d.playing && !d.reduced;
+  const [record, publish] = useState(live ? Math.max(0, step - 1) : step);
   const held = useRef<Countdown | null>(null);
   useEffect(() => {
     if (!live) {
@@ -113,9 +114,9 @@ function EditNotes({ d }: { d: Director }) {
       if (step !== record) publish(step);
       return;
     }
-    if (paused || step === record) return;
+    if (!settled || paused || step === record) return;
     return runCountdown(held, step, captionDelay(step), () => publish(step));
-  }, [live, paused, step, record]);
+  }, [live, settled, paused, step, record]);
 
   const { icon: Icon, text, desktop } = editNote(step, live ? record : step);
   return (

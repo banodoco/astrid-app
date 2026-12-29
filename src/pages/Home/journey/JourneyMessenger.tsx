@@ -11,7 +11,7 @@ import { ArrowUp, ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import { EDIT, GENERATE, EXTEND } from './JourneyContext';
 import type { Director } from './useJourneyDirector';
-import { delayFor, layerTiming, runtimeTiming, runCountdown, type Countdown } from './journeyMotion';
+import { delayFor, layerTiming, runtimeTiming, runCountdown, startAfterLead, type Countdown } from './journeyMotion';
 import { useLayerLead } from './useExampleHandoff';
 import { addMessage, delivery, type Message } from './journeyMessages';
 import './RequestMotion.css';
@@ -106,7 +106,10 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     !d.reduced &&
     typeof Element !== 'undefined' &&
     typeof Element.prototype.animate === 'function';
-  const early = usePromptCue(d, motion && !waiting && expanded);
+  // A card can jump directly into an edit. Its actor starts only after
+  // the timeline settles, so hold both the reply and the next prompt.
+  const enteringEdit = chapter === EDIT && !d.settled;
+  const early = usePromptCue(d, motion && !waiting && expanded && !enteringEdit);
   const { message, delay: usualDelay } =
     chapter === 1
       ? { message: first, delay: 0 }
@@ -127,13 +130,16 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     !(chapter === EDIT && d.step === 2 && !early) &&
     !(pocket && chapter === EXTEND && d.step === 0 && d.sends);
   const duration = chapter === EXTEND ? layerTiming.send : draftDuration(request);
-  const delay = early
-    ? null
-    : layer
-      ? lead + (d.step === 0 ? runtimeTiming.receive : layerTiming.receive)
-      : compose && usualDelay
-        ? Math.max(usualDelay, duration + 540)
-        : usualDelay;
+  // Edit prompts travel during the preceding hold. The actor owns the
+  // credit time for both an open conversation and the minimized mink.
+  const delay =
+    early || enteringEdit
+      ? null
+      : layer
+        ? lead + (d.step === 0 ? runtimeTiming.receive : layerTiming.receive)
+        : chapter === GENERATE && compose && usualDelay
+          ? Math.max(usualDelay, duration + 540)
+          : usualDelay;
   useLayoutEffect(() => {
     send.current = null;
     if (chapter === 1 || parked) {
@@ -205,8 +211,9 @@ function Draft({
       if (node.textContent !== prefix) node.textContent = prefix;
       if (progress < 1) frame = requestAnimationFrame(write);
     };
-    frame = requestAnimationFrame(write);
+    const cancelStart = startAfterLead(lead - elapsed.current, write);
     return () => {
+      cancelStart();
       cancelAnimationFrame(frame);
       elapsed.current = performance.now() - origin;
     };

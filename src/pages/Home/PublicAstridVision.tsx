@@ -5,7 +5,7 @@ import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { PublicAstridSky, usePublicAstridSkyControls } from './PublicAstridSky.tsx';
 import type { PublicAstridSkySession } from './publicAstridSkySession';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
-import { followInPage } from './publicAstridLinks';
+import { useInPageLink } from './useInPageLink';
 import { NORTH_STAR_ART, NorthStarMink, type NorthStarArt } from './PublicAstridNorthStarArt.tsx';
 import { usePublicAstridEnvironment, type PublicAstridEnvironment } from './publicAstridLifecycle';
 import { usePublicVisionContent, PUBLIC_VISION_REPO_URL, type PublicVisionGap, type PublicVisionProject } from './publicVisionContent';
@@ -55,7 +55,13 @@ function KeepHyphenated({ value }: { value: string }) {
 }
 
 function VisionTitle({ value }: { value: string }) {
+  // Use the short display title for the current manifesto, both before
+  // and after hydration. A new title in the live feed still takes over.
   const phrase = 'artistic potential';
+  if (value === HERO_TITLE) {
+    return <>Unlock the <PixelUnderline>{phrase}</PixelUnderline>{' '}
+      <span className="astrid-vision-nowrap">of open-source AI</span></>;
+  }
   const at = value.indexOf(phrase);
   if (at < 0) return <KeepHyphenated value={value} />;
   return <><KeepHyphenated value={value.slice(0, at)} /><PixelUnderline>{phrase}</PixelUnderline>
@@ -267,6 +273,7 @@ export function PublicAstridVision({
   // pause the sky that Home is still showing.
   const { visible: documentVisible, reducedMotion, phone } = environment;
   const visible = documentVisible && !parked;
+  const homeLink = useInPageLink(onGoHome);
   const skySession = usePublicAstridSkySession(suppliedSkySession, environment);
   const skyControls = usePublicAstridSkyControls(skySession, visible);
   const palette = skyControls.palette;
@@ -514,7 +521,7 @@ export function PublicAstridVision({
         quietBehind={VISION_QUIET_TEXT}
       />}
       <header className="astrid-vision-bar" data-condensed={headerCondensed || undefined}>
-        <a className="astrid-vision-brand" href="/home" aria-label="Astrid home" onClick={(event) => followInPage(event, onGoHome)}>
+        <a className="astrid-vision-brand" href="/home" aria-label="Astrid home" {...homeLink}>
           <img src="/astrid-mink-provisional.webp" alt="" />
           <span className="astrid-vision-brand-name">Astrid</span>
         </a>

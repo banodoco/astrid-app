@@ -279,7 +279,7 @@
 }
 [data-cue='2'] .j-agent-cursor {
   transition: left var(--drag);
-  animation: j-pickup 1850ms both;
+  animation: j-pickup var(--edit-credit) both;
 }
 [data-cue='3'] .j-agent-cursor {
   left: var(--edit-cutC);
@@ -304,7 +304,7 @@
 [data-cue='5'] .j-agent-cursor {
   left: var(--edit-middle);
   transition: left var(--drag);
-  animation: j-pickup 2050ms both;
+  animation: j-pickup var(--edit-credit) both;
 }
 [data-cue='5'] .j-agent-cursor span {
   left: auto;

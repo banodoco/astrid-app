@@ -11,7 +11,7 @@ import { RuntimeJob, RuntimePlate } from './RuntimeDemo';
 import { Orbit } from './Orbit';
 import { LayerSignal } from './LayerSignal';
 import { usePocketLayout } from './JourneyMessenger';
-import { layerTiming, runtimeTiming } from './journeyMotion';
+import { layerTiming, pocketResultAt, runtimeTiming } from './journeyMotion';
 import { useExampleHandoff, useLayerLead } from './useExampleHandoff';
 import type { Director } from './useJourneyDirector';
 
@@ -145,7 +145,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   const intro = desktop && live ? lead : 0;
   const receive = n === 0
     ? intro + runtimeTiming.receive
-    : desktop ? lead + layerTiming.receive : [0, 2140, 1550, 1750, 1400][n];
+    : desktop ? lead + layerTiming.receive : pocketResultAt[n] - layerTiming.withdraw;
   // The preview and inspector live outside the stack. Give both the
   // same instant as the socket, just before the chat confirms the change.
   const arrival = receive - 100;

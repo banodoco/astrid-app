@@ -297,39 +297,25 @@
   animation: astrid-brand-mink-follow 900ms cubic-bezier(.65, 0, .35, 1) both;
 }
 
-/* The two phone menus occupy the same narrow space. Pull the Vision
-   links up first. The name, stamp and social links open behind the edge
-   of the page, keeping the mink in view through the whole turn. */
-@keyframes astrid-pocket-nav {
-  from { translate: 0 0; clip-path: inset(-8px); }
-  to { translate: 0 -7px; clip-path: inset(-8px -8px 120%); }
-}
-@media (max-width: 640px) {
-  :root[data-astrid-page-transition-style="brand"] {
-    & .astrid-vision .astrid-vision-section-nav {
-      view-transition-name: astrid-vision-sections !important;
-    }
-    & .astrid-public-site[data-astrid-lifecycle="active"] .astrid-social-links {
-      view-transition-name: astrid-home-links !important;
-    }
-    &::view-transition-old(astrid-vision-sections) {
-      animation: astrid-pocket-nav 138ms cubic-bezier(.45, 0, .7, 1) both;
-    }
-    &::view-transition-new(astrid-home-links) {
-      animation: astrid-pocket-nav 224ms cubic-bezier(.7, 0, .8, .5) 135ms reverse both;
-    }
-    & .astrid-public-site[data-astrid-lifecycle="active"] .astrid-beta {
-      view-transition-name: astrid-brand-beta !important;
-    }
-    &::view-transition-group(astrid-brand-mink) {
-      animation-duration: 440ms;
-      animation-timing-function: cubic-bezier(.5, 0, .15, 1);
-    }
-    &::view-transition-new(astrid-brand-name) {
-      animation: astrid-brand-name-emerge 240ms cubic-bezier(.35, 0, .22, 1) 124ms both;
-    }
-    &::view-transition-new(astrid-brand-beta) {
-      animation-delay: 228ms;
-    }
+/* Phone and tablet navigation uses the incoming DOM immediately. Keep
+   the hit targets, sky and globe stationary. Requiring both pages avoids
+   a second entrance while the site's initial reveal is playing. */
+@media (prefers-reduced-motion: no-preference) and ((any-pointer: coarse) or (max-width: 1099px)) {
+  @keyframes astrid-live-page {
+    from { opacity: .48; }
+    to { opacity: 1; }
+  }
+  [data-astrid-page-away] + .astrid-vision:not([hidden]) :is(.astrid-vision-bar, .astrid-vision-hero-copy),
+  #root > div:has(+ .astrid-vision[hidden]) > .astrid-public-site[data-astrid-lifecycle="active"] > :is(.j-track, .j-finale) {
+    animation: astrid-live-page 300ms cubic-bezier(.22, .61, .36, 1);
+  }
+  @keyframes astrid-heading-arrive {
+    from { translate: 0 10px; }
+    to { translate: 0 0; }
+  }
+  [data-astrid-page-away] + .astrid-vision:not([hidden]) .astrid-vision-hero-copy h1,
+  #root > div:has(+ .astrid-vision[hidden]) > .astrid-public-site[data-astrid-lifecycle="active"]
+    :is(.j-sheet h1, .j-note h2, .j-finale h2) {
+    animation: astrid-heading-arrive 390ms cubic-bezier(.22, .61, .36, 1);
   }
 }

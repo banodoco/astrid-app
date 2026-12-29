@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
-import { finishPublicTransition, type roomTransition } from './publicAstridTransition';
+import { finishPublicTransition, needsLiveControls, type roomTransition } from './publicAstridTransition';
 import type { PublicAstridEnvironment } from './publicAstridLifecycle';
 import type { PublicAstridExperience } from './publicAstridMotion';
 
@@ -104,6 +104,16 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
 
   const run = useCallback((commit: () => void, page?: 'home' | 'vision', presentation: ReturnType<typeof roomTransition> = 'shared') => {
     invalidate();
+    if (!mountedRef.current) return;
+    const doc = document as TransitionDocument;
+    const inputs = environmentRef.current;
+    // Keep the entire destination live on touch. A snapshot receives the
+    // press on <html>, then can disappear before release. The portal, sky
+    // and real links can all stay in place during the CSS entrance.
+    if (!page || !inputs.visible || inputs.reducedMotion || !doc.startViewTransition || needsLiveControls()) {
+      flushSync(commit);
+      return;
+    }
     const id = operationRef.current;
     let wordmarkOrigin: DOMRect | null = null;
     let minkOrigin: DOMRect | null = null;
@@ -115,16 +125,6 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
       flushSync(commit);
       if (markerOwnerRef.current === id && wordmarkOrigin && minkOrigin) prepareBrandBeta(wordmarkOrigin, minkOrigin);
     };
-    const doc = document as TransitionDocument;
-    const inputs = environmentRef.current;
-    // The sky already supplies the same palette to App and Agent. A
-    // document capture for this switch freezes the controls until it
-    // ends. Keep the two views of the editor live, including on desktop.
-    if (!page || !inputs.visible || inputs.reducedMotion || !doc.startViewTransition) {
-      apply();
-      pendingRef.current = null;
-      return;
-    }
     markerOwnerRef.current = id;
     document.documentElement.dataset.astridPageTransition = page;
     document.documentElement.dataset.astridPageTransitionStyle = presentation;
@@ -133,34 +133,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
       wordmarkOrigin = document.querySelector('.astrid-vision-brand-name')?.getBoundingClientRect() ?? null;
       minkOrigin = document.querySelector('.astrid-vision-brand img')?.getBoundingClientRect() ?? null;
     }
-    // The full-document snapshot retargets presses to <html> even when the
-    // chapter bar is visible. WebKit sends no click there. Accept a single
-    // press and release on the same arrow, leaving drags to the browser.
-    let press: Touch | undefined;
-    const pressChapter = (event: TouchEvent) => {
-      press = event.touches.length === 1 && event.target === document.documentElement ? event.touches[0] : undefined;
-    };
-    const activateChapter = (event: TouchEvent) => {
-      const end = event.changedTouches[0];
-      const start = press;
-      press = undefined;
-      if (!start || !end || event.touches.length || event.defaultPrevented || !pending.committed ||
-          pendingRef.current !== pending || start.identifier !== end.identifier ||
-          Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) > 10) return;
-      for (const link of document.querySelectorAll<HTMLAnchorElement>('.j-page-links a[href]')) {
-        const box = link.getBoundingClientRect();
-        const inside = ({ clientX: x, clientY: y }: Touch) => x >= box.left && x < box.right && y >= box.top && y < box.bottom;
-        if (!inside(start) || !inside(end)) continue;
-        // Skipping the snapshot can retarget a later click to the live bar.
-        event.preventDefault();
-        pending.transition?.skipTransition?.();
-        link.click();
-        break;
-      }
-    };
     const finish = () => {
-      document.removeEventListener('touchstart', pressChapter);
-      document.removeEventListener('touchend', activateChapter);
       // A rejected/skipped transition must still apply the current navigation exactly once.
       apply();
       clearMarker(id);
@@ -169,10 +142,6 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     try {
       const transition = doc.startViewTransition(apply);
       pending.transition = transition;
-      if (page === 'home' && window.innerWidth < 1100) {
-        document.addEventListener('touchstart', pressChapter, { passive: true });
-        document.addEventListener('touchend', activateChapter, { passive: false });
-      }
       // A starved main thread can leave `finished` pending past the animation it
       // guards, stranding the navigation marker the view-transition CSS keys off
       // and leaving the page uncommitted. Settle on a bound just past the longest

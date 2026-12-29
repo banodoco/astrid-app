@@ -1822,7 +1822,11 @@
 }
 @media (max-width: 760px) {
   /* No intrinsic/ch-sized intermediate width on mobile navigation. */
-  .astrid-vision-manifesto h1 { max-width: 100%; }
+  .astrid-vision-manifesto h1 {
+    max-width: 100%;
+    font-size: clamp(24px, 7.85vw, 36px);
+    line-height: 1.09;
+  }
 }
 .astrid-vision-hero-copy > .astrid-vision-eyebrow { margin-bottom: clamp(18px, 2vw, 26px); }
 

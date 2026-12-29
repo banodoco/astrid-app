@@ -17,15 +17,21 @@
     --j-result: clamp(14px, 2.45svh, 26px);
     --j-extra: clamp(58px, 8.5svh, 96px);
     --j-base: calc(env(safe-area-inset-bottom, 0px) + clamp(6px, 1.8svh, 18px));
-    --j-foot: calc(clamp(210px, 28svh, 302px) + var(--j-base));
+    /* Two lines each of heading and explanation, then one action row.
+       Tie the sheet to the type, so tall narrow screens give the extra
+       height to the example instead of the gap above the arrows. */
+    --j-title: clamp(29px, min(10vw, 4.85svh), 51px);
+    --j-body: clamp(14px, min(4.1vw, 2.2svh), 19px);
+    --j-copy-gap: clamp(6px, .95svh, 11px);
+    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 10px + var(--j-cap) + var(--j-base));
     --j-window: 100dvh;
     --j-opening: calc(var(--j-safe-top) + var(--j-extra));
     --j-after: calc(var(--j-result) + var(--j-foot));
     --j-height: calc(var(--j-window) - var(--j-opening) - var(--j-after));
     --j-width: min(100%, 670px);
     --j-gutter: clamp(6px, 1.9vw, 14px);
-    --j-cap: clamp(60px, 8.5svh, 78px);
-    --j-pad: clamp(14px, 2.45svh, 28px);
+    --j-cap: clamp(52px, 6.4svh, 60px);
+    --j-pad: clamp(12px, 1.65svh, 18px);
     --j-control: 44px;
     --j-control-gap: 6px;
     --j-pair: calc(2 * var(--j-control) + var(--j-control-gap));
@@ -221,7 +227,7 @@
   }
   .j-copy .j-note h2 {
     font:
-      400 clamp(29px, min(9.4vw, 4.7svh), 51px)/1 Georgia,
+      400 var(--j-title)/1 Georgia,
       'Liberation Serif',
       serif;
     letter-spacing: -0.052em;
@@ -233,10 +239,10 @@
     display: block;
   }
   .j-note .j-deck {
-    font-size: clamp(14px, min(4.1vw, 2.2svh), 19px);
+    font-size: var(--j-body);
     line-height: 1.37;
     letter-spacing: -0.012em;
-    margin-top: clamp(7px, 1.3svh, 15px);
+    margin-top: var(--j-copy-gap);
     max-width: 46ch;
     text-wrap: balance;
   }
@@ -349,9 +355,9 @@
 }
 @media (max-width: 1099px) and (max-height: 700px) {
   .astrid-public-site[data-journey] {
-    --j-cap: 60px;
-    --j-pad: 14px;
-    --j-foot: calc(198px + var(--j-base));
+    --j-cap: 52px;
+    --j-pad: 12px;
+    --j-foot: calc(184px + var(--j-base));
     --j-gutter: 4px;
     --j-extra: 58px;
   }
@@ -421,12 +427,12 @@
     --j-room: calc(100svh - var(--j-safe-top) - var(--j-base));
     --j-result: 14px;
     --j-extra: clamp(52px, var(--j-room) - 447px, 58px);
-    --j-foot: calc(clamp(151px, var(--j-room) - 320px, 198px) + var(--j-base));
+    --j-foot: calc(clamp(151px, var(--j-room) - 320px, min(184px, 157px + 6vw)) + var(--j-base));
   }
   .j-copy .j-note {
     container: note / size;
   }
-  @container note (height < 180px) {
+  @container note (height < 165px) {
     .j-copy .j-note h2 {
       font-size: clamp(18px, 14cqh, 25px);
     }
@@ -729,7 +735,7 @@
     padding: 0;
     max-width: none;
     font:
-      400 min(clamp(22px, min(9.4vw, 4.7svh), 49px), var(--astrid-phone-title-fit, 49px))/1.03 Georgia,
+      400 min(var(--j-title), var(--astrid-phone-title-fit, 49px))/1.03 Georgia,
       'Liberation Serif',
       serif;
     letter-spacing: -0.052em;
@@ -743,12 +749,12 @@
   .j-sheet .astrid-hero-detail > :first-child {
     grid-area: sub;
     align-self: start;
-    margin: clamp(7px, 1.3svh, 15px) 0 0;
+    margin: var(--j-copy-gap) 0 0;
   }
   .j-sheet .astrid-hero-subtitle {
     max-width: 48ch;
     margin: 0;
-    font-size: clamp(14px, min(4.1vw, 2.2svh), 19px);
+    font-size: var(--j-body);
     line-height: 1.37;
     letter-spacing: -0.012em;
   }

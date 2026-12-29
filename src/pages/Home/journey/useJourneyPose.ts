@@ -48,8 +48,7 @@ function targets(section: Section, compact: boolean, height: number): Record<str
         : [0.5, (top + bottom) / 2, 0.99, bottom - top, 0];
     const y = timeline[1];
     return {
-      // Keep the preview's pitch and proportions until the timeline
-      // covers it. Changing either here flattens the sphere mid-flight.
+      // Stow the player at the strip's centre, behind the timeline.
       player: [0.5, y, (player[2] * 2) / 3, (player[3] * 2) / 3, player[4]],
       inspector: [0.5, y, 0.5, 0.1, 62],
       timeline,
@@ -209,7 +208,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       // reads with writes forces layout in the middle of the panel transition.
       const positions: [HTMLElement, string][] = [];
       let inspectorFit: string | undefined;
-      let previewFit: { axes: string; zoom: number } | undefined;
+      let previewFit: string | undefined;
       let tabFit = 1,
         tabSize = 16;
       let stripFit = 1;
@@ -228,15 +227,19 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         const preview = name === 'player';
         const sy = ((preview ? stackHeight : height) * h) / surface.offsetHeight;
         const scale = ((preview ? stackWidth : width) * w) / surface.offsetWidth;
-        const sx = preview && compact && stackWidth > 480 ? Math.min(scale, sy * 1.65) : scale;
-        const vertical = sy * Math.cos((pitch * Math.PI) / 180);
+        const projectedScale = sy * Math.cos((pitch * Math.PI) / 180);
+        // A stowed movie is hidden behind the timeline, not a tilted
+        // screen. Give it one uniform scale so reversing the pull cannot
+        // briefly magnify the movie while the panel is still small.
+        const stowed = preview && section !== EXTEND;
+        const vertical = stowed ? Math.min(scale, projectedScale) : projectedScale;
+        const sx = stowed ? vertical : preview && compact && stackWidth > 480 ? Math.min(scale, sy * 1.65) : scale;
         if (sx > 0 && vertical > 0) {
           if (preview) {
-            // Swap the two panel scales on the film. On every frame of
-            // the pull their products are then equal in X and Y, not
-            // just at rest. A separate uniform zoom controls its size.
+            // Resolve the compensation once. Interpolating a scale and
+            // its reciprocal separately creates an overshoot mid-flight.
             const fit = Math.min(sx, vertical * 1.35);
-            previewFit = { axes: `${vertical} ${sx}`, zoom: fit / (sx * vertical) };
+            previewFit = `${fit / sx} ${fit / vertical}`;
           }
           if (section === EXTEND && name === 'inspector' && compact) {
             const phone = window.innerWidth <= 640;
@@ -305,8 +308,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       for (const [surface, transform] of positions) {
         surface.style.setProperty('--j-pose', transform);
         if (previewFit && surface.classList.contains('astrid-player-surface')) {
-          surface.style.setProperty('--j-preview-fit', previewFit.axes);
-          surface.style.setProperty('--j-preview-zoom', String(previewFit.zoom));
+          surface.style.setProperty('--j-preview-fit', previewFit);
         }
         if (compact && surface.classList.contains('astrid-inspector-surface')) {
           surface.style.setProperty('--j-tab-fit', String(tabFit));

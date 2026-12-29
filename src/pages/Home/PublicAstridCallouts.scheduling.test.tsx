@@ -566,16 +566,19 @@ describe('bounded stage passes', () => {
   });
 
   it.each([
-    ['app', ['timeline', 'effects', 'models']],
-    ['agent', ['community', 'tools', 'workflows']],
-  ] as const)('presents %s cards in narrative order with overlapping entrance turns', (audience, order) => {
+    [false, 'app', ['timeline', 'effects', 'models']],
+    [false, 'agent', ['community', 'tools', 'workflows']],
+    [true, 'app', ['effects', 'timeline', 'models']],
+    [true, 'agent', ['community', 'workflows', 'tools']],
+  ] as const)('leaves a beat between complete notes (phone=%s, audience=%s)', (isPhone, audience, order) => {
+    phone = isPhone;
     const view = render(<Stage audience={audience} />);
+    const milliseconds = (element: HTMLElement, name: string) => parseFloat(element.style.getPropertyValue(`--astrid-${name}`));
     const cards = [...view.container.querySelectorAll<HTMLElement>('article.astrid-callout')];
+    if (phone) cards.sort((a, b) => milliseconds(a, 'callout-start') - milliseconds(b, 'callout-start'));
     expect(cards.map(card => card.dataset.callout)).toEqual(order);
-    const milliseconds = (element: HTMLElement | SVGElement, name: string) => parseFloat(element.style.getPropertyValue(`--astrid-${name}`));
-    // Cards enter as a short sequence while connector drawing follows each card's settle.
-    expect(milliseconds(cards[0], 'callout-start')).toBe(120);
-    expect(milliseconds(cards[2], 'endpoint-start') + milliseconds(cards[2], 'endpoint-duration')).toBe(1900);
+    expect(milliseconds(cards[0], 'callout-start')).toBeLessThan(250);
+    expect(milliseconds(cards[2], 'endpoint-start')).toBeLessThan(2250);
     for (const [index, card] of cards.entries()) {
       const group = view.container.querySelector<SVGElement>(`g:has(path[data-callout="${card.dataset.callout}"])`)!;
       expect(group.getAttribute('style')).toBe(card.getAttribute('style'));
@@ -585,10 +588,11 @@ describe('bounded stage passes', () => {
       expect(milliseconds(card, 'card-duration')).toBeGreaterThanOrEqual(350);
       expect(milliseconds(card, 'connector-duration')).toBeGreaterThanOrEqual(200);
       expect(lineStart).toBeGreaterThanOrEqual(start + 250);
-      expect(endStart).toBeGreaterThanOrEqual(lineStart + milliseconds(card, 'connector-duration'));
+      expect(endStart).toBe(lineStart + milliseconds(card, 'connector-duration'));
       if (cards[index + 1]) {
-        expect(milliseconds(cards[index + 1], 'callout-start') - start).toBe(360);
-        expect(milliseconds(cards[index + 1], 'callout-start')).toBeLessThan(endStart + milliseconds(card, 'endpoint-duration'));
+        const next = milliseconds(cards[index + 1], 'callout-start');
+        expect(next - start).toBe(680);
+        expect(next - endStart).toBeGreaterThanOrEqual(80);
       }
     }
   });
@@ -616,6 +620,27 @@ describe('bounded stage passes', () => {
     expect(Number(endpoint.getAttribute('cx'))).toBe(150);
     expect(Number(endpoint.getAttribute('cy'))).toBe(140);
     expect(frames.size).toBe(0);
+  });
+
+  it('carries only the visible notes and drawn wire into an early swipe', () => {
+    const view = render(<Stage />);
+    const root = view.getByTestId('stage');
+    root.dataset.astridDirectEntry = 'app';
+    const card = root.querySelector<HTMLElement>('article[data-callout="models"]')!;
+    const wire = root.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
+    card.style.opacity = '0';
+    wire.style.strokeDashoffset = '0.6';
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-ink')).toBe('0');
+    expect(wire.parentElement!.style.getPropertyValue('--j-note-dash')).toBe('0.6');
+    delete root.dataset.astridDirectEntry;
+    card.style.removeProperty('opacity');
+    wire.style.removeProperty('stroke-dashoffset');
+    view.rerender(<Stage />);
+    settle();
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-ink')).toBe('');
+    expect(wire.parentElement!.style.getPropertyValue('--j-note-dash')).toBe('');
   });
 
   it.each([false, true])('keeps the card hinge and wire on the same pin during a return (phone=%s)', (isPhone) => {

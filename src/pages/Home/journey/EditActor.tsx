@@ -5,7 +5,6 @@ import {
   ARRANGED_SECONDS,
   ENDING_RETIME,
   HOLD_SECONDS,
-  JOURNEY_DOWNBEATS,
   OPENING_SECONDS,
   ROUGH_SECONDS,
   SCORE_SECONDS,
@@ -16,9 +15,9 @@ import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import './EditActor.css';
 
-type Props = { step: number; paused: boolean; reduced: boolean };
+type Props = { step: number; paused: boolean; reduced: boolean; retiring: boolean };
 
-export function EditActor({ step, paused, reduced }: Props) {
+export function EditActor({ step, paused, reduced, retiring }: Props) {
   const layer = useRef<HTMLDivElement>(null);
   const cuts = useRef<ReturnType<typeof beatCuts> | null>(null);
   const cutting = step === 3 && !reduced;
@@ -29,6 +28,9 @@ export function EditActor({ step, paused, reduced }: Props) {
   }, [paused]);
 
   useLayoutEffect(() => {
+    // Release the live cuts and observers immediately. The final pointer
+    // keeps its registered position just long enough to pull away.
+    if (retiring) return;
     const host = layer.current;
     const timeline = host
       ?.closest('.astrid-public-site')
@@ -182,7 +184,7 @@ export function EditActor({ step, paused, reduced }: Props) {
       changes.disconnect();
       timeline.removeEventListener('transitionend', settle);
     };
-  }, [step, cutting]);
+  }, [step, cutting, retiring]);
   return (
     <div
       ref={layer}

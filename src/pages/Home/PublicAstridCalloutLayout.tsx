@@ -116,16 +116,31 @@ function keepClosingNote(card: HTMLElement, previous: HTMLElement) {
 // Reversing halfway through a return must keep the original hinge.
 function pinCallouts(root: HTMLElement) {
   const stage = root.getBoundingClientRect();
+  const opening = root.closest('[data-astrid-direct-entry]');
   const pins = [...root.querySelectorAll('article')].map(card => {
     const dot = root.querySelector(`.astrid-callout-dot-start[data-callout="${card.dataset.callout}"]`);
     const box = card.getBoundingClientRect();
-    if (!dot?.parentElement || !dot.hasAttribute('cx') || box.width < card.offsetWidth - 1) return null;
+    if (!dot?.parentElement || !dot.hasAttribute('cx')) return null;
+    const path = dot.parentElement.querySelector('path');
+    const style = opening && getComputedStyle(card);
+    const scale = style ? parseFloat(style.scale) || 1 : 1;
     const x = Number(dot.getAttribute('cx'));
     const y = Number(dot.getAttribute('cy'));
-    return { card, wire: dot.parentElement, x, y, px: x + stage.left - box.left, py: y + stage.top - box.top };
+    return {
+      card, wire: dot.parentElement, x, y,
+      px: (x + stage.left - box.left) / scale, py: (y + stage.top - box.top) / scale,
+      returning: !opening && box.width < card.offsetWidth - 1,
+      ink: style?.opacity ?? '',
+      dash: opening && path ? getComputedStyle(path).strokeDashoffset : '',
+    };
   });
   for (const pin of pins) {
     if (!pin) continue;
+    // Losing the entrance animation must not flash a waiting card or
+    // finish a half-drawn wire on the first frame of a swipe.
+    pin.card.style.setProperty('--j-note-ink', pin.ink);
+    pin.wire.style.setProperty('--j-note-dash', pin.dash);
+    if (pin.returning) continue;
     pin.wire.style.setProperty('--j-note-pin', `${pin.x}px ${pin.y}px`);
     pin.card.style.setProperty('--j-note-pin', `${pin.px.toFixed(1)}px ${pin.py.toFixed(1)}px`);
   }
@@ -242,7 +257,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       curves: [...root.querySelectorAll<SVGPathElement>(CONNECTOR_PATHS)].map((path, index) => {
         const current = (path.getAttribute('d')?.match(/-?\d+(?:\.\d+)?/g) ?? []).map((value, coordinate) => Number(value) + (coordinate % 2 ? origin.top : origin.left));
         // A tap during the initial drawing must not reveal the rest of the line.
-        if (phone && current.length === 8 && isLowerPhoneLabel(path.dataset.callout)) {
+        if (current.length === 8) {
           const offset = parseFloat(getComputedStyle(path).strokeDashoffset);
           if (offset > 0) return connectorPrefix(current, Math.max(0, 1 - offset));
         }

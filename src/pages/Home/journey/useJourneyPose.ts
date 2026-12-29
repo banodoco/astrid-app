@@ -159,7 +159,9 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
   // through Vision so a rotation still fits on the way back up.
   const section = chapter === 5 ? EXTEND : chapter;
   const [rows, setRows] = useState({ sources: 66, edit: 94 });
-  const activeHeight = section === GENERATE ? rows.sources : section === EDIT ? rows.edit : 52;
+  // Keep the film's native pixels from Edit through Extend. Replacing
+  // the tracks here would re-crop every poster before the first tilt.
+  const activeHeight = section === GENERATE ? rows.sources : section === 1 ? 52 : rows.edit;
   const lastStrip = useRef<StripBox>();
   const fitRows = useRef<() => void>();
 
@@ -326,6 +328,19 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       previous = { width: stageWidth, height: stageHeight, top, viewport: window.innerWidth, stripHeight };
       if (strip) keepStripInPlace(lastStrip.current, strip);
       lastStrip.current = strip;
+      // The unscaled Agent and Runtime cards start at the same pivot as
+      // the live panels. The stack is bottom-aligned on a portrait screen
+      // and takes only the left column in landscape. Measure both poses
+      // even in Edit, before the entering cards get their starting style.
+      if (section === EDIT || section === EXTEND) {
+        const [editX, editY] = targets(EDIT, compact, stageHeight).timeline;
+        const [stackX, stackY] = targets(EXTEND, compact, stackHeight).timeline;
+        const pivotY = stageHeight - stackHeight + stackY * stackHeight;
+        frame.style.setProperty('--j-fan-x', editX * stageWidth - stackX * stackWidth + 'px');
+        frame.style.setProperty('--j-fan-y', editY * stageHeight - pivotY + 'px');
+        const scoreY = compact ? 0.19 : panelTop + panel / 2;
+        frame.style.setProperty('--j-score-drop', pivotY - scoreY * stageHeight + 'px');
+      }
       for (const [surface, transform] of positions) {
         surface.style.setProperty('--j-pose', transform);
         if (previewFit && surface.classList.contains('astrid-player-surface')) {
@@ -340,6 +355,10 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         }
         if (surface.classList.contains('astrid-timeline-surface')) {
           surface.style.setProperty('--j-strip-fit', String(stripFit));
+          // In the stack, reclaim the ruler and lower margin inside the
+          // original strip. Leave 8 of the usual 58px around the tracks.
+          const laneFit = stripHeight / Math.max(1, stripHeight - 50);
+          surface.style.setProperty('--j-lane-fit', String(laneFit));
         }
       }
     }

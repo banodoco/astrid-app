@@ -198,7 +198,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const [inView, setInView] = useState(true);
   const [rendered, setRendered] = useState(false);
   const stackRef = useRef<HTMLDivElement>(null);
-  const [boot, setBoot] = useState(mobile);
+  const [boot, setBoot] = useState(mobile && active);
   // A Home↔Vision view transition marks <html> with `data-astrid-page-transition` and
   // clears it once the transition settles. Running the WebGL engine while that marker
   // is up (software-rendered CI especially) starves the main thread and strands the
@@ -232,10 +232,13 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const initialEntrance = useRef(true);
   useLayoutEffect(() => {
     const stack = stackRef.current;
-    if (!stack || finished) return;
+    // The poster is also a renderer. Park its sky subscription with the
+    // globe and sample the current hour before the first visible frame.
+    if (!stack || !active || !inView || finished) return;
     const canvases = stack.querySelectorAll('canvas');
     if (mobile && canRender) {
       paintMobilePreview(canvases[0], session.getSnapshot());
+      setBoot(true);
       return;
     }
     if (!poster) {
@@ -298,7 +301,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [canRender, finished, mobile, posterMode, session]);
+  }, [active, inView, canRender, finished, mobile, posterMode, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -333,7 +336,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
 
   useLayoutEffect(() => {
     const field = stageRef.current?.parentElement;
-    if (!canRender || !active || !field || typeof IntersectionObserver === 'undefined') return;
+    if (!active || !field || typeof IntersectionObserver === 'undefined') return;
     const rect = field.getBoundingClientRect();
     setInView(rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight &&
       rect.right > 0 && rect.left < window.innerWidth);
@@ -342,10 +345,10 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     });
     observer.observe(field);
     return () => observer.disconnect();
-  }, [active, canRender]);
+  }, [active]);
 
   useEffect(() => {
-    if (transitionSettled) return;
+    if (transitionSettled || !active || !inView) return;
     const root = document.documentElement;
     if (!root.dataset.astridPageTransition) { setTransitionSettled(true); return; }
     const observer = new MutationObserver(() => {
@@ -355,7 +358,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     });
     observer.observe(root, { attributes: true, attributeFilter: ['data-astrid-page-transition'] });
     return () => observer.disconnect();
-  }, [transitionSettled]);
+  }, [active, inView, transitionSettled]);
 
   useEffect(() => {
     const root = document.documentElement;

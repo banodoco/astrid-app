@@ -17,6 +17,7 @@ import {
   slideshowDelay,
 } from './journeyMotion';
 import { setJourneySky } from './journeySky';
+import { createChapterPull } from './chapterPull';
 import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
 
 type Jump = {
@@ -155,6 +156,7 @@ export function useJourneyDirector(
     let landing: Landing | undefined;
     let confirmed: { move: Landing; until: number } | undefined;
     const page = root.current;
+    const pull = reduced ? null : createChapterPull(page);
     let clearRequest: (() => void) | undefined;
     const grid = page.querySelector<HTMLElement>('.astrid-landing-grid');
     const intro = grid?.querySelector<HTMLElement>('.j-intro');
@@ -420,6 +422,10 @@ export function useJourneyDirector(
     function queue() {
       if (!frame) frame = requestAnimationFrame(read);
     }
+    function onScroll() {
+      pull?.moved();
+      queue();
+    }
     function syncPinnedEdge() {
       // Desktop pins the showcase alone. Its containing grid spans the story.
       const gridHeight = intro?.offsetHeight || grid?.offsetHeight || 0;
@@ -504,6 +510,7 @@ export function useJourneyDirector(
       }
     }
     function measure() {
+      if (viewportChanged()) pull?.cancel();
       dirty = true;
       // Keep the sticky editor on screen as soon as the anchors move.
       // Use the original reading position for both this pass and the
@@ -513,6 +520,8 @@ export function useJourneyDirector(
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
     function interruptLanding(event?: Event) {
+      if (event instanceof WheelEvent) pull?.wheel(event, lastY);
+      else pull?.cancel();
       // Ordinary wheel steps need less time than a trackpad flick. Small
       // deltas, horizontal pans and pinch zoom need no hold at all.
       if (event instanceof WheelEvent) {
@@ -549,6 +558,7 @@ export function useJourneyDirector(
       queue();
     }
     function jumpTo(section: Section, options: Jump, smooth: boolean, initialLoad = false) {
+      pull?.cancel();
       // Another arrow can land cleanly while the first tap's interrupted
       // fling is still pending. Only the newest destination may correct it.
       const now = performance.now();
@@ -584,6 +594,7 @@ export function useJourneyDirector(
       }
     }
     function rememberPage(event: PageTransitionEvent) {
+      pull?.cancel();
       if (!event.persisted || !isStackedLayout()) return;
       const section = current.current;
       const top = section === 1 ? 0 : tops[section - 2];
@@ -693,7 +704,7 @@ export function useJourneyDirector(
     if (grid) observer.observe(grid);
     if (intro) observer.observe(intro);
     sections.forEach((section) => observer.observe(section));
-    window.addEventListener('scroll', queue, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', measure);
     window.addEventListener('hashchange', navigate);
     window.addEventListener('pagehide', rememberPage);
@@ -709,7 +720,8 @@ export function useJourneyDirector(
       if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
       clearRequest?.();
       observer.disconnect();
-      window.removeEventListener('scroll', queue);
+      pull?.cancel();
+      window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', measure);
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('pagehide', rememberPage);

@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { chapterPullDistance, createChapterPull } from './chapterPull';
+
+describe('the last part of a desktop wheel gesture', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('lets a late first scroll start the settling delay, and yields immediately to new input', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollY', 0);
+    const scroll = vi.fn(({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    vi.stubGlobal('scrollTo', scroll);
+    const page = document.createElement('main');
+    page.innerHTML = '<div class="j-story"><div class="j-note"></div></div>';
+    document.body.append(page);
+    vi.spyOn(page.querySelector('.j-note')!, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, 1099 - scrollY, 260, 304),
+    );
+    const pull = createChapterPull(page);
+    try {
+      pull.wheel(new WheelEvent('wheel', { deltaY: 689 }), 0);
+      vi.advanceTimersByTime(330);
+      vi.stubGlobal('scrollY', 578);
+      pull.moved();
+      vi.advanceTimersByTime(340);
+      vi.stubGlobal('scrollY', 689);
+      pull.moved();
+      vi.advanceTimersByTime(100);
+      expect(scroll).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(120);
+      expect(scrollY).toBeGreaterThan(689);
+      expect(scrollY).toBeLessThan(801);
+      pull.wheel(new WheelEvent('wheel', { deltaY: -10 }), scrollY);
+      const interrupted = scrollY;
+      vi.advanceTimersByTime(1000);
+      expect(scrollY).toBe(interrupted);
+    } finally {
+      pull.cancel();
+      page.remove();
+    }
+  });
+
+  it('only closes a short remaining distance in the direction of travel', () => {
+    expect(chapterPullDistance(430, 680, 120, 900)).toBe(120);
+    expect(chapterPullDistance(1090, 920, -120, 900)).toBe(-120);
+    expect(chapterPullDistance(430, 680, 120, 600)).toBe(0);
+    expect(chapterPullDistance(430, 680, 200, 1500)).toBe(0);
+    expect(chapterPullDistance(680, 680, 60, 900)).toBe(0);
+  });
+
+  it('can catch a slight overshoot, but never pulls a departing reader back', () => {
+    expect(chapterPullDistance(400, 812, -12, 900)).toBe(-12);
+    expect(chapterPullDistance(1000, 788, 12, 900)).toBe(12);
+    expect(chapterPullDistance(400, 880, -80, 900)).toBe(0);
+    expect(chapterPullDistance(800, 812, -12, 900)).toBe(0);
+    expect(chapterPullDistance(800, 780, 20, 900)).toBe(0);
+  });
+});

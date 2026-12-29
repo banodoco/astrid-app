@@ -191,12 +191,6 @@
   --j-strip-reset: 0s;
   transform: var(--j-pose) !important;
 }
-@media (max-width: 640px) {
-  .astrid-public-site[data-journey-scene='extend'][data-journey-step='3']
-    .astrid-surface.astrid-inspector-surface {
-    outline: 3px solid var(--j-orange);
-  }
-}
 /* Chapter text and controls */
 .j-story,
 .j-finale {

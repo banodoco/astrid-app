@@ -525,7 +525,7 @@ export function PublicAstridVision({
           <img src="/astrid-mink-provisional.webp" alt="" />
           <span className="astrid-vision-brand-name">Astrid</span>
         </a>
-        {content && <VisionSectionNav reducedMotion={reducedMotion}
+        {content && <VisionSectionNav visible={visible} reducedMotion={reducedMotion}
           includeHelp={true} includeRoadmap={!!content.roadmap} />}
       </header>
 
@@ -639,7 +639,7 @@ export function PublicAstridVision({
         </div>
       </section>
       </div>
-      {content.roadmap && <VisionRoadmap milestones={content.roadmap} projects={content.projects} />}
+      {content.roadmap && <VisionRoadmap visible={visible} milestones={content.roadmap} projects={content.projects} />}
 
       </>)}
       {content && selectedSubject && (

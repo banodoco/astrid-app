@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JourneyFinale, JourneyStage, JourneyStory } from './Journey';
-import { runtimeTiming } from './journeyMotion';
+import { poseDuration, runtimeTiming } from './journeyMotion';
 import { useOpeningInbox } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
 
@@ -643,10 +643,10 @@ describe('changing illustrations', () => {
       expect(container.querySelector('.j-chat-avatar')).not.toHaveAttribute('data-received');
     });
 
-    it('holds a half-closed example on pause and preserves the card and renderer', () => {
+    it('holds a half-closed example on pause without building the hidden world', () => {
       const { container, rerender } = render(stack(1));
       const panel = container.querySelector('.j-layer-card');
-      const scene = container.querySelector('.j-layer-view svg');
+      expect(container.querySelector('.j-layer-view svg')).toBeNull();
       rerender(stack(2));
       advance(60);
       rerender(stack(2, { paused: true }));
@@ -658,7 +658,7 @@ describe('changing illustrations', () => {
       expect(container.querySelector('.j-color-tool')).toBeNull();
       expect(container.querySelectorAll('.j-strip i')).toHaveLength(3);
       expect(container.querySelector('.j-layer-card')).toBe(panel);
-      expect(container.querySelector('.j-layer-view svg')).toBe(scene);
+      expect(container.querySelector('.j-layer-view svg')).toBeNull();
     });
 
     it('commits only the last quick tab selection and bypasses travel on paused or reduced manual changes', () => {
@@ -722,13 +722,22 @@ describe('changing illustrations', () => {
       expect(clip).toHaveAttribute('src', path.replace('.webp', '.mp4'));
     });
 
-    it('draws the graph again on Replay without replacing the scene', () => {
+    it('draws the graph again on Replay without replacing a previously opened world', () => {
       const { container, rerender } = render(stack(0));
+      expect(container.querySelector('.j-layer-view svg')).toBeNull();
+      rerender(stack(3));
+      advance(150);
       const view = container.querySelector('.j-layer-view svg');
+      expect(view).toBeInTheDocument();
+      rerender(stack(0));
+      advance(150);
       const code = container.querySelector('.j-nodes');
+      expect(code).toBeInTheDocument();
       rerender(stack(0, { take: 1 }));
       advance(150);
       expect(container.querySelector('.j-nodes')).not.toBe(code);
+      rerender(stack(3, { take: 1 }));
+      advance(150);
       expect(container.querySelector('.j-layer-view svg')).toBe(view);
     });
   });
@@ -955,6 +964,30 @@ describe('changing illustrations', () => {
     expect(stack?.isConnected).toBe(true);
     view.rerender(<JourneyStage director={frame(EXTEND, { step: 4, playing: false })} />);
     expect(view.container.querySelector('.j-stack')).toBe(stack);
+  });
+
+  it('reverses the same score and stack before either side has settled', () => {
+    const view = render(<JourneyStage director={frame(EDIT, { settled: true })} />);
+    const score = view.container.querySelector('.j-rhythm');
+    const pointer = view.container.querySelector('.j-pointer');
+    const turn = (section: typeof EXTEND | typeof EDIT) =>
+      view.rerender(<JourneyStage director={frame(section)} />);
+    turn(EXTEND);
+    const agent = view.container.querySelector('.j-agent');
+    expect(agent).toBeTruthy();
+    expect(view.container.querySelector('[data-fan] [inert] .j-rhythm')).toBe(score);
+    expect(view.container.querySelector('[data-fan] [data-paused=true] .j-pointer')).toBe(pointer);
+    act(() => vi.advanceTimersByTime(485));
+    turn(EDIT);
+    expect(view.container.querySelector('[data-fan] [inert] .j-agent')).toBe(agent);
+    expect(view.container.querySelector('[data-leaving=false] .j-rhythm')).toBe(score);
+    expect(view.queryByRole('tab')).toBeNull();
+    act(() => vi.advanceTimersByTime(275));
+    turn(EXTEND);
+    act(() => vi.advanceTimersByTime(poseDuration));
+    expect(view.container.querySelector('.j-agent')).toBe(agent);
+    expect(view.container.querySelector('[data-fan], .j-rhythm, .j-source-prints')).toBeNull();
+    expect(view.getByRole('tab', { name: 'Runtime' })).toBeVisible();
   });
 
   it('cancels the exit on reversal and skips intermediate scenes during a flick', () => {

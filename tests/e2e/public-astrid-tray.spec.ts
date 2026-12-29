@@ -29,7 +29,11 @@ test('the desktop gallery unfolds from the timeline and folds back to its ruler'
         const frames = [0, 0.4, 1].map((fraction) => {
           move.currentTime = delay + fraction * Number(duration);
           const box = tray.getBoundingClientRect();
-          return { height: box.height, bottom: box.bottom - top, clip: getComputedStyle(tray).clipPath };
+          return {
+            height: box.height, bottom: box.bottom - top, clip: getComputedStyle(tray).clipPath,
+            begins: delay, finishes: delay + Number(duration),
+            ink: getComputedStyle(tray.firstElementChild!).opacity,
+          };
         });
         move.finish();
         return opening ? frames : frames.reverse();
@@ -46,6 +50,10 @@ test('the desktop gallery unfolds from the timeline and folds back to its ruler'
     expect(closed.bottom - open.bottom).toBeGreaterThan(0);
     expect(closed.bottom - open.bottom).toBeLessThan(16);
     if (opening) {
+      // Catch the moving ruler and bring the text up with the tray.
+      expect(mid.begins).toBeLessThan(500);
+      expect(mid.finishes).toBeLessThan(1000);
+      expect(mid.ink).toBe('1');
       await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-journey-settled', 'true');
       const ruler = await page.locator('.astrid-timeline-surface').evaluate(
         (el) => el.getBoundingClientRect().top - document.querySelector('.j-stage')!.getBoundingClientRect().top,

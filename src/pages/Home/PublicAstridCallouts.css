@@ -473,7 +473,7 @@
     --preview-at: calc(510ms + 85ms * var(--astrid-callout-index));
   }
   [data-astrid-direct-entry] .astrid-callout:not([data-compact]) {
-    --preview-at: calc(var(--astrid-callout-start) + var(--astrid-card-duration) - 65ms);
+    --preview-at: var(--astrid-connector-start);
   }
   .astrid-public-site[data-journey="1"] .astrid-callout:is([data-open="true"], :not([data-compact])):not([data-callout-ghost]) > .astrid-callout-content {
     & .astrid-callout-orbit mask path {

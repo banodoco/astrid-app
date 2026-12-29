@@ -278,29 +278,22 @@ function calloutSequenceIndex(audience: PublicAstridAudience, id: string, phone:
   return Math.max(0, order.indexOf(id));
 }
 
-// One complete turn: card settles, line draws, endpoint lands, then a short breath.
-// Both the card and its SVG group consume these same timings on every screen size.
-function calloutTiming(index: number, audience: PublicAstridAudience, id: string): CSSProperties {
-  const card = 360;
-  // Let the card visibly settle before the initial connector draw begins. The draw waits
-  // for the card entrance, so the first connection is visible on a real page load.
-  const connector = 480;
-  const endpoint = 180;
-  const connectorLead = card + 40;
+// A note settles, its wire draws, then the pin gets a moment on its own
+// before the next note. Keep the card, preview and SVG on the same beat.
+function calloutTiming(index: number, audience: PublicAstridAudience, id: string, phone: boolean): CSSProperties {
   const mobileIndex = calloutSequenceIndex(audience, id, true);
-  // Keep the card and its connector choreography intact, but let the next
-  // card enter while the previous connector is drawing instead of serializing
-  // three full card→connector turns on the first page load.
-  const start = 120 + index * 360;
+  const start = 180 + (phone ? mobileIndex : index) * 680;
+  const card = 360;
+  const connector = 300;
+  const drawAt = start + card - 65;
   return {
     '--astrid-callout-index': index,
     '--astrid-mobile-callout-index': mobileIndex,
     '--astrid-callout-start': `${start}ms`,
     '--astrid-card-duration': `${card}ms`,
-    '--astrid-connector-start': `${start + connectorLead}ms`,
+    '--astrid-connector-start': `${drawAt}ms`,
     '--astrid-connector-duration': `${connector}ms`,
-    '--astrid-endpoint-start': `${start + connectorLead + connector}ms`,
-    '--astrid-endpoint-duration': `${endpoint}ms`,
+    '--astrid-endpoint-start': `${drawAt + connector}ms`,
   } as CSSProperties;
 }
 
@@ -464,6 +457,8 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   const settledCanonicalEpoch = useRef<number | undefined>(undefined);
   // The entire phone chip is one disclosure. Its destination is inside the note.
   const phone = usePhoneLayout();
+  // Rotating the device mid-beat must not send a visible note back into its delay.
+  const openingPhone = useRef(phone).current;
   const bodyIdPrefix = useId();
   const [openId, setOpenId] = useState<string | null>(null);
   // A swipe carries the open note and its shortened conversation into the
@@ -1136,7 +1131,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     <PublicAstridCalloutLayout audience={audience} reducedMotion={reducedMotion} active={active} move={moveRef}>
       <svg ref={svgRef} className="astrid-callout-connectors" aria-hidden="true">
         {callouts.map((callout, index) => (
-            <g key={index} style={calloutTiming(index, audience, callout.id)}>
+            <g key={index} style={calloutTiming(index, audience, callout.id, openingPhone)}>
             <path data-callout={callout.id} pathLength={1} />
             <circle className="astrid-callout-ping" data-callout-ping={callout.id} r="0" />
             <circle className="astrid-callout-dot-start" data-callout={callout.id} r="0" />
@@ -1151,7 +1146,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           data-callout={callout.id}
           data-compact
           data-open={openId === callout.id}
-          style={calloutTiming(index, audience, callout.id)}
+          style={calloutTiming(index, audience, callout.id, openingPhone)}
           ref={(element) => {
             if (element) cardRefs.current.set(callout.id, element);
             else cardRefs.current.delete(callout.id);
@@ -1189,7 +1184,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           key={index}
           className="astrid-callout"
           data-callout={callout.id}
-          style={calloutTiming(index, audience, callout.id)}
+          style={calloutTiming(index, audience, callout.id, openingPhone)}
           ref={(element) => {
             if (element) cardRefs.current.set(callout.id, element);
             else cardRefs.current.delete(callout.id);

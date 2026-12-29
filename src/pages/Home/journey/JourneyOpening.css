@@ -131,6 +131,13 @@
     .astrid-timeline-surface {
       --astrid-surface-stagger: 180ms;
     }
+    /* Catch the gallery at the ruler. Keep the longer overlap for
+       direct jumps to other chapters where there is no gallery. */
+    &[data-journey='2'] .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
+      --astrid-surface-stagger: 40ms;
+      transition-duration: 810ms, 840ms, 460ms !important;
+      transition-timing-function: cubic-bezier(0.39, 0, 0.18, 1), var(--j-ease), ease !important;
+    }
     .astrid-surface.astrid-chat-surface {
       transition-duration: 935ms, 840ms, 460ms !important;
     }
@@ -241,6 +248,7 @@
     &:not([data-journey='1']) {
       --j-note-wait: calc(var(--j-note-leave) + 2 * var(--j-note-step));
       .astrid-callout {
+        opacity: var(--j-note-ink, 1);
         scale: 0;
         transition: scale var(--j-note-leave) cubic-bezier(0.52, 0, 0.36, 1)
           calc((2 - var(--order)) * var(--j-note-step));
@@ -248,6 +256,8 @@
       .astrid-callout-connectors g {
         --j-wire-time: 175ms cubic-bezier(0.47, 0, 0.33, 1) calc((2 - var(--order)) * 12ms);
         transform: scale(0);
+        path { stroke-dashoffset: var(--j-note-dash, 0); }
+        &:has([data-tip='waiting']) { opacity: 0; }
       }
     }
     &[data-journey='1'][data-journey-from] {

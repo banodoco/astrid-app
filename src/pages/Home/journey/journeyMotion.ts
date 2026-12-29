@@ -17,13 +17,13 @@ export const lastStep = { 1: 0, [GENERATE]: 7, [EDIT]: 6, [EXTEND]: 4, 5: 4 };
 export const poseDuration = 1360;
 export const settleDelay = poseDuration + 200;
 export const slideshowDelay = 1600;
-// All layer cues use the request as their origin. The first
-// request also gives the real editor time to unfold out of the hero.
+// Begin the first draft as the conversation moves. Send it once the
+// frame is docked. The layer lights on contact, before its job finishes.
 export const layerTiming = {
-  entry: 1450,
+  entry: 220,
   withdraw: 150,
-  send: 1100,
-  connect: 1450,
+  send: 800,
+  connect: 920,
   load: 2040,
   reveal: 2650,
   receive: 4000,

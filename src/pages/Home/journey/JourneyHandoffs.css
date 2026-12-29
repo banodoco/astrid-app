@@ -16,13 +16,6 @@
       --j-reopen: ready;
     }
   }
-  .j-stack .j-work {
-    --dock: -20% 5%;
-    --fold: 0.62 0.72;
-    --hinge: left center;
-    --shut: inset(44% 100% 56% 0 round 14px);
-    --wait: 520ms;
-  }
   .j-stack .j-agent {
     --dock: 3% -72%;
     --fold: 0.91 0.42;
@@ -67,7 +60,7 @@
      the Runtime lift into Generate in charge of its own transform. */
   .j-stage
     .j-illustration[data-leaving]
-    :is(.j-agent, .j-runtime, .j-work, .j-lakes, .j-rhythm, .j-project, .j-caption) {
+    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project, .j-caption) {
     --move: var(--j-open) var(--j-ease) var(--wait);
     @container style(--j-reopen: ready) {
       --move: var(--j-open) var(--j-ease);
@@ -90,41 +83,110 @@
   /* The timeline and its caption scroll out of the viewport together. */
   .j-stage
     .j-illustration[data-leaving='true']
-    :is(.j-agent, .j-runtime, .j-work, .j-lakes, .j-rhythm, .j-project, .j-caption) {
+    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project, .j-caption) {
     --move: var(--j-close) var(--j-ease);
     translate: var(--dock, 0 0);
     scale: var(--fold, 1);
     clip-path: var(--shut);
   }
 
-  /* Unfold the gallery from the ruler as the timeline lands. Put the
-     pivot one panel gap below the sheet so the gap opens with it. */
-  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
-    :is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
-      .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-lakes {
-      --hinge: center calc(100% + var(--j-scene) * var(--j-panel-gap));
-      --dock: 0 0;
-      --fold: 0.9 0;
-      --wait: 735ms;
-      --j-open: 565ms;
-      --j-close: 350ms;
-      clip-path: none;
+  /* The film is the front card. Move the illustration behind the real
+     editor while the cards overlap. The film edge itself hides the score
+     and reveals the lower cards, including halfway through a reversal. */
+  .j-stage[data-fan] {
+    z-index: auto;
+  }
+  .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan]) {
+    z-index: 2;
+    pointer-events: none;
 
-      /* Give the prints and type room before exposing them. A retained
-         sheet can change direction without waiting for the ruler again. */
-      > *:not([data-journey-paused='true'] *) {
-        transition: opacity 260ms ease-out calc(var(--wait) + 215ms);
-        @container style(--j-reopen: ready) {
-          transition-delay: 0ms;
-        }
-        @starting-style {
-          opacity: 0;
-        }
+    /* Its blank chat backing would cover the type on the Agent card.
+       Keep one sheet of paper until the two surfaces coincide. */
+    .astrid-surface.astrid-chat-surface {
+      background: transparent;
+    }
+  }
+  .j-stage[data-fan] .j-illustration[data-leaving] {
+    &[data-leaving='true'] .j-edit-actors {
+      z-index: 3;
+      > * {
+        scale: 0;
+        transform-origin: left top;
+        transition: scale 180ms cubic-bezier(0.5, 0, 0.75, 0.4);
       }
-      > :is([data-leaving='true'] *) {
-        opacity: 0;
-        transition: opacity 125ms ease-in;
-      }
+    }
+    .j-rhythm {
+      --hinge: center;
+      --dock: calc(-1 * var(--j-fan-x)) var(--j-score-drop);
+      --fold: 0.26 0.21;
+      --wait: 405ms;
+      --j-close: 570ms;
+      --j-open: 565ms;
+      --shut: inset(-120px round 14px);
+    }
+    /* Each offset is the distance from that plate's resting centre to
+       the film's, expressed in heights of the translating card. */
+    .j-agent {
+      --lift: 115%;
+      --spread: 960ms cubic-bezier(0.52, 0, 0.15, 1);
+      z-index: 1;
+    }
+    .j-runtime {
+      --lift: 195%;
+      --spread: 1130ms cubic-bezier(0.53, 0, 0.18, 1.035);
+    }
+    :is(.j-agent, .j-runtime) {
+      --dock: var(--j-fan-x) calc(var(--j-fan-y) - var(--lift));
+      --fold: 0.79;
+      --shut: inset(-120px round 14px);
+      background-color: var(--astrid-panel);
+      transition:
+        translate var(--spread),
+        scale var(--spread),
+        --j-phase var(--j-duration) steps(4);
+    }
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      .j-agent { --lift: 136%; }
+      .j-runtime { --lift: 261%; }
+    }
+  }
+  .j-stage[data-fan] .j-illustration[data-leaving='true'] :is(.j-agent, .j-runtime) {
+    --spread: 735ms cubic-bezier(0.35, 0, 0.24, 1);
+  }
+  .astrid-landing-grid:not([data-journey-refit]):has(.j-stage[data-fan]) {
+    .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
+      transition: transform 885ms cubic-bezier(0.53, 0, 0.21, 1) !important;
+    }
+    .astrid-player-surface {
+      --spread: 1080ms cubic-bezier(0.49, 0, 0.16, 1.035);
+    }
+    .astrid-inspector-surface {
+      --spread: 965ms cubic-bezier(0.51, 0, 0.15, 1);
+    }
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+      transition: transform var(--spread), visibility 0s !important;
+    }
+    [data-journey-scene='edit'] & .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+      transition: transform 735ms cubic-bezier(0.35, 0, 0.24, 1), visibility 0s 750ms !important;
+    }
+  }
+
+  /* The gallery and its controls ride the same sheet. Catch the
+     timeline on the last part of its move, while the ruler is landing.
+     Pivot below the sheet so the gap opens with it on both layouts. */
+  :is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
+    .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-lakes {
+    --hinge: center calc(100% + var(--j-scene) * var(--j-panel-gap));
+    --dock: 0 0;
+    --fold: 0.94 0;
+    --wait: 435ms;
+    --j-open: 490ms;
+    --j-close: 325ms;
+    clip-path: none;
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --hinge: center 101.5%;
+      --wait: 390ms;
+      --j-open: 440ms;
     }
   }
 
@@ -191,14 +253,6 @@
     from {
       outline: 2px solid var(--j-orange);
       outline-offset: -2px;
-    }
-  }
-  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-    .j-stack .j-work {
-      --dock: 0 -20%;
-      --fold: 0.78 0.62;
-      --hinge: center top;
-      --shut: inset(0 8% 100% round 14px);
     }
   }
 }

@@ -127,8 +127,9 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
 }
 
 /** All positions are version intervals, not a calendar or a publication forecast. */
-export function VisionRoadmap({ milestones, projects }: {
+export function VisionRoadmap({ milestones, projects, visible = true }: {
   milestones: PublicVisionMilestone[]; projects: PublicVisionProject[];
+  visible?: boolean;
 }) {
   const root = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -295,7 +296,7 @@ export function VisionRoadmap({ milestones, projects }: {
 
   useEffect(() => {
     const element = scroll.current;
-    if (!element) return;
+    if (!visible || !element) return;
     const measure = () => {
       const max = Math.max(0, Math.round(element.scrollWidth - element.clientWidth));
       setOverflow({ max, value: clamp(Math.round(element.scrollLeft), 0, max),
@@ -312,9 +313,13 @@ export function VisionRoadmap({ milestones, projects }: {
       element.removeEventListener('scroll', measure);
       window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [visible]);
 
   useEffect(() => {
+    if (!visible) {
+      if (active.current) dismiss();
+      return;
+    }
     const contains = (element: HTMLElement | null | undefined, target: EventTarget | null) =>
       target instanceof Node && !!element?.contains(target);
     const outside = (event: globalThis.PointerEvent) => {
@@ -358,7 +363,7 @@ export function VisionRoadmap({ milestones, projects }: {
     };
     // Event handlers operate on live refs, not render-time state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [visible]);
 
   const bindings = (target: Target) => ({
     'aria-expanded': !!open && keyFor(open.target) === keyFor(target),

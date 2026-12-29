@@ -69,11 +69,13 @@
   outline: 2px solid var(--j-orange);
   outline-offset: -2px;
 }
-.j-layer-button[aria-selected='true'] span {
+/* Keep the selected tab accessible throughout the request. Its lamp
+   and the edge of the matching plate turn on when the signal lands. */
+.j-stack:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span {
   color: var(--j-accent);
   font-weight: 650;
 }
-.j-layer-button[aria-selected='true'] span::after {
+.j-stack:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span::after {
   box-shadow: 0 0 0 4px #ff7a2e44;
   background: var(--j-orange);
 }
@@ -82,8 +84,8 @@
     box-shadow: 0 0 0 5px #ff7a2e44;
   }
 }
-.j-stack[data-layer='0'] .j-runtime,
-.j-stack[data-layer='1'] .j-agent {
+.j-stack[data-layer='0']:has(.j-cable:not([data-routing])) .j-runtime,
+.j-stack[data-layer='1']:has(.j-cable:not([data-routing])) .j-agent {
   outline: 2px solid var(--j-orange);
 }
 .j-stack[data-layer] .j-work {
@@ -328,9 +330,6 @@
   .j-layer-button[aria-selected='true'] span {
     translate: 1px 0;
   }
-  .j-layer-list:focus-within {
-    animation: none;
-  }
   .j-stack[data-withdraw='true'] .j-layer-card > :is(.j-layer-title, .j-layer-media) {
     translate: 0 -8px;
     clip-path: inset(-10px -10px 100% -10px);
@@ -362,12 +361,27 @@
       clip-path: inset(0 round 6px);
     }
   }
-  .j-illustration .j-layer-list {
-    animation: j-layer-open 0.54s var(--j-rise) 0.5s backwards;
+  /* The Timeline label leads. Let its neighbours follow their cards
+     out from the centre. Keyboard focus can expose any label at once. */
+  .j-layer-button {
+    --tag-delay: 810ms;
+    &:nth-child(2), &:nth-child(4) { --tag-delay: 715ms; }
+    &:nth-child(3) { --tag-delay: 620ms; }
+    @container style(--j-reopen: ready) {
+      --tag-delay: 0ms;
+    }
+    .j-layer-list:not(:focus-within) & span {
+      transition:
+        translate 150ms ease-in,
+        clip-path 315ms var(--j-rise) var(--tag-delay);
+      @starting-style {
+        clip-path: inset(-12px -10px -12px 110%);
+      }
+    }
   }
-  .j-illustration[data-leaving='true'] .j-layer-list {
-    transition: clip-path 0.22s;
-    clip-path: inset(0 100% 0 0);
+  .j-illustration[data-leaving='true'] .j-layer-list .j-layer-button span {
+    transition: clip-path 175ms ease-in;
+    clip-path: inset(-12px -10px -12px 110%);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -398,8 +412,10 @@
     }
   }
 }
-.astrid-public-site[data-journey-scene='extend'][data-journey-step='4'] .astrid-player-surface,
-.astrid-public-site[data-journey-scene='extend'][data-journey-step='2'] .astrid-timeline-surface {
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='4'] .j-cable:not([data-routing]))
+  .astrid-player-surface,
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='2'] .j-cable:not([data-routing]))
+  .astrid-timeline-surface {
   outline: 3px solid var(--j-orange);
 }
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {

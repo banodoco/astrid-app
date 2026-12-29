@@ -194,9 +194,13 @@ export function replayOffsetHours(elapsed: number): number {
   return 24 * distance;
 }
 
-function effectiveHours(settings: PublicAstridSkySettings, date: Date, location: PublicAstridLocation, replayOffset: number): number {
-  const base = settings.hours ?? zonedHours(date, location.timeZone);
-  return wrapHours(base + replayOffset);
+function skyCalendar(settings: PublicAstridSkySettings, now: number) {
+  const date = skyDate(settings, now);
+  const location = skyLocation(settings, date);
+  return {
+    now, place: settings.location, dayOffset: settings.dayOffset, date, location,
+    times: sunTimes(date, location), phase: moonPhaseFor(date), hour: zonedHours(date, location.timeZone),
+  };
 }
 
 /** Pure scene derivation: settings, clock, cloud anchor, and replay are the only inputs. */
@@ -205,12 +209,11 @@ export function derivePublicAstridSkyScene(
   now: number,
   cloudHours: number,
   replay: PublicAstridSkyReplay | null,
+  calendar = skyCalendar(settings, now),
 ): Omit<PublicAstridSkySceneSnapshot, 'settings' | 'replay' | 'journeyFocus' | 'reveal' | 'tick' | 'parallaxX' | 'parallaxY' | 'visible' | 'reducedMotion' | 'phone'> {
-  const date = skyDate(settings, now);
-  const location = skyLocation(settings, date);
+  const { date, location, times, phase } = calendar;
   const replayOffset = replay ? replayOffsetHours(replay.elapsed) : 0;
-  const hours = effectiveHours(settings, date, location, replayOffset);
-  const times = sunTimes(date, location);
+  const hours = wrapHours((settings.hours ?? calendar.hour) + replayOffset);
   const state = skyState(hours, times);
   const darkness = state.night;
   return {
@@ -218,7 +221,7 @@ export function derivePublicAstridSkyScene(
     date,
     location,
     times,
-    phase: moonPhaseFor(date),
+    phase,
     hours,
     cloudHours: settings.hours === null && settings.location === null ? wrapHours(cloudHours + replayOffset) : hours,
     replayOffset,
@@ -316,7 +319,8 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
   const listeners = new Set<() => void>();
   const parallaxListeners = new Set<() => void>();
   const controlListeners = new Set<() => void>();
-  const initial = derivePublicAstridSkyScene(settings, now(), cloudHours, replay);
+  let calendar = skyCalendar(settings, now());
+  const initial = derivePublicAstridSkyScene(settings, calendar.now, cloudHours, replay, calendar);
   let snapshot: PublicAstridSkySceneSnapshot = {
     settings,
     ...initial,
@@ -342,7 +346,11 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
 
   const emit = (controlsChanged: boolean, rasterChanged = true, releasing = false) => {
     if (destroyed) return;
-    const scene = derivePublicAstridSkyScene(settings, snapshot.now, cloudHours, replay);
+    // Scrubbing and replay move the hour, leaving today's ephemeris intact.
+    if (snapshot.now !== calendar.now || settings.location !== calendar.place || settings.dayOffset !== calendar.dayOffset) {
+      calendar = skyCalendar(settings, snapshot.now);
+    }
+    const scene = derivePublicAstridSkyScene(settings, snapshot.now, cloudHours, replay, calendar);
     snapshot = {
       settings,
       ...scene,
@@ -356,6 +364,9 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
       reducedMotion: environment.reducedMotion,
       phone: environment.phone,
     };
+    // Both replay and the visitor's clock can cross twilight without
+    // changing the settings or the page's visibility.
+    syncTwinkle();
     // While a dusk wash waits for its old image, the page keeps its old palette; the wash commits the latest.
     if (!washing) {
       // The sky's own clock crossing mid-twilight washes the page into its new palette; a replay, a chosen
@@ -476,8 +487,9 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     snapshot = { ...snapshot, now: now() };
     emit(true);
   };
-  const syncTwinkle = () => {
-    const active = mounted && environment.visible && !environment.reducedMotion && !environment.phone && settings.enabled;
+  function syncTwinkle() {
+    const active = mounted && environment.visible && !environment.reducedMotion && !environment.phone &&
+      settings.enabled && snapshot.state.stars > 0;
     if (active && ambientTimer === null) {
       ambientTimer = window.setInterval(() => {
         tick += 1;
@@ -487,7 +499,7 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
       window.clearInterval(ambientTimer);
       ambientTimer = null;
     }
-  };
+  }
   const mount = () => {
     if (mounted) return;
     // React StrictMode intentionally exercises setup → cleanup → setup. The
@@ -500,7 +512,6 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(onClock, CLOCK_TICK_MS);
-    syncTwinkle();
     emit(true);
     startReveal();
   };
@@ -540,7 +551,6 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
     const changed = next.visible !== environment.visible || next.reducedMotion !== environment.reducedMotion || next.phone !== environment.phone;
     environment = next;
     if (!changed) return;
-    syncTwinkle();
     visibilityOperation += 1;
     if (!next.visible || next.reducedMotion) {
       stopReplay(false);
@@ -563,7 +573,6 @@ export function createPublicAstridSkySession(options: PublicAstridSkySessionOpti
   };
   const setSettings = (next: PublicAstridSkySettings) => {
     settings = cloneSettings(next);
-    syncTwinkle();
     emit(true);
   };
   const patchSettings = (patch: Partial<PublicAstridSkySettings>) => setSettings({ ...settings, ...patch });

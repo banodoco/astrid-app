@@ -21,13 +21,9 @@ export function manualVendorChunk(id: string): string | undefined {
     return undefined;
   }
 
-  if (
-    id.includes("@base-ui-components")
-    || id.includes("/react/")
-    || id.includes("react-dom")
-    || id.includes("react-reconciler")
-    || id.includes("scheduler")
-  ) {
+  // The public pages preload React. A substring match on /react/ also
+  // bundled @base-ui/react and the editor's renderer into that first load.
+  if (/(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(id)) {
     return "vendor-react";
   }
 

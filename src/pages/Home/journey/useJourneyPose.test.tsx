@@ -2,7 +2,7 @@
 import { act, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { GENERATE, EDIT, type Section } from './JourneyContext';
+import { GENERATE, EDIT, EXTEND, type Section } from './JourneyContext';
 import { generationTrackHeights, useJourneyPose } from './useJourneyPose';
 
 const originalObserver = window.ResizeObserver;
@@ -18,7 +18,9 @@ function Editor({ chapter }: { chapter: Section }) {
   const height = useJourneyPose(grid, chapter, true);
   return (
     <main ref={grid}>
-      <div className="j-stage" />
+      <div className="j-stage">
+        <div className="j-illustration" />
+      </div>
       <div className="astrid-editor-surfaces">
         <div className="astrid-surface astrid-timeline-surface" data-row={height} data-picture={chapter === GENERATE ? generationTrackHeights.V1 : height} />
       </div>
@@ -26,9 +28,7 @@ function Editor({ chapter }: { chapter: Section }) {
   );
 }
 
-it('fits changed rows in the same commit and suppresses transitions on late measurements', () => {
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
-  vi.stubGlobal('innerWidth', 844);
+function observeSize() {
   let measure: () => void;
   window.ResizeObserver = class implements ResizeObserver {
     constructor(read: ResizeObserverCallback) {
@@ -38,6 +38,54 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
     unobserve() {}
     disconnect() {}
   };
+  return () => measure();
+}
+
+it.each([
+  { viewport: 1440, width: 952, height: 620, stackWidth: 86.4, stackHeight: 100 },
+  { viewport: 390, width: 390, height: 545, stackWidth: 100, stackHeight: 58 },
+  { viewport: 1024, width: 670, height: 382, stackWidth: 53, stackHeight: 100 },
+])('aligns the folded cards with the film in both directions at $viewport px', (layout) => {
+  const { viewport, width, height, stackWidth, stackHeight } = layout;
+  vi.stubGlobal('innerWidth', viewport);
+  const measure = observeSize();
+  const page = render(<Editor chapter={EDIT} />);
+  const stage = page.container.querySelector<HTMLElement>('.j-stage')!;
+  const layer = stage.querySelector<HTMLElement>('.j-illustration')!;
+  const strip = page.container.querySelector<HTMLElement>('.astrid-surface')!;
+  layer.style.setProperty('--j-stack-width', stackWidth + '%');
+  layer.style.setProperty('--j-stack-height', stackHeight + '%');
+  Object.defineProperties(stage, { offsetWidth: { value: width }, offsetHeight: { value: height } });
+  Object.defineProperties(strip, { offsetWidth: { value: width }, offsetHeight: { value: 180 } });
+  act(() => measure());
+
+  const center = () => {
+    const pose = strip.style.getPropertyValue('--j-pose');
+    const [, x, y, pitch, sy] = pose.match(
+      /translate3d\(([^,]+)px,([^,]+)px,0\).*rotateX\(([^)]+)deg\).*scale\([^,]+,([^)]+)\)/,
+    )!;
+    // The phone's film pivots from its top edge.
+    const projection = viewport <= 640 ? Number(sy) * Math.cos((Number(pitch) * Math.PI) / 180) : 1;
+    return { x: Number(x) + width / 2, y: Number(y) + projection * strip.offsetHeight / 2 };
+  };
+  const shift = (axis: string) => parseFloat(stage.style.getPropertyValue('--j-fan-' + axis));
+  const edit = center();
+  const row = strip.dataset.row;
+  const folded = { x: shift('x'), y: shift('y') };
+  page.rerender(<Editor chapter={EXTEND} />);
+  const stack = center();
+  expect(strip.dataset.row).toBe(row);
+  expect(stack.x + folded.x).toBeCloseTo(edit.x);
+  expect(stack.y + folded.y).toBeCloseTo(edit.y);
+  expect(shift('x')).toBeCloseTo(folded.x);
+  expect(shift('y')).toBeCloseTo(folded.y);
+  page.unmount();
+});
+
+it('fits changed rows in the same commit and suppresses transitions on late measurements', () => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  vi.stubGlobal('innerWidth', 844);
+  const measure = observeSize();
   const page = render(<Editor chapter={EDIT} />);
   const host = page.getByRole('main');
   const stage = host.querySelector<HTMLElement>('.j-stage')!;

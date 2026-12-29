@@ -77,9 +77,16 @@
     }
   }
 
-  .astrid-public-site[data-journey-scene='extend'][data-journey-step='3'] .astrid-inspector-panel-frame {
+  .astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='3'] .j-cable:not([data-routing]))
+    .astrid-inspector-panel-frame {
     outline: 2px solid var(--j-orange);
     outline-offset: -2px;
+  }
+}
+@media (max-width: 640px) {
+  .astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='3'] .j-cable:not([data-routing]))
+    .astrid-surface.astrid-inspector-surface {
+    outline: 3px solid var(--j-orange);
   }
 }
 /* Counter the temporary vertical stretch while the tall inspector

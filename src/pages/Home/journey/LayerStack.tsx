@@ -112,6 +112,10 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   const { icon: Icon, tool, result, source } = layers[n];
   const desktop = !usePocketLayout();
   const lead = useLayerLead(d);
+  // Don't build a hidden mountain scene for every Runtime visitor.
+  // Once opened, keep this same SVG and renderer for repeat selections.
+  const [visitedWorld, rememberWorld] = useState(n === 3);
+  if (n === 3 && !visitedWorld) rememberWorld(true);
   const [surfaces, setSurfaces] = useState<{
     preview: Element | null;
     tabs: Element | null;
@@ -143,15 +147,18 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   const runtime = n === 0 && !d.reduced;
   const pinned = runtime && !live && !leaving && !withdrawing;
   const intro = desktop && live ? lead : 0;
+  // The phone's short examples already show the request on the tool.
+  // A direct selection skips the draft and starts its wire immediately.
+  const brief = !desktop && n !== 0;
+  const connect = !live ? 0 : brief ? 460 : lead + layerTiming.connect;
   const receive = n === 0
     ? intro + runtimeTiming.receive
     : desktop ? lead + layerTiming.receive : pocketResultAt[n] - layerTiming.withdraw;
-  // The preview and inspector live outside the stack. Give both the
-  // same instant as the socket, just before the chat confirms the change.
+  // Confirm the job down the same cable that selected the layer.
   const arrival = receive - 100;
   const cue = n + '-' + take;
   const timing = {
-    '--j-connect': lead + layerTiming.connect + 'ms',
+    '--j-connect': connect + 'ms',
     '--j-load': lead + layerTiming.load + 'ms',
     '--j-reveal': lead + layerTiming.reveal + 'ms',
     '--j-receive': receive + 'ms',
@@ -167,6 +174,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
       style={timing}
       className="j-stack"
       data-layer={n}
+      data-brief={brief || undefined}
       data-withdraw={withdrawing}
       data-runtime={runtime ? (pinned ? 'repeat' : 'once') : undefined}
     >
@@ -215,7 +223,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
           </div>
           <div className="j-layer-media" aria-hidden="true">
             <div className="j-layer-view" hidden={n !== 3}>
-              <StructureView active={active && n === 3} />
+              {visitedWorld && <StructureView active={active && n === 3} />}
             </div>
             {n !== 3 && (
               <div key={n + '-' + take} className="j-layer-scene">
@@ -243,7 +251,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
                 )}
               </div>
             )}
-            {desktop && live && n > 1 && (
+            {desktop && live && n > 2 && (
               <div className="j-layer-loading" key={'load' + cue}>
                 <span />
                 <span />
@@ -279,9 +287,14 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
           </span>,
           surfaces.tabs,
         )}
-      {!leaving && (
-        <LayerSignal key={cue} index={n} settled={d.settled} desktop={desktop} direct={!live && active} />
-      )}
+      <LayerSignal
+        key={cue + '-' + d.reduced}
+        index={n}
+        settled={d.settled}
+        live={live}
+        direct={!live && active}
+        leaving={leaving}
+      />
     </div>
   );
 }

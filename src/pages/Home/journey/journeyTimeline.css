@@ -197,34 +197,63 @@
   }
 }
 
-/* In the layer stack the timeline contains exactly two tracks. Give
-   the picture and sound their own full rows, even at the steepest angle.
-   The time ruler and clip captions return with the close-up. */
+/* Keep the same native plate throughout the tilt. The live canvas
+   eases its 30px ruler through the top edge and fills the margin with
+   the original tracks. An interrupted move keeps the very same crop. */
+.astrid-public-site[data-journey]:not([data-journey='1'])
+  .astrid-timeline-surface [data-editor-tour='timeline'] {
+  transform-origin: center top;
+}
 .astrid-public-site[data-journey-scene='extend']
   .astrid-timeline-surface:has([data-timeline-scene='extend']) {
-  min-height: calc(2 * var(--j-row-height, 52px) + 8px);
-  max-height: calc(2 * var(--j-row-height, 52px) + 8px);
+  [data-editor-tour='timeline'] {
+    transform: scaleY(var(--j-lane-fit, 1)) translateY(-30px);
+  }
   [data-testid='timeline-playhead'],
   .clip-action > *,
   .timeline-scroll .truncate {
     visibility: hidden;
   }
-  [data-testid='timeline-ruler'] {
-    display: none;
-  }
-  .timeline-scroll [data-track-label] {
-    justify-content: center;
-  }
-  .timeline-scroll [data-track-label] > .truncate {
-    display: none;
-  }
-  .timeline-scroll [data-track-label] svg {
-    width: 22px;
-    height: 22px;
+  .timeline-scroll [data-track-label] > span:first-child {
+    scale: 1.4 calc(1.4 / clamp(0.55, var(--j-strip-fit, 1) * var(--j-lane-fit, 1), 2.2));
+    @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+      translate: calc(var(--label-width) / 2 - 16px) 0;
+    }
   }
   [data-action-id|='lake']::after {
-    content: '';
+    color: transparent;
+    text-shadow: none;
     background-image: var(--j-shot), var(--j-lake-preview);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-landing-grid:not([data-journey-refit]):has(.j-stage[data-fan]) .astrid-timeline-surface {
+    [data-editor-tour='timeline'] {
+      transition: transform 445ms var(--j-ease) 215ms;
+    }
+    [data-testid='timeline-playhead'],
+    .clip-action > *,
+    .timeline-scroll .truncate {
+      transition: visibility 0s 365ms;
+    }
+    [data-track-label] > span:first-child {
+      transition:
+        translate 325ms var(--j-ease) 320ms,
+        scale 850ms var(--j-ease);
+    }
+    [data-action-id|='lake']::after {
+      transition:
+        color 0s 365ms,
+        text-shadow 0s 365ms,
+        background-image 0s 365ms;
+      transition-behavior: allow-discrete;
+    }
+    [data-action-id='music']::before,
+    [data-action-id='music']::after {
+      transition:
+        scale 445ms var(--j-ease) 215ms,
+        visibility 0s 365ms;
+    }
   }
 }
 
@@ -238,7 +267,7 @@
   visibility: hidden;
 }
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-  .astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
+  .astrid-public-site[data-journey]:not([data-journey='1'])
     .astrid-timeline-surface {
     .timeline-scroll [data-track-label] {
       justify-content: center;
@@ -252,12 +281,12 @@
 }
 /* The strip stretches to fit the scene. Keep type and icons in their
    natural proportions while the header itself occupies the entire row. */
-.astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
+.astrid-public-site[data-journey]:not([data-journey='1'])
   .astrid-timeline-surface [data-track-label] > * {
   scale: 1 calc(1 / clamp(0.55, var(--j-strip-fit, 1), 2.2));
 }
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
-  .astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
+  .astrid-public-site[data-journey]:not([data-journey='1'])
     .astrid-timeline-surface [data-track-label] {
     font-size: 13px;
     & svg { width: 16px; height: 16px; }

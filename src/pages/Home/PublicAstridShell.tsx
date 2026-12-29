@@ -49,7 +49,6 @@ const AUDIENCE_CHOICES = [
 const EDITOR_RELOAD_PENDING_KEY = 'astrid-public-editor-reload-pending';
 /** Bound the wait for the inspector and timeline. The film can decode independently. */
 const EDITOR_REVEAL_TIMEOUT_MS = 2_500;
-const EDITOR_LOADER_RETIRE_TIMEOUT_MS = 850;
 
 async function loadSplitEditor() {
   const [module, example] = await Promise.all([
@@ -215,12 +214,10 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     () => lazy(loadPublicAstridMountedEditor),
   );
   const [conversationReady, setConversationReady] = useState(false);
-  const [editorRevealed, setEditorRevealed] = useState(false);
-  // The loading runner unmounts once the editor has faded in, so nothing keeps animating unseen.
-  const [loaderRetired, setLoaderRetired] = useState(false);
   const initialReadiness = useRef(createPublicAstridReadiness(0)).current;
   const readinessRef = useRef<PublicAstridReadiness>(initialReadiness);
   const [readiness, setReadiness] = useState(initialReadiness);
+  const editorRevealed = readiness.phase === 'presenting' || readiness.phase === 'settled';
   const [routeStatusMessage, setRouteStatusMessage] = useState('');
   // The page's colours follow the same scene snapshot as the sky renderer, including twilight boundaries.
   const mainRef = useRef<HTMLElement>(null);
@@ -295,7 +292,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   }, [editorRevealed]);
   // The hero entrance gets one turn. Reapplying it on the return trip
   // hides the travelling panels and snaps them back to their home boxes.
-  const directEntry = atHero && directEntryAudience === state.audience;
+  const directEntry = atHero && directEntryAudience === state.audience && !prefersReducedMotion;
   useLayoutEffect(() => {
     if (!directEntry) setDirectEntryAudience(null);
   }, [directEntry]);
@@ -514,7 +511,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
 
   useEffect(() => {
     const stage = editorStageRef.current;
-    if (!visualActive || !readiness.moduleReady || readiness.phase === 'error' || !stage) return undefined;
+    if (!visualActive || journeyReady || !readiness.moduleReady || readiness.phase === 'error' || !stage) return undefined;
     const attempt = readiness.attempt;
     const revealTimer = window.setTimeout(() => {
       if (!visualActiveRef.current || editorAttemptRef.current !== attempt) return;
@@ -523,7 +520,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       if (!current.timelineReady) applyReadinessEvent({type: 'timeline-fallback', attempt});
     }, EDITOR_REVEAL_TIMEOUT_MS);
     return () => window.clearTimeout(revealTimer);
-  }, [applyReadinessEvent, readiness.attempt, readiness.moduleReady, readiness.phase, visualActive]);
+  }, [applyReadinessEvent, journeyReady, readiness.attempt, readiness.moduleReady, readiness.phase, visualActive]);
 
   useEffect(() => {
     if (!visualActive || readiness.phase !== 'usable') return undefined;
@@ -531,25 +528,20 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     // with the editor, rather than showing a short loading card that expands after first paint.
     if (state.audience === 'agent' && !conversationReady) return undefined;
     const attempt = readiness.attempt;
-    if (applyReadinessEvent({type: 'present', attempt})) setEditorRevealed(true);
+    applyReadinessEvent({type: 'present', attempt});
     return undefined;
   }, [applyReadinessEvent, readiness.attempt, readiness.phase, visualActive, state.audience, conversationReady]);
 
-  const retireEditorLoader = useCallback((attempt: number) => {
-    if (!visualActiveRef.current || editorAttemptRef.current !== attempt || readinessRef.current.phase !== 'presenting') return;
-    setLoaderRetired(true);
-    applyReadinessEvent({type: 'settled', attempt});
-  }, [applyReadinessEvent]);
+  // The loader and the working editor trade places in the same commit.
+  // Readiness no longer depends on a decorative transition ending.
+  useEffect(() => {
+    if (visualActive && readiness.phase === 'presenting') {
+      applyReadinessEvent({type: 'settled', attempt: readiness.attempt});
+    }
+  }, [applyReadinessEvent, readiness.attempt, readiness.phase, visualActive]);
 
   useEffect(() => {
-    if (!visualActive || readiness.phase !== 'presenting' || loaderRetired) return undefined;
-    const attempt = readiness.attempt;
-    const timeout = window.setTimeout(() => retireEditorLoader(attempt), EDITOR_LOADER_RETIRE_TIMEOUT_MS);
-    return () => window.clearTimeout(timeout);
-  }, [loaderRetired, readiness.attempt, readiness.phase, retireEditorLoader, visualActive]);
-
-  useEffect(() => {
-    if (!visualActive || readiness.phase === 'error' || !readiness.moduleReady) return undefined;
+    if (!visualActive || journeyReady || readiness.phase === 'error' || !readiness.moduleReady) return undefined;
     const stage = editorStageRef.current;
     if (!stage) return undefined;
     const checkSurfaceFallbacks = () => {
@@ -567,7 +559,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     observer?.observe(stage, {childList: true, subtree: true});
     checkSurfaceFallbacks();
     return () => observer?.disconnect();
-  }, [applyReadinessEvent, readiness.moduleReady, readiness.phase, visualActive]);
+  }, [applyReadinessEvent, journeyReady, readiness.moduleReady, readiness.phase, visualActive]);
 
   const onEditorChunkFailure = useCallback((attempt: number, error: Error) => {
     if (!editorShellMountedRef.current || attempt !== editorAttemptRef.current) return;
@@ -576,8 +568,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     setEditorReloadFollowup(followedReload);
     editorLoadStatusRef.current = 'failed';
     setEditorLoadStatus('failed');
-    setEditorRevealed(false);
-    setLoaderRetired(false);
     applyReadinessEvent({type: 'error', attempt, message: error.message}, true);
   }, [applyReadinessEvent]);
 
@@ -614,8 +604,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
     editorLoadStatusRef.current = 'loading';
     setEditorRetryCount((count) => count + 1);
     setEditorLoadStatus('loading');
-    setEditorRevealed(false);
-    setLoaderRetired(false);
     setConversationReady(false);
     setEditorAttempt(nextAttempt);
     setLazyPublicAstridMountedEditor(() => lazy(() => loadPublicAstridMountedEditor(nextAttempt)));
@@ -709,6 +697,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   };
   const onStageClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof Element)) return;
+    // Touch browsers can open a disclosure without first focusing it.
+    // Its hit area is live even before its scheduled beat.
+    if (directEntry && event.target.closest('.astrid-callout-toggle')) {
+      setDirectEntryAudience(null);
+      return;
+    }
     returnToAppFromStage(event.clientX, event.clientY, event.target, event.currentTarget);
   };
   const returnToAppFromStageRef = useRef(returnToAppFromStage);
@@ -867,6 +861,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             aria-label={`${ACTIVE_PUBLIC_ASTRID_EXAMPLE_METADATA.title} editor preview`}
             tabIndex={-1}
             onClick={onStageClick}
+            onFocusCapture={(event) => {
+              // Keyboard navigation takes precedence over the initial stagger.
+              if (directEntry && event.target.closest('.astrid-callout') && event.target.matches(':focus-visible')) {
+                setDirectEntryAudience(null);
+              }
+            }}
             onKeyDown={(event) => {
               if (!atHero || !agentView || event.key !== 'Escape' || event.defaultPrevented) return;
               if (event.currentTarget.querySelector('.astrid-callout[data-open="true"]')) return;
@@ -882,23 +882,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               if (atHero && event.propertyName === 'scale') page.removeAttribute('data-journey-fold');
             }}
           >
-            <div
-              className="astrid-editor-loading"
-              data-audience={state.audience}
-              role="status"
-              aria-hidden={editorRevealed}
-              data-hidden={editorRevealed || editorLoadStatus === 'failed' || editorLoadStatus === 'loading'}
-              onTransitionEnd={(event) => {
-                if (event.target === event.currentTarget && event.propertyName === 'opacity') {
-                  retireEditorLoader(editorAttempt);
-                }
-              }}
-            >
-              {!loaderRetired && visualActive && atHero && (
-                <MinkCircle reducedMotion={prefersReducedMotion} />
-              )}
-              <span className="astrid-visually-hidden">Loading the shared editor, preview and timeline…</span>
-            </div>
+            {!editorRevealed && editorLoadStatus !== 'failed' && editorLoadStatus !== 'loading' && (
+              <div className="astrid-editor-loading" data-audience={state.audience} role="status">
+                {visualActive && atHero && <MinkCircle reducedMotion={prefersReducedMotion} />}
+                <span className="astrid-visually-hidden">Loading the shared editor, preview and timeline…</span>
+              </div>
+            )}
             <EditorChunkBoundary
               attempt={editorAttempt}
               onChunkFailure={onEditorChunkFailure}
@@ -987,6 +976,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 className="astrid-agent-launcher"
                 type="button"
                 data-astrid-agent-launcher
+                data-returning={motionClockRef.current?.from.audience === 'agent' || undefined}
                 aria-label="Open Agent"
                 aria-description={unreadLabel(count)}
                 title="Open Agent conversation"

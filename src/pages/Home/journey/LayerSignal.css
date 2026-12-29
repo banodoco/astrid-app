@@ -13,8 +13,10 @@
   stroke-linecap: round;
   filter: drop-shadow(0 1px 1px #fff3d8);
 }
-.j-cable:not([data-positioned]),
-.j-cable:not([data-incoming]) .j-incoming,
+.j-cable:not([data-positioned]) .j-outgoing,
+.j-cable:not([data-incoming]) .j-incoming {
+  opacity: 0;
+}
 .j-cable-pulse,
 .j-layer-progress,
 .j-tool-original {
@@ -35,6 +37,9 @@
   stroke: #fff8e9;
   stroke-width: 2;
 }
+.j-cable[data-return] .j-incoming {
+  visibility: hidden;
+}
 
 /* Start the real timeline scan only once the signal has arrived. */
 .astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='2']) {
@@ -46,30 +51,152 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* The wire, the hinge and the outgoing socket share a single clock.
+     The display frame never scales, so measuring it won't move the wire. */
+  .j-stack {
+    --approach: 310ms;
+    --unfold: 505ms;
+    --flight: 455ms;
+    --contact: calc(var(--j-connect) + var(--approach));
+    --launch: calc(var(--contact) + var(--unfold) - 30ms);
+    --arrival: calc(var(--launch) + var(--flight));
+    &[data-brief] {
+      --approach: 210ms;
+      --unfold: 310ms;
+      --flight: 290ms;
+    }
+    &:has(.j-cable[data-direct='true']) {
+      --approach: 115ms;
+      --unfold: 215ms;
+      --flight: 225ms;
+    }
+  }
+  .j-stack .j-layer-card {
+    transform-origin: inherit;
+    transition:
+      scale 400ms var(--j-rise),
+      rotate 400ms var(--j-rise);
+  }
+  /* The exit runs independently of the fold above. A quick reversal
+     can return the same sheet without replaying the original request. */
+  .j-illustration[data-leaving='true'] .j-stack .j-layer-card {
+    scale: 0;
+    rotate: x -63deg;
+    transition:
+      scale 360ms var(--j-ease) 95ms,
+      rotate 315ms ease-in 85ms;
+  }
+  .j-cable path:first-child {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 240ms ease-out;
+  }
+  .j-illustration[data-leaving='true'] .j-cable {
+    path:first-child {
+      stroke-dashoffset: 1;
+      transition: stroke-dashoffset 175ms ease-in;
+    }
+    .j-incoming path:first-child {
+      transition-delay: 380ms;
+    }
+    .j-outgoing :is(circle, polyline, .j-cable-pulse) {
+      opacity: 0;
+    }
+    .j-incoming {
+      opacity: 0;
+      transition: opacity 65ms linear 465ms;
+    }
+  }
+  [data-live='true'] .j-stack[data-withdraw='false'] .j-layer-card,
+  .j-stack[data-withdraw='false']:has(.j-cable[data-direct='true']) .j-layer-card {
+    animation: j-unfold-example var(--unfold) linear var(--contact) backwards;
+  }
+  @keyframes j-unfold-example {
+    0% {
+      transform: perspective(860px) rotateX(-69deg) scale(0);
+      animation-timing-function: cubic-bezier(0.25, 0.6, 0.34, 1);
+    }
+    29% {
+      transform: perspective(860px) rotateX(-49deg) scale(0.79, 0.13);
+      box-shadow:
+        inset 0 0 0 5px #ff8e43,
+        0 1px 14px #ff792b6b;
+      animation-timing-function: cubic-bezier(0.32, 0.1, 0.18, 1);
+    }
+    79% {
+      transform: perspective(860px) rotateX(2deg) scale(1, 1.012);
+      box-shadow:
+        inset 0 0 0 1px #ff8e4370,
+        var(--j-shadow);
+      animation-timing-function: ease-in-out;
+    }
+    100% {
+      transform: perspective(860px) rotateX(0) scale(1);
+    }
+  }
+  [data-live='true'] .j-stack[data-withdraw='true'] .j-layer-card {
+    transform-origin: inherit;
+    animation: j-fold-example 150ms ease-in forwards;
+  }
+  @keyframes j-fold-example {
+    to {
+      transform: perspective(860px) rotateX(-56deg) scale(0);
+    }
+  }
   .j-stack[data-withdraw='true'] .j-cable {
     transition: opacity 115ms ease-in;
     opacity: 0;
   }
-  /* Carry a single point of light from the work card into the socket.
-     Manually chosen examples have already skipped the typing and work. */
+  /* A second pulse follows the same live cable when the work finishes. */
   [data-live='true'] .j-cable,
   .j-cable[data-direct='true'] {
-    --arrival: var(--j-arrival);
-    --flight: 490ms;
-    &[data-direct='true'] {
-      --arrival: 385ms;
-      --flight: 270ms;
+    .j-incoming {
+      visibility: visible;
     }
-    --launch: calc(var(--arrival) - var(--flight));
-    .j-outgoing path {
-      stroke-dasharray: 1;
+    .j-incoming path:first-child {
+      animation: j-plug-in var(--approach) ease-in-out var(--j-connect) backwards;
+    }
+    .j-incoming .j-cable-pulse {
+      animation: j-carry-result var(--approach) ease-in-out var(--j-connect);
+    }
+    .j-incoming polyline {
+      animation: j-plug-mark 140ms ease calc(var(--j-connect) + var(--approach) / 2) backwards;
+    }
+    .j-incoming circle {
+      animation: j-socket 255ms var(--j-rise) calc(var(--j-connect) - 70ms) backwards;
+    }
+    .j-incoming circle:last-of-type {
+      animation-delay: calc(var(--contact) - 30ms);
+    }
+    &[data-return] .j-incoming {
+      animation: j-unplug 1ms step-end calc(var(--contact) + 175ms) forwards;
+      path:first-child {
+        animation:
+          j-plug-in var(--approach) ease-in-out var(--j-connect) backwards,
+          j-gather-line 175ms ease-in var(--contact) forwards;
+      }
+      circle:first-of-type {
+        animation:
+          j-socket 255ms var(--j-rise) calc(var(--j-connect) - 70ms) backwards,
+          j-unplug 1ms step-end var(--contact) forwards;
+      }
+      polyline {
+        animation:
+          j-plug-mark 140ms ease calc(var(--j-connect) + var(--approach) / 2) backwards,
+          j-unplug 1ms step-end calc(var(--contact) + 115ms) forwards;
+      }
+    }
+    .j-outgoing path:first-child {
       animation: j-plug-in var(--flight) ease-in-out var(--launch) backwards;
     }
+    .j-cable-pulse {
+      stroke: #ff8a2c;
+      stroke-width: 7;
+      stroke-dasharray: 0.003 1;
+      filter: drop-shadow(0 0 3px #ff6d13);
+    }
     .j-outgoing .j-cable-pulse {
-      stroke: #ffac58;
-      stroke-width: 6;
-      stroke-dasharray: 0.005 1;
-      animation: j-carry-result var(--flight) ease-in-out var(--launch) both;
+      animation: j-carry-result var(--flight) ease-in-out var(--launch);
     }
     .j-outgoing polyline {
       animation: j-plug-mark 160ms ease calc(var(--launch) + var(--flight) / 2) backwards;
@@ -78,12 +205,42 @@
       animation: j-socket 295ms var(--j-rise) calc(var(--launch) - 85ms) backwards;
     }
     .j-outgoing circle:last-of-type {
-      animation-delay: calc(var(--arrival) - 55ms);
+      animation: j-light-socket 405ms ease-out calc(var(--arrival) - 35ms) backwards;
+    }
+    &[data-return] .j-outgoing circle:first-of-type {
+      animation-delay: var(--contact);
+    }
+  }
+  [data-live='true'] .j-stack:not([data-brief]) .j-cable .j-outgoing .j-cable-pulse {
+    animation:
+      j-carry-result var(--flight) ease-in-out var(--launch),
+      j-carry-result 355ms ease-in-out calc(var(--j-arrival) - 355ms);
+  }
+  @keyframes j-unplug {
+    to {
+      visibility: hidden;
+    }
+  }
+  @keyframes j-gather-line {
+    to {
+      stroke-dashoffset: -1;
+    }
+  }
+  @keyframes j-light-socket {
+    from {
+      scale: 0;
+    }
+    26% {
+      scale: 1.65;
+      stroke: #ffa34c;
+      stroke-width: 6;
+      fill: #fff3d8;
     }
   }
   @keyframes j-plug-in {
     from {
       stroke-dashoffset: 1;
+      visibility: hidden;
     }
   }
   @keyframes j-socket {
@@ -166,19 +323,6 @@
       clip-path: inset(0 0 100%);
     }
     [data-live='true'] .j-stack {
-      .j-incoming path {
-        stroke-dasharray: 1;
-        animation: j-plug-in 430ms ease-in-out var(--j-connect) backwards;
-      }
-      .j-incoming polyline {
-        animation: j-plug-mark 160ms ease calc(var(--j-connect) + 165ms) backwards;
-      }
-      .j-incoming circle {
-        animation: j-socket 295ms var(--j-rise) var(--j-connect) backwards;
-      }
-      .j-incoming circle:last-of-type {
-        animation-delay: calc(var(--j-load) - 190ms);
-      }
       .j-layer-loading {
         position: absolute;
         inset: 0;
@@ -282,11 +426,13 @@
 }
 /* Preview stays on lake-01 when the editor opens into layers. The
    orbit then renders above the same framing on the last request. */
-.astrid-public-site[data-journey-scene='extend'] .astrid-player-surface::before {
+.astrid-public-site:is([data-journey-scene='extend'], :has(.j-stage[data-fan]))
+  .astrid-player-surface::before {
   content: '';
   z-index: 3;
 }
-.astrid-public-site[data-journey-scene='extend'] .astrid-player-surface::before,
+.astrid-public-site:is([data-journey-scene='extend'], :has(.j-stage[data-fan]))
+  .astrid-player-surface::before,
 .j-orbit-film {
   position: absolute;
   inset: 0;

@@ -21,30 +21,34 @@ function cable(x: number, y: number, lane: number, endX: number, endY: number) {
 interface SignalProps {
   index: number;
   settled: boolean;
-  desktop: boolean;
+  live: boolean;
   direct: boolean;
+  leaving: boolean;
 }
 
-export function LayerSignal({ index, settled, desktop, direct }: SignalProps) {
+export function LayerSignal({ index, settled, live, direct, leaving }: SignalProps) {
   // A tab selection gets one short handoff. Pausing mid-flight or
   // resuming a selection made while paused mustn't start a second one.
   const [quick] = useState(direct);
+  const [delivered, deliver] = useState(false);
   const root = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
     const svg = root.current;
     const site = svg?.closest('.astrid-public-site');
-    const card = svg?.parentElement?.querySelector('.j-work');
+    const card = svg?.parentElement?.querySelector<HTMLElement>('.j-work');
     const plate = site?.querySelector<HTMLElement>(targets[index]);
     const chat = site?.querySelector<HTMLElement>('.j-messenger');
     if (!svg || !plate || !card || !chat || !site) return;
 
     const inbox = chat.querySelector('.j-chat-frame') || chat;
-    const anchors = [plate, card, inbox, svg];
+    const launcher = chat.querySelector('.j-chat-heading') || inbox;
+    const anchors = [plate, card, inbox, launcher, svg];
     const draw = () => {
       const origin = svg.getBoundingClientRect();
       const p = plate.getBoundingClientRect();
       const out = card.getBoundingClientRect();
-      const frame = inbox.getBoundingClientRect();
+      const open = chat.dataset.open === 'true';
+      const frame = (open ? inbox : launcher).getBoundingClientRect();
       if (!origin.width || !p.width || !out.width) return;
 
       const above = out.bottom <= origin.top;
@@ -56,20 +60,30 @@ export function LayerSignal({ index, settled, desktop, direct }: SignalProps) {
         ? p.right - origin.left - 14
         : p.left - origin.left + (p.width + plate.offsetWidth * m.m11) / 2;
       const y = topLip ? p.top - origin.top : p.top - origin.top + (p.height + plate.offsetWidth * m.m12) / 2;
-      // The request leaves the top of chat, straight into the underside
-      // of the work card. Moving replies cannot pull the line into the log.
-      const sourceY = frame.top - origin.top;
-      const inputY = out.bottom - origin.top;
-      const inputX = out.left - origin.left + out.width / 2;
-      // On phones, take the right gutter around the intervening plates.
-      // Landscape layouts have the same leftward route as desktop.
+      // On phones one socket does both jobs. The request travels up
+      // the gutter from the closed launcher, then returns down the same
+      // rail to the selected plate. Leave an open log clear for reading.
       const workX = (above ? out.right : out.left) - origin.left;
-      const workY = above ? inputY - 20 : out.top - origin.top + out.height * 0.53;
-      const lane = above ? origin.width - 1 : (workX + x) / 2;
-      const open = chat.dataset.open === 'true' && !chat.querySelector('[data-reading-history]');
-      svg.toggleAttribute('data-incoming', desktop && open && sourceY > inputY);
-      svg.toggleAttribute('data-positioned', above ? settled && lane > x : workX > x);
-      const incoming = `M${inputX},${sourceY} V${inputY}`;
+      const workY = out.top - origin.top + (above ? out.height - 22 : out.height * 0.53);
+      const lane = above ? origin.width - 5 : (workX + x) / 2;
+      const sourceY = frame.top - origin.top + (above ? frame.height / 2 : 0);
+      const sourceX = frame.left - origin.left + frame.width * (above ? 1 : 0.5);
+      const inputY = above ? workY : out.bottom - origin.top;
+      const inputX = above
+        ? workX
+        : open
+          ? workX + out.width / 2
+          : Math.max(workX + 22, Math.min(workX + out.width - 22, sourceX));
+      const clear = sourceY > inputY && (!above || !open) && !chat.querySelector('[data-reading-history]');
+      svg.toggleAttribute('data-return', above);
+      svg.toggleAttribute('data-incoming', clear);
+      svg.toggleAttribute('data-positioned', above ? lane > x : workX > x);
+      // Only the inner sheet unfolds. Its layout frame remains the
+      // untransformed reference for both ports throughout the turn.
+      card.style.transformOrigin = `${inputX + origin.left - out.left}px ${inputY + origin.top - out.top}px`;
+      const incoming = above
+        ? cable(sourceX, sourceY, lane, inputX, inputY)
+        : `M${sourceX},${sourceY} L${inputX},${inputY}`;
       const outgoing = cable(workX, workY, lane, x, y);
       for (const path of svg.querySelectorAll('path')) {
         path.setAttribute('d', path.closest('.j-incoming') ? incoming : outgoing);
@@ -77,13 +91,13 @@ export function LayerSignal({ index, settled, desktop, direct }: SignalProps) {
       // Leave both directions legible after the animation, including
       // a paused example or a visitor who prefers reduced motion.
       const [up, across] = svg.querySelectorAll('polyline');
-      up.setAttribute('transform', `translate(${inputX} ${(sourceY + inputY) / 2})`);
+      up.setAttribute('transform', `translate(${above ? lane : inputX} ${(sourceY + inputY) / 2})`);
       up.style.visibility = sourceY - inputY < 20 ? 'hidden' : '';
       const vertical = Math.abs(y - workY) > 12;
       const direction = vertical ? (y > workY ? 180 : 0) : -90;
       across.setAttribute('transform', `translate(${lane} ${(y + workY) / 2}) rotate(${direction})`);
       const places = [
-        [inputX, sourceY - 1],
+        [sourceX, sourceY],
         [inputX, inputY],
         [workX, workY],
         [x, y],
@@ -124,17 +138,24 @@ export function LayerSignal({ index, settled, desktop, direct }: SignalProps) {
       site.removeEventListener('transitionend', onMotionEnd);
       site.removeEventListener('animationend', onMotionEnd);
     };
-  }, [index, settled, desktop]);
+  }, [index, settled]);
   return (
-    <svg className="j-cable" data-direct={quick} aria-hidden="true" ref={root}>
+    <svg
+      className="j-cable"
+      data-direct={quick}
+      data-routing={leaving || (!delivered && (live || quick)) || undefined}
+      aria-hidden="true"
+      ref={root}
+    >
       <g className="j-incoming">
         <path pathLength="1" />
+        <path className="j-cable-pulse" pathLength="1" />
         <polyline points="-4,2 0,-2 4,2" />
         <circle r="4" />
         <circle r="4" />
       </g>
       <g className="j-outgoing">
-        <path pathLength="1" />
+        <path pathLength="1" onAnimationEnd={() => deliver(true)} />
         <path className="j-cable-pulse" pathLength="1" />
         <polyline points="-4,2 0,-2 4,2" />
         <circle r="4" />

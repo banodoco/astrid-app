@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AudioLines, Check, MousePointer2 } from 'lucide-react';
-import { type Countdown, captionDelay, runCountdown } from './journeyMotion';
+import { type Countdown, captionDelay, poseDuration, runCountdown } from './journeyMotion';
 import { LayerStack } from './LayerStack';
 import {
   ARRANGED_SECONDS,
@@ -130,7 +130,7 @@ function EditNotes({ d }: { d: Director }) {
   );
 }
 
-function Edit({ d }: { d: Director }) {
+function Edit({ d, retiring }: { d: Director; retiring: boolean }) {
   const { step } = d;
   return (
     <div className="j-edit" data-edit={step}>
@@ -169,8 +169,14 @@ function Edit({ d }: { d: Director }) {
       </div>
       {/* A reduced-motion deep link can arrive before the editor. Its
           zero-delay settle still waits for the real timeline to mount. */}
-      {d.settled && (
-        <EditActor key={'actor-' + d.take} step={step} reduced={d.reduced || !d.playing} paused={d.paused} />
+      {(d.settled || retiring) && (
+        <EditActor
+          key={'actor-' + d.take}
+          step={step}
+          reduced={d.reduced || !d.playing}
+          paused={d.paused}
+          retiring={retiring}
+        />
       )}
     </div>
   );
@@ -180,9 +186,10 @@ type IllustrationProps = {
   d: Director;
   still: ReturnType<typeof createLakeStills>;
   leaving?: boolean;
+  fan?: boolean;
 };
 
-const Illustration = memo(function Illustration({ d, still, leaving = false }: IllustrationProps) {
+const Illustration = memo(function Illustration({ d, still, leaving = false, fan = false }: IllustrationProps) {
   // Keep the actual panels mounted for the return path, but stop the
   // camera, media and actors as soon as the chapter loses the stage.
   const frame = leaving
@@ -202,7 +209,7 @@ const Illustration = memo(function Illustration({ d, still, leaving = false }: I
         <LayerStack d={frame} leaving={leaving} />
       )}
       {d.section === GENERATE && <LakeTray key={d.take} d={frame} still={still} />}
-      {d.section === EDIT && <Edit d={frame} />}
+      {d.section === EDIT && <Edit d={frame} retiring={fan && leaving && d.settled} />}
     </div>
   );
 });
@@ -228,6 +235,9 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
   const scene = Math.min(4, d.section);
   const inPair = !partner || scene === last?.section || scene === partner.section;
   const outgoing = animate && inPair ? (last?.section === scene ? partner : last) : undefined;
+  const fan =
+    (outgoing?.section === EDIT && scene === EXTEND) ||
+    (outgoing?.section === EXTEND && scene === EDIT);
   const splice =
     outgoing?.section === GENERATE && scene === EDIT
       ? 'edit'
@@ -242,10 +252,10 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
       keepPartner(undefined);
       return;
     }
-    // Keep both illustrations and the carrier keyed through a reversal.
-    // No new gallery or set of prints is needed on the way back.
-    if (splice && !partner) keepPartner(d);
-  }, [animate, d, outgoing, partner, splice]);
+    // Keep both illustrations keyed through a reversal. The prints,
+    // plates and score can turn around wherever the scroll caught them.
+    if ((splice || fan) && !partner) keepPartner(d);
+  }, [animate, d, outgoing, partner, splice, fan]);
   useEffect(() => {
     if (!outgoing) return;
     const timer = window.setTimeout(
@@ -253,13 +263,13 @@ export const JourneyStage = memo(function JourneyStage({ director: d }: { direct
         remember(undefined);
         keepPartner(undefined);
       },
-      splice ? spliceDuration : 720,
+      splice ? spliceDuration : fan ? poseDuration : 720,
     );
     return () => clearTimeout(timer);
-  }, [outgoing, splice]);
+  }, [outgoing, splice, fan]);
   return (
-    <div className="j-stage" aria-hidden={d.section !== EXTEND} data-splice={splice}>
-      {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving />}
+    <div className="j-stage" aria-hidden={d.section !== EXTEND} data-splice={splice} data-fan={fan || undefined}>
+      {outgoing && <Illustration key={outgoing.section} d={outgoing} still={still} leaving fan={fan} />}
       {d.section !== 1 && <Illustration key={scene} d={d} still={still} />}
       {splice && <SourceHandoff key="handoff" editing={splice === 'edit'} />}
     </div>

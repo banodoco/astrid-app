@@ -38,3 +38,38 @@ test('desktop wheel gestures over the App preview move the page and leave zoom t
     expect(allowed).toBe(true);
   }
 });
+
+test('desktop release eases the last few pixels toward a chapter without holding you there', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const centers = await page.locator('.j-story .j-note').evaluateAll(nodes =>
+    nodes.map(node => {
+      const box = node.getBoundingClientRect();
+      return Math.round(scrollY + box.top + (box.height - innerHeight) / 2);
+    }),
+  );
+  expect(centers).toHaveLength(3);
+  const position = () => page.evaluate(() => scrollY);
+  const waitForPosition = (y: number) => expect.poll(async () => Math.abs(await position() - y)).toBeLessThanOrEqual(1);
+  const moveTo = async (y: number) => page.mouse.wheel(0, y - await position());
+  await page.mouse.move(160, 450);
+  for (const center of centers) {
+    await moveTo(center - 112);
+    await waitForPosition(center);
+    // A small wheel step away must not get pulled back after release.
+    await page.mouse.wheel(0, 52);
+    await waitForPosition(center + 52);
+    await page.waitForTimeout(500);
+    expect(Math.abs(await position() - (center + 52))).toBeLessThanOrEqual(1);
+  }
+  await moveTo(centers[1] + 90);
+  await waitForPosition(centers[1]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await moveTo(centers[0] + 90);
+  await waitForPosition(centers[0] + 90);
+  await page.waitForTimeout(500);
+  expect(Math.abs(await position() - (centers[0] + 90))).toBeLessThanOrEqual(1);
+});

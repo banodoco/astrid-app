@@ -1665,7 +1665,15 @@ test.describe('desktop scroll and editor geometry', () => {
     await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
       timeout: 60000,
     });
-    await go(page, 'extend', 4);
+    // The draft now starts while chat is moving. Watch from the first
+    // frame so that measuring the header cannot miss the short typing phase.
+    await Promise.all([
+      page.waitForFunction(() =>
+        document.querySelector('[data-journey="4"] .j-draft') &&
+        document.querySelector('.j-exchange[data-current=true][data-request-phase=typing]'),
+        undefined, { timeout: 5000 }),
+      go(page, 'extend', 4),
+    ]);
     const output = page.locator('.j-work');
     const brand = page.getByRole('link', { name: 'Back to Astrid', exact: true });
     await expect(brand).toBeInViewport();
@@ -1678,7 +1686,6 @@ test.describe('desktop scroll and editor geometry', () => {
     expect(mark.y).toBeLessThan(50);
     await expect(page.locator('.astrid-brand-name')).toBeHidden();
     const messenger = page.locator('.j-messenger');
-    await expect(page.locator('.j-draft')).toBeAttached();
     await expect(page.locator('.j-exchange[data-current=true]')).toHaveAttribute(
       'data-request-phase',
       'working',
@@ -3405,21 +3412,27 @@ test('the opening phone editor reveals a live picture with solid ink', async ({ 
         const { left, top, width, height } = element.getBoundingClientRect();
         return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
       };
-      // Inspect a real moment before the moving edge has cleared the phone.
-      // Keep clicks on the buttons, including at the far end of the card.
+      // Scrub the actual CSS animations. The picture and controls are
+      // already there before the first note, including on a slow load.
       const moving = stage
         .getAnimations({ subtree: true })
         .filter((motion) => motion instanceof CSSAnimation && motion.animationName.startsWith('astrid-'));
-      moving.forEach((motion) => {
-        motion.pause();
-        motion.currentTime = 120;
-      });
+      moving.forEach((motion) => motion.pause());
+      const at = (time: number) => {
+        moving.forEach((motion) => { motion.currentTime = time; });
+        return [...stage.querySelectorAll<HTMLElement>('article.astrid-callout')]
+          .filter((card) => Number(getComputedStyle(card).opacity) > .99)
+          .map((card) => card.dataset.callout).sort();
+      };
+      const start = at(0);
       const pose = {
         ink: Number(getComputedStyle(screen).opacity),
-        opening: getComputedStyle(assembly).maskImage !== 'none',
+        mask: getComputedStyle(assembly).maskImage,
         action: hit(action),
         labels: labels.every(hit),
+        beats: [start, at(810), at(1490), at(2170)],
       };
+      at(0);
       Object.assign(window, { firstPose: pose });
       moving.forEach((motion) => motion.play());
     });
@@ -3433,9 +3446,14 @@ test('the opening phone editor reveals a live picture with solid ink', async ({ 
   for (const audience of ['app', 'agent']) {
     await page.goto(audience === 'app' ? '/home' : '/home?experience=agent');
     const pose = await page.waitForFunction(() => (window as Window & { firstPose?: object }).firstPose);
-    expect
-      .soft(await pose.jsonValue(), audience)
-      .toEqual({ ink: 1, opening: true, action: true, labels: true });
+    const order = audience === 'app' ? ['effects', 'timeline', 'models'] : ['community', 'workflows', 'tools'];
+    expect.soft(await pose.jsonValue(), audience).toEqual({
+      ink: 1,
+      mask: 'none',
+      action: true,
+      labels: true,
+      beats: [0, 1, 2, 3].map((n) => order.slice(0, n).sort()),
+    });
     await expect(page.locator('.astrid-editor-tilt')).toHaveCSS('mask-image', 'none');
   }
 });
@@ -3501,6 +3519,13 @@ test('phone notes show previews without shifting the chat, composer or close but
   });
   const control = (id: string) => page.locator(`article[data-callout="${id}"] .astrid-callout-toggle`);
   const tools = control('tools');
+  // Readiness means the editor is usable. The card still has its own
+  // entrance, so use its landed rectangle as the disclosure baseline.
+  await tools.evaluate(async button => {
+    const arrivals = button.closest('article')!.getAnimations()
+      .filter(a => a instanceof CSSAnimation && a.animationName === 'astrid-callout-in');
+    await Promise.all(arrivals.map(a => a.finished));
+  });
   const box = (await tools.boundingBox())!;
   const tap = () => page.mouse.click(box.x + box.width - 16, box.y + box.height / 2);
   const request = page.locator('.astrid-next');

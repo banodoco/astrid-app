@@ -50,11 +50,16 @@ interface PublicAstridSkyProps {
  *  three layers (sun, moon and stars; far clouds; near clouds) that drift apart a little with the
  *  pointer, for depth. */
 function useSkyControls(session: PublicAstridSkySession, active: boolean) {
-  return useSyncExternalStore(
-    active ? session.subscribeControls : () => () => {},
-    session.getControlsSnapshot,
-    session.getControlsSnapshot,
-  );
+  // The session writes the continuous palette directly on the active page.
+  // Only React-owned switches and the theme boundary need a render during
+  // a day replay or a drag on the globe.
+  const appearance = () => {
+    const { settings, palette } = session.getControlsSnapshot();
+    return [settings.enabled, settings.openFrame, settings.details.pixelMono,
+      settings.details.pixelBeta, palette.theme].join('|');
+  };
+  useSyncExternalStore(active ? session.subscribeControls : () => () => {}, appearance, appearance);
+  return session.getControlsSnapshot();
 }
 
 function useSkyGeometry(

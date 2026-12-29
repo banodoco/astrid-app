@@ -26,6 +26,7 @@ describe('public Astrid sky session', () => {
     const session = createPublicAstridSkySession({ environment: { ...environment, phone: true }, performanceNow: () => 0 });
     try {
       session.mount();
+      session.setManualHours(1);
       const start = session.getSnapshot();
       const raster = vi.fn();
       session.subscribeRaster(raster);
@@ -43,10 +44,20 @@ describe('public Astrid sky session', () => {
       vi.advanceTimersByTime(500);
       expect(session.getSnapshot().tick).toBe(1);
       expect(session.getSnapshot().palette).toBe(desktop.palette);
+      session.setManualHours(12);
+      expect(vi.getTimerCount()).toBe(phoneTimers);
+      raster.mockClear();
+      vi.advanceTimersByTime(1800);
+      expect(raster).not.toHaveBeenCalled();
+      expect(session.getSnapshot().tick).toBe(1);
+      session.setManualHours(1);
+      expect(vi.getTimerCount()).toBe(phoneTimers + 1);
+      vi.advanceTimersByTime(500);
+      expect(session.getSnapshot().tick).toBe(2);
       session.setEnvironment({ ...environment, phone: true });
       expect(vi.getTimerCount()).toBe(phoneTimers);
       vi.advanceTimersByTime(500);
-      expect(session.getSnapshot().tick).toBe(1);
+      expect(session.getSnapshot().tick).toBe(2);
       session.setManualHours(12);
       expect(session.getSnapshot().hours).toBe(12);
     } finally {

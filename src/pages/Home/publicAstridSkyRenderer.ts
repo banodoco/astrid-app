@@ -15,6 +15,9 @@ export function publicAstridSkyContext(canvas: HTMLCanvasElement | null) {
 /** Dependencies follow the painter: ambient strength/occlusion also depends on the disc's footprint. */
 export function publicAstridSkyLayerKey(input: FrameInput, layer: PublicAstridSkyLayer): string {
   const { state } = input;
+  // Clear the last night frame once. A blank layer has no dependency
+  // on the sun, the reveal or the changing position of the clouds.
+  if (layer === 'stars' && !state.stars) return `empty|${input.columns}|${input.rows}`;
   const footprint = [input.columns, input.rows, state.body, skyBodyVisible(input), state.progress, state.altitude, input.path, input.size, input.lift, state.body === 'moon' ? input.moonScale : 1];
   const common = [...footprint, state.night, input.reveal ?? 1, input.intensity > 0];
   if (layer === 'sky') return [...common, input.intensity, state.body === 'moon' ? input.phase : 0].join('|');

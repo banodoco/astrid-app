@@ -48,6 +48,7 @@ type DeferredTransition = {
 let transitions: DeferredTransition[];
 let motion: boolean;
 let coarse: boolean;
+let phone: boolean;
 let hidden: boolean;
 let frames: Map<number, FrameRequestCallback>;
 let queries: Map<string, Set<() => void>>;
@@ -125,6 +126,7 @@ beforeEach(() => {
   queries = new Map();
   motion = false;
   coarse = false;
+  phone = false;
   hidden = false;
   // Start with an explicit App URL to exercise both audience paths.
   window.history.replaceState(null, '', '/home?experience=app');
@@ -137,7 +139,8 @@ beforeEach(() => {
     const listeners = queries.get(media)!;
     return {
       media, get matches() {
-        return (media.includes('prefers-reduced-motion') && motion) || (media.includes('pointer: coarse') && coarse);
+        return (media.includes('prefers-reduced-motion') && motion) || (media.includes('pointer: coarse') && coarse)
+          || (media === '(max-width: 640px)' && phone);
       },
       onchange: null,
       addEventListener: (_event: string, listener: () => void) => listeners.add(listener),
@@ -169,6 +172,42 @@ afterEach(() => {
 });
 
 describe('public Site lifecycle and navigation ownership', () => {
+  it('lets keyboard focus skip the opening notes without replaying on blur or an audience round trip', async () => {
+    await mountedHome();
+    const home = document.querySelector('.astrid-public-site')!;
+    expect(home).toHaveAttribute('data-astrid-direct-entry', 'app');
+    const link = home.querySelector<HTMLAnchorElement>('article[data-callout="models"] a')!;
+    act(() => link.focus());
+    expect(link).toHaveFocus();
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+    act(() => link.blur());
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'App' }));
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+  });
+
+  it('does not restage the opening after reduced motion has shown all notes', async () => {
+    motion = true;
+    await mountedHome();
+    const home = document.querySelector('.astrid-public-site')!;
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+    changeMotion(false);
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+  });
+
+  it('immediately exposes an early tap on the last phone note even without focus', async () => {
+    phone = true;
+    await mountedHome();
+    const home = document.querySelector('.astrid-public-site')!;
+    const last = home.querySelector('article[data-callout="models"] button')!;
+    expect(home).toHaveAttribute('data-astrid-direct-entry', 'app');
+    fireEvent.click(last);
+    expect(last).not.toHaveFocus();
+    expect(last).toHaveAttribute('aria-expanded', 'true');
+    expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+  });
+
   it('reveals the editor over a still and accepts a late frame without replaying the entrance', async () => {
     previewLoad.decoded = false;
     await mountedHome();
@@ -246,8 +285,9 @@ describe('public Site lifecycle and navigation ownership', () => {
     await paint();
     const stage = document.querySelector('.astrid-editor-stage');
     expect(stage).toHaveAttribute('data-revealed', 'false');
+    expect(stage!.querySelector('[data-astrid-mink-circle]')).not.toBeNull();
     act(() => conversationLoad.ready?.());
-    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    expect(stage!.querySelector('.astrid-editor-loading')).toBeNull();
     expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
     expect(stage).toHaveAttribute('data-revealed', 'true');
     view.unmount();

@@ -838,16 +838,22 @@ test('each lake shot leaves Source before exposing its own editable cell', async
     // either end could see the next frame and miss a duplicated picture.
     while (performance.now() - start < 5000 && landed.size < 5) {
       await new Promise(requestAnimationFrame);
-      for (const print of document.querySelectorAll<HTMLElement>('.j-source-prints[data-ready] i')) {
-        const n = print.dataset.print!;
-        const source = document.querySelector('[data-shot="' + n + '"] .j-image')!;
-        const cell = cells[Number(n) - 1];
-        const waiting = cell.hasAttribute('data-awaiting-print');
-        const flying = print.hasAttribute('data-flying');
-        const left = source.hasAttribute('data-departed');
-        if (Number(!left) + Number(flying) + Number(!waiting) !== 1) errors.push(n);
-        if (flying && print.getBoundingClientRect().width > 0) seen.add(n);
-        if (left && !waiting && getComputedStyle(cell, '::after').visibility === 'visible') landed.add(n);
+      // A slow frame can both reveal the last poster and retire the carrier.
+      // Measure the persistent editor cells through that paint, including
+      // the identity of the visible poster, even after the tray unmounts.
+      const carrier = document.querySelector('.j-source-prints[data-ready]');
+      if (!carrier && !seen.size) continue;
+      for (const [i, cell] of cells.entries()) {
+        const n = String(i + 1);
+        const print = carrier?.querySelector('[data-print="' + n + '"]');
+        const source = document.querySelector('[data-shot="' + n + '"] .j-image');
+        const inTray = !!source && !source.hasAttribute('data-departed');
+        const flying = !!print && print.getBoundingClientRect().width > 0;
+        const poster = getComputedStyle(cell, '::after');
+        const inRow = poster.visibility === 'visible' && poster.backgroundImage.includes('lake-0' + n + '-wide.webp');
+        if (Number(inTray) + Number(flying) + Number(inRow) !== 1) errors.push(n);
+        if (flying) seen.add(n);
+        if (inRow) landed.add(n);
       }
     }
     return { seen: [...seen], landed: [...landed], errors, preserved: cells.every((el) => el.isConnected) };

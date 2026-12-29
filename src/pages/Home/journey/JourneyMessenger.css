@@ -305,7 +305,7 @@
 .j-messenger[data-open='true'] .j-chat-heading:focus-visible {
   outline-color: var(--j-orange);
 }
-@media (min-width: 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   .j-messenger-pin {
     --j-picture-width: calc(min(100% - 360px, 952px) - 2 * var(--j-inset));
     --chat-right: calc(max(0px, (100% - 1312px) / 2) + var(--j-inset));
@@ -320,6 +320,7 @@
 
   [data-journey-scene='extend'] .j-messenger-pin {
     --chat-bottom: calc(50svh - var(--j-scene) * 0.46);
+    --chat-height: var(--j-envelope);
     --chat-return: 0px;
   }
   /* Follow the editor's right edge even on wide monitors. The launcher
@@ -376,7 +377,7 @@
     }
   }
 }
-@media (width < 1100px), (height < 520px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)), (height < 520px) {
   /* The whole surface owns a gesture, even before there is enough history
      to scroll. Leave pinch zoom available over both the heading and log. */
   .j-messenger[data-open='true'] .j-chat-frame {
@@ -400,7 +401,7 @@
     margin-bottom: 0;
   }
 }
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .j-messenger-pin {
     --chat-dot: 48px;
     --chat-width: min(366px, var(--j-width) - 2 * var(--j-gutter) - 8px);
@@ -559,7 +560,7 @@
   .j-messenger[data-open='false'] :is(.j-thread, .j-composer) {
     transition: visibility 0s 370ms;
   }
-  @media (min-width: 1100px) {
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
     /* Let the shrinking frame crop the still-visible conversation. The
        Agent entrance below otherwise hides the log on the first frame. */
     .astrid-public-site .j-messenger[data-visible='true'] {

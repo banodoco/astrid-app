@@ -19,7 +19,7 @@ export function setJourneySky(session: PublicAstridSkySession, focus: number) {
 // complete disc on the final sheet, allowing for the phone's overscan.
 // Keep local light, cloud position and lunar phase throughout the move.
 export function journeySkyFrame(
-  { state, settings, journeyFocus, cloudHours }: PublicAstridSkySceneSnapshot,
+  { state, settings, journeyFocus: focus, cloudHours, replayOffset }: PublicAstridSkySceneSnapshot,
   width: number,
   height: number,
   rows: number,
@@ -28,6 +28,11 @@ export function journeySkyFrame(
   const path = settings.path;
   const size = settings.size[path] * scale;
   const lift = settings.lift[path];
+  // The closing panel frames the sun or moon at the centre. Ease back
+  // to the full arc for the day replay, then return to the current scroll
+  // position. The clock already eases at each end of the 24-hour loop.
+  const edge = Math.min(1, Math.max(0, Math.min(replayOffset, 24 - replayOffset) / 0.5));
+  const journeyFocus = focus * (1 - edge * edge * (3 - 2 * edge));
   if (!journeyFocus) {
     return {
       state: { ...state, hours: cloudHours },

@@ -244,10 +244,12 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   }, []);
   const endSkyReplay = useCallback(() => {
     minkReplayOwnedRef.current = false;
+    minkTimers.current.forEach((timer) => window.clearTimeout(timer));
+    minkTimers.current = [];
     skySession.cancelHomeReplay();
     setMinkPose('profile');
   }, [skySession]);
-  const playSkyDay = () => {
+  const playSkyDay = useCallback(() => {
     if (!visualActive || minkPose !== 'profile') return;
     setMinkPose('facing');
     // With reduced motion she still turns to look, but the sky stays put.
@@ -264,7 +266,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       window.setTimeout(() => setMinkPose('focus'), PUBLIC_ASTRID_SKY_REPLAY_TURN_MS),
       window.setTimeout(() => setMinkPose('facing'), PUBLIC_ASTRID_SKY_REPLAY_MS - PUBLIC_ASTRID_SKY_REPLAY_SETTLE_MS),
     );
-  };
+  }, [visualActive, minkPose, prefersReducedMotion, sky.enabled, skySession, endSkyReplay]);
   const minkSrc = { profile: '/astrid-mink-provisional.webp', facing: '/astrid-mink-front.png', focus: '/astrid-mink-focus.png' }[minkPose];
   const [routeAnnouncementGeneration, setRouteAnnouncementGeneration] = useState(0);
   const stateRef = useRef(state);
@@ -368,8 +370,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
 
   useEffect(() => {
     if (visualActive && !prefersReducedMotion) return;
-    minkTimers.current.forEach((timer) => window.clearTimeout(timer));
-    minkTimers.current = [];
     endSkyReplay();
     if (!visualActive) {
       pendingAudienceFocusRef.current = null;
@@ -1023,13 +1023,23 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
       </section>
       <JourneyStory
         director={journey}
+        pocketMink={!atHero && !atFinale && (
+          <button type="button" className="j-pocket-day" aria-label="Watch a day go by" onClick={playSkyDay}>
+            <img src={minkSrc} alt="" />
+          </button>
+        )}
         ready={journeyReady}
         retry={editorLoadStatus === 'failed' ? retryEditorChunk : undefined}
         agentSeen={hasViewedAgent}
         onAgentRead={setHasViewedAgent}
       />
       </div>
-      <JourneyFinale onOpenVision={onOpenVision} copyRef={finaleCopyRef} phone={environment.phone} />
+      <JourneyFinale
+        onOpenVision={onOpenVision}
+        onPlayDay={atFinale ? playSkyDay : undefined}
+        copyRef={finaleCopyRef}
+        phone={environment.phone}
+      />
       </JourneyContext.Provider>
       {/* Mount after the copy so its ref exists when the sky registers
           the reading mask. Editor mutations don't affect this geometry. */}

@@ -49,6 +49,183 @@ describe('chapter playback time', () => {
     vi.unstubAllGlobals();
   });
 
+  it('passes over intermediate desktop examples in a flick and drops a reversal before it starts', () => {
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const frame = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(16);
+      return view.result.current.section;
+    };
+    advance(48);
+    expect([250, 560, 560, 900, 1400, 1920, 2180].map(frame)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    advance(32);
+    expect(view.result.current.section).toBe(EXTEND);
+    expect(root.current.dataset.journeyFrom).toBe('1');
+    expect([1650, 1180, 790, 395, 830, 1420, 1960].map(frame)).toEqual([4, 4, 4, 4, 4, 4, 4]);
+    advance(32);
+    expect(root.current.dataset.journeyFrom).toBe('1');
+    expect(scrollTo).not.toHaveBeenCalled();
+    // Ordinary wheel travel takes effect on the first frame across the line.
+    for (let y = 1930; y >= 1570; y -= 30) frame(y);
+    expect(view.result.current.section).toBe(EXTEND);
+    expect(frame(1540)).toBe(EDIT);
+    view.unmount();
+  });
+
+  it('skips examples across missed scroll frames in a diagonal trackpad flick', () => {
+    vi.stubGlobal('scrollY', 1);
+    vi.stubGlobal('innerWidth', 1728);
+    vi.stubGlobal('innerHeight', 1117);
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const wheel = (y: number, deltaY: number, wait: number) => {
+      window.dispatchEvent(new WheelEvent('wheel', { deltaX: 40, deltaY }));
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(wait);
+      return view.result.current.section;
+    };
+    advance(48);
+    // At the top, resizing leaves fresh measurements for the first wheel.
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerHeight', 975);
+    window.dispatchEvent(new Event('resize'));
+    advance(48);
+    // The compositor can deliver a new wheel batch before its scroll offset.
+    expect(wheel(130, 350, 112)).toBe(1);
+    expect(wheel(810, 450, 64)).toBe(1);
+    expect(wheel(1720, -320, 48)).toBe(1);
+    expect(wheel(1040, -550, 64)).toBe(1);
+    expect(wheel(0, -290, 16)).toBe(1);
+    advance(128);
+    expect(wheel(86, 20, 32)).toBe(1);
+    expect(wheel(105, 19, 16)).toBe(GENERATE);
+    expect(wheel(1800, 620, 160)).toBe(EXTEND);
+    expect(root.current.dataset.journeyFrom).toBe('2');
+    // WebKit can publish the first offset after the input window expires.
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: -1800 }));
+    advance(192);
+    vi.stubGlobal('scrollY', 700);
+    window.dispatchEvent(new Event('scroll'));
+    advance(96);
+    expect(view.result.current.section).toBe(EXTEND);
+    expect(wheel(0, -50, 16)).toBe(1);
+    expect(scrollTo).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('keeps the active phone example between snap stops, then accepts the next tap immediately', () => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const original = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    vi.stubGlobal('scrollY', 200);
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    try {
+      advance(32);
+      for (const y of [790, 1310, 1910]) {
+        vi.stubGlobal('scrollY', y);
+        window.dispatchEvent(new Event('scroll'));
+        advance(16);
+        expect(view.result.current.section).toBe(GENERATE);
+      }
+      act(() => view.result.current.moveChapter(1));
+      expect(view.result.current.section).toBe(EDIT);
+      advance(96);
+      expect(window.scrollY).toBe(1200);
+      expect(view.result.current.section).toBe(EDIT);
+    } finally {
+      view.unmount();
+      style.scrollSnapType = original;
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it('does not open intervening examples on a smooth desktop return home', () => {
+    const initial = location.href;
+    const state = history.state;
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollTo', vi.fn());
+    const view = enterExamples();
+    try {
+      act(() => view.result.current.goHome());
+      expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+      for (const y of [1450, 860, 410, 60]) {
+        vi.stubGlobal('scrollY', y);
+        advance(16);
+        expect(view.result.current.section).toBe(EXTEND);
+      }
+      vi.stubGlobal('scrollY', 0);
+      advance(16);
+      expect(view.result.current.section).toBe(1);
+    } finally {
+      view.unmount();
+      history.replaceState(state, '', initial);
+    }
+  });
+
+  it('lets native Home and End skip a chapter even across a pause, until the reader intervenes', () => {
+    vi.stubGlobal('scrollY', 0);
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('scrollTo', vi.fn());
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const scroll = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(120);
+      return view.result.current.section;
+    };
+    advance(32);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
+    expect(scroll(610)).toBe(1);
+    expect(scroll(3200)).toBe(5);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    expect(scroll(1400)).toBe(5);
+    window.dispatchEvent(new WheelEvent('wheel'));
+    advance(16);
+    expect(view.result.current.section).toBe(EDIT);
+    expect(scrollTo).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('returns from a jump over Extend to its first tool or the last selection', () => {
+    vi.stubGlobal('scrollY', 3200);
+    const { root, session } = setupDirector();
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const jump = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(32);
+    };
+    advance(32);
+    expect(view.result.current.section).toBe(5);
+    advance(30000);
+    jump(2200);
+    expect(view.result.current).toMatchObject({ section: EXTEND, step: 0, playing: true });
+    act(() => view.result.current.select(1));
+    jump(200);
+    jump(3200);
+    advance(30000);
+    jump(2200);
+    expect(view.result.current).toMatchObject({ section: EXTEND, step: 1, playing: false });
+    view.unmount();
+  });
+
   it('goes directly to the Agent cut and releases the shortcut on a wheel gesture', () => {
     const initial = location.href;
     const state = history.state;

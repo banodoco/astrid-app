@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isStackedLayout } from './publicAstridLayout';
 import { createPortal } from 'react-dom';
 import { PublicAstridPlanet } from './planet/PublicAstridPlanet';
 import { PublicAstridShell } from './PublicAstridShell.tsx';
@@ -41,7 +42,7 @@ function homeScrollTarget(saved: ReturnType<typeof saveHomeScroll> | null) {
   const top = tops[saved.section - 2];
   const y = top + saved.offset * window.innerHeight;
   // A narrower layout can change the chapter's height and activation line.
-  return sectionAt(tops, y, window.innerHeight, window.innerWidth < 1100, saved.section) === saved.section
+  return sectionAt(tops, y, window.innerHeight, isStackedLayout(), saved.section) === saved.section
     ? y : top;
 }
 
@@ -130,7 +131,7 @@ export function PublicAstridSite() {
         saved = { ...saved, section: (index + 2) as Section, y: 0, offset: 0, fromBadge: false };
       }
     }
-    const returnLink = saved?.fromBadge && window.innerWidth >= 1100 ? '.astrid-beta'
+    const returnLink = saved?.fromBadge && !isStackedLayout() ? '.astrid-beta'
       : saved?.section === 5 ? `#vision a[href="${VISION_PATH}"]` : null;
     const landing = page === 'home' && returnLink ? document.querySelector<HTMLElement>(returnLink) : null;
     const target = landing ?? document.querySelector<HTMLElement>(page === 'vision' ? '.astrid-vision' : '.astrid-public-site');

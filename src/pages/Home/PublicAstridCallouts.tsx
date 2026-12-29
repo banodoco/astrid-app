@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
+import { STACKED_QUERY } from './publicAstridLayout';
 import { ArrowDown } from 'lucide-react';
 import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
 import { chapterIds } from './journey/journeyMotion';
@@ -128,9 +129,8 @@ function IntegrationLogos() {
       {INTEGRATIONS.map(({ id, name }) => (
         <li key={id} data-integration={id}>
           <div className="astrid-tool-mark">
-            <img src={`/integration-logos/${id}.webp`} alt="" decoding="async" width={32} height={32} />
+            <img src={`/integration-logos/${id}.webp`} alt={name} decoding="async" width={32} height={32} />
           </div>
-          <span>{name}</span>
         </li>
       ))}
     </ul>
@@ -244,7 +244,6 @@ const PARALLAX_TILT_X_DEG = 4;
 const PARALLAX_TILT_Y_DEG = 5;
 /** Keep in step with the phone and tablet breakpoints in PublicAstridShell.css. */
 const PHONE_MEDIA_QUERY = '(max-width: 640px)';
-const TABLET_MEDIA_QUERY = '(max-width: 1099px)';
 
 function subscribePhoneLayout(onChange: () => void) {
   if (typeof window.matchMedia !== 'function') return () => {};
@@ -527,7 +526,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     const motion = tiltMotion.current;
     const { target: targetTilt, current: currentTilt } = motion;
     const phoneQuery = window.matchMedia(PHONE_MEDIA_QUERY);
-    const tabletQuery = window.matchMedia(TABLET_MEDIA_QUERY);
+    const tabletQuery = window.matchMedia(STACKED_QUERY);
     // CSSOM rounds fractional pixels and normalizes transforms. Remember both
     // forms so a stable pose can sleep, but repair cleared or replaced styles.
     const applied = new WeakMap<HTMLElement, Map<string, { value: string; serialized: string }>>();

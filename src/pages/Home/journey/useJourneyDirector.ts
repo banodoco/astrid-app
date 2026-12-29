@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { isStackedLayout } from '../publicAstridLayout';
 import { flushSync } from 'react-dom';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import { EDIT, EXTEND, GENERATE, type Chapter, type Section } from './JourneyContext';
@@ -74,7 +75,7 @@ function revealControl(target: HTMLElement) {
   const rect = target.getBoundingClientRect();
   // Sticky controls are already in view. Only the enlarged text pane
   // needs an independent adjustment for keyboard users.
-  if (window.innerWidth < 1100 && target.closest('.j-copy')) {
+  if (isStackedLayout() && target.closest('.j-copy')) {
     const pane = target.closest<HTMLElement>('.j-copy[tabindex="0"]');
     if (pane && pane !== target) {
       const box = pane.getBoundingClientRect();
@@ -134,6 +135,10 @@ export function useJourneyDirector(
     if (!active || !root.current) return;
     const sections = chapterIds.map((id) => root.current!.querySelector<HTMLElement>('#' + id)!);
     let frame = 0;
+    let lastFrame: number | undefined;
+    let coastUntil = 0;
+    let wheelUntil = 0;
+    let edge: { section: 1 | 5; until: number } | undefined;
     // A native snap during a background rotation can already be at a
     // different chapter by the time the tab becomes visible again.
     const rotatedAway = bookmark.current !== undefined && bookmark.current.width !== window.innerWidth;
@@ -159,15 +164,18 @@ export function useJourneyDirector(
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
     function destinationTop({ section, card }: Landing) {
       if (section === 1) return 0;
-      if (card && window.innerWidth >= 1100) {
+      if (card && !isStackedLayout()) {
         const target = sections[section - 2];
         const box = (target.querySelector('.j-note') ?? target).getBoundingClientRect();
         return window.scrollY + box.top + (box.height - window.innerHeight) / 2;
       }
       return tops[section - 2];
     }
-    function read() {
+    function read(timestamp = performance.now()) {
       frame = 0;
+      // The first sample may be a restored page halfway through a chapter.
+      const elapsed = lastFrame === undefined ? Infinity : Math.max(8, Math.min(32, timestamp - lastFrame));
+      lastFrame = timestamp;
       if (!landing && !tops.length && current.current === 1 && !location.hash && !window.scrollY) {
         lastRead = 0;
         return;
@@ -207,7 +215,7 @@ export function useJourneyDirector(
         const expired = now >= landing.deadline;
         // A restored phone can temporarily lose its coarse-pointer layout.
         // A blocked tap still needs time to land while snap is unavailable.
-        const tapped = width < 1100 && !!(landing.pressed || landing.card);
+        const tapped = isStackedLayout(width) && !!(landing.pressed || landing.card);
         const arrived = Math.abs(window.scrollY - top) < 1;
         // A native smooth scroll may never start, or finish at an intervening
         // snap stop. Follow it while it moves, then complete a stalled jump.
@@ -252,7 +260,7 @@ export function useJourneyDirector(
         // A desktop keyboard activation moves focus immediately. Once it
         // lands, a scroll from the next control belongs to that control,
         // even before WebKit has painted twice. Keep verifying snap stops.
-        const keyboardArrived = width >= 1100 && landing.card?.keyboard && !missed;
+        const keyboardArrived = !isStackedLayout(width) && landing.card?.keyboard && !missed;
         if (
           !keyboardArrived &&
           !expired &&
@@ -285,7 +293,7 @@ export function useJourneyDirector(
       // that pixel. WebKit rounds down, so repeated resizes would drift up.
       const travel = y - lastY;
       if (Math.abs(travel) >= 1) lastY = y;
-      const phone = window.innerWidth < 1100;
+      const phone = isStackedLayout();
       page.toggleAttribute('data-brand-pinned', !phone && y >= pinAt);
       const visible = sectionAt(tops, y, window.innerHeight, phone, current.current, heroOverflow, snap);
       // A card can skip two chapters. Only its requested example should
@@ -330,7 +338,25 @@ export function useJourneyDirector(
         lookingUp = atPeak;
         finale.toggleAttribute('data-peak', atPeak);
       }
-      if (next === current.current) {
+      // When a flick travels a screen in under 240ms, don't start prints,
+      // cuts and messages in each chapter it crosses. Leave room for one
+      // missed scroll event. The column, wordmark, sky and progress line
+      // still follow every pixel, and a phone snap lands immediately.
+      const crossing = next !== current.current && next !== 1 && next !== 5;
+      const atStop = crossing && Math.abs(y - tops[next - 2]) < 1;
+      if (!crossing || reduced || resized || directed || (phone && (!snap || atStop))) coastUntil = 0;
+      else if (Math.abs(travel) * 240 > height * elapsed) coastUntil = timestamp + 32;
+      else if (atStop) coastUntil = 0;
+      if (edge && (next === edge.section || timestamp >= edge.until || directed || resized)) edge = undefined;
+      // WebKit can deliver a large batch before even the first scroll
+      // offset. Allow the rest to catch up only while big jumps continue.
+      if (wheelUntil && timestamp < wheelUntil + 240 && Math.abs(travel) > height / 4)
+        wheelUntil = timestamp + 128;
+      // The first wheel at the top also measures a previously resized window.
+      const wheeling = !phone && !directed && timestamp < wheelUntil;
+      const passing = timestamp < coastUntil || (crossing && (wheeling || edge || directed?.smoothHome));
+      if (passing) queue();
+      if (next === current.current || passing) {
         setJourneySky(session, sky);
         return;
       }
@@ -349,7 +375,10 @@ export function useJourneyDirector(
       page.dataset.journeyFrom = String(current.current);
       page.dataset.journeyDirection = next < current.current ? 'up' : 'down';
       const turnPage = sharesLayer(current.current, next);
-      const visit = next === 1 || next === 5 || opening || card ? undefined : visits.current[next];
+      // A jump straight to Vision parks the same layer a visit to Extend
+      // would show. Returning must not invent a completed Orbit request.
+      const chapter = next === 5 ? EXTEND : next;
+      const visit = chapter === 1 || opening || card ? undefined : visits.current[chapter];
       current.current = next;
       function enter() {
         setSection(next);
@@ -357,9 +386,9 @@ export function useJourneyDirector(
         if (request) setSends((n) => n + 1);
         if (!turnPage) {
           // Sending the opening prompt explicitly starts the first tool.
-          const animate = next !== 1 && next !== 5 && !reduced && !pausedRef.current;
+          const animate = chapter !== 1 && !reduced && !pausedRef.current;
           const start = animate && (visit?.playing ?? true);
-          const frozen = next === EXTEND ? 0 : lastStep[next];
+          const frozen = chapter === EXTEND ? 0 : lastStep[chapter];
           if (card && next === card.chapter) {
             const agent = page.dataset.audience === 'agent';
             // Both views use the lake. Agent opens the shared beat markers
@@ -418,7 +447,7 @@ export function useJourneyDirector(
           0,
           (anchors[index + 1] ?? anchors[index]) -
             anchors[index] -
-            h * (entryLine(index + 3, w < 1100) + 0.02),
+            h * (entryLine(index + 3, isStackedLayout(w)) + 0.02),
         );
       let progress: number | null = null;
       if (!landing && start !== undefined && viewportChanged()) {
@@ -433,7 +462,7 @@ export function useJourneyDirector(
       const anchors = sections.map((el) => el.getBoundingClientRect().top + y);
       // A phone toolbar can resize the viewport between two scroll frames.
       // Keep that first drag even if the finale moved with the toolbar.
-      if (width < 1100 && width === window.innerWidth && Math.abs(y - lastY) >= 1) progress = null;
+      if (isStackedLayout(width) && width === window.innerWidth && Math.abs(y - lastY) >= 1) progress = null;
       const rotatedStop = snap && progress === 0 && width !== window.innerWidth;
       if (!provisional) {
         dirty = false;
@@ -442,13 +471,13 @@ export function useJourneyDirector(
         // The hero can be centred far down a tall screen. Hand the mark
         // to the return link when their centres meet, independent of the
         // chapter change. Neither element affects the copy's scroll path.
-        if (width >= 1100 && wordmark && home) {
+        if (!isStackedLayout(width) && wordmark && home) {
           const origin = wordmark.getBoundingClientRect();
           const target = home.getBoundingClientRect();
           pinAt = Math.max(1, y + origin.top - target.top + (origin.height - target.height) / 2);
         }
         tops = anchors;
-        snap = width < 1100 && getComputedStyle(document.documentElement).scrollSnapType === 'y mandatory';
+        snap = isStackedLayout(width) && getComputedStyle(document.documentElement).scrollSnapType === 'y mandatory';
       }
       if (progress === null || (provisional && start === anchors[index])) return;
       const target = anchors.findIndex((top) => Math.abs(top - y) < 1);
@@ -484,6 +513,22 @@ export function useJourneyDirector(
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
     function interruptLanding(event?: Event) {
+      // Ordinary wheel steps need less time than a trackpad flick. Small
+      // deltas, horizontal pans and pinch zoom need no hold at all.
+      if (event instanceof WheelEvent) {
+        const distance = Math.abs(event.deltaY);
+        if (!reduced && !event.ctrlKey && distance > window.innerHeight / 15) {
+          const hold = distance > window.innerHeight / 4 ? 128 : 64;
+          wheelUntil = Math.max(wheelUntil, performance.now() + hold);
+        }
+      } else wheelUntil = 0;
+      // Native Home and End may pause for several paints between scroll
+      // events. Don't open chapters on the way, or write a scroll position.
+      // The next input or a stalled key scroll releases the destination.
+      const key = event instanceof KeyboardEvent && !event.defaultPrevented && event.key;
+      edge = key === 'Home' || key === 'End'
+        ? { section: key === 'Home' ? 1 : 5, until: performance.now() + 800 }
+        : undefined;
       if (!landing && !confirmed) return;
       // Another link may still be receiving its click. Keep the pending
       // destination until activation, or until a touch turns into a drag.
@@ -539,7 +584,7 @@ export function useJourneyDirector(
       }
     }
     function rememberPage(event: PageTransitionEvent) {
-      if (!event.persisted || window.innerWidth >= 1100) return;
+      if (!event.persisted || !isStackedLayout()) return;
       const section = current.current;
       const top = section === 1 ? 0 : tops[section - 2];
       // Leave a reader between stops at their actual scroll position.
@@ -565,7 +610,7 @@ export function useJourneyDirector(
       if (!home && index < 0) return;
       const section = home ? 1 : ((index + 2) as Section);
       const smooth =
-        !!event && !reduced && section === 5 && current.current === EXTEND && window.innerWidth < 1100;
+        !!event && !reduced && section === 5 && current.current === EXTEND && isStackedLayout();
       if (!smooth) {
         const target = home ? page.querySelector('#tour-start') : sections[index];
         target?.scrollIntoView?.({ behavior: 'instant' });
@@ -611,7 +656,7 @@ export function useJourneyDirector(
         // control the local page without a hashchange or a native link.
         if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
       }
-      const desktop = window.innerWidth >= 1100;
+      const desktop = !isStackedLayout();
       const smooth =
         !reduced && (to === 5 || (desktop && (!!jump.smoothHome || jump.card?.keyboard === false)));
       jumpTo(to, jump, smooth);
@@ -639,7 +684,7 @@ export function useJourneyDirector(
       if (sample?.contentRect.height) lineHeight = sample.contentRect.height;
       const width = window.innerWidth;
       const short = width < 275 || (width < 540 && window.innerHeight < 380);
-      setReading(width < 1100 && (short || lineHeight > 28));
+      setReading(isStackedLayout(width) && (short || lineHeight > 28));
       measure();
     });
     if (line) observer.observe(line);
@@ -687,7 +732,7 @@ export function useJourneyDirector(
     rememberReduction(reduced);
     if (reduced && playing && !paused) {
       play(false);
-      if (section !== EXTEND) setStep(lastStep[section]);
+      if (section !== EXTEND && section !== 5) setStep(lastStep[section]);
     } else {
       if (!reduced && section !== 1) setPaused(true);
     }
@@ -731,7 +776,7 @@ export function useJourneyDirector(
   }, [root, section, active, ready, reduced, settled]);
 
   const stopped = paused || !active;
-  const holdExample = stopped || (section === 5 && settled);
+  const holdExample = stopped || section === 5;
   const liveEdit = section === EDIT && playing && settled;
   useLayoutEffect(() => {
     // Freeze existing animations exactly where visitors stopped them. A new

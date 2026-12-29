@@ -7,7 +7,7 @@ import './LakeTray.css';
 
 // On WebKit a new media element can download the whole movie on every
 // rotation, even with immutable response headers. Keep up to five short
-// clips (1.44 MB) while this tray rolls.
+// clips (about 1.6 MB) while this tray rolls.
 function lakePlaylist() {
   const controller = new AbortController();
   const pending = new Map<number, Promise<string>>();

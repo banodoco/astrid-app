@@ -11,7 +11,7 @@ type Target =
 type Interaction = 'hover' | 'tap' | 'keyboard';
 type OpenTarget = { target: Target; anchor: HTMLButtonElement; mode: Interaction };
 type OpenRelease = { release: PublicVisionRoadmapRelease; anchor: HTMLButtonElement; mode: Interaction };
-const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+const isPhone = () => window.matchMedia('(max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse)))').matches;
 const canHover = () => !isPhone() && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 

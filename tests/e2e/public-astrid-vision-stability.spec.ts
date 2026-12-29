@@ -22,6 +22,45 @@ test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined;
 test.describe('desktop Vision', () => {
   test.use({ hasTouch: false, isMobile: false });
 
+  test('the loading grid and manifesto hold the settled planet frame on a cold desktop visit', async ({ page }) => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/*living-planet-poster*.png*', async route => {
+      await pending;
+      await route.continue();
+    });
+    const data = roadmapVisionFixture();
+    data.vision.title = 'A tool to unlock the artistic potential of the open-source AI community';
+    data.vision.introMarkdown = 'Astrid aims to help individuals and the community as a whole pursue artistic work beyond what they thought possible.';
+    await page.route('**/vision.json*', async route => {
+      await pending;
+      await route.fulfill({ json: data });
+    });
+    await page.setViewportSize({ width: 1728, height: 975 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const measure = () => page.evaluate(() => [
+      '.planet-stage', '.planet-denoise canvas', '.astrid-vision-hero-copy', '#astrid-vision-title',
+    ].map(selector => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    }));
+    const poster = page.locator('.planet-denoise');
+    try {
+      await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+      await expect(poster).toHaveAttribute('data-painted');
+      await expect(poster).not.toHaveAttribute('data-armed');
+      await page.evaluate(() => document.fonts.ready);
+      const loading = await measure();
+      expect(loading[0]).toEqual(loading[1]);
+      release();
+      await expect(poster).toHaveAttribute('data-armed');
+      await expect(page.locator('.astrid-vision-section-head').first()).toBeAttached();
+      expect(await measure()).toEqual(loading);
+    } finally {
+      release();
+    }
+  });
+
   test('the island fills the hero beside the copy with and without laptop browser chrome', async ({ page }) => {
     await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -43,7 +82,8 @@ test.describe('desktop Vision', () => {
           bottom: frame.top + 1397 * scale,
         };
       });
-      expect(island.width).toBeGreaterThan(height === 975 ? 820 : 890);
+      expect(island.width).toBeGreaterThan(1000);
+      expect(island.width).toBeLessThan(1040);
       expect(Math.abs(island.center - 1135)).toBeLessThan(3);
       expect(island.gap).toBeGreaterThan(40);
       expect(island.bottom).toBeLessThan(height);

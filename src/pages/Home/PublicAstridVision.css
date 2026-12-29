@@ -330,7 +330,7 @@
 .astrid-vision-footer { padding-top: 0; }
 .astrid-vision { padding-bottom: clamp(40px, 6vw, 72px); }
 
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-bar { padding-block: 16px; }
   .astrid-vision-hero-copy > .astrid-vision-eyebrow { margin-bottom: 14px; }
   .astrid-vision-lead { margin-top: 16px; }
@@ -474,7 +474,7 @@
   text-underline-offset: 3px;
 }
 .astrid-vision-issues-more a:hover { text-decoration-color: var(--astrid-accent); }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-issues-list summary { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
   .astrid-vision-issues-area { grid-column: 1; }
   .astrid-vision-issues-title { grid-column: 1; }
@@ -688,7 +688,7 @@
   letter-spacing: -.035em;
   text-wrap: balance;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-standards-list h3 { min-height: 0; font-size: clamp(22px, 5vw, 26px); }
 }
 .astrid-vision-standards-list .astrid-vision-markdown {
@@ -753,7 +753,7 @@
   outline: 2px solid var(--astrid-accent);
   outline-offset: 3px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-context-row { display: block; }
   .astrid-vision-context-row .astrid-vision-section-context { margin-bottom: 12px; }
   /* Label + control together never exceed half the phone viewport. */
@@ -882,7 +882,7 @@
   .astrid-vision-project-row > .astrid-vision-markdown { grid-column: 1 / -1; grid-row: 2; }
   .astrid-vision-project-row > a { grid-column: 2; grid-row: 1; }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-standards-list { grid-template-columns: 1fr; gap: 0; }
   .astrid-vision-project-list .astrid-vision-project-row { grid-template-columns: 1fr; gap: 10px; }
   .astrid-vision-project-row > .astrid-vision-markdown { grid-column: 1; grid-row: auto; }
@@ -1135,7 +1135,7 @@
 @media (max-width: 1000px) {
   .astrid-vision .astrid-vision-project-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision .astrid-vision-part-body { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); padding-bottom: 22px; }
   .astrid-vision .astrid-vision-part-vision,
   .astrid-vision .astrid-vision-part-issue { grid-column: 1; }
@@ -1724,7 +1724,7 @@
   #astrid-vision-parts, #astrid-vision-projects, #astrid-vision-contribute) {
   scroll-margin-top: 102px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision > .astrid-vision-bar {
     min-height: 68px;
     gap: 10px;
@@ -1820,7 +1820,7 @@
   line-height: 1.04;
   letter-spacing: -0.04em;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   /* No intrinsic/ch-sized intermediate width on mobile navigation. */
   .astrid-vision-manifesto h1 {
     max-width: 100%;
@@ -1927,7 +1927,7 @@
   .astrid-vision-pillar-stage { height: 176px; }
 }
 /* One column: the stage moves beside the copy so each card stays short. */
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision .astrid-vision-principles { grid-template-columns: minmax(0, 1fr); }
   .astrid-vision .astrid-vision-principles > li {
     grid-template-columns: minmax(0, 1fr) clamp(108px, 30vw, 150px);
@@ -1994,7 +1994,7 @@
   grid-row: 2;
   margin-top: 18px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision .astrid-vision-standards-list { grid-template-columns: minmax(0, 1fr); }
   .astrid-vision .astrid-vision-standards-list > li {
     grid-template-columns: minmax(0, 1fr) 72px;

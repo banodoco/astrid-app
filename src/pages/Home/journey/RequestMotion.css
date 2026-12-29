@@ -22,7 +22,7 @@
   border-radius: 2px;
   background: var(--j-orange);
 }
-@media (min-width: 1100px) and (min-height: 520px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (min-height: 520px) {
   /* Older prompts keep their colour when the reader scrolls back. */
   [data-journey] .j-thread:not([data-reading-history]) .j-exchange[data-current='false'] .j-prompt {
     background: color-mix(in srgb, var(--j-orange) 18%, var(--astrid-panel));

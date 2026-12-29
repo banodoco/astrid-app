@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react';
+import { STACKED_QUERY } from '../publicAstridLayout';
 import { ArrowUp, ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import { EDIT, GENERATE, EXTEND } from './JourneyContext';
@@ -44,7 +45,7 @@ type Props = {
   onAgentRead?: (seen: true) => void;
 };
 
-const pocketQuery = '(width < 1100px), (height < 520px)';
+const pocketQuery = STACKED_QUERY + ', (height < 520px)';
 function subscribeLayout(change: () => void) {
   const query = window.matchMedia?.(pocketQuery);
   query?.addEventListener?.('change', change);

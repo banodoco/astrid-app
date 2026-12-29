@@ -27,7 +27,7 @@
     animation: astrid-clip-arrive 360ms ease-out;
   }
 }
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* Let the first prints leave before the receiving lane starts rising. */
   .astrid-public-site[data-journey-scene='edit']:has(.j-stage[data-splice='edit'])
     .astrid-landing-grid:not([data-journey-refit])
@@ -156,7 +156,7 @@
     background-repeat: no-repeat;
   }
 }
-@media (max-width: 1240px), (min-width: 1100px) and (height < 515px) {
+@media (max-width: 1240px), (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (height < 515px) {
   .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
     [data-action-id|='lake']::after {
     content: '';
@@ -237,7 +237,7 @@
   > * {
   visibility: hidden;
 }
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
     .astrid-timeline-surface {
     .timeline-scroll [data-track-label] {
@@ -256,14 +256,14 @@
   .astrid-timeline-surface [data-track-label] > * {
   scale: 1 calc(1 / clamp(0.55, var(--j-strip-fit, 1), 2.2));
 }
-@media (width >= 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   .astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
     .astrid-timeline-surface [data-track-label] {
     font-size: 13px;
     & svg { width: 16px; height: 16px; }
   }
 }
-@media (width<1100px) and (height<550px) and (aspect-ratio>1.16) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height<550px) and (aspect-ratio>1.16) {
   .astrid-public-site[data-journey]:not([data-journey='1'])
     .astrid-timeline-surface
     [data-action-id|='lake']::after {

@@ -1,5 +1,21 @@
 /* The live editor pulls apart while the hero gives the chapter its place. */
-@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
+  /* The hero restores perspective on the first frame. Keep the two
+     folded panels behind the strip until they clear its upper edge,
+     then bring them forward onto the same plane. */
+  .astrid-public-site:is([data-journey='2'], [data-journey='3']) {
+    .astrid-player-surface {
+      translate: 0 0 -135px;
+    }
+    .astrid-inspector-surface {
+      translate: 0 0 -240px;
+    }
+  }
+  .astrid-public-site[data-journey='1']:is([data-journey-from='2'], [data-journey-from='3']) {
+    --j-return-depth: var(--astrid-surface-duration, 720ms) cubic-bezier(0.58, 0, 0.68, 0.85);
+  }
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (prefers-reduced-motion: no-preference) {
   /* The launcher mink rides into the header at its original size. The
      name, conversation and attachment open in order, each around its
      own corner. Transfer the last frame to the real avatar. */
@@ -236,11 +252,12 @@
   }
 }
 
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* The pinned stage must have the same containing block on both sides.
      Otherwise the outgoing labels jump by the height of the brand row. */
   .astrid-public-site[data-journey='1'] .astrid-showcase {
     position: static;
+    perspective: none;
   }
 
   /* Keep the same offscreen endpoints when returning via Generate. */
@@ -319,18 +336,21 @@
     [data-journey='1'][data-journey-from]
   ) {
     .astrid-editor-surfaces {
-      transition: transform var(--pull-time);
+      transition:
+        transform var(--pull-time),
+        translate var(--pull-time);
     }
     &:is(:not([data-journey='1']), :not([data-phone-fold]))
       .astrid-landing-grid:not([data-journey-refit])
-      .astrid-surface:not([data-journey-origin]) {
+      .astrid-surface {
       transition:
-        transform var(--pull-time),
-        translate var(--astrid-note-shift, var(--pull-time)),
+        transform var(--j-strip-reset, var(--pull-time)),
+        translate var(--j-return-depth, var(--astrid-note-shift, var(--pull-time))),
         scale var(--pull-time),
         opacity var(--pull-focus),
         visibility 0s var(--pull-hide-panel, 0ms),
-        filter 0s var(--pull-blur, 0ms) !important;
+        filter 0s var(--pull-blur, 0ms),
+        z-index 0s var(--pull-release, 0ms) !important;
     }
     /* Swap depth only when the panels have room to separate. */
     .astrid-surface.astrid-player-surface {
@@ -413,7 +433,7 @@
   }
 }
 
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* No clipping through a sentence. Let each piece open about the edge
      that touches the editor. Transitioning the geometry lets it reverse. */
   .astrid-public-site:is(
@@ -429,6 +449,17 @@
   }
 }
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  /* On a flat phone screen the strip owns the front until the player
+     and tabs are back in their separate rows. */
+  .astrid-public-site[data-journey='1']:is([data-journey-from='2'], [data-journey-from='3'])
+    .astrid-timeline-surface {
+    --pull-release: 805ms;
+  }
+  /* Let the tab row clear the top of the rising monitor. */
+  .astrid-public-site[data-journey='1'][data-journey-from='2'][data-audience='app']
+    .astrid-inspector-surface {
+    --pull-time: 710ms var(--j-ease) 50ms;
+  }
   /* First minimise the same conversation as the App switch. Keep its
      parent at the miniature's scale until the messenger takes the corner.
      Transitions let a swipe turn around before either move finishes. */
@@ -568,7 +599,7 @@
   }
 }
 
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site:not([data-journey='1'])[data-journey-from='1'][data-audience='app']
     :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
     scale: 0.01;

@@ -174,7 +174,7 @@
 }
 /* The pinned mobile note has its chapter controls beside the CTA.
    The launcher and the inline phrase open the conversation there. */
-@media (max-width: 1099px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-audience-switch { display: none; }
 }
 .astrid-conversation-actions {
@@ -286,7 +286,7 @@
   translate: 0 -100%;
 }
 .astrid-hero-subtitle .astrid-audience-phrase:focus-visible { outline-offset: 0; }
-@media (min-width: 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   /* Use the font's natural spacing in the narrow desktop column. Inherited body
      tracking otherwise pushes "built" off App's first line with 40px left unused. */
   .astrid-hero-subtitle { letter-spacing: normal; }
@@ -569,11 +569,11 @@
     bottom var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
     width var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
     height var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
-    transform var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
+    transform var(--j-strip-reset, var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start)),
     opacity calc(var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) * .7) ease var(--astrid-surface-start),
     filter calc(var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) * .7) ease var(--astrid-surface-start),
     box-shadow var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) var(--astrid-surface-ease) var(--astrid-surface-start),
-    visibility 0s linear var(--astrid-motion-duration, 600ms);
+    translate var(--j-return-depth, 0s);
 }
 
 .astrid-player-surface {
@@ -1245,32 +1245,26 @@
 .astrid-callout p { margin: 5px 0 0; color: #57534a; font-size: 13px; line-height: 1.35; }
 .astrid-integration-logos {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 6px;
-  margin: 9px 0 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  margin: 8px -4px 0;
   padding: 0;
   list-style: none;
 }
 .astrid-integration-logos li {
-  display: flex;
-  min-height: 56px;
+  position: relative;
   min-width: 0;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 3px 0;
-  color: var(--astrid-ink, #25241f);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: center;
+}
+.astrid-tool-mark {
+  display: grid;
+  place-items: center;
 }
 .astrid-integration-logos img {
   display: block;
   box-sizing: border-box;
-  width: 40px;
-  height: 40px;
+  width: min(64%, 32px);
+  height: auto;
+  aspect-ratio: 1;
   padding: 3px;
   border: 1px solid rgb(243 238 228 / 16%);
   border-radius: 6px;
@@ -1281,7 +1275,6 @@
   padding: 1px;
   filter: brightness(1.22) contrast(1.1);
 }
-.astrid-integration-logos span { max-width: 100%; overflow-wrap: anywhere; }
 /* Label layout: one card size, and every card hangs about a fifth of its width over the stage's
    left or right edge. App and Agent mirror each other: App keeps two labels on the right and one on
    the left, Agent two on the left and one on the right. */
@@ -1694,7 +1687,7 @@
    width, while the stage's height barely changes. A height-sized top row therefore ran into the timeline
    on narrower desktops. The top row and the timeline's lift both follow the player instead, so the gap
    between the two panels on top and the timeline below holds at every desktop width. */
-@media (min-width: 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   /* CSS owns the settled composition and its travel. Resolve the App inspector's
      two edges into a numeric height so the same box can interpolate to Agent's
      numeric height; auto -> length switches discretely during a resize. */
@@ -1715,10 +1708,10 @@
   .astrid-callout { --astrid-callout-width: 190px; --astrid-callout-overhang: -28px; }
 }
 
-/* Tablet (641–1099px): an editorial layout. A slim top bar carries the brand and the App/Agent
+/* Tablet: an editorial layout. A slim top bar carries the brand and the App/Agent
    toggle; the headline and the subtitle + CTA sit side by side; the stage keeps the exact desktop
    composition by locking its aspect ratio, with gutters for the labels that hang over its edges. */
-@media (max-width: 1099px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site {
     --astrid-page-inset: max(clamp(20px, 4vw, 44px), var(--j-safe-edge, 0px));
     padding-inline: var(--astrid-page-inset);
@@ -1787,13 +1780,13 @@
   .astrid-callout p { font-size: 12px; }
 }
 
-/* Tablet and small-laptop widths (641–1099px), upright or on their side: one screen, never scrolled, like
+/* Tablet and small-laptop widths, upright or on their side: one screen, never scrolled, like
    the phone. The brand and social links sit in a slim header, the stage takes all the height that is
    left and is drawn as large as fits it, and the headline, sentence and call to action
    share a bar pinned to the bottom. The demo itself is the full one, with every card written out.
    Screens under 600px tall (a phone on its side) keep the scrolling stacked page instead: the full demo
    cannot be drawn legibly in what a pinned bar would leave them. */
-@media (min-width: 641px) and (max-width: 1099px) and (min-height: 600px) {
+@media (min-width: 641px) and (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (min-height: 600px) {
   .astrid-public-site { height: 100vh; height: 100dvh; min-height: 0; padding-inline: 28px; }
   .astrid-landing-grid {
     position: relative;
@@ -1877,7 +1870,7 @@
 }
 /* On its side a tablet is short of height, not width: the headline takes one line and the two
    controls sit side by side, so the bar stays slim and the demo keeps the height. */
-@media (min-width: 641px) and (max-width: 1099px) and (min-height: 600px) and (min-aspect-ratio: 1/1) {
+@media (min-width: 641px) and (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (min-height: 600px) and (min-aspect-ratio: 1/1) {
   .astrid-landing-grid {
     --astrid-bar-control: 46px;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -2339,7 +2332,7 @@
   .astrid-callout h2 { font-size: 13.5px; }
 }
 
-@media (min-width: 641px) and (max-width: 1280px) {
+@media (min-width: 641px) and ((max-width: 1280px) or ((pointer: coarse) and (width < 1400px))) {
   /* Where the inspector is short, it keeps just the clip and its effect tabs, so the Effects tab the
      label points at is always in view. */
   .astrid-public-site[data-audience] .astrid-inspector-panel-frame > div > div > [role="tablist"],
@@ -2396,16 +2389,8 @@
 /* On phones, move the conversation with transforms while the panels keep
    a stable layout and the lower label travels with its connector. */
 @media (max-width: 640px) {
-  /* The unfolded Tools chip: the four integrations in one row, logos over names. */
-  .astrid-integration-logos {
-    grid-template-columns: minmax(44px, 1fr) minmax(44px, 1fr) minmax(65px, 1.38fr) minmax(46px, 1fr);
-    gap: 4px;
-    margin: 0;
-    padding: 9px 7px 5px;
-  }
-  .astrid-integration-logos li { gap: 3px; min-height: 46px; padding: 0; font-size: 10px; letter-spacing: -.02em; }
-  .astrid-integration-logos span { white-space: nowrap; overflow-wrap: normal; }
-  .astrid-integration-logos img { width: 28px; height: 28px; }
+  .astrid-integration-logos { margin: 0; padding: 9px 7px 4px; }
+  .astrid-integration-logos img { width: min(64%, 29px); }
 
   .astrid-public-site .astrid-editor-stage,
   .astrid-public-site .astrid-editor-surfaces,

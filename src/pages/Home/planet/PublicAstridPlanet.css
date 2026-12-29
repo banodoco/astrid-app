@@ -9,19 +9,17 @@
      land [353,426 → 1468,1397], Balloon House [1338,164 → 1484,475].
      The live iframe and the poster have the same transparent margins. */
   --scene-width: calc(1484 - 353);
-  --scene-top: 240;
+  /* Size the desktop composition to the land. Allow the balloon and
+     the very top of the canopy to pass behind the navigation. */
+  --scene-top: 440;
   --scene-height: calc(1397 - var(--scene-top));
   --scene-center-x: calc((353 + 1484) / 2);
   --scene-center-y: calc((var(--scene-top) + 1397) / 2);
   --slot-width: calc(var(--column) - var(--copy-width) - var(--copy-gap));
   --slot-center: calc(50% + (var(--copy-width) + var(--copy-gap)) / 2);
-  /* Keep the established fit up to the old 1360px column. On wider
-     screens reserve extra room for the rotating cliffs. The balloon
-     can drift behind the bar without shrinking the whole island. */
-  --compact-slot: calc(min(var(--column), 1360px) - var(--copy-width) - var(--copy-gap));
   --disc: calc(min(
-    max(var(--compact-slot) / var(--scene-width), var(--slot-width) / 1280),
-    (var(--opening) - 24px) / var(--scene-height)
+    var(--slot-width) / var(--scene-width),
+    (var(--opening) - 18px) / var(--scene-height)
   ) * 1600 / 2.8);
   width: auto;
   margin-inline: calc(-1 * var(--astrid-vision-gutter));
@@ -49,6 +47,25 @@
   position: relative;
   z-index: 1;
   width: var(--copy-width);
+}
+@media (width >= 1100px) and (pointer: fine) {
+  /* Match the type to the island's visible height. When the window
+     is shallow, bring the copy in with the shrinking silhouette. */
+  .astrid-vision > .astrid-vision-manifesto {
+    --column: min(100% - var(--astrid-vision-gutter) * 1.5, clamp(1200px, 190svh, 1600px));
+  }
+  .astrid-vision-hero-copy {
+    padding-bottom: clamp(0px, 5svh - 28px, 30px);
+  }
+  .astrid-vision .astrid-vision-manifesto h1 {
+    font-size: clamp(52px, min(5vw, 7.6svh), 69px);
+    line-height: 1.02;
+  }
+  .astrid-vision .astrid-vision-lead {
+    max-width: 20em;
+    margin-top: clamp(18px, 3.6svh, 32px);
+    text-wrap: pretty;
+  }
 }
 .astrid-vision-planet {
   --tune-x: 0px;
@@ -181,7 +198,7 @@
 }
 .planet-tuner input { width: 54%; margin: 0; accent-color: var(--astrid-accent); }
 .planet-tuner output { font: 12px/1.5 monospace; user-select: all; }
-@media (max-width: 960px) {
+@media (max-width: 960px), (pointer: coarse) and (width < 1100px) and (orientation: portrait) {
   .astrid-vision > .astrid-vision-manifesto {
     --column: calc(100% - var(--astrid-vision-gutter) * 2);
     --slot-center: 50%;
@@ -206,6 +223,20 @@
   }
 
   .planet-tuner { right: 0; bottom: 4px; }
+}
+
+/* The taller tablet screen has space for both the island and the
+   complete introduction. Keep the lead aligned with the goals below. */
+@media (pointer: coarse) and (720px <= width < 1100px) and (orientation: portrait) {
+  .astrid-vision > .astrid-vision-manifesto {
+    --disc: calc(min(72vw, 52svh) / var(--scene-width) * 1600 / 2.8);
+    padding-block-start: 10px;
+  }
+  .astrid-vision .astrid-vision-manifesto h1 {
+    max-width: 24ch;
+    font-size: clamp(42px, 5.6vw, 56px);
+  }
+  .astrid-vision .astrid-vision-lead { max-width: 56ch; }
 }
 
 /* Let the orbiting balloon pass under the bar on a phone. Keep the land
@@ -237,7 +268,7 @@
   padding-top: 0;
 }
 .astrid-vision-chapters .astrid-vision-standards { margin-top: clamp(42px, 5vw, 72px); }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision > .astrid-vision-chapters {
     width: auto;
     margin-inline: calc(8px - var(--astrid-vision-gutter));

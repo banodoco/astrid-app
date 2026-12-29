@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { isStackedLayout } from '../publicAstridLayout';
 import { GENERATE, EDIT, EXTEND, type Section } from './JourneyContext';
 
 // Express a pose as a centre and footprint in the illustration. The hero owns
@@ -99,6 +100,25 @@ type StripBox = {
   height: number;
 };
 
+// Keep the pivot in stage coordinates. Scrolling the sticky showcase
+// through the page must never become part of the strip's next move.
+function stripBox(
+  surface: HTMLElement,
+  section: Section,
+  origin: { x: number; y: number },
+  box: { x: number; y: number },
+): StripBox {
+  const { offsetWidth: width, offsetHeight: height } = surface;
+  return {
+    surface,
+    section,
+    x: origin.x - box.x + surface.offsetLeft + width / 2,
+    y: origin.y - box.y + surface.offsetTop + (window.innerWidth <= 640 ? 0 : height / 2),
+    width,
+    height,
+  };
+}
+
 // The native lanes change height on the FIRST frame of a chapter. Express
 // the previous picture in the new box before handing it back to CSS.
 // Multiplying on the right keeps the correction in the panel's tilted
@@ -108,6 +128,8 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
     !before ||
     before.section === after.section ||
     before.surface !== after.surface ||
+    !after.width ||
+    !after.height ||
     before.height === after.height ||
     typeof DOMMatrix === 'undefined' ||
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -159,7 +181,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
     const surfaces = Array.from(assembly.querySelectorAll<HTMLElement>('.astrid-surface'));
     function measureRows(width: number, height: number, nativeWidth: number) {
       if (!width || !height || !nativeWidth) return;
-      const compact = window.innerWidth < 1100;
+      const compact = isStackedLayout();
       const fit = (chapter: typeof GENERATE | typeof EDIT) =>
         rowHeight(targets(chapter, compact, height).timeline, width, height, nativeWidth, chapter === GENERATE);
       const sources = fit(GENERATE);
@@ -170,9 +192,17 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       // Measure the destination while the hero still owns its 52px rows.
       // A late fit here used to cancel the very first transition as if
       // the visitor had rotated the phone in the middle of the move.
-      lastStrip.current = undefined;
       const strip = assembly.querySelector<HTMLElement>('.astrid-timeline-surface');
       if (!strip) return;
+      // The hero restores shorter rows immediately. Keep the whole strip
+      // in front of the folded preview until the panels separate.
+      if (lastStrip.current && lastStrip.current.section !== EXTEND) {
+        keepStripInPlace(
+          lastStrip.current,
+          stripBox(strip, section, relativeOffset(assembly, host), relativeOffset(frame, host)),
+        );
+      }
+      lastStrip.current = undefined;
       const observer = new ResizeObserver(() =>
         measureRows(frame.offsetWidth, frame.offsetHeight, strip.offsetWidth),
       );
@@ -190,7 +220,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
     let refit = 0;
     function position() {
       if (!host || !frame || !assembly) return;
-      const compact = window.innerWidth < 1100;
+      const compact = isStackedLayout();
       const origin = relativeOffset(assembly, host);
       const box = relativeOffset(frame, host);
       const stageWidth = frame.offsetWidth,
@@ -257,18 +287,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           inspectorFit = `${surface.offsetWidth / 500} ${surface.offsetHeight / panelHeight}`;
         }
         if (name === 'timeline' && width && height) {
-          stripHeight = surface.offsetHeight;
-          strip = {
-            surface,
-            section,
-            // Save the pivot in stage coordinates. The sticky showcase moves
-            // through the page as the left column scrolls. Its page offset
-            // must never become part of the strip's next transition.
-            x: origin.x - box.x + surface.offsetLeft + surface.offsetWidth / 2,
-            y: origin.y - box.y + surface.offsetTop + (topAligned ? 0 : stripHeight / 2),
-            width: surface.offsetWidth,
-            height: stripHeight,
-          };
+          strip = stripBox(surface, section, origin, box);
+          stripHeight = strip.height;
           // On shallow phones the row height can reach its lower limit.
           // Compensate the film frames for the remaining unequal scales.
           if (Math.abs(vertical / sx - 1) > 0.02) stripFit = vertical / sx;

@@ -15,11 +15,11 @@ import {
 } from './journeyTiming.ts';
 
 const lakes = {
-  'lake-01': '527b02c17e6b684ffdaf365a0a1753038974c507ea8085b1ba8ac1b8dcb903c7',
-  'lake-02': '08ba10b81fe1c7be3cf0f68244b01e4bc14c53e8b96fa4911c465355be62d425',
-  'lake-03': '27742a8f301fb7cc68f20b7c624bc6f4740a85486da7633a1ad0122f1029fbd1',
-  'lake-04': '072bd4172f0c0d993e6c9e1ac825968f2d399bbcc66e7796d0b4c9dfce80b118',
-  'lake-05': 'e5038c34ba950da131544fa3e71556a9030f1bb372cd1566dd207dfa441fdb17',
+  'lake-01': 'bcf7c28baf1f1b2f6a0e9f075e17c98bcc6bf69dc8e8ad306fe8389725051b1f',
+  'lake-02': 'b7b75ff7a3ed59d80b86e889b88d7d6db4605c0fb64baf51775226dca2d78921',
+  'lake-03': 'a333ed6fda35f2cc0567977e3196cf105b0f7f935c5a50796cde563fd6f5166c',
+  'lake-04': '16798282fb5d9842dd0e0f623b62c26a97c0985c25a9abda7299f8d03baa76b2',
+  'lake-05': 'a358ff9cddaf2695fc035ac97dd0c79f3f4cc65b63a008574b7739db7ca70cd9',
 };
 
 function extendRegistry(base: AssetRegistry): AssetRegistry {

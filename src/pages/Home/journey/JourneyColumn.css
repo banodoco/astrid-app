@@ -3,7 +3,7 @@
   display: contents;
 }
 
-@media (min-width: 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   /* One centre for the stage, the paired request and result, and the copy.
      Generate and Edit leave space for the overlapping conversation. */
   .astrid-public-site[data-journey] {
@@ -16,7 +16,9 @@
     --j-fold-shift: calc(var(--j-scene) * var(--j-chat-overhang) / 2);
     --j-margin: calc((100svh - var(--j-scene)) / 2);
     --j-inset: 0px;
-    --j-envelope: calc(var(--j-scene) * 0.435);
+    /* Two equally sized cards with a clear cable run between them.
+       On short windows take the extra clearance from their media. */
+    --j-envelope: min(var(--j-scene) * 0.435, var(--j-scene) * 0.46 - 14px);
   }
   .j-stage .j-illustration {
     --j-stack-width: 86.4%;
@@ -83,7 +85,13 @@
 
   .astrid-public-site[data-journey] .astrid-showcase {
     position: sticky;
-    top: calc(var(--j-editor-top) - var(--j-hero-overflow, 0px));
+    --pin-top: calc(var(--j-editor-top) - var(--j-hero-overflow, 0px));
+    top: var(--pin-top);
+    /* The messenger pins one viewport. Give the editor exactly the
+       same trailing edge, including its bottom margin. Otherwise the
+       messenger departs alone and slides over the last preview. */
+    height: calc(100dvh - var(--pin-top) - var(--j-editor-edge));
+    pointer-events: none;
     grid-template-rows: var(--j-editor-height);
     grid-area: 1 / 2 / 3;
     align-self: start;
@@ -98,14 +106,7 @@
     justify-self: center;
   }
 
-  .astrid-public-site[data-journey][data-tall-opening] .astrid-showcase {
-    /* A tall opening still pins 20px from the bottom after the cue
-       takes a little room from its top margin. */
-    min-height: calc(100svh + var(--j-hero-overflow, 0px) - var(--j-editor-edge) - 20px);
-    /* Extra pinning space must not intercept the link below the stage. */
-    pointer-events: none;
-  }
-  .astrid-public-site[data-journey='1'][data-tall-opening] .astrid-editor-stage {
+  .astrid-public-site[data-journey='1'] .astrid-editor-stage {
     pointer-events: auto;
   }
 
@@ -187,7 +188,7 @@
 /* Only the words ease towards the centre of the pinned editor. The note
    itself is the unmoving measurement for both the timeline and card links.
    A wheel, fling or reversal always travels its full native distance. */
-@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) and (animation-range: cover calc(50% - 120px) cover calc(50% + 120px)) {
     @keyframes j-chapter-center {
       from, to { translate: 0 0; }
@@ -217,13 +218,25 @@
 .j-home-brand {
   display: none;
 }
-@media (min-width: 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   .astrid-public-site[data-journey] {
     /* A short screen can start with the brand already at its pin line. */
     --j-brand-top: min(clamp(12px, 3.5svh, 42px), max(18px, 50svh - 342px));
   }
-  /* Keep the same link, focus and Vision transition target. The in-flow
-     anchor holds its horizontal position beside the measured wordmark. */
+  /* Pin the original button so it keeps focus, the current replay and
+     the same image throughout the tour. Keep its slot beside Beta. */
+  .astrid-public-site[data-brand-pinned] .astrid-brand::before {
+    content: '';
+    flex: 0 0 36px;
+  }
+  .astrid-public-site[data-brand-pinned] .astrid-brand-mink-button {
+    position: fixed;
+    top: var(--j-brand-top);
+    height: 44px;
+    place-items: center;
+    z-index: 32;
+    pointer-events: auto;
+  }
   .astrid-public-site[data-brand-pinned] .astrid-beta-anchor {
     display: flex;
     align-self: flex-start;
@@ -244,6 +257,8 @@
     top: var(--j-brand-top);
     left: auto;
     z-index: 31;
+    /* Only the word returns to the start. Leave the 36px mink and gap clear. */
+    margin-left: 48px;
     padding: 0;
     background: transparent;
     text-decoration: none;
@@ -259,7 +274,7 @@
     content: '';
     position: absolute;
     z-index: -1;
-    inset: -50px -128px -21px -60px;
+    inset: -50px -128px -21px -108px;
     backdrop-filter: blur(14px);
     background-color: color-mix(in srgb, var(--astrid-paper) 14%, transparent);
     mask-image: radial-gradient(ellipse at 48% 58%, black 47%, transparent 76%);
@@ -271,7 +286,6 @@
   .j-home-brand {
     display: flex;
     align-items: center;
-    gap: 12px;
     min-height: 44px;
     font:
       400 27px/normal Georgia,
@@ -279,30 +293,17 @@
       serif;
     letter-spacing: -0.04em;
   }
-  .j-home-brand > span:first-child {
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    width: 36px;
-    height: 36px;
-  }
-  .j-home-brand img {
-    width: 31px;
-    height: 31px;
-    image-rendering: pixelated;
-    transform: scale(2.2);
-  }
-  .astrid-public-site[data-brand-pinned] .astrid-brand > :is(.astrid-brand-mink-button, .astrid-brand-name),
+  .astrid-public-site[data-brand-pinned] .astrid-brand > .astrid-brand-name,
   .astrid-public-site:not([data-brand-pinned]) .j-home-link:not(:focus) {
     visibility: hidden;
     pointer-events: none;
   }
 }
-@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
-  .j-home-brand > span:first-child {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (prefers-reduced-motion: no-preference) {
+  .j-home-word {
     transition: translate 215ms var(--j-rise);
   }
-  .j-home-link:is(:hover, :focus-visible) .j-home-brand > span:first-child {
+  .j-home-link:is(:hover, :focus-visible) .j-home-word {
     translate: 0 -3px;
   }
 }

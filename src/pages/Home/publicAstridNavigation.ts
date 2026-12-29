@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { isStackedLayout } from './publicAstridLayout';
 import { flushSync } from 'react-dom';
 import { finishPublicTransition, needsLiveControls, type roomTransition } from './publicAstridTransition';
 import type { PublicAstridEnvironment } from './publicAstridLifecycle';
@@ -30,10 +31,10 @@ type TransitionDocument = Document & { startViewTransition?: (update: () => void
  * without inserting a duplicate badge or changing either page's layout. */
 function prepareBrandBeta(origin: DOMRect, minkOrigin: DOMRect) {
   const home = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
-  const pinned = home?.hasAttribute('data-brand-pinned') && window.innerWidth >= 1100;
+  const pinned = home?.hasAttribute('data-brand-pinned') && !isStackedLayout();
   const word = home?.querySelector(pinned ? '.j-home-word' : '.astrid-brand-name')?.getBoundingClientRect();
   const beta = home?.querySelector('.astrid-beta')?.getBoundingClientRect();
-  const mink = home?.querySelector<HTMLElement>(pinned ? '.j-home-brand img' : '.astrid-brand-mink:not(.astrid-brand-mink-glint)');
+  const mink = home?.querySelector<HTMLElement>('.astrid-brand-mink:not(.astrid-brand-mink-glint)');
   const minkBox = mink?.getBoundingClientRect();
   const minkStyle = mink ? getComputedStyle(mink) : null;
   const minkWidth = Number.parseFloat(minkStyle?.width ?? '');

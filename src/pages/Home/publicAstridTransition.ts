@@ -1,3 +1,5 @@
+import { isStackedLayout } from './publicAstridLayout';
+
 // Both engines suppress hit testing on captured elements. Even a transparent
 // ::view-transition layer leaves the original link unavailable to a thumb.
 export function needsLiveControls() {
@@ -10,7 +12,7 @@ export function needsLiveControls() {
 export function roomTransition(home: { y: number; pinned: boolean; finale: boolean } | null,
   visionY: number, returningHome: boolean) {
   const opening = !home || home.y <= 72;
-  const pinned = home?.pinned && window.innerWidth >= 1100;
+  const pinned = home?.pinned && !isStackedLayout();
   if (visionY > 72) return returningHome && (opening || pinned) ? 'brand' : 'sheet';
   if (home?.finale) return 'finale';
   if (pinned) return 'pinned';

@@ -22,7 +22,7 @@
 .astrid-vision .astrid-vision-catalog [data-reveal] {
   opacity: 1; transform: none; translate: none; transition: none;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision .astrid-vision-principles,
   .astrid-vision .astrid-vision-loading-pillars { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .astrid-vision .astrid-vision-principles > li {
@@ -61,8 +61,14 @@
   .astrid-vision .astrid-vision-principles .astrid-vision-principle-art { --px: .85px; }
 }
 
+/* On upright tablets keep the secondary cards at reading width, with
+   their goal and project counts together on one line. */
+@media (pointer: coarse) and (720px <= width < 960px) and (orientation: portrait) {
+  .astrid-vision .astrid-vision-standards-list { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Thumb-friendly phone controls. Desktop keeps its heading above the content. */
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   /* Auto margin consumes spare space, but becomes zero if links must scroll:
      the first link remains reachable on small or enlarged-text displays. */
   .astrid-vision .astrid-vision-section-nav { justify-content: flex-start; align-self: flex-start; }
@@ -151,14 +157,14 @@
 .astrid-vision-details-header,
 .astrid-vision-details-navigation,
 .astrid-vision-details::backdrop { touch-action: pinch-zoom; }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision .astrid-vision-standards-list > li .astrid-vision-sigil-art { width: 100%; height: 100%; }
   .astrid-vision-details-scroll { padding-top: 28px; }
   .astrid-vision-details-close { width: 52px; height: 52px; min-width: 52px; min-height: 52px; }
   .astrid-vision-details-next { right: 4px; }
   .astrid-vision-details-previous { left: 4px; }
 }
-@media (max-width: 760px) and (max-height: 500px) {
+@media (max-height: 500px) and (width <= 760px) {
   .astrid-vision > .astrid-vision-details { --vision-edge-space: 12px; }
   .astrid-vision-details-header { min-height: 88px; padding-block: 12px; }
 }
@@ -169,7 +175,7 @@
 .astrid-vision-hero-copy .pixel-underline-mark { --pixel-underline-color: var(--astrid-accent); }
 /* Do not animate native top-layer geometry or composite multiple backdrop
    blurs over a repainting canvas on phones. Soft edge gradients stay intact. */
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-details::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
   .astrid-vision .astrid-vision-project-goal[data-clamped]::after { backdrop-filter: none; -webkit-backdrop-filter: none; }
   .astrid-vision-details-scroll-fade {
@@ -220,7 +226,7 @@
 
 /* The marks have different internal SVG whitespace. Offset the art, not the
    full-height common frame or the reading column, for optical alignment. */
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision-standards-list > li[data-principle="in-the-creators-control"] .astrid-vision-sigil-art { transform: translateX(12.5%); }
   .astrid-vision-standards-list > li[data-principle="eliminate-needless-technical-wrangling"] .astrid-vision-sigil-art { transform: translateX(7.5%); }
 }

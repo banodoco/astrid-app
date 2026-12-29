@@ -189,7 +189,7 @@ describe('PublicAstridShell route announcements', () => {
     render(<PublicAstridShell />);
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
     const tools = await screen.findByRole('list', { name: 'Open-source integrations' }, { timeout: 4_500 });
-    expect(within(tools).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+    expect(within(tools).getAllByRole('img').map(item => item.getAttribute('alt'))).toEqual([
       'ComfyUI', 'Wan2GP', 'HyperFrames', 'AI Toolkit',
     ]);
     const card = within(tools.closest('article')!);

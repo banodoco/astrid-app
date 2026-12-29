@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from 'react';
+import { useId, useRef, useState, type CSSProperties } from 'react';
 import { AudioLines, Repeat2, Scissors, UserRound } from 'lucide-react';
 import { EDITOR_TOUR_MEDIA } from '@/tools/video-editor/tour/tourMedia';
 import { GENERATE, EDIT, EXTEND, type Chapter } from './journey/JourneyContext';
@@ -74,45 +74,59 @@ function expose(canvas: HTMLCanvasElement, seed: number, waterline: number) {
   }
 }
 
-const gallery = [forest, EDITOR_TOUR_MEDIA.guide.thumbUrl, trees, EDITOR_TOUR_MEDIA.stills[3].thumbUrl, peaks];
-const exposures = [
-  { src: EDITOR_TOUR_MEDIA.stills[1].thumbUrl, seed: 2, waterline: 1 },
-  { src: mountains, seed: 5, waterline: .57 },
+// The next render comes from just beyond the six visible cells. Once a
+// picture lands it becomes the first cell, even if the pointer has left.
+const takes = [
+  { src: EDITOR_TOUR_MEDIA.stills[1].thumbUrl, waterline: 1 },
+  { src: mountains, waterline: .57 },
+  { src: peaks, waterline: .56 },
+  { src: EDITOR_TOUR_MEDIA.stills[3].thumbUrl, waterline: 1 },
+  { src: trees, waterline: .63 },
+  { src: EDITOR_TOUR_MEDIA.guide.thumbUrl, waterline: 1 },
+  { src: forest, waterline: .60 },
 ];
 
 function LocalRender() {
+  const [take, setTake] = useState(0);
+  const delivery = useRef<HTMLImageElement>(null);
+  const { src, waterline } = takes[take % takes.length];
+  const advance = () => {
+    // The arrow pulses only for hover and visible focus. Re-entering
+    // mid-flight should never interrupt a picture or queue extra runs.
+    if (!delivery.current?.getAnimations().length) setTake(n => n + 1);
+  };
+
   return (
     <div className="astrid-callout-render" style={{ '--samples': samples } as CSSProperties}>
-      <div className="astrid-render-scene">
-        <div className="astrid-render-source">
-          {exposures.map(({ src, seed, waterline }) => (
-            <div key={seed}>
-              <img src={src} alt="" />
-              <canvas width={96} height={54 * samples} onAnimationStart={e => expose(e.currentTarget, seed, waterline)} />
-            </div>
-          ))}
+      <div className="astrid-render-scene" data-advanced={take > 0 || undefined}>
+        <div className="astrid-render-source" key={src}>
+          <img src={src} alt="" />
+          <canvas width={96} height={54 * samples} onAnimationStart={e => expose(e.currentTarget, take + 2, waterline)} />
         </div>
-        <svg className="astrid-render-arrow" viewBox="0 0 16 12" fill="currentColor">
+        <svg className="astrid-render-arrow" viewBox="0 0 16 12" fill="currentColor"
+          onAnimationStart={advance} onAnimationIteration={advance}>
           <path d="M0 5H2V7H0ZM4 5H11V3H9V1H11V3H13V5H15V7H13V9H11V11H9V9H11V7H4Z" />
         </svg>
-        <div className="astrid-render-gallery">
+        <div className="astrid-render-gallery" key={take}>
           <div className="astrid-render-slot">
-            {exposures.map(({ src, seed }) => <img key={seed} src={src} alt="" />)}
+            <img ref={delivery} src={src} alt="" />
           </div>
-          {gallery.map(src => <img key={src} src={src} alt="" />)}
+          {takes.slice(1).map((_, i) => {
+            const previous = takes[(take + takes.length - i - 1) % takes.length];
+            return <img key={previous.src} src={previous.src} alt="" />;
+          })}
         </div>
       </div>
     </div>
   );
 }
 
-function EditorCursor({ name }: { name: 'You' | 'Astrid' }) {
+function EditorCursor() {
   return (
     <span className="astrid-edit-pointer">
       <svg viewBox="0 0 18 18">
         <path d="M1 1L16 8.5 9.5 10 6 16Z" stroke="#18162d" strokeWidth="1.7" fill="currentColor" strokeLinejoin="round" />
       </svg>
-      <span>{name}</span>
     </span>
   );
 }
@@ -126,8 +140,8 @@ function Edit() {
         <path d={waveform} stroke="currentColor" strokeWidth="1.4" />
       </svg>
       <div className="astrid-edit-clips">
-        <div><EditorCursor name="You" /></div>
-        <div><EditorCursor name="Astrid" /></div>
+        <div><EditorCursor /></div>
+        <div><EditorCursor /></div>
         <div />
         <div />
       </div>

@@ -8,7 +8,7 @@
   initial-value: 0;
 }
 
-@media (max-width: 1099px) and (prefers-reduced-motion: no-preference) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* Use a swipe's natural scroll path where the stage itself moves.
      On short phones the hero reaches its sticky position before the
      request lifts out. The final arrow releases the whole stage. */

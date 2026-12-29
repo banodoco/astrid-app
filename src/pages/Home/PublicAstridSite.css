@@ -201,9 +201,9 @@
 
 /* The pinned link uses its own visible copy of the wordmark. Keep that
    pair intact as it crosses to the sticky header, even on a deep return. */
-@media (min-width: 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   :root:is([data-astrid-page-transition-style="pinned"], [data-astrid-page-transition-style="finale"], [data-astrid-page-transition-style="brand"]) {
-    & .astrid-public-site[data-astrid-lifecycle="active"][data-brand-pinned] .j-home-brand img,
+    & .astrid-public-site[data-astrid-lifecycle="active"][data-brand-pinned] .astrid-brand-mink:not(.astrid-brand-mink-glint),
     & .astrid-vision .astrid-vision-brand img { view-transition-name: astrid-brand-mink !important; }
     & .astrid-public-site[data-astrid-lifecycle="active"][data-brand-pinned] .j-home-word,
     & .astrid-vision .astrid-vision-brand-name { view-transition-name: astrid-brand-name !important; }

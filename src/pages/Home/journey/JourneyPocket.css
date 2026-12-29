@@ -12,7 +12,7 @@
   display: none;
 }
 
-@media (max-width: 1099px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site[data-journey] {
     --j-result: clamp(14px, 2.45svh, 26px);
     --j-extra: clamp(58px, 8.5svh, 96px);
@@ -347,13 +347,13 @@
     pointer-events: none;
   }
 }
-@media (max-width: 1099px) and (min-height: 920px) and (min-width: 600px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (min-height: 920px) and (min-width: 600px) {
   .astrid-public-site[data-journey] {
     --j-control: 52px;
     --j-gutter: 20px;
   }
 }
-@media (max-width: 1099px) and (max-height: 700px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (max-height: 700px) {
   .astrid-public-site[data-journey] {
     --j-cap: 52px;
     --j-pad: 12px;
@@ -391,7 +391,7 @@
   }
 }
 /* Give the title and description separate columns on a short screen. */
-@media (540px <= width < 1100px) and (height <= 565px) {
+@media (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height <= 565px) {
   .astrid-public-site[data-journey] {
     --j-width: min(100%, 590px);
     --j-extra: 58px;
@@ -452,7 +452,7 @@
   }
 }
 
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @container illustration (height < 136px) {
     .j-stage .j-stack :is(.j-agent, .j-runtime),
     .j-stage .j-edit :is(.j-caption, .j-project) {
@@ -462,7 +462,7 @@
 }
 
 /* A single row leaves at least 224px above the edge where possible. */
-@media (540px <= width < 1100px) and (height <= 350px) {
+@media (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height <= 350px) {
   .astrid-public-site[data-journey] {
     --j-extra: 52px;
     --j-control-gap: 0px;
@@ -511,7 +511,7 @@
   }
 }
 /* The same five prints spread out to show the lake and then turn upright. */
-@media (max-width: 1099px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @container illustration (width < 280px) {
     .j-shot > span::after {
       display: none;
@@ -668,7 +668,7 @@
 /* Pinned examples replace the entire line in a single frame, even when
    the sky is partway through twilight. Keep the fine print readable on
    either side of the horizon without depending on a starting transition. */
-@media (max-width: 1099px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site[data-journey]:not([data-journey='1']) .j-story .j-copy .j-eyebrow {
     color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
   }
@@ -680,7 +680,7 @@
 .j-sheet {
   display: contents;
 }
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site[data-journey] .astrid-landing-grid {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
@@ -787,7 +787,7 @@
     display: inline;
   }
 }
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @container (width < 178px) {
     .j-sheet .astrid-hero-cta > .astrid-button {
       padding-inline: 8px;
@@ -802,7 +802,7 @@
     }
   }
 }
-@media (641px <= width < 1100px) and (600px <= height < 770px) {
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (600px <= height < 770px) {
   /* Wrap the model note into the space beside the timeline note. */
   .astrid-public-site[data-journey] .astrid-showcase {
     padding-bottom: 42px;
@@ -815,7 +815,7 @@
     font-size: 13px;
   }
 }
-@media (641px <= width < 1100px) {
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   /* Make room for the conversation and the four clickable tool logos
      even when the editor has very little height to work with. */
   [data-audience='agent'] .astrid-callouts .astrid-callout {
@@ -825,33 +825,20 @@
       min(-28px, calc(22% - var(--astrid-callout-width) - 12px))
     );
   }
-  .astrid-callouts .astrid-integration-logos {
-    column-gap: 2px;
-    margin-inline: -5px;
-  }
-  .astrid-callouts .astrid-integration-logos li {
-    font-size: 10px;
-    letter-spacing: -0.02em;
-  }
   .astrid-callouts .astrid-callout[data-callout='tools'] {
     top: 50%;
     transform: translateY(-50%);
   }
 }
-@media (641px <= width < 1100px) and (height < 750px) {
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height < 750px) {
   [data-audience='agent'] .astrid-callouts .astrid-callout {
     padding: 8px 9px;
   }
   .astrid-callouts .astrid-callout[data-callout='tools'] .astrid-integration-logos {
     margin-block: 4px;
-    row-gap: 3px;
-  }
-  .astrid-callouts .astrid-callout[data-callout='tools'] .astrid-integration-logos img {
-    width: 32px;
-    height: 32px;
   }
 }
-@media (641px <= width < 1100px) {
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .j-sheet .astrid-hero-cta > .astrid-button {
     border-radius: 12px;
   }
@@ -859,7 +846,7 @@
     display: block;
   }
 }
-@media (width < 1100px) and (height <= 700px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height <= 700px) {
   .astrid-hero-copy .j-sheet h1 {
     font-size: min(clamp(21px, 8.5vw, 30px), var(--astrid-phone-title-fit, 30px));
   }
@@ -878,7 +865,7 @@
     font-size: 13px;
   }
 }
-@media (641px <= width < 1100px) and (height < 600px) {
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height < 600px) {
   .astrid-public-site[data-journey] .astrid-landing-grid {
     grid-template-rows: auto auto auto;
     padding-top: max(8px, var(--j-safe-top));
@@ -893,7 +880,7 @@
     justify-self: end;
   }
 }
-@media (540px <= width < 1100px) and (height <= 565px) {
+@media (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height <= 565px) {
   .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet {
     --j-button: 42px;
     grid-template-columns: 44% minmax(0, 1fr);
@@ -918,8 +905,104 @@
   }
 }
 
+/* Let the film and the sheet grow together on tablets. Leave room for
+   the App/Agent switch alongside the heading, clear of the arrows. */
+@media (720px <= width < 1400px) and (pointer: coarse) and (height >= 600px) {
+  .astrid-public-site[data-journey] {
+    --j-width: min(100%, 91vw, 920px, 123svh);
+    --j-gutter: 16px;
+    --j-control: 52px;
+    --j-control-gap: 10px;
+  }
+  .astrid-hero-copy .j-sheet .astrid-audience-switch {
+    display: grid;
+    grid-area: title;
+    margin: 0;
+    justify-self: end;
+    align-self: center;
+  }
+  .astrid-audience-switch button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .astrid-hero-copy .j-sheet h1 {
+    font-size: var(--j-title);
+  }
+  /* In landscape put the sentence alongside its heading so the editor
+     gets the extra row. The chapter marker and arrows keep their baseline. */
+  @media (orientation: landscape) and (width >= 900px) {
+    .astrid-public-site[data-journey] {
+      --j-title: clamp(34px, 5.25svh, 48px);
+      --j-body: clamp(16px, 2.4svh, 19px);
+      --j-pad: clamp(12px, 1.8svh, 18px);
+      --j-cap: 58px;
+      --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + 8px + var(--j-cap) + var(--j-base));
+    }
+    .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet,
+    .astrid-public-site[data-journey]:not([data-reading]) .j-copy .j-note {
+      display: grid;
+      grid-template-columns: 44% minmax(0, 1fr);
+      grid-template-areas:
+        'title sub'
+        'cta toggle';
+      grid-template-rows: minmax(0, 1fr) var(--j-cap);
+      column-gap: 28px;
+      row-gap: 8px;
+      align-items: center;
+    }
+    .astrid-hero-copy .j-sheet .astrid-audience-switch {
+      grid-area: toggle;
+      justify-self: start;
+    }
+    .j-sheet .astrid-hero-actions {
+      width: 100%;
+    }
+    .j-sheet .astrid-hero-detail > :first-child,
+    .j-note .j-deck {
+      margin: 0;
+      align-self: center;
+    }
+    .j-sheet .astrid-hero-subtitle,
+    .j-note .j-deck {
+      font-size: var(--j-body);
+      text-wrap: pretty;
+    }
+    .j-copy .j-note h2 {
+      font-size: var(--j-title);
+    }
+    /* Widen the illustration into the side gutters. Keep the player
+       level with the inspector and hang the labels outside the film. */
+    .astrid-public-site[data-journey] .astrid-editor-stage {
+      width: min(100cqw, 160cqh);
+      aspect-ratio: 8/5;
+    }
+    .astrid-public-site[data-audience='app'] .astrid-player-surface {
+      height: 43.9%;
+      aspect-ratio: auto;
+    }
+    .astrid-public-site[data-audience='app'] .astrid-inspector-surface {
+      top: 84px;
+    }
+    .astrid-public-site[data-audience='app'] .astrid-callout {
+      --astrid-callout-overhang: max(-100px, 50% - 50vw + 16px);
+    }
+    .astrid-public-site[data-audience='app'] .astrid-callout[data-callout='effects'] {
+      top: 0;
+    }
+    @media (height < 800px) {
+      .astrid-public-site[data-audience='agent'] .astrid-chat-surface {
+        top: 0;
+        height: 100%;
+      }
+      .astrid-public-site[data-audience] .astrid-scripted-conversation {
+        zoom: .68;
+      }
+    }
+  }
+}
+
 /* One native stop per example, including Edit. */
-@media (pointer: coarse) and (width < 1100px) {
+@media (pointer: coarse) and (width < 1400px) {
   :root:has(.astrid-public-site[data-astrid-lifecycle='active']:not([data-reading], [data-long-opening])) {
     scroll-snap-type: y mandatory;
   }
@@ -980,7 +1063,7 @@
   }
 }
 
-@media (540px <= width < 1100px) and (height <= 350px) {
+@media (540px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (height <= 350px) {
   .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas: 'title cta';
@@ -1001,5 +1084,72 @@
   .j-sheet .astrid-hero-cta > .astrid-button {
     padding-inline: 8px;
     column-gap: 4px;
+  }
+}
+
+/* The compact layout retires its header. Keep the day replay beside the
+   chapter number, then hand it to the mink reaching for the star. */
+.j-pocket-day {
+  display: none;
+}
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+  .j-pocket-day {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    pointer-events: auto;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .j-pocket-day:focus-visible {
+    outline: 2px solid var(--astrid-accent);
+  }
+  .j-lookup .j-pocket-day {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .j-page-links .j-pocket-day {
+    left: max(0px, var(--j-gutter) - 6px);
+    bottom: calc(var(--j-base) + var(--j-cap) / 2 - 22px);
+    overflow: hidden;
+  }
+  .j-pocket-day img {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+    image-rendering: pixelated;
+    transform: scale(2.2);
+  }
+  .j-page-index,
+  .j-note .j-eyebrow {
+    margin-left: 36px;
+  }
+  .astrid-public-site[data-reading] .j-page-links::after {
+    padding-left: 38px;
+  }
+  @media (width <= 340px) {
+    .j-story .j-page-index,
+    .j-story .j-note .j-eyebrow {
+      letter-spacing: 0;
+    }
+  }
+  @media (width < 310px) {
+    .j-story .j-page-index,
+    .j-story .j-note .j-eyebrow {
+      font-size: 9px;
+    }
+  }
+  /* In the single-row landscape layout the title occupies the label slot. */
+  @media (width >= 540px) and (height <= 350px) {
+    .astrid-public-site:not([data-reading]) .j-copy .j-note {
+      padding-left: 44px;
+    }
   }
 }

@@ -88,6 +88,22 @@ describe('journey sky', () => {
     session.destroy();
   });
 
+  it('opens the full sky for the replay and brings the closing disc back at the same hour', () => {
+    const session = createSession();
+    session.setManualHours(9);
+    setJourneySky(session, 1);
+    const sky = session.getSnapshot();
+    const frame = (replayOffset: number) =>
+      journeySkyFrame({ ...sky, replayOffset }, 180, 120, 120);
+    expect(frame(0).state.progress).toBe(0.5);
+    expect(frame(0.25).state.progress).toBeCloseTo((0.5 + sky.state.progress) / 2);
+    expect(frame(3).state.progress).toBe(sky.state.progress);
+    expect(frame(23.75)).toEqual(frame(0.25));
+    expect(frame(24)).toEqual(frame(0));
+    expect(session.getSnapshot().journeyFocus).toBe(1);
+    session.destroy();
+  });
+
   it('brings up the moon through the short gap after sunset', () => {
     const session = createSession();
     session.setManualHours(session.getSnapshot().times.sunset + 0.1);

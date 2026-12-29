@@ -1,7 +1,8 @@
-import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import { APP_ENTRY_PATH } from '@/app/entryClassification';
 import { VISION_PATH } from '../publicAstridLinks';
+import { PublicAstridSocialLinks } from '../PublicAstridSocialLinks';
 import { chapterIds } from './journeyMotion';
 import { useInPageLink } from '../useInPageLink';
 import type { Director } from './useJourneyDirector';
@@ -25,7 +26,7 @@ export { JourneyStage } from './JourneyStage';
 
 const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
 
-function ChapterLinks({ d }: { d: Director }) {
+function ChapterLinks({ d, pocketMink }: { d: Director; pocketMink?: ReactNode }) {
   const page = d.section === 5 ? 4 : d.section;
   const previous = useRef<HTMLAnchorElement>(null);
   const next = useRef<HTMLAnchorElement>(null);
@@ -64,6 +65,7 @@ function ChapterLinks({ d }: { d: Director }) {
               <span key={tag}>0{index + 2} / {tag}</span>
             ))}
           </div>
+          {pocketMink}
           <a
             ref={previous}
             role={page === 1 ? 'link' : undefined}
@@ -91,12 +93,14 @@ function ChapterLinks({ d }: { d: Director }) {
 
 export const JourneyStory = memo(function JourneyStory({
   director: d,
+  pocketMink,
   ready = true,
   retry,
   agentSeen,
   onAgentRead,
 }: {
   director: Director;
+  pocketMink?: ReactNode;
   ready?: boolean;
   retry?: () => void;
   agentSeen?: boolean;
@@ -115,9 +119,6 @@ export const JourneyStory = memo(function JourneyStory({
         >
           <span className="j-home-skip">Back to Astrid</span>
           <span className="j-home-brand" aria-hidden="true">
-            <span>
-              <img src="/astrid-mink-provisional.webp" alt="" />
-            </span>
             <span className="j-home-word">Astrid</span>
           </span>
         </a>
@@ -185,7 +186,7 @@ export const JourneyStory = memo(function JourneyStory({
             </section>
           );
         })}
-        <ChapterLinks d={d} />
+        <ChapterLinks d={d} pocketMink={pocketMink} />
       </div>
       <JourneyMessenger
         d={d}
@@ -199,10 +200,12 @@ export const JourneyStory = memo(function JourneyStory({
 
 export const JourneyFinale = memo(function JourneyFinale({
   onOpenVision,
+  onPlayDay,
   copyRef,
   phone,
 }: {
   onOpenVision?: () => void;
+  onPlayDay?: () => void;
   copyRef?: RefObject<HTMLDivElement>;
   phone?: boolean;
 }) {
@@ -232,9 +235,13 @@ export const JourneyFinale = memo(function JourneyFinale({
           {phone ? [vision, demo] : [demo, vision]}
         </div>
       </div>
-      <div className="j-lookup" aria-hidden="true">
-        <span className="j-star" />
+      <div className="j-lookup">
+        <span className="j-star" aria-hidden="true" />
+        {onPlayDay && (
+          <button type="button" className="j-pocket-day" aria-label="Watch a day go by" onClick={onPlayDay} />
+        )}
       </div>
+      <PublicAstridSocialLinks className="j-finale-social" />
     </section>
   );
 });

@@ -1526,7 +1526,7 @@ test.describe('desktop scroll and editor geometry', () => {
   // A 1440px desktop page at phone density asks a software WebKit renderer
   // to paint nearly twelve million pixels per frame. Measure CSS pixels at
   // desktop density here. The touch tests exercise the device scale.
-  test.use({ deviceScaleFactor: 1 });
+  test.use({ deviceScaleFactor: 1, hasTouch: false, isMobile: false });
 
   test('the original Beta link stays beside the pinned mark and returns to the same edit', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1672,7 +1672,9 @@ test.describe('desktop scroll and editor geometry', () => {
     await expect(brand).toHaveAttribute('href', '#tour-start');
     const mark = (await brand.boundingBox())!;
     const column = (await page.locator('#extend').boundingBox())!;
-    expect(Math.abs(mark.x - column.x)).toBeLessThan(2);
+    const day = (await page.getByRole('button', { name: 'Watch a day go by' }).boundingBox())!;
+    expect(Math.abs(day.x - column.x)).toBeLessThan(2);
+    expect(Math.abs(mark.x - day.x - day.width - 12)).toBeLessThan(2);
     expect(mark.y).toBeLessThan(50);
     await expect(page.locator('.astrid-brand-name')).toBeHidden();
     const messenger = page.locator('.j-messenger');
@@ -1734,6 +1736,39 @@ test.describe('desktop scroll and editor geometry', () => {
     await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
     await expect(page.locator('.astrid-brand-name')).toBeInViewport();
     await expect(brand).toBeHidden();
+  });
+
+  test('the tool and chat stay separated as the last example scrolls away', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1728, height: 975 });
+    await page.goto('/home?experience=app#extend');
+    await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    await layers(page).getByRole('tab', { name: 'Preview', exact: true }).click();
+    for (const height of [975, 714, 480]) {
+      await page.setViewportSize({ width: 1728, height });
+      await expect(page.locator('.j-stack[data-layer="4"]')).toBeVisible();
+      const positions = await page.evaluate(async () => {
+        const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const start = scrollY + bounds('#extend').top - innerHeight * .11;
+        const frames = [];
+        // Cross the sticky release point in both directions. At rest
+        // the gap also looked correct when only the chat moved first.
+        for (const delta of [0, .18, .24, .33, .42, .32, .2, 0]) {
+          window.scrollTo({ top: start + innerHeight * delta, behavior: 'instant' });
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const output = bounds('.j-work');
+          const chat = bounds('.j-messenger');
+          frames.push({ gap: chat.top - output.bottom, top: output.top });
+        }
+        return frames;
+      });
+      const gaps = positions.map(({ gap }) => gap);
+      expect(Math.min(...gaps)).toBeGreaterThan(20);
+      expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(2);
+      expect(Math.min(...positions.map(({ top }) => top))).toBeLessThan(positions[0].top - 35);
+    }
   });
 
   test('the hero and chapter anchors follow every pixel while only the words ease through centre', async ({ page }) => {
@@ -3484,14 +3519,15 @@ test('phone notes show previews without shifting the chat, composer or close but
       const arrow = rect(card + ' .astrid-callout-link');
       const hit = document.elementFromPoint(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
       const button = rect('article[data-callout="tools"] .astrid-callout-toggle');
-      const words = [...document.querySelectorAll('.astrid-callout .astrid-integration-logos span')].map(
+      const logos = [...document.querySelectorAll('.astrid-callout .astrid-integration-logos img')].map(
         (node) => node.getBoundingClientRect(),
       );
       return {
         y: button.y,
         preview: preview.height >= 30 && preview.width >= 90 && rect(card).height >= preview.height + 80,
         link: !!hit?.closest('.astrid-callout-link'),
-        legible: words.length === 4 && words.slice(1).every((word, i) => word.left > words[i].right),
+        legible: logos.length === 4 && logos.slice(1).every((logo, i) =>
+          logo.left > logos[i].right && Math.abs(logo.top - logos[i].top) < 1),
       };
     });
 
@@ -3939,7 +3975,7 @@ test.describe('hero thumbnail entrances', () => {
 test.describe('desktop hero responses', () => {
   test.use({ hasTouch: false, isMobile: false, deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
 
-  test('each illustration responds once to hover and keyboard focus, with one destination per card', async ({ page }) => {
+  test('each illustration responds to hover and keyboard focus, with one destination per card', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home?experience=app');
     await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
@@ -3956,7 +3992,7 @@ test.describe('desktop hero responses', () => {
     // Traverse back from there with real key presses. A script focus after
     // a pointer visit does not necessarily request a visible focus ring.
     const groups = [
-      [['models', 'shot', 1], ['effects', 'comet', 1], ['timeline', 'scrub', 1]],
+      [['models', 'feed', 1], ['effects', 'comet', 1], ['timeline', 'scrub', 1]],
       [['workflows', 'route', 2], ['tools', 'pair', 4], ['community', 'sweep', 1]],
     ] as const;
     for (const [index, group] of groups.entries()) {
@@ -3973,8 +4009,11 @@ test.describe('desktop hero responses', () => {
         await link.hover();
         await expect.poll(count).toBe(instances);
         if (name === 'models') {
-          await expect(card.locator('.astrid-render-source canvas[data-ready]')).toHaveCount(2);
-          await expect(card.locator('.astrid-render-gallery > *')).toHaveCount(6);
+          await expect(card.locator('.astrid-render-source canvas[data-ready]')).toHaveCount(1);
+        }
+        if (name === 'timeline') {
+          await expect(card.locator('.astrid-edit-pointer svg')).toHaveCount(2);
+          await expect(card.locator('.astrid-callout-preview')).toHaveText('');
         }
         await page.mouse.move(1, 1);
         await expect(link).toHaveCSS('--inspect-animation', 'none');
@@ -3994,8 +4033,39 @@ test.describe('desktop hero responses', () => {
     const y = box.y + box.height / 2;
     await page.mouse.move(x, y);
     await expect(logos.locator('a')).toHaveCount(0);
+    await expect(logos).toHaveText('');
+    await expect(logos.getByRole('img')).toHaveCount(4);
     await expect(logos.locator('..').getByRole('link')).toHaveCSS('--inspect-animation', 'none');
     await page.mouse.click(x, y);
     await expect(page).toHaveURL(/#generate$/);
+  });
+
+  test('letting go during development keeps the new picture and the next hover advances the gallery', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=app');
+    const card = page.locator('article[data-callout="models"]');
+    const gallery = card.locator('.astrid-render-gallery');
+    const pictures = () => gallery.locator('img:visible').evaluateAll(nodes =>
+      nodes.map(node => (node as HTMLImageElement).src));
+    const source = card.locator('.astrid-render-source img');
+    const idle = async () => {
+      await expect.poll(() => gallery.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+    };
+    await expect(card.locator('canvas[data-ready]')).toBeAttached({ timeout: 60_000 });
+    await idle();
+    const before = await pictures();
+    expect(before).toHaveLength(6);
+    await card.hover();
+    await expect.poll(() => source.evaluate(node => (node as HTMLImageElement).src)).not.toBe(before[0]);
+    const incoming = await source.evaluate(node => (node as HTMLImageElement).src);
+    await page.mouse.move(1, 1);
+    await idle();
+    expect(await pictures()).toEqual([incoming, ...before.slice(0, 5)]);
+    await card.hover();
+    await expect.poll(() => source.evaluate(node => (node as HTMLImageElement).src)).not.toBe(incoming);
+    await expect.poll(async () => (await pictures())[2]).toBe(incoming);
+    await page.mouse.move(1, 1);
+    await idle();
+    expect((await pictures()).slice(2, 4)).toEqual([incoming, before[0]]);
   });
 });

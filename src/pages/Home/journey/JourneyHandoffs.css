@@ -99,7 +99,7 @@
 
   /* Unfold the gallery from the ruler as the timeline lands. Put the
      pivot one panel gap below the sheet so the gap opens with it. */
-  @media (min-width: 1100px) {
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
     :is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
       .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-lakes {
       --hinge: center calc(100% + var(--j-scene) * var(--j-panel-gap));
@@ -173,7 +173,7 @@
   }
   /* On small screens the video lane rises under the tray. Lift its
      bottom edge out of the way, leaving the project and score above it. */
-  @media (max-width: 1099px) {
+  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
     .j-stage[data-splice] .j-illustration[data-leaving] .j-lakes {
       --closed: inset(0 0 100% round 14px);
       --close: 430ms cubic-bezier(0.35, 0, 0.33, 1);
@@ -193,7 +193,7 @@
       outline-offset: -2px;
     }
   }
-  @media (max-width: 1099px) {
+  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
     .j-stack .j-work {
       --dock: 0 -20%;
       --fold: 0.78 0.62;

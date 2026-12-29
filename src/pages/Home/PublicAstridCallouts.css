@@ -57,7 +57,7 @@
     outline-offset: 3px;
   }
 }
-@media (641px <= width < 1100px) {
+@media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-callout-preview { display: none; }
   .astrid-callout .astrid-callout-link {
     font-size: 13px;
@@ -97,18 +97,9 @@
   .astrid-callout-link:active { color: var(--jump-ink); }
   .astrid-callout-outgoing .astrid-callout-toggle-icon { visibility: hidden; }
 }
-@media (width <= 640px) and (height <= 700px) {
-  .astrid-callout[data-compact] .astrid-integration-logos {
-    padding-block: 5px 2px;
-  }
-  .astrid-callout[data-compact] .astrid-integration-logos li {
-    min-height: 44px;
-  }
-}
-
 /* Use the journey's inline lake posters and the editor's Lantern
    Valley thumbnails. No extra video players or playback clocks. */
-@media (width >= 1100px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   .astrid-callouts .astrid-callout {
     padding: 9px 11px 11px;
   }
@@ -117,24 +108,12 @@
     line-height: 1.3;
     text-wrap: pretty;
   }
-  .astrid-callout .astrid-integration-logos {
-    margin: 8px -2px -3px;
-    gap: 2px;
-  }
-  .astrid-callout .astrid-integration-logos li {
-    min-height: 44px;
-    font-size: 10px;
-    padding: 2px;
-  }
-  .astrid-callout .astrid-integration-logos img {
-    width: 28px;
-    height: 28px;
-  }
+  .astrid-callout .astrid-integration-logos { min-height: 48px; }
 }
 
 /* Give the two Agent thumbnails a taller frame and use the same inset
-   for the tool grid. Short screens keep space between the left notes. */
-@media (width >= 1100px) and (height >= 640px) {
+   for the tool row. Short screens keep space between the left notes. */
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (height >= 640px) {
   .astrid-callouts .astrid-callout:is([data-callout="community"], [data-callout="workflows"], [data-callout="tools"]) {
     padding: 12px 14px 14px;
     & .astrid-callout-preview {
@@ -146,16 +125,12 @@
       line-height: 1.4;
     }
     & .astrid-integration-logos {
-      margin-top: 12px;
-      gap: 8px;
-    }
-    & .astrid-integration-logos img {
-      width: 32px;
-      height: 32px;
+      min-height: clamp(52px, 7svh, 68px);
+      margin-top: 9px;
     }
   }
 }
-@media (width >= 1100px), (width <= 640px) {
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))), (width <= 640px) {
   .astrid-callout-preview {
     position: relative;
     height: clamp(36px, 5.3svh, 50px);
@@ -212,7 +187,6 @@
     border-radius: 3px;
     box-shadow: 0 0 0 1px #a5e1e2bb, 0 2px 6px #041827;
   }
-  .astrid-render-source > div,
   .astrid-render-source canvas,
   .astrid-render-slot img {
     position: absolute;
@@ -228,8 +202,6 @@
   .astrid-render-source canvas:not([data-ready]) {
     background: #85748a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='36'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23n)' d='M0 0h64v36H0z'/%3E%3C/svg%3E");
   }
-  .astrid-render-source > :last-child,
-  .astrid-render-slot img:last-child { opacity: 0; }
   .astrid-render-arrow {
     position: absolute;
     top: 50%;
@@ -246,6 +218,12 @@
     row-gap: calc(100% / 9);
     column-gap: calc(100% / 26);
   }
+  /* Reading order snakes around the corner. The seventh tile is the
+     outgoing print, tucked under the sixth until its spot is needed. */
+  .astrid-render-gallery > :nth-child(4) { grid-area: 2 / 3; }
+  .astrid-render-gallery > :nth-child(5) { grid-area: 2 / 2; }
+  .astrid-render-gallery > :nth-child(n+6) { grid-area: 2 / 1; }
+  .astrid-render-gallery > :last-child { visibility: hidden; }
   .astrid-render-gallery img {
     min-height: 0;
     border-radius: 2px;
@@ -254,19 +232,20 @@
   .astrid-render-slot {
     position: relative;
     z-index: 1;
+    border-radius: 2px;
+  }
+  .astrid-render-scene:not([data-advanced]) .astrid-render-slot {
     background:
       linear-gradient(currentColor 0 0) center / 7px 1px no-repeat,
       linear-gradient(currentColor 0 0) center / 1px 7px no-repeat,
       #9efbe225;
-    border-radius: 2px;
   }
   .astrid-render-slot img {
     transform-origin: left top;
     box-shadow: 0 0 0 1.5px currentColor;
   }
 
-  /* Keep the two name tags on opposite sides of the working track
-     and leave a continuous waveform under the cut. */
+  /* Each pointer follows a different clip edge. */
   .astrid-callout-edit {
     container-type: size;
     height: 100%;
@@ -312,39 +291,23 @@
   }
   .astrid-edit-pointer {
     position: absolute;
-    display: flex;
-    align-items: flex-start;
     top: 50%;
     left: 100%;
-    font: 700 clamp(8.5px, min(6.5cqw, 24cqh), 11px)/1 system-ui, sans-serif;
+    width: min(18px, 41cqh);
     color: #ff904d;
     filter: drop-shadow(0 1px 1px #15102fc9);
     z-index: 2;
     transform-origin: top left;
   }
   .astrid-edit-pointer svg {
-    width: min(1.7em, 42cqh);
-    flex: none;
-  }
-  .astrid-edit-pointer span {
-    margin: max(0px, 46cqh - 1.48em) 0 0 -.24em;
-    padding: .2em .45em .28em;
-    background: #ff904d;
-    color: #251529;
-    border-radius: 2px 5px 5px;
+    display: block;
+    width: 100%;
   }
   .astrid-edit-clips > :first-child .astrid-edit-pointer {
     inset: auto 0 50% auto;
-    flex-direction: row-reverse;
-    align-items: end;
     color: #fff9e9;
     transform-origin: bottom right;
     & svg { rotate: 180deg; }
-    & span {
-      margin: 0 -.24em max(0px, 39cqh - 1.48em) 0;
-      background: #fff9e9;
-      border-radius: 5px 5px 2px;
-    }
   }
   .astrid-edit-playhead {
     position: absolute;
@@ -378,33 +341,22 @@
   }
 }
 
-/* Join each pair on a two-column card, or the whole row on a phone. */
-.astrid-integration-logos li {
-  position: relative;
-  --icon-lag: 0ms;
-}
-.astrid-integration-logos li:nth-child(2) { --icon-lag: 125ms; }
-.astrid-integration-logos li:nth-child(3) { --icon-lag: 250ms; }
-.astrid-integration-logos li:nth-child(4) { --icon-lag: 375ms; }
+/* Each join stays between slots as the combinations change. */
+.astrid-integration-logos li { --icon-lag: 0ms; }
+.astrid-integration-logos li:nth-child(2) { --icon-lag: 100ms; }
+.astrid-integration-logos li:nth-child(3) { --icon-lag: 200ms; }
+.astrid-integration-logos li:nth-child(4) { --icon-lag: 300ms; }
 .astrid-integration-logos li:not(:last-child)::before {
   content: '';
   position: absolute;
-  pointer-events: none;
-  left: 50%;
-  width: calc(100% + 10px);
+  left: calc(100% - 4px);
+  top: calc(50% - 4px);
+  width: 8px;
   height: 8px;
-  top: calc(50% - 12px);
-  color: var(--jump-ink);
+  color: #cc632f;
   background:
-    linear-gradient(currentColor 0 0) center / 8px 1.5px no-repeat,
-    linear-gradient(currentColor 0 0) center / 1.5px 8px no-repeat,
-    linear-gradient(90deg, currentColor, transparent 43% 57%, currentColor) center / 100% 1px no-repeat;
-  opacity: .65;
-  transform-origin: left;
-}
-.astrid-integration-logos img { position: relative; }
-@media (width > 640px) {
-  .astrid-integration-logos li:nth-child(2)::before { display: none; }
+    linear-gradient(currentColor 0 0) center / 100% 1.5px no-repeat,
+    linear-gradient(currentColor 0 0) center / 1.5px 100% no-repeat;
 }
 
 @keyframes astrid-preview-thread {
@@ -453,8 +405,16 @@
   42% { transform: translate(-150%, 6%) rotate(7deg) scale(1.64); }
   78% { transform: translateX(3%) scale(.95); box-shadow: 0 0 0 2px #dcfff9, 0 0 9px currentColor; }
 }
+@keyframes astrid-inspect-feed {
+  28%, 42% { transform: none; }
+  35% { transform: translateX(13%) scale(1.13); }
+}
 @keyframes astrid-inspect-gallery {
-  45% { transform: translateY(-8%) rotate(-6deg) scale(1.12); }
+  from { translate: var(--previous-cell, -112.5% 0); }
+}
+@keyframes astrid-inspect-retire {
+  from { visibility: visible; scale: 1; opacity: 1; }
+  to { visibility: visible; scale: .54; opacity: 0; }
 }
 @keyframes astrid-preview-pop {
   from { transform: translateY(5px) rotate(-8deg) scale(.7); opacity: .4; }
@@ -518,10 +478,10 @@
     & .astrid-callout-orbit svg {
       animation: astrid-preview-pulse 1620ms ease var(--preview-at) backwards;
     }
-    & .astrid-render-source > :first-child canvas {
+    & .astrid-render-scene:not([data-advanced]) canvas {
       animation: astrid-preview-develop 1080ms steps(var(--samples)) var(--preview-at) backwards;
     }
-    & .astrid-render-slot img:first-child {
+    & .astrid-render-scene:not([data-advanced]) .astrid-render-slot img {
       animation: astrid-preview-shot 620ms ease-in-out calc(var(--preview-at) + 1160ms) backwards;
     }
     & .astrid-edit-clips {
@@ -587,8 +547,12 @@
   to { stroke-dashoffset: -1; opacity: 1; }
 }
 @keyframes astrid-inspect-pair {
-  38% { translate: calc(9px * var(--partner)) -4px; rotate: calc(11deg * var(--partner)); }
-  65% { translate: calc(-2px * var(--partner)) 0; rotate: calc(-4deg * var(--partner)); }
+  32% { scale: .84; }
+  65% { scale: 1.08; }
+}
+@keyframes astrid-inspect-plus {
+  50% { rotate: 90deg; scale: 1.36; color: #ff6e12; }
+  to { rotate: 180deg; }
 }
 
 /* A held pose for each result. Keep hover separate from the entrance
@@ -620,21 +584,20 @@
     scale: calc(1 + .26 * var(--inspect, 0));
     transition: scale 940ms cubic-bezier(.22, .61, .36, 1);
   }
-  .astrid-render-source > :last-child,
-  .astrid-render-slot img:last-child {
-    opacity: var(--inspect, 0);
-    transition: opacity 140ms ease;
+  /* Only the pulse listens to hover. Once started, the render and
+     handoff finish on their own and remain in the gallery. */
+  .astrid-public-site[data-journey="1"] .astrid-render-arrow {
+    animation: var(--inspect-animation, astrid-inspect-feed) 2250ms ease-in-out infinite;
   }
-  .astrid-render-source > :last-child canvas {
-    animation: var(--inspect-animation, astrid-inspect-develop) 650ms steps(var(--samples));
-  }
-  .astrid-render-slot img:last-child {
-    animation: var(--inspect-animation, astrid-inspect-shot) 510ms ease-in-out 690ms backwards;
-  }
-  .astrid-render-gallery > img {
-    animation: var(--inspect-animation, astrid-inspect-gallery) 320ms ease 1040ms;
-    &:nth-child(3), &:nth-child(5) { animation-delay: 1110ms; }
-    &:last-child { animation-delay: 1180ms; }
+  .astrid-public-site[data-journey="1"] .astrid-render-scene[data-advanced] {
+    & canvas { animation: astrid-inspect-develop 650ms steps(var(--samples)); }
+    & .astrid-render-slot img { animation: astrid-inspect-shot 510ms ease-in-out 690ms backwards; }
+    & .astrid-render-gallery > img {
+      animation: astrid-inspect-gallery 370ms var(--j-rise) 905ms backwards;
+      &:nth-child(4) { --previous-cell: 0 -125%; }
+      &:nth-child(n+5) { --previous-cell: 112.5% 0; }
+      &:last-child { animation: astrid-inspect-retire 230ms ease-in 905ms backwards; }
+    }
   }
   .astrid-edit-playhead {
     animation: var(--inspect-animation, astrid-inspect-scrub) 1360ms ease;
@@ -683,15 +646,24 @@
     transition-delay: calc(640ms * var(--inspect, 0));
   }
 
-  /* Each pair leans in towards its plus sign. The names stay put. */
+  /* Exchange the middle two tools around their shared plus. Counter-
+     rotate the marks so each logo stays upright on its half-circle. */
   .astrid-integration-logos li::before {
-    opacity: calc(.65 + .35 * var(--inspect, 0));
-    transition: opacity 240ms ease;
+    animation: var(--inspect-animation, astrid-inspect-plus) 610ms ease-in-out var(--icon-lag);
   }
   .astrid-tool-mark {
-    --partner: 1;
-    animation: var(--inspect-animation, astrid-inspect-pair) 570ms ease-in-out;
+    animation: var(--inspect-animation, astrid-inspect-pair) 740ms ease var(--icon-lag);
   }
-  .astrid-integration-logos li:nth-child(even) .astrid-tool-mark { --partner: -1; }
-  .astrid-integration-logos li:nth-child(n+3) .astrid-tool-mark { animation-delay: 190ms; }
+  @media (width > 640px) {
+    .astrid-integration-logos li:is(:nth-child(2), :nth-child(3)) .astrid-tool-mark {
+      rotate: calc(180deg * var(--inspect, 0));
+      transform-origin: right center;
+      transition: rotate 680ms ease-in-out;
+      & img {
+        rotate: calc(-180deg * var(--inspect, 0));
+        transition: rotate 680ms ease-in-out;
+      }
+    }
+    .astrid-integration-logos li:nth-child(3) .astrid-tool-mark { transform-origin: left center; }
+  }
 }

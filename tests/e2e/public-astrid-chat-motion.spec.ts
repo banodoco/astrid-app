@@ -48,6 +48,17 @@ test('the Agent conversation keeps one frame and one text layout on the return t
           root.setAttribute('data-test-lost-icon', 'true');
         if (getComputedStyle(button.querySelector('img')!).content.includes('mink-front'))
           root.setAttribute('data-test-front-facing', 'true');
+        const oldHeader = frame.querySelector(
+          '[data-departing] :is(.j-chat-heading, [data-conversation-presentation] > div:first-child)',
+        );
+        if (oldHeader) {
+          if (Number(getComputedStyle(oldHeader).opacity) > 0)
+            root.setAttribute('data-test-double-heading', 'true');
+          // The dusk theme also paints a surface inside the transcript.
+          // It must not cover the moving portrait during a collapse.
+          if (getComputedStyle(oldHeader.parentElement!).backgroundColor !== 'rgba(0, 0, 0, 0)')
+            root.setAttribute('data-test-lost-icon', 'true');
+        }
         if (left && !away) {
           widths.add(script.clientWidth);
           if (!frame.hasAttribute('data-travelling') && box.width > 200) {
@@ -91,6 +102,7 @@ test('the Agent conversation keeps one frame and one text layout on the return t
     expect(await site.getAttribute('data-test-lost-icon')).toBeNull();
     expect(await site.getAttribute('data-test-replaced-chat')).toBeNull();
     expect(await site.getAttribute('data-test-front-facing')).toBeNull();
+    expect(await site.getAttribute('data-test-double-heading')).toBeNull();
   }
 });
 

@@ -686,14 +686,32 @@
   transform-origin: left top;
   z-index: 3;
   pointer-events: none;
-  background: var(--astrid-panel);
-  animation: j-change-thread 200ms ease-in-out 50ms both;
+  background: transparent;
+  animation: j-change-thread 125ms ease-in-out 25ms both;
+}
+/* Keep one portrait and one name on the moving frame. The old and new
+   transcripts wrap differently, so clear the old type before reading in
+   the next line. A return from the closed launcher has no text to clear. */
+.astrid-public-site[data-audience='agent'] .j-chat-frame > [data-departing] [data-conversation-presentation] {
+  background: transparent;
+}
+.j-chat-frame > [data-departing] :is(.j-chat-heading, [data-conversation-presentation] > div:first-child) {
+  opacity: 0;
+}
+.j-chat-frame:has(> [data-departing]) {
+  > .j-chat-dock:not([data-departing]) > :is(.j-thread, .j-composer),
+  > .astrid-scripted-conversation:not([data-departing]) [data-conversation-presentation] > div:not(:first-child) {
+    animation: j-receive-thread 175ms ease-out 150ms backwards;
+  }
 }
 .j-messenger[data-open='false'] .j-chat-frame > [data-departing] {
   animation-delay: 235ms;
 }
 @keyframes j-change-thread {
   to { opacity: 0; translate: 0 -7px; }
+}
+@keyframes j-receive-thread {
+  from { opacity: 0; }
 }
 .astrid-public-site[data-audience='agent'] {
   .j-chat-frame {

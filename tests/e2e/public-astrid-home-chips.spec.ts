@@ -202,6 +202,9 @@ test.describe('desktop player projection', () => {
       }
       await page.mouse.move(0, 0);
       const reference = await stablePlayerProjection(page);
+      const wordmark = page.locator('.astrid-public-site .astrid-brand-name');
+      const origin = await wordmark.boundingBox();
+      expect(origin).not.toBeNull();
       for (const fraction of [1, .5]) {
         await page.getByRole('link', { name: 'Vision', exact: true }).click();
         await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4);
@@ -228,8 +231,8 @@ test.describe('desktop player projection', () => {
           observer.observe(document.documentElement, { attributes: true, subtree: true,
             attributeFilter: ['data-astrid-page-transition', 'data-astrid-page-transition-style', 'data-astrid-lifecycle'] });
           // WebKit can deliver just a few rAF callbacks during a real return.
-          // Also measure the player when the page uncovers it and when the
-          // wordmark lands. A skipped transition cannot supply these samples.
+          // Also measure when the page uncovers the player and the wordmark
+          // starts moving. A skipped transition cannot supply these samples.
           const events = new AbortController();
           const sampleMotion = (event: AnimationEvent) => {
             if (!event.pseudoElement.startsWith('::view-transition-')) return;
@@ -255,14 +258,22 @@ test.describe('desktop player projection', () => {
         await expect.poll(() => page.evaluate(() => (window as unknown as { playerReturn: { done: boolean } }).playerReturn.done), { timeout: 20000 }).toBe(true);
         const trace = await page.evaluate(() => (window as unknown as { playerReturn: { frames: (PlayerProjection & { source: string })[]; done: boolean } }).playerReturn);
         const settled = await stablePlayerProjection(page);
-        records.push({ kind: 'real-return', fraction, reference, settled, trace }); save();
+        const destination = await wordmark.boundingBox();
+        records.push({ kind: 'real-return', fraction, reference, settled, trace, origin, destination }); save();
         const samples = trace.frames.filter(s => s.phase === 'brand').map(s => s.source);
         expect.soft(samples.length, 'sample the actual scrolled transition').toBeGreaterThan(5);
-        expect.soft(samples, 'both motions play while the player is live').toEqual(expect.arrayContaining([
+        expect.soft(samples, 'the page uncovers the player while the wordmark moves').toEqual(expect.arrayContaining([
           'frame', 'astrid-page-turn:animationstart', 'astrid-page-turn:animationend',
-          'astrid-brand-word-follow:animationstart', 'astrid-brand-word-follow:animationend',
+          'astrid-brand-word-follow:animationstart',
         ]));
-        expect.soft(trace.frames.some(s => s.phase === null), 'include the final layer-name restoration').toBe(true);
+        // WebKit can retire the last view-transition pseudo-element before
+        // dispatching its animationend. Check the actual restored elements.
+        expect.soft(trace.frames.some(s => s.phase === null && s.name === reference.name),
+          'include the final layer-name restoration').toBe(true);
+        expect(destination).not.toBeNull();
+        for (const axis of ['x', 'y', 'width', 'height'] as const) {
+          expect.soft(Math.abs(destination![axis] - origin![axis]), `wordmark shifted on ${axis}`).toBeLessThan(.75);
+        }
         for (const sample of [...trace.frames, settled]) {
           expect.soft(sample.scroll).toBe(0);
           for (const [i, value] of sample.rect.entries()) {

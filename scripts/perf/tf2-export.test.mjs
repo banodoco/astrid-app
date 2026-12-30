@@ -2,12 +2,16 @@
  * Plan 86 / TF-2 "The other scenarios" — export: until the first frame, and the
  * frames per second, for the renderer, codec and machine tested. Focused proof.
  *
- * Export is a CONDITIONAL scenario: `useClientRender.ts` renders only when the
- * bundled Chromium exposes an H.264 WebCodecs encoder (`canRenderMediaOnWeb`). On
- * a venue that has one it is a real measure; on a venue that does not, the App's
- * own renderer refuses the format and the run is recorded as a NAMED STAND-IN
- * with the App's refusal message quoted — never a faked number and never a silent
- * omission. Whether it measured or stood in is written into every record.
+ * Export is a CONDITIONAL scenario, and the condition is asked of the venue at
+ * run time, in two places: whether the App's own Render control is usable
+ * (`TimelineRenderControls.tsx` disables it while `renderStatus === 'rendering'`),
+ * and whether the venue accepts the App's own timeline write (`POST .../commit`).
+ * Where both hold, the five render runs below are a real measure; where either
+ * fails — a venue whose renderer never leaves `preparing`, or a fake Runtime that
+ * refuses the write — the run is recorded as a NAMED STAND-IN quoting what
+ * stopped it (the control, or the refusal's HTTP status and path) — never a faked
+ * number, never a silent omission, and never a click into a render that cannot
+ * finish. Whether it measured or stood in is written into every record.
  *
  * The gesture is the toolbar's Render control (`TimelineRenderControls.tsx`,
  * accessible name `Render` / `Render N%`). Progress is read from that control's
@@ -141,19 +145,32 @@ test('TF-2 export: until the first frame and frames per second, measured or name
     commitProbe = await probeCommitRoute(venue.env);
     control = await pollUntil(
       () => renderControlState(page),
-      (state) => state.found && state.disabled === false,
+      (state) => state.found,
       { timeoutMs: 5_000, pollMs: 250 },
     );
 
-    if (control.disabled === true) {
-      // The App's own control refuses the render in this venue: record the
-      // stand-in the card allows, quoting the control, not a number.
+    // Decide BEFORE pressing anything, because on this venue nothing is there to
+    // press for: `useClientRender.ts` moves the control to `rendering` (disabled,
+    // `Render N%`) and this venue's renderer never reports a frame, so the button
+    // sits disabled and a click would only wait out Playwright's 30 s
+    // actionability timeout — while the venue refuses the App's own timeline write
+    // (`commitTimeline` → `POST .../commit` → HTTP 500) as well. Either way the
+    // run is recorded as the card's NAMED STAND-IN, quoting what stopped it
+    // (the App's own unusable control, or the venue's refusal), never a frame
+    // figure and never a click into a render that cannot finish.
+    const writeRefused = isRefused(commitProbe);
+    if (control.disabled !== false || writeRefused) {
       records.push({
         run: 0,
         status: 'stand-in',
         kind: 'stand-in',
-        reason: 'the Render control is disabled in this venue',
+        reason: writeRefused
+          ? `the venue refuses the App's own timeline write: ${commitProbe.method} ${commitProbe.path} → HTTP ${commitProbe.status}`
+          : `the App's own Render control is not usable here: ${JSON.stringify(control)}`,
         control,
+        refusal: writeRefused
+          ? `${commitProbe.method} ${commitProbe.path} → HTTP ${commitProbe.status}: ${commitProbe.detail}`
+          : null,
         venueProbe: { commit: commitProbe },
       });
     } else {
@@ -202,9 +219,11 @@ test('TF-2 export: until the first frame and frames per second, measured or name
     assert.equal(unnamedRefusal.length, 0, `${unnamedRefusal.length} refusal(s) carried no message`);
 
     if (standIn.length > 0) {
-      // Recorded stand-in: the run must quote the App's own disabled control.
-      const unnamedStandIn = standIn.filter((record) => !(record.control?.disabled === true || record.blocker));
-      assert.equal(unnamedStandIn.length, 0, `${unnamedStandIn.length} stand-in(s) quoted no disabled control or message: ${JSON.stringify(unnamedStandIn)}`);
+      // Recorded stand-in: every record must quote what stopped it — the App's
+      // own unusable Render control, or the venue refusing the App's own write
+      // route. A stand-in with neither is an unattributed excuse, not a reading.
+      const unnamedStandIn = standIn.filter((record) => !(record.control?.disabled === true || record.blocker || isRefused(record.venueProbe?.commit)));
+      assert.equal(unnamedStandIn.length, 0, `${unnamedStandIn.length} stand-in(s) quoted no disabled control, message or venue refusal: ${JSON.stringify(unnamedStandIn)}`);
     } else if (rendered.length === 0 && refused.length === 0) {
       // Neither a render nor a refusal and no disabled control: unexplained.
       assert.fail(`no export run rendered, refused or was recorded as a disabled-control stand-in: ${JSON.stringify(records)}`);

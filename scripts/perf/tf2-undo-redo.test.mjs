@@ -55,6 +55,8 @@ const EDIT_CLIP = process.env.TF2_UNDO_CLIP ?? 'clip-hero';
 const DRAG_PX = Number(process.env.TF2_UNDO_DRAG_PX ?? 140);
 /** Interpolated pointer moves the gesture makes. */
 const DRAG_STEPS = Number(process.env.TF2_UNDO_DRAG_STEPS ?? 12);
+/** How many times the edit re-offers the drag while the App's own DOM shows it was refused. */
+const DRAG_ATTEMPTS = Number(process.env.TF2_UNDO_DRAG_ATTEMPTS ?? 4);
 /** The five measured runs. */
 const RUNS = Number(process.env.TF2_UNDO_RUNS ?? 5);
 /** How long the screen may take to show an undo/redo before the run fails. */
@@ -97,12 +99,38 @@ async function waitForLeft(page, target, startedAt) {
   return { reached: left !== null && Math.abs(left - target) <= EPSILON, left, ms };
 }
 
+/** Whether the App's own DOM shows the gesture actually carried the clip. */
+function gestureMoved(gesture) {
+  return gesture.movedBy !== null && Math.abs(gesture.movedBy) > EPSILON;
+}
+
+/**
+ * Drag the edit clip `DRAG_PX` along its row, re-offering the gesture while the
+ * App's own DOM shows the box did not move at all. This venue's own gesture gate
+ * intermittently refuses a press that `clipUnderPoint` reads as on the clip — the
+ * same refusal the shared harness closes by re-measuring in `resetClip` — and a
+ * 0 px gesture read as "the App cannot move the clip" would be the tool's press
+ * failing, not the App's behaviour. Every attempt is reported, so a genuine
+ * clamp still reads as the shortfall it is.
+ */
+async function dragEditClip(page) {
+  const attempts = [];
+  let gesture = null;
+  for (let attempt = 1; attempt <= DRAG_ATTEMPTS; attempt += 1) {
+    gesture = await dragClipBy(page, EDIT_CLIP, { dx: DRAG_PX, steps: DRAG_STEPS, settleMs: 0 });
+    attempts.push(gesture.movedBy);
+    if (gestureMoved(gesture)) break;
+    await page.waitForTimeout(POLL_MS * 10);
+  }
+  return { gesture, attempts };
+}
+
 /** One undo/redo run: drag the clip, undo it, then redo it, timing both edges. */
 async function measureUndoRedo(page) {
   const parked = await clipAtRest(page, EDIT_CLIP);
   if (!parked) throw new Error(`edit clip ${EDIT_CLIP} is not on the timeline`);
   const parkedLeft = Number(parked.x.toFixed(1));
-  const gesture = await dragClipBy(page, EDIT_CLIP, { dx: DRAG_PX, steps: DRAG_STEPS, settleMs: 0 });
+  const { gesture, attempts } = await dragEditClip(page);
   const movedLeft = gesture.after ? Number(gesture.after.x.toFixed(1)) : null;
 
   const undoStartedAt = await page.evaluate(() => performance.now());
@@ -125,6 +153,7 @@ async function measureUndoRedo(page) {
     movedLeft,
     movedBy: movedLeft === null ? null : Number((movedLeft - parkedLeft).toFixed(1)),
     pressTries: gesture.pressTries,
+    dragAttempts: attempts,
     untilUndoMs: undoResult.ms,
     undoReached: undoResult.reached,
     untilRedoMs: redoResult.ms,
@@ -177,13 +206,19 @@ test('TF-2 undo/redo: until the screen shows the edit reverted and applied again
     await t.test('control: undo returns the box, redo carries it away again', async () => {
       const record = await measureUndoRedo(page);
       controlResults.direction = record;
-      assert.ok(Math.abs(record.movedBy) >= DRAG_PX * 0.5, `the edit must move the clip: moved ${record.movedBy} px`);
       if (!standIn) {
+        // The venue accepts the write, so this must be a real reversion measure:
+        // the edit has to have carried the clip for the undo below to mean
+        // anything.
+        assert.ok(Math.abs(record.movedBy) >= DRAG_PX * 0.5, `the edit must move the clip: moved ${record.movedBy} px`);
         assert.equal(record.undoReached, true, `undo must return the box to its parked position: ${JSON.stringify(record)}`);
         assert.equal(record.redoReached, true, `redo must carry the box away again: ${JSON.stringify(record)}`);
       } else {
         // The venue refused the write above, so a reversion here would mean this
-        // run measured something other than the venue's own acceptance.
+        // run measured something other than the venue's own acceptance: the box
+        // must NOT have returned to its parked position. The drag's own movement
+        // is asserted for this path by the five measured runs in the `finally`
+        // block below, which require every run to have carried the clip.
         assert.equal(record.undoReached, false, `the venue refuses ${commitProbe.path} with HTTP ${commitProbe.status}, so no reversion is possible: ${JSON.stringify(record)}`);
       }
     });

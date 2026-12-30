@@ -160,7 +160,7 @@ type DropTestData = {
       mode: 'images' | 'video';
     }>;
   };
-  tracks: Array<{ id: string; kind: 'visual'; label: string }>;
+  tracks: Array<{ id: string; kind: 'visual' | 'audio'; label: string }>;
   rows: Array<{ id: string; actions: Array<{ id: string; start: number; end: number; effectId: string }> }>;
   meta: Record<string, { track: string; asset?: string; clipType?: string; hold?: number }>;
   clipOrder: Record<string, string[]>;
@@ -625,6 +625,192 @@ describe('useExternalDrop', () => {
       type: 'video/mp4',
       duration: 8,
     });
+  });
+
+  it('keeps an imported video at the length its stored params carry', async () => {
+    const dataRef = {
+      current: makeDropTestData({
+        tracks: [{ id: 'V1', kind: 'visual', label: 'V1' }],
+        rows: [{ id: 'V1', actions: [] }],
+        clipOrder: { V1: [] },
+        registry: { assets: {} as Record<string, { file: string; type?: string; duration?: number }> },
+      }),
+    } as React.MutableRefObject<DropTestData>;
+    const pendingOpsRef = { current: 0 } as React.MutableRefObject<number>;
+    const registerGenerationAsset = vi.fn((generation: GenerationDropData & { durationSeconds?: number; assetId?: string }) => {
+      const assetId = generation.assetId ?? `asset-${generation.generationId}`;
+      dataRef.current.registry.assets[assetId] = {
+        file: generation.imageUrl,
+        type: String(generation.metadata?.content_type ?? 'image/png'),
+        ...(typeof generation.durationSeconds === 'number' ? { duration: generation.durationSeconds } : {}),
+      };
+      return assetId;
+    });
+    const handleAssetDrop = vi.fn();
+    const { result } = renderHook(() => useExternalDrop({
+      dataRef,
+      timelineId: 'timeline-1',
+      pendingOpsRef,
+      scale: 1,
+      scaleWidth: 1,
+      selectedTrackId: null,
+      applyEdit: vi.fn(),
+      patchRegistry: vi.fn(),
+      registerAsset: vi.fn(),
+      uploadAsset: vi.fn(),
+      invalidateAssetRegistry: vi.fn(),
+      assetResolver: { resolveAssetUrl: vi.fn() },
+      coordinator: {
+        update: vi.fn(),
+        showSecondaryGhosts: vi.fn(),
+        end: vi.fn(),
+        lastPosition: {
+          time: 12,
+          rowIndex: 0,
+          trackId: 'V1',
+          trackKind: 'visual',
+          trackName: 'V1',
+          isNewTrack: false,
+          isNewTrackTop: false,
+          isReject: false,
+          newTrackKind: null,
+          screenCoords: { rowTop: 0, rowLeft: 0, rowWidth: 0, rowHeight: 0, clipLeft: 0, clipWidth: 0, ghostCenter: 0 },
+        },
+        editAreaRef: { current: null },
+      },
+      registerGenerationAsset,
+      uploadImageGeneration: vi.fn(),
+      uploadVideoGeneration: vi.fn(),
+      handleAssetDrop,
+      shots: mockUseShots().shots,
+      finalVideoMap: mockUseFinalVideoAvailable().finalVideoMap,
+    }));
+
+    // The gallery item keeps the generation's own metadata, whose stored `params`
+    // is where the length the import measured lives.
+    const storedData = createStoredGenerationPayload({
+      generationId: 'gen-take',
+      variantId: 'variant-take',
+      variantType: 'video',
+      imageUrl: 'https://example.com/take.webm',
+      metadata: { content_type: 'video/webm', params: { duration_seconds: 12.5 } },
+    });
+
+    await result.current.onTimelineDrop(createDropEvent(storedData, ['application/x-generation', 'text/plain']));
+
+    expect(registerGenerationAsset).toHaveBeenCalledWith(expect.objectContaining({
+      generationId: 'gen-take',
+      durationSeconds: 12.5,
+    }));
+    const registeredAssetId = registerGenerationAsset.mock.calls[0]?.[0]?.assetId ?? 'asset-gen-take';
+    expect(dataRef.current.registry.assets[registeredAssetId]).toMatchObject({ type: 'video/webm', duration: 12.5 });
+    expect(handleAssetDrop).toHaveBeenCalledWith(
+      registeredAssetId,
+      'V1',
+      12,
+      false,
+      false,
+      expect.objectContaining({ mediaType: 'video', durationSeconds: 12.5 }),
+    );
+  });
+
+  it('keeps an imported WAV at its length, and places the item after it at the length it ended', async () => {
+    const dataRef = {
+      current: makeDropTestData({
+        tracks: [{ id: 'V1', kind: 'visual', label: 'V1' }, { id: 'A1', kind: 'audio', label: 'A1' }],
+        rows: [{ id: 'V1', actions: [] }, { id: 'A1', actions: [] }],
+        clipOrder: { V1: [], A1: [] },
+        registry: { assets: {} as Record<string, { file: string; type?: string; duration?: number }> },
+      }),
+    } as React.MutableRefObject<DropTestData>;
+    const pendingOpsRef = { current: 0 } as React.MutableRefObject<number>;
+    const registerGenerationAsset = vi.fn((generation: GenerationDropData & { durationSeconds?: number; assetId?: string }) => {
+      const assetId = generation.assetId ?? `asset-${generation.generationId}`;
+      dataRef.current.registry.assets[assetId] = {
+        file: generation.imageUrl,
+        type: String(generation.metadata?.content_type ?? 'image/png'),
+        ...(typeof generation.durationSeconds === 'number' ? { duration: generation.durationSeconds } : {}),
+      };
+      return assetId;
+    });
+    const handleAssetDrop = vi.fn();
+    const { result } = renderHook(() => useExternalDrop({
+      dataRef,
+      timelineId: 'timeline-1',
+      pendingOpsRef,
+      scale: 1,
+      scaleWidth: 1,
+      selectedTrackId: null,
+      applyEdit: vi.fn(),
+      patchRegistry: vi.fn(),
+      registerAsset: vi.fn(),
+      uploadAsset: vi.fn(),
+      invalidateAssetRegistry: vi.fn(),
+      assetResolver: { resolveAssetUrl: vi.fn() },
+      coordinator: {
+        update: vi.fn(),
+        showSecondaryGhosts: vi.fn(),
+        end: vi.fn(),
+        lastPosition: {
+          time: 12,
+          rowIndex: 0,
+          trackId: 'A1',
+          trackKind: 'audio',
+          trackName: 'A1',
+          isNewTrack: false,
+          isNewTrackTop: false,
+          isReject: false,
+          newTrackKind: null,
+          screenCoords: { rowTop: 0, rowLeft: 0, rowWidth: 0, rowHeight: 0, clipLeft: 0, clipWidth: 0, ghostCenter: 0 },
+        },
+        editAreaRef: { current: null },
+      },
+      registerGenerationAsset,
+      uploadImageGeneration: vi.fn(),
+      uploadVideoGeneration: vi.fn(),
+      handleAssetDrop,
+      shots: mockUseShots().shots,
+      finalVideoMap: mockUseFinalVideoAvailable().finalVideoMap,
+    }));
+
+    const voiceOnly = {
+      generationId: 'gen-wav',
+      variantId: 'variant-wav',
+      variantType: 'audio',
+      imageUrl: 'https://example.com/take.wav',
+      metadata: { content_type: 'audio/wav', params: { duration_seconds: 4.2 } },
+    };
+    const storedData = createStoredGenerationPayload(voiceOnly);
+
+    await result.current.onTimelineDrop(createDropEvent(storedData, ['application/x-generation', 'text/plain']));
+
+    expect(registerGenerationAsset).toHaveBeenCalledWith(expect.objectContaining({ generationId: 'gen-wav', durationSeconds: 4.2 }));
+    const wavAssetId = registerGenerationAsset.mock.calls[0]?.[0]?.assetId ?? 'asset-gen-wav';
+    expect(dataRef.current.registry.assets[wavAssetId]).toMatchObject({ type: 'audio/wav', duration: 4.2 });
+    expect(handleAssetDrop).toHaveBeenCalledWith(
+      wavAssetId,
+      'A1',
+      12,
+      false,
+      false,
+      expect.objectContaining({ mediaType: 'audio', durationSeconds: 4.2 }),
+    );
+
+    // Several at once: the second item follows the first one's real length, not five seconds.
+    handleAssetDrop.mockClear();
+    registerGenerationAsset.mockClear();
+    const several = createStoredDragPayload([
+      { generationId: 'gen-take', variantId: 'variant-take', variantType: 'video', imageUrl: 'https://example.com/take.webm',
+        metadata: { content_type: 'video/webm', params: { duration_seconds: 12.5 } } },
+      voiceOnly,
+    ]);
+
+    await result.current.onTimelineDrop(createDropEvent(several));
+
+    expect(registerGenerationAsset).toHaveBeenNthCalledWith(1, expect.objectContaining({ generationId: 'gen-take', durationSeconds: 12.5 }));
+    expect(registerGenerationAsset).toHaveBeenNthCalledWith(2, expect.objectContaining({ generationId: 'gen-wav', durationSeconds: 4.2 }));
+    expect(handleAssetDrop.mock.calls[0]?.[2]).toBe(12);
+    expect(handleAssetDrop.mock.calls[1]?.[2]).toBe(24.5);
   });
 
   it('tracks pending uploads per file until each async upload settles', async () => {

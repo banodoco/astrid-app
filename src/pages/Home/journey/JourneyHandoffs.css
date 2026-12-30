@@ -62,7 +62,7 @@
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
       --ruler: calc(99% - var(--j-pocket-film) * 100%);
     }
-    clip-path: inset(-50% -25% calc(100% - var(--ruler) - 6%));
+    clip-path: inset(-50% -25% var(--j-cover, calc(100% - var(--ruler) - 6%)));
   }
   .j-tray .j-lakes {
     --park: 0 109%;
@@ -74,6 +74,17 @@
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
       --park: 0 75%;
       --depth: 0.4;
+    }
+  }
+  /* Catch the monitor as it recedes. Start small enough to fit under
+     the strip, then open the whole gallery evenly above the ruler. */
+  [data-journey='2'][data-journey-from='1'] .j-tray .j-lakes {
+    --park: 0 118%;
+    --depth: 0.7;
+    --wait: 125ms;
+    --j-open: 710ms;
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --park: 0 90%;
     }
   }
   /* The Beat-sync extension always travels in from the right. The
@@ -127,6 +138,9 @@
   }
   .astrid-public-site .astrid-editor-stage:has(+ .j-stage[data-fan], + .j-stage .j-lakes) {
     z-index: 2;
+  }
+  .j-stage:has(> .j-illustration[data-at-ruler]) {
+    z-index: 3;
   }
   /* The home editor can still have open gaps while its surfaces
      converge. Keep the parked gallery behind them until they meet. */
@@ -213,10 +227,11 @@
       --spread: 965ms cubic-bezier(0.51, 0, 0.15, 1);
     }
     .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
-      transition: transform var(--spread), visibility 0s !important;
+      transition: transform var(--spread), translate var(--spread), visibility 0s !important;
     }
     [data-journey-scene='edit'] & .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
-      transition: transform 735ms cubic-bezier(0.35, 0, 0.24, 1), visibility 0s 750ms !important;
+      --spread: 735ms cubic-bezier(0.35, 0, 0.24, 1);
+      transition: transform var(--spread), translate var(--spread), visibility 0s 750ms !important;
     }
   }
 

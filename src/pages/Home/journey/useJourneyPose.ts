@@ -50,10 +50,10 @@ function targets(section: Section, compact: boolean, height: number): Record<str
         ? [0.5, 0.99 - pocketFilm / 2, 0.98, pocketFilm, 0]
         : [0.5, (top + bottom) / 2, 0.99, bottom - top, 0];
     const y = timeline[1];
+    const pocket: Pose = [0.5, y, timeline[2] * 0.5, timeline[3] * 0.58, 0];
     return {
-      // Stow the player at the strip's centre, behind the timeline.
-      player: [0.5, y, (player[2] * 2) / 3, (player[3] * 2) / 3, player[4]],
-      inspector: [0.5, y, 0.5, 0.1, 62],
+      player: pocket,
+      inspector: pocket,
       timeline,
       chat: [0.5, y, 0.48, 0.07, 0],
     };
@@ -273,12 +273,27 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
       const rhythm = section === EDIT ? frame.querySelector<HTMLElement>('.j-rhythm') : null;
       let score: { left: number; width: number } | undefined;
       let inspectorFit: string | undefined;
+      let inspectorSlide: number | undefined;
       let previewFit: string | undefined;
       let tabFit = 1,
         tabSize = 16;
       let stripFit = 1;
       let stripHeight = 0;
       let strip: StripBox | undefined;
+      // Recede as a pair. The larger panel sets a single scale for both
+      // axes of both cards, including on phones where the tabs are wider.
+      let foldedScale = 0.4;
+      if (section !== EXTEND) {
+        for (const surface of surfaces) {
+          if (!surface.matches('.astrid-player-surface, .astrid-inspector-surface')) continue;
+          if (!surface.offsetWidth || !surface.offsetHeight) continue;
+          foldedScale = Math.min(
+            foldedScale,
+            (width * poses.player[2]) / surface.offsetWidth,
+            (height * poses.player[3]) / surface.offsetHeight,
+          );
+        }
+      }
       for (const [name, [x, y, w, h, pitch]] of Object.entries(poses)) {
         const surface = surfaces.find((el) => el.classList.contains('astrid-' + name + '-surface'));
         if (!surface || !surface.offsetWidth || !surface.offsetHeight) continue;
@@ -293,11 +308,8 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
         const sy = ((preview ? stackHeight : height) * h) / surface.offsetHeight;
         const scale = ((preview ? stackWidth : width) * w) / surface.offsetWidth;
         const projectedScale = sy * Math.cos((pitch * Math.PI) / 180);
-        // A stowed movie is hidden behind the timeline, not a tilted
-        // screen. Give it one uniform scale so reversing the pull cannot
-        // briefly magnify the movie while the panel is still small.
-        const stowed = preview && section !== EXTEND;
-        const vertical = stowed ? Math.min(scale, projectedScale) : projectedScale;
+        const stowed = (preview || name === 'inspector') && section !== EXTEND;
+        const vertical = stowed ? foldedScale : projectedScale;
         const sx = stowed ? vertical : preview && compact && stackWidth > 480 ? Math.min(scale, sy * 1.65) : scale;
         if (sx > 0 && vertical > 0) {
           if (preview) {
@@ -340,6 +352,13 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           if (Math.abs(vertical / sx - 1) > 0.02) stripFit = vertical / sx;
           // Fit the two row heights before the panels start to move.
           measureRows(stageWidth, stageHeight, surface.offsetWidth);
+        }
+        // On wide screens the inspector slides left behind the monitor
+        // before descending with it. CSS gives the two axes separate clocks.
+        if (stowed) {
+          if (!preview) inspectorSlide = dx;
+          positions.push([surface, `translate3d(${preview ? dx : 0}px,${dy}px,0) scale(${foldedScale})`]);
+          continue;
         }
         const angle =
           name === 'chat'
@@ -403,8 +422,9 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           surface.style.setProperty('--j-tab-fit', String(tabFit));
           surface.style.setProperty('--j-tab-size', tabSize + 'px');
         }
-        if (inspectorFit && surface.classList.contains('astrid-inspector-surface')) {
-          surface.style.setProperty('--j-inspector-fit', inspectorFit);
+        if (surface.classList.contains('astrid-inspector-surface')) {
+          if (inspectorFit) surface.style.setProperty('--j-inspector-fit', inspectorFit);
+          if (inspectorSlide !== undefined) surface.style.setProperty('--j-inspector-slide', inspectorSlide + 'px');
         }
         if (surface.classList.contains('astrid-timeline-surface')) {
           surface.style.setProperty('--j-strip-fit', String(stripFit));

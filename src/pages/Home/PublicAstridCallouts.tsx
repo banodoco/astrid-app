@@ -534,6 +534,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       // Read every projected box before touching styles/SVG. Writes cannot force a later read in this
       // pass. One final pass after a tilt write measures the projection at its settled transform.
       const writes: Array<() => void> = [];
+      const drawingTips: Array<{ path: SVGPathElement; dot: SVGCircleElement; drawn: number }> = [];
       let trackedChanged = false;
       const setStyle = (element: HTMLElement, name: string, value: string) => {
         const current = element.style.getPropertyValue(name);
@@ -993,14 +994,15 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const dashOffset = Number.parseFloat(getComputedStyle(path).strokeDashoffset);
         const drawn = Number.isFinite(dashOffset) ? Math.max(0, Math.min(1, 1 - dashOffset)) : 1;
         if (drawn < 1) introDrawing = true;
-        const tip = drawn > 0 && drawn < 1 && typeof path.getPointAtLength === 'function' && path.getAttribute('d')
-          ? path.getPointAtLength(path.getTotalLength() * drawn)
-          : null;
         const reconnected = !move || (!!destination
           && move.extensionStartedAt[index] !== undefined
           && elapsed >= move.extensionStartedAt[index]! + extendDuration);
-        setAttribute(dots[1], 'cx', (tip?.x ?? paintedCurve[6]).toFixed(1));
-        setAttribute(dots[1], 'cy', (tip?.y ?? paintedCurve[7]).toFixed(1));
+        if (drawn > 0 && drawn < 1 && typeof path.getPointAtLength === 'function') {
+          drawingTips.push({ path, dot: dots[1], drawn });
+        } else {
+          setAttribute(dots[1], 'cx', paintedCurve[6].toFixed(1));
+          setAttribute(dots[1], 'cy', paintedCurve[7].toFixed(1));
+        }
         setAttribute(dots[1], 'r', '4');
         setAttribute(dots[1], 'opacity', '1');
         setAttribute(dots[1], 'data-tip', drawn <= 0 ? 'waiting' : drawn < 1 || !reconnected ? 'travelling' : 'landed');
@@ -1058,6 +1060,13 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         move.phase = elapsed < retractUntil ? 'retracting' : 'waiting-for-layout';
       }
       writes.forEach((write) => write());
+      // The card is still moving while the line reconnects. Sample all
+      // tips on this paint's paths, never the previous frame's geometry.
+      const points = drawingTips.map(({ path, drawn }) => path.getPointAtLength(path.getTotalLength() * drawn));
+      drawingTips.forEach(({ dot }, index) => {
+        dot.setAttribute('cx', points[index].x.toFixed(1));
+        dot.setAttribute('cy', points[index].y.toFixed(1));
+      });
       const allTargetsReady = move?.targetReady.every(Boolean) ?? true;
       const allCanonicalFramesPainted = move?.canonicalFramePainted.every(Boolean) ?? true;
       const allExtensionsDone = move?.extensionStartedAt.every((startedAt, index) => startedAt !== undefined

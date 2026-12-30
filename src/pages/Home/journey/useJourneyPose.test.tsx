@@ -23,6 +23,8 @@ function Editor({ chapter }: { chapter: Section }) {
       </div>
       <div className="astrid-editor-surfaces">
         <div className="astrid-surface astrid-timeline-surface" data-row={height} data-picture={chapter === GENERATE ? generationTrackHeights.V1 : height} />
+        <div className="astrid-surface astrid-player-surface" />
+        <div className="astrid-surface astrid-inspector-surface" />
       </div>
     </main>
   );
@@ -40,6 +42,32 @@ function observeSize() {
   };
   return () => measure();
 }
+
+it.each([
+  { width: 1440, height: 620, video: [650, 366], tools: [220, 180] },
+  { width: 820, height: 680, video: [440, 248], tools: [215, 164] },
+  { width: 390, height: 360, video: [280, 210], tools: [358, 44] },
+])('folds the inspector and video at one uniform scale at $width px', ({ width, height, video, tools }) => {
+  vi.stubGlobal('innerWidth', width);
+  const measure = observeSize();
+  const page = render(<Editor chapter={GENERATE} />);
+  const size = (name: string, [w, h]: number[]) => {
+    const node = page.container.querySelector<HTMLElement>('.' + name)!;
+    Object.defineProperties(node, { offsetWidth: { value: w }, offsetHeight: { value: h } });
+    return node;
+  };
+  size('j-stage', [width, height]);
+  size('astrid-timeline-surface', [width, 168]);
+  const player = size('astrid-player-surface', video);
+  const inspector = size('astrid-inspector-surface', tools);
+  act(() => measure());
+  const scale = (el: HTMLElement) =>
+    Number(el.style.getPropertyValue('--j-pose').match(/^translate3d\([^)]+\) scale\(([\d.]+)\)$/)?.[1]);
+  expect(scale(player)).toBeGreaterThan(0);
+  expect(scale(player)).toBeLessThan(1);
+  expect(scale(inspector)).toBe(scale(player));
+  expect(scale(player) * Math.max(video[1], tools[1])).toBeLessThan(height * 0.31);
+});
 
 it.each([
   { viewport: 1440, width: 952, height: 620, stackWidth: 86.4, stackHeight: 100 },

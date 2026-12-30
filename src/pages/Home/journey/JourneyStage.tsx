@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AudioLines, Check, MousePointer2 } from 'lucide-react';
 import { type Countdown, captionDelay, poseDuration, runCountdown } from './journeyMotion';
 import { useJourneyParallax } from './useJourneyParallax';
@@ -266,6 +266,37 @@ export const JourneyStage = memo(function JourneyStage({
       : outgoing?.section === EDIT && scene === GENERATE
         ? 'generate'
         : undefined;
+  // The gallery is a sibling of the editor. During the opening exchange
+  // it passes in front of the monitor, but the live ruler still masks it.
+  // Follow that edge only while the two panels are actually exchanging.
+  const exchanging =
+    animate && (scene === GENERATE ? !d.settled : scene === 1 && outgoing?.section === GENERATE);
+  useLayoutEffect(() => {
+    const host = stage.current;
+    if (!host || !exchanging) return;
+    const from = host.closest<HTMLElement>('[data-journey]')?.dataset.journeyFrom;
+    if (Number(from) !== (scene === 1 ? GENERATE : 1)) return;
+    const paper = host.querySelector<HTMLElement>('.j-illustration:has(> .j-tray)');
+    const strip = host.previousElementSibling?.querySelector<HTMLElement>('.astrid-timeline-surface');
+    if (!paper || !strip) return;
+    let frame = 0;
+    const deadline = performance.now() + poseDuration;
+    const release = () => {
+      cancelAnimationFrame(frame);
+      delete paper.dataset.atRuler;
+      paper.style.removeProperty('--j-cover');
+    };
+    const follow = () => {
+      if (!strip.isConnected || performance.now() >= deadline) return release();
+      const box = paper.getBoundingClientRect();
+      const edge = strip.getBoundingClientRect().top;
+      if (box.height) paper.style.setProperty('--j-cover', `${((box.bottom - edge + 1) / box.height) * 100}%`);
+      frame = requestAnimationFrame(follow);
+    };
+    paper.dataset.atRuler = '';
+    follow();
+    return release;
+  }, [exchanging, scene]);
   useEffect(() => {
     show(d);
     retain(outgoing);

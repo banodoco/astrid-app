@@ -647,18 +647,38 @@ describe('bounded stage passes', () => {
     expect(wire.parentElement!.style.getPropertyValue('--j-note-dash')).toBe('');
   });
 
-  it.each([false, true])('keeps the card hinge and wire on the same pin during a return (phone=%s)', (isPhone) => {
+  it.each([false, true])('carries the retreating tip with its card and resumes from that length (phone=%s)', (isPhone) => {
     phone = isPhone;
     const view = render(<Stage />);
     settle();
     const card = view.container.querySelector<HTMLElement>('article[data-callout="timeline"]')!;
-    const wire = view.container.querySelector('path[data-callout="timeline"]')!.parentElement!;
+    const stage = view.getByTestId('stage');
+    stage.dataset.journeyFrom = '1';
+    stage.dataset.journey = '2';
+    for (const path of stage.querySelectorAll<SVGPathElement>('.astrid-callout-connectors path')) {
+      path.style.strokeDashoffset = '0';
+      Object.assign(path, {
+        getTotalLength: () => 100,
+        getPointAtLength: (length: number) => ({ x: length, y: 30 }),
+        getAnimations: () => [{ playState: 'running' }],
+      });
+    }
+    const path = stage.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
+    const wire = path.parentElement!;
     const hinge = phone ? '93.0px 80.0px' : '27.0px 0.0px';
     view.rerender(<Stage active={false} />);
     expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
-    expect(wire.style.getPropertyValue('--j-note-pin')).toBe(phone ? '193px 180px' : '127px 100px');
+    path.style.strokeDashoffset = '0.6';
+    Object.defineProperty(card, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect(124, 120, 100, 80) });
+    paint();
+    expect(wire.style.translate).toBe('24px 20px');
+    expect(wire.querySelector('.astrid-callout-dot-end')!.getAttribute('cx')).toBe('40');
+    stage.dataset.journey = '1';
     Object.defineProperty(card, 'getBoundingClientRect', { value: () => new DOMRect(124, 120, 45, 36) });
     view.rerender(<Stage />);
+    expect(wire.style.translate).toBe('');
+    expect(wire.style.getPropertyValue('--j-replug-start')).toBe('0.6');
+    path.style.removeProperty('stroke-dashoffset');
     settle();
     view.rerender(<Stage active={false} />);
     expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);

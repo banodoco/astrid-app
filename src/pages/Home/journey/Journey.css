@@ -111,6 +111,18 @@
   box-shadow: none;
   background: transparent;
   border-color: transparent;
+}
+/* Tilt the whole editor in perspective. Paint the panels in a fixed
+   order within it, so their 3D planes cannot cut through the ruler. */
+.astrid-public-site[data-journey] .astrid-editor-surfaces {
+  transform-style: flat;
+}
+.astrid-public-site[data-journey='1'][data-audience] {
+  .astrid-surface.astrid-inspector-surface { z-index: 0; }
+  .astrid-surface.astrid-player-surface { z-index: 2; }
+  .astrid-surface.astrid-timeline-surface { z-index: 3; }
+}
+.astrid-public-site[data-journey-scene='extend'] .astrid-editor-stage {
   perspective: none;
 }
 .astrid-public-site[data-journey]:not([data-journey='1'])
@@ -125,6 +137,8 @@
 .astrid-public-site[data-journey]:not([data-journey='1']) :is(.astrid-editor-tilt, .astrid-editor-surfaces) {
   transform: none !important;
   translate: none;
+}
+.astrid-public-site[data-journey-scene='extend'] .astrid-editor-tilt {
   transform-style: flat;
 }
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface {

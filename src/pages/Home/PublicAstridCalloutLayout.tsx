@@ -130,17 +130,21 @@ function pinCallouts(root: HTMLElement) {
     const box = card.getBoundingClientRect();
     if (!dot?.parentElement || !dot.hasAttribute('cx')) return null;
     const path = dot.parentElement.querySelector('path');
+    const tip = dot.parentElement.querySelector<SVGCircleElement>('.astrid-callout-dot-end');
+    if (!path || !tip || !box.width || !box.height) return null;
     const style = opening && getComputedStyle(card);
     const scale = style ? parseFloat(style.scale) || 1 : 1;
     const x = Number(dot.getAttribute('cx'));
     const y = Number(dot.getAttribute('cy'));
     return {
-      card, wire: dot.parentElement, x, y,
+      card, wire: dot.parentElement, path, tip, x, y,
+      fx: (x + stage.left - box.left) / box.width,
+      fy: (y + stage.top - box.top) / box.height,
       px: (x + stage.left - box.left) / scale, py: (y + stage.top - box.top) / scale,
       exitX: box.left + box.width / 2 < window.innerWidth / 2 ? -box.right - 20 : window.innerWidth - box.left + 20,
       returning: !opening && (box.width < card.offsetWidth - 1 || sliding(card)),
       ink: style?.opacity ?? '',
-      dash: opening && path ? getComputedStyle(path).strokeDashoffset : '',
+      dash: opening || root.hasAttribute('data-note-return') ? getComputedStyle(path).strokeDashoffset : '',
     };
   });
   for (const pin of pins) {
@@ -151,9 +155,44 @@ function pinCallouts(root: HTMLElement) {
     pin.wire.style.setProperty('--j-note-dash', pin.dash);
     if (pin.returning) continue;
     pin.card.style.setProperty('--j-note-exit', `${Math.round(pin.exitX)}px`);
-    pin.wire.style.setProperty('--j-note-pin', `${pin.x}px ${pin.y}px`);
     pin.card.style.setProperty('--j-note-pin', `${pin.px.toFixed(1)}px ${pin.py.toFixed(1)}px`);
   }
+  return pins.filter(pin => pin !== null);
+}
+
+// The editor stops tracking its targets when Home goes inactive. Keep the
+// last drawn curve on the moving paper and reel its free tip back along it.
+// Only the short unplug animation needs measurements, never the later scenes.
+function withdrawWires(root: HTMLElement, pins: ReturnType<typeof pinCallouts>) {
+  let frame = 0;
+  const cables = pins.map(pin => ({ ...pin, length: pin.path.getTotalLength() }));
+  const follow = () => {
+    const stage = root.getBoundingClientRect();
+    const positions = cables.map(({ card, path, length, fx, fy, x, y }) => {
+      const drawn = 1 - parseFloat(getComputedStyle(path).strokeDashoffset);
+      if (!(drawn > 0) || !path.getAnimations().some(a => a.playState === 'running')) return null;
+      const box = card.getBoundingClientRect();
+      return {
+        dx: box.left + box.width * fx - stage.left - x,
+        dy: box.top + box.height * fy - stage.top - y,
+        point: path.getPointAtLength(length * drawn),
+      };
+    });
+    positions.forEach((position, index) => {
+      if (!position) return;
+      const { wire, tip } = cables[index];
+      wire.style.translate = `${position.dx}px ${position.dy}px`;
+      tip.setAttribute('cx', String(position.point.x));
+      tip.setAttribute('cy', String(position.point.y));
+      tip.setAttribute('data-tip', 'travelling');
+    });
+    if (positions.some(Boolean)) frame = requestAnimationFrame(follow);
+  };
+  follow();
+  return () => {
+    cancelAnimationFrame(frame);
+    for (const { wire } of cables) wire.style.removeProperty('translate');
+  };
 }
 
 /** Capture before React changes audience attributes/layout; a layout-effect cleanup is too late.
@@ -162,6 +201,8 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   private root = createRef<HTMLDivElement>();
   private animations: Animation[] = [];
   private transitionEpoch = 0;
+  private pins: ReturnType<typeof pinCallouts> = [];
+  private releaseWires?: () => void;
 
   // The phone keeps the editor fixed. Grow the real conversation from the
   // same corner as the launcher and reverse the live animation on a second tap.
@@ -220,8 +261,14 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   getSnapshotBeforeUpdate(previous: Props): Snapshot | null {
     if (!this.props.reducedMotion && previous.active !== this.props.active) {
       const root = this.root.current!;
+      if (!this.props.active) this.pins = pinCallouts(root);
+      else {
+        // A reversal can catch a half-retracted line. Redraw only the
+        // missing length, starting with the tip still on the same curve.
+        const offsets = this.pins.map(({ path }) => getComputedStyle(path).strokeDashoffset);
+        this.pins.forEach(({ wire }, index) => wire.style.setProperty('--j-replug-start', offsets[index]));
+      }
       root.toggleAttribute('data-note-return', this.props.active);
-      if (!this.props.active) pinCallouts(root);
       // A quick turn should open from the visible position without waiting
       // for the editor's usual return delay.
       root.toggleAttribute('data-note-reversal', this.props.active && [...root.querySelectorAll('article')]
@@ -326,6 +373,15 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   };
 
   componentDidUpdate(previous: Props, _state: unknown, snapshot: Snapshot | null) {
+    if (previous.active !== this.props.active || this.props.reducedMotion) {
+      this.releaseWires?.();
+      this.releaseWires = undefined;
+      const root = this.root.current!;
+      if (!this.props.active && !this.props.reducedMotion && root.closest('[data-journey-from="1"]:not([data-journey="1"])')) {
+        this.releaseWires = withdrawWires(root, this.pins);
+      }
+      if (this.props.active || this.props.reducedMotion) this.pins = [];
+    }
     if (!this.props.active || this.props.reducedMotion) {
       // Only a visible departure into the stack can finish in motion.
       const home = this.fold && this.root.current?.closest<HTMLElement>('.astrid-public-site');
@@ -568,7 +624,10 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     });
   }
 
-  componentWillUnmount() { this.stop(); }
+  componentWillUnmount() {
+    this.releaseWires?.();
+    this.stop();
+  }
 
   render() {
     return <div ref={this.root} className="astrid-callouts" data-audience={this.props.audience}

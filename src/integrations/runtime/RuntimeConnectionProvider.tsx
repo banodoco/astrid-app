@@ -24,6 +24,12 @@
  * Same-origin builds (no `VITE_RUNTIME_ORIGIN`: local dev, Plan B's relay) are not gated by default. The welcome
  * handoff opts into a reachability gate through the same-origin server proxy, without querying local-network permission.
  *
+ * A document served by the person's own local workspace launcher carries the serve-time witness (`localWorkspaceWitness.ts`)
+ * and is gated with its launcher, never by origin: it never asks the browser for anything, it keeps the identity it
+ * accepted, and it re-reads that identity while the editor is mounted. A transient outage resumes the mounted editor in
+ * place; an identity that is no longer the one this page connected to (a restarted instance, another realm or actor, or a
+ * Runtime this page cannot verify) fences the page for a guarded reload instead of being adopted silently.
+ *
  * The panel and pill are render props with a placeholder default each, so the real ones are plugged in here and
  * `Layout.tsx` is not edited again.
  */
@@ -44,6 +50,8 @@ import {
   runtimeOrigin,
   type RuntimeConnectionState,
 } from './connection.ts';
+import { loadWorkspaceRuntimeConfig } from './workspaceRuntimeConfig.ts';
+import { isLaunchedLocalWorkspace } from '@/app/localWorkspaceWitness.ts';
 import { autoConnectRequested, consumeAutoConnectQuery, takeAutoConnectRequest } from './autoConnectRequest.ts';
 import type { Realm } from './generated.ts';
 import { RUNTIME_ACCEPTED_SCHEMA_DIGESTS } from './contract-metadata.ts';
@@ -52,6 +60,8 @@ import { getSettingsStore } from '@/shared/settings/instance';
 export const POLL_INTERVAL_MS = 3000;
 export const PROBE_TIMEOUT_MS = 5000;
 export const SLOW_PROBE_TIMEOUT_MS = 60_000;
+/** How long one re-reading of a declared local workspace may take before it counts as unanswered. */
+export const LOCAL_REVALIDATE_TIMEOUT_MS = 8000;
 const CONNECTED_BEFORE_KEY = 'astrid.runtime.connectedBefore';
 const PINOKIO_MANAGED_KEY = 'astrid.runtime.managedByPinokio';
 /** The `error` codes of the Runtime door's refusals (astrid-runtime runtime_protocol/door.py): the only error bodies the page reads as the door's. */
@@ -64,7 +74,15 @@ const GATEWAY_REFUSAL_OUTCOMES: Readonly<Record<RuntimeRefusalCode, 'down' | 're
 type RealmSummary = Pick<Realm, 'realm_id' | 'display_name'>;
 
 export type RuntimeProbeOutcome =
-  | { kind: 'connected'; realm: RealmSummary; schemaDigest: string | null; managedByPinokio: boolean; release: number | null }
+  | {
+      kind: 'connected';
+      realm: RealmSummary;
+      schemaDigest: string | null;
+      managedByPinokio: boolean;
+      release: number | null;
+      /** The Runtime's own startup identity from its health body, or null when it did not report one. */
+      instanceId: string | null;
+    }
   | { kind: 'restart' }
   | { kind: 'update_needed'; managedByPinokio: boolean; authenticated: boolean }
   | { kind: 'down' }
@@ -72,6 +90,32 @@ export type RuntimeProbeOutcome =
   | { kind: 'refused' }
   | { kind: 'silent' }
   | { kind: 'slow' };
+
+/** The identity of an accepted connection: who the workspace serves, in which realm, on which Runtime instance. */
+export type RuntimeBinding = Readonly<{
+  actorId: string;
+  realmId: string;
+  runtimeInstanceId: string;
+}>;
+
+/** Why the connection this page accepted is no longer usable. */
+export type RuntimeGateLoss =
+  | 'permission'
+  | 'unavailable'
+  | 'incompatible'
+  | 'instance-changed'
+  | 'realm-changed'
+  | 'actor-changed';
+
+/**
+ * A loss the page cannot read its way out of: the Runtime answering is no longer the one this page connected to, so
+ * only a reload (which opens a fresh observation) may carry on.
+ */
+export type RuntimeIdentityLoss = Extract<RuntimeGateLoss, 'instance-changed' | 'realm-changed' | 'actor-changed'>;
+
+export function isIdentityLoss(loss: RuntimeGateLoss | null): loss is RuntimeIdentityLoss {
+  return loss === 'instance-changed' || loss === 'realm-changed' || loss === 'actor-changed';
+}
 
 async function readJson(response: Response): Promise<unknown> {
   try {
@@ -139,6 +183,8 @@ export async function probeRuntime(
   // The installed release. Schema digests can match across releases, so the pack re-poll key needs this too. Null when the identity is absent.
   const releaseValue = typeof identity === 'object' && identity !== null ? (identity as { release?: unknown }).release : undefined;
   const release = typeof releaseValue === 'number' ? releaseValue : null;
+  const instanceIdValue = (health.body as { runtime_instance_id?: unknown }).runtime_instance_id;
+  const instanceId = typeof instanceIdValue === 'string' && instanceIdValue.trim() ? instanceIdValue.trim() : null;
   const schemaDigest = (health.body as { schema_digest?: unknown }).schema_digest;
   if (typeof schemaDigest !== 'string' || !RUNTIME_ACCEPTED_SCHEMA_DIGESTS.includes(schemaDigest as typeof RUNTIME_ACCEPTED_SCHEMA_DIGESTS[number])) {
     return { kind: 'update_needed', managedByPinokio, authenticated: typeof schemaDigest === 'string' };
@@ -147,7 +193,51 @@ export async function probeRuntime(
   if ('kind' in realm) return realm;
   const { realm_id, display_name } = (realm.body ?? {}) as Partial<RealmSummary>;
   if (typeof realm_id !== 'string' || typeof display_name !== 'string') return { kind: 'silent' };
-  return { kind: 'connected', realm: { realm_id, display_name }, schemaDigest, managedByPinokio, release };
+  return { kind: 'connected', realm: { realm_id, display_name }, schemaDigest, managedByPinokio, release, instanceId };
+}
+
+/** What one fresh reading of a declared local workspace says: the launcher's own declaration and the Runtime's answers. */
+type LocalWorkspaceReading =
+  | { kind: 'unavailable' }
+  | { kind: 'incompatible' }
+  | { kind: 'live'; probe: Extract<RuntimeProbeOutcome, { kind: 'connected' }>; declared: RuntimeBinding };
+
+/**
+ * Reads the launcher's config and the Runtime's own health and realm afresh, and never throws. The config is the only
+ * proof of the actor, so a reading without it is not an identity this page can hold on to.
+ */
+async function readLocalWorkspace(signal: AbortSignal, fetchImpl: typeof fetch | undefined): Promise<LocalWorkspaceReading> {
+  const read = fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const [config, probe] = await Promise.all([
+    loadWorkspaceRuntimeConfig(undefined, read, signal),
+    probeRuntime(signal, fetchImpl, () => true),
+  ]);
+  if (probe.kind === 'update_needed') return { kind: 'incompatible' };
+  if (probe.kind !== 'connected' || !config) return { kind: 'unavailable' };
+  return {
+    kind: 'live',
+    probe,
+    declared: { actorId: config.actorId, realmId: config.realmId, runtimeInstanceId: config.runtimeInstanceId },
+  };
+}
+
+/**
+ * The loss a reading means for the connection this page accepted, or null while it still holds. The launcher's
+ * declaration and the Runtime's own answers must agree with each other and with the accepted binding: an identity the
+ * page cannot confirm is never adopted silently.
+ */
+function localLossFor(accepted: RuntimeBinding | null, reading: LocalWorkspaceReading): RuntimeGateLoss | null {
+  if (reading.kind === 'unavailable') return 'unavailable';
+  if (reading.kind === 'incompatible') return 'incompatible';
+  const { declared, probe } = reading;
+  if (probe.realm.realm_id !== declared.realmId) return 'realm-changed';
+  // A Runtime that does not report which instance it is cannot be confirmed as the launcher's.
+  if (probe.instanceId === null) return 'incompatible';
+  if (probe.instanceId !== declared.runtimeInstanceId) return 'instance-changed';
+  if (!accepted) return null;
+  if (accepted.realmId !== declared.realmId) return 'realm-changed';
+  if (accepted.actorId !== declared.actorId) return 'actor-changed';
+  return accepted.runtimeInstanceId === declared.runtimeInstanceId ? null : 'instance-changed';
 }
 
 function readPinokioManaged(): boolean | null {
@@ -181,6 +271,28 @@ function writeConnectedBefore(): void {
 export interface RuntimeConnectionValue {
   /** True when the app waits for a confirmed Runtime connection before mounting its children. */
   gated: boolean;
+  /**
+   * True when the document was served by the person's own local workspace launcher (the serve-time witness in
+   * `localWorkspaceWitness.ts`), never inferred from the origin or from a probe. The launcher owns the Runtime on this
+   * computer, so this page never asks the browser for local-network permission and never offers install help.
+   */
+  localWorkspace: boolean;
+  /**
+   * The verified identity (`actorId`, `realmId`, `runtimeInstanceId`) of the connection this page accepted, or null
+   * while nothing has been verified. It is kept across an outage so a later reading can be compared with it; whether it
+   * is usable right now is `isConnected`.
+   */
+  binding: RuntimeBinding | null;
+  /**
+   * Why the connection this page accepted is not usable, or null while it holds. An identity loss
+   * (`isIdentityLoss`) is cleared only by a reload; an unavailable or incompatible Runtime recovers when it answers.
+   */
+  gateLoss: RuntimeGateLoss | null;
+  /**
+   * Hears every invalidation of an active connection, synchronously, at the moment it happens: before the panel or any
+   * effect renders. Each transition is reported once; the returned function unsubscribes. Stable across renders.
+   */
+  subscribeGateLoss: (listener: (reason: RuntimeGateLoss) => void) => () => void;
   state: RuntimeConnectionState | { status: 'restart' } | { status: 'browser_update_needed' };
   isConnected: boolean;
   /** Authenticated health can be readable even when workspace schema negotiation is incompatible. */
@@ -206,7 +318,10 @@ export interface RuntimeConnectionValue {
    */
   localServiceOutOfDate: boolean;
   setLocalServiceOutOfDate: (outOfDate: boolean) => void;
-  /** Probes now, leaving Chrome's permission prompt untimed. No-op when connected or denied. */
+  /**
+   * Probes now, leaving Chrome's permission prompt untimed. No-op when connected or denied. On a declared local
+   * workspace it re-reads the launcher and the Runtime; an identity fence waits for a reload instead.
+   */
   connect: () => void;
   /**
    * An explicit Connect finished and the permission is still not granted: Chrome was dismissed, or did not ask. The
@@ -239,16 +354,22 @@ export interface RuntimeConnectionProviderProps {
 
 export function RuntimeConnectionProvider({
   children,
-  gated = runtimeOrigin() !== '',
-  requireLocalNetworkPermission = gated && needsLocalNetworkPermission(
-    runtimeOrigin(),
-    typeof window === 'undefined' ? '' : window.location.origin,
-  ),
+  gated = runtimeOrigin() !== '' || isLaunchedLocalWorkspace(),
+  requireLocalNetworkPermission: requestedPermission,
   permissions,
   fetchImpl,
   pollIntervalMs = POLL_INTERVAL_MS,
   onConnected,
 }: RuntimeConnectionProviderProps) {
+  /** The launcher's serve-time witness, read once per page load: this document's own declaration of what it is. */
+  const [localWorkspace] = useState(isLaunchedLocalWorkspace);
+  // A declared local workspace already runs on the person's own computer, so its gate never asks for the hosted
+  // local-network permission; everywhere else the caller's choice, or the page and Runtime origins, decide.
+  const requireLocalNetworkPermission = requestedPermission
+    ?? (gated && !localWorkspace && needsLocalNetworkPermission(
+      runtimeOrigin(),
+      typeof window === 'undefined' ? '' : window.location.origin,
+    ));
   const [permission, setPermissionState] = useState<LocalNetworkPermissionState | null>(
     () => gated && requireLocalNetworkPermission ? null : 'granted',
   );
@@ -257,6 +378,8 @@ export function RuntimeConnectionProvider({
   const [localServiceOutOfDate, setLocalServiceOutOfDate] = useState(false);
   const [failedReadings, setFailedReadings] = useState(0);
   const [askUnanswered, setAskUnanswered] = useState(false);
+  const [binding, setBinding] = useState<RuntimeBinding | null>(null);
+  const [gateLoss, setGateLoss] = useState<RuntimeGateLoss | null>(null);
   const [scenario] = useState(detectInstallScenario);
   const canConnect = scenario !== 'mobile' && (!requireLocalNetworkPermission || scenario === 'chromium');
   const [connectedBeforeAtMount] = useState(() => !gated || readConnectedBefore());
@@ -280,6 +403,13 @@ export function RuntimeConnectionProvider({
   const slowProbe = useRef<AbortController | null>(null);
   /** Sticky once a probe connects (set in `runProbe`, before the render): no probe starts after it. */
   const connectedRef = useRef(false);
+  /** The identity this page accepted, kept across outages: the evidence every later local reading is compared with. */
+  const acceptedBinding = useRef<RuntimeBinding | null>(null);
+  /** The local reading in flight; a trigger that lands while one runs never starts a rival one. */
+  const localReading = useRef<AbortController | null>(null);
+  /** The local loss in force, so one invalidation is reported once and an identity fence is never re-read. */
+  const localFence = useRef<RuntimeGateLoss | null>(null);
+  const gateLossListeners = useRef(new Set<(reason: RuntimeGateLoss) => void>());
   const permissionRef = useRef(permission);
   const setPermission = useCallback((next: LocalNetworkPermissionState) => {
     // Browser events can beat the next render and the cleanup of its granted-permission callbacks.
@@ -295,6 +425,8 @@ export function RuntimeConnectionProvider({
       mounted.current = false;
       inFlight.current?.abort();
       slowProbe.current = null;
+      localReading.current?.abort();
+      localReading.current = null;
     };
   }, []);
 
@@ -402,6 +534,77 @@ export function RuntimeConnectionProvider({
     }
   }, [fetchImpl, permissions, requireLocalNetworkPermission, setPermission]);
 
+  /** Tells every subscriber, synchronously, before the state it describes can render. */
+  const notifyGateLoss = useCallback((reason: RuntimeGateLoss) => {
+    for (const listener of [...gateLossListeners.current]) {
+      try {
+        listener(reason);
+      } catch {
+        // A subscriber's own failure never stops the fence: the page still has to hold its work back.
+      }
+    }
+  }, []);
+
+  const subscribeGateLoss = useCallback((listener: (reason: RuntimeGateLoss) => void) => {
+    gateLossListeners.current.add(listener);
+    return () => { gateLossListeners.current.delete(listener); };
+  }, []);
+
+  /**
+   * One bounded, single-flight reading of the declared local workspace: the launcher's config and the Runtime's own
+   * health and realm, read afresh. A reading that still matches the accepted identity resumes the mounted editor in
+   * place; one that does not fences the page instead of adopting what answered.
+   */
+  const runLocalCheck = useCallback(async function runLocalCheck(explicit = false) {
+    if (!gated || !localWorkspace || localReading.current) return;
+    // An identity fence is cleared by a reload, not by another reading: what answers is no longer what this page connected to.
+    if (isIdentityLoss(localFence.current)) return;
+    const controller = new AbortController();
+    localReading.current = controller;
+    if (explicit) setIsChecking(true);
+    const timer = setTimeout(
+      () => controller.abort(new DOMException('Local workspace reading timed out', 'TimeoutError')),
+      LOCAL_REVALIDATE_TIMEOUT_MS,
+    );
+    let reading: LocalWorkspaceReading;
+    try {
+      reading = await readLocalWorkspace(controller.signal, fetchImpl);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (localReading.current !== controller) return;
+    localReading.current = null;
+    if (!mounted.current) return;
+    setIsChecking(false);
+    const loss = localLossFor(acceptedBinding.current, reading);
+    if (!loss) {
+      if (reading.kind === 'live' && !acceptedBinding.current) {
+        acceptedBinding.current = reading.declared;
+        setBinding(reading.declared);
+      }
+      localFence.current = null;
+      setFailedReadings(0);
+      setGateLoss(null);
+      setOutcome(reading.kind === 'live' ? reading.probe : null);
+      return;
+    }
+    if (!acceptedBinding.current) {
+      // Nothing was connected yet, so two unanswered readings show the local help, as the hosted gate does.
+      setOutcome(reading.kind === 'incompatible'
+        ? { kind: 'update_needed', managedByPinokio: currentManagedByPinokio === true, authenticated: true }
+        : null);
+      setFailedReadings((previous) => previous + 1);
+      return;
+    }
+    if (localFence.current === loss) return;
+    localFence.current = loss;
+    // An active connection was just invalidated: subscribers hear it now, and the panel and the inert editor follow.
+    notifyGateLoss(loss);
+    setFailedReadings(0);
+    setGateLoss(loss);
+    setOutcome(null);
+  }, [currentManagedByPinokio, fetchImpl, gated, localWorkspace, notifyGateLoss]);
+
   // The permission comes first, always: once it is lost (denied, or reset to the prompt) nothing about the Runtime is known,
   // connected or not, so the connection is not claimed until it is granted again.
   const permissionLost = requireLocalNetworkPermission && (permission === 'denied' || permission === 'prompt');
@@ -415,10 +618,13 @@ export function RuntimeConnectionProvider({
       return;
     }
     if (connectedRef.current && !permissionLost) return;
+    const hadConnection = connectedRef.current;
     connectedRef.current = false;
     setFailedReadings(0);
     setOutcome(null);
-  }, [permission, permissionLost]);
+    // Losing the permission takes a connection away exactly as a stopped Runtime does: the editor stays mounted.
+    if (hadConnection && permissionLost) notifyGateLoss('permission');
+  }, [permission, permissionLost, notifyGateLoss]);
 
   // Saved settings are read from the Runtime only once it has answered (never before the permission prompt).
   const settingsMayConnect = !gated || isConnected;
@@ -426,9 +632,29 @@ export function RuntimeConnectionProvider({
     if (settingsMayConnect) void getSettingsStore().connect();
   }, [settingsMayConnect]);
 
+  // A declared local workspace re-reads its launcher and Runtime while the editor is mounted: the same identity resumes
+  // it in place, another one fences it. An identity fence waits for a reload, so nothing is read after it.
+  const identityFenced = isIdentityLoss(gateLoss);
+  useEffect(() => {
+    if (!gated || !localWorkspace || identityFenced) return undefined;
+    const check = () => void runLocalCheck();
+    check();
+    const interval = setInterval(check, pollIntervalMs);
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [gated, localWorkspace, identityFenced, pollIntervalMs, runLocalCheck]);
+
   // Granted: probe at once, then on an interval and on focus, until connected.
   useEffect(() => {
-    if (!gated || !canConnect || permission !== 'granted' || isConnected) return undefined;
+    if (!gated || !canConnect || localWorkspace || permission !== 'granted' || isConnected) return undefined;
     // A probe started under `prompt` is untimed and stays pending until the person answers Chrome; once the answer
     // is `granted` it is replaced by a fresh one (`runProbe` would otherwise return at once because it is in flight).
     if (promptProbe.current && inFlight.current === promptProbe.current) {
@@ -444,7 +670,7 @@ export function RuntimeConnectionProvider({
       clearInterval(interval);
       window.removeEventListener('focus', check);
     };
-  }, [gated, canConnect, permission, isConnected, pollIntervalMs, runProbe]);
+  }, [gated, canConnect, localWorkspace, permission, isConnected, pollIntervalMs, runProbe]);
 
   useEffect(() => {
     if (!isConnected) return;
@@ -456,14 +682,23 @@ export function RuntimeConnectionProvider({
   }, [isConnected]);
 
   const connect = useCallback(() => {
+    if (localWorkspace) {
+      // A fenced local workspace waits for a reload; every other local retry reads the launcher and the Runtime again.
+      if (gated && !isIdentityLoss(localFence.current)) void runLocalCheck(true);
+      return;
+    }
     if (!gated || !canConnect || connectedRef.current || permissionRef.current === null || permissionRef.current === 'denied' || permissionRef.current === 'unsupported') return;
     void runProbe(true, true);
-  }, [gated, canConnect, runProbe]);
+  }, [gated, canConnect, localWorkspace, runLocalCheck, runProbe]);
 
   const value = useMemo<RuntimeConnectionValue>(() => {
     if (!gated) {
       return {
         gated: false,
+        localWorkspace,
+        binding,
+        gateLoss,
+        subscribeGateLoss,
         state: { status: 'connected', realm: { realm_id: '', display_name: '' } },
         isConnected: true,
         isAuthenticated: true,
@@ -482,6 +717,10 @@ export function RuntimeConnectionProvider({
     }
     const base = {
       gated: true,
+      localWorkspace,
+      binding,
+      gateLoss,
+      subscribeGateLoss,
       isAuthenticated: !permissionLost && (outcome?.kind === 'connected'
         || outcome?.kind === 'update_needed' && outcome.authenticated),
       isChecking,
@@ -493,10 +732,16 @@ export function RuntimeConnectionProvider({
       localServiceOutOfDate,
       setLocalServiceOutOfDate,
     } as const;
-    if (outcome?.kind === 'connected' && !permissionLost) {
+    if (outcome?.kind === 'connected' && !permissionLost && gateLoss === null) {
       return { ...base, state: { status: 'connected', realm: outcome.realm, ...(outcome.managedByPinokio ? { managedByPinokio: true } : {}) }, isConnected: true, isBooting: false, realmName: outcome.realm.display_name, schemaDigest: outcome.schemaDigest, runtimeRelease: outcome.release };
     }
     const notConnected = { ...base, isConnected: false, realmName: null, schemaDigest: null };
+    // A gate loss decides its own screen: nothing about it depends on the reading counters below.
+    if (gateLoss !== null) {
+      if (isIdentityLoss(gateLoss)) return { ...notConnected, state: { status: 'restart' }, isBooting: false };
+      if (gateLoss === 'incompatible') return { ...notConnected, state: { status: 'update_needed' }, isBooting: false };
+      return { ...notConnected, state: { status: 'not_running' }, isBooting: false };
+    }
     if (scenario === 'mobile') return { ...notConnected, state: { status: 'phone' }, isBooting: false };
     if (requireLocalNetworkPermission && scenario === 'unsupported') return { ...notConnected, state: { status: 'unsupported' }, isBooting: false };
     if (requireLocalNetworkPermission && permission === 'unsupported') return { ...notConnected, state: { status: 'browser_update_needed' }, isBooting: false };
@@ -514,7 +759,7 @@ export function RuntimeConnectionProvider({
       };
     }
     return { ...notConnected, state: { status: 'connecting' }, isBooting: outcome === null };
-  }, [gated, requireLocalNetworkPermission, outcome, permission, isChecking, connectedBeforeAtMount, currentManagedByPinokio, connect, failedReadings, scenario, localServiceOutOfDate, permissionLost, askUnanswered, confirmPermission]);
+  }, [gated, localWorkspace, binding, gateLoss, subscribeGateLoss, requireLocalNetworkPermission, outcome, permission, isChecking, connectedBeforeAtMount, currentManagedByPinokio, connect, failedReadings, scenario, localServiceOutOfDate, permissionLost, askUnanswered, confirmPermission]);
 
   return <RuntimeConnectionContext.Provider value={value}>{children}</RuntimeConnectionContext.Provider>;
 }

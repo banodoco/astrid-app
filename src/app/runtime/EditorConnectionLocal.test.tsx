@@ -1,13 +1,25 @@
-// @vitest-environment-options {"url":"https://astrid.haus/tools/video-editor?project=p1"}
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+// @vitest-environment-options {"url":"http://127.0.0.1:5180/tools/video-editor"}
+import React, { useEffect, useState } from 'react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setRuntimeOrigin } from '@/integrations/runtime/connection.ts';
-import { RuntimeConnectionGate, RuntimeConnectionProvider } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
-import { EditorConnectionPanel } from './RuntimeDocumentBoundary.tsx';
+import {
+  RuntimeConnectionGate,
+  RuntimeConnectionProvider,
+  useRuntimeConnection,
+  type RuntimeConnectionValue,
+  type RuntimeGateLoss,
+} from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
+import { RUNTIME_SCHEMA_DIGEST } from '@/integrations/runtime/contract-metadata.ts';
+import { LOCAL_WORKSPACE_ENTRY_META_NAME } from '@/app/localWorkspaceWitness.ts';
+import { EditorConnectionPanel, RuntimeDocumentBoundary } from './RuntimeDocumentBoundary.tsx';
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  document.head.querySelector(`meta[name="${LOCAL_WORKSPACE_ENTRY_META_NAME}"]`)?.remove();
 });
 
 describe('editor gate: the local (same-origin) path', () => {
@@ -28,5 +40,300 @@ describe('editor gate: the local (same-origin) path', () => {
     expect(screen.queryByTestId('runtime-not-connected')).not.toBeInTheDocument();
     expect(query).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+/** The launcher's own witness: the one serve-time declaration that makes this document a local workspace. */
+function declareLocalWorkspace(): void {
+  const meta = document.createElement('meta');
+  meta.name = LOCAL_WORKSPACE_ENTRY_META_NAME;
+  meta.content = '1';
+  document.head.append(meta);
+}
+
+interface FakeLocalWorkspace {
+  /** Every URL the page read, in order: the evidence that a fence stopped the reading. */
+  readonly calls: string[];
+  /** The launcher's config: the identity it declares. */
+  readonly declared: { actorId: string; realmId: string; runtimeInstanceId: string };
+  /** What the Runtime answers, switchable between readings. */
+  readonly served: { config: boolean; health: boolean; schemaDigest: string; realmId: string; instanceId: string };
+  readonly fetchImpl: typeof fetch;
+}
+
+/** The launcher's config and the Runtime's own answers, each switchable between readings. */
+function fakeLocalWorkspace(): FakeLocalWorkspace {
+  const calls: string[] = [];
+  const declared = { actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' };
+  const served = { config: true, health: true, schemaDigest: RUNTIME_SCHEMA_DIGEST, realmId: 'realm-a', instanceId: 'instance-1' };
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.endsWith('/runtime-config/v1/workspace.json')) {
+      return served.config
+        ? json({ schemaVersion: 1, ...declared, endpoint: 'http://127.0.0.1:17340' })
+        : new Response(null, { status: 404 });
+    }
+    if (url.endsWith('/v1/health')) {
+      // A closed port: the CORS-less follow-up that tells a refusal from nothing listening fails too.
+      if (!served.health) throw new TypeError('Failed to fetch');
+      return json({ status: 'ok', protocol: 'workspace.v1', schema_digest: served.schemaDigest, runtime_instance_id: served.instanceId });
+    }
+    if (url.endsWith('/v1/realm')) return json({ realm_id: served.realmId, display_name: 'Local workspace' });
+    throw new Error(`unexpected request ${url}${init?.mode ?? ''}`);
+  }) as unknown as typeof fetch;
+  return { calls, declared, served, fetchImpl };
+}
+
+interface Observation {
+  value: RuntimeConnectionValue | null;
+  losses: RuntimeGateLoss[];
+  /** What the page looked like at the instant a loss was reported, before React could render the fence. */
+  atFire: { reason: RuntimeGateLoss; connected: boolean; inert: boolean }[];
+}
+
+function observe(): Observation {
+  return { value: null, losses: [], atFire: [] };
+}
+
+function Watch({ observed }: { readonly observed: Observation }) {
+  const connection = useRuntimeConnection();
+  useEffect(() => { observed.value = connection; });
+  useEffect(() => connection.subscribeGateLoss((reason) => {
+    const editor = document.querySelector('[data-testid="editor"]');
+    observed.losses.push(reason);
+    observed.atFire.push({
+      reason,
+      connected: observed.value?.isConnected === true,
+      inert: editor !== null && editor.closest('[inert]') !== null,
+    });
+  }), [connection]);
+  return null;
+}
+
+let editorMounts = 0;
+
+/** An editor with state to lose: the draft it holds and its React identity are the evidence a fence must not cost. */
+function Editor() {
+  const [draft, setDraft] = useState('draft');
+  useEffect(() => { editorMounts += 1; }, []);
+  return <div data-testid="editor"><input aria-label="draft" value={draft} onChange={(event) => setDraft(event.currentTarget.value)} /></div>;
+}
+
+/** The real editor composition: the boot provider, the editor's own boundary, its panel, and the app beneath it. */
+function renderEditor(workspace: FakeLocalWorkspace, observed: Observation) {
+  return render(
+    <MemoryRouter initialEntries={['/tools/video-editor']}>
+      <RuntimeConnectionProvider fetchImpl={workspace.fetchImpl} pollIntervalMs={20}>
+        <RuntimeDocumentBoundary>
+          <Editor />
+          <Watch observed={observed} />
+        </RuntimeDocumentBoundary>
+      </RuntimeConnectionProvider>
+    </MemoryRouter>,
+  );
+}
+
+/** The panel is drawn over the app until it has shown it connected, then leaves in its own time (about 1.6s). */
+async function panelLeft() {
+  await waitFor(() => expect(screen.queryByTestId('runtime-not-connected')).toBeNull(), { timeout: 5000 });
+}
+
+const editorNode = () => screen.getByTestId('editor');
+const draftValue = () => (screen.getByLabelText('draft') as HTMLInputElement).value;
+const inertWrapper = () => editorNode().closest('[inert]');
+const setupBlock = () => document.querySelector('[aria-label="Astrid setup"]');
+const installCommand = () => document.body.textContent?.includes('curl -fsSL https://astrid.haus/install') ?? false;
+
+/** Settles every polling trigger the tests use, so a fence can be shown to have stopped the reading. */
+async function quiet(ms = 80) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+beforeEach(() => {
+  setRuntimeOrigin({});
+  editorMounts = 0;
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  );
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+});
+
+describe('editor gate: a declared local workspace', () => {
+  it('gates the editor with the launcher, reads its identity, and asks the browser for nothing', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    const permissionQuery = vi.fn(async () => ({ state: 'prompt', onchange: null }));
+    Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query: permissionQuery } });
+    const observed = observe();
+
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(editorNode()).toBeInTheDocument());
+    expect(observed.value?.gated).toBe(true);
+    expect(observed.value?.localWorkspace).toBe(true);
+    expect(observed.value?.binding).toEqual({ actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' });
+    expect(observed.value?.isConnected).toBe(true);
+    expect(observed.value?.gateLoss).toBeNull();
+    expect(permissionQuery).not.toHaveBeenCalled();
+    expect(workspace.calls.some((url) => url.includes('/runtime-config/v1/workspace.json'))).toBe(true);
+    expect(installCommand()).toBe(false);
+    expect(setupBlock()).toBeNull();
+    expect(observed.losses).toEqual([]);
+  });
+
+  it('shows local retry and restart guidance when the launcher has no Astrid, never install help or a tour', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    workspace.served.health = false;
+    const permissionQuery = vi.fn(async () => ({ state: 'prompt', onchange: null }));
+    Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query: permissionQuery } });
+    const observed = observe();
+
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(screen.getByTestId('runtime-not-connected')).toHaveAttribute('data-state', 'local_unavailable'));
+    expect(screen.getByRole('button', { name: 'Retry connection' })).toBeInTheDocument();
+    expect(screen.getByText('Restart your local launcher, or the Astrid Runtime it started, then retry.')).toBeInTheDocument();
+    // Nothing here installs Astrid, offers the tour, or asks the browser: the launcher owns this Runtime.
+    expect(installCommand()).toBe(false);
+    expect(setupBlock()).toBeNull();
+    expect(screen.queryByRole('button', { name: /Back/ })).toBeNull();
+    expect(screen.queryByText(/Opening your project/)).toBeNull();
+    expect(editorNode).toThrow();
+    expect(permissionQuery).not.toHaveBeenCalled();
+    // Nothing was ever connected, so no invalidation is reported.
+    expect(observed.losses).toEqual([]);
+
+    // The launcher starts its Astrid: the same page connects by itself.
+    workspace.served.health = true;
+    await waitFor(() => expect(editorNode()).toBeInTheDocument());
+    expect(observed.value?.binding).toEqual({ actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' });
+  });
+
+  it('reports the outage as it happens, keeps the editor and its draft, and resumes it in place', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    const observed = observe();
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    await panelLeft();
+    const editor = editorNode();
+    const draft = screen.getByLabelText('draft');
+    fireEvent.change(draft, { target: { value: 'typed draft' } });
+    expect(inertWrapper()).toBeNull();
+
+    // The launcher's Astrid stops answering.
+    workspace.served.health = false;
+    await waitFor(() => expect(observed.losses).toEqual(['unavailable']));
+    // It was reported at the moment of the invalidation, before React had re-rendered the fence.
+    expect(observed.atFire).toEqual([{ reason: 'unavailable', connected: true, inert: false }]);
+    expect(observed.value?.gateLoss).toBe('unavailable');
+    expect(observed.value?.isConnected).toBe(false);
+    // The accepted binding is kept for the comparison, and the editor is held inert rather than unmounted.
+    expect(observed.value?.binding).toEqual({ actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' });
+    expect(editorNode()).toBe(editor);
+    expect(draftValue()).toBe('typed draft');
+    expect(inertWrapper()).not.toBeNull();
+    expect(await screen.findByRole('button', { name: 'Retry connection' })).toBeInTheDocument();
+
+    // The same Runtime answers again: the editor resumes where it was, without a remount.
+    workspace.served.health = true;
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    expect(observed.value?.gateLoss).toBeNull();
+    expect(observed.losses).toEqual(['unavailable']);
+    expect(editorNode()).toBe(editor);
+    expect(draftValue()).toBe('typed draft');
+    expect(editorMounts).toBe(1);
+    await panelLeft();
+  });
+
+  it('fences a restarted Runtime on the same realm with instance-changed, and never resumes it silently', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    const observed = observe();
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    await panelLeft();
+    const editor = editorNode();
+    fireEvent.change(screen.getByLabelText('draft'), { target: { value: 'kept work' } });
+
+    // The launcher's Astrid restarted: same realm and actor, another instance.
+    workspace.declared.runtimeInstanceId = 'instance-2';
+    workspace.served.instanceId = 'instance-2';
+    await waitFor(() => expect(observed.losses).toEqual(['instance-changed']));
+    expect(observed.atFire[0]).toEqual({ reason: 'instance-changed', connected: true, inert: false });
+    expect(observed.value?.gateLoss).toBe('instance-changed');
+    expect(observed.value?.isConnected).toBe(false);
+    expect(editorNode()).toBe(editor);
+    expect(draftValue()).toBe('kept work');
+    expect(await screen.findByRole('heading', { name: 'Astrid restarted' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull();
+    expect(installCommand()).toBe(false);
+
+    // Nothing reads on, and nothing rebinds the page to the new instance.
+    const reads = workspace.calls.length;
+    await quiet();
+    expect(workspace.calls.length).toBe(reads);
+    expect(observed.losses).toEqual(['instance-changed']);
+    expect(observed.value?.isConnected).toBe(false);
+  });
+
+  it('fences a switched realm and a switched actor, naming the workspace change rather than adopting it', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    const observed = observe();
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    workspace.declared.realmId = 'realm-b';
+    workspace.served.realmId = 'realm-b';
+    await waitFor(() => expect(observed.losses).toEqual(['realm-changed']));
+    expect(observed.value?.gateLoss).toBe('realm-changed');
+    expect(observed.value?.isConnected).toBe(false);
+    expect(await screen.findByRole('heading', { name: 'This launcher serves a different workspace' })).toBeInTheDocument();
+    expect(editorNode()).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+  });
+
+  it('fences a switched actor the same way, keeping the editor it was holding', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    const observed = observe();
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    const editor = editorNode();
+    workspace.declared.actorId = 'actor-b';
+    await waitFor(() => expect(observed.losses).toEqual(['actor-changed']));
+    expect(observed.value?.gateLoss).toBe('actor-changed');
+    expect(observed.value?.isConnected).toBe(false);
+    expect(editorNode()).toBe(editor);
+    expect(inertWrapper()).not.toBeNull();
+    expect(await screen.findByRole('heading', { name: 'This launcher serves a different workspace' })).toBeInTheDocument();
+  });
+
+  it('shows local update and restart guidance for an incompatible Runtime, and recovers when it is updated', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    const observed = observe();
+    renderEditor(workspace, observed);
+
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    workspace.served.schemaDigest = 'sha256:stale-runtime';
+    await waitFor(() => expect(observed.losses).toEqual(['incompatible']));
+    expect(observed.value?.gateLoss).toBe('incompatible');
+    expect(await screen.findByRole('heading', { name: 'Update Astrid on this computer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry connection' })).toBeInTheDocument();
+    expect(installCommand()).toBe(false);
+    expect(setupBlock()).toBeNull();
+
+    workspace.served.schemaDigest = RUNTIME_SCHEMA_DIGEST;
+    await waitFor(() => expect(observed.value?.isConnected).toBe(true));
+    expect(observed.losses).toEqual(['incompatible']);
   });
 });

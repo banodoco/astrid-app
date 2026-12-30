@@ -51,7 +51,9 @@ export function RuntimeConnectionPill({
 }: RuntimeConnectionPillProps) {
   const operation = useInstallerUpdate(connection);
   const guarded = useGuardedReload(onReload);
-  const restart = useRuntimeRestartWatch(connection.isConnected, { intervalMs: restartCheckIntervalMs, fetchImpl, confirmPermission: connection.confirmPermission });
+  // A declared local workspace's identity is the launcher's, not this watch's: the connection gate fences it and presents
+  // the guarded reload, so the page never reloads itself onto a Runtime it did not connect to.
+  const restart = useRuntimeRestartWatch(connection.isConnected && !connection.localWorkspace, { intervalMs: restartCheckIntervalMs, fetchImpl, confirmPermission: connection.confirmPermission });
   const cardShowing = connection.isConnected && restart !== 'ok';
 
   // The editor's own technical messages about the same failure stay quiet while the card is the one thing to read.

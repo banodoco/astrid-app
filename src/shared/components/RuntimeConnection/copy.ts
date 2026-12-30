@@ -490,6 +490,21 @@ export interface RuntimeConnectionCopy {
   readonly stopped: Message & { readonly pinokioSentence: string };
   /** Connected, and Astrid restarted (or changed) under the page. */
   readonly restarted: Message & { readonly reload: string };
+  /**
+   * The declared local workspace's own screens. This page was served by the person's own launcher, so nothing here
+   * installs Astrid, opens a tour, or asks the browser for anything.
+   */
+  readonly localWorkspace: {
+    /** The launcher lost its Astrid: the fix is on this computer, never an install command. */
+    readonly unavailable: Message & { readonly guidance: string };
+    /** The Astrid on this computer is not the version this page needs. */
+    readonly incompatible: Message & { readonly guidance: string };
+    readonly retry: string;
+    /** The same workspace's Runtime restarted: a guarded reload reconnects. */
+    readonly restarted: Message & { readonly reload: string };
+    /** Another realm or actor answers now: a guarded reload opens it, and nothing is rebound silently. */
+    readonly workspaceChanged: Message & { readonly reload: string };
+  };
   /** The timeline (or the engine connection behind it) would not load on the hosted build: replaces every engineer-worded error. */
   readonly loadFailed: Message & { readonly button: string; readonly retrying: string };
   readonly agent: {
@@ -628,6 +643,30 @@ export const RUNTIME_CONNECTION_COPY: RuntimeConnectionCopy = {
     title: 'Astrid restarted',
     sentence: 'Reload to carry on. Your changes are kept.',
     reload: 'Reload',
+  },
+
+  localWorkspace: {
+    unavailable: {
+      title: "Astrid isn't answering on this computer",
+      sentence: 'The launcher serving this workspace lost its Astrid. This page keeps your work until it answers again.',
+      guidance: 'Restart your local launcher, or the Astrid Runtime it started, then retry.',
+    },
+    incompatible: {
+      title: 'Update Astrid on this computer',
+      sentence: 'The Astrid this launcher runs is not the version this page needs, so the workspace stays closed.',
+      guidance: 'Update Astrid on this computer, restart it, then retry.',
+    },
+    retry: 'Retry connection',
+    restarted: {
+      title: 'Astrid restarted',
+      sentence: 'The Astrid serving this workspace restarted, so this page is holding your work rather than reconnecting on its own.',
+      reload: 'Reload',
+    },
+    workspaceChanged: {
+      title: 'This launcher serves a different workspace',
+      sentence: 'The workspace Astrid serves changed since this page connected, so nothing here was re-bound to it.',
+      reload: 'Reload',
+    },
   },
 
   loadFailed: {

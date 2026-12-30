@@ -197,6 +197,18 @@
   > * {
   visibility: hidden;
 }
+.j-roll-guides {
+  position: absolute;
+  display: flex;
+  inset-block: 4px 3px;
+  pointer-events: none;
+  > i {
+    position: relative;
+    flex: 1;
+    border-radius: 6px;
+  }
+}
+.j-roll-guides > i,
 .astrid-timeline-surface:has([data-timeline-scene='generate']) [data-action-id|='lake'],
 .astrid-timeline-surface [data-action-id|='lake'][data-awaiting-print] {
   background: color-mix(in srgb, var(--j-ink) 3%, var(--astrid-panel)) !important;

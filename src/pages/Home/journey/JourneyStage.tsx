@@ -96,7 +96,7 @@ function editNote(step: number, shown: number) {
       return {
         icon: Check,
         text: '5 lake shots on the timeline',
-        desktop: 'Lake at dawn · 5 clips from Gallery',
+        desktop: 'Light study · 5 clips from Gallery',
       };
   }
 }
@@ -136,7 +136,7 @@ function Edit({ d, retiring }: { d: Director; retiring: boolean }) {
   return (
     <div className="j-edit" data-edit={step}>
       <div className="j-project j-pocket">
-        <strong>Lake at dawn</strong>
+        <strong>Light study</strong>
         <span>
           {step < 3
             ? `5 clips · ${step === 2 ? ARRANGED_SECONDS : ROUGH_SECONDS} s`

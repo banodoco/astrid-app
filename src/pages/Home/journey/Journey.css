@@ -460,7 +460,7 @@
 }
 .j-finale p {
   max-width: 52ch;
-  margin: 28px auto;
+  margin: clamp(16px, 3svh, 28px) auto clamp(16px, 2.7svh, 26px);
   text-wrap: balance;
 }
 .j-finale-actions {

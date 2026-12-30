@@ -27,8 +27,10 @@
   .j-finale h2 {
     font-size: min(6.6vw, 10svh);
   }
-  .j-finale p {
-    margin: 14px auto 8px;
+  @media (max-height: 500px) {
+    .j-finale p {
+      margin: 14px auto 8px;
+    }
   }
 }
 /* The Audio analysis socket needs one unbroken line on the plate. */
@@ -197,7 +199,13 @@
     font-size: 16px;
     max-width: min(100vw - 48px, 46ch);
     text-wrap: balance;
-    margin-block: clamp(16px, 3svh, 28px) 14px;
+    margin-block: clamp(16px, 2.4svh, 24px) clamp(18px, 2.7svh, 28px);
+  }
+  /* The first action is a text link with its own vertical breathing room. */
+  @media (width <= 640px) {
+    .j-finale p {
+      margin-block: clamp(13px, 2.1svh, 18px) clamp(8px, 1.3svh, 12px);
+    }
   }
   .j-finale a {
     scroll-margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));

@@ -98,7 +98,7 @@ export function BeatTimeline({
           <b />
           <b />
         </div>
-        Lake at dawn
+        Light study
         <time>{clock(SCORE_SECONDS)}</time>
         <span> / {clock(SCORE_SECONDS)}</span>
       </div>

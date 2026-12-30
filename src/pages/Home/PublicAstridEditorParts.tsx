@@ -145,7 +145,7 @@ export function PublicAstridInitialSelection() {
   const selectClip = useTimelineOpsSelector(ops => ops.selectClip);
   useEffect(() => {
     const firstClip = resolvedConfig?.clips[0];
-    // The journey replaces Light study with Lake at dawn in the same editor.
+    // The journey replaces the opening shots with lake footage on the same track.
     // A clip ID left over from the previous movie leaves the inspector empty.
     if (!firstClip || resolvedConfig?.clips.some(clip => clip.id === selectedClipId)) return;
     const frame = window.requestAnimationFrame(() => selectClip(firstClip.id));

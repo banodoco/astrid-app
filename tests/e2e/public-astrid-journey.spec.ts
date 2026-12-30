@@ -963,7 +963,7 @@ test('picture and music labels fill their own track through the edit and resize'
         aligned: Math.abs(mid(icon) - mid(clip)) < 1.5,
         ownDivider: getComputedStyle(header).borderBottomWidth,
       };
-    }))).toEqual(['Lake at dawn', 'Music'].map(label => ({
+    }))).toEqual(['Light study', 'Music'].map(label => ({
       label, fills: true, aligned: true, ownDivider: '0px',
     })));
   }
@@ -1219,7 +1219,7 @@ test.describe('live trim playback', () => {
     expect(last.width).toBeGreaterThan(last.destination);
     await expect(page.locator('.j-history')).toHaveCount(0);
     const reply = page.locator(currentReply);
-    await expect(page.locator('.j-project')).toContainText('Lake at dawn');
+    await expect(page.locator('.j-project')).toContainText('Light study');
     await expect(reply).toContainText('Closing the gap');
 
     // A real pause often lands at time zero. Scrub only the paused clip to

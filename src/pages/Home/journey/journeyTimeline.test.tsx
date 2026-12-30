@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as drafts from '@/tools/video-editor/data/timelineDraftIndexedDb.ts';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { validateTimelineConfigSnapshot } from '@/tools/video-editor/lib/timeline-domain.ts';
 import { getClipDurationInFrames, secondsToFrames } from '@/tools/video-editor/lib/config-utils.ts';
@@ -14,6 +14,7 @@ import { PublicAstridEditorProvider } from '../PublicAstridEditorProvider.tsx';
 import { JourneyContext, GENERATE, EDIT, EXTEND, type Section } from './JourneyContext.ts';
 import { createJourneySession, journeySnapshot } from './journeyTimeline.ts';
 import { JourneyPublisher } from './journeyTimelinePublisher.tsx';
+import { useOpeningTrack } from './useOpeningTrack';
 
 describe('public timeline journey', () => {
   it('lands the five shots on the advertised cut frames using the editor’s duration rules', () => {
@@ -89,7 +90,7 @@ describe('public timeline journey', () => {
       return config;
     };
     const start = snapshot(GENERATE, 0);
-    expect(start.tracks.map((track) => track.label)).toEqual(['Lake at dawn', 'Music']);
+    expect(start.tracks.map((track) => track.label)).toEqual(['Light study', 'Music']);
     expect(start.clips).toHaveLength(6);
     for (let step = 0; step <= 7; step++) {
       expect(snapshot(GENERATE, step)).toEqual(start);
@@ -114,6 +115,58 @@ describe('public timeline journey', () => {
     expect([5, 6].map((step) => snapshot(EDIT, step).clips[4].transition?.duration)).toEqual([1, 1]);
     expect(finalCut.clips[4]).toMatchObject({ at: 19, from: 0.5, to: 5 });
     expect(base.timeline.clips).toHaveLength(3);
+  });
+
+  it('reverses the same live strip mid-slide and retires its guides on a skip or reduced motion', () => {
+    const surface = document.createElement('div');
+    surface.innerHTML = `
+      <span></span>
+      <div data-timeline-row-layout="managed">
+        <div data-editor-tour-track="V1">
+          <div><div data-track-label>Light study</div></div>
+          <div data-action-id="light-study-01"></div>
+          <div data-action-id="light-study-02"></div>
+          <div data-action-id="light-study-03"></div>
+        </div>
+      </div>`;
+    const marker = { current: surface.querySelector('span')! };
+    const scroller = surface.querySelector('[data-timeline-row-layout]')!;
+    const label = surface.querySelector('[data-track-label]')!;
+    Object.defineProperty(scroller, 'clientWidth', { value: 320 });
+    Object.defineProperty(label.parentElement, 'offsetWidth', { value: 40 });
+    const clips = Array.from(surface.querySelectorAll<HTMLElement>('[data-action-id]'));
+    const moves = clips.map((clip, index) => {
+      Object.defineProperty(clip, 'offsetLeft', { value: 40 + index * 100 });
+      Object.defineProperty(clip, 'offsetWidth', { value: 100 });
+      const move = { reverse: vi.fn(), cancel: vi.fn(), onfinish: null as (() => void) | null };
+      Object.defineProperty(clip, 'animate', { value: vi.fn(() => move) });
+      return move;
+    });
+    const { result, rerender, unmount } = renderHook(
+      ({ section, reduced }: { section: Section; reduced: boolean }) =>
+        useOpeningTrack(marker, section, 1, reduced),
+      { initialProps: { section: 1 as Section, reduced: false } },
+    );
+    const go = (section: Section, reduced = false) => rerender({ section, reduced });
+    go(GENERATE);
+    expect(result.current).toBe(true);
+    expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
+    expect(surface.querySelector<HTMLElement>('.j-roll-guides')?.style.width).toBe('250px');
+    go(1);
+    expect(result.current).toBe(false);
+    moves.forEach((move) => expect(move.reverse).toHaveBeenCalledOnce());
+    clips.forEach((clip) => expect(clip.animate).toHaveBeenCalledOnce());
+    act(() => moves[0].onfinish?.());
+    expect(surface.querySelector('.j-roll-guides')).toBeNull();
+    go(GENERATE);
+    go(EDIT);
+    expect(surface.querySelector('.j-roll-guides')).toBeNull();
+    expect(moves[0].onfinish).toBeNull();
+    go(1);
+    go(GENERATE, true);
+    expect(result.current).toBe(false);
+    expect(surface.querySelector('.j-roll-guides')).toBeNull();
+    unmount();
   });
 
   it('fits both wider and narrower rows before paint and restores the original zoom and scroll on return', async () => {

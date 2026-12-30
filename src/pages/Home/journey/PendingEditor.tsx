@@ -52,7 +52,7 @@ export const PendingEditor = memo(function PendingEditor({ section }: { section:
             {[0, 5, 10, 15, 20, 25].map((s) => <span key={s}>0:{String(s).padStart(2, '0')}</span>)}
           </div>
         )}
-        <div><Video /><span>Lake at dawn</span></div>
+        <div><Video /><span>Light study</span></div>
         <div className="j-pending-shots" style={{ width: (100 * ROUGH_SECONDS) / SCORE_SECONDS + '%' }}>
           {[1, 2, 3, 4, 5].map((n) => <i key={n} data-action-id={empty ? undefined : 'lake-0' + n} />)}
         </div>

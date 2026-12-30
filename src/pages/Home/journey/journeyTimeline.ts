@@ -49,13 +49,12 @@ function extendRegistry(base: AssetRegistry): AssetRegistry {
 export function journeySnapshot(base: TimelineConfig, section: number, step: number): TimelineConfig {
   const config = structuredClone(base);
   if (section === 1) return config;
-  // The hero alone owns Light study. The tray, editable picture lane
-  // and layer stack use the same five masters, with stable action IDs.
+  // Light study stays on V1 as the opening shots give way to the lake footage.
   const edit = section === EXTEND || section === 5 ? 6 : section === EDIT ? step : 0;
   const { volume, fade } = mixAt(edit);
   config.output = { ...config.output, file: 'lake-at-dawn.mp4', resolution: '1080x1920' };
   config.tracks = [
-    { id: 'V1', kind: 'visual', label: 'Lake at dawn' },
+    { id: 'V1', kind: 'visual', label: base.tracks?.find((track) => track.id === 'V1')?.label ?? LIGHT_STUDY_METADATA.timelineName },
     { id: 'A1', kind: 'audio', label: 'Music' },
   ];
   config.clips = Object.keys(lakes).map((id, i) => ({

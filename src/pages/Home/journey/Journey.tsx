@@ -231,7 +231,7 @@ export const JourneyFinale = memo(function JourneyFinale({
             <button type="button" className="j-pocket-day" aria-label="Watch a day go by" title="Watch a day go by" onClick={onPlayDay} />
           )}
         </div>
-        <h2 id="j-vision-title" tabIndex={-1}>What if your tools <em>learned from us all?</em></h2>
+        <h2 id="j-vision-title" tabIndex={-1}>What if your tools <em>evolved with you?</em></h2>
         <p>
           We want every layer of Astrid to adapt to how you work, drawing on the best tools and
           techniques shared by the open-source community.

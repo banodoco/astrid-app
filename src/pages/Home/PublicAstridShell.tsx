@@ -164,7 +164,7 @@ function HeroSubtitle({ audience, phone, onSwitch }: { audience: ExperienceState
                 aria-label={mode === 'app' ? 'Switch to Agent' : 'Switch to App'}
               >{mode === 'app' ? 'agent-powered' : 'video editing'}</button>
               {mode === 'app' ? ' video editor' : ' agent'}
-            </span><span className="astrid-subtitle-tail"> for open models. You and Astrid share a timeline</span>.
+            </span><span className="astrid-subtitle-tail"> for open models. Generate shots, edit with Astrid, and build your own tools</span>.
           </span>
         ))}
       </p>

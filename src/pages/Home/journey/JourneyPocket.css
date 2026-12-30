@@ -825,11 +825,6 @@
     --astrid-phone-title-fit: max(17px, 100cqw / 7.12);
   }
 }
-@media (width < 540px) and (height >= 540px) {
-  .j-sheet .astrid-mobile-hero-subtitles .astrid-subtitle-tail {
-    display: inline;
-  }
-}
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @container (width < 178px) {
     .j-sheet .astrid-hero-cta > .astrid-button {
@@ -898,6 +893,32 @@
   }
   .j-sheet .astrid-hero-subtitle {
     font-size: 14px;
+  }
+}
+@media (width < 540px) and (height >= 540px) {
+  /* Reserve three lines for the tour summary. Share the height with
+     the progress line, arrows and editor so none jump on a chapter turn. */
+  .astrid-public-site[data-journey]:not([data-reading]) {
+    --j-intro-heading: min(var(--j-title), 9.2vw, 4.5svh);
+    --j-intro-body: clamp(13px, min(3.8vw, 2svh), 16px);
+    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 10px + var(--j-cap) + var(--j-base));
+  }
+  @media (height <= 700px) {
+    .astrid-public-site[data-journey]:not([data-reading]) {
+      --j-intro-heading: min(8vw, 4.2svh, 29px);
+    }
+  }
+  .astrid-hero-copy .j-sheet h1 {
+    font-size: var(--j-intro-heading, var(--j-title));
+  }
+  .j-sheet .astrid-mobile-hero-subtitles .astrid-subtitle-tail {
+    display: inline;
+  }
+  .j-sheet .astrid-mobile-hero-subtitles .astrid-hero-subtitle {
+    font-size: var(--j-intro-body, var(--j-body));
+    line-height: 1.26;
+    max-width: 21em;
+    text-wrap: balance;
   }
 }
 @media (width < 540px) and (height < 540px) {

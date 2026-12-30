@@ -6,12 +6,11 @@ import {
   useTimelineDataSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { timelineQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
-import { SCALE_SECONDS } from '@/tools/video-editor/lib/coordinate-utils.ts';
-import { MAX_TIMELINE_SCALE_WIDTH } from '@/tools/video-editor/lib/timeline-scale.ts';
 import { EDIT, useJourney } from './JourneyContext.ts';
 import { sceneFor } from './journeyMotion.ts';
 import type { createJourneySession } from './journeyTimeline.ts';
-import { JOURNEY_DOWNBEATS, SCORE_SECONDS, waveformPath } from './journeyTiming.ts';
+import { JOURNEY_DOWNBEATS, waveformPath } from './journeyTiming.ts';
+import { scoreScale, useOpeningTrack } from './useOpeningTrack';
 import './journeyTimeline.css';
 
 // Precomputed from the registered track. Rendering the bars as one strip
@@ -52,13 +51,14 @@ export function JourneyPublisher({ session }: { session: Session }) {
   const marker = useRef<HTMLSpanElement>(null);
   const device = useTimelineDataSelector((data) => data.deviceClass);
   const refit = useRef<() => void>();
-  const inJourney = section > 1;
+  const rolling = useOpeningTrack(marker, section, version, reduced);
+  const inJourney = section > 1 && !rolling;
 
   useEffect(() => {
     // Let the first read finish so TanStack can cancel superseded refetches.
-    if (!loaded || !session.publish(section, timelineStep)) return;
+    if (!loaded || rolling || !session.publish(section, timelineStep)) return;
     void client.invalidateQueries({ queryKey: timelineQueryKey(session.example.timelineId) });
-  }, [loaded, session, section, timelineStep, client]);
+  }, [loaded, rolling, session, section, timelineStep, client]);
 
   // The gutter can change after the scroller has finished resizing.
   useLayoutEffect(() => {
@@ -79,10 +79,7 @@ export function JourneyPublisher({ session }: { session: Session }) {
     const fit = (beforePaint = false) => {
       if (!scroller.clientWidth) return;
       const gutter = parseFloat(getComputedStyle(scroller).getPropertyValue('--label-width')) || 0;
-      // A phone can briefly have the desktop gutter. Allow this read-only
-      // view to zoom out further than the toolbar until the labels catch up.
-      const target = Math.floor(((scroller.clientWidth - gutter) * SCALE_SECONDS) / SCORE_SECONDS);
-      const width = Math.min(MAX_TIMELINE_SCALE_WIDTH, Math.max(1, target));
+      const width = scoreScale(scroller.clientWidth - gutter);
       const { scaleWidth, setScaleWidth } = zoom.current;
       // Fit both directions before paint. Otherwise the final cut can be
       // clipped on a phone or stranded halfway across the desktop row.

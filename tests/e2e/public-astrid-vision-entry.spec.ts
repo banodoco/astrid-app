@@ -174,7 +174,7 @@ test('Home to Vision joins its pending preload and keeps headline line boxes sta
 });
 
 // Use tablet emulation explicitly rather than resizing a 3x phone context.
-test('iPad keeps the hero fitted and lets the journey scroll below it', async ({ browser, baseURL, request }, info) => {
+test('iPad keeps the hero fitted while the chapter controls move in and out of Generate', async ({ browser, baseURL, request }, info) => {
   const response = await request.get(FEED); expect(response.ok()).toBe(true);
   const feed = await response.json() as PublicVisionContent;
   const context = await browser.newContext({ baseURL, viewport: { width: 820, height: 1180 },
@@ -197,10 +197,15 @@ test('iPad keeps the hero fitted and lets the journey scroll below it', async ({
       for (const audience of ['App', 'Agent']) {
         await home.getByRole('button', { name: audience, exact: true }).click();
         await expect(home).toHaveAttribute('data-audience', audience.toLowerCase());
-        await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe('clip');
-        await page.locator('#generate').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
+        // The touch chapters share a single viewport. Verify both real
+        // controls and that neither navigation scrolls the document.
+        await expect(home).toHaveAttribute('data-chapter-deck', '');
+        await expect(page.locator('html')).toHaveCSS('overflow-y', 'clip');
+        await home.getByRole('link', { name: /Next chapter/ }).tap();
         await expect(home).toHaveAttribute('data-journey', '2');
-        await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
+        await expect(home.locator('#generate h2')).toBeInViewport();
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        await home.getByRole('link', { name: /Previous chapter/ }).tap();
         await expect(home).toHaveAttribute('data-journey', '1');
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
         const geometry = await home.evaluate(node => ({
@@ -211,7 +216,7 @@ test('iPad keeps the hero fitted and lets the journey scroll below it', async ({
             return { selector, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
           }),
         }));
-        expect(geometry.scrollHeight).toBeGreaterThan(viewport.height * 4);
+        expect(geometry.scrollHeight).toBeLessThanOrEqual(viewport.height + 1);
         expect(Math.abs(geometry.hero.height - viewport.height)).toBeLessThanOrEqual(1);
         expect(geometry.home.y).toBe(0);
         for (const box of geometry.controls) {

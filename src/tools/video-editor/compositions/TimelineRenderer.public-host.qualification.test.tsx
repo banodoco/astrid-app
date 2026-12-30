@@ -495,7 +495,11 @@ describe('V009 public host behavior qualification', () => {
     expect(mountedEditor).toContain('useState(() => createJourneySession(example))');
     expect(mountedEditor).toContain('<PublicAstridEditorProvider example={session.example}');
     expect(mountedEditor).toContain('<JourneyPublisher session={session} />');
-    expect(mountedEditor).toContain('<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />');
+    const preview = mountedEditor.match(/<PublicAstridPreview\b[\s\S]*?\/>/)?.[0];
+    expect(preview).toContain('atHero={section === 1}');
+    expect(preview).toContain('transportOutlet={transportOutlet}');
+    expect(preview).toContain('previewRef={previewRef}');
+    expect(preview).toContain('playerContainerRef={playerContainerRef}');
     expect(mountedEditor).toContain('<PublicAstridInspector active={active}');
     const timeline = mountedEditor.match(/<PublicAstridTimeline\b[\s\S]*?\/>/)?.[0];
     expect(timeline).toContain('active={active}');

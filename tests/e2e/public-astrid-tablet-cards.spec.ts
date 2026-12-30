@@ -2,6 +2,67 @@ import { expect, test } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' }, deviceScaleFactor: 1 });
 
+test('tablet wires wind in before cards cross the editor and reconnect on the new side', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 820, height: 1042 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent', { waitUntil: 'domcontentloaded' });
+  const site = page.locator('.astrid-public-site');
+  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const cards = site.locator('.astrid-callouts');
+  const toggle = site.locator('.astrid-audience-switch');
+  const connected = () => expect.poll(() => cards.evaluate(root =>
+    [...root.querySelectorAll<SVGPathElement>('path[data-callout]')].filter(path =>
+      path.dataset.connectorTarget === path.dataset.callout &&
+      Number(getComputedStyle(path.parentElement!).opacity) === 1 &&
+      parseFloat(getComputedStyle(path).strokeDashoffset) === 0 &&
+      path.getTotalLength() > 5 &&
+      path.parentElement!.querySelector('[data-tip="landed"]')
+    ).length)).toBe(3);
+
+  for (const [width, height] of [[820, 1042], [1180, 690]]) {
+    await page.setViewportSize({ width, height });
+    await connected();
+    for (const audience of ['App', 'Agent']) {
+      await cards.evaluate((root, target) => {
+        root.removeAttribute('data-retracted');
+        root.removeAttribute('data-wire-error');
+        // Inspect the SVG after each write. Sampling a separate frame loop can
+        // pair a new card position with the previous frame's wire on WebKit.
+        const trace = new MutationObserver(() => {
+          if (root.getAttribute('data-audience') !== target) return;
+          const paths = [...root.querySelectorAll<SVGPathElement>('path[data-callout]')];
+          if (paths.length !== 3) return;
+          const visible = paths.find(path =>
+            Number(getComputedStyle(path.parentElement!).opacity) > 0 && path.getTotalLength() > 1);
+          if (!visible) root.setAttribute('data-retracted', 'true');
+          const crossing = [...root.querySelectorAll('[data-layout-moving]')].some(card =>
+            card.getAnimations().some(animation => {
+              const progress = animation.effect?.getComputedTiming().progress;
+              return progress != null && progress > .02 && progress < .97;
+            }));
+          if (crossing && visible) root.setAttribute('data-wire-error', visible.dataset.callout!);
+          if (paths.every(path => path.dataset.connectorTarget === path.dataset.callout)) trace.disconnect();
+        });
+        trace.observe(root, { subtree: true, attributes: true, attributeFilter: ['d', 'data-connector-target'] });
+      }, audience.toLowerCase());
+      await toggle.getByRole('button', { name: audience, exact: true }).tap();
+      await expect(cards).toHaveAttribute('data-audience', audience.toLowerCase());
+      await connected();
+      expect(await cards.getAttribute('data-retracted'), `${width} × ${height} to ${audience}`).toBe('true');
+      expect(await cards.getAttribute('data-wire-error'), `${width} × ${height} to ${audience}`).toBeNull();
+    }
+    // Interrupt a crossing. No hidden wire should flash back at full length.
+    await toggle.getByRole('button', { name: 'App', exact: true }).tap();
+    await expect(cards.locator('g[opacity="0"] > path[data-callout]')).toHaveCount(3);
+    await toggle.getByRole('button', { name: 'Agent', exact: true }).tap();
+    await expect(cards).toHaveAttribute('data-audience', 'agent');
+    await connected();
+  }
+});
+
 test('tablet cards keep their illustrations, explanations and primary panels visible', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   await page.goto('/home?experience=app');

@@ -1,7 +1,11 @@
 import { Component, createRef, type MutableRefObject, type ReactNode } from 'react';
+import { STACKED_QUERY } from './publicAstridLayout';
 import { PHONE_FOLD_MS, PHONE_LAUNCHER_SIZE, connectorPrefix, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 
 export const CALLOUT_MOVE_MS = 720;
+// Tablet cards swap sides of the editor. Leave the old socket in place
+// while the stroke winds back, within the normal switching duration.
+export const TABLET_DISCONNECT_MS = 155;
 // Alternate connector choreography: lead, partially retract at a controlled speed,
 // wait for an explicit extension time (or settled cards when entering Agent), then reconnect.
 export const CALLOUT_VACUUM_LEAD_MS = 80;
@@ -349,6 +353,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     // so App -> Agent pairs Effects -> Community, Models -> Tools, Timeline -> Workflows, and the reverse
     // keeps the established Agent -> App path.
     const phone = typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
+    const tablet = !phone && typeof window.matchMedia === 'function' && window.matchMedia(STACKED_QUERY).matches;
     if (phone) this.foldConversation(root, snapshot.conversation);
     // Phone chips keep their place both ways: left stays left (Effects <-> Community), right stays right
     // (Timeline <-> Workflows), and the bottom chip stays below (Models <-> Tools).
@@ -387,7 +392,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       // The lower phone connection rolls to the other edge of the label.
       // Keep that starting point intact for the first frame of the trip.
       const roll = phone && isLowerPhoneLabel(path.dataset.callout);
-      const initial = roll ? sourceCurves[index] : primeRetractedCurve(sourceCurves[index]);
+      const initial = roll || tablet ? sourceCurves[index] : primeRetractedCurve(sourceCurves[index]);
       const curve = initial.map((value, coordinate) => value - (coordinate % 2 ? origin.top : origin.left));
       if (curve.length !== 8) return;
       move.primedCurves[index] = curve;
@@ -494,11 +499,12 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       card.style.setProperty('width', `${from.width}px`);
       card.style.setProperty('height', `${from.height}px`);
       const linked = phone && isLowerPhoneLabel(card.dataset.callout);
+      const delay = tablet ? TABLET_DISCONNECT_MS : 0;
       const animation = card.animate([
         frame(from, `translate(${dx}px, ${dy}px)`),
         frame(to, 'translate(0, 0)'),
       ], {
-        duration: CALLOUT_MOVE_MS, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: linked ? 'both' : 'none',
+        delay, duration: CALLOUT_MOVE_MS - delay, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: linked ? 'both' : 'none',
       });
       // This label changes which edge the line plugs into. WebKit may
       // advance a compositor transform while the SVG still shows the
@@ -558,7 +564,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       // the height of the upper face, so unequal cards never overlap or
       // leave an empty frame in the middle. Reverse on the way to App.
       const rise = this.props.audience === 'agent' ? from.height : -to.height;
-      const roll = { duration: CALLOUT_ROLL_MS, easing: 'cubic-bezier(.44, 0, .2, 1)' };
+      const roll = { delay, duration: CALLOUT_ROLL_MS, easing: 'cubic-bezier(.44, 0, .2, 1)', fill: 'backwards' as const };
       return [
         animation,
         content.animate([{ translate: `0 ${rise}px` }, { translate: '0 0' }], roll),

@@ -15,6 +15,7 @@ import {
   PublicAstridCalloutLayout,
   CALLOUT_CURVE_HANDOFF_MS,
   CALLOUT_MOVE_MS,
+  TABLET_DISCONNECT_MS,
   CALLOUT_GEOMETRY_EPSILON_PX,
   CALLOUT_VACUUM_EXTEND_MS,
   CALLOUT_VACUUM_LEAD_MS,
@@ -645,8 +646,10 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         && Math.abs(box.height - destination.height) <= CALLOUT_GEOMETRY_EPSILON_PX;
       const cardsEffectivelySettled = move?.destinations.length === cardBoxes.length
         && cardBoxes.every((box, index) => isEffectivelySettled(box, move.destinations[index]));
-      // Entering Agent waits for the real retract and destination card geometry, not content readiness.
-      const baseExtendAt = !appView && move
+      // On tablets both directions change which edges the wires leave.
+      // Neither connection can start while its card is crossing the editor.
+      const waitForCards = !appView || tablet;
+      const baseExtendAt = waitForCards && move
         ? move.settledAt === undefined ? Infinity : Math.max(retractUntil, move.settledAt - move.started + CALLOUT_VACUUM_SETTLE_MS)
         : retractUntil;
       const baseExtendDuration = phone ? CALLOUT_VACUUM_PHONE_EXTEND_MS : CALLOUT_VACUUM_EXTEND_MS;
@@ -688,7 +691,16 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         let visiblePart = 1;
         let slotTransitionEnd = slotExtendAt + extendDuration + CALLOUT_VACUUM_SETTLE_MS;
         if (move && !destination) slotTransitionEnd = Infinity;
-        if (move && previous?.length === 8) {
+        if (move && tablet) {
+          if (destination && elapsed >= slotExtendAt) {
+            move.extensionStartedAt[index] ??= elapsed;
+            const startTime = move.extensionStartedAt[index]!;
+            visiblePart = eased((elapsed - startTime) / extendDuration);
+            slotTransitionEnd = startTime + extendDuration + CALLOUT_VACUUM_SETTLE_MS;
+          } else {
+            visiblePart = 0;
+          }
+        } else if (move && previous?.length === 8) {
           const oldEx = previous[6] - originX;
           const oldEy = previous[7] - originY;
           const currentStart = { x: sx, y: sy };
@@ -933,10 +945,27 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // controls. Later frames store their actual painted controls for the next
         // frame's continuous handoff.
         const exactHandoffFrame = firstPaint;
-        const stroke = visiblePart < 1 ? connectorPrefix(curve, visiblePart) : curve;
+        // A tablet can move a left-hand label all the way to the right.
+        // Trace the captured stroke backwards, including a half-drawn one
+        // on reversal. Reconnect along the settled curve without blending
+        // the two unrelated control polygons across the editor.
+        let stroke = curve;
+        if (tablet && move) {
+          if (elapsed < TABLET_DISCONNECT_MS && previous?.length === 8) {
+            const source = move.boxes[index];
+            const x = cardBox.left - source.left - originX;
+            const y = cardBox.top - source.top - originY;
+            const local = previous.map((value, i) => value + (i % 2 ? y : x));
+            stroke = connectorPrefix(local, 1 - eased(elapsed / TABLET_DISCONNECT_MS));
+          } else {
+            stroke = connectorPrefix(canonicalCurve, visiblePart);
+          }
+        } else if (visiblePart < 1) {
+          stroke = connectorPrefix(curve, visiblePart);
+        }
         const displayed = move && previous && followsLabel
           ? followPhoneLabel(elapsed, previous, stroke, move.boxes[index], cardBox, originX, originY)
-          : curve;
+          : stroke;
         const paintedCurve = exactHandoffFrame ? displayed.slice() : displayed.map(value => Number(value.toFixed(3)));
         setAttribute(path, 'data-connector-target', move && elapsed < slotTransitionEnd ? 'transition' : callout.id);
         const pathValue = exactHandoffFrame
@@ -964,6 +993,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         setAttribute(dots[1], 'opacity', '1');
         setAttribute(dots[1], 'data-tip', drawn <= 0 ? 'waiting' : drawn < 1 || !reconnected ? 'travelling' : 'landed');
         if (path.parentElement) {
+          // Both dots follow the last few pixels of the stroke into the card.
+          const length = Math.hypot(paintedCurve[6] - paintedCurve[0], paintedCurve[7] - paintedCurve[1]);
+          setAttribute(path.parentElement, 'opacity', tablet && move ? String(Math.min(1, length / 10)) : '1');
           const endX = paintedCurve[6] + originX;
           const endY = paintedCurve[7] + originY;
           const occluded = !!openBox && endX > openBox.left && endX < openBox.right && endY > openBox.top && endY < openBox.bottom;
@@ -1006,11 +1038,11 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       // A final WAAPI frame can be missed by the geometry epsilon. Treat the end
       // of the finite card motion as the fallback settle signal, but keep sampling
       // until then so the gate cannot strand the old endpoint forever.
-      if (move && !appView && move.settledAt === undefined
+      if (move && waitForCards && move.settledAt === undefined
         && (cardsEffectivelySettled || (!moving && elapsed >= CALLOUT_MOVE_MS))) {
         move.settledAt = performance.now();
         move.phase = 'extending';
-      } else if (move && !appView && move.settledAt === undefined) {
+      } else if (move && waitForCards && move.settledAt === undefined) {
         move.phase = elapsed < retractUntil ? 'retracting' : 'waiting-for-layout';
       }
       writes.forEach((write) => write());
@@ -1026,7 +1058,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       // harness or browser reports no running WAAPI animation yet. Once a target
       // is unavailable and the partial retract is complete, Mutation/ResizeObserver
       // callbacks can wake the loop when that target actually arrives.
-      const waitingForLayout = move !== null && !appView && move.settledAt === undefined;
+      const waitingForLayout = move !== null && waitForCards && move.settledAt === undefined;
       const lastScheduledExtensionAt = move && Number.isFinite(baseExtendAt)
         ? Math.max(...move.staggerIndices.map(index => baseExtendAt + index * CALLOUT_VACUUM_RECONNECT_STAGGER_MS))
         : baseExtendAt;

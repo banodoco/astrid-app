@@ -51,8 +51,9 @@ it('renders a real M1-installed effect in the open editor and retains the workin
       const packClient={
         async packManagementAvailability(){return {available:true}},
         async readPackManagementView(){const envelope=await packRequest({version:1,action:'view'});window.proof.packView=envelope.view;return envelope.view},
-        async previewPackManagement(selection){return (await packRequest({version:1,action:'preview',revision:selection.revision,selected:[...selection.selected],declined:[...selection.declined]})).preview},
-        async commitPackManagement(commit){return (await packRequest({version:1,action:'commit',revision:commit.revision,selected:[...commit.selected],declined:[...commit.declined],identities:{...commit.identities},attempt_id:commit.attemptId})).receipt},
+        async readPackManagementChoices(){return (await packRequest({version:1,action:'choices'})).choices},
+        async previewPackManagement(selection){return (await packRequest({version:1,action:'preview',revision:selection.revision,selected:[...selection.selected],declined:[...selection.declined],...(selection.restored?.length && {restored:[...selection.restored]})})).preview},
+        async commitPackManagement(commit){return (await packRequest({version:1,action:'commit',revision:commit.revision,selected:[...commit.selected],declined:[...commit.declined],...(commit.restored?.length && {restored:[...commit.restored]}),identities:{...commit.identities},attempt_id:commit.attemptId})).receipt},
         async cancelPackManagement(attemptId){return await packRequest({version:1,action:'cancel',attempt_id:attemptId})},
       };
       host.onLifecycleDisposed(id=>{commands.unregisterAll(id);effects.unregisterOwner(id)});
@@ -245,14 +246,19 @@ for line in sys.stdin:
       expect(reply.ok, `${label}: pack host inspection`).toBe(true);
       expect(reply.result.revision, `${label}: collection revision`).toBe(view.revision);
       const row = view.packs.find((pack: any) => pack.pack_id === 'native_effect');
-      const include = page.getByRole('checkbox', { name: 'Include native_effect' });
+      // This fixture installs a root directly. It has no staged release offer.
+      // Compare the visible inventory row to the CLI, including after removal.
+      const management = page.getByRole('heading', { name: 'Pack management', exact: true }).locator('..');
+      await management.getByRole('button', { name: 'Choose add-ons' }).waitFor();
+      const packName = management.getByText('native_effect', { exact: true });
+      expect(await management.getByRole('checkbox', { name: 'Include native_effect' }).count()).toBe(0);
       if (reply.result.found) {
         expect(row, `${label}: App Settings lists the inspected pack`).toBeTruthy();
         expect(reply.result.inspection.pack, `${label}: CLI row`).toEqual(row);
-        await expect.poll(() => include.count()).toBe(1);
+        await expect.poll(() => packName.count()).toBe(1);
       } else {
         expect(row, `${label}: App Settings hides the removed pack`).toBeUndefined();
-        await expect.poll(() => include.count()).toBe(0);
+        await expect.poll(() => packName.count()).toBe(0);
       }
     }
     const first = await command('install');

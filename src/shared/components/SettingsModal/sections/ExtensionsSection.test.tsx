@@ -3795,6 +3795,7 @@ function makePackClient(overrides: Partial<PackManagementClient> = {}): PackMana
   return {
     packManagementAvailability: vi.fn().mockResolvedValue({ available: true }),
     readPackManagementView: vi.fn().mockResolvedValue(makeView()),
+    readPackManagementChoices: vi.fn().mockResolvedValue({ revision: 7, offered: ["nkd", "ramp"], restorable: [] }),
     previewPackManagement: vi.fn(),
     commitPackManagement: vi.fn(),
     cancelPackManagement: vi.fn().mockResolvedValue({ version: 1, cancelled: true, attempt_id: "a".repeat(32) }),
@@ -3901,6 +3902,50 @@ describe("ExtensionsSection pack management", () => {
     expect(client.readPackManagementView).not.toHaveBeenCalled();
   });
 
+  async function chooseAddons() {
+    fireEvent.click(await screen.findByRole("button", { name: "Choose add-ons" }));
+    await screen.findByRole("button", { name: /Preview changes/ });
+  }
+
+  it("discovers missing companions on demand and binds only the requested restoration to the retry", async () => {
+    const client = makePackClient({
+      readPackManagementChoices: vi.fn().mockResolvedValue({
+        revision: 7, offered: [], restorable: ["nkd", "ramp"],
+      }),
+      previewPackManagement: vi.fn().mockResolvedValue({
+        ...PREVIEW, offered: [], identities: {}, restored: ["nkd"], restorable_identities: PREVIEW.identities,
+      }),
+      commitPackManagement: vi.fn().mockRejectedValue(new Error("lost")),
+    });
+    const first = render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await screen.findByRole("button", { name: "Choose add-ons" });
+    expect(client.readPackManagementChoices).not.toHaveBeenCalled();
+    await chooseAddons();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Restore nkd" }));
+    fireEvent.click(screen.getByRole("button", { name: /Preview changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
+    await screen.findByText(/response was lost/);
+    const selection = { revision: 7, selected: [], declined: [], restored: ["nkd"] };
+    expect(client.previewPackManagement).toHaveBeenCalledWith(selection);
+    const sent = vi.mocked(client.commitPackManagement).mock.calls[0][0];
+    expect(sent).toMatchObject(selection);
+    expect(sent.identities).toEqual({ nkd: PREVIEW.identities.nkd });
+    first.unmount();
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(client.commitPackManagement).toHaveBeenNthCalledWith(2, sent);
+  });
+
+  it("reloads a stale offer without previewing a different collection", async () => {
+    const client = makePackClient({
+      readPackManagementChoices: vi.fn().mockResolvedValue({ revision: 8, offered: ["nkd"], restorable: [] }),
+    });
+    render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Choose add-ons" }));
+    expect(await screen.findByText(/installed packs changed/)).toBeTruthy();
+    expect(client.previewPackManagement).not.toHaveBeenCalled();
+  });
+
   it("previews the impact of the individual choices before consent", async () => {
     const client = makePackClient({
       readPackManagementView: vi.fn().mockResolvedValue(
@@ -3910,6 +3955,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "Include ramp" }));
     fireEvent.click(screen.getByRole("button", { name: /Preview changes/ }));
@@ -3945,18 +3991,17 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
-    // Every installed pack starts selected; an untouched unchecked choice is undecided.
-    for (const id of ["steerable_motion", "unrelated", "nkd"]) {
-      expect(await screen.findByRole("checkbox", { name: `Include ${id}` })).toBeChecked();
-    }
+    expect(await screen.findByRole("checkbox", { name: "Include nkd" })).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "Include steerable_motion" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Include unrelated" })).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Include ramp" })).not.toBeChecked();
 
-    // Unchecking an installed companion is not a recorded decline.
     fireEvent.click(screen.getByRole("checkbox", { name: "Include nkd" }));
     fireEvent.click(screen.getByRole("button", { name: /Preview changes/ }));
     await waitFor(() => expect(client.previewPackManagement).toHaveBeenCalledWith({
-      revision: 7, selected: ["steerable_motion", "unrelated"], declined: [],
+      revision: 7, selected: [], declined: ["nkd", "ramp"],
     }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
@@ -3979,6 +4024,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("checkbox", { name: "Include ramp" }));
     fireEvent.click(screen.getByRole("button", { name: /Preview changes/ }));
@@ -3998,6 +4044,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
@@ -4019,6 +4066,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
@@ -4040,6 +4088,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
@@ -4074,10 +4123,11 @@ describe("ExtensionsSection pack management", () => {
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
 
     for (let consent = 1; consent <= 2; consent += 1) {
+      await chooseAddons();
       fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
       fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
       await waitFor(() => expect(client.commitPackManagement).toHaveBeenCalledTimes(consent));
-      await screen.findByRole("button", { name: /Preview changes/ });
+      await screen.findByRole("button", { name: "Choose add-ons" });
     }
 
     expect(attempts).toHaveLength(2);
@@ -4093,6 +4143,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
@@ -4119,6 +4170,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     const first = render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
     expect(await screen.findByText(/response was lost/)).toBeTruthy();
@@ -4136,7 +4188,7 @@ describe("ExtensionsSection pack management", () => {
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(screen.queryByRole("button", { name: /Preview changes/ })).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "Include nkd" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Choose add-ons" })).toBeNull();
     fireEvent.click(retry);
 
     expect(await screen.findByText(/Applied 1 change at revision 8/)).toBeTruthy();
@@ -4146,7 +4198,7 @@ describe("ExtensionsSection pack management", () => {
     expect(client.previewPackManagement).toHaveBeenCalledTimes(1);
     expect(client.cancelPackManagement).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("astrid.packManagement.unresolvedCommit")).toBeNull();
-    expect(await screen.findByRole("button", { name: /Preview changes/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Choose add-ons" })).toBeTruthy();
   });
 
   it("retains the request through a delayed publication until its outcome is known", async () => {
@@ -4167,6 +4219,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     const first = render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Apply changes/ }));
     await waitFor(() => expect(client.commitPackManagement).toHaveBeenCalledTimes(1));
@@ -4196,7 +4249,7 @@ describe("ExtensionsSection pack management", () => {
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
 
-    expect(await screen.findByRole("button", { name: /Preview changes/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Choose add-ons" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(client.commitPackManagement).not.toHaveBeenCalled();
   });
@@ -4212,13 +4265,14 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     const ramp = await screen.findByRole("checkbox", { name: "Include ramp" });
     expect(ramp).toBeChecked();
 
     fireEvent.click(ramp);
 
-    expect(await screen.findByText("ramp is required by nkd; it cannot be removed.")).toBeTruthy();
+    expect(await screen.findByText("ramp is required by nkd and cannot be removed.")).toBeTruthy();
     expect(ramp).toBeChecked();
     expect(client.previewPackManagement).not.toHaveBeenCalled();
   });
@@ -4233,6 +4287,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
 
@@ -4272,6 +4327,7 @@ describe("ExtensionsSection pack management", () => {
     });
 
     render(<PackManagementSection isMobile={false} isOpen client={client} />);
+    await chooseAddons();
 
     fireEvent.click(await screen.findByRole("button", { name: /Preview changes/ }));
 

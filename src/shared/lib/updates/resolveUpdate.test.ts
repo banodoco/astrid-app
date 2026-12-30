@@ -80,6 +80,19 @@ describe('resolveUpdate', () => {
       .toMatchObject({ card: 'update', primary: { label: 'update your checkouts' } });
   });
 
+  it('names the local launcher that started a source Astrid on the hosted page, with the command and no hosted Update now', () => {
+    // The Runtime's status-only reason (astrid-runtime update.py): that launcher owns the update, even when self_update is true.
+    for (const context of ['page', 'settings'] as const) {
+      expect(resolveUpdate({ installType: 'source', updateReason: 'local-launcher', updateNowAvailable: true, selfUpdate: true }, context)).toMatchObject({
+        card: 'notice', title: 'Update unavailable', body: INSTALLER_UPDATE_REASON_MESSAGES['local-launcher'],
+        primary: { label: 'Copy instructions for your agent' }, secondary: { label: 'Run it yourself' }, updateReason: 'local-launcher',
+      });
+    }
+    const terminal = resolveUpdate({ installType: 'source', updateReason: 'source' });
+    expect(terminal).toMatchObject({ card: 'none', primary: null });
+    expect(terminal).not.toHaveProperty('updateReason');
+  });
+
   it('uses K6 first-match precedence for unavailable, stale, identity, newer, schema, required, soft and real errors', () => {
     expect(resolveUpdate({ runtime: 'unreachable' }).card).toBe('not-running');
     expect(resolveUpdate({ pageStale: true, compatibility: { kind: 'schema', detail: 'old' } }).card).toBe('reload');
@@ -192,7 +205,7 @@ const CHECKOUTS = 'update your checkouts';
 const INSTALL_TYPES: readonly InstallType[] = ['installer', 'fully-local', 'pinokio', 'source'];
 
 type Situation = 'upToDate' | 'releaseBehind' | 'requiredUpdate' | 'schemaMismatch' | 'midSessionSchema' | 'newer'
-  | 'busyRefusal' | 'needsRepair' | 'recoveryNeeded' | 'autostartOffRefusal' | 'sourceRefusal' | 'unknownRefusal'
+  | 'busyRefusal' | 'needsRepair' | 'recoveryNeeded' | 'autostartOffRefusal' | 'sourceRefusal' | 'unknownRefusal' | 'localLauncher'
   | 'newerBusyRefusal' | 'newerNeedsRepair' | 'runtimeDown' | 'pageStale';
 
 /** The status inputs for each situation. Releases 9 and earlier arrive with no self_update, so the table passes updateNowAvailable false. */
@@ -209,6 +222,8 @@ const SITUATIONS: Record<Situation, UpdateResolutionInput> = {
   autostartOffRefusal: { installedRelease: 10, servedRelease: 10, updateReason: 'autostart-off' },
   sourceRefusal: { installedRelease: 10, servedRelease: 10, updateReason: 'source' },
   unknownRefusal: { installedRelease: 10, servedRelease: 10, releaseBehind: true, updateReason: 'self-update-unavailable' },
+  /** The Runtime's status-only reason for a source Astrid its local launcher started; a source checkout has no release of its own. */
+  localLauncher: { updateReason: 'local-launcher' },
   // Defect cases: a release newer than served shows no action, whatever the installer reason says.
   newerBusyRefusal: { installedRelease: 11, servedRelease: 10, updateReason: 'busy' },
   newerNeedsRepair: { installedRelease: 11, servedRelease: 10, updateReason: 'needs-repair' },
@@ -249,6 +264,8 @@ const DECISION_TABLE: Record<InstallType, Record<Situation, Row>> = {
     autostartOffRefusal: both(NONE),
     sourceRefusal: both(['notice', null, null]),
     unknownRefusal: both(COMMAND_NOTICE),
+    // The launcher's command, never the installer line: UpdateResolutionActions shows npm run update for this reason.
+    localLauncher: both(COMMAND_NOTICE),
     runtimeDown: both(NOT_RUNNING),
     pageStale: both(RELOAD),
   },
@@ -268,6 +285,8 @@ const DECISION_TABLE: Record<InstallType, Record<Situation, Row>> = {
     autostartOffRefusal: both(NONE),
     sourceRefusal: both(['notice', null, null]),
     unknownRefusal: SOFT,
+    // A fully local page reads its launcher's status, never the Runtime's, so this reason never reaches it.
+    localLauncher: both(NONE),
     runtimeDown: both(NOT_RUNNING),
     pageStale: both(RELOAD),
   },
@@ -286,6 +305,7 @@ const DECISION_TABLE: Record<InstallType, Record<Situation, Row>> = {
     autostartOffRefusal: both(NONE),
     sourceRefusal: both(NONE),
     unknownRefusal: both(['notice', PINOKIO, null]),
+    localLauncher: both(NONE),
     runtimeDown: both(NOT_RUNNING),
     pageStale: both(RELOAD),
   },
@@ -305,6 +325,8 @@ const DECISION_TABLE: Record<InstallType, Record<Situation, Row>> = {
     autostartOffRefusal: both(NONE),
     sourceRefusal: both(NONE),
     unknownRefusal: both(NONE),
+    // A source Astrid the local launcher started is named on the hosted page; a terminal-started one keeps no card.
+    localLauncher: both(COMMAND_NOTICE),
     runtimeDown: both(NOT_RUNNING),
     pageStale: both(RELOAD),
   },
@@ -383,7 +405,7 @@ describe('update decision table: install type × situation', () => {
 
   it('suppresses Update now for every installer refusal even when self_update is true, and only recovery-needed starts the update', () => {
     // Busy is the one refusal that keeps Update now visible, disabled; it still starts nothing.
-    const refusals = ['needsRepair', 'autostartOffRefusal', 'sourceRefusal', 'unknownRefusal', 'newerBusyRefusal', 'newerNeedsRepair'] as const;
+    const refusals = ['needsRepair', 'autostartOffRefusal', 'sourceRefusal', 'unknownRefusal', 'localLauncher', 'newerBusyRefusal', 'newerNeedsRepair'] as const;
     for (const situation of refusals) {
       for (const context of ['page', 'settings'] as const) {
         const resolution = resolveUpdate({ ...SITUATIONS[situation], installType: 'installer', updateNowAvailable: true }, context);

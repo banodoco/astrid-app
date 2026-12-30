@@ -370,7 +370,9 @@ test('a direct return from Vision brings the inline phone action back in reach w
     let visible = 0;
     let drift = 0;
     let offset: number | undefined;
-    scrollTo({ top: 0, behavior: 'instant' });
+    // The phone deck keeps the document at scrollY=0 even in Vision.
+    if (site.hasAttribute('data-chapter-deck')) location.hash = 'tour-start';
+    else scrollTo({ top: 0, behavior: 'instant' });
     do {
       await new Promise<void>((done) => requestAnimationFrame(() => done()));
       if (site.dataset.journey !== '1') continue;
@@ -3960,6 +3962,58 @@ test('phone notes show previews without shifting the chat, composer or close but
 
 test.describe('phone toolbar', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('the progress line follows a rewrapped footer through a chapter return', async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 654 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=agent');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      window.addEventListener('error', event => {
+        if (event.message?.includes('ResizeObserver loop')) document.documentElement.dataset.footerResizeLoop = 'true';
+      });
+    });
+    const geometry = () => site.evaluate((el) => {
+      const box = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+      const sheet = box('.j-sheet');
+      const rule = box('.j-page-rule');
+      const note = box('#generate .j-note');
+      const top = el.dataset.journey === '1' ? sheet.top : note.top;
+      return {
+        height: sheet.height,
+        mismatch: Math.max(Math.abs(top - rule.top), Math.abs(sheet.height - note.height)),
+        clearance: box('.j-sheet h1').top - rule.bottom,
+        editorGap: rule.top - box('.j-stage').bottom,
+        arrow: box('.j-page-links a:last-of-type').top,
+      };
+    });
+    const initial = await geometry();
+    // Both descriptions occupy one grid cell. Simulate the inactive
+    // description wrapping further on a device with different fonts.
+    const wrap = await page.addStyleTag({ content: `
+      .j-sheet .astrid-subtitle-variant[data-active="false"]::after {
+        content: ""; display: block; height: 2lh;
+      }
+    ` });
+    await expect.poll(async () => (await geometry()).height).toBeGreaterThan(initial.height + 8);
+    for (const [chapter, action] of [['1', null], ['2', /Next chapter/], ['1', /Previous chapter/]] as const) {
+      if (action) await page.getByRole('link', { name: action }).tap();
+      await expect(site).toHaveAttribute('data-journey', chapter);
+      await expect.poll(async () => (await geometry()).mismatch).toBeLessThan(1);
+      const frame = await geometry();
+      expect(Math.abs(frame.editorGap - initial.editorGap)).toBeLessThan(1);
+      expect(Math.abs(frame.arrow - initial.arrow)).toBeLessThan(1);
+      if (chapter === '1') expect(frame.clearance).toBeGreaterThan(7);
+    }
+    await wrap.evaluate(style => style.remove());
+    await expect.poll(async () => Math.abs((await geometry()).height - initial.height)).toBeLessThan(1);
+    await expect.poll(async () => (await geometry()).mismatch).toBeLessThan(1);
+    expect(await page.evaluate(() => document.documentElement.dataset.footerResizeLoop)).toBeUndefined();
+  });
 
   test('the opening footer holds its first painted layout while the editor loads', async ({ page }) => {
     // At this height the summary can wrap onto an extra line while the

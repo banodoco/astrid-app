@@ -1013,20 +1013,30 @@ export function useJourneyDirector(
     } else if (previousDeckHash !== undefined && !deck) {
       jumpTo(current.current, {}, false, true);
     } else restorePage();
-    // Measure one line that is outside both phone layouts. Using the
-    // chapter text itself as a probe would cause a resize feedback loop.
+    const sheet = grid?.querySelector<HTMLElement>('.j-sheet');
     const observer = new ResizeObserver((entries) => {
       // WebKit can deliver empty boxes while styles are still loading.
       // Reading offsetHeight then forces layout inside that same delivery.
       // Wait for the first actual size and keep later resizes synchronous.
       if (!tops.length && entries.every(({ contentRect }) => !contentRect.width && !contentRect.height))
         return;
+      // The opening stays in layout during every turn. Its border box
+      // includes the safe area but never the translation of the text.
+      // Only the other layers use the result, so the sheet can shrink too.
+      const paper = entries.find(({ target }) => target === sheet);
+      if (paper && sheet && track) {
+        const sheetHeight = paper.borderBoxSize?.[0]?.blockSize ?? sheet.offsetHeight;
+        track.style.setProperty('--j-sheet-height', sheetHeight ? sheetHeight + 'px' : '');
+        if (entries.length === 1) return;
+      }
+      // Measure one line outside both layouts to select reading mode.
       const sample = entries.find(({ target }) => target === home);
       if (sample?.contentRect.height) readingLineHeight.current = sample.contentRect.height;
       if (!track) syncReadingLayout();
       measure();
     });
     if (home) observer.observe(home);
+    if (sheet && track) observer.observe(sheet, { box: 'border-box' });
     // The pinned edge changes the page height. Watch its inputs only,
     // or WebKit has to deliver the resulting page resize in the same pass.
     if (grid) observer.observe(grid);
@@ -1061,6 +1071,7 @@ export function useJourneyDirector(
       page.removeAttribute('data-chapter-deck');
       clearRequest?.();
       observer.disconnect();
+      track?.style.removeProperty('--j-sheet-height');
       layout?.removeEventListener?.('change', measure);
       pull?.cancel();
       window.removeEventListener('scroll', onScroll);
@@ -1082,6 +1093,27 @@ export function useJourneyDirector(
       setJourneySky(session, 0);
     };
   }, [root, session, active, reduced, stepChapter]);
+
+  useLayoutEffect(() => {
+    if (!active || reduced || reading || !root.current?.hasAttribute('data-journey-from')) return;
+    const track = root.current?.querySelector<HTMLElement>('.j-track');
+    if (!track || !isStackedLayout()) return;
+    const slides = Array.from(track.querySelectorAll('.j-sheet, .j-story'))
+      .flatMap(el => el.getAnimations?.() ?? [])
+      .filter(move => 'transitionProperty' in move && move.transitionProperty === '--j-turn');
+    if (!slides.length) return;
+    // The browser shortens a reversing transition and can also defer its
+    // first frame. Follow that exact slide, including cancellation. An old
+    // completion must never hide the next turn's outgoing text.
+    track.setAttribute('data-sheet-moving', '');
+    let currentSlide = true;
+    const release = () => {
+      if (currentSlide) track.removeAttribute('data-sheet-moving');
+      currentSlide = false;
+    };
+    void Promise.allSettled(slides.map(slide => slide.finished)).then(release);
+    return release;
+  }, [root, active, reduced, reading, section]);
 
   // Resolve a preference change before the tray or camera can start. Keep a
   // chosen layer, comparison or paused frame. Only finish a running sequence.

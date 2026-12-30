@@ -52,22 +52,21 @@
   .astrid-public-site[data-journey] {
     --j-page-turn: 445ms cubic-bezier(0.37, 0.06, 0.2, 1);
   }
+  /* Drive the two text containers directly. WebKit can retain the
+     previous inherited value across the opening's containment boundary. */
   .j-story,
   .j-sheet {
-    --j-ink-turn: j-turn-home;
+    --j-turn: 0;
     transition: --j-turn var(--j-page-turn);
   }
   [data-journey='2'] :is(.j-sheet, .j-story) {
     --j-turn: 1;
-    --j-ink-turn: j-turn-generate;
   }
   [data-journey='3'] :is(.j-sheet, .j-story) {
     --j-turn: 2;
-    --j-ink-turn: j-turn-edit;
   }
   :is([data-journey='4'], [data-journey='5']) :is(.j-sheet, .j-story) {
     --j-turn: 3;
-    --j-ink-turn: j-turn-extend;
   }
   #generate .j-note {
     --j-place: 1;
@@ -102,24 +101,10 @@
   .astrid-public-site:not([data-reading]) .j-chapter[data-present='false'] .j-note {
     visibility: hidden;
   }
-  /* A second tap can redirect a turn while part of the earlier note is
-     still in the window. Keep all four notes painted behind their clips
-     for the current turn. A new destination restarts that interval, even
-     when a note was already on its way out. */
-  .astrid-public-site[data-journey-from]:not([data-reading]) :is(.j-sheet, .j-story .j-note) {
-    animation: var(--j-ink-turn) var(--j-page-turn);
-  }
-  @keyframes j-turn-home {
-    from, to { visibility: visible; }
-  }
-  @keyframes j-turn-generate {
-    from, to { visibility: visible; }
-  }
-  @keyframes j-turn-edit {
-    from, to { visibility: visible; }
-  }
-  @keyframes j-turn-extend {
-    from, to { visibility: visible; }
+  /* A reversal can leave parts of two notes in the window. Keep both
+     behind the same clip until both text containers are at rest. */
+  .astrid-public-site[data-journey]:not([data-reading]) .j-track[data-sheet-moving] :is(.j-sheet, .j-note) {
+    visibility: visible;
   }
   /* The links tuck away first. On return let the brand lead the row,
      without holding the header offscreen through a quick reversal. */

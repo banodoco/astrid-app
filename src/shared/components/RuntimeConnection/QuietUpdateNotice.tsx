@@ -63,6 +63,10 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
     </div>;
   }
   if (pageStale || !decision || (decision.card !== 'notice' && decision.card !== 'update')) return null;
+  // A source checkout is not a floating toast: it has no release to offer and nothing to run here, so the page stays
+  // quiet and Settings → Updates keeps its one line. A card that is not this notice (a required update above all)
+  // still surfaces.
+  if (isSourceCheckoutNotice(decision)) return null;
   // A required update (K6 rule 6) uses this same card, with its own title and reason.
   // The manifest's required update is one line collapsed, like the optional notice, so it doesn't cover editor controls;
   // "Show how" reveals its reason and the full actions, unchanged, in a card capped below most of the editor.
@@ -81,7 +85,7 @@ export function QuietUpdateNotice({ connection }: { readonly connection: Runtime
         </div>
       </details>
       : <>
-        {decision.card === 'update' || isSourceCheckoutNotice(decision)
+        {decision.card === 'update'
           ? <div className="space-y-1"><span className="font-medium">{dot}{decision.title}</span><p className="text-muted-foreground">{decision.body}</p></div>
           : <span>{dot}{updateAvailableVersionLine(displayedStatus?.servedRelease, displayedStatus?.versions)}</span>}
         <UpdateResolutionActions resolution={decision} operation={operation} versions={displayedStatus?.versions} />

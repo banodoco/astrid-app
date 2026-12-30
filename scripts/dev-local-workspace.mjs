@@ -11,7 +11,7 @@ import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { packageManagerInvocation } from './node-package-manager.mjs';
 import { terminateProcessTree } from './terminate-process-tree.mjs';
-import { startLocalUpdateControl } from './local-update-control.mjs';
+import { incompatibleRuntimeMessage, resolveEditorRuntimeSkew, startLocalUpdateControl } from './local-update-control.mjs';
 import { createLocalUpdater, restorePreparedResources, updateFailureLines, validateAppContext } from './local-update-runner.mjs';
 import { restoreCheckout, releasePreparation, prepareUpdate, selectUpdateTarget } from './local-update-checkout.mjs';
 import { installedBackend, journalSettled, pinokioSession, readUpdateJournal, runBackendUpdate } from './local-update-backend.mjs';
@@ -65,6 +65,10 @@ const runtimeUpCommand = runtimeCli('up');
 const ENGINE_STOPPED = pinokioManaged
   ? "Astrid's engine isn't running. Start Astrid in Pinokio."
   : `Astrid's engine isn't running. Start it first: ${runtimeUpCommand}`;
+// A degraded Runtime is running, not mismatched: dev:local keeps it and the App shows one repair line. Restarting dev:local is the repair.
+const DEGRADED_REPAIR = pinokioManaged
+  ? 'Part of Astrid is not working. Stop and start Astrid in Pinokio to repair it.'
+  : `Part of Astrid is not working. Restart dev:local to repair it: ${startCommand}`;
 const DEFAULT_HOSTED_ORIGIN = 'https://astrid.haus';
 const engineWithoutDoor = (origin) => pinokioManaged
   ? `Astrid's engine isn't accepting ${origin}. Stop and start Astrid in Pinokio.`
@@ -97,6 +101,7 @@ let runtimeCliChild;
 let cleanupPromise;
 let interrupted = false;
 let updateControl;
+let degradedNoticeShown = false;
 
 function spawnService(command, args, { kind = 'bridge', ...options }) {
   if (interrupted) exit(130);
@@ -210,7 +215,9 @@ try {
 }
 const buildOnly = process.argv.includes('--build');
 const port = process.env.PORT ?? LOCAL_EDITOR_PORT;
-const editorUrl = `http://127.0.0.1:${port}/tools/video-editor`;
+// The canonical local handoff the launcher prints on both stdout branches; already quoted by the
+// agent install docs. The `?connect=1` marker is the fully-local start contract.
+const editorUrl = `http://127.0.0.1:${port}/tools/video-editor?connect=1`;
 runtimeSettings = {
   dataRoot: selectedDataRoot || resolveRuntimeDataRoot({ home: homedir() }),
   runtimeCheckout: launcherOptions.runtimeCheckout || process.env.ASTRID_RUNTIME_CHECKOUT?.trim(),
@@ -420,7 +427,8 @@ function requireLoopbackEndpoint(raw) {
 }
 
 const NOT_RUNNING = Symbol('Runtime is not running');
-async function verifyRuntime(endpoint, token, expectedIdentity, allowStart = false) {
+const INCOMPATIBLE = Symbol('Runtime is incompatible with App');
+async function verifyRuntime(endpoint, token, expectedIdentity, allowStart = false, allowSkew = false) {
   let expectedSchemaDigest;
   try {
     expectedSchemaDigest = readGeneratedSchemaDigest(generatedMetadataPath);
@@ -436,20 +444,28 @@ async function verifyRuntime(endpoint, token, expectedIdentity, allowStart = fal
     if (!response.ok) return fail(ENGINE_STOPPED, `runtime health check returned HTTP ${response.status}`);
     const health = await response.json();
     const incompatible = (actual, reason) => {
+      const backendKind = detectBackendKind();
       const selected = runtimeCommand('restart');
       const quote = (value) => /^[A-Za-z0-9_./:=+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\"'\"'")}'`;
       const invocation = [selected.command, ...selected.args.filter((value) => value !== '--json')].map(quote).join(' ');
       const restart = pinokioManaged ? 'Stop and start Astrid in Pinokio' : `${selected.cwd ? `cd ${quote(selected.cwd)} && ` : ''}${invocation}`;
       // One plain line with what to do; the protocol, digests and reason go on the Details line.
-      return fail(
-        pinokioManaged
-          ? `Astrid's engine doesn't match this App. ${restart}.`
-          : `Astrid's engine doesn't match this App: ${SOURCE_SCHEMA_MISMATCH_ACTION}, then restart its engine: ${restart}`,
+      fail(
+        incompatibleRuntimeMessage({ backendKind, sourceAction: SOURCE_SCHEMA_MISMATCH_ACTION, restartCommand: restart }),
         `Runtime ${actual?.protocol ?? 'unknown'} schema ${actual?.schema_digest ?? 'unknown'} is incompatible with App workspace.v1 schema ${expectedSchemaDigest}; ${reason}`,
       );
+      // Only a running installed backend is repaired by this launcher's own update: source checkouts and Pinokio are
+      // brought back in sync by their own tools. Every other caller keeps falsy on failure.
+      return allowSkew && resolveEditorRuntimeSkew({ backendKind, compatibility: 'incompatible' }).canUpdate ? INCOMPATIBLE : null;
     };
-    if (health?.status !== 'ok' || health?.protocol !== 'workspace.v1') {
+    // A degraded Runtime is running, not mismatched: keep it so the App can show its one repair line. Only a
+    // non-workspace.v1 Runtime, or one reporting neither ok nor degraded, is a mismatch.
+    if (health?.protocol !== 'workspace.v1' || (health?.status !== 'ok' && health?.status !== 'degraded')) {
       return incompatible(health, 'runtime health check did not report workspace.v1/ok');
+    }
+    if (health?.status === 'degraded' && !degradedNoticeShown) {
+      degradedNoticeShown = true;
+      console.error(DEGRADED_REPAIR);
     }
     if (health?.runtime_instance_id !== expectedIdentity.runtimeInstanceId) {
       return fail(ENGINE_CHANGED, 'Runtime health instance does not match the selected Astrid profile');
@@ -614,7 +630,9 @@ if (Number.isInteger(discovery?.pid) && discovery.pid > 0) {
 }
 let selected = discovery ? validateDiscovery(discovery) : null;
 if (discovery && !selected) exit(1);
-let verified = selected ? await verifyRuntime(selected.endpoint, selected.credential.token, selected.expectedIdentity, !checkOnly && !buildOnly) : NOT_RUNNING;
+// A live launch may recover a skew by updating; --check and --build only report it.
+const allowSkew = !checkOnly && !buildOnly;
+let verified = selected ? await verifyRuntime(selected.endpoint, selected.credential.token, selected.expectedIdentity, allowSkew, allowSkew) : NOT_RUNNING;
 if (interrupted) exit(130);
 if (verified === NOT_RUNNING && !checkOnly && !buildOnly) {
   let result;
@@ -636,9 +654,15 @@ if (verified === NOT_RUNNING && !checkOnly && !buildOnly) {
   if (!discovery) exit(1);
   selected = validateDiscovery(discovery);
   if (!selected) exit(1);
-  verified = await verifyRuntime(selected.endpoint, selected.credential.token, selected.expectedIdentity);
+  verified = await verifyRuntime(selected.endpoint, selected.credential.token, selected.expectedIdentity, false, allowSkew);
 }
 if (verified === NOT_RUNNING) exit(fail(NOT_SET_UP, `no live Runtime discovery at ${discoveryPath}`) ? 1 : 1);
+if (verified === INCOMPATIBLE) {
+  // The engine and App disagree in a way `npm run update` fixes. The plain line is already printed; hold on the update
+  // channel, successful while waiting, so the repair can land instead of opening a mismatched App.
+  process.exitCode = 0;
+  exit(await holdSkewRepair(selected));
+}
 if (!verified) exit(process.exitCode ?? 1);
 if (interrupted) exit(130);
 let { endpoint, credentialPath, credential, expectedIdentity } = selected;
@@ -676,12 +700,138 @@ function waitForPort(portValue, timeoutMs = 3000, aborted = () => false) {
   });
 }
 
+// Which Astrid install this launcher drives: Pinokio owns its own process, an installed backend can be updated in
+// place, and a source checkout is refreshed by its own tooling.
+function detectBackendKind() {
+  if (pinokioManaged) return 'pinokio';
+  try { installedBackend(resolveRuntimeCommand(runtimeSettings).command); return 'installed'; }
+  catch (error) { if (error.step === 'select-backend') return 'source'; throw error; }
+}
+
 // Update now is offered only when this launcher can run the update: the page route exists (not Pinokio) and the selected
 // Runtime is an installed backend. A source Runtime reports self_update false with reason "source" and keeps the command.
 function launcherCanSelfUpdate() {
-  if (pinokioManaged) return false;
-  try { installedBackend(resolveRuntimeCommand(runtimeSettings).command); return true; }
-  catch (error) { if (error.step === 'select-backend') return false; throw error; }
+  return detectBackendKind() === 'installed';
+}
+
+/**
+ * Hold a skewed launcher on the local update channel: the engine and App disagree in a way only `npm run update` fixes,
+ * so nothing else starts — no Vite, no discovery proxy, no page route — until that update lands or the person stops it.
+ * The update builds and verifies its candidate through a temporary editor, exactly as a live launch does. Returns the
+ * process exit code.
+ */
+async function holdSkewRepair(selection) {
+  let skewSelection = selection;
+  let verificationEditor;
+  let finish;
+  const stopped = new Promise((resolveStopped) => { finish = resolveStopped; });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => finish(signal === 'SIGINT' ? 130 : 0));
+  const skewEnv = { ...process.env, PORT: port, ASTRID_WORKSPACE_DISCOVERY: discoveryPath,
+    ASTRID_RUNTIME_DATA_ROOT: runtimeSettings.dataRoot, ASTRID_SUPPORT_ROOT: runtimeSettings.dataRoot };
+  const stopVerificationEditor = async () => {
+    const service = services.find((item) => item.child === verificationEditor);
+    if (service) await stopService(service, 'SIGTERM');
+    verificationEditor = undefined;
+  };
+  const skewEditor = {
+    mode: launcherOptions.preview ? 'preview' : 'dev',
+    previewDirectory,
+    // No editor is running, so the App's own manifest is the only identity to hand the transaction; `app` stays
+    // undefined so the runner falls back to the checked-out revision.
+    async captureIdentity() {
+      let release = 0;
+      try { release = JSON.parse(readFileSync(resolve(process.cwd(), 'public/install-manifest.json'), 'utf8')).release; }
+      catch { /* no manifest: the runner falls back to the target's own old revision */ }
+      return { app: undefined, release: Number.isSafeInteger(release) && release >= 0 ? release : 0 };
+    },
+    stop: () => stopVerificationEditor(),
+    async start({ app, version, rollback }) {
+      const discovered = readJson(discoveryPath, 'runtime discovery', NOT_SET_UP);
+      const next = discovered && validateDiscovery(discovered);
+      if (!next) throw new Error('The selected Runtime did not publish a valid discovery record');
+      skewSelection = next;
+      runtimeSettings.runtimePython = version.python;
+      runtimeSettings.sourceManifest = version.profile;
+      runtimeSettings.runtimeCheckout = undefined;
+      if (ownedRuntime) ownedRuntime.instanceId = next.expectedIdentity.runtimeInstanceId;
+      Object.assign(skewEnv, version.env);
+      if (version.env?.ASTRID_NODE_EXECUTABLE) {
+        delete skewEnv.npm_execpath;
+        skewEnv.npm_node_execpath = version.env.ASTRID_NODE_EXECUTABLE;
+      }
+      Object.assign(skewEnv, {
+        ASTRID_RUNTIME_PYTHON: version.python,
+        ASTRID_RUNTIME_SOURCE_MANIFEST: version.profile,
+        WORKSPACE_RUNTIME_TOKEN_FILE: next.credentialPath,
+        ASTRID_BRIDGE_TOKEN: next.credential.token,
+        VITE_WORKSPACE_RUNTIME_URL: next.endpoint.origin,
+        VITE_WORKSPACE_RUNTIME_EXPECTED_ACTOR_ID: next.expectedIdentity.actorId,
+        VITE_WORKSPACE_RUNTIME_EXPECTED_REALM_ID: next.expectedIdentity.realmId,
+        VITE_WORKSPACE_RUNTIME_EXPECTED_INSTANCE_ID: next.expectedIdentity.runtimeInstanceId,
+        VITE_APP_BUILD: rollback ? app.oldAppBuild : app.targetSha,
+        RAILWAY_GIT_COMMIT_SHA: rollback ? app.oldAppBuild : app.targetSha,
+      });
+      await stopVerificationEditor();
+      const preview = rollback ? app.previousMode === 'preview' : skewEditor.mode === 'preview';
+      const output = rollback ? app.previousPreviewDirectory : resolve(process.cwd(), 'dist');
+      const invocation = packageManagerInvocation('npm', viteChildArgs({ preview, previewDir: output, quiet: true }),
+        { env: skewEnv, execPath: skewEnv.ASTRID_NODE_EXECUTABLE || process.execPath });
+      verificationEditor = spawnService(invocation.command, invocation.args, { kind: 'vite', stdio: 'ignore', env: skewEnv });
+      if (!(await waitForPort(port, 60_000, () => verificationEditor.exitCode !== null || verificationEditor.signalCode !== null))) {
+        throw new Error(`The updated App did not start on port ${port}`);
+      }
+    },
+    async verify({ app, version, rollback }) {
+      if (!(await verifyRuntime(skewSelection.endpoint, skewSelection.credential.token, skewSelection.expectedIdentity))) {
+        throw new Error('Runtime identity, selected realm, or handshake verification failed');
+      }
+      const healthResponse = await fetch(new URL('/v1/health', skewSelection.endpoint), {
+        headers: { Authorization: `Bearer ${skewSelection.credential.token}` }, signal: AbortSignal.timeout(3000),
+      });
+      const health = await healthResponse.json();
+      if (health.release !== version.identity.release || (health.managed_by ?? null) !== (version.identity.managed_by ?? null)) {
+        throw new Error('The running Runtime release identity does not match the selected backend');
+      }
+      const buildResponse = await fetch(`http://127.0.0.1:${port}/build.json`, { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+      if (!buildResponse.ok) throw new Error('The updated App did not serve its build identity');
+      const build = await buildResponse.json();
+      if (build.app !== (rollback ? app.oldAppBuild : app.targetSha) || build.release !== (rollback ? app.oldAppRelease : app.release)) {
+        throw new Error('The updated App build/release does not match the selected checkout');
+      }
+      if (verificationEditor.exitCode !== null || verificationEditor.signalCode !== null) throw new Error('The verification editor exited during the update');
+    },
+  };
+  try {
+    updateControl = await startLocalUpdateControl({
+      cwd: process.cwd(), origin: new URL(editorUrl).origin, page: false, mode: 'skew',
+      update: async () => {
+        if (interrupted) throw new Error('Astrid is stopping. Start it again before updating.');
+        const backend = installedBackend(resolveRuntimeCommand(runtimeSettings).command);
+        const update = createLocalUpdater({ cwd: process.cwd(), backend, editor: skewEditor, backendUpdate: runBackendUpdate,
+          prepare: (options) => prepareUpdate({ ...options, environment: skewEnv, execPath: skewEnv.ASTRID_NODE_EXECUTABLE || process.execPath,
+            preparationDirectory: backend.root }) });
+        let result;
+        try { result = await update(); }
+        catch (error) {
+          // The person is watching this window: the same lines as the requester, and the channel stays open to retry.
+          for (const line of updateFailureLines(error)) console.error(line);
+          throw error;
+        }
+        console.log(result.message);
+        // Answer the requester first; close only once the skew actually transitioned, keeping the channel open on recovery/not-updated.
+        if (result.status === 'updated' || result.status === 'up-to-date') {
+          setImmediate(() => void stopVerificationEditor().catch(() => {}).then(() => finish(0)));
+        }
+        return result;
+      },
+    });
+  } catch (error) {
+    if (error.code === 'ENOENT' && error.path === 'git') return fail(CANT_START, 'Local updates need Git. Install Git and restart Astrid.') ? 1 : 1;
+    throw error;
+  }
+  // A signal before the channel opened: the repair was never offered.
+  if (interrupted) { await updateControl.close(); return 1; }
+  return stopped;
 }
 
 const env = {

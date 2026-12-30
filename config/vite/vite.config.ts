@@ -1,5 +1,8 @@
 import fs from "fs";
-import { defineConfig, createLogger, type ProxyOptions } from "vite";
+import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
+import { gzipSync } from "node:zlib";
+import { defineConfig, createLogger, type Plugin, type ProxyOptions, type ResolvedConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import {
@@ -31,6 +34,7 @@ import { createLocalUpdateStatusPlugin } from "./localUpdateStatus";
 import { createLocalUpdatePagePlugin } from "./localUpdatePage";
 import { createExtensionImportMapPlugin, SHARED_MODULES_LOCK_ENV } from "./extensionImportMap";
 import { LOCAL_WORKSPACE_ORIGIN_HEADER } from "../../src/integrations/runtime/workspaceRuntimeConfig";
+import { injectLocalWorkspaceEntryWitness } from "../../src/app/localWorkspaceWitness";
 
 const logger = createLogger();
 const originalWarn = logger.warn.bind(logger);
@@ -53,6 +57,138 @@ function readRuntimeProxyToken(tokenFile: string | null): string | null {
   }
 }
 
+/**
+ * The single launcher/relay discriminator the workspace-entry witness depends on: only the local
+ * launcher (never a paired relay) sets ASTRID_RUNTIME_OPERATION_ORIGIN to its own loopback origin.
+ */
+export function resolveLocalWorkspaceProxy(
+  environment: Readonly<Record<string, string | undefined>>,
+  localWorkspaceOrigin: string,
+  pairedRelay: boolean,
+): boolean {
+  return !pairedRelay && environment.ASTRID_RUNTIME_OPERATION_ORIGIN === localWorkspaceOrigin;
+}
+
+/**
+ * Vite's preview host check (its DNS-rebinding guard) runs after the witness middleware, so the same rule applies here.
+ * A host this refuses falls through to Vite, which answers it.
+ */
+function isPreviewHostAllowed(host: string | undefined, allowedHosts: ResolvedConfig["preview"]["allowedHosts"]): boolean {
+  if (allowedHosts === true) return true;
+  if (!host) return false;
+  // Vite's own order: a `file:` or `*-extension:` host passes, then the trimmed host.
+  if (/^(?:file|.+-extension):/i.test(host)) return true;
+  const trimmed = host.trim();
+  if (trimmed[0] === "[") {
+    const end = trimmed.indexOf("]");
+    // A bracket never closed is no IPv6 host, whatever its tail looks like.
+    return end >= 0 && isIP(trimmed.slice(1, end)) === 6;
+  }
+  const hostname = trimmed.split(":")[0];
+  return isIP(hostname) === 4 || hostname === "localhost" || hostname.endsWith(".localhost")
+    || (allowedHosts ?? []).some((allowed) => allowed === hostname
+      || (allowed.startsWith(".") && (hostname === allowed.slice(1) || hostname.endsWith(allowed))));
+}
+
+/** The documents the App itself builds: its entry, and the copy of it that carries the vision page's link card. */
+const APP_HTML_DOCUMENTS = ["index.html", "vision.html"] as const;
+
+/**
+ * Vite preview's static and SPA-fallback resolution, narrowed to the App: the HTML document in outDir that answers this
+ * path when it is one the App owns (its entries, or the SPA fallback to them). A standalone page copied from `public/`
+ * (a static site beside the App) is another site's document and never claims to be the person's workspace.
+ */
+function previewHtmlDocument(outDir: string, pathname: string): string | null {
+  const document = previewResolvedHtml(outDir, pathname);
+  return document && APP_HTML_DOCUMENTS.some((name) => document === path.join(outDir, name)) ? document : null;
+}
+
+/** Vite preview's static and SPA-fallback resolution: the HTML document in outDir that answers this path, if any. */
+function previewResolvedHtml(outDir: string, pathname: string): string | null {
+  const isFile = (file: string) => fs.existsSync(file) && fs.statSync(file).isFile();
+  const requested = path.join(outDir, pathname);
+  if (!requested.startsWith(outDir + path.sep)) return null;
+  if (pathname.endsWith(".html")) {
+    if (isFile(requested)) return requested;
+  } else {
+    if (isFile(requested)) return null; // A static file is served by Vite, untouched.
+    const page = pathname.endsWith("/") ? path.join(requested, "index.html") : `${requested}.html`;
+    if (isFile(page)) return page;
+    if (pathname.startsWith("/assets/")) return null;
+  }
+  const index = path.join(outDir, "index.html");
+  return isFile(index) ? index : null;
+}
+
+/** The HTML document this preview request asks for, or null when Vite (static files, proxies, APIs) should answer it. */
+function previewDocumentFor(request: IncomingMessage, config: ResolvedConfig, outDir: string): string | null {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const accept = request.headers.accept;
+  if (accept && !accept.includes("text/html") && !accept.includes("*/*")) return null;
+  const url = request.url ?? "/";
+  // Vite's own proxy matching rule.
+  const proxied = Object.keys(config.preview.proxy ?? {}).some((context) =>
+    context.startsWith("^") ? new RegExp(context).test(url) : url.startsWith(context));
+  if (proxied) return null;
+  if (!config.preview.https && !isPreviewHostAllowed(request.headers.host, config.preview.allowedHosts)) return null;
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.replace(/[?#].*$/s, ""));
+  } catch {
+    return null;
+  }
+  if (pathname.startsWith("/api/") || pathname === "/favicon.ico") return null;
+  return previewHtmlDocument(outDir, pathname);
+}
+
+function acceptsGzip(header: string | string[] | undefined): boolean {
+  return String(header ?? "").split(",").some((coding) => /^\s*gzip\s*(;(?!\s*q=0(\.0*)?\s*$)|$)/i.test(coding));
+}
+
+/**
+ * The one serve-time workspace-entry witness. It injects a single
+ * `<meta name="astrid-local-workspace-entry" content="1">` into the served HTML in dev
+ * (transformIndexHtml, only when a server is present) and preview (configurePreviewServer),
+ * and never at build time — so the same dist/ bundle can be served by a paired relay or a
+ * static host without claiming to be the person's local workspace.
+ */
+export function createLocalWorkspaceEntryWitnessPlugin(localWorkspaceProxy: boolean): Plugin {
+  return {
+    name: "astrid-local-workspace-entry-witness",
+    transformIndexHtml(html, ctx) {
+      if (!localWorkspaceProxy || !ctx?.server) return html;
+      return injectLocalWorkspaceEntryWitness(html);
+    },
+    configurePreviewServer: {
+      // After every other plugin's preview middleware, and ahead of Vite's own proxy, compression and static chain:
+      // the document is read, witnessed and encoded here, so no header or validator ever describes other bytes.
+      order: "post",
+      handler(server) {
+        if (!localWorkspaceProxy) return;
+        const { config } = server;
+        const outDir = path.resolve(config.root, config.build.outDir);
+        server.middlewares.use((request, response, next) => {
+          const document = previewDocumentFor(request, config, outDir);
+          if (!document) return next();
+          const html = Buffer.from(injectLocalWorkspaceEntryWitness(fs.readFileSync(document, "utf8")), "utf8");
+          const gzip = acceptsGzip(request.headers["accept-encoding"]);
+          const body = gzip ? gzipSync(html) : html;
+          // `no-store` and no validator: the same dist/ served without the launcher assertion is another document.
+          response.writeHead(200, {
+            ...config.preview.headers,
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Content-Length": body.byteLength,
+            Vary: "Accept-Encoding",
+            ...(gzip ? { "Content-Encoding": "gzip" } : {}),
+          });
+          response.end(request.method === "HEAD" ? undefined : body);
+        });
+      },
+    },
+  };
+}
+
 export default defineConfig(() => {
   const port = resolveVitePort(process.env.PORT);
   const astridBridgePort = resolveAstridBridgePort(process.env.VITE_ASTRID_BRIDGE_PORT);
@@ -60,7 +196,7 @@ export default defineConfig(() => {
   const astridBridgeProxyPolicy = resolveAstridBridgeProxyPolicy(process.env);
   const pairedRelay = createPairedRelayPlugin(resolvePairedRelayConfig(process.env));
   const localWorkspaceOrigin = `http://127.0.0.1:${port}`;
-  const localWorkspaceProxy = !pairedRelay && process.env.ASTRID_RUNTIME_OPERATION_ORIGIN === localWorkspaceOrigin;
+  const localWorkspaceProxy = resolveLocalWorkspaceProxy(process.env, localWorkspaceOrigin, Boolean(pairedRelay));
   const astridSource = resolveAstridSource();
   if (!astridSource) {
     throw new Error('The Video Editor Tool build requires ASTRID_CHECKOUT or a bundled Astrid browser source.');
@@ -119,6 +255,11 @@ export default defineConfig(() => {
 
   return {
     customLogger: logger,
+    // An isolated launcher (a git worktree that symlinks this checkout's `node_modules`) would otherwise share its
+    // optimizer cache with the developer's own running editor; the worktree's different root hash would rewrite and
+    // invalidate that cache under them, and the launcher would pay for a re-optimize. `ASTRID_VITE_CACHE_DIR` gives such
+    // a launcher its own cache directory; every other launch keeps Vite's default (`node_modules/.vite`).
+    cacheDir: process.env.ASTRID_VITE_CACHE_DIR?.trim() || undefined,
     // All workers use module scripts. Preserve dynamic imports so the 3D
     // worker can check its surface before downloading the scene renderer.
     worker: { format: "es" },
@@ -144,6 +285,7 @@ export default defineConfig(() => {
     },
     plugins: [
       createRuntimeOperationAdmissionPlugin(process.env.ASTRID_RUNTIME_OPERATION_ORIGIN),
+      createLocalWorkspaceEntryWitnessPlugin(localWorkspaceProxy),
       pairedRelay,
       astridBridgeAuthPlugin,
       createShareMetaPlugin(process.env.ASTRID_SITE_ORIGIN?.trim() || undefined),

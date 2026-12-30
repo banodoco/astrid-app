@@ -12,7 +12,7 @@ vi.mock('@/shared/lib/updates/updateStatus.ts', () => ({ checkHostedUpdate: host
 
 import { AstridUpdatesSection } from './AstridUpdatesSection.tsx';
 import { APP_BUILD } from '@/shared/lib/updates/appBuildWatch.ts';
-import { ASTRID_COMMANDS, installCommand, LOCAL_UPDATE_COMMAND, RUNTIME_CONNECTION_COPY } from '@/shared/components/RuntimeConnection/copy.ts';
+import { ASTRID_COMMANDS, installCommand, LOCAL_REPAIR, LOCAL_UPDATE_COMMAND, RUNTIME_CONNECTION_COPY } from '@/shared/components/RuntimeConnection/copy.ts';
 import { ASTRID_STATUS_COPY } from './astridStatusCopy.ts';
 import { pageLocalUpdate, pageUpdateOperation } from '@/shared/lib/updates/updateOperation.ts';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
@@ -525,6 +525,56 @@ describe('Updates repair entry for a direct install', () => {
 
     expect(await within(section).findByText(/^Astrid is up to date/)).toBeInTheDocument();
     expect(within(section).queryByText(ASTRID_STATUS_COPY.repairTitle)).toBeNull();
+    expect(within(section).queryByRole('code')).toBeNull();
+  });
+});
+
+describe('Updates repair entry for a local dev workspace', () => {
+  const localIdentity = { managed_by: null, release: 3 };
+  const current = { release: 3, app: 'local', servedRelease: 3, servedApp: 'served', behind: false, resolution: { installedRelease: 3, servedRelease: 3, releaseBehind: false } };
+  // The section reads the shared update operation's health, so each test loads its Runtime health into that store first.
+  const loadHealth = async (health: Record<string, unknown>) => {
+    readStatusMock.mockResolvedValue({ health });
+    await pageUpdateOperation(runtimeApiBase()).refresh();
+  };
+  const asLocal = () => { originMock.value = ''; vi.stubEnv('VITE_ASTRID_LOCAL_UPDATE_STATUS', '1'); };
+
+  it('gives a degraded local Runtime one repair line that restarts dev:local', async () => {
+    asLocal();
+    localCheckMock.mockResolvedValue(current);
+    await loadHealth({ status: 'degraded', release: 3, runtime_instance_id: 'runtime-local-degraded', identity: localIdentity, services: [{ name: 'chat', state: 'failed', last_exit: 2, restart_count: 1 }] });
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByText(LOCAL_REPAIR.title)).toBeInTheDocument();
+    expect(within(section).getByText(LOCAL_REPAIR.description)).toBeInTheDocument();
+    // One repair line, and it is the launcher restart, never the installer line.
+    expect(within(section).getAllByRole('code')).toHaveLength(1);
+    expect(within(section).getByRole('code')).toHaveTextContent(LOCAL_REPAIR.command);
+    expect(within(section).getByRole('code').textContent).not.toContain('curl');
+    expect(within(section).queryByText(ASTRID_STATUS_COPY.repairTitle)).toBeNull();
+  });
+
+  it('leaves the local repair row out while an update is offered, which is then the only path', async () => {
+    asLocal();
+    localCheckMock.mockResolvedValue({ ...current, servedRelease: 4, behind: true, resolution: { installedRelease: 3, servedRelease: 4, releaseBehind: true } });
+    await loadHealth({ status: 'degraded', release: 3, runtime_instance_id: 'runtime-local-behind', identity: localIdentity, services: [{ name: 'chat', state: 'failed', last_exit: 2, restart_count: 1 }] });
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByText(/^Update available/)).toBeInTheDocument();
+    expect(within(section).queryByText(LOCAL_REPAIR.title)).toBeNull();
+  });
+
+  it('shows no repair entry while the local Runtime is healthy', async () => {
+    asLocal();
+    localCheckMock.mockResolvedValue(current);
+    await loadHealth({ status: 'ok', release: 3, runtime_instance_id: 'runtime-local-ok', identity: localIdentity, services: [] });
+    render(<AstridUpdatesSection isOpen />);
+    const section = screen.getByRole('region', { name: 'Updates' });
+
+    expect(await within(section).findByText(/^Astrid is up to date/)).toBeInTheDocument();
+    expect(within(section).queryByText(LOCAL_REPAIR.title)).toBeNull();
     expect(within(section).queryByRole('code')).toBeNull();
   });
 });

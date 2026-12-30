@@ -122,7 +122,8 @@ export function RuntimeConnectorRecoveryBanner({
   const safeUrl = safeConnectionUrl(connectionUrl);
   const hosted = runtimeOrigin() !== '';
   const pageStale = usePageStale();
-  const operation = useInstallerUpdate(useRuntimeConnectionSafe());
+  const connection = useRuntimeConnectionSafe();
+  const operation = useInstallerUpdate(connection);
   const failure = describeFailure(error);
   const restartBrief = buildWorkspaceRestartBrief({ error, connectionUrl: safeUrl, projectId, timelineId });
   const authenticationFailed = error instanceof RuntimeAuthenticationError;
@@ -144,7 +145,10 @@ export function RuntimeConnectorRecoveryBanner({
 
   const retryRef = useRef<HTMLButtonElement>(null);
   const recoveryCardShowing = useRecoveryCardShowing();
-  if (hosted && recoveryCardShowing) return null;
+  // The hosted card and a declared local workspace's own gate panel each own their failure: a second dialog beside
+  // them would open outside the inert editor beneath the panel.
+  const localGateOwnsFailure = connection?.localWorkspace === true && connection.gateLoss !== null;
+  if ((hosted && recoveryCardShowing) || localGateOwnsFailure) return null;
   const titles = RUNTIME_CONNECTION_COPY.connectorFailure;
   const title = authenticationFailed
     ? titles.authentication

@@ -76,8 +76,16 @@ interface PreparedDatabase extends Omit<DatabaseSnapshot, 'stores'> {
 }
 
 export type BrowserMigrationResult =
-  | { success: true }
+  /** `storage-unavailable`: the browser refuses storage, so nothing was moved or marked and a later start tries again. */
+  | { success: true; skipped?: 'storage-unavailable' }
   | { success: false; store: string; error: unknown };
+
+const STORAGE_UNAVAILABLE: BrowserMigrationResult = { success: true, skipped: 'storage-unavailable' };
+
+/** The browser refused storage itself (blocked site data, a sandboxed document), as opposed to a copy that failed. */
+function isStorageDenied(error: unknown): boolean {
+  return isRecord(error) && error.name === 'SecurityError';
+}
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -538,24 +546,26 @@ export async function migrateAstridBrowserStorage(): Promise<BrowserMigrationRes
     return { success: false, store, error };
   };
 
-  let storage: Storage;
+  let storage: Storage | null;
   try {
     storage = window.localStorage;
   } catch (error) {
-    return fail('localStorage access', error);
+    return isStorageDenied(error) ? STORAGE_UNAVAILABLE : fail('localStorage access', error);
   }
+  if (!storage) return STORAGE_UNAVAILABLE;
 
+  // A denied read leaves nothing observed, so nothing to lose; denied writes are judged below, once the data is known.
   try {
     if (storage.getItem(COMPLETION_KEY) === COMPLETION_VALUE) return { success: true };
   } catch (error) {
-    return fail(`localStorage completion marker ${COMPLETION_KEY}`, error);
+    return isStorageDenied(error) ? STORAGE_UNAVAILABLE : fail(`localStorage completion marker ${COMPLETION_KEY}`, error);
   }
 
   let localEntries: ReturnType<typeof localStoragePlan>;
   try {
     localEntries = localStoragePlan(storage);
   } catch (error) {
-    return fail('localStorage source read', error);
+    return isStorageDenied(error) ? STORAGE_UNAVAILABLE : fail('localStorage source read', error);
   }
 
   const snapshots: DatabaseSnapshot[] = [];
@@ -615,6 +625,8 @@ export async function migrateAstridBrowserStorage(): Promise<BrowserMigrationRes
     } catch {
       // Keep the original failure as the diagnostic; the next run checks the marker first.
     }
+    // Only the marker was refused and there was nothing to move: run without it.
+    if (isStorageDenied(error) && localEntries.length === 0 && snapshots.length === 0) return STORAGE_UNAVAILABLE;
     return fail(cleanupStore, error);
   }
 }

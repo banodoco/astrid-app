@@ -49,13 +49,12 @@ function servedRequirement(raw: unknown, servedRelease: number): ReleaseVersionM
   return { ...metadata, requiredRelease: required.release as number, requiredReason: required.reason };
 }
 
-// Behind is judged by release numbers alone: the installed release (local manifest) against the
-// available release (served build.json, matched by install-manifest.json). Equal is current and
-// installed ahead of available is never behind, whatever App Git history says, so Git ancestry
-// is only a fallback detail for existing callers and never the reason to say behind. With either
-// release unknown the direction is unknown and this is not behind: callers offer diagnosis (the
+// Behind is judged by release numbers alone: the installed release (local manifest) against the available
+// release (served build.json, matched by install-manifest.json). Equal is current and installed ahead of
+// available is never behind, whatever App Git history says: commit ancestry is no input to direction at all.
+// With either release unknown the direction is unknown and this is not behind: callers offer diagnosis (the
 // middleware answers 503 on an unreadable release before reaching here), not an update.
-export function localUpdateBehind(servedRelease: number | undefined | null, checkoutRelease: number | undefined | null, _servedAppIsAncestor?: boolean): boolean {
+export function localUpdateBehind(servedRelease: number | undefined | null, checkoutRelease: number | undefined | null): boolean {
   return isReleaseNumber(servedRelease) && isReleaseNumber(checkoutRelease) && checkoutRelease < servedRelease;
 }
 
@@ -94,27 +93,17 @@ function servedBuild(raw: unknown): { app: string; release: number } {
   return { app: body.app, release: body.release as number };
 }
 
-async function isServedAppAncestor(root: string, app: string): Promise<boolean> {
+
+async function localHead(root: string): Promise<string> {
   try {
-    await execFileAsync('git', ['rev-parse', '--verify', '--quiet', `${app}^{commit}`], { cwd: root, timeout: 2000, maxBuffer: 1024 });
-  } catch (error) {
-    // A served revision may not be in a shallow or older checkout. That is the
-    // expected "behind" outcome, not an unavailable local Git diagnostic.
-    if (typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 1) return false;
-    throw error;
-  }
-  try {
-    await execFileAsync('git', ['merge-base', '--is-ancestor', app, 'HEAD'], { cwd: root, timeout: 2000, maxBuffer: 1024 });
-    return true;
-  } catch (error) {
-    // git merge-base returns 1 for the expected "not an ancestor" result. Other
-    // failures (including an unavailable or broken local checkout) are diagnostic.
-    if (typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 1) return false;
-    throw error;
+    const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: root, timeout: 2000, maxBuffer: 1024 });
+    return stdout.trim();
+  } catch {
+    return '';
   }
 }
 
-type LocalUpdateStatusFailureStage = 'upstream_fetch' | 'served_manifest_validation' | 'local_git_ancestry_lookup';
+type LocalUpdateStatusFailureStage = 'upstream_fetch' | 'served_manifest_validation' | 'local_manifest_read';
 
 // One handler serves the dev server and `vite preview` alike: the same request checks, the same bounded
 // upstream reads and the same local lookups. `portOf` names the port that server listens on, which the Host check
@@ -170,9 +159,10 @@ function localUpdateStatusMiddleware(server: { config: { root: string } }, portO
 
     try {
       const release = readLocalRelease(await readFile(manifestPath, 'utf8'));
-      const { stdout: localHead } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: server.config.root, timeout: 2000, maxBuffer: 1024 });
-      const ancestry = await isServedAppAncestor(server.config.root, served.app);
-      const body = JSON.stringify({ app: localHead.trim(), release, ...requirement, servedApp: served.app, servedRelease: served.release, behind: localUpdateBehind(served.release, release, ancestry),
+      // The checkout's own HEAD names the App half in the live-update transition key. It is identity, never
+      // direction: a checkout with no Git history has none, and that is not a failure.
+      const app = await localHead(server.config.root);
+      const body = JSON.stringify({ app, release, ...requirement, servedApp: served.app, servedRelease: served.release, behind: localUpdateBehind(served.release, release),
         // UR-1's one rule: Update now only when the status reports self_update. Without an installed backend the launcher cannot update.
         self_update: selfUpdate, ...(selfUpdate ? {} : { reason: 'source' }) });
       response.statusCode = 200;
@@ -181,7 +171,7 @@ function localUpdateStatusMiddleware(server: { config: { root: string } }, portO
       response.setHeader('Content-Length', Buffer.byteLength(body));
       response.end(body);
     } catch {
-      unavailable('local_git_ancestry_lookup');
+      unavailable('local_manifest_read');
     }
   };
 }

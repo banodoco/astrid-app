@@ -61,13 +61,16 @@ import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { resolve } from 'node:path';
 const originalSpawn = childProcess.spawn;
+const originalSpawnSync = childProcess.spawnSync;
 const samePath = (left, right) => typeof left === 'string' && typeof right === 'string' && resolve(left) === resolve(right);
-childProcess.spawn = (command, args = [], options) => {
-  if (samePath(String(command), process.env.FAKE_BACKEND_PYTHON_PATH) && args[0] === '-I' && args[1] === '-m') {
-    return originalSpawn(process.execPath, [process.env.FAKE_PYTHON_SCRIPT, ...args], options);
-  }
-  return originalSpawn(command, args, options);
-};
+// The launcher reaches the backend only through its Python, async for the updater and sync for the resolver.
+const isBackendPython = (command, args = []) => samePath(String(command), process.env.FAKE_BACKEND_PYTHON_PATH) && args[0] === '-I' && args[1] === '-m';
+childProcess.spawn = (command, args = [], options) => isBackendPython(command, args)
+  ? originalSpawn(process.execPath, [process.env.FAKE_PYTHON_SCRIPT, ...args], options)
+  : originalSpawn(command, args, options);
+childProcess.spawnSync = (command, args = [], options) => isBackendPython(command, args)
+  ? originalSpawnSync(process.execPath, [process.env.FAKE_PYTHON_SCRIPT, ...args], options)
+  : originalSpawnSync(command, args, options);
 syncBuiltinESMExports();
 import fs from 'node:fs';
 const originalFetch = globalThis.fetch;
@@ -146,9 +149,18 @@ if (moduleName === 'astrid_runtime.cli') {
   console.log(JSON.stringify({ status: 'ok' }));
   process.exit(0);
 }
+// The Agent's resolver (astrid-agent installation --json) answers from the fixture's own install records.
+const markerRoot = path.resolve(process.env.FAKE_BACKEND_PYTHON_PATH, '..', '..', '..', '..');
+const marker = JSON.parse(fs.readFileSync(path.join(markerRoot, 'install.json'), 'utf8'));
+const releasePath = process.env.FAKE_RUNTIME_RELEASE_FILE;
+if (moduleName === 'astrid.installer.installation') {
+  const record = JSON.parse(fs.readFileSync(path.join(markerRoot, 'versions', 'v1', 'version.json'), 'utf8'));
+  process.stdout.write(JSON.stringify({ program_root: markerRoot, version_root: record.root, python: record.python, profile: record.profile,
+    release: Number(fs.readFileSync(releasePath, 'utf8').trim()), owner: marker.owner, managed_by: marker.managed_by }) + '\\n');
+  process.exit(0);
+}
 const backendRoot = args[args.indexOf('--root') + 1];
 const journalPath = path.join(backendRoot, 'update-transaction.json');
-const releasePath = process.env.FAKE_RUNTIME_RELEASE_FILE;
 const log = (entry) => fs.appendFileSync(process.env.FAKE_BACKEND_LOG, JSON.stringify(entry) + '\\n');
 const input = readline.createInterface({ input: process.stdin });
 const iterator = input[Symbol.asyncIterator]();

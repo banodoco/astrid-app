@@ -76,15 +76,35 @@ export function resolveLocalWorkspaceProxy(
 function isPreviewHostAllowed(host: string | undefined, allowedHosts: ResolvedConfig["preview"]["allowedHosts"]): boolean {
   if (allowedHosts === true) return true;
   if (!host) return false;
-  if (host.startsWith("[")) return isIP(host.slice(1, host.indexOf("]"))) === 6;
-  const hostname = host.split(":")[0];
+  // Vite's own order: a `file:` or `*-extension:` host passes, then the trimmed host.
+  if (/^(?:file|.+-extension):/i.test(host)) return true;
+  const trimmed = host.trim();
+  if (trimmed[0] === "[") {
+    const end = trimmed.indexOf("]");
+    // A bracket never closed is no IPv6 host, whatever its tail looks like.
+    return end >= 0 && isIP(trimmed.slice(1, end)) === 6;
+  }
+  const hostname = trimmed.split(":")[0];
   return isIP(hostname) === 4 || hostname === "localhost" || hostname.endsWith(".localhost")
     || (allowedHosts ?? []).some((allowed) => allowed === hostname
       || (allowed.startsWith(".") && (hostname === allowed.slice(1) || hostname.endsWith(allowed))));
 }
 
-/** Vite preview's static and SPA-fallback resolution: the HTML document in outDir that answers this path, if any. */
+/** The documents the App itself builds: its entry, and the copy of it that carries the vision page's link card. */
+const APP_HTML_DOCUMENTS = ["index.html", "vision.html"] as const;
+
+/**
+ * Vite preview's static and SPA-fallback resolution, narrowed to the App: the HTML document in outDir that answers this
+ * path when it is one the App owns (its entries, or the SPA fallback to them). A standalone page copied from `public/`
+ * (a static site beside the App) is another site's document and never claims to be the person's workspace.
+ */
 function previewHtmlDocument(outDir: string, pathname: string): string | null {
+  const document = previewResolvedHtml(outDir, pathname);
+  return document && APP_HTML_DOCUMENTS.some((name) => document === path.join(outDir, name)) ? document : null;
+}
+
+/** Vite preview's static and SPA-fallback resolution: the HTML document in outDir that answers this path, if any. */
+function previewResolvedHtml(outDir: string, pathname: string): string | null {
   const isFile = (file: string) => fs.existsSync(file) && fs.statSync(file).isFile();
   const requested = path.join(outDir, pathname);
   if (!requested.startsWith(outDir + path.sep)) return null;

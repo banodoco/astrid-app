@@ -51,6 +51,7 @@ import {
   type RuntimeConnectionState,
 } from './connection.ts';
 import { loadWorkspaceRuntimeConfig } from './workspaceRuntimeConfig.ts';
+import { initializeWorkspaceRuntimeIdentity } from './client.ts';
 import { isLaunchedLocalWorkspace } from '@/app/localWorkspaceWitness.ts';
 import { autoConnectRequested, consumeAutoConnectQuery, takeAutoConnectRequest } from './autoConnectRequest.ts';
 import type { Realm } from './generated.ts';
@@ -145,6 +146,11 @@ export async function probeRuntime(
   fetchImpl: typeof fetch = (input, init) => fetch(input, init),
   /** Asked when the CORS read fails: false (the default) sends nothing more. Only true while permission is granted or not required. */
   mayProbeRefusal: () => boolean = () => false,
+  /**
+   * Accept only the health the Runtime's own client accepts (`status === 'ok'`). The hosted gate takes any readable
+   * status; a declared local workspace never connects to a Runtime that answers `degraded` with HTTP 200.
+   */
+  requireOkHealth = false,
 ): Promise<RuntimeProbeOutcome> {
   const base = runtimeApiBase();
   const get = async (path: string, detectRefusal = false): Promise<RuntimeProbeOutcome | { body: unknown }> => {
@@ -189,6 +195,7 @@ export async function probeRuntime(
   if (typeof schemaDigest !== 'string' || !RUNTIME_ACCEPTED_SCHEMA_DIGESTS.includes(schemaDigest as typeof RUNTIME_ACCEPTED_SCHEMA_DIGESTS[number])) {
     return { kind: 'update_needed', managedByPinokio, authenticated: typeof schemaDigest === 'string' };
   }
+  if (requireOkHealth && (health.body as { status: string }).status !== 'ok') return { kind: 'silent' };
   const realm = await get('/v1/realm');
   if ('kind' in realm) return realm;
   const { realm_id, display_name } = (realm.body ?? {}) as Partial<RealmSummary>;
@@ -204,16 +211,18 @@ type LocalWorkspaceReading =
 
 /**
  * Reads the launcher's config and the Runtime's own health and realm afresh, and never throws. The config is the only
- * proof of the actor, so a reading without it is not an identity this page can hold on to.
+ * proof of the actor, so a reading without it is not an identity this page can hold on to, and it counts only when it
+ * carries the launcher's origin attestation (`workspaceRuntimeConfig.ts` verifies it against this page's own origin). The
+ * Runtime must also be healthy by the client's own rule: a degraded answer is an outage, not a connection.
  */
 async function readLocalWorkspace(signal: AbortSignal, fetchImpl: typeof fetch | undefined): Promise<LocalWorkspaceReading> {
   const read = fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const [config, probe] = await Promise.all([
     loadWorkspaceRuntimeConfig(undefined, read, signal),
-    probeRuntime(signal, fetchImpl, () => true),
+    probeRuntime(signal, fetchImpl, () => true, true),
   ]);
   if (probe.kind === 'update_needed') return { kind: 'incompatible' };
-  if (probe.kind !== 'connected' || !config) return { kind: 'unavailable' };
+  if (probe.kind !== 'connected' || !config?.localWorkspaceProxy) return { kind: 'unavailable' };
   return {
     kind: 'live',
     probe,
@@ -290,12 +299,19 @@ export interface RuntimeConnectionValue {
   gateLoss: RuntimeGateLoss | null;
   /**
    * Hears every invalidation of an active connection, synchronously, at the moment it happens: before the panel or any
-   * effect renders. Each transition is reported once; the returned function unsubscribes. Stable across renders.
+   * effect renders. Each transition is reported once; the returned function unsubscribes. A subscriber that arrives
+   * while the connection is already invalidated (its effect ran after the loss, before the render that shows it) hears
+   * the standing loss at once, so it never starts work on a connection that is gone. Stable across renders.
    */
   subscribeGateLoss: (listener: (reason: RuntimeGateLoss) => void) => () => void;
   state: RuntimeConnectionState | { status: 'restart' } | { status: 'browser_update_needed' };
   isConnected: boolean;
-  /** Authenticated health can be readable even when workspace schema negotiation is incompatible. */
+  /**
+   * Authenticated health can be readable even when workspace schema negotiation is incompatible. A declared local
+   * workspace stays authenticated once it has accepted a binding, through an outage or an identity fence: the session
+   * outlives the live transport, so the shell and the document stay mounted (inert beneath the loss panel). Whether new
+   * work may start is `isConnected`, never this.
+   */
   isAuthenticated: boolean;
   /** This browser has reached Astrid before, so missing-work guidance can distinguish a return visit from first setup. */
   connectedBefore: boolean;
@@ -350,6 +366,11 @@ export interface RuntimeConnectionProviderProps {
   pollIntervalMs?: number;
   /** Called each time the connection comes up (once per page): where Runtime queries are invalidated. */
   onConnected?: () => void;
+  /**
+   * Override for tests; defaults to the identity the editor's clients bound to at boot. A declared local workspace
+   * compares it with the launcher's declaration when it first accepts one, and fences itself on any disagreement.
+   */
+  pageIdentity?: () => Promise<RuntimeBinding | undefined>;
 }
 
 export function RuntimeConnectionProvider({
@@ -360,6 +381,7 @@ export function RuntimeConnectionProvider({
   fetchImpl,
   pollIntervalMs = POLL_INTERVAL_MS,
   onConnected,
+  pageIdentity = initializeWorkspaceRuntimeIdentity,
 }: RuntimeConnectionProviderProps) {
   /** The launcher's serve-time witness, read once per page load: this document's own declaration of what it is. */
   const [localWorkspace] = useState(isLaunchedLocalWorkspace);
@@ -410,14 +432,37 @@ export function RuntimeConnectionProvider({
   /** The local loss in force, so one invalidation is reported once and an identity fence is never re-read. */
   const localFence = useRef<RuntimeGateLoss | null>(null);
   const gateLossListeners = useRef(new Set<(reason: RuntimeGateLoss) => void>());
+  /** The loss of the accepted connection that is still in force: what a late subscriber must hear. Cleared when a connection is accepted again. */
+  const lossInForce = useRef<RuntimeGateLoss | null>(null);
   const permissionRef = useRef(permission);
+  /** Tells every subscriber, synchronously, before the state it describes can render. */
+  const notifyGateLoss = useCallback((reason: RuntimeGateLoss) => {
+    lossInForce.current = reason;
+    for (const listener of [...gateLossListeners.current]) {
+      try {
+        listener(reason);
+      } catch {
+        // A subscriber's own failure never stops the fence: the page still has to hold its work back.
+      }
+    }
+  }, []);
   const setPermission = useCallback((next: LocalNetworkPermissionState) => {
     // Browser events can beat the next render and the cleanup of its granted-permission callbacks.
     permissionRef.current = next;
+    // A connection does not survive losing the permission. The invalidation is reported here, inside the browser's own
+    // event, so work already in flight is stopped before any effect or render could let it write; the state follows.
+    if (requireLocalNetworkPermission && (next === 'denied' || next === 'prompt') && connectedRef.current) {
+      connectedRef.current = false;
+      setFailedReadings(0);
+      setOutcome(null);
+      notifyGateLoss('permission');
+    }
     setPermissionState(next);
-  }, []);
+  }, [notifyGateLoss, requireLocalNetworkPermission]);
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
+  const pageIdentityRef = useRef(pageIdentity);
+  pageIdentityRef.current = pageIdentity;
 
   useEffect(() => {
     mounted.current = true;
@@ -516,6 +561,7 @@ export function RuntimeConnectionProvider({
     // interval tick or focus event that lands before that render would otherwise start a second probe.
     if (result.kind === 'connected') {
       connectedRef.current = true;
+      lossInForce.current = null;
       // An answer this page could read is proof of the grant, whatever the browser's event has said so far.
       if (requireLocalNetworkPermission && permissionRef.current !== 'granted') setPermission('granted');
     }
@@ -534,19 +580,16 @@ export function RuntimeConnectionProvider({
     }
   }, [fetchImpl, permissions, requireLocalNetworkPermission, setPermission]);
 
-  /** Tells every subscriber, synchronously, before the state it describes can render. */
-  const notifyGateLoss = useCallback((reason: RuntimeGateLoss) => {
-    for (const listener of [...gateLossListeners.current]) {
-      try {
-        listener(reason);
-      } catch {
-        // A subscriber's own failure never stops the fence: the page still has to hold its work back.
-      }
-    }
-  }, []);
-
   const subscribeGateLoss = useCallback((listener: (reason: RuntimeGateLoss) => void) => {
     gateLossListeners.current.add(listener);
+    const standing = lossInForce.current;
+    if (standing !== null) {
+      try {
+        listener(standing);
+      } catch {
+        // As in `notifyGateLoss`: a subscriber's own failure never lifts the fence.
+      }
+    }
     return () => { gateLossListeners.current.delete(listener); };
   }, []);
 
@@ -573,6 +616,18 @@ export function RuntimeConnectionProvider({
       clearTimeout(timer);
     }
     if (localReading.current !== controller) return;
+    // The editor's clients bound to the identity this page read at boot, not to this reading. When the launcher now
+    // declares another one, that boot identity is what this page holds: the comparison below then fences it, and the
+    // disagreement is never adopted as the connection.
+    if (reading.kind === 'live' && !acceptedBinding.current && localLossFor(null, reading) === null) {
+      const page = await pageIdentityRef.current().catch(() => undefined);
+      if (localReading.current !== controller) return;
+      if (page && (page.actorId !== reading.declared.actorId || page.realmId !== reading.declared.realmId
+        || page.runtimeInstanceId !== reading.declared.runtimeInstanceId)) {
+        acceptedBinding.current = { actorId: page.actorId, realmId: page.realmId, runtimeInstanceId: page.runtimeInstanceId };
+        setBinding(acceptedBinding.current);
+      }
+    }
     localReading.current = null;
     if (!mounted.current) return;
     setIsChecking(false);
@@ -583,6 +638,7 @@ export function RuntimeConnectionProvider({
         setBinding(reading.declared);
       }
       localFence.current = null;
+      lossInForce.current = null;
       setFailedReadings(0);
       setGateLoss(null);
       setOutcome(reading.kind === 'live' ? reading.probe : null);
@@ -618,13 +674,11 @@ export function RuntimeConnectionProvider({
       return;
     }
     if (connectedRef.current && !permissionLost) return;
-    const hadConnection = connectedRef.current;
+    // A connection lost to the permission was already reported, and cleared, by `setPermission` when the browser said so.
     connectedRef.current = false;
     setFailedReadings(0);
     setOutcome(null);
-    // Losing the permission takes a connection away exactly as a stopped Runtime does: the editor stays mounted.
-    if (hadConnection && permissionLost) notifyGateLoss('permission');
-  }, [permission, permissionLost, notifyGateLoss]);
+  }, [permission, permissionLost]);
 
   // Saved settings are read from the Runtime only once it has answered (never before the permission prompt).
   const settingsMayConnect = !gated || isConnected;
@@ -721,8 +775,11 @@ export function RuntimeConnectionProvider({
       binding,
       gateLoss,
       subscribeGateLoss,
-      isAuthenticated: !permissionLost && (outcome?.kind === 'connected'
-        || outcome?.kind === 'update_needed' && outcome.authenticated),
+      // A declared local workspace that accepted a connection keeps its session through an outage or a fence: losing
+      // the live transport is an overlay on the mounted editor and its draft, never a sign-out that unmounts them.
+      // `isConnected` alone says whether new work may start.
+      isAuthenticated: (localWorkspace && binding !== null) || (!permissionLost && (outcome?.kind === 'connected'
+        || outcome?.kind === 'update_needed' && outcome.authenticated)),
       isChecking,
       connect,
       askUnanswered,

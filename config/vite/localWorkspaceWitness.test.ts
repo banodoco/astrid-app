@@ -17,6 +17,8 @@ const BUILT_HTML = INDEX_HTML.replace('</body>', `${Array.from({ length: 600 },
   (_, index) => `<link rel="modulepreload" href="/assets/chunk-${index}.js">`).join('\n')}</body>`);
 const VISION_HTML = BUILT_HTML.replace('<title>Astrid</title>', '<title>Vision</title>');
 const ASSET = 'console.log("ready");\n'.repeat(200);
+// A standalone site copied from public/ beside the App: its own document, not the App's.
+const STATIC_PAGE = '<!doctype html><html><head><title>Living planet</title></head><body>static</body></html>';
 
 const roots: string[] = [];
 afterAll(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -50,6 +52,8 @@ function builtRoot(): string {
   mkdirSync(join(root, 'dist', 'assets'), { recursive: true });
   writeFileSync(join(root, 'dist', 'index.html'), BUILT_HTML);
   writeFileSync(join(root, 'dist', 'vision.html'), VISION_HTML);
+  mkdirSync(join(root, 'dist', 'living-planet'), { recursive: true });
+  writeFileSync(join(root, 'dist', 'living-planet', 'index.html'), STATIC_PAGE);
   writeFileSync(join(root, 'dist', 'assets', 'index-abc12345.js'), ASSET);
   return root;
 }
@@ -162,6 +166,29 @@ describe('serve-time workspace-entry witness', () => {
       for (const path of ['/assets/missing.js', '/api/unknown']) {
         expect(await fetchText(url, path)).not.toContain(WITNESS);
       }
+    } finally { await server.close(); }
+  });
+
+  it('leaves a standalone static HTML page beside the App untouched', async () => {
+    const { server, url } = await previewServer(createLocalWorkspaceEntryWitnessPlugin(true));
+    try {
+      for (const path of ['/living-planet/index.html', '/living-planet/']) {
+        const page = await send(url, path, { Accept: 'text/html', 'Accept-Encoding': 'identity' });
+        expect(page.status).toBe(200);
+        expect(page.body.toString('utf8')).toBe(STATIC_PAGE);
+      }
+    } finally { await server.close(); }
+  });
+
+  it('answers a Host whose IPv6 bracket never closes as Vite does, never with the witnessed document', async () => {
+    const { server, url } = await previewServer(createLocalWorkspaceEntryWitnessPlugin(true));
+    try {
+      const malformed = await send(url, '/', { Accept: 'text/html', Host: '[::1' });
+      expect(malformed.status).toBe(403);
+      expect(malformed.body.toString('utf8')).not.toContain(WITNESS);
+      const wellFormed = await send(url, '/', { Accept: 'text/html', Host: `[::1]:${new URL(url).port}` });
+      expect(wellFormed.status).toBe(200);
+      expect(wellFormed.body.toString('utf8')).toContain(WITNESS);
     } finally { await server.close(); }
   });
 

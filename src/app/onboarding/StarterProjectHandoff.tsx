@@ -48,6 +48,7 @@ export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [archived, setArchived] = useState<Project[] | null>(null);
+  const [emptied, setEmptied] = useState(false);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
   const bindingRef = useRef(binding);
@@ -57,13 +58,24 @@ export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
   const createIntent = useRef<string>();
   /** The click's authorization to create. A lost connection withdraws it: reconnecting only looks. */
   const createRequested = useRef(false);
+  /**
+   * Entering the first workspace authorizes its first project once. Losing the connection spends that: whatever
+   * reconnecting finds, an empty workspace is never given a project until the person asks for one.
+   */
+  const firstProjectAuthorized = useRef(true);
   /** The handoff has navigated away. */
   const left = useRef(false);
-  const stillWaiting = useRuntimeRequestWait(isConnected && !error && !archived, attempt);
+  const stillWaiting = useRuntimeRequestWait(isConnected && !error && !archived && !emptied, attempt);
 
   useEffect(() => {
+    const withdrawCreation = () => {
+      createRequested.current = false;
+      firstProjectAuthorized.current = false;
+    };
     if (!isConnected) {
       createRequested.current = false;
+      // Not connected yet is not a loss: only a connection an attempt already ran on spends the first-project authorization.
+      if (activeAttempt.current) withdrawCreation();
       return undefined;
     }
     if (left.current) return undefined;
@@ -71,14 +83,19 @@ export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
     const { signal } = controller;
     activeAttempt.current = controller;
     // Before any request. The gate keeps this mounted beneath its overlay, so only this says the connection is gone.
-    const unsubscribe = subscribeGateLoss(() => controller.abort());
+    const unsubscribe = subscribeGateLoss(() => {
+      withdrawCreation();
+      controller.abort();
+    });
     setError(null);
     setArchived(null);
+    setEmptied(false);
     const pendingIntentId = readPendingIntent();
     let mutationIntentId: string | undefined;
     void prepareStarterProject({
       pendingIntentId,
       createIntentId: createRequested.current ? createIntent.current : undefined,
+      rediscoveryOnly: !firstProjectAuthorized.current,
       binding: bindingRef.current,
       signal,
       onMutate: intentId => {
@@ -89,6 +106,10 @@ export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
       if (signal.aborted) return;
       if ('archivedProjects' in outcome) {
         setArchived(outcome.archivedProjects);
+        return;
+      }
+      if ('emptyWorkspace' in outcome) {
+        setEmptied(true);
         return;
       }
       left.current = true;
@@ -115,14 +136,15 @@ export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
     activeAttempt.current?.abort();
     onContinueWithoutProject();
   });
-  const state = error ? 'error' : archived ? 'archived' : stillWaiting ? 'waiting' : 'opening';
+  const state = error ? 'error' : archived ? 'archived' : emptied ? 'empty' : stillWaiting ? 'waiting' : 'opening';
   const title = {
     error: "Couldn't open your project",
     archived: 'Your projects are archived',
+    empty: 'Your workspace has no project yet',
     waiting: 'Still getting your project ready',
     opening: 'Opening your project…',
   }[state];
-  const primary = archived
+  const primary = archived || emptied
     ? <Button className="h-11 w-full rounded-xl" onClick={createProject}>Create a new project</Button>
     : <Button className="h-11 w-full rounded-xl" onClick={retry}>Try again</Button>;
   return <main aria-label="Opening your project">
@@ -130,6 +152,7 @@ export function StarterProjectHandoff({ onReady, onContinueWithoutProject }: {
       <EditorCard title={title}
         sentence={error ? <span role="alert">Astrid on this computer couldn&apos;t set it up.</span>
           : <span role="status">{archived ? 'Every project in this workspace is archived, so nothing was opened or created.'
+            : emptied ? 'Astrid reconnected and found no project, so nothing was created. Create one when you are ready.'
             : stillWaiting ? 'Astrid on this computer is taking longer than usual. You can keep waiting or try again.'
               : 'Astrid is connected and getting your project ready.'}</span>}>
         {state !== 'opening' && <div className="space-y-3">

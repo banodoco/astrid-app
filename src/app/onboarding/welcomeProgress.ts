@@ -1,4 +1,5 @@
 import { APP_ENTRY_PATH } from '@/app/entryClassification.ts';
+import { RUNTIME_DOCUMENT_SELECTOR_KEYS } from '@/app/runtime/runtimeDocument.ts';
 
 export const WELCOME_PROGRESS_KEY = 'astrid:welcome-v1';
 /**
@@ -6,6 +7,8 @@ export const WELCOME_PROGRESS_KEY = 'astrid:welcome-v1';
  * `complete` another tab stored in between; nothing but `resetWelcomePhase` ever touches this key.
  */
 export const WELCOME_COMPLETE_KEY = 'astrid:welcome-complete-v1';
+/** Written by `resetWelcomePhase`: a person who reset onboarding is not a returning visitor because older keys remain. */
+const RESET_KEY = 'astrid:welcome-reset-v1';
 const SETUP_DESTINATION_KEY = 'astrid:welcome-setup-destination';
 const RUN_MODE_KEY = 'astrid:welcome-run-mode-v1';
 export type WelcomeRunMode = 'hosted' | 'local';
@@ -19,6 +22,7 @@ const LEGACY_KEYS = [
   'astrid:lastOpenedLocalProjectSlug',
 ] as const;
 let memoryPhase: WelcomePhase | null = null;
+let memoryReset = false;
 
 function recordCompletion(): void {
   memoryPhase = 'complete';
@@ -48,7 +52,8 @@ export function readWelcomePhase(localBuild = false): WelcomePhase | null {
     }
     if (value === 'tour' || value === 'choose' || value === 'connection' || value === 'local') return value;
     if (value !== null) return null;
-    const returning = LEGACY_KEYS.some(key => localStorage.getItem(key) !== null);
+    const returning = !memoryReset && localStorage.getItem(RESET_KEY) === null
+      && LEGACY_KEYS.some(key => localStorage.getItem(key) !== null);
     if (returning) {
       writeWelcomePhase('complete');
       return 'complete';
@@ -74,12 +79,17 @@ export function writeWelcomePhase(phase: WelcomePhase | null): void {
   } catch { /* This visit still progresses. */ }
 }
 
-/** Forget all progress, completion included. */
+/**
+ * Forget all progress, completion included. The older keys that once meant "returning" (`LEGACY_KEYS`) are left alone,
+ * since they belong to other state, but they no longer bring completion back: the reset is remembered.
+ */
 export function resetWelcomePhase(): void {
   memoryPhase = null;
+  memoryReset = true;
   try {
     localStorage.removeItem(WELCOME_PROGRESS_KEY);
     localStorage.removeItem(WELCOME_COMPLETE_KEY);
+    localStorage.setItem(RESET_KEY, '1');
   } catch { /* Nothing durable to forget. */ }
 }
 
@@ -106,11 +116,12 @@ export function rememberSetupDestination(url: URL): void {
   } catch { /* Session progress remains the fallback. */ }
 }
 
-const WORK_LINK_KEYS = ['project', 'timeline', 'localProject', 'localTimeline'] as const;
-
-/** A link to work (a project or timeline, or the tour's explicit Open editor): its destination always wins over onboarding. */
+/**
+ * A link to work (a Runtime document selector, canonical or legacy, or the tour's explicit Open editor): its destination
+ * always wins over onboarding.
+ */
 export function isWorkLink(url: URL): boolean {
-  return url.searchParams.get('entry') === 'editor' || WORK_LINK_KEYS.some(key => url.searchParams.has(key));
+  return url.searchParams.get('entry') === 'editor' || RUNTIME_DOCUMENT_SELECTOR_KEYS.some(key => url.searchParams.has(key));
 }
 
 /** Consume the one-shot destination a finished setup left on this history entry (see `rememberSetupDestination`). */
@@ -169,7 +180,9 @@ export function entryFor(url: URL, phase: WelcomePhase | null, localBuild = fals
 export function completeWelcome(selection?: {projectId: string; timelineId: string | null}): string {
   writeWelcomePhase('complete');
   const params = new URLSearchParams(window.location.search);
-  for (const key of ['connect', 'entry', ...WORK_LINK_KEYS]) params.delete(key);
+  // Every selector goes, legacy ones included: left behind, `runtimeProject` or `runtimeTimeline` would still select a
+  // different Runtime document than the one chosen here.
+  for (const key of ['connect', 'entry', ...RUNTIME_DOCUMENT_SELECTOR_KEYS]) params.delete(key);
   if (selection) {
     params.set('project', selection.projectId);
     if (selection.timelineId) params.set('timeline', selection.timelineId);

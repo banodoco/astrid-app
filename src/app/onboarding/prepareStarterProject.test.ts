@@ -161,11 +161,63 @@ describe('prepareStarterProject with existing projects', () => {
     expectNoWrites(workspace);
   });
 
+  it('never adopts its own unfinished project on a failed selection read, then honours the authoritative selection on retry', async () => {
+    const workspace = runtimeWorkspace([
+      starterProject('stale', 'intent-1', newer),
+      project('older', { created_at: '2026-10-10T00:00:00Z' }),
+      project('chosen', { created_at: '2026-10-05T00:00:00Z' }),
+    ]);
+    workspace.methods.currentWorkspaceProjectId.mockRejectedValueOnce(new Error('selection unavailable'));
+    // The stale project is the newest and holds the pending token, yet an unreadable selection promotes neither.
+    expect(await prepareStarterProject({ client: workspace.client, pendingIntentId: 'intent-1' }))
+      .toEqual({ projectId: 'older', timelineId: null });
+    expectNoWrites(workspace);
+
+    workspace.methods.currentWorkspaceProjectId.mockResolvedValueOnce('chosen');
+    expect(await prepareStarterProject({ client: workspace.client, pendingIntentId: 'intent-1' }))
+      .toEqual({ projectId: 'chosen', timelineId: null });
+    expectNoWrites(workspace);
+  });
+
+  it('fails the attempt instead of opening setup\'s own unfinished project when nothing else can be chosen', async () => {
+    const workspace = runtimeWorkspace([starterProject('stale', 'intent-1')]);
+    workspace.methods.currentWorkspaceProjectId.mockRejectedValueOnce(new Error('selection unavailable'));
+    await expect(prepareStarterProject({ client: workspace.client, pendingIntentId: 'intent-1' })).rejects.toThrow('could not tell which project is open');
+    expectNoWrites(workspace);
+    // The Runtime answering "no selection" is an answer, and finishes it.
+    workspace.methods.currentWorkspaceProjectId.mockResolvedValueOnce(null);
+    expect((await ready({ client: workspace.client, pendingIntentId: 'intent-1' })).projectId).toBe('stale');
+  });
+
   it('does not replace existing work when its timeline discovery fails', async () => {
     const workspace = runtimeWorkspace([project('existing')]);
     workspace.methods.listTimelines.mockRejectedValue(new Error('timeline read failed'));
     await expect(prepareStarterProject({ client: workspace.client })).rejects.toThrow('timeline read failed');
     expectNoWrites(workspace);
+  });
+});
+
+describe('prepareStarterProject when only rediscovering', () => {
+  it('reports an empty workspace without creating anything', async () => {
+    const workspace = runtimeWorkspace();
+    expect(await prepareStarterProject({ client: workspace.client, binding: BINDING, rediscoveryOnly: true }))
+      .toEqual({ emptyWorkspace: true });
+    expectNoWrites(workspace);
+  });
+
+  it('still recovers a project that was committed before the connection was lost', async () => {
+    const workspace = runtimeWorkspace([starterProject('mine', 'intent-1')]);
+    const result = await ready({ client: workspace.client, binding: BINDING, rediscoveryOnly: true, pendingIntentId: 'intent-1' });
+    expect(result.projectId).toBe('mine');
+    expect(result.timelineId).toBeTruthy();
+    expect(workspace.methods.createProject).not.toHaveBeenCalled();
+  });
+
+  it('creates on the person\'s explicit request even then', async () => {
+    const workspace = runtimeWorkspace();
+    const result = await ready({ client: workspace.client, binding: BINDING, rediscoveryOnly: true, createIntentId: 'asked-1' });
+    expect(result.projectId).toBe('project-1');
+    expect(workspace.methods.createProject).toHaveBeenCalledOnce();
   });
 });
 

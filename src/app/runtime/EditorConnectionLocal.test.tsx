@@ -13,6 +13,9 @@ import {
 } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { RUNTIME_SCHEMA_DIGEST } from '@/integrations/runtime/contract-metadata.ts';
 import { LOCAL_WORKSPACE_ENTRY_META_NAME } from '@/app/localWorkspaceWitness.ts';
+import { LOCAL_WORKSPACE_ORIGIN_HEADER } from '@/integrations/runtime/workspaceRuntimeConfig.ts';
+import { isRecoveryCardShowing, useOnRecoveryCardCleared, useRecoveryCardShowing } from '@/integrations/runtime/recoveryCard.ts';
+import { RuntimeConnectorRecoveryBanner } from '@/shared/components/RuntimeConnection/RuntimeConnectorRecoveryBanner.tsx';
 import { EditorConnectionPanel, RuntimeDocumentBoundary } from './RuntimeDocumentBoundary.tsx';
 
 afterEach(() => {
@@ -58,6 +61,8 @@ interface FakeLocalWorkspace {
   readonly declared: { actorId: string; realmId: string; runtimeInstanceId: string };
   /** What the Runtime answers, switchable between readings. */
   readonly served: { config: boolean; health: boolean; schemaDigest: string; realmId: string; instanceId: string };
+  /** The identity the editor's clients bound to when the page booted: what the launcher declared then. */
+  readonly pageIdentity: () => Promise<{ actorId: string; realmId: string; runtimeInstanceId: string } | undefined>;
   readonly fetchImpl: typeof fetch;
 }
 
@@ -66,13 +71,16 @@ function fakeLocalWorkspace(): FakeLocalWorkspace {
   const calls: string[] = [];
   const declared = { actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' };
   const served = { config: true, health: true, schemaDigest: RUNTIME_SCHEMA_DIGEST, realmId: 'realm-a', instanceId: 'instance-1' };
-  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const booted = { ...declared };
+  const json = (body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json', ...headers } });
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
     if (url.endsWith('/runtime-config/v1/workspace.json')) {
       return served.config
-        ? json({ schemaVersion: 1, ...declared, endpoint: 'http://127.0.0.1:17340' })
+        ? json({ schemaVersion: 1, ...declared, endpoint: 'http://127.0.0.1:17340' },
+          { [LOCAL_WORKSPACE_ORIGIN_HEADER]: window.location.origin })
         : new Response(null, { status: 404 });
     }
     if (url.endsWith('/v1/health')) {
@@ -83,7 +91,7 @@ function fakeLocalWorkspace(): FakeLocalWorkspace {
     if (url.endsWith('/v1/realm')) return json({ realm_id: served.realmId, display_name: 'Local workspace' });
     throw new Error(`unexpected request ${url}${init?.mode ?? ''}`);
   }) as unknown as typeof fetch;
-  return { calls, declared, served, fetchImpl };
+  return { calls, declared, served, pageIdentity: async () => booted, fetchImpl };
 }
 
 interface Observation {
@@ -100,7 +108,8 @@ function observe(): Observation {
 function Watch({ observed }: { readonly observed: Observation }) {
   const connection = useRuntimeConnection();
   useEffect(() => { observed.value = connection; });
-  useEffect(() => connection.subscribeGateLoss((reason) => {
+  const { subscribeGateLoss } = connection;
+  useEffect(() => subscribeGateLoss((reason) => {
     const editor = document.querySelector('[data-testid="editor"]');
     observed.losses.push(reason);
     observed.atFire.push({
@@ -108,7 +117,7 @@ function Watch({ observed }: { readonly observed: Observation }) {
       connected: observed.value?.isConnected === true,
       inert: editor !== null && editor.closest('[inert]') !== null,
     });
-  }), [connection]);
+  }), [subscribeGateLoss]);
   return null;
 }
 
@@ -125,7 +134,7 @@ function Editor() {
 function renderEditor(workspace: FakeLocalWorkspace, observed: Observation) {
   return render(
     <MemoryRouter initialEntries={['/tools/video-editor']}>
-      <RuntimeConnectionProvider fetchImpl={workspace.fetchImpl} pollIntervalMs={20}>
+      <RuntimeConnectionProvider fetchImpl={workspace.fetchImpl} pageIdentity={workspace.pageIdentity} pollIntervalMs={20}>
         <RuntimeDocumentBoundary>
           <Editor />
           <Watch observed={observed} />
@@ -335,5 +344,100 @@ describe('editor gate: a declared local workspace', () => {
     workspace.served.schemaDigest = RUNTIME_SCHEMA_DIGEST;
     await waitFor(() => expect(observed.value?.isConnected).toBe(true));
     expect(observed.losses).toEqual(['incompatible']);
+  });
+});
+
+let refetches = 0;
+let retried = 0;
+
+/**
+ * The timeline shell's own contract with the recovery signal (`TimelineEditorShellCore`): a failed refetch keeps the
+ * loaded timeline on screen while the connection card is up, and the failed read is retried when the card clears.
+ */
+function TimelineShell() {
+  const recoveryShowing = useRecoveryCardShowing();
+  const [loadError, setLoadError] = useState<Error | null>(null);
+  useOnRecoveryCardCleared(() => {
+    if (loadError) {
+      retried += 1;
+      setLoadError(null);
+    }
+  });
+  return (
+    <div data-testid="editor">
+      <div data-testid="timeline">loaded timeline</div>
+      <button type="button" onClick={() => { refetches += 1; setLoadError(new Error('bridge unreachable')); }}>Refetch</button>
+      {loadError && !recoveryShowing ? <div data-testid="timeline-load-error">Unable to load this timeline</div> : null}
+      {loadError ? <RuntimeConnectorRecoveryBanner error={loadError} onRetry={() => undefined} /> : null}
+    </div>
+  );
+}
+
+function renderTimeline(workspace: FakeLocalWorkspace) {
+  return render(
+    <MemoryRouter initialEntries={['/tools/video-editor']}>
+      <RuntimeConnectionProvider fetchImpl={workspace.fetchImpl} pageIdentity={workspace.pageIdentity} pollIntervalMs={20}>
+        <RuntimeDocumentBoundary><TimelineShell /></RuntimeDocumentBoundary>
+      </RuntimeConnectionProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('editor gate: a local outage owns the recovery signal', () => {
+  beforeEach(() => {
+    refetches = 0;
+    retried = 0;
+  });
+
+  it('keeps the loaded timeline and its own banner quiet through an outage that spans a refetch, then retries on the same binding', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    vi.stubGlobal('fetch', workspace.fetchImpl);
+    renderTimeline(workspace);
+
+    await waitFor(() => expect(screen.getByTestId('timeline')).toBeInTheDocument());
+    await panelLeft();
+    expect(isRecoveryCardShowing()).toBe(false);
+
+    workspace.served.health = false;
+    await waitFor(() => expect(isRecoveryCardShowing()).toBe(true));
+    expect(await screen.findByRole('button', { name: 'Retry connection' })).toBeInTheDocument();
+
+    // The refetch that fails during the outage: the person sees the connection panel, not a second error or dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'Refetch' }));
+    await quiet(30);
+    expect(refetches).toBe(1);
+    expect(screen.getByTestId('timeline')).toBeInTheDocument();
+    expect(screen.queryByTestId('timeline-load-error')).toBeNull();
+    expect(screen.queryByTestId('runtime-connector-alert')).toBeNull();
+    expect(retried).toBe(0);
+
+    workspace.served.health = true;
+    await waitFor(() => expect(isRecoveryCardShowing()).toBe(false));
+    expect(retried).toBe(1);
+    expect(screen.getByTestId('timeline')).toBeInTheDocument();
+    await panelLeft();
+  });
+
+  it('stays quiet behind an identity fence, which only a reload clears, and never retries onto the other workspace', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    vi.stubGlobal('fetch', workspace.fetchImpl);
+    renderTimeline(workspace);
+
+    await waitFor(() => expect(screen.getByTestId('timeline')).toBeInTheDocument());
+    await panelLeft();
+    workspace.declared.runtimeInstanceId = 'instance-2';
+    workspace.served.instanceId = 'instance-2';
+    await waitFor(() => expect(isRecoveryCardShowing()).toBe(true));
+    expect(await screen.findByRole('heading', { name: 'Astrid restarted' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refetch' }));
+    await quiet(120);
+    expect(isRecoveryCardShowing()).toBe(true);
+    expect(screen.getByTestId('timeline')).toBeInTheDocument();
+    expect(screen.queryByTestId('timeline-load-error')).toBeNull();
+    expect(screen.queryByTestId('runtime-connector-alert')).toBeNull();
+    expect(retried).toBe(0);
   });
 });

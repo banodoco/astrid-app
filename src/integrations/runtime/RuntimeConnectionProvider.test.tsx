@@ -14,6 +14,7 @@ import {
   type RuntimeGateLoss,
 } from './RuntimeConnectionProvider.tsx';
 import { LOCAL_WORKSPACE_ENTRY_META_NAME } from '@/app/localWorkspaceWitness.ts';
+import { LOCAL_WORKSPACE_ORIGIN_HEADER } from './workspaceRuntimeConfig.ts';
 import type { PermissionsLike } from './localNetworkPermission.ts';
 import { autoConnectRequested, requestAutoConnect } from './autoConnectRequest.ts';
 import { RuntimeConnectionPanel } from '@/shared/components/RuntimeConnection/RuntimeConnectionPanel.tsx';
@@ -1934,6 +1935,36 @@ describe('permission transitions, before and after a connection', () => {
     await waitFor(() => expect(status()).toBe('connected'));
   });
 
+  it.each(['denied', 'prompt'] as const)('reports a permission revoked to %s inside the browser event, before any state renders', async (to) => {
+    const gateway = fakeGateway();
+    const permission = fakePermissions('granted');
+    renderProvider(gateway, permission.permissions, { pollIntervalMs: 600_000 });
+    await waitFor(() => expect(status()).toBe('connected'));
+    const heard: { reason: RuntimeGateLoss; connected: boolean }[] = [];
+    latest.subscribeGateLoss((reason) => heard.push({ reason, connected: latest.isConnected }));
+    const cardOutOfDate = latest;
+
+    // Outside `act`: the event handler runs to its end with nothing rendered yet.
+    permission.change(to);
+    expect(heard).toEqual([{ reason: 'permission', connected: true }]);
+    expect(latest).toBe(cardOutOfDate);
+
+    await waitFor(() => expect(latest.isConnected).toBe(false));
+    expect(heard).toHaveLength(1);
+    // A subscriber that arrives only now (its effect ran after the event) is told at once.
+    const late = vi.fn();
+    latest.subscribeGateLoss(late)();
+    expect(late).toHaveBeenCalledExactlyOnceWith('permission');
+
+    // Granting again probes afresh and clears the standing loss.
+    permission.change('granted');
+    await waitFor(() => expect(latest.isConnected).toBe(true));
+    const afterGrant = vi.fn();
+    latest.subscribeGateLoss(afterGrant)();
+    expect(afterGrant).not.toHaveBeenCalled();
+    expect(heard).toHaveLength(1);
+  });
+
   it('confirmPermission re-reads the browser, and says no while it is not granted', async () => {
     const gateway = fakeGateway();
     const permission = fakePermissions('granted');
@@ -2003,8 +2034,13 @@ interface FakeLocalWorkspace {
   readonly calls: string[];
   /** The launcher's config: the identity it declares. */
   readonly declared: { actorId: string; realmId: string; runtimeInstanceId: string };
-  /** What the Runtime answers, switchable between readings. */
-  readonly served: { config: boolean; health: boolean; schemaDigest: string; realmId: string; instanceId: string };
+  /** What the Runtime answers, switchable between readings. `attestation` is the launcher's origin proof on the config answer. */
+  readonly served: {
+    config: boolean; health: boolean; schemaDigest: string; realmId: string; instanceId: string;
+    healthStatus: string; attestation: string | null;
+  };
+  /** The identity the editor's clients bound to when the page booted: what the launcher declared then. */
+  readonly pageIdentity: () => Promise<{ actorId: string; realmId: string; runtimeInstanceId: string } | undefined>;
   readonly fetchImpl: typeof fetch;
 }
 
@@ -2012,24 +2048,30 @@ interface FakeLocalWorkspace {
 function fakeLocalWorkspace(): FakeLocalWorkspace {
   const calls: string[] = [];
   const declared = { actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' };
-  const served = { config: true, health: true, schemaDigest: RUNTIME_SCHEMA_DIGEST, realmId: 'realm-a', instanceId: 'instance-1' };
-  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const served = {
+    config: true, health: true, schemaDigest: RUNTIME_SCHEMA_DIGEST, realmId: 'realm-a', instanceId: 'instance-1',
+    healthStatus: 'ok', attestation: window.location.origin as string | null,
+  };
+  const booted = { ...declared };
+  const json = (body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json', ...headers } });
   const fetchImpl = (async (input: RequestInfo | URL) => {
     const url = String(input);
     calls.push(url);
     if (url.endsWith('/runtime-config/v1/workspace.json')) {
       return served.config
-        ? json({ schemaVersion: 1, ...declared, endpoint: 'http://127.0.0.1:17340' })
+        ? json({ schemaVersion: 1, ...declared, endpoint: 'http://127.0.0.1:17340' },
+          served.attestation === null ? {} : { [LOCAL_WORKSPACE_ORIGIN_HEADER]: served.attestation })
         : new Response(null, { status: 404 });
     }
     if (url.endsWith('/v1/health')) {
       if (!served.health) throw new TypeError('Failed to fetch');
-      return json({ status: 'ok', protocol: 'workspace.v1', schema_digest: served.schemaDigest, runtime_instance_id: served.instanceId });
+      return json({ status: served.healthStatus, protocol: 'workspace.v1', schema_digest: served.schemaDigest, runtime_instance_id: served.instanceId });
     }
     if (url.endsWith('/v1/realm')) return json({ realm_id: served.realmId, display_name: 'Local workspace' });
     throw new Error(`unexpected request ${url}`);
   }) as unknown as typeof fetch;
-  return { calls, declared, served, fetchImpl };
+  return { calls, declared, served, pageIdentity: async () => booted, fetchImpl };
 }
 
 describe('local workspace gate', () => {
@@ -2054,7 +2096,7 @@ describe('local workspace gate', () => {
 
   function renderLocal(workspace: FakeLocalWorkspace, children?: React.ReactNode) {
     return render(
-      <RuntimeConnectionProvider fetchImpl={workspace.fetchImpl} pollIntervalMs={10}>
+      <RuntimeConnectionProvider fetchImpl={workspace.fetchImpl} pageIdentity={workspace.pageIdentity} pollIntervalMs={10}>
         <LocalProbe />
         <RuntimeConnectionGate panel={(connection) => <p data-testid="panel">{connection.state.status}</p>}>
           <div data-testid="app" />
@@ -2212,5 +2254,118 @@ describe('local workspace gate', () => {
     workspace.served.health = false;
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(reported).toEqual([]);
+  });
+
+  it.each([
+    ['carries no origin attestation', null],
+    ['is attested for another origin', 'http://127.0.0.1:9999'],
+  ] as const)('never connects while the launcher config %s', async (_name, attestation) => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    workspace.served.attestation = attestation;
+    renderLocal(workspace);
+
+    await waitFor(() => expect(status()).toBe('not_running'));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(latest.isConnected).toBe(false);
+    expect(latest.binding).toBeNull();
+    expect(latest.isAuthenticated).toBe(false);
+    expect(screen.queryByTestId('app')).toBeNull();
+
+    // The launcher's attestation appears: the same page connects by itself.
+    workspace.served.attestation = window.location.origin;
+    await waitFor(() => expect(status()).toBe('connected'));
+    expect(latest.binding).toEqual({ actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' });
+  });
+
+  it('drops a connection whose config loses its attestation, and resumes when it is back', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    renderLocal(workspace);
+
+    await waitFor(() => expect(status()).toBe('connected'));
+    workspace.served.attestation = null;
+    await waitFor(() => expect(reported).toEqual(['unavailable']));
+    expect(latest.isConnected).toBe(false);
+    workspace.served.attestation = window.location.origin;
+    await waitFor(() => expect(status()).toBe('connected'));
+  });
+
+  it('treats a Runtime that answers HTTP 200 "degraded" as unavailable, never as a connection, and recovers when it is ok', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    workspace.served.healthStatus = 'degraded';
+    renderLocal(workspace);
+
+    await waitFor(() => expect(status()).toBe('not_running'));
+    expect(latest.isConnected).toBe(false);
+    expect(latest.binding).toBeNull();
+
+    workspace.served.healthStatus = 'ok';
+    await waitFor(() => expect(status()).toBe('connected'));
+    // A connected Runtime that turns degraded is an outage of the accepted binding, and the same binding resumes.
+    workspace.served.healthStatus = 'degraded';
+    await waitFor(() => expect(reported).toEqual(['unavailable']));
+    expect(latest.isConnected).toBe(false);
+    workspace.served.healthStatus = 'ok';
+    await waitFor(() => expect(status()).toBe('connected'));
+    expect(latest.binding).toEqual({ actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' });
+  });
+
+  it('keeps the session authenticated through an outage and an identity fence, while the connection itself is gone', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    renderLocal(workspace);
+
+    await waitFor(() => expect(status()).toBe('connected'));
+    expect(latest.isAuthenticated).toBe(true);
+    workspace.served.health = false;
+    await waitFor(() => expect(latest.isConnected).toBe(false));
+    expect(latest.isAuthenticated).toBe(true);
+
+    workspace.served.health = true;
+    await waitFor(() => expect(latest.isConnected).toBe(true));
+    workspace.declared.actorId = 'actor-b';
+    await waitFor(() => expect(latest.gateLoss).toBe('actor-changed'));
+    expect(latest.isConnected).toBe(false);
+    expect(latest.isAuthenticated).toBe(true);
+  });
+
+  it('hands a subscriber that arrives after the loss the standing loss at once, and nothing once it has recovered', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    renderLocal(workspace);
+
+    await waitFor(() => expect(status()).toBe('connected'));
+    workspace.served.health = false;
+    await waitFor(() => expect(latest.gateLoss).toBe('unavailable'));
+    const late = vi.fn();
+    const stop = latest.subscribeGateLoss(late);
+    expect(late).toHaveBeenCalledExactlyOnceWith('unavailable');
+    stop();
+
+    workspace.served.health = true;
+    await waitFor(() => expect(latest.isConnected).toBe(true));
+    const afterRecovery = vi.fn();
+    latest.subscribeGateLoss(afterRecovery)();
+    expect(afterRecovery).not.toHaveBeenCalled();
+  });
+
+  it('fences a page whose boot identity is not the one the launcher now declares, and never adopts the declaration', async () => {
+    declareLocalWorkspace();
+    const workspace = fakeLocalWorkspace();
+    // The editor's clients bound to instance-1 at boot; the launcher has since moved to another instance.
+    workspace.declared.runtimeInstanceId = 'instance-2';
+    workspace.served.instanceId = 'instance-2';
+    renderLocal(workspace);
+
+    await waitFor(() => expect(latest.gateLoss).toBe('instance-changed'));
+    expect(latest.isConnected).toBe(false);
+    expect(latest.binding).toEqual({ actorId: 'actor-a', realmId: 'realm-a', runtimeInstanceId: 'instance-1' });
+    expect(status()).toBe('restart');
+    expect(screen.queryByTestId('app')).toBeNull();
+    const reads = workspace.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(workspace.calls.length).toBe(reads);
   });
 });

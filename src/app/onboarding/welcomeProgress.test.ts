@@ -183,6 +183,51 @@ describe('welcome entry', () => {
     expect(fresh.readWelcomePhase()).toBeNull();
   });
 
+  it('does not read the legacy connected-before marker as completion again after an explicit reset, and leaves the marker alone', async () => {
+    localStorage.setItem('astrid.runtime.connectedBefore', '1');
+    const progress = await import('./welcomeProgress');
+    expect(progress.readWelcomePhase()).toBe('complete');
+
+    progress.resetWelcomePhase();
+    expect(progress.readWelcomePhase()).toBeNull();
+    // The hosted gate's own connection memory is not onboarding progress and survives the reset.
+    expect(localStorage.getItem('astrid.runtime.connectedBefore')).toBe('1');
+    // A later page load in the same browser still starts the tour.
+    vi.resetModules();
+    const reload = await import('./welcomeProgress');
+    expect(reload.readWelcomePhase()).toBeNull();
+    reload.writeWelcomePhase('tour');
+    expect(reload.readWelcomePhase()).toBe('tour');
+  });
+
+  it('keeps an explicit reset in force for the visit when storage cannot record it', async () => {
+    localStorage.setItem('astrid.runtime.connectedBefore', '1');
+    const progress = await import('./welcomeProgress');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    progress.resetWelcomePhase();
+    expect(progress.readWelcomePhase()).toBeNull();
+  });
+
+  it.each([
+    '/tools/video-editor?runtime=1&runtimeProject=p&runtimeTimeline=t',
+    '/tools/video-editor?runtimeProject=p',
+    '/tools/video-editor?runtimeTimeline=t',
+  ])('treats the legacy Runtime selector link %s as a work link', async path => {
+    const { isWorkLink, entryFor } = await import('./welcomeProgress');
+    const url = new URL(path, 'https://astrid.haus');
+    expect(isWorkLink(url)).toBe(true);
+    expect(entryFor(url, 'tour')).toBe('editor');
+    expect(localStorage.getItem('astrid:welcome-v1')).toBe('complete');
+  });
+
+  it('replaces a legacy Runtime selection instead of leaving it to select another document', async () => {
+    const { completeWelcome } = await import('./welcomeProgress');
+    window.history.replaceState(null, '', '/tools/video-editor?connect=1&runtime=1&runtimeProject=other&runtimeTimeline=other-t&source=a');
+
+    const selected = new URL(completeWelcome({ projectId: 'p', timelineId: null }), window.location.origin);
+    expect([...selected.searchParams]).toEqual([['source', 'a'], ['project', 'p']]);
+  });
+
   it('keeps unrelated parameters and the hash, consumes connect and replaces other document selectors', async () => {
     const { completeWelcome } = await import('./welcomeProgress');
     window.history.replaceState(null, '', '/tools/video-editor?connect=1&source=a&project=old&timeline=old&entry=editor&localProject=x&localTimeline=y&source=b&settings=updates#frame-20');

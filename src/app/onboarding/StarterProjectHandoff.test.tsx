@@ -257,6 +257,36 @@ describe('StarterProjectHandoff against one Runtime', () => {
     expect(token()).toBeNull();
   });
 
+  it('never gives an empty workspace its first project on reconnecting; only the person asking does', async () => {
+    const workspace = runtimeWorkspace();
+    useRuntime(workspace);
+    const discover = workspace.methods.listProjects.getMockImplementation()!;
+    // The connection drops while the first attempt is still discovering, before it has created anything.
+    workspace.methods.listProjects.mockImplementationOnce(async () => {
+      const rows = await discover();
+      gate.lose();
+      return rows;
+    });
+    const ready = vi.fn();
+    const view = render(<StarterProjectHandoff onReady={ready} />);
+    await waitFor(() => expect(gate.isConnected).toBe(false));
+    view.rerender(<StarterProjectHandoff onReady={ready} />);
+    expect(workspace.methods.createProject).not.toHaveBeenCalled();
+
+    gate.isConnected = true;
+    view.rerender(<StarterProjectHandoff onReady={ready} />);
+    const create = await screen.findByRole('button', { name: 'Create a new project' });
+    expect(screen.getByRole('status')).toHaveTextContent('nothing was created');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(workspace.methods.createProject).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
+
+    fireEvent.click(create);
+    await waitFor(() => expect(ready).toHaveBeenCalledExactlyOnceWith({ projectId: 'project-1', timelineId: expect.any(String) }));
+    expect(workspace.methods.createProject).toHaveBeenCalledOnce();
+    expect(workspace.projects).toHaveLength(1);
+  });
+
   it('opens the newer Runtime selection after an interrupted create, dropping the stale token', async () => {
     const workspace = runtimeWorkspace([starterProject('interrupted', 'intent-1'), project('opened-elsewhere')], 'opened-elsewhere');
     useRuntime(workspace);

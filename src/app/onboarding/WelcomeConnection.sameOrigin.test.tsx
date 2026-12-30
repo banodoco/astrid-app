@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RUNTIME_SCHEMA_DIGEST } from '@/integrations/runtime/contract-metadata.ts';
 import { LOCAL_WORKSPACE_ENTRY_META_NAME } from '@/app/localWorkspaceWitness.ts';
+import { LOCAL_WORKSPACE_ORIGIN_HEADER } from '@/integrations/runtime/workspaceRuntimeConfig.ts';
 import WelcomeConnection from './WelcomeConnection.tsx';
 
 const mocks = vi.hoisted(() => ({
@@ -138,12 +139,15 @@ describe('same-origin WelcomeConnection', () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/runtime-config/v1/workspace.json')) {
-        return json({
+        return new Response(JSON.stringify({
           schemaVersion: 1,
           actorId: 'actor-local',
           realmId: 'realm-local-test',
           runtimeInstanceId: 'instance-1',
           endpoint: 'http://127.0.0.1:17340',
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', [LOCAL_WORKSPACE_ORIGIN_HEADER]: window.location.origin },
         });
       }
       if (url.endsWith('/v1/health')) {

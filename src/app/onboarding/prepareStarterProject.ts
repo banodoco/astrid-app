@@ -9,8 +9,11 @@ export interface StarterProjectSelection {
   timelineId: string | null;
 }
 
-/** A project to open, or a workspace whose every project is archived: only the person can decide what happens then. */
-export type StarterProjectOutcome = StarterProjectSelection | { archivedProjects: Project[] };
+/**
+ * A project to open, a workspace whose every project is archived, or an empty workspace found again after the
+ * connection was lost: only the person can decide what happens in the last two.
+ */
+export type StarterProjectOutcome = StarterProjectSelection | { archivedProjects: Project[] } | { emptyWorkspace: true };
 
 export const STARTER_PROJECT_INTENT_METADATA = 'astrid_onboarding_intent';
 export const STARTER_INTENT_PATTERN = /^[a-zA-Z0-9-]{1,80}$/;
@@ -62,21 +65,31 @@ async function readTimelines(client: AstridRuntimeClient, projectId: string): Pr
  * - its selected project is resumed before any pending intent is consulted;
  * - a pending intent only finishes the project setup itself left without a timeline;
  * - a project is created only in a workspace with no project at all, or on the person's explicit `createIntentId`;
- * - a workspace of archived projects is reported, never written to.
+ * - a workspace of archived projects is reported, never written to;
+ * - a workspace found empty by `rediscoveryOnly` is reported, never written to.
  */
 export async function prepareStarterProject({
   pendingIntentId,
   createIntentId,
+  rediscoveryOnly = false,
   binding,
   signal,
   onMutate,
-  client = new AstridRuntimeClient({ signal }),
+  client = new AstridRuntimeClient({ signal, ...(binding ? { expectedIdentity: binding } : {}) }),
 }: {
   /** Left by an attempt whose outcome is unknown. */
   pendingIntentId?: string;
   /** The person asked for a new project. */
   createIntentId?: string;
-  /** The identity the gate accepted; read from the client's own session when the gate declares none. */
+  /**
+   * The first-workspace authorization is spent: this attempt only looks again (after a lost connection). Whatever it
+   * finds it opens, but an empty workspace is reported instead of getting its first project automatically.
+   */
+  rediscoveryOnly?: boolean;
+  /**
+   * The identity the gate accepted. It is the client's expected identity, so a Runtime that is no longer that one is
+   * refused before anything is read or written; read from the client's own session only when the gate declares none.
+   */
   binding?: RuntimeBinding | null;
   signal?: AbortSignal;
   /** Called with the intent about to be written, so the caller can keep it until the outcome is known. */
@@ -112,17 +125,26 @@ export async function prepareStarterProject({
     project = active.find(item => intentOf(item) === createIntentId)
       ?? await create(createIntentId, 'New project', 'new-project');
   } else if (!discovered.length) {
+    if (rediscoveryOnly) return { emptyWorkspace: true };
     project = await create(await workspaceIntent(), 'My first project', 'my-first-project');
   } else if (!active.length) {
     return { archivedProjects: discovered };
   } else {
-    // A failing selection read never blocks setup; the newest project is the fallback.
-    const openProjectId = await client.currentWorkspaceProjectId().catch(() => null);
+    // An authoritative absent selection (the Runtime says none is open) is an answer; a failed read is not one. A failed
+    // read never blocks setup, but it never lets setup's own unfinished project be adopted or opened either: nothing
+    // says it is still the project the person had open.
+    let openProjectId: string | null = null;
+    let selectionUnknown = false;
+    try {
+      openProjectId = await client.currentWorkspaceProjectId();
+    } catch {
+      selectionUnknown = true;
+    }
     signal?.throwIfAborted();
     const selected = active.find(item => item.project_id === openProjectId);
+    const isUnfinishedStarter = (item: Project) => Boolean(intentOf(item)) && !item.metadata.default_timeline_id;
     // Setup's own projects that never got as far as a timeline; a selection elsewhere supersedes them.
-    const unfinished = (selected ? [selected] : active)
-      .filter(item => intentOf(item) && !item.metadata.default_timeline_id);
+    const unfinished = selectionUnknown ? [] : (selected ? [selected] : active).filter(isUnfinishedStarter);
     let own = unfinished.find(item => intentOf(item) === pendingIntentId);
     if (!own && unfinished.length) {
       const first = await workspaceIntent();
@@ -130,7 +152,9 @@ export async function prepareStarterProject({
       own = unfinished.find(item => intentOf(item) === first);
     }
     if (!own) {
-      const resumed = selected ?? newestProject(active);
+      const fallback = selectionUnknown ? active.filter(item => !isUnfinishedStarter(item)) : active;
+      if (!fallback.length) throw new Error('Runtime could not tell which project is open. Retry to refresh the workspace.');
+      const resumed = selected ?? newestProject(fallback);
       const timelines = await readTimelines(client, resumed.project_id);
       signal?.throwIfAborted();
       // Existing projects are kept; the editor creates a first timeline when one is missing.

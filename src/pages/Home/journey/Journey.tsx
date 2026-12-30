@@ -77,7 +77,7 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
             aria-label={page === 1 ? 'Previous chapter' : 'Previous chapter · ' + stops[page - 2]}
             {...back}
           >
-            <ArrowUp size={20} />
+            <span className="j-arrow-face"><ArrowUp size={20} /></span>
           </a>
           <a
             ref={next}
@@ -85,7 +85,7 @@ function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void })
             aria-label={'Next chapter · ' + stops[page]}
             {...forward}
           >
-            <ArrowDown size={20} />
+            <span className="j-arrow-face"><ArrowDown size={20} /></span>
           </a>
         </nav>
       </div>

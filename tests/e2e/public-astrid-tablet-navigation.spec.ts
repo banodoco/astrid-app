@@ -30,25 +30,27 @@ test('a swipe into Vision releases the sheet and a quick reversal keeps both arr
 
   // Hold the sheet mid-exit so the reversal always interrupts the
   // animation, even if a slow browser cannot deliver a second swipe in time.
-  await page.locator('.j-page-range.j-pocket').evaluate((pin) => {
-    pin.addEventListener('animationstart', (event) => {
-      if (event.target !== pin) return;
-      for (const node of [pin, document.querySelector('#extend .j-page-range')!]) {
-        for (const animation of node.getAnimations()) {
-          animation.pause();
-          animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
-        }
+  await site.evaluate((root) => {
+    const observer = new MutationObserver(() => {
+      if (root.getAttribute('data-journey') !== '5') return;
+      observer.disconnect();
+      for (const animation of root.getAnimations({ subtree: true })) {
+        if (animation.id !== 'vision-turn') continue;
+        animation.pause();
+        animation.currentTime = Number(animation.effect!.getTiming().duration) * 0.18;
       }
     });
+    observer.observe(root, { attributeFilter: ['data-journey'] });
   });
   const start = await page.evaluate(() => history.length);
   await drag(down.x, [down.y, down.y - 42, down.y - 118]);
   await anchor('vision');
   await expect.poll(() => page.locator('.j-page-links').evaluate((links) => {
-    const box = links.getBoundingClientRect();
+    const pin = document.querySelector('.j-messenger-pin')!.getBoundingClientRect();
     const rule = links.querySelector('.j-page-rule')!.getBoundingClientRect();
     const copy = document.querySelector('#extend .j-note')!.getBoundingClientRect();
-    return rule.top < innerHeight && rule.top > box.top + 10 && Math.abs(copy.top - rule.top) < 2;
+    return rule.top > 0 && pin.bottom < innerHeight - 120 && Math.abs(copy.top - rule.top) < 2
+      && Math.abs(copy.bottom - pin.bottom) < 2;
   })).toBe(true);
   await drag(128, [220, 240, 257]);
   // Use the pre-swipe coordinates. A locator would wait for movement to
@@ -65,6 +67,7 @@ test('a swipe into Vision releases the sheet and a quick reversal keeps both arr
   // Swiping on a Vision link should turn the chapter without following it.
   await drag(128, [257, 237, 220]);
   await anchor('vision');
+  await expect(page.getByRole('link', { name: /Read the full vision/ })).toBeInViewport();
   const cta = await center(/Read the full vision/);
   await drag(cta.x, [cta.y, cta.y + 20, cta.y + 37]);
   await page.touchscreen.tap(landscapeUp.x, landscapeUp.y);

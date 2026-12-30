@@ -20,6 +20,7 @@ import {
 import { setJourneySky } from './journeySky';
 import { createChapterPull } from './chapterPull';
 import { listenForChapterSwipes } from './chapterSwipe';
+import { createVisionTurn } from './visionTurn';
 import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
 
 type Jump = {
@@ -30,6 +31,7 @@ type Jump = {
 };
 type Landing = Jump & {
   section: Section;
+  turnStart?: number;
   smooth: boolean;
   stillFrames: number;
   observedY?: number;
@@ -162,6 +164,9 @@ export function useJourneyDirector(
     let snap = false;
     let desktopStops: (number | undefined)[] = [];
     const finale = sections[3];
+    const turn = !reduced && typeof root.current.animate === 'function'
+      ? createVisionTurn(root.current, finale)
+      : undefined;
     const playhead = root.current.querySelector<HTMLElement>('.j-page-rule i');
     let lastRead: number | undefined;
     let lookingUp = finale.hasAttribute('data-peak');
@@ -201,6 +206,7 @@ export function useJourneyDirector(
         return;
       }
       const resized = tops.length > 0 && viewportChanged();
+      if (resized && width !== window.innerWidth) turn?.clear();
       // The toolbar can resize the viewport and replay the old snap after
       // several quiet paints. Re-measure the requested chapter on that
       // event, without polling a settled page or extending its deadline.
@@ -422,9 +428,10 @@ export function useJourneyDirector(
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current !== 5 && next === 1;
       const returnFocus = next === 1 && page.querySelector('.j-messenger:focus-within');
-      // Only a chapter command jumps over the paper. With native scrolling
-      // the sticky sheet is already travelling with the page.
-      page.toggleAttribute('data-sheet-exit', phone && !reduced && next === 5 && directed?.pressed === EXTEND);
+      // Native scrolling already carries the sticky layers away. Only
+      // compensate for an instant jump between the two adjacent scenes.
+      if (directed?.turnStart !== undefined && phone) turn?.land(directed.turnStart);
+      else turn?.clear();
       page.dataset.journeyFrom = String(current.current);
       page.dataset.journeyDirection = next < current.current ? 'up' : 'down';
       const turnPage = sharesLayer(current.current, next);
@@ -641,8 +648,12 @@ export function useJourneyDirector(
       const now = performance.now();
       const interruptedSnap = landing?.interruptedSnap || (confirmed && now < confirmed.deadline);
       confirmed = undefined;
+      const turnStart = sharesLayer(current.current, section) && isStackedLayout()
+        ? turn?.capture(current.current, !!options.pressed)
+        : undefined;
       landing = {
         ...options,
+        turnStart,
         section,
         smooth,
         interruptedSnap,
@@ -761,7 +772,7 @@ export function useJourneyDirector(
       // Previous even below the anchor or during a toolbar resize.
       const box = finale.getBoundingClientRect();
       return box.height > innerHeight + 1 && box.bottom > innerHeight + 1;
-    });
+    }, turn);
     // Even reading the viewport can force layout during the hero's first
     // commit. Check for a restored scroll in the first frame instead.
     // An explicit chapter or a return from Vision needs its bounds now.
@@ -807,6 +818,7 @@ export function useJourneyDirector(
     window.addEventListener('popstate', interruptLanding);
     return () => {
       stopSwipes();
+      turn?.clear();
       chapterMove.current = undefined;
       if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
       clearRequest?.();

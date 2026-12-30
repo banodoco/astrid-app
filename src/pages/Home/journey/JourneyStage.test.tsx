@@ -73,7 +73,7 @@ describe('changing illustrations', () => {
       </>,
     );
     for (const name of [
-      'A creative tool that adapts live.',
+      'A creative tool you adapt live.',
       'Every local model, live in your editor.',
       'Work hands-on with your agent.',
     ]) {

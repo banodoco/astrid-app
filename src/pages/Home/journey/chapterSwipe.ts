@@ -23,10 +23,12 @@ export function listenForChapterSwipes(
   origin: () => Section | undefined,
   step: (from: Section, direction: -1 | 1) => void,
   moreToRead?: () => boolean,
+  preview?: { follow(from: Section, dy: number): void; release(): void },
 ) {
   let contact: Contact | undefined;
   function reset() {
     contact = undefined;
+    preview?.release();
   }
   function start(event: TouchEvent) {
     reset();
@@ -69,10 +71,19 @@ export function listenForChapterSwipes(
       contact.claimed = true;
     }
     if (event.cancelable) event.preventDefault();
+    if (!contact.arrow) preview?.follow(contact.from, finger.clientY - contact.y);
   }
   function finish(event: TouchEvent) {
+    // Let the command pick up the last painted position before releasing
+    // an uncommitted (short, cancelled or reversed) drag.
+    try {
+      commit(event);
+    } finally {
+      reset();
+    }
+  }
+  function commit(event: TouchEvent) {
     const held = contact;
-    reset();
     const finger = event.changedTouches[0];
     if (!held?.claimed || event.touches.length || finger?.identifier !== held.id || event.defaultPrevented) return;
     // Keep an aborted swipe over a link from also triggering its click.

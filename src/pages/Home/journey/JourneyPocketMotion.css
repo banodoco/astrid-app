@@ -8,12 +8,6 @@
   initial-value: 0;
 }
 
-@property --j-sheet-away {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
-}
-
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* Only the overflow of a tall introduction is free to scroll. A
      chapter change puts controls at their final hit targets immediately.
@@ -21,78 +15,10 @@
   :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #generate:target) {
     scroll-behavior: smooth;
   }
-  /* A chapter command has already landed on Vision. Pin the paper just
-     for the exit. A transition reverses from the current frame even when
-     the next swipe arrives before the pin releases. */
-  .astrid-public-site:not([data-reading]):is([data-journey='4'], [data-sheet-exit]) {
-    --j-sheet-time: 390ms cubic-bezier(0.3, 0.4, 0.28, 1);
-    #extend .j-page-range,
-    .j-page-range.j-pocket,
-    .astrid-landing-grid::after {
-      transition: --j-sheet-away var(--j-sheet-time);
-      opacity: calc(1 - var(--j-sheet-away) * var(--j-sheet-away));
-    }
-    /* Move the ink, rule and arrow faces together. The actual links
-       remain at their final hit targets throughout the return. */
-    #extend .j-page-range,
-    .astrid-landing-grid::after,
-    .j-page-rule,
-    .j-page-index,
-    .j-page-links a::before,
-    .j-page-links a svg {
-      transform: translateY(calc(min(72px, var(--j-foot) * 0.34) * var(--j-sheet-away)));
-    }
-  }
-  [data-journey='5'][data-sheet-exit]:not([data-reading]) {
-    --j-sheet-duration: 510ms;
-    --j-sheet-time: var(--j-sheet-duration) cubic-bezier(0.31, 0.08, 0.3, 1);
-    /* Let the outgoing description clear the illustration and links. */
-    .j-finale :is(.j-lookup, .j-finale-social) {
-      animation: j-sheet-reveal 220ms ease-out 265ms backwards;
-    }
-    #extend .j-page-range,
-    .j-page-range.j-pocket,
-    .astrid-landing-grid::after {
-      --j-sheet-away: 1;
-    }
-    #extend .j-page-range,
-    .j-page-range.j-pocket {
-      animation: j-sheet-pin var(--j-sheet-duration);
-    }
-    #extend .j-page-range::before {
-      content: '';
-      position: absolute;
-      bottom: 0;
-      left: 50%;
-      translate: -50%;
-      width: 100vw;
-      height: var(--j-foot);
-      background: var(--astrid-panel);
-      /* Keep a touch on the departing sheet off the links behind it. */
-      animation: j-sheet-cover var(--j-sheet-duration);
-    }
-    .j-story :is(.j-note, .j-page-links a, .j-page-links button) {
-      pointer-events: none;
-    }
-  }
-  @keyframes j-sheet-reveal {
-    from { opacity: 0; }
-  }
-  @keyframes j-sheet-cover {
-    from, to { pointer-events: auto; }
-  }
-  @keyframes j-sheet-pin {
-    from, to { position: fixed; inset: 0; }
-  }
-  @keyframes j-vision-arrive {
-    from { translate: 0 14px; }
-    to { translate: 0 0; }
-  }
-  [data-journey='5'][data-journey-from='4'] .j-finale :is(.j-eyebrow, h2, p) {
-    animation: j-vision-arrive 460ms var(--j-rise) backwards;
-  }
-  [data-journey='5'][data-journey-from='4'] .j-finale p {
-    animation-delay: 55ms;
+  /* The outgoing editor remains painted while Vision moves in below it.
+     Only the newly landed chapter takes taps. */
+  [data-journey='5'] .j-story :is(.j-note, .j-page-links a, .j-page-links button) {
+    pointer-events: none;
   }
   .j-page-rule i[data-jump] {
     transition: transform var(--j-page-turn);
@@ -110,7 +36,7 @@
     scale: 1 0.8;
     transition-duration: 70ms;
   }
-  .j-page-links a::before {
+  .j-arrow-face::before {
     transition: scale 160ms var(--j-rise);
   }
   .j-page-links a svg {
@@ -124,7 +50,7 @@
     translate: 0 var(--j-press, 1px);
     transition-duration: 70ms;
   }
-  .j-page-links a:active::before {
+  .j-page-links a:active .j-arrow-face::before {
     scale: 0.95;
     transition-duration: 70ms;
   }

@@ -19,7 +19,7 @@ export const chapters = [
   {
     tag: 'Make it yours',
     title: 'A creative tool',
-    accent: 'that adapts live.',
+    accent: 'you adapt live.',
     description: 'You can adapt every layer of Astrid as you work, from runtime to preview.',
   },
 ];

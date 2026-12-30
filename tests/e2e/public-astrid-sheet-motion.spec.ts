@@ -2,44 +2,49 @@ import { expect, test } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
 
-test('the chapter bar glides and fades as one sheet into Vision and back', async ({ page }) => {
+test('the editor, chapter bar and Vision travel together in both directions', async ({ page }) => {
   await page.goto('/home#extend');
   const site = page.locator('.astrid-public-site');
   await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60_000,
   });
   await expect(site).toHaveAttribute('data-journey', '4');
-  const rest = await site.locator('.j-page-rule').evaluate((rule) => rule.getBoundingClientRect().top);
+  await expect(site.locator('#extend-title')).toHaveAccessibleName('A creative tool you adapt live.');
 
-  // Seek both layers together. Even a dropped frame on a busy WebKit
-  // worker must not hide a missing fade or an early release of the pin.
+  // Seek the real layers together. A slow worker can miss the middle of
+  // a transition entirely if we only sample after a fixed timeout.
   const sample = async (direction: 'out' | 'back') => site.evaluate((root, direction) => {
-    const paper = root.querySelector('#extend .j-page-range')!;
-    const controls = root.querySelector('.j-page-range.j-pocket')!;
     const top = (selector: string) => root.querySelector(selector)!.getBoundingClientRect().top;
-    const opacity = (node: Element) => Number(getComputedStyle(node).opacity);
-    return new Promise<{ rule: number; copy: number; ink: number; links: number }[]>((resolve) => {
+    function frame() {
+      return {
+        paper: top('#extend .j-note'),
+        rule: top('.j-page-rule'),
+        arrow: top('.j-arrow-face'),
+        editor: top('.j-stage'),
+        chat: top('.j-messenger-pin'),
+        vision: top('#j-vision-title'),
+        social: top('#vision .j-finale-social'),
+        opacity: getComputedStyle(root.querySelector('#extend .j-page-range')!).opacity,
+        anchor: top(direction === 'out' ? '#vision' : '#extend'),
+      };
+    }
+    return new Promise<ReturnType<typeof frame>[]>((resolve) => {
       const observer = new MutationObserver(() => {
         if (root.getAttribute('data-journey') !== (direction === 'out' ? '5' : '4')) return;
         observer.disconnect();
-        const animations = [...paper.getAnimations(), ...controls.getAnimations()];
-        const frames = [0.2, 0.5, 0.8].map((fraction) => {
-          for (const animation of animations) {
-            animation.pause();
-            animation.currentTime = fraction * Number(animation.effect!.getTiming().duration);
+        const turns = root.getAnimations({ subtree: true }).filter(({ id }) => id === 'vision-turn');
+        const frames = [0, 0.2, 0.5, 0.8].map((fraction) => {
+          for (const turn of turns) {
+            turn.pause();
+            turn.currentTime = fraction * Number(turn.effect!.getTiming().duration);
           }
-          return {
-            rule: top('.j-page-rule'),
-            copy: top('#extend .j-note'),
-            ink: opacity(paper),
-            links: opacity(controls),
-          };
+          return frame();
         });
-        for (const animation of animations) animation.finish();
+        for (const turn of turns) turn.finish();
         resolve(frames);
       });
       observer.observe(root, { attributeFilter: ['data-journey'] });
-      if (direction === 'out') controls.querySelector<HTMLAnchorElement>('a:last-of-type')!.click();
+      if (direction === 'out') root.querySelector<HTMLAnchorElement>('.j-page-links a:last-of-type')!.click();
       else history.back();
     });
   }, direction);
@@ -48,18 +53,58 @@ test('the chapter bar glides and fades as one sheet into Vision and back', async
   await expect(site.locator('.j-page-rule')).not.toBeInViewport();
   const back = await sample('back');
   for (const frames of [out, back]) {
-    for (const frame of frames) {
-      expect(Math.abs(frame.copy - frame.rule)).toBeLessThan(2);
-      expect(Math.abs(frame.ink - frame.links)).toBeLessThan(0.02);
-      expect(frame.rule).toBeGreaterThanOrEqual(rest - 1);
-      expect(frame.rule).toBeLessThan(844);
+    const sign = frames === out ? -1 : 1;
+    const origin = frames[0];
+    for (const [i, frame] of frames.entries()) {
+      const travel = frame.paper - origin.paper;
+      expect(Math.abs(frame.anchor)).toBeLessThan(2);
+      expect(frame.opacity).toBe('1');
+      expect(Math.abs(frame.paper - frame.rule)).toBeLessThan(2);
+      for (const part of ['editor', 'chat', 'arrow', 'vision', 'social'] as const) {
+        expect(Math.abs(frame[part] - origin[part] - travel), part).toBeLessThan(2);
+      }
+      if (i) expect(sign * (frame.paper - frames[i - 1].paper)).toBeGreaterThan(0);
     }
-    expect(frames[1].ink).toBeGreaterThan(0.1);
-    expect(frames[1].ink).toBeLessThan(0.99);
+    expect(sign * (frames[3].paper - origin.paper)).toBeGreaterThan(844 * 0.85);
   }
-  expect(out[2].rule - out[0].rule).toBeGreaterThan(20);
-  expect(out[0].ink - out[2].ink).toBeGreaterThan(0.5);
-  expect(back[0].rule - back[2].rule).toBeGreaterThan(15);
-  expect(back[2].ink - back[0].ink).toBeGreaterThan(0.15);
+  expect(out[0].vision).toBeGreaterThan(844);
+  expect(back[0].paper).toBeLessThan(0);
   await expect(site.locator('.j-page-links a:last-of-type')).toBeInViewport({ ratio: 1 });
+});
+
+test('a held swipe lifts both scenes with the finger and a cancelled drag restores the chapter', async ({ page }) => {
+  await page.goto('/home#extend');
+  const site = page.locator('.astrid-public-site');
+  await expect(site).toHaveAttribute('data-journey', '4');
+  const before = await page.evaluate(() => history.length);
+  const samples = await site.evaluate((root) => {
+    const target = root.querySelector('#extend .j-note')!;
+    const touch = (type: string, y: number) => {
+      const finger = { clientX: 115, clientY: y, identifier: 1 };
+      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+        touches: type === 'touchcancel' ? [] : [finger], changedTouches: [finger],
+      }));
+    };
+    touch('touchstart', 650);
+    const frames = [550, 170, 355].map((y) => {
+      touch('touchmove', y);
+      return {
+        paper: target.getBoundingClientRect().bottom,
+        vision: root.querySelector('#j-vision-title')!.getBoundingClientRect().top,
+        chapter: root.getAttribute('data-journey'),
+      };
+    });
+    touch('touchcancel', 355);
+    return frames;
+  });
+  for (const [i, offset] of [100, 480, 295].entries()) {
+    expect(samples[i].chapter).toBe('4');
+    expect(Math.abs(samples[i].paper - (844 - offset))).toBeLessThan(2);
+    expect(Math.abs(samples[i].vision - samples[0].vision + offset - 100)).toBeLessThan(2);
+  }
+  expect(samples[1].vision).toBeLessThan(844);
+  await expect.poll(() => site.locator('#extend .j-note').evaluate((node) =>
+    Math.abs(node.getBoundingClientRect().bottom - innerHeight))).toBeLessThan(2);
+  await expect(page).toHaveURL('/home#extend');
+  expect(await page.evaluate(() => history.length)).toBe(before);
 });

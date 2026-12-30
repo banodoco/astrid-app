@@ -621,13 +621,22 @@ test('the mobile film and its frame return together from Generate without a zoom
     const panel = root.querySelector('.astrid-player-surface')!;
     const film = panel.querySelector(':scope > div')!;
     const gallery = root.querySelector('.j-lakes')!;
+    const illustration = gallery.closest('.j-illustration')!;
     const timeline = root.querySelector('.astrid-timeline-surface')!;
     const sample = () => {
       const box = panel.getBoundingClientRect();
       const picture = film.getBoundingClientRect();
+      // The card now travels behind a fixed viewport. Its layout box
+      // continues past the film even after the last visible pixel is gone.
+      // WebKit's IntersectionObserver ignores clip-path, so include the
+      // actual bottom inset when testing the painted portion on both engines.
+      const clip = getComputedStyle(illustration).clipPath.match(/^inset\(\S+ \S+ ([\d.]+)%/);
+      const frame = illustration.getBoundingClientRect();
+      const edge = clip ? frame.bottom - frame.height * Number(clip[1]) / 100 : Infinity;
+      const card = gallery.getBoundingClientRect();
       return {
-        overhang: gallery.isConnected && getComputedStyle(gallery).visibility === 'visible'
-          ? gallery.getBoundingClientRect().bottom - timeline.getBoundingClientRect().bottom
+        overhang: gallery.isConnected && getComputedStyle(gallery).visibility === 'visible' && card.top < edge
+          ? Math.min(card.bottom, edge) - timeline.getBoundingClientRect().bottom
           : 0,
         ratio: picture.width / box.width,
         center: Math.abs(box.left + box.width / 2 - picture.left - picture.width / 2),
@@ -651,6 +660,41 @@ test('the mobile film and its frame return together from Generate without a zoom
     expect(Math.abs(sample.ratio - last.ratio)).toBeLessThan(0.025);
     expect(sample.width).toBeLessThanOrEqual(last.width + 2);
   }
+});
+
+test('the Agent timeline stays solid until the gallery slides behind it on the way home', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent#generate');
+  const site = page.locator(main);
+  await expect(site).toHaveAttribute('data-audience', 'agent');
+  await expect(site).toHaveAttribute('data-journey', '2');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  const result = await site.evaluate(async (root) => {
+    const gallery = root.querySelector('.j-lakes')!;
+    const strip = root.querySelector('.astrid-timeline-surface')!;
+    // Sample the browser's real transition clocks before a slow renderer
+    // can skip an intermediate frame.
+    const start = performance.now();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    do {
+      await new Promise(requestAnimationFrame);
+      const motion = (el: Element, property: string) => el.getAnimations().find(
+        (a) => 'transitionProperty' in a && a.transitionProperty === property,
+      )?.effect?.getComputedTiming();
+      const slide = motion(gallery, 'translate');
+      const dim = motion(strip, 'opacity');
+      if (slide && dim) return { dock: slide.endTime, fade: dim.delay };
+    } while (performance.now() - start < 1200);
+    return null;
+  });
+  expect(result).not.toBeNull();
+  expect(result!.fade).toBeGreaterThanOrEqual(result!.dock);
+  await expect(site).toHaveAttribute('data-journey', '1');
+  await expect(site.locator('.j-lakes')).toHaveCount(0);
+  await expect.poll(() => site.locator('.astrid-timeline-surface').evaluate(
+    (el) => Number(getComputedStyle(el).opacity),
+  )).toBeLessThan(1);
 });
 
 test('returning from scrolled Vision reveals Home without mixing the two pages of type', async ({ page }) => {

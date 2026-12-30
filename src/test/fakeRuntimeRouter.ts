@@ -849,6 +849,13 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
       return await admitRuntimeTask(request, body);
     }
     if (parts[0] === 'v1' && parts[1] === 'projects' && parts[3] === 'tasks' && parts.length === 4 && request.method === 'GET') {
+      // The Runtime refuses an enumeration that carries no frozen authority (server.py `_expected_authority_parameter`).
+      const authority = new URL(request.url).searchParams.getAll('expected_authority');
+      let bound: unknown;
+      try { bound = authority.length === 1 ? JSON.parse(authority[0]) : undefined; } catch { bound = undefined; }
+      if (typeof bound !== 'object' || bound === null || Array.isArray(bound)) {
+        return runtimeError(400, 'invalid_request', 'expected_authority query parameter is required');
+      }
       const items = [...state.tasks.keys()].map((taskId) => runtimeTaskResource(taskId));
       const page = { items, next_cursor: null };
       runtimeTaskPageSchema.parse(page);

@@ -37,10 +37,11 @@ import { PUBLIC_ASTRID_READ_ONLY_EDITABILITY } from '@/pages/Home/PublicAstridEd
 import { PUBLIC_ASTRID_ELEMENT_HOST } from '@/pages/Home/astrid-public-host.tsx';
 import type { ProcessManager } from '@/tools/video-editor/runtime/processes/ProcessManager.ts';
 import { useDataKindRegistryContext } from '@/tools/video-editor/data-kinds/DataKindRegistryContext';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 
 /** What an extension's setting holds in the settings store, as JSON text (null when nothing is saved). */
 function savedExtensionSetting(extensionId: string, key: string): string | null {
-  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true });
+  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true, ownerBound: true });
   return value === undefined ? null : JSON.stringify(value);
 }
 
@@ -348,6 +349,8 @@ function cleanupRuntimeSettingsLocalStorage(extensionId: string): void {
   }
   keysToRemove.forEach((key) => localStorage.removeItem(key));
 }
+
+beforeEach(async () => { await installOwnedTestSettingsStore(); });
 
 describe('EditorRuntimeProvider timeline services', () => {
   it('forwards its host-owned services into the shared timeline state hook', () => {

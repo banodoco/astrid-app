@@ -124,3 +124,15 @@ export function createOwnedSettingsHarness() {
     record(ref: SettingRef) { return get(ref.scope === 'project' ? projectKey(ref.scopeId!) : ownerKey(ref.group)); },
   };
 }
+
+/**
+ * Installs a settings store whose Runtime owner is already verified, for suites whose subject is not settings but which
+ * use owner-bound ones (extension settings). Resolves once owner-bound reads and writes work synchronously.
+ */
+export async function installOwnedTestSettingsStore() {
+  const fake = createOwnedSettingsHarness();
+  const store = new SettingsStore({ api: fake.api, storage: window.localStorage });
+  setSettingsStoreForTests(store);
+  await store.loadGroup({ group: 'ui.test-owner', ownerBound: true });
+  return { store, fake };
+}

@@ -20,6 +20,7 @@ import { AstridLocalMediaRoutes } from './mediaRoutes.ts';
 import { AstridLocalTimelineRoutes } from './timelineRoutes.ts';
 import { AstridLocalProjectRoutes } from './projectRoutes.ts';
 import { AstridLocalAcpRoutes } from './acpRoutes.ts';
+import { createRuntimeAuthorityProvider, type RuntimeAuthorityProvider } from './runtimeAuthority.ts';
 
 export type AstridLocalClientOptions = {
   projectSlug: string;
@@ -27,6 +28,8 @@ export type AstridLocalClientOptions = {
   baseUrl?: string;
   /** Default request deadline. ACP prompt completion has no elapsed-time deadline. */
   timeoutMs?: number;
+  /** The verified Runtime authority bound task enumeration carries; defaults to the Runtime client's document session. */
+  authority?: RuntimeAuthorityProvider;
 };
 
 export class AstridLocalClient {
@@ -47,7 +50,7 @@ export class AstridLocalClient {
     this.objects = new AstridLocalObjectRoutes(this.transport, options.projectSlug);
     this.catalog = new AstridLocalCatalogRoutes(this.transport);
     const scope = { projectSlug: options.projectSlug };
-    this.tasks = new AstridLocalTaskRoutes(this.transport, scope);
+    this.tasks = new AstridLocalTaskRoutes(this.transport, { ...scope, authority: options.authority ?? createRuntimeAuthorityProvider() });
     this.gallery = new AstridLocalGalleryRoutes(this.transport, scope);
     this.media = new AstridLocalMediaRoutes(this.transport, scope);
     this.timelines = new AstridLocalTimelineRoutes(this.transport, scope);

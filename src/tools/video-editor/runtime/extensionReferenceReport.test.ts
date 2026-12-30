@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 import {
   scanProjectReferences,
   checkUninstallPreconditions,
@@ -45,6 +46,8 @@ function makeMockRepository(overrides: Partial<{
 // ---------------------------------------------------------------------------
 // scanProjectReferences
 // ---------------------------------------------------------------------------
+
+beforeEach(async () => { await installOwnedTestSettingsStore(); });
 
 describe('scanProjectReferences', () => {
   // ---- Empty scan ----

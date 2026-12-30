@@ -301,7 +301,7 @@ export function PackageSettingsSection({
 
     try {
       await repository.deleteSettingsSnapshot(extensionId);
-      clearExtensionSettings(extensionId);
+      await clearExtensionSettings(extensionId);
       if (mountedRef.current) {
         setSavedSnapshot(null);
         setReconciliationResult(null);

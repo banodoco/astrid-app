@@ -6,6 +6,7 @@
  */
 
 import type { AstridBridgeTransport } from './transport.ts';
+import { withExpectedAuthority, type RuntimeAuthorityProvider } from './runtimeAuthority.ts';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents';
 import {
   bridgeCancelRequestSchema,
@@ -41,6 +42,11 @@ export type TaskAdmissionReservation = {
 export type TaskRoutesOptions = {
   /** The project slug every task route is scoped under (`/projects/:slug/…`). */
   projectSlug: string;
+  /**
+   * The verified Runtime authority (actor, realm, instance, session) a project task enumeration is bound to. The
+   * Runtime refuses `GET /projects/:slug/tasks` without it, so the list read never leaves without one.
+   */
+  authority: RuntimeAuthorityProvider;
 };
 
 /** Legacy task envelope accepted only to produce a local fail-closed error. */
@@ -52,10 +58,12 @@ interface LegacyBridgeTaskEnvelope {
 export class AstridLocalTaskRoutes {
   private readonly transport: AstridBridgeTransport;
   private readonly projectSlug: string;
+  private readonly authority: TaskRoutesOptions['authority'];
 
   constructor(transport: AstridBridgeTransport, options: TaskRoutesOptions) {
     this.transport = transport;
     this.projectSlug = options.projectSlug;
+    this.authority = options.authority;
   }
 
   private projectTasksPath(): string {
@@ -149,12 +157,12 @@ export class AstridLocalTaskRoutes {
     if (options.offset !== undefined && options.offset !== 0 && options.cursor === undefined) {
       throw new Error('Astrid task pagination uses an opaque Runtime cursor; offset > 0 is unsupported');
     }
+    const authority = await this.authority();
     const params = new URLSearchParams();
     if (options.limit !== undefined) params.set('limit', String(options.limit));
     if (options.cursor !== undefined) params.set('cursor', options.cursor);
-    const query = params.size > 0 ? `?${params.toString()}` : '';
     const page = await this.transport.requestJson(
-      this.projectTasksPath() + query,
+      `${this.projectTasksPath()}?${withExpectedAuthority(params, authority)}`,
       {},
       runtimeTaskReadPageSchema,
       'task list',

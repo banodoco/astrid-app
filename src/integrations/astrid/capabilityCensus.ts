@@ -2,6 +2,7 @@ import { probeBridgeSession } from '@/shared/auth/bridgeSession.ts';
 import { astridBase } from '@/integrations/runtime/connection.ts';
 import { AstridBridgeTransport, BridgeRouteError } from './transport.ts';
 import { AstridLocalProjectRoutes } from './projectRoutes.ts';
+import { createRuntimeAuthorityProvider, withExpectedAuthority, type RuntimeAuthorityProvider } from './runtimeAuthority.ts';
 import { runtimeTaskReadPageSchema } from './taskReadSchemas.ts';
 import { runtimeGenerationPageSchema } from '@/tools/video-editor/data/bridgeContract.ts';
 
@@ -151,6 +152,7 @@ function selectCapabilityProbeProject(
  */
 export async function inspectAstridCapabilities(
   baseUrl: string = astridBase(),
+  authority: RuntimeAuthorityProvider = createRuntimeAuthorityProvider(),
 ): Promise<AstridCapabilityCensus> {
   const session = await probeBridgeSession(baseUrl);
   if (!session.ok) {
@@ -190,8 +192,9 @@ export async function inspectAstridCapabilities(
 
   const encodedProject = encodeURIComponent(projectSlug);
   const [tasks, generations] = await Promise.all([
-    probeJsonCapability(() => transport.requestJson(
-      `/v1/projects/${encodedProject}/tasks?limit=1`,
+    // The Runtime refuses a task enumeration that carries no verified authority, so an unverifiable one is "unknown".
+    probeJsonCapability(async () => transport.requestJson(
+      `/v1/projects/${encodedProject}/tasks?${withExpectedAuthority(new URLSearchParams({ limit: '1' }), await authority())}`,
       {},
       runtimeTaskReadPageSchema,
       'task capability probe',

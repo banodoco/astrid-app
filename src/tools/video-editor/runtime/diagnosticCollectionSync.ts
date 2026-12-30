@@ -4,7 +4,7 @@ import type {
   ExtensionDiagnostic,
   LiveSourceDiagnostic,
 } from '@astrid/editor-sdk';
-import { createRuntimeSettingsBacking } from './extensionSettingsBacking';
+import { createRuntimeSettingsBacking, loadExtensionSettings } from './extensionSettingsBacking';
 import { DIAGNOSTIC_SOURCE_EXTENSION } from '@astrid/editor-sdk';
 import type {
   CapabilityFinding,
@@ -142,7 +142,10 @@ export function syncPlannerDiagnosticsToCollection(
  * extension or resets its settings, never from lifecycle dispose (disable, editor unmount), which only clears
  * diagnostics and registries.
  */
-export function clearExtensionSettings(extensionId: string): void {
+export async function clearExtensionSettings(extensionId: string): Promise<void> {
+  if (!await loadExtensionSettings(extensionId)) {
+    throw new Error(`Settings for extension "${extensionId}" could not be loaded, so they were not cleared`);
+  }
   const backing = createRuntimeSettingsBacking(extensionId);
   for (const key of backing.keys()) backing.remove(key);
 }

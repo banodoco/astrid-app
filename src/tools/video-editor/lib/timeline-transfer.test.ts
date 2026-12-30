@@ -783,3 +783,168 @@ describe('timeline transfer workflows', () => {
     });
   });
 });
+
+describe('live scene archives', () => {
+  const sha = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+
+  function liveScene(html = '<!doctype html><title>scene</title><p>héllo</p>') {
+    const entry = { object_id: `sha256:${sha(html)}`, digest: `sha256:${sha(html)}`, media_type: 'text/html', size: new TextEncoder().encode(html).byteLength, filename: 'scene.html' };
+    const packageBody = JSON.stringify({ manifest: { formatVersion: 1, entry: 'scene.html', duration: 4, authoredFps: 30 }, entry, assets: [] });
+    const revision = `sha256:${sha(packageBody)}`;
+    return { revision, source: { objectId: revision, revision }, packageBody, html };
+  }
+
+  type Scene = ReturnType<typeof liveScene>;
+  const digests = (scene: Scene) => [sha(scene.packageBody), sha(scene.html)];
+
+  async function sceneArchive(scene: Scene, options: { declare?: boolean; zipBytes?: Partial<Record<'package' | 'html', string>> } = {}): Promise<Blob> {
+    const [packageDigest, htmlDigest] = digests(scene);
+    const mediaBytes = 'tiny media payload';
+    const sceneMedia = options.declare ? [
+      { sha256: packageDigest, size: new TextEncoder().encode(scene.packageBody).byteLength, media_type: 'application/json', original_name: 'scene.package.json' },
+      { sha256: htmlDigest, size: new TextEncoder().encode(scene.html).byteLength, media_type: 'text/html', original_name: 'scene.html' },
+    ] : [];
+    const manifest = {
+      format: 'astrid.timeline/1', name: 'Scene Cut', elements: [], transcripts: [],
+      media: [{ sha256: mediaSha, size: mediaBytes.length, media_type: 'audio/mpeg', original_name: 'song.mp3' }, ...sceneMedia],
+    };
+    const timeline = { project_id: 'source', timeline_id: 'source-timeline', parent: { revision_id: 'parent-1', clips: [{ id: 'scene-1', clipType: 'haus.astrid.liveScene', app: { liveScene: scene } }] } };
+    const values = [
+      { name: 'manifest.json', value: JSON.stringify(manifest) },
+      { name: 'timeline.json', value: JSON.stringify(timeline) },
+      { name: `media/${mediaSha}`, value: mediaBytes },
+      ...(options.declare ? [{ name: `media/${packageDigest}`, value: options.zipBytes?.package ?? scene.packageBody }, { name: `media/${htmlDigest}`, value: options.zipBytes?.html ?? scene.html }] : []),
+    ];
+    const chunks: Uint8Array[] = [];
+    await writeStoredZip(values.map(({ name, value }) => {
+      const bytes = new TextEncoder().encode(value);
+      return { name, size: bytes.length, stream: () => new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } }) };
+    }), new WritableStream({ write(chunk) { chunks.push(chunk.slice()); } }));
+    return new Blob(chunks);
+  }
+
+  function setup(scene: Scene, options: { prepared: 'closure' | 'media-only'; managed?: string[] }) {
+    const fake = fakeClient({ existingMedia: true });
+    const stored: Array<{ filename: string | undefined; mediaType: string; text: string; order: number }> = [];
+    (fake.client as { ingestProjectObject: unknown }).ingestProjectObject = vi.fn(async (_project: string, body: Blob, mediaType: string, filename?: string) => {
+      const text = await body.text();
+      const digest = sha(text);
+      stored.push({ filename, mediaType, text, order: stored.length });
+      return { object_id: `sha256:${digest}`, digest: `sha256:${digest}`, media_type: mediaType, size: new TextEncoder().encode(text).byteLength, relation: 'managed' };
+    });
+    (fake.client as { listProjectObjects: unknown }).listProjectObjects = vi.fn(async () => ({
+      items: [
+        { object_id: `sha256:${mediaSha}`, digest: `sha256:${mediaSha}`, relation: 'managed', media_type: 'audio/mpeg' },
+        ...(options.managed ?? []).map((digest) => ({ object_id: `sha256:${digest}`, digest: `sha256:${digest}`, relation: 'managed', media_type: digest === digests(scene)[0] ? 'application/json' : 'text/html' })),
+      ],
+      next_cursor: null,
+    }));
+    const prepared = preparedJson();
+    if (options.prepared === 'closure') prepared.publication.dependency_manifest.media.push(...digests(scene).map((digest) => ({ media_id: `sha256:${digest}` })));
+    let actionIndex = 0;
+    const fetchImpl = actionFetch({});
+    (fetchImpl as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => new Response(JSON.stringify(++actionIndex === 1
+      ? { check_only: true, missing_effects: [], different_effects: [] } : prepared), { status: 200 }));
+    const uploads: Parameters<typeof xhrFactory>[0] = [];
+    return { ...fake, stored, fetchImpl, uploads, run: async (blob: Blob) => importTimelineArchive(new File([blob], 'scene.astrid'), 'target-project', {
+      client: fake.client as never, fetchImpl, xhrFactory: xhrFactory(uploads),
+    }) };
+  }
+
+  const sceneIngests = (stored: Array<{ filename: string | undefined; mediaType: string; text: string }>) =>
+    stored.filter((item) => item.mediaType === 'application/json' && item.filename === 'scene.package.json' || item.mediaType === 'text/html');
+
+  it.each(['closure', 'media-only'] as const)('materializes both exact managed objects of an inline-only archive before the head is published (%s publication)', async (prepared) => {
+    const scene = liveScene();
+    const { run, stored, client, commits, uploads } = setup(scene, { prepared });
+
+    const result = await run(await sceneArchive(scene));
+
+    expect(sceneIngests(stored)).toEqual([
+      expect.objectContaining({ filename: 'scene.package.json', mediaType: 'application/json', text: scene.packageBody }),
+      expect.objectContaining({ filename: 'scene.html', mediaType: 'text/html', text: scene.html }),
+    ]);
+    const ingest = (client.ingestProjectObject as unknown as ReturnType<typeof vi.fn>).mock.invocationCallOrder;
+    const commit = (client.importTimeline as unknown as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!;
+    expect(Math.max(...ingest.slice(0, 2))).toBeLessThan(commit);
+    expect(commits).toHaveLength(1);
+    expect(uploads).toEqual([]);
+    expect(result.uploaded_media_count).toBe(2);
+  });
+
+  it.each([
+    ['packageBody', (scene: Scene) => ({ ...scene, packageBody: scene.packageBody.replace('"duration":4', '"duration":5') }), 'packageBody does not match its revision digest'],
+    ['html', (scene: Scene) => ({ ...scene, html: `${scene.html}<script>evil()</script>` }), 'entry digest does not match the HTML'],
+    ['source', (scene: Scene) => ({ ...scene, source: { objectId: `sha256:${'f'.repeat(64)}`, revision: scene.revision } }), 'source.objectId'],
+  ])('rejects a tampered inline %s before anything reaches the Runtime', async (_name, tamper, message) => {
+    const scene = liveScene();
+    const { run, stored, client, uploads, commits } = setup(scene, { prepared: 'closure' });
+
+    await expect(run(await sceneArchive(tamper(scene) as Scene))).rejects.toThrow(message);
+
+    expect(client.admitTask).not.toHaveBeenCalled();
+    expect(stored).toEqual([]);
+    expect(uploads).toEqual([]);
+    expect(commits).toEqual([]);
+  });
+
+  it('rejects an envelope the Runtime would refuse at freeze (assets present)', async () => {
+    const html = '<p>x</p>';
+    const entry = { object_id: `sha256:${sha(html)}`, digest: `sha256:${sha(html)}`, media_type: 'text/html', size: html.length, filename: 'scene.html' };
+    const packageBody = JSON.stringify({ manifest: { formatVersion: 1, entry: 'scene.html', duration: 4, authoredFps: 30 }, entry, assets: [entry] });
+    const revision = `sha256:${sha(packageBody)}`;
+    const { run, client } = setup(liveScene(), { prepared: 'closure' });
+    await expect(run(await sceneArchive({ revision, source: { objectId: revision, revision }, packageBody, html }))).rejects.toThrow('assets must be an empty array');
+    expect(client.admitTask).not.toHaveBeenCalled();
+  });
+
+  it('imports an archive that also declares the scene objects, ingesting them with the Runtime-required type and filename', async () => {
+    const scene = liveScene();
+    const { run, stored, uploads } = setup(scene, { prepared: 'closure' });
+
+    await run(await sceneArchive(scene, { declare: true }));
+
+    expect(sceneIngests(stored).map(({ filename, mediaType, text }) => ({ filename, mediaType, text }))).toEqual([
+      { filename: 'scene.package.json', mediaType: 'application/json', text: scene.packageBody },
+      { filename: 'scene.html', mediaType: 'text/html', text: scene.html },
+    ]);
+    // Neither is also sent through the generic media upload.
+    expect(uploads).toEqual([]);
+  });
+
+  it('does not ingest scene objects the project already manages with the right media type', async () => {
+    const scene = liveScene();
+    const { run, stored } = setup(scene, { prepared: 'closure', managed: digests(scene) });
+    await run(await sceneArchive(scene, { declare: true }));
+    expect(sceneIngests(stored)).toEqual([]);
+  });
+
+  it.each([['package'], ['html']] as const)('rejects a declared %s object whose archive bytes differ from the inline scene', async (which) => {
+    const scene = liveScene();
+    const original = which === 'package' ? scene.packageBody : scene.html;
+    // Same length, different bytes: only a byte comparison can tell.
+    const substitute = original.slice(0, -1) + (original.endsWith('x') ? 'y' : 'x');
+    const { run, stored, client, uploads } = setup(scene, { prepared: 'closure' });
+
+    await expect(run(await sceneArchive(scene, { declare: true, zipBytes: { [which]: substitute } }))).rejects.toThrow('disagrees with the live scene embedded in timeline.json');
+
+    expect(client.admitTask).not.toHaveBeenCalled();
+    expect(stored).toEqual([]);
+    expect(uploads).toEqual([]);
+  });
+
+  it('refuses a prepared publication that adds media beyond the archive and its scene objects', async () => {
+    const scene = liveScene();
+    const { client, uploads, commits } = setup(scene, { prepared: 'closure' });
+    const extra = preparedJson();
+    extra.publication.dependency_manifest.media.push({ media_id: `sha256:${'9'.repeat(64)}` });
+    let index = 0;
+    const fetchImpl = actionFetch({});
+    (fetchImpl as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => new Response(JSON.stringify(++index === 1 ? { check_only: true, missing_effects: [], different_effects: [] } : extra), { status: 200 }));
+
+    await expect(importTimelineArchive(new File([await sceneArchive(scene)], 'scene.astrid'), 'target-project', {
+      client: client as never, fetchImpl, xhrFactory: xhrFactory(uploads),
+    })).rejects.toThrow('does not match the archive media manifest');
+    expect(commits).toEqual([]);
+  });
+});

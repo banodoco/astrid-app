@@ -217,7 +217,7 @@ describe('Astrid bridge transport and task routes parse real responses', () => {
       headers: fixture.headers,
     }));
     vi.stubGlobal('fetch', fetchMock);
-    return { routes: new AstridLocalTaskRoutes(new AstridBridgeTransport({ baseUrl: '/api/astrid' }), { projectSlug: PROJECT_ID }), fetchMock };
+    return { routes: new AstridLocalTaskRoutes(new AstridBridgeTransport({ baseUrl: '/api/astrid' }), { projectSlug: PROJECT_ID, authority: async () => ({ actor_id: 'actor', realm_id: 'realm', runtime_instance_id: 'instance', runtime_session_id: 'session' }) }), fetchMock };
   }
 
   it('task_read_200: tasks.get projects the real task resource', async () => {

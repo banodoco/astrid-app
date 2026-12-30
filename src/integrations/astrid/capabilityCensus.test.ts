@@ -6,6 +6,8 @@ import { createFakeRuntimeRouter } from '@/test/fakeRuntimeRouter.ts';
 import { inspectAstridCapabilities } from './capabilityCensus.ts';
 
 const ORIGIN = 'http://bridge.fake';
+const verified = { actor_id: 'actor', realm_id: 'realm', runtime_instance_id: 'instance', runtime_session_id: 'session' };
+const authority = async () => verified;
 
 function installFetch(handler: (request: Request) => Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -26,7 +28,7 @@ describe('Astrid capability inspection', () => {
     const router = createFakeRuntimeRouter();
     installFetch((request) => router.handle(request));
 
-    const result = await inspectAstridCapabilities();
+    const result = await inspectAstridCapabilities(undefined, authority);
 
     expect(result).toMatchObject({
       health: 'available',
@@ -37,6 +39,35 @@ describe('Astrid capability inspection', () => {
         media: 'supported',
       },
     });
+  });
+
+  it('binds the task capability probe to the verified Runtime authority', async () => {
+    const router = createFakeRuntimeRouter();
+    let probe: URL | undefined;
+    installFetch(async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith('/tasks')) probe = url;
+      return router.handle(request);
+    });
+
+    const result = await inspectAstridCapabilities(undefined, authority);
+
+    expect(JSON.parse(probe!.searchParams.get('expected_authority')!)).toEqual(verified);
+    expect(result.capabilities.tasks).toBe('supported');
+  });
+
+  it('reports the task capability unknown, without probing, when the Runtime authority cannot be verified', async () => {
+    const router = createFakeRuntimeRouter();
+    let probed = false;
+    installFetch(async (request) => {
+      if (new URL(request.url).pathname.endsWith('/tasks')) probed = true;
+      return router.handle(request);
+    });
+
+    const result = await inspectAstridCapabilities(undefined, async () => { throw new Error('Runtime authority unavailable'); });
+
+    expect(probed).toBe(false);
+    expect(result).toMatchObject({ readiness: 'degraded', capabilities: { tasks: 'unknown' }, reasons: { tasks: 'Runtime authority unavailable' } });
   });
 
   it('accepts historical task identities during the GET capability probe', async () => {
@@ -58,7 +89,7 @@ describe('Astrid capability inspection', () => {
       return router.handle(request);
     });
 
-    await expect(inspectAstridCapabilities()).resolves.toMatchObject({
+    await expect(inspectAstridCapabilities(undefined, authority)).resolves.toMatchObject({
       health: 'available', readiness: 'ready', capabilities: { tasks: 'supported' },
     });
   });
@@ -77,7 +108,7 @@ describe('Astrid capability inspection', () => {
       return router.handle(request);
     });
 
-    const result = await inspectAstridCapabilities();
+    const result = await inspectAstridCapabilities(undefined, authority);
 
     expect(result.health).toBe('available');
     expect(result.readiness).toBe('degraded');
@@ -109,7 +140,7 @@ describe('Astrid capability inspection', () => {
       return router.handle(request);
     });
 
-    const result = await inspectAstridCapabilities();
+    const result = await inspectAstridCapabilities(undefined, authority);
 
     expect(result.projectSlug).toBe('selected-project');
     expect(requests).toEqual(expect.arrayContaining([
@@ -140,7 +171,7 @@ describe('Astrid capability inspection', () => {
       return router.handle(request);
     });
 
-    const result = await inspectAstridCapabilities();
+    const result = await inspectAstridCapabilities(undefined, authority);
 
     expect(result.projectSlug).toBe('first-project');
   });
@@ -162,7 +193,7 @@ describe('Astrid capability inspection', () => {
       return router.handle(request);
     });
 
-    await expect(inspectAstridCapabilities()).resolves.toMatchObject({ projectSlug: null });
+    await expect(inspectAstridCapabilities(undefined, authority)).resolves.toMatchObject({ projectSlug: null });
   });
 
   it('does not mistake transport uncertainty for permanent capability absence', async () => {
@@ -175,7 +206,7 @@ describe('Astrid capability inspection', () => {
       throw new Error('socket closed');
     });
 
-    const result = await inspectAstridCapabilities();
+    const result = await inspectAstridCapabilities(undefined, authority);
     expect(result.readiness).toBe('degraded');
     expect(result.capabilities).toEqual({
       tasks: 'unknown',

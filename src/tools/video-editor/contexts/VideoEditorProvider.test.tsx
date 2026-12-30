@@ -6,6 +6,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { useEffect } from 'react';
 import type { FC, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 import { MemoryRouter } from 'react-router-dom';
 import { defineExtension } from '@astrid/editor-sdk';
 import type { AstridExtension, ExtensionContext, DisposeHandle, ProjectObjectMetadata, ProjectObjectStorage, TimelineOps } from '@astrid/editor-sdk';
@@ -90,7 +91,7 @@ import type {
 
 /** What an extension's setting holds in the settings store, as JSON text (null when nothing is saved). */
 function savedExtensionSetting(extensionId: string, key: string): string | null {
-  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true });
+  const value = getSettingsStore().get({ group: extensionSettingsGroup(extensionId), field: key, default: undefined, validate: () => true, ownerBound: true });
   return value === undefined ? null : JSON.stringify(value);
 }
 
@@ -780,7 +781,8 @@ function AddToVideoEditorConsumer() {
 }
 
 // These catalogs are consumed by every provider describe below.
-beforeEach(() => {
+beforeEach(async () => {
+  await installOwnedTestSettingsStore();
   useEffectsMock.mockReset();
   useEffectsMock.mockReturnValue({ data: [] });
   useResolvedEffectCatalogMock.mockReset();

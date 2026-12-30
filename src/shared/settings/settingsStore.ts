@@ -63,7 +63,10 @@ export function toolPreferencesRef<T extends object>(toolId: string, projectId?:
     default: undefined, validate: value => !!value && typeof value === 'object' && !Array.isArray(value), ownerBound: true };
 }
 
-function boundRef(ref: SettingRef): boolean {
+/** What names one group: a `SettingRef` is one, and so is `{ group, ownerBound }` for settings whose fields are not declared. */
+export type GroupRef = Pick<SettingRef, 'group' | 'ownerBound' | 'scope' | 'scopeId'>;
+
+function boundRef(ref: GroupRef): boolean {
   return ref.ownerBound === true || ref.scope === 'project' || ref.scope === 'draft';
 }
 
@@ -151,6 +154,8 @@ export class SettingsStore {
   private ownerLoading: Promise<void> | null = null;
   private ownerRequested = false;
   private readonly ownerListeners = new Set<() => void>();
+  /** Legacy browser-key prefixes by group name; applied to each owner's group as it is first used. */
+  private readonly legacyPrefixes = new Map<string, Set<string>>();
   private disposed = false;
 
   constructor(options: SettingsStoreOptions) {
@@ -181,8 +186,9 @@ export class SettingsStore {
   }
 
   /** The fields a group holds, for settings whose names are not declared (extension settings). */
-  fields(group: string): string[] {
-    const g = this.group(group);
+  fields(ref: GroupRef): string[] {
+    const g = this.groupForRef(ref);
+    if (!g) return [];
     this.ensureLoaded(g);
     return [...new Set([...Object.keys(g.content), ...g.legacy.keys()])].filter((field) => g.pending.get(field) !== REMOVED);
   }
@@ -212,13 +218,13 @@ export class SettingsStore {
    * Imports every `<prefix>*` browser key into the group (the key's remainder is the field). For settings whose
    * names are not known ahead of time.
    */
-  importLegacyPrefix(group: string, prefix: string): void {
-    const g = this.group(group);
-    if (g.legacyPrefixes.has(prefix)) return;
-    g.legacyPrefixes.add(prefix);
-    this.scanPrefix(g, prefix);
-    if (g.status === 'loaded') this.afterServerState(g);
-    this.ensureLoaded(g);
+  importLegacyPrefix(ref: GroupRef, prefix: string): void {
+    let prefixes = this.legacyPrefixes.get(ref.group);
+    if (!prefixes) this.legacyPrefixes.set(ref.group, prefixes = new Set());
+    prefixes.add(prefix);
+    // An owner-bound group has no owner yet: the prefix is applied to it once the owner is verified.
+    const g = this.groupForRef(ref);
+    if (g) this.ensureLoaded(g);
   }
 
   subscribe(ref: SettingRef, listener: () => void): () => void {
@@ -241,12 +247,29 @@ export class SettingsStore {
     return () => { g.listeners.delete(listener); };
   }
 
-  subscribeGroup(group: string, listener: () => void): () => void {
-    const g = this.group(group);
+  subscribeGroup(ref: GroupRef, listener: () => void): () => void {
+    if (boundRef(ref)) {
+      // The owner's group does not exist until the owner is verified; owner listeners hear of its arrival and changes.
+      this.ownerListeners.add(listener);
+      this.attach();
+      const g = this.groupForRef(ref);
+      if (g) this.ensureLoaded(g);
+      return () => { this.ownerListeners.delete(listener); };
+    }
+    const g = this.group(ref.group);
     g.listeners.add(listener);
     this.attach();
     this.ensureLoaded(g);
     return () => { g.listeners.delete(listener); };
+  }
+
+  /** Verifies the owner (for an owner-bound group) and reads the group from the Runtime; false when that did not happen. */
+  async loadGroup(ref: GroupRef): Promise<boolean> {
+    if (boundRef(ref)) await this.resolveOwner();
+    const g = this.groupForRef(ref);
+    if (!g) return false;
+    if (g.status !== 'loaded') await this.load(g);
+    return g.status === 'loaded';
   }
 
   // -- Runtime I/O ---------------------------------------------------------------------------------------------
@@ -373,11 +396,23 @@ export class SettingsStore {
     return !this.disposed && (!g.authority || sameSettingsAuthority(g.authority, this.owner));
   }
 
-  private groupForRef(ref: SettingRef): Group | null {
-    if (!boundRef(ref)) return this.group(ref.group);
+  private groupForRef(ref: GroupRef): Group | null {
+    if (!boundRef(ref)) return this.applyLegacyPrefixes(this.group(ref.group));
     this.ownerRequested = true;
     if (!this.owner || this.ownerStatus !== 'ready') { void this.resolveOwner(); return null; }
-    return this.group(ref.group, ref, this.owner);
+    return this.applyLegacyPrefixes(this.group(ref.group, ref, this.owner));
+  }
+
+  private applyLegacyPrefixes(g: Group): Group {
+    const prefixes = this.legacyPrefixes.get(g.name);
+    if (!prefixes) return g;
+    for (const prefix of prefixes) {
+      if (g.legacyPrefixes.has(prefix)) continue;
+      g.legacyPrefixes.add(prefix);
+      this.scanPrefix(g, prefix);
+      if (g.status === 'loaded') this.afterServerState(g);
+    }
+    return g;
   }
 
   private readGroup(g: Group): Promise<AppStateRecord> {
@@ -521,7 +556,7 @@ export class SettingsStore {
 
   // -- state ---------------------------------------------------------------------------------------------------
 
-  private group(name: string, ref?: SettingRef, authority?: Readonly<AppStateAuthority>): Group {
+  private group(name: string, ref?: GroupRef, authority?: Readonly<AppStateAuthority>): Group {
     const identity = authority && [authority.realm_id, authority.actor_id, authority.runtime_instance_id, authority.runtime_session_id];
     const key = authority ? JSON.stringify([identity, name]) : name;
     let g = this.groups.get(key);

@@ -553,7 +553,7 @@ export async function performUninstallRepositoryCleanup(
     await repository.deleteEnablementState(extensionId);
     await repository.deleteSettingsSnapshot(extensionId);
     // The user's saved settings live in the Runtime: they go only when the extension is uninstalled.
-    clearExtensionSettings(extensionId);
+    await clearExtensionSettings(extensionId);
     await repository.deleteDevOverride(extensionId);
 
     // Append uninstall lifecycle event (preserved for audit)

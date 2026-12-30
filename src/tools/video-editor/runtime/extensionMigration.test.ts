@@ -42,6 +42,7 @@ import type {
   FullExtensionState,
 } from './extensionStateRepository';
 import { createLifecycleEvent } from './extensionStateRepository';
+import { installOwnedTestSettingsStore } from '@/test/settingsStoreHarness';
 import { createHostOwnedExtensionOperationalEmitter } from './extensionReleaseControls';
 import type {
   ExtensionManifest,
@@ -165,6 +166,8 @@ function makeMockRepository(overrides?: Partial<{
 // ---------------------------------------------------------------------------
 // compareContributionIds
 // ---------------------------------------------------------------------------
+
+beforeEach(async () => { await installOwnedTestSettingsStore(); });
 
 describe('compareContributionIds', () => {
   it('returns identical=true when both manifests have the same contribution IDs', () => {

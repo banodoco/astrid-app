@@ -13,6 +13,7 @@ import { createFakeRuntimeRouter, type FakeRuntimeRouter } from '@/test/fakeRunt
 import { fixtureUlid } from '@/test/fakeRuntimeSeed.mjs';
 
 const FAKE_ORIGIN = 'http://bridge.fake';
+const AUTHORITY = { actor_id: 'actor', realm_id: 'realm', runtime_instance_id: 'instance', runtime_session_id: 'session' };
 
 // These assertions cover the workspace.v1 routes (`/v1/projects`, `/v1/objects`).
 
@@ -33,7 +34,7 @@ describe('AstridLocalClient', () => {
   });
 
   function makeClient(): AstridLocalClient {
-    return new AstridLocalClient({ projectSlug: 'demo-project', baseUrl: FAKE_ORIGIN });
+    return new AstridLocalClient({ projectSlug: 'demo-project', baseUrl: FAKE_ORIGIN, authority: async () => AUTHORITY });
   }
 
   function admissionRequest() {
@@ -321,7 +322,7 @@ describe('AstridLocalClient', () => {
 
   it('throws contract violations on malformed payloads, never coercion', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"generations": "not-an-array"}', { status: 200 })));
-    const client = new AstridLocalClient({ projectSlug: 'demo-project', baseUrl: FAKE_ORIGIN });
+    const client = new AstridLocalClient({ projectSlug: 'demo-project', baseUrl: FAKE_ORIGIN, authority: async () => AUTHORITY });
     await expect(client.gallery.list()).rejects.toBeInstanceOf(BridgeContractError);
   });
 
@@ -329,7 +330,7 @@ describe('AstridLocalClient', () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new Error('ECONNREFUSED');
     }));
-    const client = new AstridLocalClient({ projectSlug: 'demo-project', baseUrl: FAKE_ORIGIN });
+    const client = new AstridLocalClient({ projectSlug: 'demo-project', baseUrl: FAKE_ORIGIN, authority: async () => AUTHORITY });
     await expect(client.gallery.list()).rejects.toBeInstanceOf(BridgeTransportFailure);
   });
 });

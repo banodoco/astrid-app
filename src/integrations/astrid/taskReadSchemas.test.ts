@@ -38,12 +38,14 @@ const receipt = {
   result: {}, created_at: '2026-09-24T10:00:00Z',
 };
 
+const authority = async () => ({ actor_id: 'actor', realm_id: 'realm', runtime_instance_id: 'instance', runtime_session_id: 'session' });
+
 function routesReturning(payload: unknown) {
   const requestJson = vi.fn(async (_path: string, _options: unknown, schema: z.ZodType) => schema.parse(payload));
   return {
     requestJson,
     routes: new AstridLocalTaskRoutes(
-      { requestJson } as unknown as AstridBridgeTransport, { projectSlug: 'demo' },
+      { requestJson } as unknown as AstridBridgeTransport, { projectSlug: 'demo', authority },
     ),
   };
 }
@@ -114,7 +116,7 @@ describe('historical task GET digest decoding', () => {
     const historical = task({ capability_digest: hex });
     const list = routesReturning({ items: [task(), historical], next_cursor: 'cursor-2' });
     await expect(list.routes.list()).resolves.toMatchObject({ tasks: [{ task_id: 'task-1' }, { task_id: 'task-1' }], next_cursor: 'cursor-2' });
-    expect(list.requestJson).toHaveBeenCalledWith('/v1/projects/demo/tasks', {}, runtimeTaskReadPageSchema, 'task list');
+    expect(list.requestJson).toHaveBeenCalledWith(expect.stringMatching(/^\/v1\/projects\/demo\/tasks\?expected_authority=/), {}, runtimeTaskReadPageSchema, 'task list');
     const detail = routesReturning(historical);
     await expect(detail.routes.get('task-1')).resolves.toMatchObject({ task_id: 'task-1', capability: 'render_export' });
     expect(detail.requestJson).toHaveBeenCalledWith('/v1/tasks/task-1', {}, runtimeTaskReadResourceSchema, 'task detail');

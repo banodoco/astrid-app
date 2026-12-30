@@ -842,6 +842,22 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
       expect(link).toHaveAccessibleName(/, go to (Generate anywhere|Create together|Make it yours)$/);
       expect(link.querySelector('.astrid-callout-destination')).toHaveTextContent(/^$/);
       expect(card.querySelectorAll('.astrid-callout-preview, .astrid-integration-logos')).toHaveLength(1);
+      if (card.dataset.callout === 'timeline') {
+        const shots = card.querySelectorAll<HTMLImageElement>('.astrid-edit-clips img[alt=""]');
+        expect(new Set([...shots].map(shot => shot.src)).size).toBe(4);
+        expect(card.querySelectorAll('.astrid-edit-clips img + .astrid-edit-pointer')).toHaveLength(2);
+      }
+      if (card.dataset.callout === 'community') {
+        expect(card.querySelectorAll('.astrid-beat-pin')).toHaveLength(3);
+        const deliveries = card.querySelectorAll('.astrid-beat-delivery');
+        expect(deliveries).toHaveLength(2);
+        for (const delivery of deliveries) {
+          expect(delivery.querySelector('.astrid-beat-user')).toBeInTheDocument();
+          expect(delivery.querySelector('.astrid-beat-signal')?.getAttribute('d')).toBe(
+            delivery.querySelector('.astrid-beat-share')?.getAttribute('d'),
+          );
+        }
+      }
       if (card.dataset.callout === 'tools') {
         expect(card.querySelectorAll('.astrid-integration-logos img')).toHaveLength(4);
         expect(card.querySelector('.astrid-callout-prints')).toBeNull();
@@ -861,6 +877,28 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
   const integrations = view.container.querySelectorAll('li[data-integration]');
   expect(integrations).toHaveLength(4);
   expect(view.container.querySelector('article[data-callout="tools"] a[target]')).toBeNull();
+});
+
+it('keeps the developing picture on re-entry and advances the gallery across repeated cycles', () => {
+  const { container } = render(<Stage />);
+  const arrow = container.querySelector('.astrid-render-arrow')!;
+  const start = 'AnimationEvent' in window ? 'animationstart' : 'webkitAnimationStart';
+  const next = 'AnimationEvent' in window ? 'animationiteration' : 'webkitAnimationIteration';
+  const gallery = () => [...container.querySelectorAll<HTMLImageElement>('.astrid-render-gallery img')].map(img => img.src);
+  const initial = gallery();
+  // The last print waits under the visible six until the next transfer.
+  expect(new Set(initial).size).toBe(7);
+  for (let i = 0; i < initial.length * 2; i++) {
+    const before = gallery();
+    const delivery = container.querySelector<HTMLImageElement>('.astrid-render-slot img')!;
+    delivery.getAnimations = () => [{} as Animation];
+    fireEvent(arrow, new Event(start, { bubbles: true }));
+    expect(gallery()).toEqual(before);
+    delivery.getAnimations = () => [];
+    fireEvent(arrow, new Event(next, { bubbles: true }));
+    expect(gallery()).toEqual([before.at(-1), ...before.slice(0, -1)]);
+  }
+  expect(gallery()).toEqual(initial);
 });
 
 it('activates the open tools link on release even when there is no click', () => {

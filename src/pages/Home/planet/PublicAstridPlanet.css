@@ -53,6 +53,11 @@
      is shallow, bring the copy in with the shrinking silhouette. */
   .astrid-vision > .astrid-vision-manifesto {
     --column: min(100% - var(--astrid-vision-gutter) * 1.5, clamp(1200px, 190svh, 1600px));
+    /* Give the island part of the unused gutter on either side while
+       keeping its horizontal centre and lower rim in place. The crown
+       can pass behind the glass bar. The poster uses the same frame. */
+    --slot-width: calc(var(--column) - var(--copy-width) - 18px);
+    --scene-top: 486;
   }
   .astrid-vision-hero-copy {
     padding-bottom: clamp(0px, 5svh - 28px, 30px);

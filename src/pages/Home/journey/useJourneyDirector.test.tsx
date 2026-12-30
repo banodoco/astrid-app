@@ -6,6 +6,17 @@ import { EDIT, EXTEND, GENERATE } from './JourneyContext';
 import { chapterIds, delayFor, exampleDelay, settleDelay, slideshowDelay, stillsReady } from './journeyMotion';
 import { useJourneyDirector } from './useJourneyDirector';
 
+// These contacts are already owned by the browser's native scroll.
+function nativeContact(target: Element) {
+  return (type: string, y = 752) => {
+    const finger = { identifier: 1, clientX: 286, clientY: y };
+    return target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), {
+      touches: type === 'touchend' ? [] : [finger],
+      changedTouches: [finger],
+    }));
+  };
+}
+
 function setupDirector(phone = false) {
   const root = { current: document.createElement('main') };
   chapterIds.forEach((id, index) => {
@@ -742,10 +753,7 @@ describe('chapter playback time', () => {
         new DOMRect(0, stride * (i + 1) - window.scrollY, 393, stride);
     });
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
-    const touch = (type: string, y?: number) => sheet.dispatchEvent(Object.assign(
-      new Event(type, { bubbles: true }),
-      { touches: y === undefined ? [] : [{ identifier: 1, clientX: 286, clientY: y }] },
-    ));
+    const touch = nativeContact(sheet);
     const scroll = (y: number) => {
       vi.stubGlobal('scrollY', y);
       window.dispatchEvent(new Event('scroll'));
@@ -810,6 +818,7 @@ describe('chapter playback time', () => {
     const { root, session } = setupDirector(true);
     const link = root.current.appendChild(document.createElement('a'));
     link.href = '#generate';
+    const touch = nativeContact(link);
     document.body.appendChild(root.current);
     const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
     try {
@@ -818,7 +827,8 @@ describe('chapter playback time', () => {
       advance(gap);
       expect(window.scrollY).toBe(1200);
       link.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-      link.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      touch('touchstart');
+      touch('touchend');
       act(() => view.result.current.moveChapter(-1));
       advance(64);
       expect(window.scrollY).toBe(200);
@@ -830,8 +840,8 @@ describe('chapter playback time', () => {
       expect(view.result.current.section).toBe(GENERATE);
       expect(location.hash).toBe('#generate');
 
-      link.dispatchEvent(new Event('touchstart', { bubbles: true }));
-      link.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      touch('touchstart');
+      touch('touchmove', 701);
       vi.stubGlobal('scrollY', 1200);
       window.dispatchEvent(new Event('scroll'));
       advance(64);
@@ -1173,11 +1183,11 @@ describe('chapter playback time', () => {
   });
 
   it.each([
-    { width: 390, reduced: false, smooth: true },
-    { width: 844, reduced: false, smooth: true },
-    { width: 390, reduced: true, smooth: false },
-    { width: 1440, reduced: false, smooth: false },
-  ])('restores the last arrow on Forward at $width px (reduced = $reduced)', ({ width, reduced, smooth }) => {
+    { width: 390, reduced: false },
+    { width: 844, reduced: false },
+    { width: 390, reduced: true },
+    { width: 1440, reduced: false },
+  ])('restores the last arrow without a moving target on Forward at $width px (reduced = $reduced)', ({ width, reduced }) => {
     const initial = location.href;
     vi.stubGlobal('innerWidth', width);
     vi.stubGlobal('innerHeight', 840);
@@ -1193,10 +1203,8 @@ describe('chapter playback time', () => {
       expect(view.result.current.section).toBe(4);
       history.replaceState(history.state, '', '#vision');
       act(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
-      if (smooth) {
-        expect(window.scrollTo).toHaveBeenCalledWith({ top: 3200, behavior: 'smooth' });
-        expect(vision.scrollIntoView).not.toHaveBeenCalled();
-      } else expect(vision.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
+      expect(vision.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant' });
+      expect(window.scrollTo).not.toHaveBeenCalledWith({ top: 3200, behavior: 'smooth' });
       vi.stubGlobal('scrollY', 3200);
       window.dispatchEvent(new Event('scroll'));
       advance(32);

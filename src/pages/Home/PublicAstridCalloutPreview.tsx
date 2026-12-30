@@ -22,11 +22,16 @@ function AmberOrbit() {
   return (
     <div className="astrid-callout-orbit">
       <img src={sunrise} alt="" />
-      <svg viewBox="0 0 74 42" fill="none" strokeLinecap="round">
+      <svg viewBox="-27 0 128 42" fill="none" strokeLinecap="round">
         <mask id={thread}>
           <path d={orbit} pathLength="1" stroke="white" strokeWidth="7" strokeDasharray="1" />
         </mask>
+        <g className="astrid-orbit-code" stroke="#fff1ce" strokeWidth="2.35">
+          <path d="M-10 12C-16 12 -10 21 -17 21C-10 21 -16 30 -10 30" />
+          <path d="M84 12C90 12 84 21 91 21C84 21 90 30 84 30" />
+        </g>
         <g className="astrid-orbit-knot">
+          <path className="astrid-orbit-wire" d={orbit} stroke="#ffd28c" strokeWidth="1.25" />
           <g mask={`url(#${thread})`}>
             <path d={orbit} stroke="#ad400a" strokeWidth="4.3" strokeDasharray=".1 4.2" />
             <path d={orbit} stroke="#ff9e2f" strokeWidth="3.6" strokeDasharray=".1 4.2" transform="translate(0 -.4)" />
@@ -131,8 +136,8 @@ function EditorCursor() {
   );
 }
 
-// Each pointer rides its own clip edge. You shorten the opening, then
-// Astrid slides the rest into the space you left above the music.
+// The two pointers work on opposite sides of one cut. The first shot
+// shortens, then the remaining shots move together to close the gap.
 function Edit() {
   return (
     <div className="astrid-callout-edit">
@@ -140,15 +145,22 @@ function Edit() {
         <path d={waveform} stroke="currentColor" strokeWidth="1.4" />
       </svg>
       <div className="astrid-edit-clips">
-        <div><EditorCursor /></div>
-        <div><EditorCursor /></div>
-        <div />
-        <div />
+        {[sunrise, trees, peaks, forest].map((src, index) => (
+          <div key={src}>
+            <img src={src} alt="" />
+            {index < 2 && <EditorCursor />}
+          </div>
+        ))}
       </div>
       <i className="astrid-edit-playhead" />
     </div>
   );
 }
+
+const recipients = [
+  { x: 133, y: 14, color: '#ffb57d', ink: '#63321c', d: 'M109 25C118 25 116 14 123 14' },
+  { x: 150, y: 33, color: '#d4cdff', ink: '#373572', d: 'M109 25C121 25 119 35 140 33' },
+];
 
 function SharedBeats() {
   return (
@@ -157,32 +169,32 @@ function SharedBeats() {
         <path d={waveform} stroke="#575778" strokeWidth="1.7" />
         <path d={waveform} className="astrid-beat-scan" stroke="#cfbfff" strokeWidth="1.7" />
         <path d={waveform} className="astrid-beat-sweep" stroke="#ffedaf" strokeWidth="2.6" opacity="0" />
-        {JOURNEY_DOWNBEATS.map((beat, i) => (
+        {JOURNEY_DOWNBEATS.map(beat => (
           <g key={beat} transform={`translate(${168 * beat / SCORE_SECONDS} 0)`}
-            className="astrid-beat-hit" style={{ animationDelay: `${640 * beat / SCORE_SECONDS}ms` }}>
-            <path className="astrid-beat-pin" d="M-6 0H6V5L1 9V38H-1V9L-6 5Z" fill="#ff985a"
-              style={{ animationDelay: `calc(var(--preview-at) + ${210 + i * 120}ms)` }} />
+            className="astrid-beat-hit" style={{ '--beat': beat / SCORE_SECONDS } as CSSProperties}>
+            <path className="astrid-beat-pin" d="M-6 0H6V5L1 9V38H-1V9L-6 5Z" fill="#ff985a" />
           </g>
         ))}
       </g>
-      <path className="astrid-beat-share" d="M109 25C118 25 116 14 125 14M109 25C121 25 119 35 140 35"
-        stroke="#ffaf7a" strokeWidth="1.6" pathLength="1" fill="none" />
-      <g className="astrid-beat-user">
-        <circle cx="133" cy="15" r="12" fill="#ffb57d" stroke="#26233e" strokeWidth="2" />
-        <UserRound x="126" y="8" width="14" height="14" stroke="#63321c" strokeWidth="2.4" />
-      </g>
-      <g className="astrid-beat-user">
-        <circle cx="149" cy="32" r="12" fill="#d4cdff" stroke="#26233e" strokeWidth="2" />
-        <UserRound x="142" y="25" width="14" height="14" stroke="#373572" strokeWidth="2.4" />
-      </g>
+      {recipients.map(({ x, y, color, ink, d }) => (
+        <g className="astrid-beat-delivery" key={color}>
+          <path d={d} className="astrid-beat-share" stroke={color} strokeWidth="1.6" pathLength="1" fill="none" />
+          <path d={d} className="astrid-beat-signal" stroke="#fff5c3" strokeWidth="4"
+            strokeLinecap="round" strokeDasharray=".04 1.2" pathLength="1" opacity="0" fill="none" />
+          <g className="astrid-beat-user">
+            <circle cx={x} cy={y} r="12" fill={color} stroke="#26233e" strokeWidth="2" />
+            <UserRound x={x - 7} y={y - 7} width="14" height="14" stroke={ink} strokeWidth="2.4" />
+          </g>
+        </g>
+      ))}
     </svg>
   );
 }
 
 // The saved routes stay in place as each new shot passes through.
 const routes = [
-  { color: '#ffac68', d: 'M32 24H43C55 24 48 12 61 12H99C112 12 105 24 119 24H130' },
-  { color: '#85d4cd', d: 'M32 24H43C55 24 48 36 61 36H99C112 36 105 24 119 24H130' },
+  { color: '#ffac68', d: 'M32 24H42C55 24 48 12 61 12H99C108 12 108 19 118 19' },
+  { color: '#85d4cd', d: 'M32 24H42C55 24 48 36 61 36H99C115 36 112 28 134 28' },
 ];
 
 function AgentWorkflow() {
@@ -203,12 +215,16 @@ function AgentWorkflow() {
       <g className="astrid-workflow-repeat">
         <Repeat2 x="11" y="14.5" width="19" height="19" stroke="#593823" strokeWidth="2.5" />
       </g>
-      <rect x="69" y="2" width="22" height="20" rx="5" fill="#ffc48e" />
-      <Scissors x="72.5" y="4.5" width="15" height="15" stroke="#63321c" />
-      <rect x="69" y="26" width="22" height="20" rx="5" fill="#a2e3dc" />
-      <AudioLines x="72" y="28" width="16" height="16" stroke="#163739" />
+      <g className="astrid-workflow-step">
+        <rect x="69" y="2" width="22" height="20" rx="5" fill="#ffc48e" />
+        <Scissors x="72.5" y="4.5" width="15" height="15" stroke="#63321c" />
+      </g>
+      <g className="astrid-workflow-step">
+        <rect x="69" y="26" width="22" height="20" rx="5" fill="#a2e3dc" />
+        <AudioLines x="72" y="28" width="16" height="16" stroke="#163739" />
+      </g>
       {[sunrise, forest].map((shot, i) => (
-        <g key={shot} transform={i ? 'translate(130 15)' : 'translate(124 8)'}>
+        <g key={shot} transform={i ? 'translate(131 18)' : 'translate(116 6)'}>
           <g className="astrid-workflow-result">
             <rect width="31" height="24" rx="4" fill="#231f30" stroke={i ? '#a2e3dc' : '#ffc48e'} strokeWidth="1.5" />
             <image href={shot} x="2" y="2" width="27" height="20" preserveAspectRatio="xMidYMid slice" />

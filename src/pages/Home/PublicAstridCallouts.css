@@ -157,7 +157,7 @@
   }
   .astrid-callout-orbit img {
     position: absolute;
-    opacity: .68;
+    opacity: .73;
     object-position: center 54%;
   }
   .astrid-callout-orbit svg {
@@ -167,7 +167,8 @@
     filter: drop-shadow(0 1px 2px #4e1b06);
   }
 
-  .astrid-orbit-comet { opacity: 0; }
+  .astrid-orbit-code { opacity: .83; }
+  .astrid-orbit-wire, .astrid-orbit-comet { opacity: 0; }
 
   /* Reserve the same composition at every card size. The source is
      2.25 cells wide and three cells away from its place in Gallery. */
@@ -190,6 +191,16 @@
     overflow: hidden;
     border-radius: 3px;
     box-shadow: 0 0 0 1px #a5e1e2bb, 0 2px 6px #041827;
+  }
+  .astrid-render-source::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: linear-gradient(90deg, #6adaca, #e1fff6);
+    box-shadow: 0 -1px 5px #0e302b;
+    transform-origin: left center;
+    opacity: 0;
   }
   .astrid-render-source canvas,
   .astrid-render-slot img {
@@ -232,6 +243,12 @@
     min-height: 0;
     border-radius: 2px;
     box-shadow: 0 0 0 1px #bad4e25c;
+  }
+  /* WebKit can resolve 100% on a grid image against both rows. Stretch
+     to the track so each print has the same height as the incoming one. */
+  .astrid-render-gallery > img {
+    height: auto;
+    align-self: stretch;
   }
   .astrid-render-slot {
     position: relative;
@@ -287,16 +304,30 @@
   }
   .astrid-edit-clips > :nth-child(2) { grid-column: 3; background: #9173dc; }
   .astrid-edit-clips > :nth-child(3) { background: #6445aa; }
+  .astrid-edit-clips img {
+    position: absolute;
+    inset: 1px auto 1px 1px;
+    width: min(45cqh, 63%);
+    height: calc(100% - 2px);
+    border-radius: 1px;
+  }
+  .astrid-edit-clips > :nth-child(2) img { inset-inline: auto 1px; }
   .astrid-edit-clips > :has(.astrid-edit-pointer)::after {
     content: '';
     position: absolute;
     inset: 2px 2px 2px auto;
-    border-right: 2px solid #ebeaff;
+    width: 2px;
+    background: #fff9e9;
+  }
+  .astrid-edit-clips > :nth-child(2)::after {
+    left: 2px;
+    background: #ffac68;
+    box-shadow: 0 0 2px #190922;
   }
   .astrid-edit-pointer {
     position: absolute;
     top: 50%;
-    left: 100%;
+    left: 0;
     width: min(18px, 41cqh);
     color: #ff904d;
     filter: drop-shadow(0 1px 1px #15102fc9);
@@ -338,6 +369,8 @@
     background: linear-gradient(110deg, #393359, #201e36);
   }
   .astrid-beat-user { transform-box: fill-box; transform-origin: center; }
+  .astrid-beat-delivery { --travel: 200ms; }
+  .astrid-beat-delivery:last-child { --travel: 345ms; }
   .astrid-callout-workflow {
     background:
       radial-gradient(circle, #9fb6bf38 .8px, transparent 1px) center / 8px 8px,
@@ -345,11 +378,16 @@
   }
 }
 
-/* Each join stays between slots as the combinations change. */
-.astrid-integration-logos li { --icon-lag: 0ms; }
-.astrid-integration-logos li:nth-child(2) { --icon-lag: 100ms; }
-.astrid-integration-logos li:nth-child(3) { --icon-lag: 200ms; }
-.astrid-integration-logos li:nth-child(4) { --icon-lag: 300ms; }
+/* The middle tools meet first, then the outside pair click into place.
+   The joins stay between slots as the combinations change. */
+.astrid-integration-logos li { --icon-lag: 235ms; --join-lag: 370ms; --approach: -7px; }
+.astrid-integration-logos li:nth-child(2) { --icon-lag: 0ms; --join-lag: 135ms; }
+.astrid-integration-logos li:nth-child(3) { --icon-lag: 55ms; }
+.astrid-integration-logos li:nth-child(4) { --icon-lag: 290ms; }
+.astrid-integration-logos li:nth-child(n+3) { --approach: 7px; }
+.astrid-integration-logos img {
+  box-shadow: 0 1px 2px #2b1d152b, 0 3px 6px #23190914;
+}
 .astrid-integration-logos li:not(:last-child)::before {
   content: '';
   position: absolute;
@@ -368,14 +406,20 @@
   to { stroke-dashoffset: 0; }
 }
 @keyframes astrid-preview-pulse {
-  from { transform: rotate(-20deg) scale(.8); }
-  46%, 69%, 91% { transform: scale(1.055); }
-  57%, 80%, to { transform: scale(1); }
+  from { transform: scale(.85); opacity: 0; }
+  16% { opacity: 1; }
+  40%, 68% { transform: scale(1.045); }
+  54%, to { transform: scale(1); }
+}
+@keyframes astrid-preview-wire {
+  from { opacity: 0; }
+  24%, 46% { opacity: .95; }
+  to { opacity: 0; }
 }
 @keyframes astrid-inspect-knot {
   from { transform: rotateX(0) rotate(0) scale(1); }
-  26% { transform: rotateX(35deg) rotate(-17deg) scale(1.24); }
-  76% { transform: rotateX(385deg) rotate(8deg) scale(1.13); }
+  26% { transform: rotateX(35deg) rotate(-15deg) scale(1.15); }
+  76% { transform: rotateX(385deg) rotate(8deg) scale(1.08); }
   to { transform: rotateX(360deg) rotate(0) scale(1); }
 }
 @keyframes astrid-inspect-comet {
@@ -391,8 +435,13 @@
   from { transform: translateY(0); }
   to { transform: translateY(-100%); }
 }
+@keyframes astrid-render-exposure {
+  from { transform: scaleX(0); opacity: 1; }
+  90% { transform: scaleX(1); opacity: 1; }
+}
 @keyframes astrid-preview-run {
-  from { transform: scaleX(0); }
+  from { transform: rotate(-45deg) scale(0); }
+  65% { transform: rotate(4deg) scale(1.15); }
 }
 @keyframes astrid-preview-shot {
   from { opacity: 0; transform: translateX(-300%) scale(2.25); }
@@ -421,8 +470,8 @@
   to { visibility: visible; scale: .54; opacity: 0; }
 }
 @keyframes astrid-preview-pop {
-  from { transform: translateY(5px) rotate(-8deg) scale(.7); opacity: .4; }
-  66% { transform: translateY(-1px) rotate(2deg) scale(1.04); }
+  from { transform: translate(var(--approach, 0), 4px) scale(.78); opacity: 0; }
+  66% { transform: translateY(-1px) scale(1.04); }
 }
 @keyframes astrid-preview-scan {
   from { clip-path: inset(0 100% 0 0); }
@@ -438,16 +487,20 @@
 }
 @keyframes astrid-preview-result {
   /* Start exactly over the saved print, then slide into the second slot. */
-  from { opacity: 0; transform: translate(-6px, -7px) scale(.96); }
+  from { opacity: 0; transform: translate(-15px, -12px) scale(.96); }
   32% { opacity: 1; }
   78% { transform: translate(.3px, .6px); }
+}
+@keyframes astrid-workflow-click {
+  26% { scale: .88; }
+  57% { scale: 1.1; }
 }
 @keyframes astrid-preview-trim {
   from, 20% { grid-template-columns: 42% 0% 19% 23% 38%; }
   48%, 64% { grid-template-columns: 34% 8% 19% 23% 38%; }
 }
 @keyframes astrid-preview-grab {
-  from { transform: translate(var(--reach, 9px), 2px); opacity: 0; }
+  from { transform: translate(var(--reach, -12px), 2px); opacity: 0; }
   25% { opacity: 1; }
   32% { transform: scale(.83); }
   78% { transform: scale(1.04); }
@@ -466,12 +519,18 @@
   24% { scale: .8; }
   55% { scale: 1.08; }
 }
+@keyframes astrid-preview-review {
+  from, 42% { left: 13%; }
+  72% { left: 34%; }
+}
 
 /* Start the thumbnail as its own card lands. Opening a disclosure or
    returning to the hero restarts it. Hovering and moving the pointer do
    not restart it, and outgoing copies never run a second sequence. */
 @media (prefers-reduced-motion: no-preference) {
-  .astrid-callout[data-open="true"] { --preview-at: 105ms; }
+  /* Let the opening reach the picture's bottom edge before the first
+     action. The disclosure itself takes 260ms to fully settle. */
+  .astrid-callout[data-open="true"] { --preview-at: 165ms; }
   .astrid-callout:not([data-compact]) {
     --preview-at: calc(510ms + 85ms * var(--astrid-callout-index));
   }
@@ -480,13 +539,19 @@
   }
   .astrid-public-site[data-journey="1"] .astrid-callout:is([data-open="true"], :not([data-compact])):not([data-callout-ghost]) > .astrid-callout-content {
     & .astrid-callout-orbit mask path {
-      animation: astrid-preview-thread 850ms ease-in-out var(--preview-at) backwards;
+      animation: astrid-preview-thread 870ms ease-in-out calc(var(--preview-at) + 145ms) backwards;
     }
     & .astrid-callout-orbit svg {
-      animation: astrid-preview-pulse 1620ms ease var(--preview-at) backwards;
+      animation: astrid-preview-pulse 1300ms ease var(--preview-at) backwards;
+    }
+    & .astrid-orbit-wire {
+      animation: astrid-preview-wire 1020ms ease var(--preview-at);
     }
     & .astrid-render-scene:not([data-advanced]) canvas {
       animation: astrid-preview-develop 1080ms steps(var(--samples)) var(--preview-at) backwards;
+    }
+    & .astrid-render-scene:not([data-advanced]) .astrid-render-source::after {
+      animation: astrid-render-exposure 1160ms linear var(--preview-at);
     }
     & .astrid-render-scene:not([data-advanced]) .astrid-render-slot img {
       animation: astrid-preview-shot 620ms ease-in-out calc(var(--preview-at) + 1160ms) backwards;
@@ -504,28 +569,34 @@
     & .astrid-edit-clips > :nth-child(2) {
       --grab-at: 590ms;
       --press-at: 0ms;
-      --reach: -9px;
+      --reach: 12px;
+    }
+    & .astrid-edit-playhead {
+      animation:
+        astrid-preview-review 1720ms ease-in-out var(--preview-at) backwards,
+        var(--inspect-animation, astrid-inspect-scrub) 1360ms ease;
     }
     & .astrid-integration-logos img {
       animation: astrid-preview-pop 410ms ease-out calc(var(--preview-at) + var(--icon-lag)) backwards;
     }
     & .astrid-integration-logos li::before {
-      animation: astrid-preview-run 350ms ease-out calc(var(--preview-at) + var(--icon-lag) + 150ms) backwards;
+      animation:
+        astrid-preview-run 350ms ease-out calc(var(--preview-at) + var(--join-lag)) backwards,
+        var(--inspect-animation, astrid-inspect-plus) 610ms ease-in-out var(--icon-lag);
     }
     & .astrid-beat-scan {
       animation: astrid-preview-scan 840ms linear var(--preview-at) backwards;
     }
     & .astrid-beat-pin {
-      animation: astrid-preview-cue 220ms ease-out backwards;
+      animation: astrid-preview-cue 220ms ease-out calc(var(--preview-at) + var(--beat) * 840ms) backwards;
     }
     & .astrid-beat-share {
       stroke-dasharray: 1;
-      animation: astrid-preview-thread 300ms ease-out calc(var(--preview-at) + 800ms) backwards;
+      animation: astrid-preview-thread var(--travel) ease-out calc(var(--preview-at) + 815ms) backwards;
     }
     & .astrid-beat-user {
-      animation: astrid-preview-pop 370ms ease-out calc(var(--preview-at) + 920ms) backwards;
+      animation: astrid-preview-pop 370ms ease-out calc(var(--preview-at) + 750ms + var(--travel)) backwards;
     }
-    & .astrid-beat-user:last-child { animation-delay: calc(var(--preview-at) + 1070ms); }
     /* The sunrise is the saved result. Follow the two branches in turn
        and add only the new forest print when the second signal arrives. */
     & .astrid-workflow-run {
@@ -533,6 +604,15 @@
     }
     & .astrid-callout-workflow g + g .astrid-workflow-run {
       animation-delay: calc(var(--preview-at) + 375ms);
+    }
+    & .astrid-workflow-step {
+      animation:
+        astrid-workflow-click 320ms ease calc(var(--preview-at) + var(--step-at, 215ms)),
+        var(--inspect-animation, astrid-inspect-click) 290ms ease var(--click-at, 260ms);
+    }
+    & .astrid-workflow-step + .astrid-workflow-step {
+      --step-at: 560ms;
+      --click-at: 405ms;
     }
     & .astrid-callout-workflow > :last-child .astrid-workflow-result {
       animation: astrid-preview-result 420ms ease-out calc(var(--preview-at) + 900ms) backwards;
@@ -555,13 +635,17 @@
   from { stroke-dashoffset: .17; opacity: 1; }
   to { stroke-dashoffset: -1; opacity: 1; }
 }
+@keyframes astrid-inspect-click {
+  32% { transform: scale(1.11); }
+  62% { transform: scale(.96); }
+}
 @keyframes astrid-inspect-pair {
   32% { scale: .84; }
   65% { scale: 1.08; }
 }
 @keyframes astrid-inspect-plus {
-  50% { rotate: 90deg; scale: 1.36; color: #ff6e12; }
-  to { rotate: 180deg; }
+  50% { rotate: 13deg; scale: 1.36; color: #ff6e12; }
+  80% { rotate: -5deg; }
 }
 
 /* A held pose for each result. Keep hover separate from the entrance
@@ -583,14 +667,20 @@
     transition: translate 220ms ease;
   }
   .astrid-orbit-knot {
+    transform-box: fill-box;
     transform-origin: center;
     animation: var(--inspect-animation, astrid-inspect-knot) 1350ms ease-in-out;
+  }
+  .astrid-orbit-code {
+    transform-origin: center;
+    scale: calc(1 + .11 * var(--inspect, 0)) 1;
+    transition: scale 480ms var(--j-rise);
   }
   .astrid-orbit-comet {
     animation: var(--inspect-animation, astrid-inspect-comet) 1350ms linear;
   }
   .astrid-callout-orbit img {
-    scale: calc(1 + .26 * var(--inspect, 0));
+    scale: calc(1 + .14 * var(--inspect, 0));
     transition: scale 940ms cubic-bezier(.22, .61, .36, 1);
   }
   /* Only the pulse listens to hover. Once started, the render and
@@ -600,6 +690,7 @@
   }
   .astrid-public-site[data-journey="1"] .astrid-render-scene[data-advanced] {
     & canvas { animation: astrid-inspect-develop 650ms steps(var(--samples)); }
+    & .astrid-render-source::after { animation: astrid-render-exposure 690ms linear; }
     & .astrid-render-slot img { animation: astrid-inspect-shot 510ms ease-in-out 690ms backwards; }
     & .astrid-render-gallery > img {
       animation: astrid-inspect-gallery 370ms var(--j-rise) 905ms backwards;
@@ -608,9 +699,6 @@
       &:last-child { animation: astrid-inspect-retire 230ms ease-in 905ms backwards; }
     }
   }
-  .astrid-edit-playhead {
-    animation: var(--inspect-animation, astrid-inspect-scrub) 1360ms ease;
-  }
   /* A bright band reads the waveform. The pins tick at the same
      positions used to draw them, then the two recipients respond. */
   .astrid-beat-sweep {
@@ -618,19 +706,21 @@
     animation: var(--inspect-animation, astrid-inspect-sweep) 640ms linear;
   }
   .astrid-beat-hit {
-    animation-name: var(--inspect-animation, astrid-inspect-hit);
-    animation-duration: 280ms;
+    animation: var(--inspect-animation, astrid-inspect-hit) 280ms ease calc(var(--beat) * 640ms);
+  }
+  .astrid-beat-signal {
+    animation: var(--inspect-animation, astrid-inspect-route) var(--travel) linear 575ms;
   }
   .astrid-beat-user > circle {
     transform-box: fill-box;
     transform-origin: center;
-    animation: var(--inspect-animation, astrid-inspect-receive) 420ms ease-out 610ms;
+    animation: var(--inspect-animation, astrid-inspect-receive) 420ms ease-out calc(490ms + var(--travel));
   }
-  .astrid-beat-user:last-child > circle { animation-delay: 740ms; }
 
   /* Follow both paths from the repeat button to the two outputs.
      The fan stays open for inspection, and closes without a delay. */
   .astrid-workflow-repeat,
+  .astrid-workflow-step,
   .astrid-workflow-result {
     transform-box: fill-box;
     transform-origin: center;
@@ -644,22 +734,19 @@
   }
   .astrid-callout-workflow g + g .astrid-workflow-signal { animation-delay: 250ms; }
   .astrid-workflow-result {
-    rotate: calc(-10deg * var(--inspect, 0));
-    translate: calc(-9px * var(--inspect, 0)) calc(-3px * var(--inspect, 0));
+    rotate: calc(-9deg * var(--inspect, 0));
+    translate: calc(-8px * var(--inspect, 0)) calc(-1px * var(--inspect, 0));
     transition: rotate 440ms var(--j-rise), translate 440ms var(--j-rise);
     transition-delay: calc(500ms * var(--inspect, 0));
   }
   .astrid-callout-workflow > :last-child .astrid-workflow-result {
     rotate: calc(8deg * var(--inspect, 0));
-    translate: calc(3px * var(--inspect, 0)) calc(4px * var(--inspect, 0));
+    translate: calc(2px * var(--inspect, 0)) calc(1px * var(--inspect, 0));
     transition-delay: calc(640ms * var(--inspect, 0));
   }
 
   /* Exchange the middle two tools around their shared plus. Counter-
      rotate the marks so each logo stays upright on its half-circle. */
-  .astrid-integration-logos li::before {
-    animation: var(--inspect-animation, astrid-inspect-plus) 610ms ease-in-out var(--icon-lag);
-  }
   .astrid-tool-mark {
     animation: var(--inspect-animation, astrid-inspect-pair) 740ms ease var(--icon-lag);
   }

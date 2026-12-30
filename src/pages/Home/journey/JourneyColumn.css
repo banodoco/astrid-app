@@ -10,8 +10,8 @@
     /* Only the opening gives up a strip below the editor. Its top edge
        remains the reference for the full-size scenes that follow. */
     --j-editor-edge: clamp(8px, 100svh - 572px, 20px);
-    --j-editor-top: max(var(--j-editor-edge), 50svh - 340px);
-    --j-editor-height: clamp(514px, 100svh - 90px, 624px);
+    --j-editor-top: max(var(--j-editor-edge), 50svh - 328px);
+    --j-editor-height: clamp(510px, 100svh - 104px, 592px);
     --j-scene: min(680px, 82svh);
     --j-fold-shift: calc(var(--j-scene) * var(--j-chat-overhang) / 2);
     --j-margin: calc((100svh - var(--j-scene)) / 2);
@@ -181,7 +181,7 @@
   .j-track .j-discover {
     /* Scroll with the introduction, slipping behind the pinned editor. */
     grid-area: 1 / 2;
-    top: calc(var(--j-editor-top) + var(--j-editor-height) + 8px);
+    top: calc(var(--j-editor-top) + var(--j-editor-height) + 12px);
   }
 }
 

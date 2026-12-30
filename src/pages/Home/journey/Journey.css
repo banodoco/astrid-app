@@ -399,15 +399,16 @@
   gap: 9px;
   padding-inline: 14px;
   min-height: 44px;
-  font: 12px/1.35 var(--j-mono);
+  font: 13px/1.35 var(--j-mono);
   white-space: nowrap;
   text-decoration: none;
   color: var(--j-ink);
   border-radius: 12px;
 }
 .j-discover svg {
-  width: 17px;
-  height: 21px;
+  width: 19px;
+  height: 23px;
+  color: var(--j-accent);
 }
 .j-discover:is(:hover, :focus-visible) {
   color: var(--j-accent);
@@ -495,10 +496,12 @@
     min-width: 268px;
   }
   .astrid-public-site[data-journey] .j-finale .j-finale-actions a:not(.j-finale-demo) {
-    background: color-mix(in srgb, var(--astrid-panel) 84%, transparent);
+    background: color-mix(in srgb, var(--astrid-panel) 65%, transparent);
     color: var(--j-ink);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent),
-      inset 0 -3px color-mix(in srgb, currentColor 9%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 21%, transparent);
+    &:is(:hover, :focus-visible) {
+      background: var(--astrid-panel);
+    }
   }
 }
 @media (width <= 640px) {

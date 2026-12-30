@@ -130,7 +130,14 @@ export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, 
     if (active) onReady();
   }, [active, onReady]);
   // Use real, taller rows for the close-up so the labels retain their proportions.
-  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={rowHeight} readOnlyTrackHeights={trackHeights} />;
+  return (
+    <TimelineEditorCoreBody
+      hostObservations={hostObservations}
+      rowHeight={rowHeight}
+      readOnlyTrackHeights={trackHeights}
+      gestureZoom={false}
+    />
+  );
 });
 
 /** Start with the first real asset selected so the App view opens on useful inspector data. */

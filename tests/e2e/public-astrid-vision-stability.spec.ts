@@ -82,10 +82,10 @@ test.describe('desktop Vision', () => {
           bottom: frame.top + 1397 * scale,
         };
       });
-      expect(island.width).toBeGreaterThan(1000);
-      expect(island.width).toBeLessThan(1040);
+      expect(island.width).toBeGreaterThan(1050);
+      expect(island.width).toBeLessThan(1070);
       expect(Math.abs(island.center - 1135)).toBeLessThan(3);
-      expect(island.gap).toBeGreaterThan(40);
+      expect(island.gap).toBeGreaterThan(27);
       expect(island.bottom).toBeLessThan(height);
     }
   });

@@ -173,10 +173,6 @@ export function PublicAstridMountedEditor({
         <section
           className="astrid-surface astrid-timeline-surface"
           ref={timelineRef}
-          onWheelCapture={(event) => {
-            // Keep pinch and browser zoom out of the editor's native zoom handler.
-            if (event.ctrlKey || event.metaKey) event.stopPropagation();
-          }}
           style={section > 1 ? {
             '--j-volume': mixAt(section === EDIT ? step : section >= EXTEND ? 6 : 0).volume,
             '--j-picture-height': section === GENERATE ? `${generationTrackHeights.V1}px` : undefined,

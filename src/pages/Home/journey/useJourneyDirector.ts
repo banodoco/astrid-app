@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { isStackedLayout } from '../publicAstridLayout';
 import { tapOrigin, withinTap } from '../publicAstridLinks';
 import { flushSync } from 'react-dom';
@@ -19,6 +19,7 @@ import {
 } from './journeyMotion';
 import { setJourneySky } from './journeySky';
 import { createChapterPull } from './chapterPull';
+import { listenForChapterSwipes } from './chapterSwipe';
 import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
 
 type Jump = {
@@ -120,6 +121,12 @@ export function useJourneyDirector(
   const [sends, setSends] = useState(0);
   const current = useRef<Section>(1);
   const chapterMove = useRef<(to: Section, jump?: Jump) => void>();
+  // A swipe, a tap and a keyboard activation share the same bounds,
+  // history update and landing. Vision has no bar but is a real stop.
+  const stepChapter = useCallback((from: Section, direction: -1 | 1) => {
+    const next = from + direction;
+    if (next >= 1 && next <= chapterIds.length + 1) chapterMove.current?.(next as Section, { pressed: from });
+  }, []);
   // Backtracking should show the tool and the cut the visitor actually
   // saw. Jumping straight to a final frame could also invent an unread
   // reply about a different tool while they were scrolling up.
@@ -570,6 +577,7 @@ export function useJourneyDirector(
       if (window.scrollY || current.current !== 1 || heroOverflow) queue();
     }
     function interruptLanding(event?: Event) {
+      if (event?.type === 'touchmove' && event.defaultPrevented) return;
       if (event instanceof WheelEvent) pull?.wheel(event, lastY);
       else pull?.cancel();
       // Only a large vertical burst needs a head start on WebKit's delayed
@@ -682,15 +690,11 @@ export function useJourneyDirector(
       const index = sections.findIndex((el) => '#' + el.id === location.hash);
       if (!home && index < 0) return;
       const section = home ? 1 : ((index + 2) as Section);
-      const smooth =
-        !!event && !reduced && section === 5 && current.current === EXTEND && isStackedLayout();
-      if (!smooth) {
-        const target = home ? page.querySelector('#tour-start') : sections[index];
-        target?.scrollIntoView?.({ behavior: 'instant' });
-      }
+      const target = home ? page.querySelector('#tour-start') : sections[index];
+      target?.scrollIntoView?.({ behavior: 'instant' });
       // Forward restores the example, without replaying the send gesture.
       const restore = event && history.state?.astridRequest && section === EXTEND;
-      jumpTo(section, restore ? { request: 'restore' } : {}, smooth, !event);
+      jumpTo(section, restore ? { request: 'restore' } : {}, false, !event);
     }
     chapterMove.current = (to, jump = {}) => {
       const from = jump.pressed ?? current.current;
@@ -730,10 +734,21 @@ export function useJourneyDirector(
         if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
       }
       const desktop = !isStackedLayout();
-      const smooth =
-        !reduced && (to === 5 || (desktop && (!!jump.smoothHome || jump.card?.keyboard === false)));
+      // A moving chapter bar can travel out from under a follow-up tap
+      // between hit testing and touchstart. Land every phone step at once,
+      // including both sides of Vision. Animate the contents in place.
+      const smooth = !reduced && desktop && (to === 5 || !!jump.smoothHome || jump.card?.keyboard === false);
       jumpTo(to, jump, smooth);
     };
+    const stopSwipes = listenForChapterSwipes(page, () => {
+      // Only replace the native page-by-page gesture in the compact
+      // journey. Short windows and enlarged type still need free reading.
+      if (!isStackedLayout() || page.matches('[data-reading], [data-long-opening]')) return;
+      const from = landing?.pressed ? landing.section : current.current;
+      if (from === 1 && heroOverflow && window.scrollY < heroOverflow - 1) return;
+      if (from === 5 && finale.getBoundingClientRect().top < -1) return;
+      return from;
+    }, stepChapter);
     // Even reading the viewport can force layout during the hero's first
     // commit. Check for a restored scroll in the first frame instead.
     // An explicit chapter or a return from Vision needs its bounds now.
@@ -778,6 +793,7 @@ export function useJourneyDirector(
     window.addEventListener('keydown', interruptLanding);
     window.addEventListener('popstate', interruptLanding);
     return () => {
+      stopSwipes();
       chapterMove.current = undefined;
       if (current.current > 1 && tops.length) bookmark.current = { tops, width, height, lastY };
       clearRequest?.();
@@ -797,7 +813,7 @@ export function useJourneyDirector(
       cancelAnimationFrame(frame);
       setJourneySky(session, 0);
     };
-  }, [root, session, active, reduced]);
+  }, [root, session, active, reduced, stepChapter]);
 
   // Resolve a preference change before the tray or camera can start. Keep a
   // chosen layer, comparison or paused frame. Only finish a running sequence.
@@ -1003,8 +1019,7 @@ export function useJourneyDirector(
         chapterMove.current?.(chapter, { card: { chapter, keyboard } });
       },
       moveChapter(direction: -1 | 1, pressed: Section = current.current) {
-        const next = Math.min(4, pressed) + direction;
-        if (next >= 1) chapterMove.current?.(next as Section, { pressed });
+        stepChapter(pressed, direction);
       },
       goHome(keyboard = false) {
         chapterMove.current?.(1, { smoothHome: !keyboard });
@@ -1038,7 +1053,7 @@ export function useJourneyDirector(
       replay,
       select,
     };
-  }, [root, active, section, step, stopped, playing, settled, reduced, take, sends, reading]);
+  }, [root, active, section, step, stopped, playing, settled, reduced, take, sends, reading, stepChapter]);
 }
 
 export type Director = ReturnType<typeof useJourneyDirector>;

@@ -8,19 +8,19 @@ export const chapters = [
     tag: 'Generate anywhere',
     title: 'Every local model,',
     accent: 'live in your editor.',
-    description: 'Your agent works out how to get the shot you want from local models.',
+    description: 'Your agents figure out how to get local models to do what you need.',
   },
   {
     tag: 'Create together',
     title: 'Work hands-on',
     accent: 'with your agent.',
-    description: 'You and your agent edit the same timeline, cut by cut.',
+    description: 'You and your agent work hand in hand on the same timeline.',
   },
   {
     tag: 'Make it yours',
     title: 'A creative tool',
     accent: 'that adapts live.',
-    description: 'Every layer of Astrid adapts as you work, from runtime to preview.',
+    description: 'You can adapt every layer of Astrid as you work, from runtime to preview.',
   },
 ];
 // The demo climbs from the local runtime to the picture on screen.

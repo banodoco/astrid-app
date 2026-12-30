@@ -9,12 +9,21 @@
 }
 
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
-  /* Use a swipe's natural scroll path where the stage itself moves.
-     On short phones the hero reaches its sticky position before the
-     request lifts out. The final arrow releases the whole stage. */
-  :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #generate:target),
-  :root:has(.astrid-public-site[data-journey='4'] .j-finale:target) {
+  /* Only the overflow of a tall introduction is free to scroll. A
+     chapter change puts controls at their final hit targets immediately.
+     Carry the remaining motion in the type and the sky. */
+  :root:has(.astrid-public-site[data-journey='1'][data-tall-opening] #generate:target) {
     scroll-behavior: smooth;
+  }
+  @keyframes j-vision-arrive {
+    from { translate: 0 28px; }
+    to { translate: 0 0; }
+  }
+  [data-journey='5'][data-journey-from='4'] .j-finale :is(.j-eyebrow, h2, p) {
+    animation: j-vision-arrive 460ms var(--j-rise) backwards;
+  }
+  [data-journey='5'][data-journey-from='4'] .j-finale p {
+    animation-delay: 55ms;
   }
   .j-page-rule i[data-jump] {
     transition: transform var(--j-page-turn);

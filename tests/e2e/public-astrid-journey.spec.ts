@@ -100,7 +100,7 @@ test('the desktop scroll cue stays centred below the editor and reaches Generate
   const stage = page.locator('.astrid-editor-stage');
   await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 60_000 });
   const cue = page.getByRole('link', { name: 'Scroll to explore' });
-  for (const [width, height] of [[1728, 975], [1440, 800], [1280, 720], [1440, 580]]) {
+  for (const [width, height] of [[1728, 975], [1728, 1117], [1440, 800], [1280, 720], [1440, 580]]) {
     await page.setViewportSize({ width, height });
     await expect(cue).toBeInViewport({ ratio: 1 });
     await expect.poll(() => cue.evaluate((node) => {
@@ -1931,7 +1931,9 @@ async function expectGridAtWindowBottom(page: Page) {
       page
         .locator((page.viewportSize()?.width ?? 0) < 1100 ? '.astrid-landing-grid' : '.astrid-showcase')
         .evaluate((grid) =>
-          Math.abs(grid.getBoundingClientRect().bottom + (innerWidth < 1100 ? 0 : 20) - innerHeight),
+          // Desktop reserves a smaller margin on shallow windows.
+          Math.abs(grid.getBoundingClientRect().bottom +
+            (innerWidth < 1100 ? 0 : parseFloat(getComputedStyle(grid).marginBottom)) - innerHeight),
         ),
     )
     .toBeLessThan(2);
@@ -3890,8 +3892,8 @@ test.describe('mobile chapter gestures', () => {
     await landed('edit', '3');
 
     if (cdp) {
-      // Reverse a swipe on its very last frame. Chromium can report the
-      // old snap target after the button has moved to the correct pixel.
+      // A swipe and a reverse tap on the very next scroll event are
+      // two chapter commands. Both must remain reachable via Back.
       await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
       const before = await page.evaluate(() => {
         const generate = document.getElementById('generate')!;
@@ -3904,7 +3906,11 @@ test.describe('mobile chapter gestures', () => {
         return history.length;
       });
       await swipe(-1);
-      await expect.poll(() => page.evaluate(() => history.length)).toBe(before + 1);
+      await expect.poll(() => page.evaluate(() => history.length)).toBe(before + 2);
+      await landed('edit', '3');
+      await page.goBack();
+      await landed('generate', '2');
+      await page.goForward();
       await landed('edit', '3');
     }
     await page.setViewportSize({ width: 390, height: 744 });
@@ -3914,6 +3920,60 @@ test.describe('mobile chapter gestures', () => {
 
 test.describe('mobile chapter returns', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
+
+  test('a short swipe out of Vision lands the bar before the very next tap', async ({ page, browserName }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home#extend');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    const center = async (label: RegExp) => {
+      const box = (await page.getByRole('link', { name: label }).boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+    const up = await center(/Previous chapter/);
+    const down = await center(/Next chapter/);
+    const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+    await page.touchscreen.tap(...down);
+    for (const [button, destination] of [[down, 'vision'], [up, 'edit']] as const) {
+      await expect(site).toHaveAttribute('data-journey', '5');
+      const before = await page.evaluate(() => history.length);
+      if (cdp) {
+        for (const y of [170, 214, 275, 322]) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: y === 170 ? 'touchStart' : 'touchMove',
+            touchPoints: [{ x: 65, y }],
+          });
+        }
+        await page.waitForTimeout(140);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else {
+        // The WebKit driver only exposes taps. Supply the contact path
+        // to the page and use a real touch on the returning arrow.
+        await page.locator('#vision').evaluate((node) => {
+          for (const [type, y] of [['touchstart', 170], ['touchmove', 240], ['touchend', 322]] as const) {
+            const finger = { clientX: 65, clientY: y, identifier: 1 };
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            node.dispatchEvent(Object.assign(event, {
+              touches: type === 'touchend' ? [] : [finger], changedTouches: [finger],
+            }));
+          }
+        });
+      }
+      // Use the known coordinates. Locator.tap would wait for movement
+      // to end, hiding a miss while the bar is in flight.
+      await page.touchscreen.tap(...button);
+      await expect(page).toHaveURL('/home#' + destination);
+      await expect(site).toHaveAttribute('data-journey', destination === 'edit' ? '3' : '5');
+      expect(await page.evaluate(() => history.length)).toBe(before + 2);
+    }
+    await page.goBack();
+    await expect(page).toHaveURL('/home#extend');
+    await expect(site).toHaveAttribute('data-journey', '4');
+    await page.touchscreen.tap(...up);
+    await expect(page).toHaveURL('/home#edit');
+  });
 
   test('the returning chapter bar accepts a tap and Back can skip the finale', async ({ page }) => {
     await page.goto('/home');

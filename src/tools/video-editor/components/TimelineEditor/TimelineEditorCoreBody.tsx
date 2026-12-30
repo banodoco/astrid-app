@@ -224,6 +224,8 @@ export interface TimelineEditorCoreProps {
   rowHeight?: number;
   /** Read-only presentations can reserve less space for an empty track. */
   readOnlyTrackHeights?: Readonly<Record<string, number>>;
+  /** Embedded previews can leave wheel and pinch gestures entirely to the browser. */
+  gestureZoom?: boolean;
   onOpenSequenceCreator?: () => void;
   onOpenExtensionManager?: () => void;
   onOpenElementCreationPrompt?: (prompt: string) => void;
@@ -302,6 +304,7 @@ function TimelineEditorCoreComponent({
   hardDurationSeconds,
   rowHeight = ROW_HEIGHT,
   readOnlyTrackHeights,
+  gestureZoom = true,
 }: TimelineEditorCoreBodyProps) {
   useRenderDiagnostic('TimelineEditorCore');
   const readOnly = useOptionalVideoEditorRuntime()?.timelineEditability?.checkTimeline?.().allowed === false;
@@ -970,7 +973,7 @@ function TimelineEditorCoreComponent({
           onAddTrack={readOnly ? undefined : handleAddTrack}
           onAddEffectLayerAt={readOnly ? undefined : handleAddEffectLayerAt}
           onOpenElementCreationPrompt={readOnly ? undefined : onOpenElementCreationPrompt}
-          onScaleWidthChange={setScaleWidth}
+          onScaleWidthChange={gestureZoom ? setScaleWidth : undefined}
           unusedTrackCount={unusedTrackCount}
           onClearUnusedTracks={readOnly ? undefined : handleClearUnusedTracks}
           newTrackDropLabel={newTrackDropLabel}

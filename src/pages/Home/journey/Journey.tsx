@@ -223,10 +223,10 @@ export const JourneyFinale = memo(function JourneyFinale({
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
       <div ref={copyRef}>
         <div className="j-eyebrow">The vision</div>
-        <h2 id="j-vision-title">What if your tools <em>grew with you?</em></h2>
+        <h2 id="j-vision-title">What if your tools <em>learned from us all?</em></h2>
         <p>
-          We want every layer of Astrid to adapt to how you create, drawing on tools and techniques
-          shared by the open-source community.
+          We want every layer of Astrid to adapt to how you work, drawing on the best tools and
+          techniques shared by the open-source community.
         </p>
         <div className="j-finale-actions">
           {phone ? [vision, demo] : [demo, vision]}

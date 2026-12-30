@@ -66,9 +66,9 @@
   .j-stage
     .j-illustration[data-leaving]
     :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project, .j-caption) {
-    --move: var(--j-open) var(--j-ease) var(--wait);
+    --move: var(--j-open) var(--j-open-ease, var(--j-ease)) var(--wait);
     @container style(--j-reopen: ready) {
-      --move: var(--j-open) var(--j-ease);
+      --move: var(--j-open) var(--j-open-ease, var(--j-ease));
     }
     transition:
       translate var(--move),
@@ -78,7 +78,7 @@
     transform-origin: var(--hinge, center bottom);
     translate: 0 0;
     scale: 1;
-    clip-path: inset(-120px round 14px);
+    clip-path: var(--open-tray, inset(-120px round 14px));
     @starting-style {
       translate: var(--dock, 0 0);
       scale: var(--fold, 1);
@@ -176,22 +176,24 @@
     }
   }
 
-  /* The gallery and its controls ride the same sheet. Catch the
-     timeline on the last part of its move, while the ruler is landing.
-     Pivot below the sheet so the gap opens with it on both layouts. */
+  /* The status rail separates from the ruler, opening the image tray
+     above it. Clip the tray at its natural size so labels and empty
+     frames never stretch from a one-pixel sliver. Use the same edge
+     through a reversal, even if the opening is only part way through. */
   :is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
     .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-lakes {
-    --hinge: center calc(100% + var(--j-scene) * var(--j-panel-gap));
-    --dock: 0 0;
-    --fold: 0.94 0;
-    --wait: 435ms;
-    --j-open: 490ms;
-    --j-close: 325ms;
-    clip-path: none;
+    --dock: 0 24px;
+    --fold: 1;
+    --shut: inset(100% 0 0 round 14px);
+    --wait: 290ms;
+    --j-open: 625ms;
+    --j-close: 365ms;
+    --j-open-ease: cubic-bezier(0.38, 0.04, 0.24, 1);
+    --open-tray: inset(-22px -36px -44px round 14px);
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-      --hinge: center 101.5%;
-      --wait: 390ms;
-      --j-open: 440ms;
+      --dock: 0 10px;
+      --wait: 260ms;
+      --j-open: 540ms;
     }
   }
 

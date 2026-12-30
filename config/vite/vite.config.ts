@@ -1,5 +1,6 @@
 import fs from "fs";
-import { defineConfig, createLogger, type ProxyOptions } from "vite";
+import type { ServerResponse } from "node:http";
+import { defineConfig, createLogger, type Plugin, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import {
@@ -31,6 +32,7 @@ import { createLocalUpdateStatusPlugin } from "./localUpdateStatus";
 import { createLocalUpdatePagePlugin } from "./localUpdatePage";
 import { createExtensionImportMapPlugin } from "./extensionImportMap";
 import { LOCAL_WORKSPACE_ORIGIN_HEADER } from "../../src/integrations/runtime/workspaceRuntimeConfig";
+import { injectLocalWorkspaceEntryWitness } from "../../src/app/localWorkspaceWitness";
 
 const logger = createLogger();
 const originalWarn = logger.warn.bind(logger);
@@ -53,6 +55,81 @@ function readRuntimeProxyToken(tokenFile: string | null): string | null {
   }
 }
 
+/**
+ * The single launcher/relay discriminator the workspace-entry witness depends on: only the local
+ * launcher (never a paired relay) sets ASTRID_RUNTIME_OPERATION_ORIGIN to its own loopback origin.
+ */
+export function resolveLocalWorkspaceProxy(
+  environment: Readonly<Record<string, string | undefined>>,
+  localWorkspaceOrigin: string,
+  pairedRelay: boolean,
+): boolean {
+  return !pairedRelay && environment.ASTRID_RUNTIME_OPERATION_ORIGIN === localWorkspaceOrigin;
+}
+
+/** Buffer the served HTML in preview so the witness lands in the body, not the on-disk file. */
+function installLocalWorkspaceEntryPreviewWitness(response: ServerResponse): void {
+  const chunks: Buffer[] = [];
+  let buffering = false;
+  const originalWrite = response.write.bind(response);
+  const originalEnd = response.end.bind(response);
+  const begin = (): boolean => {
+    if (buffering) return true;
+    const contentType = response.getHeader("Content-Type");
+    if (typeof contentType !== "string" || !/^text\/html\b/i.test(contentType)) return false;
+    buffering = true;
+    // Preview serves index.html chunked; drop any stale Content-Length so the client is told the
+    // injected body's length instead.
+    if (!response.headersSent) response.removeHeader("Content-Length");
+    return true;
+  };
+  const push = (chunk: unknown): void => {
+    if (chunk === undefined || chunk === null) return;
+    chunks.push(chunk instanceof Uint8Array ? Buffer.from(chunk) : Buffer.from(String(chunk)));
+  };
+  response.write = ((chunk: unknown, encoding?: unknown, callback?: unknown) => {
+    if (begin()) {
+      push(chunk);
+      const done = typeof encoding === "function" ? encoding : callback;
+      if (typeof done === "function") (done as () => void)();
+      return true;
+    }
+    return (originalWrite as (...args: unknown[]) => boolean)(chunk, encoding, callback);
+  }) as ServerResponse["write"];
+  response.end = ((chunk?: unknown, encoding?: unknown, callback?: unknown) => {
+    if (!begin()) return (originalEnd as (...args: unknown[]) => ServerResponse)(chunk, encoding, callback);
+    if (typeof chunk !== "function") push(chunk);
+    const body = Buffer.from(injectLocalWorkspaceEntryWitness(Buffer.concat(chunks).toString("utf8")), "utf8");
+    if (!response.headersSent) response.setHeader("Content-Length", String(body.byteLength));
+    return (originalEnd as (...args: unknown[]) => ServerResponse)(body, encoding, callback);
+  }) as ServerResponse["end"];
+}
+
+/**
+ * The one serve-time workspace-entry witness. It injects a single
+ * `<meta name="astrid-local-workspace-entry" content="1">` into the served HTML in dev
+ * (transformIndexHtml, only when a server is present) and preview (configurePreviewServer),
+ * and never at build time — so the same dist/ bundle can be served by a paired relay or a
+ * static host without claiming to be the person's local workspace.
+ */
+export function createLocalWorkspaceEntryWitnessPlugin(localWorkspaceProxy: boolean): Plugin {
+  return {
+    name: "astrid-local-workspace-entry-witness",
+    transformIndexHtml(html, ctx) {
+      if (!localWorkspaceProxy || !ctx?.server) return html;
+      return injectLocalWorkspaceEntryWitness(html);
+    },
+    configurePreviewServer(server) {
+      if (!localWorkspaceProxy) return;
+      server.middlewares.use((request, response, next) => {
+        // Only a GET renders the document the witness is read from.
+        if (request.method === "GET") installLocalWorkspaceEntryPreviewWitness(response);
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig(() => {
   const port = resolveVitePort(process.env.PORT);
   const astridBridgePort = resolveAstridBridgePort(process.env.VITE_ASTRID_BRIDGE_PORT);
@@ -60,7 +137,7 @@ export default defineConfig(() => {
   const astridBridgeProxyPolicy = resolveAstridBridgeProxyPolicy(process.env);
   const pairedRelay = createPairedRelayPlugin(resolvePairedRelayConfig(process.env));
   const localWorkspaceOrigin = `http://127.0.0.1:${port}`;
-  const localWorkspaceProxy = !pairedRelay && process.env.ASTRID_RUNTIME_OPERATION_ORIGIN === localWorkspaceOrigin;
+  const localWorkspaceProxy = resolveLocalWorkspaceProxy(process.env, localWorkspaceOrigin, Boolean(pairedRelay));
   const astridSource = resolveAstridSource();
   if (!astridSource) {
     throw new Error('The Video Editor Tool build requires ASTRID_CHECKOUT or a bundled Astrid browser source.');
@@ -144,6 +221,7 @@ export default defineConfig(() => {
     },
     plugins: [
       createRuntimeOperationAdmissionPlugin(process.env.ASTRID_RUNTIME_OPERATION_ORIGIN),
+      createLocalWorkspaceEntryWitnessPlugin(localWorkspaceProxy),
       pairedRelay,
       astridBridgeAuthPlugin,
       createShareMetaPlugin(process.env.ASTRID_SITE_ORIGIN?.trim() || undefined),

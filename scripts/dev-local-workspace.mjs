@@ -208,7 +208,9 @@ try {
 }
 const buildOnly = process.argv.includes('--build');
 const port = process.env.PORT ?? LOCAL_EDITOR_PORT;
-const editorUrl = `http://127.0.0.1:${port}/tools/video-editor`;
+// The canonical local handoff the launcher prints on both stdout branches; already quoted by the
+// agent install docs. The `?connect=1` marker is the fully-local start contract.
+const editorUrl = `http://127.0.0.1:${port}/tools/video-editor?connect=1`;
 runtimeSettings = {
   dataRoot: selectedDataRoot || resolveRuntimeDataRoot({ home: homedir() }),
   runtimeCheckout: launcherOptions.runtimeCheckout || process.env.ASTRID_RUNTIME_CHECKOUT?.trim(),

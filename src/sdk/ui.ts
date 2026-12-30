@@ -95,6 +95,59 @@ export interface PanelMediaImportResult {
   readonly variantId: string;
 }
 
+/**
+ * A panel's request to put media the project already stores on the open timeline. The
+ * media is named the way {@link PanelVideoAdapter.importMedia} named it; the ids are
+ * opaque, so compare them and pass them back, never parse them.
+ */
+export interface PanelMediaPlacementRequest {
+  /** The stored media, as this panel's own import returned it. */
+  readonly media: PanelMediaImportResult;
+  /**
+   * The clip's `app` sidecar: exactly one entry — the writing panel's own namespace — holding
+   * a plain JSON object, bounded by the host. The host refuses anything else, as
+   * `app-invalid`, instead of writing it onto the timeline.
+   */
+  readonly app?: Readonly<Record<string, unknown>>;
+}
+
+/** Why stored media was not placed. Nothing on the timeline changed. */
+export type PanelMediaPlacementRefusal =
+  /** No timeline is open. */
+  | 'no-timeline'
+  /** The editor is on another project than the media the panel named. */
+  | 'project-moved'
+  /** This project does not store media with those ids. */
+  | 'media-missing'
+  /** The stored media is not a video or a voice-only WAV. */
+  | 'media-unsupported'
+  /** The media the project answered with is not the one the panel named. */
+  | 'media-changed'
+  /** This editor backend cannot read the project's stored media. */
+  | 'media-unreadable'
+  /** The timeline changed while the media was being resolved. */
+  | 'timeline-changed'
+  /** The `app` payload is not one plain-JSON namespace the host may write. */
+  | 'app-invalid'
+  /** The media does not fit on this timeline at the playhead. */
+  | 'placement';
+
+/** What a panel's placement of stored media became. */
+export type PanelMediaPlacementResult =
+  | {
+      readonly placed: true;
+      /** The new clip, placed at the playhead. */
+      readonly clipId: string;
+      /** The track it landed on: an existing compatible one, or one this same edit made. */
+      readonly trackId: string;
+    }
+  | {
+      readonly placed: false;
+      readonly reason: PanelMediaPlacementRefusal;
+      /** One plain sentence for the person, naming what stopped it. */
+      readonly message: string;
+    };
+
 /** Optional video context; a generic panel needs neither playback nor a lane. */
 export interface PanelVideoAdapter {
   readonly view: TimelineViewStore;
@@ -120,6 +173,20 @@ export interface PanelVideoAdapter {
    * media catalog to import into.
    */
   importMedia?(request: PanelMediaImportRequest): Promise<PanelMediaImportResult>;
+  /**
+   * Put media the project already stores — the video or voice-only WAV an
+   * {@link importMedia} named — on the open timeline at the playhead: the
+   * whole media length, on a free compatible track or on a new one this same
+   * edit makes, so one undo removes the clip and any track it added. Existing
+   * clips do not move. Nothing is placed when the media is missing, belongs to
+   * another project, is stale, is not a video or a WAV, no timeline is open,
+   * or the project or timeline changed while the media was being resolved:
+   * the result carries the reason and one sentence, and the timeline is
+   * untouched; an edit the editor throws while applying is raised instead, with
+   * the timeline left as it was. Optional: absent where the host has no
+   * timeline to place on.
+   */
+  placeMedia?(request: PanelMediaPlacementRequest): Promise<PanelMediaPlacementResult>;
 }
 
 /**

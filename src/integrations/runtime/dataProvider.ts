@@ -1457,6 +1457,7 @@ export class RuntimeDataProvider implements DataProvider {
         options,
         firstError,
         file.size,
+        options.importOperationId !== undefined,
       );
     }
 
@@ -1832,6 +1833,7 @@ async function recoverMediaImportAfterLostAck(
   options: MediaImportOptions,
   firstError: unknown,
   byteSize: number,
+  callerSuppliedOperationId: boolean,
 ): Promise<MediaImport> {
   let recovered: MediaImport;
   try {
@@ -1856,23 +1858,46 @@ async function recoverMediaImportAfterLostAck(
         + `(${mismatch}); these bytes were not imported`,
       );
     }
-    return recovered;
+    if (options.expectedDigest !== undefined || !callerSuppliedOperationId) return recovered;
+    // A caller-supplied operation id is used again on the next attempt, so a
+    // completed lookup is not proof: it is matched on the project, media type,
+    // name, size and the declared length, never on the content, and the caller
+    // may hold only one copy of these bytes. Runtime keeps one ingest per key
+    // and compares the content itself — the request it hashes carries the
+    // staged content digest, and a key reused with a different request is
+    // refused rather than replayed (runtime_protocol/service.py: `request =
+    // {"content_digest": ...}` then `_command_replay("object.ingest", ...)`).
+    // So ask it again, with the same key and these bytes, and accept only the
+    // answer to that replay. Nothing is hashed here: the bytes go to Runtime as
+    // they came, however large they are.
+    try {
+      return await replayMediaImport();
+    } catch (replayError) {
+      // The replay failed too, so what Runtime holds under this id is not proved
+      // to be these bytes. Report the failure that started this: the caller
+      // keeps its only copy and can try again.
+      throw firstError instanceof Error ? firstError : replayError;
+    }
   }
 
   // A durable pending object means ingestion succeeded but the ACK was lost
   // before catalog settlement. Replaying the same caller key asks Runtime to
   // finish that exact operation; it cannot create a second object or pair.
-  return await client.importProjectMedia(
-    projectId,
-    data,
-    mediaType,
-    importOperationId,
-    filename,
-    options.expectedDigest,
-    options.width,
-    options.height,
-    options.durationSeconds,
-  );
+  return await replayMediaImport();
+
+  function replayMediaImport(): Promise<MediaImport> {
+    return client.importProjectMedia(
+      projectId,
+      data,
+      mediaType,
+      importOperationId,
+      filename,
+      options.expectedDigest,
+      options.width,
+      options.height,
+      options.durationSeconds,
+    );
+  }
 }
 
 async function toPreparedMediaImport(

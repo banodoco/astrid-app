@@ -36,7 +36,19 @@
     },
     "PanelVideoAdapter": {
       "approvedDeclarationHash": "9fba79217595b5a6093b0be4fd952a9e87fb0099ede3416b3509c2cea616018e",
-      "justification": "Plan 156 RP-15: a panel can store a take it just recorded in the project's gallery through the host's own import path. The member is optional, so adapters that never record are unaffected."
+      "justification": "Plan 156 RP-15: a panel can store a take it just recorded in the project's gallery through the host's own import path, and, since RP-21, put media the project already stores on the open timeline at the playhead as one undoable edit. Both members are optional, so adapters that never record or place are unaffected."
+    },
+    "PanelMediaPlacementRequest": {
+      "approvedDeclarationHash": "65b3bf985c6a6d15fb0a880117838aaece0087ba274131625d6101f47464186b",
+      "justification": "Plan 156 RP-21: the media a panel already stored, named by the ids its own import returned, plus the clip's own `app` namespace, so a recorder panel can place a take on the open timeline without re-importing it."
+    },
+    "PanelMediaPlacementRefusal": {
+      "approvedDeclarationHash": "9036d8d948d00934e4304be10ead1269ff4a91448c29054f4c85553dc34c2c85",
+      "justification": "Plan 156 RP-21: the machine-readable reason a placement was refused — no timeline, another project, media missing, stale, unsupported or unreadable, a timeline that moved while the media was resolving, or `app` data the host will not write — so a panel reports what stopped it without parsing sentences."
+    },
+    "PanelMediaPlacementResult": {
+      "approvedDeclarationHash": "26f569083e1a446538666a20d050788d11ea7deeb50e569ee21defd7d436e17f",
+      "justification": "Plan 156 RP-21: the clip and track a placement made, or the reason it was refused, so a panel can address the new clip and the person gets one sentence for anything that stopped it."
     },
     "PanelMediaImportRequest": {
       "approvedDeclarationHash": "6fe1189c4057d7088598cfbe07b8926afe2f8f52973b054cd20a61c0a72f665f",

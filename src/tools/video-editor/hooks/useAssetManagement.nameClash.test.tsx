@@ -9,6 +9,7 @@ import {
 import type { AssetRegistryEntry } from '@/tools/video-editor/types/index.ts';
 import type { TimelineProvisionedAsset } from '@/tools/video-editor/commands/provisioning.ts';
 import type { TimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
+import type { MutableRefObject } from 'react';
 import { useAssetManagement } from './useAssetManagement.ts';
 
 /** The object identity the checked media carries; its first twelve hex digits name a clashing key. */
@@ -68,7 +69,15 @@ function placeholderTimeline(assets: Record<string, AssetRegistryEntry>): Timeli
 }
 
 function placeVerifiedDrop(assets: Record<string, AssetRegistryEntry>) {
-  const applyEdit = vi.fn();
+  const dataRef: MutableRefObject<TimelineData | null> = { current: placeholderTimeline(assets) };
+  // Model what the editor's commit does with a rows edit — the timeline its caller reads next
+  // holds the new rows and meta — because a placement is reported as placed only once it is
+  // really there. The commit itself, and that report, are proved in preparedMediaPlacement.test.tsx.
+  const applyEdit = vi.fn((mutation: { rows: TimelineData['rows']; metaUpdates: TimelineData['meta'] }) => {
+    const data = dataRef.current;
+    if (!data) return;
+    dataRef.current = { ...data, rows: mutation.rows, meta: { ...data.meta, ...mutation.metaUpdates } };
+  });
   const toastError = vi.fn();
   const runtime = {
     provider: {},
@@ -85,7 +94,7 @@ function placeVerifiedDrop(assets: Record<string, AssetRegistryEntry>) {
     extensions: {},
   } as unknown as VideoEditorRuntimeContextValue;
   const { result } = renderHook(() => useAssetManagement({
-    dataRef: { current: placeholderTimeline(assets) },
+    dataRef,
     selectedTrackId: 'V1',
     selectedProjectId: PROJECT_ID,
     selectClip: vi.fn(),

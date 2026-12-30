@@ -32,6 +32,22 @@ function json(value: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(value));
 }
 
+/**
+ * The content identity Runtime's own ingest compares when a key is reused. Real
+ * Runtime streams and stores a digest; this fixture reads the small payloads the
+ * tests here send and falls back to the declared size for anything big, so a
+ * multi-gigabyte boundary case never lands in memory.
+ */
+async function contentIdentity(blob: Blob): Promise<string> {
+  if (blob.size > 1024 * 1024) return `size:${blob.size}`;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let hash = 0x811c9dc5;
+  for (const byte of bytes) {
+    hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  }
+  return `${bytes.length}:${hash.toString(16)}`;
+}
+
 function receipt(key: string) {
   return {
     receipt_id: 'receipt-import',
@@ -98,6 +114,7 @@ function createTransport(options: {
       if (!(body instanceof Blob)) throw new Error('media import body must be bytes');
       const operationId = headers['Idempotency-Key']!;
       const request = JSON.stringify({
+        content: await contentIdentity(body),
         size: body.size,
         duration: headers['X-Media-Duration-Seconds'] ?? null,
         width: headers['X-Media-Width'] ?? null,
@@ -270,6 +287,57 @@ describe('Runtime media import adapter', () => {
     )).rejects.toThrow('Workspace Runtime import take-3 already holds different media (size is 4, not 5)');
     expect(fixture.storedImportCount).toBe(1);
     expect(first.assetId).toBe(ASSET_ID);
+  });
+
+  it('refuses a finished import under this id when the bytes differ, at the same size and length', async () => {
+    // The host holds the earlier upload under this id and is then unreachable
+    // for a while: the lookup matches project, type, name, size and length, so
+    // only Runtime itself can say whether these bytes are that media.
+    const fixture = createTransport({ offlineAfterFirstImport: true });
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+
+    const first = await provider.prepareMediaImport(
+      new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' }),
+      { importOperationId: 'take-3', durationSeconds: 2.5 },
+    );
+
+    await expect(provider.prepareMediaImport(
+      new File([new Uint8Array([9, 8, 7, 6])], 'clip.mp4', { type: 'video/mp4' }),
+      { importOperationId: 'take-3', durationSeconds: 2.5 },
+    )).rejects.toThrow('network unreachable');
+    expect(fixture.storedImportCount).toBe(1);
+    expect(first.assetId).toBe(ASSET_ID);
+  });
+
+  it('recovers the same bytes under a caller-supplied id from one stored import', async () => {
+    const fixture = createTransport({ lostAck: true });
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' });
+
+    const first = await provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 2.5 });
+    const retry = await provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 2.5 });
+
+    expect(fixture.storedImportCount).toBe(1);
+    expect(retry).toMatchObject({
+      importOperationId: 'take-3',
+      generationId: first.generationId,
+      variantId: first.variantId,
+      assetId: first.assetId,
+    });
+  });
+
+  it('rejects rather than accept a finished import while the host is still unreachable', async () => {
+    const fixture = createTransport({ offlineAfterFirstImport: true });
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, baseUrl: 'http://runtime.test', transport: fixture.transport });
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'clip.mp4', { type: 'video/mp4' });
+
+    await provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 2.5 });
+
+    // Same bytes, same key: only the host can confirm them, so nothing is
+    // handed back as imported while it cannot.
+    await expect(provider.prepareMediaImport(file, { importOperationId: 'take-3', durationSeconds: 2.5 }))
+      .rejects.toThrow('network unreachable');
+    expect(fixture.storedImportCount).toBe(1);
   });
 
   it('refuses an operation id Runtime would reject before the bytes are sent', async () => {

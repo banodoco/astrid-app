@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('the Agent conversation keeps a single avatar on the round trip', async ({ page, isMobile }) => {
+test('the Agent conversation keeps one frame and one text layout on the return trip', async ({ page, isMobile }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const sizes = isMobile ? [[390, 844], [820, 1042], [1180, 690], [820, 1042, 1180, 690]] : [[1440, 900]];
   for (const [width, height, rotatedWidth, rotatedHeight] of sizes) {
@@ -14,48 +14,46 @@ test('the Agent conversation keeps a single avatar on the round trip', async ({ 
     await expect(avatar).toBeVisible();
     await expect(site.locator('.astrid-callouts > article')).toHaveCount(3);
     await page.evaluate(() => document.fonts.ready);
+    const composer = site.getByRole('textbox', { name: 'Message Astrid' });
+    if (!isMobile) {
+      await composer.fill('Keep the final shot still');
+      await composer.blur();
+    }
 
-    // Check both the old plate and the corner control on the same frames.
-    // Looking only at the two resting poses missed both a second chat
-    // flattening into the timeline and a gap in the avatar on return.
+    // Track DOM identity as well as geometry. Two similarly sized windows
+    // can otherwise crossfade at the endpoint without failing this test.
     await site.evaluate((root) => {
-      const hero = root.querySelector('.astrid-chat-surface')!;
-      const face = hero.querySelector('[data-conversation-presentation] img')!;
-      const button = root.querySelector('.j-chat-avatar')!;
-      const profile = button.querySelector('img')!;
       const frame = root.querySelector('.j-chat-frame')!;
-      const inbox = root.querySelector('.j-inbox')!;
+      const face = frame.querySelector('[data-conversation-presentation] img')!;
+      const button = frame.querySelector('.j-chat-avatar')!;
+      const thread = frame.querySelector('.j-thread')!;
+      const script = frame.querySelector('.astrid-scripted-conversation')!;
+      const widths = new Set<number>();
       let left = false;
       function sample() {
         const away = root.getAttribute('data-journey') !== '1';
         if (away) left = true;
-        const real = getComputedStyle(face).visibility === 'visible' && Number(getComputedStyle(hero).opacity) > 0;
-        const flying = getComputedStyle(button).visibility === 'visible' && Number(getComputedStyle(inbox).opacity) > 0;
-        if (!real && !flying) root.setAttribute('data-test-chat-gap', 'true');
-        if (flying) {
-          if (getComputedStyle(profile).content.includes('mink-front'))
-            root.setAttribute('data-test-front-facing', 'true');
-          const pic = button.getBoundingClientRect();
-          const box = frame.getBoundingClientRect();
-          if (pic.left + pic.width / 2 < box.left || pic.top + pic.height / 2 < box.top ||
-              pic.left + pic.width / 2 > box.right || pic.top + pic.height / 2 > box.bottom)
-            root.setAttribute('data-test-lost-icon', 'true');
-          // A phone scales the actual card to a button. Its tiny header
-          // portrait is inside the disc, not a second full-size avatar.
-          const target = innerWidth <= 640 ? hero.getBoundingClientRect() : face.getBoundingClientRect();
-          const dx = pic.left + pic.width / 2 - target.left - target.width / 2;
-          const dy = pic.top + pic.height / 2 - target.top - target.height / 2;
-          if (real && Math.hypot(dx, dy) > 32 && !root.hasAttribute('data-test-second-chat')) {
-            root.setAttribute('data-test-second-chat', JSON.stringify({
-              width: innerWidth, height: innerHeight, away, dx, dy,
-              card: hero.getBoundingClientRect().width, frame: box.width,
-              opacity: [getComputedStyle(hero).opacity, getComputedStyle(inbox).opacity],
-            }));
+        if (root.querySelectorAll('.j-chat-frame').length !== 1 ||
+            root.querySelector('.j-chat-frame') !== frame ||
+            !frame.contains(script) || !frame.contains(thread))
+          root.setAttribute('data-test-replaced-chat', 'true');
+        const owner = away ? '.j-inbox' : '.astrid-chat-surface';
+        if (!frame.closest(owner) || !frame.getClientRects().length ||
+            getComputedStyle(frame).visibility !== 'visible' || !Number(getComputedStyle(frame).opacity))
+          root.setAttribute('data-test-chat-gap', 'true');
+        const pic = (away ? button : face).getBoundingClientRect();
+        const box = frame.getBoundingClientRect();
+        if (!pic.width || pic.left + pic.width / 2 < box.left || pic.top + pic.height / 2 < box.top ||
+            pic.left + pic.width / 2 > box.right || pic.top + pic.height / 2 > box.bottom)
+          root.setAttribute('data-test-lost-icon', 'true');
+        if (getComputedStyle(button.querySelector('img')!).content.includes('mink-front'))
+          root.setAttribute('data-test-front-facing', 'true');
+        if (left && !away) {
+          widths.add(script.clientWidth);
+          if (!frame.hasAttribute('data-travelling') && box.width > 200) {
+            root.setAttribute('data-test-return-layouts', String(widths.size));
+            return;
           }
-        }
-        if (left && !away && !flying && real && hero.getBoundingClientRect().width > 200) {
-          root.setAttribute('data-test-chat-returned', 'true');
-          return;
         }
         requestAnimationFrame(sample);
       }
@@ -77,21 +75,21 @@ test('the Agent conversation keeps a single avatar on the round trip', async ({ 
       await expect.poll(() => messenger.locator('.j-chat-frame').evaluate((el) => {
         const face = el.querySelector('.j-chat-avatar')!.getBoundingClientRect();
         const frame = el.getBoundingClientRect();
-        if (innerWidth <= 640) {
-          // The phone clips the frame to its lower-right corner.
-          if (!getComputedStyle(el).clipPath.startsWith('inset(')) return Infinity;
-          return Math.abs(frame.right - face.right) + Math.abs(frame.bottom - face.bottom);
-        }
-        return Math.abs(frame.width - face.width) + Math.abs(frame.height - face.height);
+        // The Agent frame clips from its header corner, keeping the
+        // text at a fixed width all the way down to the portrait.
+        if (el.hasAttribute('data-travelling') || !getComputedStyle(el).clipPath.startsWith('inset('))
+          return Infinity;
+        return Math.abs(frame.left - face.left) + Math.abs(frame.top - face.top);
       })).toBeLessThan(1);
       await page.getByRole('link', { name: /Previous chapter/ }).tap();
     } else await page.mouse.wheel(0, -height);
     await expect(site).toHaveAttribute('data-journey', '1');
-    await expect(site).toHaveAttribute('data-test-chat-returned', 'true');
+    await expect(site).toHaveAttribute('data-test-return-layouts', '1');
+    if (!isMobile) await expect(composer).toHaveValue('Keep the final shot still');
     await expect(site.locator('.astrid-callouts > article').last()).toBeInViewport();
     expect(await site.getAttribute('data-test-chat-gap')).toBeNull();
     expect(await site.getAttribute('data-test-lost-icon')).toBeNull();
-    expect(await site.getAttribute('data-test-second-chat')).toBeNull();
+    expect(await site.getAttribute('data-test-replaced-chat')).toBeNull();
     expect(await site.getAttribute('data-test-front-facing')).toBeNull();
   }
 });
@@ -113,7 +111,9 @@ test('the phone launcher stays where the Agent window lands', async ({ isMobile,
     const launcher = root.querySelector('.astrid-agent-launcher')!;
     const points = [];
     const start = performance.now();
-    while (performance.now() - start < 1150) {
+    // Sample at least two settled paints even when WebKit coalesces
+    // frames while the old editor tears down its animated layers.
+    while (performance.now() - start < 1150 || (points.length < 2 && performance.now() - start < 2300)) {
       await new Promise(requestAnimationFrame);
       if (root.hasAttribute('data-phone-fold') || getComputedStyle(launcher).visibility === 'hidden') continue;
       const rect = launcher.getBoundingClientRect();

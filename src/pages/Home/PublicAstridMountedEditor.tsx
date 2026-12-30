@@ -6,6 +6,7 @@ import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { generationTrackHeights } from './journey/useJourneyPose.ts';
 import { mixAt } from './journey/journeyTiming.ts';
 import { EDIT, EXTEND, GENERATE, useJourney } from './journey/JourneyContext.ts';
+import { ConversationContents } from './journey/ConversationWindow';
 import { PaneSkeleton, PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
@@ -197,22 +198,24 @@ export function PublicAstridMountedEditor({
           aria-label="Agent conversation"
           aria-hidden={!agentView}
         >
-          {conversationRequested && (
-            <ConversationErrorBoundary
-              key={conversationAttempt}
-              onRetry={retryConversation}
-              onFailure={markConversationReady}
-            >
-              <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {example.metadata.title} conversation…</div>}>
-                <LazyConversation
-                  onReady={markConversationReady}
-                  onOpenVerifiedResult={onOpenVerifiedResult}
-                  active={conversationActive}
-                  headerAction={conversationHeaderAction}
-                />
-              </Suspense>
-            </ConversationErrorBoundary>
-          )}
+          <ConversationContents home>
+            {conversationRequested && (
+              <ConversationErrorBoundary
+                key={conversationAttempt}
+                onRetry={retryConversation}
+                onFailure={markConversationReady}
+              >
+                <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {example.metadata.title} conversation…</div>}>
+                  <LazyConversation
+                    onReady={markConversationReady}
+                    onOpenVerifiedResult={onOpenVerifiedResult}
+                    active={conversationActive}
+                    headerAction={conversationHeaderAction}
+                  />
+                </Suspense>
+              </ConversationErrorBoundary>
+            )}
+          </ConversationContents>
           <PaneSkeleton />
         </aside>
       </PublicAstridEditorFrame>

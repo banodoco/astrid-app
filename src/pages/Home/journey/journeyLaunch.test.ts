@@ -1,108 +1,96 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { locateConversation, refitConversation } from './journeyLaunch';
+import { locateConversation, moveConversation, refitConversation } from './journeyLaunch';
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
-function opening(width = 390) {
-  vi.stubGlobal('innerWidth', width);
+function opening() {
   const page = document.createElement('main');
   document.body.append(page);
   page.dataset.audience = 'agent';
   page.innerHTML = `
-    <div class="astrid-editor-surfaces">
-      <div class="astrid-timeline-surface"></div>
-      <div class="astrid-chat-surface"><div data-conversation-presentation><img /></div></div>
+    <div class="astrid-chat-surface">
+      <div class="j-chat-frame"><span class="j-chat-avatar"></span><input /></div>
     </div>
-    <aside class="j-messenger" style="visibility:hidden"><div class="j-inbox"></div></aside>`;
-  const card = page.querySelector<HTMLElement>('.astrid-chat-surface')!;
-  const assembly = card.parentElement!;
-  const panel = page.querySelector<HTMLElement>('.j-messenger')!;
-  const strip = page.querySelector<HTMLElement>('.astrid-timeline-surface')!;
-  Object.defineProperties(card, { offsetWidth: { value: 420 }, offsetHeight: { value: 350 } });
-  Object.defineProperty(assembly, 'offsetWidth', { value: 420 });
-  assembly.getBoundingClientRect = () => new DOMRect(30, 200, 336, 280);
-  strip.getBoundingClientRect = () => new DOMRect(30, 400, 336, 80);
-  panel.getBoundingClientRect = () => new DOMRect(30, 170, 340, 420);
-  card.querySelector('img')!.getBoundingClientRect = () => new DOMRect(40, 210, 20, 20);
-  return { page, card, panel, strip };
+    <aside class="j-messenger" data-open="false"><div class="j-inbox"></div></aside>`;
+  const home = page.querySelector<HTMLElement>('.astrid-chat-surface')!;
+  const frame = page.querySelector<HTMLElement>('.j-chat-frame')!;
+  const dock = page.querySelector<HTMLElement>('.j-inbox')!;
+  const child = frame.querySelector('input')!;
+  child.value = 'Unsent';
+  const homeRect = new DOMRect(100, 100, 300, 360);
+  const dockRect = new DOMRect(200, 200, 300, 360);
+  dock.getBoundingClientRect = () => dockRect;
+  frame.getBoundingClientRect = () => frame.parentElement === home ? homeRect : dockRect;
+  frame.querySelector('span')!.getBoundingClientRect = () => new DOMRect(452, 512, 48, 48);
+  Object.defineProperties(frame, { offsetWidth: { value: 300 }, offsetHeight: { value: 360 } });
+  const motion = () => ({
+    cancel: vi.fn(), effect: { getComputedTiming: () => ({ progress: 0.5 }) },
+    onfinish: null as (() => void) | null,
+  });
+  const first = motion();
+  const second = motion();
+  const animate = vi.fn<(keys: Keyframe[]) => ReturnType<typeof motion>>()
+    .mockReturnValueOnce(first).mockReturnValueOnce(second);
+  frame.animate = animate as unknown as typeof frame.animate;
+  return { page, home, dock, frame, child, animate, first, second };
 }
 
-it('minimizes onto the App corner before the phone messenger leaves that same point', () => {
-  const { page, card, panel, strip } = opening();
+it('keeps the same window and draft, moving only its transform and crop', () => {
+  const { page, home, dock, frame, child, animate, first } = opening();
   locateConversation(page);
-  expect(page.hasAttribute('data-journey-fold')).toBe(true);
-  const [dx, dy] = card.style.getPropertyValue('--j-fold-to').split(' ').map(parseFloat);
-  const [sx, sy] = card.style.getPropertyValue('--j-fold-size').split(' ').map(Number);
-  expect(420 * 0.8 * sx).toBeCloseTo(42);
-  expect(350 * 0.8 * sy).toBeCloseTo(42);
-  expect(30 + (210 + dx) * 0.8).toBeCloseTo(360.96);
-  expect(200 + (175 + dy) * 0.8).toBeCloseTo(477.48);
-  const launch = panel.style.getPropertyValue('--j-launch');
-  const offsets = Array.from(launch.matchAll(/calc\(([-.\d]+)px \+ var\(--chat-dot\)/g), (m) => Number(m[1]));
-  expect(370 + offsets[0]).toBeCloseTo(360.96);
-  expect(590 + offsets[1]).toBeCloseTo(477.48);
-
-  // A second swipe during a reversal must not remeasure a travelling strip.
-  panel.style.visibility = 'visible';
-  strip.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
-  locateConversation(page);
-  expect(panel.style.getPropertyValue('--j-launch')).toBe(launch);
-});
-
-it('clears a stale agent fold when the user has minimized to App', () => {
-  const { page } = opening();
-  page.dataset.journeyFold = '';
-  page.dataset.audience = 'app';
-  locateConversation(page);
-  expect(page.hasAttribute('data-journey-fold')).toBe(false);
-});
-
-it.each([false, true])('returns the folded chat directly from the current phone dock (open: %s)', (open) => {
-  const { page, card, panel } = opening();
-  page.dataset.journeyFold = 'docked';
-  panel.dataset.visible = 'true';
-  panel.dataset.open = String(open);
-  const source = document.createElement('span');
-  source.className = open ? 'j-chat-frame' : 'j-chat-avatar';
-  const rect = open ? new DOMRect(30, 170, 340, 420) : new DOMRect(319, 525, 48, 48);
-  source.getBoundingClientRect = () => rect;
-  panel.append(source);
+  moveConversation(frame, dock, false, true);
+  expect(dock.firstChild).toBe(frame);
+  expect(animate).toHaveBeenCalledOnce();
+  const [start, end] = animate.mock.calls[0][0];
+  expect(start.transform).toBe('translate(-100px, -100px) scale(1, 1)');
+  expect(end.transform).toBe('translate(252px, 312px) scale(1, 1)');
+  expect(Object.keys(start).sort()).toEqual(['clipPath', 'transform']);
+  first.onfinish!();
   refitConversation(page);
-  const [dx, dy] = card.style.getPropertyValue('--j-fold-to').split(' ').map(parseFloat);
-  const [sx, sy] = card.style.getPropertyValue('--j-fold-size').split(' ').map(Number);
-  expect(30 + (210 + dx) * 0.8).toBeCloseTo(rect.left + rect.width / 2);
-  expect(200 + (175 + dy) * 0.8).toBeCloseTo(rect.top + rect.height / 2);
-  expect(420 * 0.8 * sx).toBeCloseTo(rect.width);
-  expect(350 * 0.8 * sy).toBeCloseTo(rect.height);
+  moveConversation(frame, home, true, true);
+  expect(home.firstElementChild).toBe(frame);
+  expect(frame.querySelector('input')).toBe(child);
+  expect(child.value).toBe('Unsent');
+  expect(animate.mock.calls[1][0][0].transform).toBe('translate(352px, 412px) scale(1, 1)');
 });
 
-it.each([820, 1180, 1440])('carries the full projected chat from the editor at %ipx', (width) => {
-  const { page, panel, card } = opening(width);
-  page.getBoundingClientRect = () => new DOMRect(10, 4, width, 800);
-  card.getBoundingClientRect = () => new DOMRect(210, 154, 370, 360);
-  card.querySelector('img')!.getBoundingClientRect = () => new DOMRect(214, 161, 42, 42);
-  panel.style.setProperty('--j-launch', '100px 100px');
+it('picks up a reversal at the current crop and ignores stale completions', () => {
+  const { page, home, dock, frame, animate, first, second } = opening();
   locateConversation(page);
-  expect(page.hasAttribute('data-journey-fold')).toBe(false);
-  expect(page.dataset.journeyWindow).toBe('');
-  expect(panel.style.getPropertyValue('--j-launch')).toBe('');
-  expect(panel.style.getPropertyValue('--j-home-right')).toBe(width - 570 + 'px');
-  expect(panel.style.getPropertyValue('--j-home-bottom')).toBe('290px');
-  expect(panel.style.getPropertyValue('--j-home-width')).toBe('370px');
-  expect(panel.style.getPropertyValue('--j-home-height')).toBe('360px');
-  expect(panel.style.getPropertyValue('--j-face-x')).toBe('25px');
-  expect(panel.style.getPropertyValue('--j-face-y')).toBe('28px');
+  moveConversation(frame, dock, false, true);
+  refitConversation(page);
+  moveConversation(frame, home, true, true);
+  expect(first.cancel).toHaveBeenCalledOnce();
+  expect(animate.mock.calls[1][0][0].transform).toBe('translate(176px, 206px) scale(1, 1)');
+  first.onfinish!();
+  expect(frame.dataset.travelling).toBe('home');
+  second.onfinish!();
+  expect(frame.hasAttribute('data-travelling')).toBe(false);
+});
 
-  // Reversing mid-flight must not replace the origin with a folded plate.
-  panel.style.visibility = 'visible';
-  card.getBoundingClientRect = () => new DOMRect(0, 0, 80, 8);
+it('places the frame directly with reduced motion or no visible source', () => {
+  const { page, home, dock, frame, animate } = opening();
   locateConversation(page);
-  expect(panel.style.getPropertyValue('--j-home-height')).toBe('360px');
+  moveConversation(frame, dock, false, false);
+  expect(frame.parentElement).toBe(dock);
+  moveConversation(frame, home, true, true);
+  expect(frame.parentElement).toBe(home);
+  expect(animate).not.toHaveBeenCalled();
+});
+
+it('keeps the App launcher as the source for an App departure', () => {
+  const { page, dock } = opening();
+  const panel = dock.parentElement!;
   page.dataset.audience = 'app';
+  panel.style.visibility = 'hidden';
+  panel.getBoundingClientRect = () => new DOMRect(30, 170, 340, 420);
+  const button = document.createElement('button');
+  button.className = 'astrid-agent-launcher';
+  button.getBoundingClientRect = () => new DOMRect(320, 460, 42, 42);
+  page.append(button);
   locateConversation(page);
-  expect(page.hasAttribute('data-journey-window')).toBe(false);
+  expect(panel.style.getPropertyValue('--j-launch')).toBe('calc(-29px + var(--chat-dot) / 2) calc(-109px + var(--chat-dot) / 2)');
 });

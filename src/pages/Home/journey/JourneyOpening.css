@@ -54,7 +54,7 @@
 
   .astrid-public-site[data-journey='1'][data-audience='app']
     .astrid-chat-surface
-    > .astrid-scripted-conversation {
+    > .j-chat-frame {
     transition:
       opacity 0ms linear 185ms,
       content-visibility 0s linear 185ms;
@@ -62,7 +62,7 @@
   }
   .astrid-public-site[data-journey='1'][data-audience='agent']:not([data-astrid-direct-entry])
     .astrid-chat-surface
-    > .astrid-scripted-conversation {
+    > .j-chat-frame {
     transition: none;
   }
   .astrid-public-site[data-journey='1'] .astrid-chat-surface [data-conversation-presentation] > div {
@@ -185,35 +185,6 @@
       transition:
         scale 215ms var(--j-rise) 465ms,
         visibility 0s 465ms;
-    }
-  }
-}
-
-/* The messenger covers the hero until the editor is back in perspective.
-   The App/Agent toggle has its own moving mink. Never replay it here. */
-@media (width > 640px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey-window][data-audience='agent'] {
-    &:not([data-journey='1']) .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      opacity: 0 !important;
-      visibility: hidden !important;
-      transition: none !important;
-      animation: none !important;
-    }
-    .j-stage .j-stack .j-agent {
-      background: var(--astrid-panel);
-    }
-    &[data-journey='1'][data-journey-from] .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      /* Keep the destination covered until the travelling avatar is
-         inside its header, including the longer landscape tablet path. */
-      transition: opacity 50ms ease 555ms !important;
-      &::before {
-        content: none;
-      }
-      > .astrid-scripted-conversation,
-      [data-conversation-presentation] > div,
-      [data-conversation-presentation] > div:first-child img {
-        transition: none;
-      }
     }
   }
 }
@@ -385,8 +356,6 @@
   .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     --pull-time: 785ms var(--j-ease);
     --pull-focus: 285ms ease 90ms;
-    --pull-chat: 455ms cubic-bezier(0.58, 0, 0.84, 0.35);
-    --pull-cover: 615ms;
     --pull-hide-panel: 800ms;
   }
   .astrid-public-site[data-journey='1'][data-journey-from] .astrid-landing-grid {
@@ -396,8 +365,6 @@
     --pull-time: 710ms var(--j-ease) 95ms;
     --pull-focus: 260ms ease 240ms;
     --pull-blur: 335ms;
-    --pull-chat: 520ms cubic-bezier(0.18, 0.82, 0.55, 1) 185ms;
-    --pull-cover: 0ms;
   }
   .astrid-public-site:is(
     :not([data-journey='1'])[data-journey-from='1'],
@@ -410,7 +377,7 @@
     }
     &:is(:not([data-journey='1']), :not([data-phone-fold]))
       .astrid-landing-grid:not([data-journey-refit])
-      .astrid-surface:where(:not([data-journey-window] .astrid-chat-surface)) {
+      .astrid-surface:where(:not([data-audience='agent'] .astrid-chat-surface)) {
       transition:
         transform var(--j-strip-reset, var(--pull-time)),
         translate var(--j-return-depth, var(--astrid-note-shift, var(--pull-time))),
@@ -427,13 +394,6 @@
     &[data-audience='agent'] .astrid-surface.astrid-chat-surface {
       z-index: 26;
       overflow: hidden;
-    }
-    &[data-audience='agent']:not([data-journey-window]):is(:not([data-journey='1']), :not([data-phone-fold])) .astrid-chat-surface > * {
-      opacity: 1;
-      transform-origin: center top;
-      transition:
-        scale var(--pull-chat),
-        visibility 0s var(--pull-cover);
     }
     /* A tap followed immediately by a swipe still owns a moving card.
        Keep the same rows visible until the launcher finishes closing. */
@@ -464,9 +424,6 @@
       animation: none !important;
       border: 1px solid transparent;
     }
-    &[data-audience='agent']:not([data-journey-window]) .astrid-chat-surface > * {
-      scale: 1 2.85;
-    }
   }
 }
 
@@ -496,64 +453,6 @@
   .astrid-public-site[data-journey='1'][data-journey-from='2'][data-audience='app']
     .astrid-inspector-surface {
     --pull-time: 710ms var(--j-ease) 50ms;
-  }
-  /* First minimise the same conversation as the App switch. Keep its
-     parent at the miniature's scale until the messenger takes the corner.
-     Transitions let a swipe turn around before either move finishes. */
-  .astrid-public-site[data-journey-fold][data-audience='agent'] {
-    /* Start the launcher on the last stretch of the flight. Its previous
-       delayed start left two nearly stationary shapes at the join. */
-    --j-fold-time: 175ms;
-    --j-pickup: calc(var(--j-fold-time) - 48ms);
-    &[data-journey-fold='docked'][data-journey='1'] {
-      --pull-time: 610ms cubic-bezier(0.29, 0, 0.18, 1);
-    }
-    &[data-journey-fold='docked']:not([data-journey='1'])
-      .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      transition: none !important;
-    }
-    &[data-journey-fold='docked']:has(.j-messenger[data-open='true']) {
-      --j-fold-radius: 18px;
-    }
-    &:not([data-journey='1'])[data-journey-from='1'] {
-      --pull-time: 600ms var(--j-ease) var(--j-pickup);
-      --pull-focus: 220ms ease 45ms;
-      --j-page-turn: 400ms cubic-bezier(0.32, 0, 0.18, 1) 65ms;
-      .astrid-surface.astrid-timeline-surface {
-        animation-delay: var(--j-pickup) !important;
-      }
-    }
-    &:not([data-journey='1']) .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      --close: var(--j-fold-time) cubic-bezier(0.2, 0.55, 0.27, 1);
-      transform: none !important;
-      translate: var(--j-fold-to);
-      scale: var(--j-fold-size);
-      border-radius: var(--j-fold-radius, 50%);
-      visibility: hidden !important;
-      animation: none !important;
-      transition:
-        translate var(--close),
-        scale var(--close),
-        border-radius var(--close),
-        visibility 0s var(--j-fold-time) !important;
-      > * {
-        visibility: inherit;
-        scale: none;
-        transition: none;
-      }
-    }
-    &[data-journey='1']:not([data-phone-fold]) .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      --unfold: 610ms cubic-bezier(0.29, 0, 0.18, 1);
-      /* Clear the header and composer before the words reach reading size. */
-      transition:
-        translate var(--unfold),
-        scale var(--unfold),
-        border-radius 220ms ease-out,
-        visibility 0s !important;
-    }
-    .j-stage .j-stack .j-agent {
-      background: var(--astrid-panel);
-    }
   }
 }
 

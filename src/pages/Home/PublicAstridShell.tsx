@@ -16,6 +16,7 @@ import { useJourneyDirector } from './journey/useJourneyDirector';
 import { PendingEditor } from './journey/PendingEditor';
 import { JourneyStory, JourneyStage, JourneyFinale } from './journey/Journey';
 import { unreadLabel, useOpeningInbox } from './journey/JourneyMessenger';
+import { ConversationWindow } from './journey/ConversationWindow';
 import { desktopScene, useJourneyPose } from './journey/useJourneyPose';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { usePublicAstridLayoutGlide } from './usePublicAstridLayoutGlide';
@@ -320,11 +321,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   });
   const appView = state.audience === 'app';
   const agentView = state.audience === 'agent';
-  // Keep the hero avatar in place after docking. Clearing this as the
-  // messenger hides would replay the App-to-Agent entrance in WebKit.
-  useLayoutEffect(() => {
-    if (!agentView) mainRef.current?.removeAttribute('data-journey-window');
-  }, [agentView]);
   const { count, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(atHero && agentView);
   const playerRef = useInactiveSurface(!appView);
   const transportRef = useInactiveSurface<HTMLDivElement>(!appView);
@@ -830,6 +826,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         {routeStatusMessage}
       </div>
       <JourneyContext.Provider value={journey}>
+      <ConversationWindow>
       <div className="j-rooms">
       <div className="j-track" id="tour-start">
       <section className="astrid-landing-grid" ref={landingGridRef} aria-labelledby="astrid-hero-title">
@@ -921,14 +918,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               if (event.currentTarget.querySelector('.astrid-callout[data-open="true"]')) return;
               event.preventDefault();
               updateState({ audience: 'app' });
-            }}
-            onTransitionEnd={(event) => {
-              const page = mainRef.current;
-              if (!page?.hasAttribute('data-journey-fold') || !(event.target instanceof Element)
-                || !event.target.matches('.astrid-chat-surface')) return;
-              // Only reposition the folded chat once it has fully disappeared.
-              if (!atHero && event.propertyName === 'visibility') page.dataset.journeyFold = 'docked';
-              if (atHero && event.propertyName === 'scale') page.removeAttribute('data-journey-fold');
             }}
           >
             {atHero && editorLoadStatus !== 'failed' && (
@@ -1095,6 +1084,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         phone={environment.phone}
       />
       </div>
+      </ConversationWindow>
       </JourneyContext.Provider>
       {/* Mount after the copy so its ref exists when the sky registers
           the reading mask. Editor mutations don't affect this geometry. */}

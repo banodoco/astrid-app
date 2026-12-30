@@ -11,6 +11,7 @@ import { STACKED_QUERY } from '../publicAstridLayout';
 import { ArrowUp, ChevronDown } from 'lucide-react';
 import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import { EDIT, GENERATE, EXTEND } from './JourneyContext';
+import { ConversationContents } from './ConversationWindow';
 import type { Director } from './useJourneyDirector';
 import { delayFor, layerTiming, runtimeTiming, runCountdown, startAfterLead, type Countdown } from './journeyMotion';
 import { useLayerLead } from './useExampleHandoff';
@@ -584,15 +585,20 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
           }}
         >
           <div className="j-inbox" data-paused={d.paused || !d.active || undefined}>
-            <div
-              className="j-chat-frame"
-              onPointerOver={(event) => { if (event.pointerType !== 'touch') hold(); }}
-              onPointerLeave={(event) => { if (event.pointerType !== 'touch') release(); }}
-              onTouchStart={hold}
-              onTouchEnd={release}
-              onTouchCancel={release}
-            >
-              <div className="j-chat-dock">
+            <ConversationContents>
+              <div
+                className="j-chat-dock"
+                onPointerOver={(event) => {
+                  // WebKit can synthesize a mouse hover after tapping the
+                  // header and retain it across rotations. Only a real
+                  // hover should hold the log beyond touchend.
+                  if (event.pointerType !== 'touch' && !window.matchMedia?.('(any-hover: none)').matches) hold();
+                }}
+                onPointerLeave={(event) => { if (event.pointerType !== 'touch') release(); }}
+                onTouchStart={hold}
+                onTouchEnd={release}
+                onTouchCancel={release}
+              >
                 <button
                   type="button"
                   ref={header}
@@ -667,7 +673,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
                   </span>
                 </div>
               </div>
-            </div>
+            </ConversationContents>
             {!open && badgeCount > 0 && (
               <label htmlFor="j-conversation-control" className="j-unread" aria-hidden="true" ref={badge}>
                 <span>{badgeCount}</span>

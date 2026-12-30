@@ -2224,6 +2224,14 @@ test('one thread keeps its place and its unread count during reversals and rotat
   await expect(page.locator(currentReply)).toBeInViewport({ ratio: 0.99 });
   await minimize();
   await page.setViewportSize({ width: 1440, height: 900 });
+  // Wait for the desktop anchor to take over from the phone's chapter
+  // deck before asking the document to scroll to the next chapter.
+  await expect(page.locator(main)).not.toHaveAttribute('data-chapter-deck');
+  await expect.poll(() => page.locator('#edit').evaluate((el) =>
+    Math.abs(el.getBoundingClientRect().top))).toBeLessThan(1.5);
+  // WebKit can report the new viewport one frame before its svh units
+  // update. Let the director confirm the restored anchor on the next paint.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await go(page, 'extend', 4);
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
@@ -2232,7 +2240,11 @@ test('one thread keeps its place and its unread count during reversals and rotat
   await go(page, 'edit', 3);
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   await openConversation(page);
-  await expect(requests).toHaveText(texts);
+  // Revisiting an exchange brings that existing row to the bottom. Keep
+  // the other rows in order and never append a duplicate of the prompt.
+  const edit = texts.find((text) => text.includes('Slow the last two lake shots'))!;
+  const timeline = texts.find((text) => text.includes('Mark the downbeats'))!;
+  await expect(requests).toHaveText([...texts.filter((text) => text !== edit && text !== timeline), timeline, edit]);
   expect(await original?.evaluate((el) => el.isConnected)).toBe(true);
 });
 

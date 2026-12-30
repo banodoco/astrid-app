@@ -322,7 +322,7 @@ describe('bounded stage passes', () => {
     } finally { HTMLElement.prototype.animate = original; }
   });
 
-  it.each([false, true])('returns an interrupted phone switch to the launcher only for a chat handoff (%s)', (handoff) => {
+  it.each(['app', 'agent'] as const)('leaves only the App launcher fold running when entering the journey from %s', (side) => {
     phone = true;
     const original = HTMLElement.prototype.animate;
     let poses: Keyframe[] = [];
@@ -341,14 +341,16 @@ describe('bounded stage passes', () => {
       view.rerender(<Stage audience="agent" />);
       expect(poses[0]).toHaveProperty('scale');
       expect(poses[0]).not.toHaveProperty('transform');
-      view.container.toggleAttribute('data-journey-fold', handoff);
+      view.container.dataset.audience = side;
+      if (side === 'app') view.rerender(<Stage audience="app" />);
       view.container.dataset.journey = '2';
-      view.rerender(<Stage audience="agent" active={false} />);
-      if (handoff) expect(fold.updatePlaybackRate).toHaveBeenCalledWith(-3);
-      else expect(fold.updatePlaybackRate).not.toHaveBeenCalled();
-      expect(fold.cancel).not.toHaveBeenCalled();
-      expect(view.container.hasAttribute('data-phone-fold')).toBe(true);
-      fold.onfinish!();
+      view.rerender(<Stage audience={side} active={false} />);
+      expect(fold.updatePlaybackRate).not.toHaveBeenCalled();
+      if (side === 'app') {
+        expect(fold.cancel).not.toHaveBeenCalled();
+        expect(view.container.hasAttribute('data-phone-fold')).toBe(true);
+        fold.onfinish!();
+      }
       expect(fold.cancel).toHaveBeenCalledTimes(1);
       expect(view.container.hasAttribute('data-phone-fold')).toBe(false);
     } finally { HTMLElement.prototype.animate = original; }

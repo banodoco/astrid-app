@@ -268,7 +268,24 @@ describe('changing illustrations', () => {
       expect(getByRole('log')).toHaveTextContent('I added three markers to the edit.');
     });
 
+    it('follows the newest reply after a touch-only browser synthesizes a header hover', () => {
+      const { getByRole } = render(<JourneyStory director={frame(EXTEND)} />);
+      const header = getByRole('button', { name: 'Open conversation' });
+      const log = getByRole('log');
+      let height = 400;
+      Object.defineProperty(log, 'scrollHeight', { get: () => height });
+      fireEvent.click(header);
+      expect(log.scrollTop).toBe(400);
+      fireEvent.touchStart(header);
+      fireEvent.touchEnd(header);
+      fireEvent.pointerOver(header, { pointerType: 'mouse' });
+      height += 80;
+      act(() => vi.advanceTimersByTime(runtimeTiming.receive));
+      expect(log.scrollTop).toBe(480);
+    });
+
     it('holds scrollback during hover and catches up on leave, including a replay', () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query !== '(any-hover: none)' }));
       const { getByRole, rerender } = render(<JourneyStory director={frame(EXTEND)} />);
       const header = getByRole('button', { name: 'Open conversation' });
       const log = getByRole('log');

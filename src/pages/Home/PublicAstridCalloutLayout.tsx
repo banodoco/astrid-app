@@ -331,12 +331,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       const home = this.fold && this.root.current?.closest<HTMLElement>('.astrid-public-site');
       const finish = !this.props.reducedMotion && home?.dataset.journey === '2'
         && home.dataset.astridVisualActive === 'true' && window.matchMedia(PHONE_QUERY).matches;
-      // A swipe can interrupt App → Agent. Turn that live animation
-      // back to the launcher before the messenger leaves it.
-      if (finish && previous.active && home?.hasAttribute('data-journey-fold') && this.fold) {
-        this.fold.updatePlaybackRate(this.fold.effect?.getTiming().direction === 'reverse' ? 3 : -3);
-      }
-      this.stop(true, finish);
+      this.stop(true, finish && home?.dataset.audience === 'app');
       return;
     }
     if (this.fold && !window.matchMedia(PHONE_QUERY).matches) this.clearFold();

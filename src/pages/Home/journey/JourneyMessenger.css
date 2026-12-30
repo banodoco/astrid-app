@@ -261,8 +261,8 @@
   gap: var(--chat-gap);
   flex: none;
 }
-.j-messenger .j-prompt,
-.j-messenger .j-bubble {
+:is(.j-messenger, .j-chat-dock) .j-prompt,
+:is(.j-messenger, .j-chat-dock) .j-bubble {
   font: inherit;
   color: inherit;
   margin: 0;
@@ -273,14 +273,14 @@
   background: color-mix(in srgb, var(--astrid-ink) 7%, var(--astrid-panel));
   text-wrap: pretty;
 }
-.j-messenger .j-prompt {
+:is(.j-messenger, .j-chat-dock) .j-prompt {
   margin-left: auto;
   border-bottom-right-radius: 4px;
   color: #251706;
   background: var(--j-orange);
   transform-origin: bottom right;
 }
-.j-messenger .j-bubble {
+:is(.j-messenger, .j-chat-dock) .j-bubble {
   border-bottom-left-radius: 4px;
   transform-origin: bottom left;
 }
@@ -453,7 +453,7 @@
   .j-chat-heading strong {
     font-size: 21px;
   }
-  .j-messenger :is(.j-prompt, .j-bubble) {
+  :is(.j-messenger, .j-chat-dock) :is(.j-prompt, .j-bubble) {
     max-width: 90%;
   }
   @media (max-height: 700px) {
@@ -654,149 +654,113 @@
   }
 }
 
-/* Carry the same frame and avatar between the projected Agent window and
-   the messenger. A tablet uses the normal minimize motion inside that
-   frame. A desktop keeps the conversation open unless the reader closed it. */
-@media (width > 640px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey-window][data-audience='agent'] {
-    --j-flight: 645ms cubic-bezier(0.35, 0, 0.19, 1);
-
-    &[data-journey-window='measuring'] .j-messenger,
-    &[data-journey-window='measuring'] .j-messenger * {
-      transition: none !important;
-    }
-
-    /* A second moving clip can pass the avatar while the window resizes.
-       Keep the avatar in the upper left and move the window's edges. */
-    .j-inbox {
-      inset: auto 0 0 auto;
-      transition: translate var(--j-flight), width var(--j-flight), height var(--j-flight);
-    }
-    .j-chat-frame {
-      clip-path: none;
-      transition: border-radius var(--j-flight);
-    }
-    .j-chat-dock {
-      translate: 0 0;
-    }
-    .j-chat-avatar {
-      translate: 0 0;
-      transition: translate var(--j-flight), width var(--j-flight), height var(--j-flight);
-    }
-    @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
-      .j-messenger[data-open='true'] .j-chat-heading {
-        color: var(--astrid-ink);
-        background: var(--astrid-panel);
-        box-shadow: inset 0 -1px color-mix(in srgb, currentColor 11%, transparent);
-      }
-      .j-chat-heading strong {
-        font: 600 14px/1 system-ui;
-        margin-left: -3px;
-        letter-spacing: -0.02em;
-      }
-      .j-thread .j-prompt {
-        transition: background-color 280ms ease, color 280ms ease;
-      }
-    }
-    .j-messenger[data-visible='true'][data-open='false'] {
-      .j-inbox {
-        width: var(--chat-dot);
-        height: var(--chat-dot);
-      }
-      .j-chat-frame {
-        border-radius: 50px;
-      }
-      .j-thread {
-        width: var(--j-home-width);
-        visibility: inherit;
-        transition: none;
-      }
-      .j-thread-flow {
-        opacity: 0;
-        transition: opacity 180ms ease 60ms;
-      }
-    }
-    &:is([data-journey='1'], [data-journey-from='1']) .j-messenger {
-      transition:
-        bottom var(--j-flight),
-        right var(--j-flight),
-        width var(--j-flight),
-        height var(--j-flight),
-        visibility 0s var(--j-hide, 0ms);
-      .j-chat-heading {
-        transition:
-          width var(--j-flight),
-          height var(--j-flight),
-          background-color 240ms ease,
-          color 240ms ease;
-      }
-    }
-
-    .j-messenger[data-visible='false'] {
-      --j-hide: 695ms;
-      right: var(--j-home-right);
-      bottom: var(--j-home-bottom);
-      width: var(--j-home-width);
-      height: var(--j-home-height);
-      .j-inbox {
-        opacity: 0;
-        transition:
-          translate var(--j-flight),
-          width var(--j-flight),
-          height var(--j-flight),
-          opacity 90ms ease 605ms;
-      }
-      .j-chat-frame {
-        border-radius: 12px;
-      }
-      .j-thread-flow {
-        transition: opacity 200ms ease 240ms;
-      }
-      .j-chat-heading {
-        width: 100%;
-        height: var(--chat-head);
-        box-shadow: inset 0 -1px color-mix(in srgb, currentColor 11%, transparent);
-      }
-      .j-chat-avatar {
-        width: var(--chat-head);
-        height: var(--chat-head);
-        translate: calc(var(--j-face-x, 50%) - 50%) calc(var(--j-face-y, 50%) - 50%);
-        outline: none;
-        background: transparent;
-      }
-      .j-chat-avatar img {
-        animation: none;
-      }
-      :is(.j-chat-heading strong, .j-chat-heading svg, .j-thread, .j-composer) {
-        visibility: inherit;
-        transition: none;
-      }
-      .j-unread {
-        display: none;
-      }
-    }
-    &[data-journey-from='1'] .j-messenger[data-open='false'] .j-chat-heading :is(strong, svg) {
-      transition: visibility 0s 120ms;
-    }
+/* One window, two transcripts. The editor slot still supplies perspective,
+   layout and the App toggle. The messenger pin owns the chapter controls. */
+.astrid-chat-surface > .j-chat-frame {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: inherit;
+  box-shadow: none;
+  pointer-events: inherit;
+}
+@media (width <= 640px) {
+  .astrid-chat-surface > .j-chat-frame {
+    display: flex;
+    flex-direction: column;
+    height: auto;
   }
 }
-@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey-fold][data-audience='agent'] {
-    .j-messenger[data-visible='false'] .j-inbox {
-      opacity: 0;
-      translate: 0 0;
-      transition: opacity 65ms ease;
+.astrid-chat-surface .j-chat-dock:not([data-departing]),
+.j-inbox > .j-chat-frame > :not(.j-chat-dock, [data-departing]) {
+  display: none !important;
+}
+.astrid-public-site[data-audience='agent'] .j-chat-frame > [data-departing] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--from-width);
+  height: var(--from-height);
+  scale: var(--from-scale);
+  transform-origin: left top;
+  z-index: 3;
+  pointer-events: none;
+  background: var(--astrid-panel);
+  animation: j-change-thread 200ms ease-in-out 50ms both;
+}
+.j-messenger[data-open='false'] .j-chat-frame > [data-departing] {
+  animation-delay: 235ms;
+}
+@keyframes j-change-thread {
+  to { opacity: 0; translate: 0 -7px; }
+}
+.astrid-public-site[data-audience='agent'] {
+  .j-chat-frame {
+    transform-origin: left top;
+  }
+  .j-stage .j-stack .j-agent {
+    background: var(--astrid-panel);
+  }
+  &:not([data-journey='1']) .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+    visibility: hidden !important;
+    opacity: 0 !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  /* Minimize around the header, never around a second moving copy. */
+  .j-messenger[data-open='false'] {
+    .j-chat-frame {
+      transform: translate(calc(100% - var(--chat-dot)), calc(100% - var(--chat-dot)));
+      clip-path: inset(0 calc(100% - var(--chat-dot)) calc(100% - var(--chat-dot)) 0 round 50px);
     }
-    &:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] .j-messenger {
-      .j-inbox {
-        transition:
-          translate 295ms cubic-bezier(0.18, 0.46, 0.24, 1) var(--j-pickup),
-          opacity 48ms ease var(--j-pickup);
+    .j-chat-dock {
+      translate: none;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .j-inbox > .j-chat-frame {
+      transition: transform 380ms var(--j-ease), clip-path 380ms var(--j-ease);
+    }
+    &[data-journey-from='1'][data-journey-settled='false'] .j-messenger,
+    &[data-journey-from='1'][data-journey-settled='false'] .j-inbox {
+      transition: none;
+    }
+    .j-chat-frame[data-travelling] {
+      transition: none !important;
+      will-change: transform, clip-path;
+    }
+    .astrid-editor-stage .astrid-surface.astrid-chat-surface:has([data-travelling='home']) {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      overflow: visible;
+      transition: none !important;
+      &::before {
+        content: none;
       }
-      /* A sent prompt opens the same bubble after it arrives. */
-      &[data-open='true'] :is(.j-chat-dock, .j-chat-frame) {
-        transition-delay: var(--j-fold-time);
+      .j-chat-frame {
+        opacity: 1;
+        overflow: hidden;
+        visibility: visible;
+        box-shadow: inset 0 0 0 1px var(--astrid-line);
       }
+      [data-conversation-presentation] > div,
+      [data-conversation-presentation] > div:first-child img {
+        transition: none;
+      }
+    }
+  }
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+    :is(.j-messenger[data-open='true'], .j-chat-dock[data-departing]) .j-chat-heading {
+      color: var(--astrid-ink);
+      background: var(--astrid-panel);
+      box-shadow: inset 0 -1px color-mix(in srgb, currentColor 11%, transparent);
+    }
+    .j-chat-heading strong {
+      font: 600 14px/1 system-ui;
+      margin-left: -3px;
+      letter-spacing: -0.02em;
     }
   }
 }

@@ -1,156 +1,198 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import type { Project } from '@/integrations/runtime/generated.ts';
-import { prepareStarterProject, STARTER_PROJECT_INTENT_METADATA } from './prepareStarterProject.ts';
+import { prepareStarterProject, STARTER_PROJECT_INTENT_METADATA, type StarterProjectSelection } from './prepareStarterProject.ts';
+import { BINDING, IDEMPOTENCY_KEY, project, runtimeWorkspace, starterProject, type RuntimeWorkspace } from './starterRuntimeFixture.ts';
 
-function project(id: string, extra: Partial<Project> = {}): Project {
-  return { project_id: id, realm_id: 'realm', slug: id, name: id, metadata: {}, version: 1,
-    created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...extra };
-}
-function workspace(initial: Project[] = [], openProjectId: string | null = null) {
-  const projects = [...initial];
-  const timelines = new Map<string, Record<string, unknown>[]>();
-  const creations = new Map<string, Project>();
-  const methods = {
-    // The Runtime selection is the only resume preference the starter handoff has.
-    currentWorkspaceProjectId: vi.fn(async () => openProjectId),
-    listProjects: vi.fn(async () => [...projects]),
-    createProject: vi.fn(async (name: string, key: string, slug: string, metadata: Record<string, unknown>) => {
-      let created = creations.get(key);
-      if (!created) {
-        created = project('created-project', { name, slug, metadata });
-        creations.set(key, created);
-        projects.push(created);
-      }
-      return created;
-    }),
-    listTimelines: vi.fn(async (id: string) => timelines.get(id) ?? []),
-    getProject: vi.fn(async (id: string) => projects.find(row => row.project_id === id)!),
-    // Catalog creation installs the canonical bootstrap atomically (createDefaultTimeline.ts).
-    createTimeline: vi.fn(async (id: string, timelineId: string, _key: string, name?: string) => {
-      timelines.set(id, [{ timeline_id: timelineId, head_revision_id: 'head', slug: 'main', name }]);
-      return { data: { timeline_id: timelineId } };
-    }),
-    updateProject: vi.fn(async (id: string, _key: string, _version: number, _name: string | undefined, metadata: Record<string, unknown>) => {
-      const row = projects.find(item => item.project_id === id)!;
-      row.metadata = metadata;
-      return row;
-    }),
-  };
-  return { methods, projects, timelines, client: methods as unknown as AstridRuntimeClient };
+const ready = async (input: Parameters<typeof prepareStarterProject>[0]) => (
+  await prepareStarterProject(input) as StarterProjectSelection
+);
+
+async function creationKey(binding: typeof BINDING | null) {
+  const { client, methods } = runtimeWorkspace();
+  await prepareStarterProject({ client, binding });
+  return methods.createProject.mock.calls[0][1];
 }
 
-describe('prepareStarterProject', () => {
-  it('creates one blank project and canonical Main timeline after successful empty discovery', async () => {
-    const { client, methods } = workspace();
-    const result = await prepareStarterProject({ intentId: 'intent-1', client });
-    expect(result.projectId).toBe('created-project');
+function expectNoWrites({ methods }: RuntimeWorkspace) {
+  expect(methods.createProject).not.toHaveBeenCalled();
+  expect(methods.createTimeline).not.toHaveBeenCalled();
+  expect(methods.updateProject).not.toHaveBeenCalled();
+}
+
+describe('prepareStarterProject in an empty workspace', () => {
+  it('creates one blank project and canonical Main timeline, telling the caller the intent first', async () => {
+    const workspace = runtimeWorkspace();
+    const { client, methods } = workspace;
+    const onMutate = vi.fn((_intentId: string) => expect(methods.createProject).not.toHaveBeenCalled());
+    const result = await ready({ client, binding: BINDING, onMutate });
+    const [intentId] = onMutate.mock.calls[0];
+    expect(intentId).toMatch(/^[0-9a-f]{36}$/);
+    expect(methods.createProject).toHaveBeenCalledExactlyOnceWith('My first project', `astrid-onboarding-project-${intentId}`,
+      `my-first-project-${intentId.slice(0, 8)}`, { aspect_ratio: '16:9', [STARTER_PROJECT_INTENT_METADATA]: intentId });
+    expect(result.projectId).toBe('project-1');
     expect(result.timelineId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(methods.createProject).toHaveBeenCalledWith('My first project', 'astrid-onboarding-project-intent-1',
-      'my-first-project-intent-1', { aspect_ratio: '16:9', [STARTER_PROJECT_INTENT_METADATA]: 'intent-1' });
-    expect(methods.createTimeline).toHaveBeenCalledOnce();
-    expect(methods.createTimeline).toHaveBeenCalledWith('created-project', result.timelineId,
-      'astrid-first-timeline-created-project', 'Main');
+    expect(methods.createTimeline).toHaveBeenCalledExactlyOnceWith('project-1', result.timelineId,
+      'astrid-first-timeline-project-1', 'Main');
+    expect(workspace.timelineCount()).toBe(1);
+  });
+
+  it('derives one Runtime-valid key from realm and actor, whatever the Runtime instance', async () => {
+    const key = await creationKey(BINDING);
+    expect(key).toMatch(IDEMPOTENCY_KEY);
+    expect(await creationKey({ ...BINDING, runtimeInstanceId: 'instance-2' })).toBe(key);
+    // A gate without a declared binding reads the same identity from the client's session.
+    expect(await creationKey(null)).toBe(key);
+    expect(await creationKey({ ...BINDING, actorId: 'someone-else' })).not.toBe(key);
+    expect(await creationKey({ ...BINDING, realmId: 'another-realm' })).not.toBe(key);
+  });
+
+  it('gives two simultaneous first visits one project and one timeline', async () => {
+    const workspace = runtimeWorkspace();
+    const { client, methods, projects } = workspace;
+    const results = await Promise.all([ready({ client, binding: BINDING }), ready({ client, binding: BINDING })]);
+    expect(methods.createProject).toHaveBeenCalledTimes(2);
+    expect(results[0]).toEqual(results[1]);
+    expect(projects).toHaveLength(1);
+    expect(workspace.timelineCount()).toBe(1);
+    expect(projects[0].metadata.default_timeline_id).toBe(results[0].timelineId);
+  });
+
+  it('finishes a project another tab has created but not yet given a timeline', async () => {
+    const workspace = runtimeWorkspace();
+    const { client, methods, projects } = workspace;
+    methods.createTimeline.mockRejectedValueOnce(new Error('first tab stalled'));
+    await expect(prepareStarterProject({ client, binding: BINDING })).rejects.toThrow('first tab stalled');
+    // The second tab has no pending token at all (blocked storage): the workspace intent is enough.
+    const result = await ready({ client, binding: BINDING });
+    expect(result.projectId).toBe('project-1');
+    expect(result.timelineId).toBeTruthy();
+    expect(projects).toHaveLength(1);
+    expect(methods.createProject).toHaveBeenCalledOnce();
+    expect(workspace.timelineCount()).toBe(1);
+  });
+
+  it.each(['createProject', 'createTimeline'] as const)('resumes the committed work after a lost %s acknowledgement', async method => {
+    const workspace = runtimeWorkspace();
+    const { client, methods, projects } = workspace;
+    const commit = methods[method].getMockImplementation() as (...args: unknown[]) => Promise<never>;
+    methods[method].mockImplementationOnce((async (...args: unknown[]) => {
+      await commit(...args);
+      throw new Error('response lost');
+    }) as never);
+    await expect(prepareStarterProject({ client, binding: BINDING })).rejects.toThrow('response lost');
+    const recovered = await ready({ client, binding: BINDING });
+    expect(recovered).toEqual({ projectId: 'project-1', timelineId: projects[0].metadata.default_timeline_id });
+    expect(projects).toHaveLength(1);
+    expect(workspace.timelineCount()).toBe(1);
   });
 
   it('never interprets failed discovery as an empty workspace', async () => {
-    const { client, methods } = workspace();
-    methods.listProjects.mockRejectedValue(new Error('offline'));
-    await expect(prepareStarterProject({ intentId: 'intent-1', client })).rejects.toThrow('offline');
-    expect(methods.createProject).not.toHaveBeenCalled();
+    const workspace = runtimeWorkspace();
+    workspace.methods.listProjects.mockRejectedValue(new Error('offline'));
+    await expect(prepareStarterProject({ client: workspace.client, binding: BINDING })).rejects.toThrow('offline');
+    expectNoWrites(workspace);
   });
 
   it('does not create a timeline in an unconfirmed project after a malformed create response', async () => {
-    const { client, methods } = workspace();
+    const { client, methods } = runtimeWorkspace();
     methods.createProject.mockResolvedValue({ name: 'My first project' } as Project);
-    await expect(prepareStarterProject({ intentId: 'intent-1', client })).rejects.toThrow('did not confirm');
+    await expect(prepareStarterProject({ client, binding: BINDING })).rejects.toThrow('did not confirm');
     expect(methods.createTimeline).not.toHaveBeenCalled();
   });
+});
+
+describe('prepareStarterProject with existing projects', () => {
+  const newer = { created_at: '2026-10-20T00:00:00Z' };
 
   it('reopens the project the Runtime has open and its chosen timeline without mutating existing work', async () => {
-    const { client, methods, timelines } = workspace([
+    const workspace = runtimeWorkspace([
       project('last', { metadata: { default_timeline_id: 'chosen-alias' } }),
-      project('newest', { created_at: '2026-10-20T00:00:00Z' }),
+      project('newest', newer),
     ], 'last');
-    timelines.set('last', [{ timeline_id: 'chosen', timeline_ulid: 'chosen-alias', head_revision_id: 'head' }]);
-    expect(await prepareStarterProject({ intentId: 'intent-1', client }))
+    workspace.timelines.set('last', [{ timeline_id: 'chosen', timeline_ulid: 'chosen-alias', head_revision_id: 'head' }]);
+    expect(await prepareStarterProject({ client: workspace.client, pendingIntentId: 'intent-1' }))
       .toEqual({ projectId: 'last', timelineId: 'chosen' });
-    expect(methods.createProject).not.toHaveBeenCalled();
-    expect(methods.createTimeline).not.toHaveBeenCalled();
-    expect(methods.updateProject).not.toHaveBeenCalled();
+    expectNoWrites(workspace);
   });
 
-  it('does not create a timeline in an existing empty project', async () => {
-    const { client, methods } = workspace([project('existing')]);
-    expect(await prepareStarterProject({ intentId: 'intent-1', client })).toEqual({ projectId: 'existing', timelineId: null });
-    expect(methods.createTimeline).not.toHaveBeenCalled();
-    expect(methods.createProject).not.toHaveBeenCalled();
+  it('prefers a newer Runtime selection to the project an interrupted create left behind', async () => {
+    const workspace = runtimeWorkspace([starterProject('interrupted', 'intent-1', newer), project('opened-elsewhere')],
+      'opened-elsewhere');
+    expect(await prepareStarterProject({ client: workspace.client, pendingIntentId: 'intent-1' }))
+      .toEqual({ projectId: 'opened-elsewhere', timelineId: null });
+    expectNoWrites(workspace);
   });
 
-  it('falls back to the newest existing project when the open project is absent', async () => {
-    const { client, methods } = workspace([project('old'), project('new', { created_at: '2026-10-20T00:00:00Z' })], 'missing');
-    expect(await prepareStarterProject({ intentId: 'intent-1', client }))
-      .toEqual({ projectId: 'new', timelineId: null });
-    expect(methods.createProject).not.toHaveBeenCalled();
+  it('finishes its own project when that project is the selected one', async () => {
+    const workspace = runtimeWorkspace([starterProject('mine', 'intent-1')], 'mine');
+    const result = await ready({ client: workspace.client, pendingIntentId: 'intent-1' });
+    expect(result.timelineId).toBeTruthy();
+    expect(workspace.methods.createProject).not.toHaveBeenCalled();
   });
 
-  it('opens the newest existing project when the selection read fails', async () => {
-    const { client, methods } = workspace([project('old'), project('new', { created_at: '2026-10-20T00:00:00Z' })]);
-    methods.currentWorkspaceProjectId.mockRejectedValue(new Error('selection unavailable'));
-    expect(await prepareStarterProject({ intentId: 'intent-1', client }))
-      .toEqual({ projectId: 'new', timelineId: null });
-    expect(methods.createProject).not.toHaveBeenCalled();
+  it('recovers its own unfinished project when nothing is selected', async () => {
+    const workspace = runtimeWorkspace([starterProject('mine', 'intent-1'), project('other', newer)]);
+    const result = await ready({ client: workspace.client, pendingIntentId: 'intent-1' });
+    expect(result.projectId).toBe('mine');
+    expect(result.timelineId).toBeTruthy();
+    expect(workspace.methods.createProject).not.toHaveBeenCalled();
+  });
+
+  it('stops preferring its own project once setup finished it', async () => {
+    const workspace = runtimeWorkspace([
+      starterProject('mine', 'intent-1', { metadata: { [STARTER_PROJECT_INTENT_METADATA]: 'intent-1', default_timeline_id: 't' } }),
+      project('other', newer),
+    ]);
+    expect(await prepareStarterProject({ client: workspace.client, pendingIntentId: 'intent-1' }))
+      .toEqual({ projectId: 'other', timelineId: null });
+    expectNoWrites(workspace);
+  });
+
+  it('falls back to the newest project when the open project is absent', async () => {
+    const workspace = runtimeWorkspace([project('old'), project('new', newer)], 'missing');
+    expect(await prepareStarterProject({ client: workspace.client })).toEqual({ projectId: 'new', timelineId: null });
+    expectNoWrites(workspace);
+  });
+
+  it('opens the newest project when the selection read fails', async () => {
+    const workspace = runtimeWorkspace([project('old'), project('new', newer)]);
+    workspace.methods.currentWorkspaceProjectId.mockRejectedValue(new Error('selection unavailable'));
+    expect(await prepareStarterProject({ client: workspace.client })).toEqual({ projectId: 'new', timelineId: null });
+    expectNoWrites(workspace);
   });
 
   it('does not replace existing work when its timeline discovery fails', async () => {
-    const { client, methods } = workspace([project('existing')]);
-    methods.listTimelines.mockRejectedValue(new Error('timeline read failed'));
-    await expect(prepareStarterProject({ intentId: 'intent-1', client })).rejects.toThrow('timeline read failed');
-    expect(methods.createProject).not.toHaveBeenCalled();
-    expect(methods.createTimeline).not.toHaveBeenCalled();
-    expect(methods.updateProject).not.toHaveBeenCalled();
+    const workspace = runtimeWorkspace([project('existing')]);
+    workspace.methods.listTimelines.mockRejectedValue(new Error('timeline read failed'));
+    await expect(prepareStarterProject({ client: workspace.client })).rejects.toThrow('timeline read failed');
+    expectNoWrites(workspace);
+  });
+});
+
+describe('prepareStarterProject in an archived-only workspace', () => {
+  const archived = (id: string) => starterProject(id, `intent-${id}`, { archived: true });
+
+  it.each([
+    ['one archived project', [archived('a')], undefined],
+    ['one archived project carrying the pending intent', [archived('a')], 'intent-a'],
+    ['several archived projects', [archived('a'), archived('b')], undefined],
+    ['several archived projects and a matching pending intent', [archived('a'), archived('b')], 'intent-b'],
+  ])('reports %s without writing', async (_name, initial, pendingIntentId) => {
+    const workspace = runtimeWorkspace(initial);
+    expect(await prepareStarterProject({ client: workspace.client, binding: BINDING, pendingIntentId }))
+      .toEqual({ archivedProjects: initial });
+    expectNoWrites(workspace);
   });
 
-  it('recovers a committed project after a lost response without creating a second one', async () => {
-    const { client, methods, projects } = workspace();
-    methods.createProject.mockImplementationOnce(async () => {
-      projects.push(project('committed', { metadata: { [STARTER_PROJECT_INTENT_METADATA]: 'intent-1' } }));
-      throw new Error('response lost');
-    });
-    await expect(prepareStarterProject({ intentId: 'intent-1', client })).rejects.toThrow('response lost');
-    const recovered = await prepareStarterProject({ intentId: 'intent-1', client });
-    expect(recovered.projectId).toBe('committed');
-    expect(recovered.timelineId).toBeTruthy();
-    expect(methods.createProject).toHaveBeenCalledTimes(1);
-  });
-
-  it('repairs a failed timeline publication in the same project on retry', async () => {
-    const { client, methods, projects } = workspace();
-    methods.createTimeline.mockRejectedValueOnce(new Error('publication failed'));
-    await expect(prepareStarterProject({ intentId: 'intent-1', client })).rejects.toThrow('publication failed');
-    const recovered = await prepareStarterProject({ intentId: 'intent-1', client });
-    expect(projects).toHaveLength(1);
-    expect(methods.createProject).toHaveBeenCalledTimes(1);
-    expect(methods.createTimeline.mock.calls[0][1]).toBe(recovered.timelineId);
-    expect(methods.createTimeline.mock.calls[1][1]).toBe(recovered.timelineId);
-  });
-
-  it('uses the same Runtime creation key for overlapping attempts', async () => {
-    const { client, projects, methods } = workspace();
-    const results = await Promise.all([
-      prepareStarterProject({ intentId: 'intent-1', client }),
-      prepareStarterProject({ intentId: 'intent-1', client }),
-    ]);
-    expect(results[0]).toEqual(results[1]);
-    expect(projects).toHaveLength(1);
-    expect(new Set(methods.createProject.mock.calls.map(call => call[1])).size).toBe(1);
-  });
-
-  it('does not replay an archived starter project intent', async () => {
-    const { client, methods } = workspace([project('archived', {
-      archived: true, metadata: { [STARTER_PROJECT_INTENT_METADATA]: 'intent-1' },
-    })]);
-    await expect(prepareStarterProject({ intentId: 'intent-1', client })).rejects.toThrow('Your only project is archived. Unarchive it or create a new one in the editor.');
-    expect(methods.createProject).not.toHaveBeenCalled();
+  it('creates a separate project once for an explicit request, even when its answer is lost', async () => {
+    const workspace = runtimeWorkspace([project('a', { archived: true })]);
+    const { client, methods, projects } = workspace;
+    methods.createTimeline.mockRejectedValueOnce(new Error('response lost'));
+    await expect(prepareStarterProject({ client, createIntentId: 'explicit-1' })).rejects.toThrow('response lost');
+    const result = await ready({ client, createIntentId: 'explicit-1' });
+    expect(result).toEqual({ projectId: 'project-2', timelineId: expect.any(String) });
+    expect(projects.map(row => row.name)).toEqual(['a', 'New project']);
+    expect(methods.createProject).toHaveBeenCalledOnce();
+    expect(workspace.timelineCount()).toBe(1);
   });
 });

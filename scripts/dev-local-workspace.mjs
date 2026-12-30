@@ -991,7 +991,7 @@ async function announcePackToolchain() {
     console.log(`Pack panels need the pinned build tools: ${prepared.error}.`);
     return;
   }
-  console.log(`Pack panel builds: astrid packs add <pack folder> --toolchain ${shellQuote(prepared.path)}`);
+  console.log(`Pack panel builds: astrid packs add <pack folder> --pack-id <pack id> --toolchain ${shellQuote(prepared.path)}`);
 }
 
 /** Reads a service's output: kept (the last few lines) for a `Details:` line, shown only for `showTechnical`. */

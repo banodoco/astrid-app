@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { displayedHeadline, displayedSubject } from './support/visionCopy';
 
 
 async function openCatalog(page: import('@playwright/test').Page, kind: 'gaps' | 'projects', current = true) {
@@ -17,8 +18,8 @@ async function feed(request: import('@playwright/test').APIRequestContext) {
   expect(data.schemaVersion).toBe(1);
   return data as {
     vision: { title: string; agentPrompt?: string; contributeMarkdown?: string };
-    pillars: { title: string }[];
-    principles: { title: string }[];
+    pillars: { id: string; title: string }[];
+    principles: { id: string; title: string }[];
     gaps: { id: string; title: string; assessment: string; githubUrl: string }[];
     projects: { title: string; status: string; githubUrl: string }[];
     roadmap?: unknown[];
@@ -42,11 +43,11 @@ test('vision displays the GitHub-published pillars and operating principles', as
   const content = await pinnedFeed(page, request);
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('main.astrid-vision')).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(content.vision.title);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(displayedHeadline(content.vision.title));
   const pillars = page.locator('.astrid-vision-principles h3');
   await expect(pillars).toHaveCount(content.pillars.length);
   for (const [index, pillar] of content.pillars.entries()) {
-    await expect(pillars.nth(index)).toHaveText(pillar.title);
+    await expect(pillars.nth(index)).toHaveText(displayedSubject(pillar).title);
   }
   // The Goals chapter owns the pixel eyebrow; the principle list is its
   // sub-section and shares the chapter's rule instead of repeating one.
@@ -71,7 +72,7 @@ test('desktop vision has compact, accessible gaps and aligned principle headings
   await expect(page.getByRole('heading', { name: 'What guides us' })).toBeVisible();
 
   const principleTitles = page.locator('.astrid-vision-standards-list h3');
-  await expect(principleTitles).toHaveText(content.principles.map(principle => principle.title));
+  await expect(principleTitles).toHaveText(content.principles.map(principle => displayedSubject(principle).title));
   // Independent compact cards allow titles to wrap naturally. The copy
   // must remain underneath rather than collide with the right-hand sigil.
   const titleLayouts = await principleTitles.evaluateAll(elements => elements.map(title => {

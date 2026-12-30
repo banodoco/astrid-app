@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { legacyVisionFixture } from '../fixtures/public-vision';
+import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 
@@ -24,7 +25,7 @@ test('pillars and principles open current gaps with correctly linked GitHub proj
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     for (const kind of ['pillar', 'principle'] as const) {
-      const entry = (kind === 'pillar' ? content.pillars : content.principles)[0];
+      const entry = displayedSubject((kind === 'pillar' ? content.pillars : content.principles)[0]);
       const trigger = page.getByRole('button', { name: 'Explore ' + entry.title + ': gaps and projects' });
       await trigger.click();
       const modal = page.getByRole('dialog', { name: entry.title });
@@ -75,7 +76,7 @@ test('pillar and principle detail scroll edges blur only when more content remai
   await page.setViewportSize({ width: 390, height: 780 });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
 
-  for (const subject of [content.pillars[0], content.principles[0]]) {
+  for (const subject of [content.pillars[0], content.principles[0]].map(displayedSubject)) {
     await page.getByRole('button', { name: 'Explore ' + subject.title + ': gaps and projects' }).click();
     const dialog = page.getByRole('dialog', { name: subject.title });
     const viewport = dialog.locator('.astrid-vision-details-scroll');
@@ -115,7 +116,7 @@ test('a dialog can be dismissed via its close button and returns focus to the ca
     headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(content),
   }));
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-  const trigger = page.getByRole('button', { name: 'Explore ' + content.pillars[0].title + ': gaps and projects' });
+  const trigger = page.getByRole('button', { name: 'Explore ' + displayedSubject(content.pillars[0]).title + ': gaps and projects' });
   await trigger.focus();
   await page.keyboard.press('Enter');
   const modal = page.getByRole('dialog');
@@ -217,7 +218,7 @@ test('mobile modal keeps the X fixed, scrolls within the panel and closes from t
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
   // This principle has many related gaps/projects, ensuring the dialog must scroll.
   const trigger = page.getByRole('button', {
-    name: 'Explore ' + content.principles.find((item: { id: string }) => item.id === 'in-the-creators-control').title + ': gaps and projects',
+    name: 'Explore ' + displayedSubject(content.principles.find((item: { id: string }) => item.id === 'in-the-creators-control')).title + ': gaps and projects',
   });
   await trigger.click();
   const dialog = page.getByRole('dialog');
@@ -270,8 +271,8 @@ test('first touch outside the dialog only dismisses it and cannot click through 
       headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(content),
     }));
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-    const title = content.principles.find(p => p.id === 'in-the-creators-control')?.title
-      ?? content.principles[0].title;
+    const { title } = displayedSubject(content.principles.find(p => p.id === 'in-the-creators-control')
+      ?? content.principles[0]);
     const opener = page.getByRole('button', { name: 'Explore ' + title + ': gaps and projects' });
     await opener.tap();
     const dialog = page.getByRole('dialog');

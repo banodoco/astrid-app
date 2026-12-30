@@ -128,6 +128,29 @@ async function stablePlayerProjection(page: import('@playwright/test').Page): Pr
     throw new Error('Player did not reach stable geometry');
   });
 }
+// Cold WebGL startup can block Playwright's next poll after the transition
+// has finished. Measure removal in the page, under the same five-second limit.
+async function waitForVisionTransition(page: Page) {
+  const limit = 5000;
+  const elapsed = await page.evaluate(bound => {
+    const root = document.documentElement;
+    const moving = () => root.hasAttribute('data-astrid-page-transition');
+    if (!moving()) return 0;
+    return new Promise<number>(resolve => {
+      const start = performance.now();
+      const observer = new MutationObserver(() => {
+        if (moving()) return;
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve(performance.now() - start);
+      });
+      const timer = setTimeout(() => { observer.disconnect(); resolve(bound); }, bound);
+      observer.observe(root, { attributes: true, attributeFilter: ['data-astrid-page-transition'] });
+    });
+  }, limit);
+  expect(elapsed, 'the outbound transition releases before scrolling').toBeLessThan(limit);
+}
+
 test.describe('desktop player projection', () => {
   test.use({ isMobile: false, hasTouch: false, deviceScaleFactor: 1, viewport: { width: 1440, height: 900 } });
   for (const audience of ['app', 'agent']) {
@@ -182,13 +205,14 @@ test.describe('desktop player projection', () => {
       for (const fraction of [1, .5]) {
         await page.getByRole('link', { name: 'Vision', exact: true }).click();
         await expect(page.locator('.astrid-vision-principles > li')).toHaveCount(4);
-        await expect(page.locator('html')).not.toHaveAttribute('data-astrid-page-transition');
+        await waitForVisionTransition(page);
         await page.evaluate(fraction => window.scrollTo({ top: (document.documentElement.scrollHeight - innerHeight) * fraction, behavior: 'instant' }), fraction);
         await page.waitForTimeout(350);
         expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
         await page.evaluate(() => {
           const state = window as unknown as { playerReturn: { frames: (PlayerProjection & { source: string })[]; done: boolean } };
-          const trace = state.playerReturn = { frames: [], done: false };
+          const trace: typeof state.playerReturn = { frames: [], done: false };
+          state.playerReturn = trace;
           let finishedFrames = 0, frame = 0;
           const read = (source: string) => {
             const home = document.querySelector('.astrid-public-site[data-astrid-lifecycle="active"]');
@@ -203,12 +227,25 @@ test.describe('desktop player projection', () => {
           const observer = new MutationObserver(() => read('mutation'));
           observer.observe(document.documentElement, { attributes: true, subtree: true,
             attributeFilter: ['data-astrid-page-transition', 'data-astrid-page-transition-style', 'data-astrid-lifecycle'] });
+          // WebKit can deliver just a few rAF callbacks during a real return.
+          // Also measure the player when the page uncovers it and when the
+          // wordmark lands. A skipped transition cannot supply these samples.
+          const events = new AbortController();
+          const sampleMotion = (event: AnimationEvent) => {
+            if (!event.pseudoElement.startsWith('::view-transition-')) return;
+            if (event.animationName === 'astrid-page-turn' || event.animationName === 'astrid-brand-word-follow') {
+              read(`${event.animationName}:${event.type}`);
+            }
+          };
+          for (const type of ['animationstart', 'animationend'] as const) {
+            document.addEventListener(type, sampleMotion, { capture: true, signal: events.signal });
+          }
           const start = performance.now();
           const tick = () => {
             read('frame');
             if (trace.frames.length && !document.documentElement.hasAttribute('data-astrid-page-transition')) finishedFrames++;
             if (finishedFrames >= 8 || performance.now() - start > 12000) {
-              observer.disconnect(); cancelAnimationFrame(frame); trace.done = true; return;
+              events.abort(); observer.disconnect(); cancelAnimationFrame(frame); trace.done = true; return;
             }
             frame = requestAnimationFrame(tick);
           };
@@ -219,7 +256,12 @@ test.describe('desktop player projection', () => {
         const trace = await page.evaluate(() => (window as unknown as { playerReturn: { frames: (PlayerProjection & { source: string })[]; done: boolean } }).playerReturn);
         const settled = await stablePlayerProjection(page);
         records.push({ kind: 'real-return', fraction, reference, settled, trace }); save();
-        expect.soft(trace.frames.filter(s => s.phase === 'brand').length, 'sample the actual scrolled transition').toBeGreaterThan(5);
+        const samples = trace.frames.filter(s => s.phase === 'brand').map(s => s.source);
+        expect.soft(samples.length, 'sample the actual scrolled transition').toBeGreaterThan(5);
+        expect.soft(samples, 'both motions play while the player is live').toEqual(expect.arrayContaining([
+          'frame', 'astrid-page-turn:animationstart', 'astrid-page-turn:animationend',
+          'astrid-brand-word-follow:animationstart', 'astrid-brand-word-follow:animationend',
+        ]));
         expect.soft(trace.frames.some(s => s.phase === null), 'include the final layer-name restoration').toBe(true);
         for (const sample of [...trace.frames, settled]) {
           expect.soft(sample.scroll).toBe(0);
@@ -239,7 +281,7 @@ test.describe('desktop player projection', () => {
 // media/readiness, navigation, or any overflow/scroll implementation.
 test.describe('landscape tablet visible viewport', () => {
   test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 2,
-    screen: { width: 1180, height: 820 }, viewport: { width: 1180, height: 700 } });
+    contextOptions: { screen: { width: 1180, height: 820 } }, viewport: { width: 1180, height: 700 } });
   for (const audience of ['app', 'agent']) {
     test(`Home has no toolbar-sized tail on ${audience} return`, async ({ page, request }, info) => {
       test.setTimeout(180000);
@@ -306,7 +348,8 @@ test.describe('landscape tablet visible viewport', () => {
         expect(await page.evaluate(() => scrollY)).toBeGreaterThan(500);
         await page.evaluate(() => {
           const w = window as unknown as { landscapeReturn: { frames: { y: number; top: number; overflow: number }[]; done: boolean } };
-          const trace = w.landscapeReturn = { frames: [], done: false };
+          const trace: typeof w.landscapeReturn = { frames: [], done: false };
+          w.landscapeReturn = trace;
           let finished = 0;
           const started = performance.now();
           const read = () => {

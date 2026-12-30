@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 import { aspirationsForSubject } from '../../src/pages/Home/visionHierarchy';
+import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
@@ -50,7 +51,7 @@ for (const width of [320, 390, 760, 1440]) {
     const sectionNav = page.getByRole('navigation', { name: 'Vision page sections' });
     await expect(sectionNav.getByRole('link')).toHaveCount(feed.roadmap ? 4 : 3);
     if (feed.roadmap) await expect(sectionNav.getByRole('link', { name: /Roadmap$/ })).toHaveAttribute('href', '#astrid-vision-roadmap');
-    for (const [i, pillar] of feed.pillars.entries()) {
+    for (const [i, pillar] of feed.pillars.map(displayedSubject).entries()) {
       const hierarchy = aspirationsForSubject(feed, { kind: 'pillar', id: pillar.id });
       const groups = [...hierarchy.aspirations.flatMap(item => item.gaps), ...hierarchy.legacyGaps];
       const gaps = new Set(groups.map(item => item.gap.id)).size;
@@ -213,7 +214,7 @@ for (const width of [320, 390]) {
       return Math.abs(last.getBoundingClientRect().right -
         (bar.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(bar).paddingRight)));
     })).toBeLessThan(2);
-    for (const [index, principle] of feed.principles.entries()) {
+    for (const [index, principle] of feed.principles.map(displayedSubject).entries()) {
       const card = cards.nth(index);
       const hierarchy = aspirationsForSubject(feed, { kind: 'principle', id: principle.id });
       const groups = [...hierarchy.aspirations.flatMap(item => item.gaps), ...hierarchy.legacyGaps];
@@ -401,7 +402,7 @@ for (const width of [390, 1440]) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     for (const kind of ['pillar', 'principle'] as const) {
-      const subjects = kind === 'pillar' ? feed.pillars : feed.principles;
+      const subjects = (kind === 'pillar' ? feed.pillars : feed.principles).map(displayedSubject);
       const opener = page.getByRole('button', { name: 'Explore ' + subjects[0].title + ': gaps and projects' });
       await opener.focus(); await page.keyboard.press('Enter');
       const dialog = page.getByRole('dialog');

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 import { visionFixture } from '../fixtures/public-vision';
+import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
@@ -11,7 +12,7 @@ async function pinLive(page: Page) {
   expect(response.ok()).toBeTruthy();
   const feed = await response.json() as PublicVisionContent;
   await page.route(FEED, route => route.fulfill({ json: feed }));
-  return feed;
+  return { ...feed, pillars: feed.pillars.map(displayedSubject), principles: feed.principles.map(displayedSubject) };
 }
 
 // This also runs against the previous source in the focused baseline reproduction.

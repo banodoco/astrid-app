@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { PublicVisionContent } from '../../src/pages/Home/publicVisionContent';
 import { roadmapVisionFixture } from '../fixtures/public-vision';
+import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
 const folder = 'test-results/vision-captures';
@@ -461,7 +462,7 @@ test('latest wording, quiet empty previews, straight faded underline and optical
   await page.locator('.astrid-vision-manifesto').screenshot({ path: `${folder}/real-straight-underline-${info.project.name}.png` });
   await page.locator('.astrid-vision-standards').screenshot({ path: `${folder}/real-optical-sigils-${info.project.name}.png` });
   for (const subject of feed.pillars) {
-    await page.getByRole('button', { name: 'Explore ' + subject.title + ': gaps and projects', exact: true }).click();
+    await page.getByRole('button', { name: 'Explore ' + displayedSubject(subject).title + ': gaps and projects', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toHaveCSS('opacity', '1');
     await expect(dialog.locator('.astrid-vision-details-eyebrow')).toHaveText('What we’re building');

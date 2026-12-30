@@ -17,6 +17,20 @@ function advance(ms: number) {
 }
 
 describe('the timeline example', () => {
+  it('lets the meter rise and fall once per downbeat even on the short pass', () => {
+    const view = render(<BeatTimeline active delay={0} duration={2800} score="" />);
+    const middle = view.container.querySelectorAll<HTMLElement>('.j-sound-meter b')[2];
+    const heights: number[] = [];
+    for (let ms = 0; ms < 2800; ms += 32) {
+      advance(32);
+      heights.push(Number(middle.style.scale.split(' ')[1]));
+    }
+    const peaks = heights.filter((v, i) => v > 0.8 && heights[i - 1] <= 0.8);
+    expect(peaks).toHaveLength(7);
+    const changes = heights.slice(1).map((v, i) => Math.abs(v - heights[i]));
+    expect(Math.max(...changes)).toBeLessThan(0.3);
+  });
+
   it('sleeps through the lead and keeps the remaining delay while hidden', () => {
     const frames = vi.spyOn(window, 'requestAnimationFrame');
     const timeline = (active: boolean) => <BeatTimeline active={active} delay={2180} duration={4900} score="" />;

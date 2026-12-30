@@ -1,10 +1,24 @@
 import { useLayoutEffect, useRef } from 'react';
-import { JOURNEY_DOWNBEATS, SCORE_SECONDS, levelAt } from './journeyTiming';
+import { JOURNEY_DOWNBEATS, SCORE_SECONDS } from './journeyTiming';
 import { startAfterLead } from './journeyMotion';
 import './BeatExamples.css';
 
 function clock(seconds: number) {
   return '0:' + String(Math.floor(seconds)).padStart(2, '0');
+}
+
+// The illustrated pass compresses 28 seconds into a few seconds. Follow
+// the downbeats with a soft attack and a longer release instead of
+// flashing through the individual peaks of the full-resolution waveform.
+const spacing = JOURNEY_DOWNBEATS[1] - JOURNEY_DOWNBEATS[0];
+function meterLevel(seconds: number, bar: number) {
+  const offset = (seconds - JOURNEY_DOWNBEATS[0]) / spacing - (bar - 2) * 0.045;
+  const phase = offset - Math.floor(offset);
+  const distance = phase < 0.7 ? phase / 0.7 : (1 - phase) / 0.3;
+  const pulse = (1 + Math.cos(Math.PI * distance)) / 2;
+  const gain = 0.82 - 0.17 * Math.abs(bar - 2);
+  const edge = Math.min(1, seconds, SCORE_SECONDS - seconds);
+  return 0.12 + edge * gain * (0.22 + 0.78 * pulse);
 }
 
 // A short silent pass over the real score. The playhead, meters, waveform
@@ -39,12 +53,8 @@ export function BeatTimeline({
       const stamp = clock(seconds);
       if (time.textContent !== stamp) time.textContent = stamp;
       plate.setProperty('--played', position * 100 + '%');
-      const sample = Math.floor(seconds * 10);
       bars.forEach((bar, i) => {
-        const index = sample - i * 2;
-        const samples = SCORE_SECONDS * 10;
-        const level = index < 0 || index >= samples || t === 0 ? 0 : levelAt(index, samples);
-        bar.style.scale = '1 ' + Math.min(1, 0.12 + level * 1.6);
+        bar.style.scale = '1 ' + meterLevel(seconds, i);
       });
       let planted = 0;
       pins.forEach((pin, i) => {

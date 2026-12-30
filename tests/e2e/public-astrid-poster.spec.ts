@@ -121,6 +121,44 @@ test('the mobile monitor holds its own frame through Generate, before and after 
 test.describe('desktop editor', () => {
   test.use({ hasTouch: false, isMobile: false, viewport: { width: 1440, height: 900 } });
 
+  for (const audience of ['app', 'agent']) {
+    test(`desktop ${audience} reserves each visible pane before downloading the editor`, async ({ page }) => {
+      let mount!: () => void;
+      const waiting = new Promise<void>(resolve => { mount = resolve; });
+      await page.route(/\/(?:preview-editor-[\da-f]+\.js|PublicAstridMountedEditor(?:\.tsx|-[\w-]+\.js))(?:\?.*)?$/, async route => {
+        await waiting;
+        await route.continue().catch(() => undefined);
+      });
+      const stage = page.locator('.astrid-editor-stage');
+      const masks = stage.locator('.astrid-pane-skeleton:visible');
+      const panes = ['player', 'inspector', 'timeline'];
+      if (audience === 'agent') panes.push('chat');
+      const boxes = () => stage.evaluate((el, names) => names.flatMap(name => {
+        const box = el.querySelector('.astrid-' + name + '-surface')!.getBoundingClientRect();
+        return [box.x, box.y, box.width, box.height];
+      }), panes);
+      let before: number[];
+      try {
+        await page.goto('/home?experience=' + audience, { waitUntil: 'domcontentloaded' });
+        await expect(stage).toHaveAttribute('data-revealed', 'false');
+        await expect(masks).toHaveCount(panes.length);
+        for (const pane of panes) {
+          const mask = stage.locator('.astrid-' + pane + '-surface .astrid-pane-skeleton');
+          await expect(mask).toBeInViewport();
+          await expect(mask).toHaveAttribute('aria-hidden', 'true');
+          await expect(mask).toHaveCSS('pointer-events', 'none');
+        }
+        before = await boxes();
+      } finally {
+        mount();
+      }
+      await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
+      await expect(masks).toHaveCount(0);
+      const after = await boxes();
+      expect(Math.max(...after.map((value, i) => Math.abs(value - before[i])))).toBeLessThan(2);
+    });
+  }
+
   test('the first player frame keeps the same width and framing through a delayed Agent decode', async ({ page }) => {
     let release!: () => void;
     const waiting = new Promise<void>(resolve => { release = resolve; });

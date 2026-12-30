@@ -51,6 +51,11 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
+    /* A fast jump can reach Vision while Agent and Runtime are still
+       parked below the editor or the edit caption is sliding down.
+       Keep their entire travel inside the story without making a new
+       scroll container for the sticky editor and the pinned wordmark. */
+    overflow-y: clip;
   }
 
   .astrid-public-site[data-journey] .astrid-landing-grid {

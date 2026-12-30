@@ -620,7 +620,7 @@ describe('changing illustrations', () => {
       expect(thread).toHaveTextContent('I cut at 7, 11 and 15s');
     });
 
-    it.each(['open', 'minimized'])('credits the retime on the same frame with chat %s', (chat) => {
+    it.each(['open', 'minimized'])('credits the retime without turning the mink with chat %s', (chat) => {
       vi.stubGlobal('matchMedia', () => ({ matches: true }));
       const open = chat === 'open';
       const scene = (step: number, active = true) =>
@@ -644,8 +644,8 @@ describe('changing illustrations', () => {
       advance(1);
       expect(thread).toHaveTextContent('Each 4s shot now lasts 8s.');
       expect(note).toHaveTextContent('0.5×');
-      if (open) expect(avatar).not.toHaveAttribute('data-received');
-      else expect(avatar).toHaveAttribute('data-received');
+      expect(avatar).not.toHaveAttribute('data-received');
+      expect(avatar?.querySelector('.j-pulse')).toBeNull();
     });
 
     it('shows the completed edit immediately on a reduced-motion jump', () => {

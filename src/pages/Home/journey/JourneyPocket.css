@@ -1056,40 +1056,6 @@
       top: 11%;
     }
   }
-  /* Reserve the other two panes on the monitor's own plane. This gate
-     also removes the placeholders on a chapter change before download. */
-  .astrid-public-site[data-journey='1'][data-audience='app']
-    .astrid-editor-stage[data-revealed='false']:not([data-editor-load-state='loading'], [data-editor-load-state='failed'])
-    .astrid-editor-surfaces {
-    --ghost-paper: color-mix(in srgb, var(--astrid-panel) 84%, var(--astrid-line));
-    --ghost-line: color-mix(in srgb, var(--astrid-ink) 13%, var(--ghost-paper));
-    --ghost-bar: linear-gradient(var(--ghost-line) 0 0);
-    &::before,
-    &::after {
-      content: '';
-      position: absolute;
-      pointer-events: none;
-      border-radius: 9px;
-      border: 1px solid var(--astrid-line);
-      background-color: var(--ghost-paper);
-      background-repeat: no-repeat;
-    }
-    &::before {
-      inset: var(--j-inspector-top, 100px) 4% 50.1% 64%;
-      background-image: var(--ghost-bar), var(--ghost-bar), var(--ghost-bar);
-      background-size: 45% 6%, 80% 6%, 60% 6%;
-      background-position: 20% 20%, 50% 50%, 25% 80%;
-    }
-    &::after {
-      inset: 51.2% 4% 10.8%;
-      background-image:
-        repeating-linear-gradient(to right, var(--ghost-line) 0 1px, transparent 1px 9%),
-        var(--ghost-bar),
-        var(--ghost-bar);
-      background-size: 85% 6%, 36% 24%, 48% 24%;
-      background-position: right 10%, 22% 32%, 98% 32%;
-    }
-  }
   /* Divide the visible pane between the selected clip and two complete
      rows of tabs. Inspector values can still scroll underneath them. */
   .astrid-public-site[data-journey='1'][data-audience] .astrid-inspector-surface {

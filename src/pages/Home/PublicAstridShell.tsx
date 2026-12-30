@@ -541,7 +541,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
         && stage.querySelector('[data-astrid-inspector-ready="true"], [data-astrid-inspector-ready="error"]')) {
         applyReadinessEvent({type: 'inspector-ready', attempt});
       }
-      if (!readinessRef.current.timelineReady && stage.querySelector('.astrid-timeline-surface')) {
+      if (!readinessRef.current.timelineReady && stage.querySelector('.astrid-timeline-surface:not([data-reserved])')) {
         applyReadinessEvent({type: 'timeline-ready', attempt});
       }
     };
@@ -770,7 +770,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   }, [visualActive]);
 
   const filmLoader = waitingForFilm && delayedFilm && <MinkCircle reducedMotion={prefersReducedMotion} size={44} />;
-  const openingFrame = atHero && appView ? <PublicAstridEditorFrame appView filmLoader={filmLoader} /> : null;
+  const openingFrame = atHero ? <PublicAstridEditorFrame appView={appView} filmLoader={filmLoader} /> : null;
   const openVerifiedResult = () => {
     updateState({ audience: 'app' });
   };

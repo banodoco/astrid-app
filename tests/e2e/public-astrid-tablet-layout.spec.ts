@@ -34,16 +34,12 @@ test('portrait pins both edges and keeps the mode buttons tappable during a slow
     await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
     await expect(stage).toHaveAttribute('data-revealed', 'false');
     await expect.poll(fits).toBe(true);
-    const panes = stage.locator('.astrid-editor-surfaces');
-    await expect.poll(() => panes.evaluate(el => ['::before', '::after'].every(
-      part => getComputedStyle(el, part).content !== 'none',
-    ))).toBe(true);
+    const masks = stage.locator('.astrid-pane-skeleton:visible');
+    await expect(masks).toHaveCount(3);
     mount();
     await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
     await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
-    await expect.poll(() => panes.evaluate(el => ['::before', '::after'].every(
-      part => getComputedStyle(el, part).content === 'none',
-    ))).toBe(true);
+    await expect(masks).toHaveCount(0);
 
     // In the old layout the heading intercepted these taps despite both
     // controls having in-bounds rectangles. Exercise the actual touch path.

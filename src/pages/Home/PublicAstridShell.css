@@ -1348,19 +1348,21 @@
 /* Reserve the final monitor from first paint. The film and its controls,
    timeline and inspector are revealed by the same data-revealed change. */
 .astrid-editor-stage:not([data-revealed="true"]) :is(.astrid-editor-tilt, .astrid-preview-transport-outlet) { opacity: 0; }
-.astrid-public-site[data-journey="1"][data-audience="app"] .astrid-editor-stage:not([data-revealed="true"]) {
-  .astrid-editor-tilt { opacity: 1; }
-  .astrid-surface:not(.astrid-player-surface),
-  .astrid-preview-transport-outlet { visibility: hidden; }
-  .astrid-player-surface {
-    pointer-events: none;
-    background: color-mix(in srgb, var(--astrid-panel) 74%, var(--astrid-line));
-  }
-  .astrid-player-surface > div { visibility: hidden; }
-  .astrid-player-surface > [data-astrid-mink-circle] {
-    visibility: visible;
-    inset: 50% auto auto 50%;
-    translate: -50% -50%;
+@media (max-width: 640px) {
+  .astrid-public-site[data-journey="1"][data-audience="app"] .astrid-editor-stage:not([data-revealed="true"]) {
+    .astrid-editor-tilt { opacity: 1; }
+    .astrid-surface:not(.astrid-player-surface),
+    .astrid-preview-transport-outlet { visibility: hidden; }
+    .astrid-player-surface {
+      pointer-events: none;
+      background: color-mix(in srgb, var(--astrid-panel) 74%, var(--astrid-line));
+    }
+    .astrid-player-surface > div { visibility: hidden; }
+    .astrid-player-surface > [data-astrid-mink-circle] {
+      visibility: visible;
+      inset: 50% auto auto 50%;
+      translate: -50% -50%;
+    }
   }
 }
 .astrid-editor-stage[data-revealed="true"] .astrid-surface { animation: none; }

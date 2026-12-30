@@ -96,11 +96,14 @@
   bottom: -3px;
   background: #edbeff;
 }
+.j-graph .j-ratio::after,
+.j-graph .j-decode::before {
+  background: #8edbcf;
+}
 .j-graph .j-decode::before {
   left: -3px;
   top: 76%;
   translate: 0 -50%;
-  background: #8edbcf;
 }
 .j-input {
   left: 4%;
@@ -293,21 +296,14 @@
     .j-runtime-clip {
       animation: j-print-clip 340ms var(--j-rise) var(--clip-start) backwards;
     }
-    /* Move the crop into its socket, then feed it the aspect ratio
-       from the same node that sized the latent. Keep the lake in place. */
+    /* Seat Crop before drawing the cable. Only the line moves. Scaling
+       the five-pixel sockets changes their coverage on fractional pixels. */
     .j-decode {
-      animation: j-slot-crop 550ms var(--j-rise) calc(var(--j-job-start) - 2420ms) backwards;
+      animation: j-slot-crop 420ms ease-out calc(var(--j-job-start) - 2420ms) backwards;
     }
     .j-ratio-cable {
       stroke-dasharray: 1;
       animation: j-plug-ratio 485ms ease-in-out calc(var(--j-job-start) - 1930ms) backwards;
-    }
-    .j-ratio::after,
-    .j-decode::before {
-      animation: j-plug-light 510ms ease-out calc(var(--j-job-start) - 1950ms);
-    }
-    .j-decode::before {
-      animation-delay: calc(var(--j-job-start) - 1470ms);
     }
     .j-sampler {
       animation: j-run-node 860ms ease-in-out calc(var(--j-job-start) - 3200ms) 3;
@@ -345,8 +341,7 @@
     }
   }
   @keyframes j-slot-crop {
-    from { transform: translate(10%, 12%) rotate(4deg); }
-    74% { transform: translate(-1%, -2%); }
+    from { transform: translateY(12%); }
     to { transform: none; }
   }
   @keyframes j-plug-ratio {
@@ -355,9 +350,6 @@
   }
   @keyframes j-run-node {
     50% { box-shadow: inset 0 0 12px #ff9a4226, 0 0 9px #ffa05850; }
-  }
-  @keyframes j-plug-light {
-    30% { scale: 1.36; background: #e2fff9; box-shadow: 0 0 6px 2px #8edbcf; }
   }
   @keyframes j-unpack-graph {
     from { clip-path: inset(0 100% 0 0); visibility: visible; }

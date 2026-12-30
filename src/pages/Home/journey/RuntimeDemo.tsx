@@ -20,7 +20,7 @@ export function RuntimeJob({ repeat }: { repeat?: () => void }) {
         <svg viewBox="0 0 300 150" preserveAspectRatio="none">
           <path d="M75 41 C102 41 91 58 113 58 M75 80 C102 80 91 70 113 70 M75 119 C107 119 92 82 113 82" />
           <path d={latent} />
-          <path className="j-ratio-cable" pathLength="1" d="M75 119 C94 119 95 130 116 130" />
+          <path className="j-ratio-cable" pathLength="1" d="M75 119 C94 119 95 130 114 130" />
           <path d={pixels} />
           <g className="j-decode-flow">
             <path d={latent} pathLength="1" />

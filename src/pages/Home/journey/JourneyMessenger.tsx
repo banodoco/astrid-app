@@ -448,8 +448,8 @@ function useConversationScroll(
   return { reader, flow, onScroll, reading, hold, release };
 }
 
-// The badge counts the acknowledgement. Turn back from the picture only
-// when that same line becomes a result while the conversation is tucked away.
+// The edit cursor already shows Astrid at work. Keep the profile still
+// through its results and let the dots stop when each reply arrives.
 function ChatAvatar({ turn }: { turn?: Message }) {
   const avatar = useRef<HTMLSpanElement>(null);
   const watching = useRef<string>();
@@ -457,7 +457,7 @@ function ChatAvatar({ turn }: { turn?: Message }) {
     const node = avatar.current;
     const before = watching.current;
     watching.current = turn?.pending ? turn.request : undefined;
-    if (!node || !turn || turn.pending || before !== turn.request) return;
+    if (!node || !turn || turn.chapter === EDIT || turn.pending || before !== turn.request) return;
     node.dataset.received = '';
     return () => {
       delete node.dataset.received;

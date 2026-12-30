@@ -6,7 +6,7 @@ import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
 import { generationTrackHeights } from './journey/useJourneyPose.ts';
 import { mixAt } from './journey/journeyTiming.ts';
 import { EDIT, EXTEND, GENERATE, useJourney } from './journey/JourneyContext.ts';
-import { PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
+import { PaneSkeleton, PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
   PublicAstridInitialSelection,
@@ -169,6 +169,7 @@ export function PublicAstridMountedEditor({
           aria-hidden={!appView}
         >
           <PublicAstridInspector active={active} onReady={markInspectorReady} />
+          <PaneSkeleton />
         </aside>
         <section
           className="astrid-surface astrid-timeline-surface"
@@ -188,6 +189,7 @@ export function PublicAstridMountedEditor({
             rowHeight={timelineRowHeight}
             trackHeights={section === GENERATE ? generationTrackHeights : undefined}
           />
+          <PaneSkeleton />
         </section>
         <aside
           className="astrid-surface astrid-chat-surface"
@@ -211,6 +213,7 @@ export function PublicAstridMountedEditor({
               </Suspense>
             </ConversationErrorBoundary>
           )}
+          <PaneSkeleton />
         </aside>
       </PublicAstridEditorFrame>
       <div

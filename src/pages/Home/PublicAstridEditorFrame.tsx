@@ -1,4 +1,11 @@
 import type { ReactNode, RefCallback } from 'react';
+import './PublicAstridPaneSkeleton.css';
+
+/** The surface supplies the position, perspective and clipping during
+ * both the module download and the editor's own first layout. */
+export function PaneSkeleton() {
+  return <span className="astrid-pane-skeleton" aria-hidden="true"><i /><i /><i /><i /></span>;
+}
 
 interface EditorFrameProps {
   appView: boolean;
@@ -23,9 +30,16 @@ export function PublicAstridEditorFrame({ appView, playerRef, preview, filmLoade
           data-astrid-player-state={appView ? 'active' : 'background'}
         >
           {preview ?? <div />}
+          <PaneSkeleton />
           {filmLoader}
         </section>
-        {children}
+        {opening ? (
+          <>
+            <div className="astrid-surface astrid-inspector-surface"><PaneSkeleton /></div>
+            <div className="astrid-surface astrid-timeline-surface" data-reserved><PaneSkeleton /></div>
+            {!appView && <div className="astrid-surface astrid-chat-surface"><PaneSkeleton /></div>}
+          </>
+        ) : children}
       </div>
     </div>
   );

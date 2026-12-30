@@ -2884,7 +2884,17 @@ test('a pinned Runtime reconnects the workflow and loops without advancing or re
   await expect(graph).toHaveCSS('visibility', 'visible');
   const count = await sent.count();
   const original = await graph.elementHandle();
+  // The receiving sockets must stay solid and stationary as the
+  // line draws. A five-pixel dot can't afford a fractional hop.
+  const sockets = () => graph.evaluate(node => ['.j-ratio', '.j-decode'].map((selector, i) => {
+    const style = getComputedStyle(node.querySelector(selector)!, i ? '::before' : '::after');
+    return [style.animationName, style.scale, style.backgroundColor];
+  }));
+  const ports = await sockets();
+  expect(ports.every(([name, scale]) => name === 'none' && scale === 'none')).toBe(true);
+  expect(ports[0][2]).toBe(ports[1][2]);
   await expect(stack.locator('.j-ratio-cable')).toHaveCSS('stroke-dashoffset', '0px', { timeout: 5500 });
+  expect(await sockets()).toEqual(ports);
   await expect(graph).toHaveCSS('visibility', 'hidden', { timeout: 5500 });
   await expect(job).toContainText('Wan2GP');
   await expect(stack.locator('.j-manifest')).toContainText('Minimax H3');

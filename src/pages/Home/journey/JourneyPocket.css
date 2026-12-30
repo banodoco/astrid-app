@@ -875,7 +875,20 @@
   .astrid-public-site[data-journey]:not([data-reading]) {
     --j-intro-heading: min(var(--j-title), 9.2vw, 4.5svh);
     --j-intro-body: clamp(13px, min(3.8vw, 2svh), 16px);
-    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + 10px + var(--j-cap) + var(--j-base));
+    --j-intro-gap: 10px;
+    --j-foot: calc(var(--j-pad) + 2.06 * var(--j-intro-heading) + var(--j-copy-gap) + 3.78 * var(--j-intro-body) + var(--j-intro-gap) + var(--j-cap) + var(--j-base));
+  }
+  /* Size the shared action row to the demo button. Centre the shorter
+     chapter copy a little lower without moving the rule between pages. */
+  @media (height > 700px) {
+    .astrid-public-site[data-journey]:not([data-reading]) {
+      --j-bottom-gap: clamp(8px, 1.25svh, 13px);
+      --j-cap: clamp(46px, 6.1svh, 52px);
+      --j-intro-gap: 7px;
+    }
+    .astrid-public-site:not([data-reading]) .j-copy .j-note {
+      padding-top: calc(var(--j-pad) + 4px);
+    }
   }
   @media (height <= 700px) {
     .astrid-public-site[data-journey]:not([data-reading]) {
@@ -952,6 +965,7 @@
      insets on the header and showcase instead of the scrolling track. */
   .astrid-public-site[data-journey] {
     --j-width: min(91%, 920px, 123svh);
+    --j-bottom-gap: clamp(10px, 1.2svh, 14px);
     --j-edge-inset: max(28px, var(--j-safe-edge));
     --j-gutter: 16px;
     --j-control: 52px;
@@ -1023,7 +1037,7 @@
       .j-track {
         --j-title: clamp(36px, var(--j-window) * .0485, 51px);
         --j-body: clamp(16px, var(--j-window) * .022, 19px);
-        --j-cap: 60px;
+        --j-cap: 54px;
         --j-pad: clamp(12px, var(--j-window) * .0165, 18px);
         --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + var(--j-copy-gap) + 2.74 * var(--j-body) + 4px + var(--j-cap) + var(--j-base));
       }
@@ -1109,9 +1123,9 @@
       --j-body: clamp(16px, 2.4svh, 19px);
       /* Balance the two rows about the centre, counting the home
          indicator once in the lower margin instead of adding it twice. */
-      --j-base: max(16px, var(--j-bottom-gap), env(safe-area-inset-bottom, 0px));
-      --j-pad: var(--j-base);
-      --j-cap: 58px;
+      --j-base: max(12px, var(--j-bottom-gap), env(safe-area-inset-bottom, 0px));
+      --j-pad: max(14px, var(--j-base));
+      --j-cap: 54px;
       --j-foot: calc(var(--j-pad) + 2.06 * var(--j-title) + 8px + var(--j-cap) + var(--j-base));
     }
     .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet,

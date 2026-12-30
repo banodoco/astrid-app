@@ -1,16 +1,35 @@
+import { GENERATE, type Section } from './JourneyContext';
+
 type Box = { left: number; top: number; width: number; height: number };
 type Route = 'fold' | 'expand';
-type Travel = { from: Box; to: Box; motion: Animation; finish: () => void; route?: Route };
+type Travel = { from: Box; to: Box; motion: Animation; finish: () => void; route?: Route; duration: number };
 type Departure = {
   box: Box;
   closed: boolean;
   iconScale: number;
   route?: Route;
+  duration?: number;
   progress?: number;
   portrait?: Box;
 };
 const trips = new WeakMap<HTMLElement, Travel>();
 const departures = new WeakMap<HTMLElement, Departure>();
+
+// Time the unread badge against the actual landing, including an
+// interrupted return that only has part of its path left to travel.
+export function launcherTimeLeft(frame?: HTMLElement | null) {
+  const trip = frame && trips.get(frame);
+  if (!trip?.route) return 0;
+  const end = Number(trip.motion.effect?.getComputedTiming().endTime ?? trip.duration);
+  return Math.max(0, end - Number(trip.motion.currentTime ?? 0));
+}
+
+function travelDuration(home: boolean, route: Route | undefined, gallery: boolean) {
+  if (route === 'expand') return 770;
+  if (route === 'fold') return gallery ? 960 : 620;
+  if (home) return 660;
+  return gallery ? 890 : 590;
+}
 
 // Capture the visible crop, not the full (mostly clipped) message list.
 // A second swipe may turn this one around before it has landed.
@@ -40,6 +59,7 @@ function captureConversation(page: HTMLElement) {
     closed,
     iconScale: avatar ? parseFloat(getComputedStyle(avatar).scale) || 1 : 1,
     route: trip?.route,
+    duration: trip?.route ? trip.duration : undefined,
     progress: trip?.route ? trip.motion.effect?.getComputedTiming().progress ?? undefined : undefined,
   });
 }
@@ -131,7 +151,9 @@ function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, ta
 // Move the same window between the editor's perspective and the sticky pin.
 // The destination gets one layout. Crop from its header corner, so the
 // portrait stays at reading size and the text never wraps during the move.
-export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: boolean, animate: boolean) {
+export function moveConversation(
+  frame: HTMLElement, parent: HTMLElement, home: boolean, animate: boolean, destination?: Section,
+) {
   const source = departures.get(frame);
   departures.delete(frame);
   trips.get(frame)?.finish();
@@ -167,10 +189,13 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
   };
   let companions: Animation[] = [];
   let motion: Animation;
+  // Give the first fold and the gallery time to trade places. Keep the
+  // active clock on a reversal, even if it is now travelling home.
+  const gallery = destination === GENERATE;
+  const duration = source.duration ?? travelDuration(home, route, gallery);
   if (route) {
     frame.dataset.launcher = route;
     const progress = source.progress ?? (home ? 1 : 0);
-    const duration = route === 'expand' ? 770 : 620;
     const timing: KeyframeAnimationOptions = {
       duration,
       direction: home ? 'reverse' : 'normal',
@@ -184,8 +209,8 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
     motion = frame.animate(launcherPath(route, home ? to : from, icon, pose), timing);
   } else {
     motion = frame.animate([pose(from), pose(to)], {
-      duration: home ? 660 : 590,
-      easing: 'cubic-bezier(.27, 0, .2, 1)',
+      duration,
+      easing: gallery ? 'cubic-bezier(.37, .02, .22, 1)' : 'cubic-bezier(.27, 0, .2, 1)',
     });
   }
   const finish = () => {
@@ -196,7 +221,7 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
     motion.cancel();
     companions.forEach(animation => animation.cancel());
   };
-  trips.set(frame, { from, to, motion, finish, route });
+  trips.set(frame, { from, to, motion, finish, route, duration });
   motion.onfinish = motion.oncancel = finish;
 }
 

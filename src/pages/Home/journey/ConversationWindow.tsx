@@ -69,7 +69,7 @@ export function ConversationContents({ home = false, children }: { home?: boolea
         return () => { current = false; };
       }
     }
-    moveConversation(frame, parent, home, agent && !reduced);
+    moveConversation(frame, parent, home, agent && !reduced, section);
   });
 
   if (!frame) return home ? <>{children}</> : <div className="j-chat-frame">{children}</div>;

@@ -14,6 +14,7 @@ import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import { EDIT, GENERATE, EXTEND } from './JourneyContext';
 import { ConversationComposer } from './ConversationComposer';
 import { ConversationContents, useConversationWindow } from './ConversationWindow';
+import { launcherTimeLeft } from './journeyLaunch';
 import type { Director } from './useJourneyDirector';
 import {
   delayFor,
@@ -519,6 +520,7 @@ function ChatAvatar({ typing }: { typing: boolean }) {
 // Read state, resizing, and a return from the hero never replay the cue.
 function useArrival(count: number, open: boolean, d: Director) {
   const badge = useRef<HTMLLabelElement>(null);
+  const frame = useConversationWindow()?.frame;
   const previous = useRef(count);
   useLayoutEffect(() => {
     const from = previous.current;
@@ -544,7 +546,7 @@ function useArrival(count: number, open: boolean, d: Director) {
     // After reading the opening exchange, leave the corner empty through
     // the fold. A new "1" belongs to the lake, not the card just closed.
     const fresh = landing && from === 0;
-    const delay = fresh ? 710 : landing ? 365 : 0;
+    const delay = landing ? Math.max(fresh ? 710 : 365, launcherTimeLeft(frame) + 60) : 0;
     const nudge = element.animate(
       [
         { transform: fresh ? 'translateY(2px) scale(.6)' : 'translateY(0) scale(1)', opacity: fresh ? 0 : 1 },
@@ -563,7 +565,7 @@ function useArrival(count: number, open: boolean, d: Director) {
       nudge.cancel();
       roll.cancel();
     };
-  }, [count, open, d.active, d.paused, d.reduced, d.section, d.settled]);
+  }, [count, open, d.active, d.paused, d.reduced, d.section, d.settled, frame]);
   return badge;
 }
 

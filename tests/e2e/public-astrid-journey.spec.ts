@@ -3320,7 +3320,7 @@ test('the five lake previews survive missing stills and recover on return', asyn
 test('one sheet and one next arrow stay in place as the opening changes both ways', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/home');
+  await page.goto('/home?experience=agent');
   await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
     timeout: 60000,
   });
@@ -3330,7 +3330,8 @@ test('one sheet and one next arrow stay in place as the opening changes both way
     const grid = site.querySelector('.astrid-landing-grid')!;
     const ink = Array.from(site.querySelectorAll('.j-sheet, .j-note'));
     const rule = site.querySelector('.j-page-rule')!;
-    const arrow = site.querySelector('.j-page-links a:last-child')!;
+    const arrow = site.querySelector<HTMLAnchorElement>('.j-page-links a:last-child')!;
+    const previous = site.querySelector<HTMLAnchorElement>('.j-page-links a:first-of-type')!;
     const edge = rule.getBoundingClientRect().top;
     const pin = arrow.getBoundingClientRect();
     let drift = 0,
@@ -3366,14 +3367,13 @@ test('one sheet and one next arrow stay in place as the opening changes both way
       uncovered = Math.max(uncovered, bottom - cursor);
     };
     sample();
-    // Include a second trip that redirects before each 445ms turn
-    // finishes. The earlier note must remain painted until it clears.
-    const route = ['generate', 'edit', 'generate', 'tour-start'];
+    // Mobile chapters occupy the same viewport. Follow their actual
+    // controls, then repeat with each turn interrupted before it ends.
+    const route = [arrow, arrow, previous, previous];
     for (const [i, target] of [...route, ...route].entries()) {
-      const duration = i >= route.length && target !== 'tour-start' ? 155 : 660;
-      document.getElementById(target)!.scrollIntoView({ behavior: 'instant' });
+      const duration = i >= route.length && i < route.length * 2 - 1 ? 155 : 1050;
+      target.click();
       const start = performance.now();
-      // The scroll listener queues the chapter read for the next paint.
       // On a busy WebKit compositor the first callback alone can consume
       // the sample window. Inspect both frames even in that case.
       let frames = 0;

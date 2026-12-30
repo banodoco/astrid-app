@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { launcherOffset, locateConversation, moveConversation, refitConversation } from './journeyLaunch';
+import { GENERATE } from './JourneyContext';
+import { launcherOffset, launcherTimeLeft, locateConversation, moveConversation, refitConversation } from './journeyLaunch';
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -71,6 +72,34 @@ it('closes around the portrait before travelling, then grows from the corner thr
   expect(expansion[1].transform).toBe('translate(352px, 412px) scale(1, 1)');
   expect(Number(reverse.duration)).toBeGreaterThan(Number(timing.duration));
   expect(animate.mock.calls[1][1].direction).toBe('reverse');
+});
+
+it('gives the gallery fold its own pace and keeps its clock when interrupted', () => {
+  const { page, home, dock, frame, animate, first, second } = opening();
+  locateConversation(page);
+  moveConversation(frame, dock, false, true, GENERATE);
+  const [keys, timing] = animate.mock.calls[0];
+  const duration = Number(timing.duration);
+  expect(duration * Number(keys[1].offset)).toBeGreaterThan(300);
+  Object.assign(first, { currentTime: 270 });
+  expect(launcherTimeLeft(frame)).toBe(duration - 270);
+  refitConversation(page);
+  moveConversation(frame, home, true, true, 1);
+  expect(animate.mock.calls[1][1]).toMatchObject({ duration, direction: 'reverse', delay: -duration / 2 });
+  second.onfinish!();
+  expect(launcherTimeLeft(frame)).toBe(0);
+});
+
+it('slows the open Agent window on the way into Generate only', () => {
+  const { page, home, dock, frame, animate, first } = opening();
+  dock.parentElement!.dataset.open = 'true';
+  locateConversation(page);
+  moveConversation(frame, dock, false, true, GENERATE);
+  expect(launcherTimeLeft(frame)).toBe(0);
+  first.onfinish!();
+  refitConversation(page);
+  moveConversation(frame, home, true, true, 1);
+  expect(Number(animate.mock.calls[0][1].duration)).toBeGreaterThan(Number(animate.mock.calls[1][1].duration));
 });
 
 it('reverses a flying launcher at the current playhead and ignores stale completions', () => {

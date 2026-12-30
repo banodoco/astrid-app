@@ -85,6 +85,11 @@
       --park: 0 90%;
     }
   }
+  [data-audience='agent'][data-journey='2'][data-journey-from='1'] .j-tray .j-lakes {
+    --wait: 60ms;
+    --j-open: calc(var(--j-generation-slide) - var(--wait));
+    --j-in: cubic-bezier(0.31, 0.04, 0.22, 1);
+  }
   /* The Beat-sync extension always travels in from the right. The
      score, flags and project stay at their working size throughout. */
   .j-edit :is(.j-rhythm, .j-project) {

@@ -816,7 +816,7 @@ describe('live scene archives', () => {
     return { project_id: 'source', timeline_id: 'source-timeline', parent: { revision_id: 'parent-1', clips: parentClips }, shots, placements: (shape.placed ?? []).map((shot_id) => ({ shot_id })), ...shape.extra };
   }
 
-  async function sceneArchive(timeline: unknown, scenes: Scene[], options: { declare?: boolean; zipBytes?: Partial<Record<'package' | 'html', string>>; media?: boolean; mediaBytes?: string } = {}): Promise<Blob> {
+  async function sceneArchive(timeline: unknown, scenes: Scene[], options: { declare?: boolean; zipBytes?: Partial<Record<'package' | 'html', string>>; media?: boolean; mediaBytes?: string; timelineBytes?: Uint8Array } = {}): Promise<Blob> {
     const mediaBytes = options.mediaBytes ?? 'tiny media payload';
     const declared = options.declare ? scenes.flatMap((scene) => {
       const [packageDigest, htmlDigest] = digests(scene);
@@ -832,13 +832,13 @@ describe('live scene archives', () => {
     };
     const values = [
       { name: 'manifest.json', value: JSON.stringify(manifest) },
-      { name: 'timeline.json', value: JSON.stringify(timeline) },
+      { name: 'timeline.json', value: options.timelineBytes ?? JSON.stringify(timeline) },
       ...(options.media === false ? [] : [{ name: `media/${importSha}`, value: mediaBytes }]),
       ...unique.map((row) => ({ name: `media/${row.sha256}`, value: row.text })),
     ];
     const chunks: Uint8Array[] = [];
     await writeStoredZip(values.map(({ name, value }) => {
-      const bytes = bytesOf(value);
+      const bytes = typeof value === 'string' ? bytesOf(value) : value;
       return { name, size: bytes.length, stream: () => new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } }) };
     }), new WritableStream({ write(chunk) { chunks.push(chunk.slice()); } }));
     return new Blob(chunks);
@@ -927,7 +927,11 @@ describe('live scene archives', () => {
     expect(Math.max(...sceneIngestOrders)).toBeLessThan(commit);
     expect(run.commits).toHaveLength(1);
     expect(run.uploads).toEqual([]);
-    expect(result.uploaded_media_count).toBe(2);
+    // Scene objects are counted on their own, never folded into the played-media totals.
+    expect(result.uploaded_media_count).toBe(0);
+    expect(result.uploaded_media_bytes).toBe(0);
+    expect(result.uploaded_scene_object_count).toBe(2);
+    expect(result.uploaded_scene_object_bytes).toBe(bytesOf(scene.packageBody).byteLength + bytesOf(scene.html).byteLength);
   });
 
   it.each([
@@ -985,6 +989,41 @@ describe('live scene archives', () => {
     const scene = liveScene('a'.repeat(64 * 1024 * 1024 + 1));
     const run = setup(timelineOf(scene), []);
     await expect(run.run(await sceneArchive(timelineOf(scene), []))).rejects.toThrow('64');
+    noObjectWrites(run);
+  });
+
+  it.each([
+    ['a stray continuation byte', [0xff]],
+    ['a truncated multi-byte sequence', [0xc3]],
+    ['a truncated three-byte sequence', [0xe2, 0x82]],
+  ])('refuses malformed UTF-8 (%s) in timeline.json, even when the scene digest matches the replacement-decoded text, before any Runtime action', async (_name, badBytes) => {
+    // The scene's HTML holds U+FFFD, and its digest is of exactly that: a lenient decoder yields a self-consistent scene.
+    const scene = liveScene('<p>\ufffd</p>');
+    const timeline = timelineOf(scene);
+    const encoded = bytesOf(JSON.stringify(timeline));
+    const replacement = [0xef, 0xbf, 0xbd];
+    const at = encoded.findIndex((_byte, index) => replacement.every((byte, offset) => encoded[index + offset] === byte));
+    expect(at).toBeGreaterThan(0);
+    const damaged = Uint8Array.from([...encoded.slice(0, at), ...badBytes, ...encoded.slice(at + replacement.length)]);
+    // The lenient decode is the very text the scene's own digests describe.
+    expect(new TextDecoder().decode(damaged)).toBe(JSON.stringify(timeline));
+    const run = setup(timeline, [scene]);
+
+    await expect(run.run(await sceneArchive(timeline, [], { timelineBytes: damaged }))).rejects.toThrow('timeline.json is not valid UTF-8');
+
+    expect(run.client.listCapabilities).not.toHaveBeenCalled();
+    expect(run.client.admitTask).not.toHaveBeenCalled();
+    expect(run.client.ingestProjectObject).not.toHaveBeenCalled();
+    noObjectWrites(run);
+  });
+
+  it('refuses a leading byte-order mark in timeline.json, as Agent’s strict decoder does', async () => {
+    const scene = liveScene();
+    const timeline = timelineOf(scene);
+    const run = setup(timeline, [scene]);
+    const withBom = Uint8Array.from([0xef, 0xbb, 0xbf, ...bytesOf(JSON.stringify(timeline))]);
+    await expect(run.run(await sceneArchive(timeline, [], { timelineBytes: withBom }))).rejects.toThrow('timeline.json is invalid JSON');
+    expect(run.client.admitTask).not.toHaveBeenCalled();
     noObjectWrites(run);
   });
 
@@ -1157,6 +1196,39 @@ describe('live scene archives', () => {
         shots: { 'shot-2': [sceneClip(malformed)] },
         extra: { base_parent: { clips: [sceneClip(malformed)] }, extension: { twins: [sceneClip(malformed, 'twin')] } },
       });
+      const run = setup(timeline, [parent]);
+      await run.run(await sceneArchive(timeline, [parent]));
+      expect(sceneIngests(run.stored).map((item) => item.text).sort()).toEqual([parent.packageBody, parent.html].sort());
+    });
+
+    it('collects a placed child scene spelled with local_clips and clip_type, as Runtime expands it', async () => {
+      const parent = liveScene('<p>parent</p>');
+      const aliased = liveScene('<p>aliased</p>');
+      const { clipType: _type, ...rest } = sceneClip(aliased, 'alias');
+      const timeline = timelineOf(parent, { placed: ['shot-1'] });
+      (timeline.shots as Record<string, unknown>)['shot-1'] = { internal_timeline: { local_clips: [{ ...rest, clip_type: 'haus.astrid.liveScene' }] } };
+      const run = setup(timeline, [parent, aliased]);
+      await run.run(await sceneArchive(timeline, [parent, aliased]));
+      expect(sceneIngests(run.stored).map((item) => item.text).sort()).toEqual([parent.packageBody, parent.html, aliased.packageBody, aliased.html].sort());
+    });
+
+    it('lets a child clips list win over local_clips, and never reads a child config.clips twin', async () => {
+      const parent = liveScene('<p>parent</p>');
+      const twin = liveScene('<p>twin</p>');
+      const fallback = liveScene('<p>fallback</p>');
+      const timeline = timelineOf(parent, { placed: ['shot-1', 'shot-2'] });
+      (timeline.shots as Record<string, unknown>)['shot-1'] = { internal_timeline: { clips: [], config: { clips: [sceneClip(twin, 'twin')] } } };
+      // `clips` is present (even empty), so Runtime never falls back to local_clips.
+      (timeline.shots as Record<string, unknown>)['shot-2'] = { internal_timeline: { clips: [], local_clips: [sceneClip(fallback, 'fb')] } };
+      const run = setup(timeline, [parent]);
+      await run.run(await sceneArchive(timeline, [parent]));
+      expect(sceneIngests(run.stored).map((item) => item.text).sort()).toEqual([parent.packageBody, parent.html].sort());
+    });
+
+    it('does not treat a clip_type scene shadowed by clipType as a scene', async () => {
+      const parent = liveScene('<p>parent</p>');
+      const hidden = liveScene('<p>hidden</p>');
+      const timeline = timelineOf(undefined, { parent: [sceneClip(parent, 'p'), { ...sceneClip(hidden, 'h'), clipType: 'media', clip_type: 'haus.astrid.liveScene' }] });
       const run = setup(timeline, [parent]);
       await run.run(await sceneArchive(timeline, [parent]));
       expect(sceneIngests(run.stored).map((item) => item.text).sort()).toEqual([parent.packageBody, parent.html].sort());

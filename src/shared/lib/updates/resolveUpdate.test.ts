@@ -55,6 +55,21 @@ describe('resolveUpdate', () => {
     }
   });
 
+  it('still renders an update card for a real schema mismatch beside a fully-local source reason, and only that', () => {
+    const checkout = { installType: 'fully-local' as const, updateReason: 'source' as const, installedRelease: 0, servedRelease: 12 };
+    const mismatch = { kind: 'schema' as const, detail: 'schema digest mismatch' };
+    for (const context of ['page', 'settings'] as const) {
+      const incompatible = resolveUpdate({ ...checkout, compatibility: mismatch }, context);
+      expect(incompatible).toMatchObject({ card: 'update', title: 'Update Astrid', body: 'schema digest mismatch' });
+      expect(incompatible.updateReason).toBeUndefined();
+      expect(isSourceCheckoutNotice(incompatible)).toBe(false);
+      // Without the mismatch the very same checkout keeps its quiet no-action line.
+      expect(resolveUpdate(checkout, context)).toMatchObject({ card: 'notice', updateReason: 'source', primary: null, secondary: null });
+    }
+    // A non-schema compatibility fault does not displace the source line.
+    expect(resolveUpdate({ ...checkout, compatibility: { kind: 'identity', detail: 'other' } as never }).card).toBe('identity');
+  });
+
   it('marks a source checkout notice as the checkout own line, and every other notice as a release', () => {
     expect(isSourceCheckoutNotice(resolveUpdate({ installType: 'fully-local', updateReason: 'source', installedRelease: 0, servedRelease: 12, releaseBehind: true }))).toBe(true);
     // The Runtime's own status reason says the same thing about a non-local install.

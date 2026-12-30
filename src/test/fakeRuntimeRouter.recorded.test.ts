@@ -14,7 +14,9 @@ const BASE = 'http://bridge.fake/api/astrid';
 const ECHOED_SPEC = new Set(['$.spec.spec', '$.data.spec.spec', '$.receipt.result.task.spec.spec']);
 
 async function send(router: FakeRuntimeRouter, fixture: RecordedResponse, body: unknown = fixture.request.body, idempotencyKey = 'task') {
-  const response = await router.handle(new Request(`${BASE}${fixture.request.path}`, {
+  // A recorded read names the tuple of the daemon that was recorded; the fake answers to its own, as a restarted daemon would.
+  const path = fixture.request.path.replace(/expected_authority=[^&]*/, FAKE_RUNTIME_AUTHORITY_QUERY);
+  const response = await router.handle(new Request(`${BASE}${path}`, {
     method: fixture.request.method,
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: body === null ? undefined : JSON.stringify(body),

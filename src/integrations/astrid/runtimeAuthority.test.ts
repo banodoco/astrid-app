@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const runtime = vi.hoisted(() => ({ getAppStateAuthority: vi.fn() }));
+const runtime = vi.hoisted(() => ({ getAppStateAuthority: vi.fn(), abandonPendingSession: vi.fn() }));
 
 vi.mock('@/integrations/runtime/client', () => ({
   AstridRuntimeClient: class {
     getAppStateAuthority = runtime.getAppStateAuthority;
+    abandonPendingSession = runtime.abandonPendingSession;
   },
 }));
 
@@ -29,6 +30,7 @@ describe('verified Runtime authority', () => {
 describe('the default authority provider', () => {
   beforeEach(() => {
     runtime.getAppStateAuthority.mockReset();
+    runtime.abandonPendingSession.mockReset();
     vi.useFakeTimers();
   });
   afterEach(() => vi.useRealTimers());
@@ -44,6 +46,7 @@ describe('the default authority provider', () => {
 
     await expect(provider()).resolves.toEqual(verified);
     expect(runtime.getAppStateAuthority).toHaveBeenCalledTimes(2);
+    expect(runtime.abandonPendingSession).toHaveBeenCalledOnce();
   });
 
   it('retries after a failed negotiation instead of remembering the failure', async () => {

@@ -20,7 +20,7 @@ describe('Astrid task event reads', () => {
       { projectSlug: 'demo', authority },
     );
 
-    await expect(routes.events('task/1', { cursor: 'cursor/opaque', limit: 12 }))
+    await expect(routes.events('task/1', { cursor: 'cursor/opaque', limit: 12, authority: verified }))
       .resolves.toMatchObject({ items: [event], next_cursor: 'cursor-2' });
     expect(requestJson).toHaveBeenCalledWith(
       `/v1/events?aggregate_id=task%2F1&limit=12&cursor=cursor%2Fopaque&expected_authority=${encodeURIComponent(JSON.stringify(verified))}`,
@@ -120,7 +120,7 @@ describe('Astrid project task enumeration', () => {
     const requestJson = vi.fn(async () => ({ items: [], next_cursor: null }));
     const routes = new AstridLocalTaskRoutes({ requestJson } as unknown as AstridBridgeTransport, { projectSlug: 'demo/project', authority });
 
-    await routes.list({ limit: 200, cursor: 'cursor/opaque' });
+    await routes.list({ limit: 200, cursor: 'cursor/opaque', authority: verified });
 
     const [path] = requestJson.mock.calls[0] as unknown as [string];
     const url = new URL(path, 'http://runtime.test');

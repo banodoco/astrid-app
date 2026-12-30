@@ -822,7 +822,13 @@ export async function importTimelineArchive(file: File, projectId: string, optio
     const note = opened ? [] : ['Open it from the Timeline menu.'];
     if (details.length) options.toast?.warning(title, toastId, [...details, ...note].join(' '));
     else options.toast?.success(title, toastId, note.join(' ') || undefined);
-    return { ...receipt, uploaded_media_count: missing.length + uploadedScenes.count, uploaded_media_bytes: uploadedBytes + uploadedScenes.bytes, ...(timelineId ? { timeline_id: timelineId } : {}) };
+    // Played media and live-scene objects are different closures: each reports its own uploads, as Agent's receipt does.
+    return {
+      ...receipt,
+      uploaded_media_count: missing.length, uploaded_media_bytes: uploadedBytes,
+      uploaded_scene_object_count: uploadedScenes.count, uploaded_scene_object_bytes: uploadedScenes.bytes,
+      ...(timelineId ? { timeline_id: timelineId } : {}),
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     options.toast?.error(`Couldn't import ${file.name}`, toastId, message);

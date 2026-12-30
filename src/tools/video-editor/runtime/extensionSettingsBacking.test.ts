@@ -138,32 +138,72 @@ describe('extension settings in the Runtime', () => {
     expect(localStorage.getItem('astrid.ext.acme.tool.theme')).toBe(JSON.stringify('dark'));
   });
 
-  it('carries an extension\'s own earlier ext.<id> record over once for the same owner, leaving that record alone', async () => {
-    fake.seed(fieldIn('ext.acme.tool', 'theme'), 'dark');
-    const backing = createRuntimeSettingsBacking('acme.tool');
-    await settle();
-    expect(backing.get('theme')).toBe('dark');
-    await store.flush();
-    await store.flush();
-    expect(fake.record(field('theme')).content).toEqual({ theme: 'dark' });
-    expect(fake.record(fieldIn('ext.acme.tool', 'theme')).content).toEqual({ theme: 'dark' });
+  /** The Runtime never reads, writes or lists an older shared `ext.<id>` record on an extension's behalf. */
+  const untouchedLegacy = (legacyGroup: string, content: Record<string, unknown>, claimants: string[]) => {
+    const legacyKey = fieldIn(legacyGroup, 'secret');
+    const before = fake.record(legacyKey);
+    expect(before.content).toEqual(content);
+    return async () => {
+      const backings = claimants.map((id) => createRuntimeSettingsBacking(id));
+      await Promise.all(claimants.map((id) => settle(id)));
+      for (const backing of backings) {
+        expect(backing.get('secret')).toBeUndefined();
+        expect(backing.keys()).toEqual([]);
+      }
+      claimants.forEach((id) => backings[claimants.indexOf(id)]!.set('mine', id));
+      await store.flush();
+      await store.flush();
+      await store.refresh();
+      // Neither a first load, a refresh, nor a write touched the old record.
+      expect(fake.calls.filter((call) => call.key === legacyGroup)).toEqual([]);
+      expect(fake.record(legacyKey)).toEqual(before);
+      for (const id of claimants) expect(fake.record(fieldIn(extensionSettingsGroup(id), 'mine')).content).toEqual({ mine: id });
+    };
+  };
 
-    // Later changes are not overwritten by a second import.
-    backing.remove('theme');
-    await store.flush();
-    await store.flush();
-    await store.refresh();
-    expect(backing.get('theme')).toBeUndefined();
+  it('does not inherit an earlier record that a case-distinct predecessor wrote: a lowercase claimant, and its own exact id', async () => {
+    // `Foo.Bar` (and `FOO.BAR`) were stored as `ext.foo.bar`: the lowercase `foo.bar` cannot show the record was its own.
+    fake.seed(fieldIn('ext.foo.bar', 'secret'), 'written-by-Foo.Bar');
+    await untouchedLegacy('ext.foo.bar', { secret: 'written-by-Foo.Bar' }, ['foo.bar', 'Foo.Bar', 'FOO.BAR'])();
   });
 
-  it('does not carry an ambiguous earlier record over (a case variant, central state, the reserved namespace)', async () => {
-    fake.seed(fieldIn('ext.foo.bar', 'secret'), 'of-another-extension');
-    fake.seed(fieldIn('ext.state.settings', 'value'), '{}');
-    const upper = createRuntimeSettingsBacking('Foo.Bar');
-    const central = createRuntimeSettingsBacking('state.settings');
-    await Promise.all([settle('Foo.Bar'), settle('state.settings')]);
-    expect(upper.keys()).toEqual([]);
-    expect(central.keys()).toEqual([]);
+  it('does not inherit an earlier record cut at 60 characters: a 60-character claimant against a longer predecessor', async () => {
+    const claimant = `${'a'.repeat(30)}.${'b'.repeat(29)}`;
+    expect(claimant).toHaveLength(60);
+    const predecessor = `${claimant}-and-more`;
+    // The longer id was cut to the claimant's own name, so the old record is the claimant's name and the predecessor's content.
+    fake.seed(fieldIn(`ext.${claimant}`, 'secret'), 'written-by-the-longer-id');
+    await untouchedLegacy(`ext.${claimant}`, { secret: 'written-by-the-longer-id' }, [claimant, predecessor])();
+  });
+
+  it('does not inherit an earlier record for an unambiguous-looking id either: no id can prove it wrote one', async () => {
+    fake.seed(fieldIn('ext.acme.tool', 'secret'), 'old');
+    fake.seed(fieldIn('ext.state.settings', 'secret'), 'central');
+    await untouchedLegacy('ext.acme.tool', { secret: 'old' }, ['acme.tool', 'state.settings'])();
+    expect(fake.record(fieldIn('ext.state.settings', 'secret')).content).toEqual({ secret: 'central' });
+  });
+
+  it('a delete made before the first read, with an earlier record present, stays deleted across a refresh and a new store', async () => {
+    fake.seed(fieldIn('ext.acme.tool', 'theme'), 'old');
+    fake.seed(field('size'), 3);
+    fake.seed(field('theme'), 'dark');
+    const backing = createRuntimeSettingsBacking('acme.tool');
+    await store.loadGroup({ group: 'ui.test-owner', ownerBound: true });
+    expect(backing.remove('theme')).toBe(true);
+    await store.flush();
+    await store.refresh();
+    expect(fake.record(field('theme')).content).toEqual({ size: 3 });
+    expect(backing.get('theme')).toBeUndefined();
+
+    store.dispose();
+    store = new SettingsStore({ api: fake.api, storage: window.localStorage });
+    setSettingsStoreForTests(store);
+    const again = createRuntimeSettingsBacking('acme.tool');
+    await settle();
+    await store.refresh();
+    expect(again.get('theme')).toBeUndefined();
+    expect(again.keys()).toEqual(['size']);
+    expect(fake.calls.filter((call) => call.key === 'ext.acme.tool')).toEqual([]);
   });
 
   it('delete removes the key from the owner record and does not come back from a legacy key', async () => {

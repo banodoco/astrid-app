@@ -20,15 +20,21 @@ export function verifiedRuntimeAuthority(authority: Readonly<AppStateAuthority> 
 /**
  * The verified authority of the Runtime session this page negotiated; the client is created on first use. Each call asks
  * the client again, so a negotiation that failed or stalled is retried by the next read, once the Runtime answers,
- * without a page reload. A stalled negotiation is cut off after the bridge request deadline.
+ * without a page reload. A stalled negotiation is cut off after the bridge request deadline and dropped from the
+ * client's session cache, so the next read opens a new one rather than joining it.
  */
 export function createRuntimeAuthorityProvider(deadlineMs: number = BRIDGE_REQUEST_TIMEOUT_MS): RuntimeAuthorityProvider {
   let client: AstridRuntimeClient | undefined;
   return async () => {
-    const negotiation = (client ??= new AstridRuntimeClient()).getAppStateAuthority();
+    const runtime = (client ??= new AstridRuntimeClient());
+    const negotiation = runtime.getAppStateAuthority();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('Runtime authority negotiation timed out')), deadlineMs);
+      timer = setTimeout(() => {
+        // The stalled handshake is cached by the client: drop it, or every later read would join it and stall too.
+        runtime.abandonPendingSession();
+        reject(new Error('Runtime authority negotiation timed out'));
+      }, deadlineMs);
     });
     // The slower promise of the race may still settle later; its rejection is not this caller's to report.
     negotiation.catch(() => undefined);

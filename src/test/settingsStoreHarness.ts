@@ -52,6 +52,8 @@ export function installTestSettingsStore(fake: FakeAppStateApi = createFakeAppSt
   return { store, fake };
 }
 
+export type OwnedSettingsHarness = ReturnType<typeof createOwnedSettingsHarness>;
+
 /** Conditional receiver for the migrated settings consumers; an omitted condition is deliberately refused. */
 export function createOwnedSettingsHarness() {
   let owner: AppStateAuthority = { actor_id: 'actor-a', realm_id: 'realm-a', runtime_instance_id: 'runtime-a', runtime_session_id: 'boot-a' };

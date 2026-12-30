@@ -10,6 +10,7 @@ import { ProjectHeaderActions } from '@/shared/components/ProjectHeaderActions.t
 import { useRuntimeEditorDiscovery } from '@/tools/video-editor/hooks/useRuntimeEditorDiscovery.ts';
 import { useRuntimeConnectionSafe } from '@/integrations/runtime/RuntimeConnectionProvider.tsx';
 import { usePageUpdateResolution } from '@/shared/lib/updates/usePageUpdateResolution.ts';
+import { isSourceCheckoutNotice } from '@/shared/lib/updates/resolveUpdate.ts';
 import { usePageStale } from '@/shared/components/RuntimeConnection/AppBuildProvider.tsx';
 import { openUpdatesSettings } from '@/shared/components/RuntimeConnection/UpdateResolutionActions.tsx';
 
@@ -101,7 +102,9 @@ export function AppHeader({
   const connection = useRuntimeConnectionSafe();
   const pageStale = usePageStale();
   const page = usePageUpdateResolution(connection);
-  const updateAvailable = page?.resolution.card === 'notice' || page?.resolution.card === 'update';
+  // A source checkout's own line ("update those checkouts") is not an update offered by this indicator.
+  const updateAvailable = !!page && !isSourceCheckoutNotice(page.resolution)
+    && (page.resolution.card === 'notice' || page.resolution.card === 'update');
 
   return (
     // `relative z-10` puts the header in the same layer as the app content, above the fixed sky backdrop

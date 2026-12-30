@@ -1,4 +1,5 @@
 import { resolveTrackTransform } from '@banodoco/timeline-composition';
+import { elementKey, type ElementRef } from '../runtime/admittedElementLoader';
 import { getAdmittedElementReadiness, admittedElementFailure, isLegacyElementRef, LEGACY_ELEMENT_REASON, getAdmittedElementSelection, subscribeAdmittedElements } from '../runtime/admitted-elements';
 import { AbsoluteFill, Sequence, useCurrentFrame, useRemotionEnvironment, useVideoConfig } from 'remotion';
 import { Component, memo, useContext, useMemo, useSyncExternalStore, type ComponentType, type FC, type ReactNode } from 'react';
@@ -500,6 +501,9 @@ const elementUnavailableDetail = (ref: NonNullable<ResolvedTimelineClip['element
   // holds the previous project's settled answer. It says nothing about this element yet: read it as loading, not as a
   // migration failure (the same condition `isAdmittedElementPreviewPreparing` uses).
   if (projectId != null && admission.projectId !== projectId) return ELEMENTS_STILL_LOADING;
+  // The same holds for this project's own snapshot when it settled before this ref arrived (an initially empty scope, then
+  // a newly loaded document): it only answers for the exact pins it checked, and the provider's scope effect has not run yet.
+  if (projectId != null && admission.phase !== 'idle' && !admission.refKeys.includes(elementKey(ref as ElementRef))) return ELEMENTS_STILL_LOADING;
   if (isLegacyElementRef(ref)) return `${LEGACY_ELEMENT_REASON} ${exact}`;
   const failure = admittedElementFailure(ref);
   if (failure) return `Project elements did not load (${failure}). ${exact}`;
@@ -1422,6 +1426,21 @@ const VisualTrack: FC<VisualTrackProps> = ({
         const descriptor = host.describeClipCapability(clip, dynamicEntries);
 
         if (clip.elementRef && clip.elementRef.kind !== 'transition') {
+          // Scope comes before any component lookup: while the project's elements are being scoped, a build cached
+          // under the same exact ref for the project just left must not render in this one.
+          const scopeProjectId = runtime?.project?.projectId;
+          if (scopeProjectId != null && host.isPreviewPreparing?.(scopeProjectId, [clip])) {
+            return (
+              <GeneratedModulePlaceholderSequence
+                key={clip.id}
+                clip={clip}
+                fps={fps}
+                artifactId={clip.elementRef.id}
+                reason="element_source_missing"
+                detail={ELEMENTS_STILL_LOADING}
+              />
+            );
+          }
           const owner = host.descriptors.find(entry => entry.id === clip.elementRef!.id && entry.kind === clip.elementRef!.kind
             && entry.packId === clip.elementRef!.packId && entry.revision === clip.elementRef!.revision);
           const preview = owner && 'renderability' in owner && isRecord(owner.renderability)

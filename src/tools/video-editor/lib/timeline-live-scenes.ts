@@ -103,8 +103,8 @@ export async function liveSceneObjects(scene: unknown, path = 'app.liveScene'): 
   ];
 }
 
-/** The canonical clip list of one composition, as Runtime's `agreed_clips` reads it: `clips` and `config.clips` must agree. */
-function compositionClips(composition: unknown, path: string): unknown[] {
+/** The parent's canonical clip list, as Runtime's `parent_clips`/`agreed_clips` reads it: `clips` and `config.clips` must agree. */
+function parentClips(composition: unknown, path: string): unknown[] {
   if (!isRecord(composition)) return [];
   const clips = Array.isArray(composition.clips) ? composition.clips : [];
   const configured = isRecord(composition.config) && Array.isArray(composition.config.clips) ? composition.config.clips : [];
@@ -112,11 +112,27 @@ function compositionClips(composition: unknown, path: string): unknown[] {
   return clips.length ? clips : configured;
 }
 
+/**
+ * A placed child's clip list, as Runtime's occurrence expansion reads it (`body.get("clips", body.get("local_clips", []))`):
+ * `clips` when that key is present, else `local_clips`. A child's `config.clips` is never read, so it neither adds a
+ * scene nor must agree with anything.
+ */
+function childClips(body: unknown): unknown[] {
+  if (!isRecord(body)) return [];
+  const clips = 'clips' in body ? body.clips : body.local_clips;
+  return Array.isArray(clips) ? clips : [];
+}
+
+/** The clip type as Runtime's `add` reads it for every clip: `clipType` when that key is present, else `clip_type`. */
+function clipTypeOf(clip: Record<string, unknown>): unknown {
+  return 'clipType' in clip ? clip.clipType : clip.clip_type;
+}
+
 async function collect(sources: Array<[string, unknown[]]>): Promise<Map<string, LiveSceneObject>> {
   const found = new Map<string, LiveSceneObject>();
   for (const [path, clips] of sources) {
     for (const [index, clip] of clips.entries()) {
-      if (!isRecord(clip) || clip.clipType !== LIVE_SCENE_CLIP_TYPE) continue;
+      if (!isRecord(clip) || clipTypeOf(clip) !== LIVE_SCENE_CLIP_TYPE) continue;
       const scenePath = `${path}[${index}].app.liveScene`;
       const scene = isRecord(clip.app) ? clip.app.liveScene : undefined;
       for (const item of await liveSceneObjects(scene, scenePath)) {
@@ -141,11 +157,11 @@ export async function collectLiveSceneObjects(timeline: unknown): Promise<Map<st
   if (!root) return new Map();
   const shots = isRecord(root.shots) ? root.shots : {};
   const placements = Array.isArray(root.placements) ? root.placements : [];
-  const sources: Array<[string, unknown[]]> = [['parent.clips', compositionClips(root.parent, 'parent')]];
+  const sources: Array<[string, unknown[]]> = [['parent.clips', parentClips(root.parent, 'parent')]];
   for (const shotId of new Set(placements.filter(isRecord).map((row) => String(row.shot_id)))) {
     const shot = shots[shotId];
     const internal = isRecord(shot) ? shot.internal_timeline : undefined;
-    if (isRecord(internal)) sources.push([`shots[${shotId}].internal_timeline.clips`, compositionClips(internal, `shots[${shotId}].internal_timeline`)]);
+    if (isRecord(internal)) sources.push([`shots[${shotId}].internal_timeline.clips`, childClips(internal)]);
   }
   return collect(sources);
 }
@@ -153,11 +169,11 @@ export async function collectLiveSceneObjects(timeline: unknown): Promise<Map<st
 /** The same set, read back from a compiled publication (its parent composition and child internal-timeline revisions). */
 export async function collectPublicationSceneObjects(publication: unknown): Promise<Map<string, LiveSceneObject>> {
   if (!isRecord(publication)) return new Map();
-  const sources: Array<[string, unknown[]]> = [['publication.parent_composition.clips', compositionClips(publication.parent_composition, 'publication.parent_composition')]];
+  const sources: Array<[string, unknown[]]> = [['publication.parent_composition.clips', parentClips(publication.parent_composition, 'publication.parent_composition')]];
   for (const revision of Array.isArray(publication.internal_timeline_revisions) ? publication.internal_timeline_revisions : []) {
     if (!isRecord(revision)) continue;
     const label = `publication.internal_timeline_revisions[${String(revision.revision_id)}].payload`;
-    sources.push([`${label}.clips`, compositionClips(revision.payload, label)]);
+    sources.push([`${label}.clips`, childClips(revision.payload)]);
   }
   return collect(sources);
 }

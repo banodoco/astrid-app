@@ -9,11 +9,12 @@ import {
 } from '@/tools/video-editor/data/bridgeContract.ts';
 import { BridgeRouteError, BridgeTransportFailure } from '@/integrations/astrid/transport.ts';
 import { createFakeRuntimeRouter, type FakeRuntimeRouter } from '@/test/fakeRuntimeRouter.ts';
+import { FAKE_RUNTIME_AUTHORITY } from '@/test/fakeRuntimeAuthority.ts';
 
 import { fixtureUlid } from '@/test/fakeRuntimeSeed.mjs';
 
 const FAKE_ORIGIN = 'http://bridge.fake';
-const AUTHORITY = { actor_id: 'actor', realm_id: 'realm', runtime_instance_id: 'instance', runtime_session_id: 'session' };
+const AUTHORITY = FAKE_RUNTIME_AUTHORITY;
 
 // These assertions cover the workspace.v1 routes (`/v1/projects`, `/v1/objects`).
 

@@ -503,7 +503,6 @@ export default function VideoEditorPage() {
       || (!!selectedProject && !timelineId && (timelines?.some(t => !t.is_shot) ?? false)));
   const connectorScope = JSON.stringify([projectId, timelineId]);
   const currentConnectorScope = useRef(connectorScope);
-  currentConnectorScope.current = connectorScope;
   const reportNativeFailure = useRef<() => void>(() => undefined);
   const onRuntimeError = useCallback((error: RuntimeConnectorError) => {
     if (currentConnectorScope.current !== connectorScope) return;
@@ -585,20 +584,49 @@ export default function VideoEditorPage() {
   // The document this page instance last mounted, provider included. The workspace splash is cold boot's layer — it holds
   // the boot layer and offers a retry after 15s — so it belongs to a page that never mounted a document.
   const mountedDocumentRef = useRef<{ selection: ProviderSelection; dataProvider: DataProvider } | null>(null);
+  const mountedDocument = mountedDocumentRef.current;
   const selectedDocument = providerSelection
     ? { selection: providerSelection, dataProvider: pageDataProvider ?? providerSelection.dataProvider }
     : null;
-  if (selectedDocument) mountedDocumentRef.current = selectedDocument;
   // The workspace still answering, with a real document up: its project list, the clicked project's timelines, or the
   // timeline it is about to auto-pick. A discovery error, an unknown project or a project with no timeline to open ends
   // the hold, and the page falls through to that card.
   const switchPending = !selectedDocument && !discoveryError
     && (projectsPending || timelinesPending || (!timelineId && !!selectedProject && (timelines?.some(t => !t.is_shot) ?? false)));
-  const displayedDocument = selectedDocument ?? (switchPending ? mountedDocumentRef.current : null);
+
+  // The switch gate. While another project's documents load, the document on screen stays fully live, so work can start
+  // in it after the project was chosen. Whatever ends the wait — the new document, or an error, an unknown project or
+  // an empty project that leaves nothing to open — therefore passes the same save guard again before it replaces the
+  // document on screen, and a tripped guard puts the URL back instead of abandoning that work.
+  const leavingProject = !!mountedDocument && !tourSelection && mountedDocument.selection.projectId !== null
+    && !!projectId && mountedDocument.selection.projectId !== projectId;
+  const gateToken = !leavingProject ? null
+    : selectedDocument ? `${mountedDocument.selection.remountKey}>open:${selectedDocument.selection.remountKey}`
+    : switchPending ? null
+    : `${mountedDocument.selection.remountKey}>release:${projectId}`;
+  const [passedGate, setPassedGate] = useState<string | null>(null);
+  const holdingForGate = gateToken !== null && passedGate !== gateToken;
+  // A switch that is put back returns to the document that never left the screen, with its own provider and its
+  // pending work, not to a second provider built for the same identity meanwhile.
+  const sameDocument = !!selectedDocument && !!mountedDocument
+    && selectedDocument.selection.remountKey === mountedDocument.selection.remountKey
+    && selectedDocument.dataProvider !== mountedDocument.dataProvider;
+  const displayedDocument = holdingForGate ? mountedDocument
+    : sameDocument ? {
+      selection: { ...selectedDocument.selection, dataProvider: mountedDocument.selection.dataProvider, runtimeReconnect: mountedDocument.selection.runtimeReconnect },
+      dataProvider: mountedDocument.dataProvider,
+    }
+    : selectedDocument ?? (switchPending ? mountedDocument : null);
+  if (!holdingForGate && selectedDocument) mountedDocumentRef.current = displayedDocument;
+  // Runtime errors and recovery belong to the document on screen, which a switch in progress still shows.
+  const displayedScope = displayedDocument
+    ? JSON.stringify([displayedDocument.selection.projectId, displayedDocument.selection.timelineId])
+    : connectorScope;
+  currentConnectorScope.current = displayedScope;
 
   const nativeRecovery = useNativeEditorRecovery({
     enabled: !!userProviderSelection,
-    scope: connectorScope,
+    scope: displayedScope,
     onRecovered: () => {
       setRuntimeConnectorError(null);
       setNativeRecoveryError(null);
@@ -663,7 +691,10 @@ export default function VideoEditorPage() {
     mountedSaveStatus === "saving" ||
     mountedSaveStatus === "retrying" ||
     extensionWriting;
-  const confirmEditorRemount = useCallback(() => {
+  // What the person already agreed to give up when they chose another project: a later check of the same switch asks
+  // again only about what has got worse since.
+  const remountConsentRef = useRef<{ extension: boolean; dirty: boolean; error: boolean } | null>(null);
+  const confirmEditorRemount = useCallback((switchStarted = false) => {
     // The document being replaced is the one on screen, which a switch in progress still shows.
     if (!displayedDocument) {
       return true;
@@ -677,28 +708,53 @@ export default function VideoEditorPage() {
     ) {
       return false;
     }
+    const consent = switchStarted ? remountConsentRef.current : null;
     if (
-      extensionUnsaved &&
+      extensionUnsaved && !consent?.extension &&
       !window.confirm(
         "You have an unsaved project transcript draft or conflict. Your draft will remain available for this source. Switch editors?",
       )
     )
       return false;
-    if (mountedSaveStatus === "dirty") {
-      return window.confirm(
+    if (mountedSaveStatus === "dirty" && !consent?.dirty &&
+      !window.confirm(
         "You have unsaved timeline changes. Switch editors and discard them?",
-      );
-    }
-    if (mountedSaveStatus === "error") {
-      return window.confirm(
+      )
+    ) return false;
+    if (mountedSaveStatus === "error" && !consent?.error &&
+      !window.confirm(
         "The last timeline save failed. Switch editors anyway?",
-      );
+      )
+    ) return false;
+    if (!switchStarted) {
+      remountConsentRef.current = { extension: extensionUnsaved, dirty: mountedSaveStatus === "dirty", error: mountedSaveStatus === "error" };
     }
     return true;
   }, [mountedSaveStatus, displayedDocument, extensionWriting, extensionUnsaved]);
 
   const confirmRemountRef = useRef(confirmEditorRemount);
   confirmRemountRef.current = confirmEditorRemount;
+  // Runs once per outcome of a project switch, with the save state of the document still on screen at this moment.
+  useEffect(() => {
+    if (gateToken === null || !mountedDocumentRef.current) return;
+    const held = mountedDocumentRef.current;
+    const consented = confirmRemountRef.current(true);
+    remountConsentRef.current = null;
+    if (consented) {
+      // An outcome with no document to open lets the old one go before its card shows.
+      if (gateToken.includes(">release:")) mountedDocumentRef.current = null;
+      setPassedGate(gateToken);
+      return;
+    }
+    setPassedGate(null);
+    toast.error("The editor stayed on this timeline so your changes here are kept.");
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      next.set("project", held.selection.projectId!);
+      if (held.selection.timelineId) next.set("timeline", held.selection.timelineId); else next.delete("timeline");
+      return next;
+    }, { replace: true });
+  }, [gateToken, setSearchParams]);
   useEffect(() => setFirstTimelineError(null), [projectId]);
 
   const handleSelectProject = useCallback((id: string) => {
@@ -775,6 +831,7 @@ export default function VideoEditorPage() {
     if (
       !projectId ||
       timelineId ||
+      holdingForGate ||
       runtimeDiscovery.timelinesQuery.isLoading ||
       runtimeDiscovery.timelinesQuery.isFetching ||
       runtimeDiscovery.timelinesQuery.error ||
@@ -794,6 +851,7 @@ export default function VideoEditorPage() {
     runtimeDiscovery.timelinesQuery.error,
     creatingFirstTimeline,
     handleCreateFirstTimeline,
+    holdingForGate,
   ]);
 
   const handleCreateAdditionalTimeline = useCallback(async () => {
@@ -1086,8 +1144,8 @@ export default function VideoEditorPage() {
           error={recoveryError ?? new Error(nativeRecoveryError ?? "Workspace unavailable")}
           onRetry={displayedDocument ? handleRuntimeRetry : runtimeDiscovery.reconnect}
           retrying={!!displayedDocument && (runtimeRetrying || nativeRecovery.retrying)}
-          projectId={projectId}
-          timelineId={timelineId}
+          projectId={displayedDocument?.selection.projectId ?? projectId}
+          timelineId={displayedDocument?.selection.timelineId ?? timelineId}
           connectionUrl={runtimeOrigin() || (typeof location === "undefined" ? null : location.origin)}
         />
       )}

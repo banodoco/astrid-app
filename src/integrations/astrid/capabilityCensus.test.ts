@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeRuntimeRouter } from '@/test/fakeRuntimeRouter.ts';
+import { FAKE_RUNTIME_AUTHORITY } from '@/test/fakeRuntimeAuthority.ts';
 
 // This census probes the workspace.v1 routes (/v1/health, /v1/projects,
 // /v1/objects).
 import { inspectAstridCapabilities } from './capabilityCensus.ts';
 
 const ORIGIN = 'http://bridge.fake';
-const verified = { actor_id: 'actor', realm_id: 'realm', runtime_instance_id: 'instance', runtime_session_id: 'session' };
+const verified = FAKE_RUNTIME_AUTHORITY;
 const authority = async () => verified;
 
 function installFetch(handler: (request: Request) => Promise<Response>) {

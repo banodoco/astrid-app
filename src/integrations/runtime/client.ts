@@ -182,6 +182,9 @@ const RUNTIME_CLIENT_SCOPE_LADDER: readonly string[][] = OPTIONAL_RUNTIME_CLIENT
   (ladder, scope) => [...ladder, ladder[ladder.length - 1].filter((candidate) => candidate !== scope)],
   [[...RUNTIME_CLIENT_SCOPES]],
 );
+
+/** Negotiations that completed: a slot's `current` that is not in here is still opening. */
+const openedSessions = new WeakSet<Promise<RuntimeSession>>();
 function hasExactScopes(actual: string[]): boolean {
   return RUNTIME_CLIENT_SCOPE_LADDER.some((expected) => {
     const sorted = [...expected].sort();
@@ -972,13 +975,25 @@ export class AstridRuntimeClient {
     this.signal?.throwIfAborted();
     const slot = this.slot;
     if (!slot.current) {
-      const opening: Promise<RuntimeSession> = this.openSession().catch((error) => {
+      const opening: Promise<RuntimeSession> = this.openSession().then((session) => {
+        openedSessions.add(opening);
+        return session;
+      }, (error) => {
         if (slot.current === opening) slot.current = null;
         throw error;
       });
       slot.current = opening;
     }
     return slot.current;
+  }
+
+  /**
+   * Drops a session negotiation that has not answered, so the next call negotiates afresh instead of joining one that
+   * may never settle. A negotiation that already succeeded is kept, and one that fails clears itself.
+   */
+  abandonPendingSession(): void {
+    const { current } = this.slot;
+    if (current && !openedSessions.has(current)) this.slot.current = null;
   }
 
   /** Read current health without reusing the session's cached health snapshot. */

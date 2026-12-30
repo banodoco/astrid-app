@@ -17,20 +17,9 @@ export function extensionSettingsGroup(extensionId: string): string {
   return `ext.cfg.${slug}.${sha256Hex(extensionId).slice(0, 32)}`;
 }
 
-/**
- * The record older releases used for an extension's settings (`ext.<id>` made key-safe), when that name was the id's
- * own: other ids that were lowercased or cut short shared such a record, and central `ext.state.*` keys and this
- * namespace are not settings, so none of those are carried over.
- */
-function legacyExtensionSettingsGroup(extensionId: string): string | undefined {
-  if (extensionId !== runtimeKeyPart(extensionId) || extensionId.length > 60) return undefined;
-  if (/^(state|cfg)(\.|$)/.test(extensionId) || !/^[a-z0-9]/.test(extensionId)) return undefined;
-  return `ext.${extensionId}`;
-}
-
 /** Extension settings are private to the Runtime user: every read and write names the verified owner. */
 function extensionGroupRef(extensionId: string): GroupRef {
-  return { group: extensionSettingsGroup(extensionId), ownerBound: true, migrateFrom: legacyExtensionSettingsGroup(extensionId) };
+  return { group: extensionSettingsGroup(extensionId), ownerBound: true };
 }
 
 /**

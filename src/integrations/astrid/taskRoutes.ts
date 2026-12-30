@@ -73,6 +73,17 @@ export class AstridLocalTaskRoutes {
   }
 
   /**
+   * The authority a read is bound to. A first page is bound to the one verified now; a continuing page (one that
+   * carries a cursor) must name the authority its walk began under, because a fresh verification could belong to a
+   * restarted or retargeted Runtime whose cursor means something else.
+   */
+  private async walkAuthority(cursor: string | undefined, frozen: Readonly<AppStateAuthority> | undefined): Promise<Readonly<AppStateAuthority>> {
+    if (cursor === undefined) return frozen ?? await this.authority();
+    if (frozen === undefined) throw new Error('A continuing task read must pass the Runtime authority its first page was bound to');
+    return frozen;
+  }
+
+  /**
    * Admission. `idempotencyKey` is REQUIRED by the bridge
    * (`Idempotency-Key` header); replaying the same key with the same body is
    * the server's dedup primitive, so callers derive keys deterministically.
@@ -162,7 +173,7 @@ export class AstridLocalTaskRoutes {
     if (options.offset !== undefined && options.offset !== 0 && options.cursor === undefined) {
       throw new Error('Astrid task pagination uses an opaque Runtime cursor; offset > 0 is unsupported');
     }
-    const authority = options.authority ?? await this.authority();
+    const authority = await this.walkAuthority(options.cursor, options.authority);
     const params = new URLSearchParams();
     if (options.limit !== undefined) params.set('limit', String(options.limit));
     if (options.cursor !== undefined) params.set('cursor', options.cursor);
@@ -199,7 +210,7 @@ export class AstridLocalTaskRoutes {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new Error('Astrid task event limit must be an integer from 1 to 100');
     }
-    const authority = options.authority ?? await this.authority();
+    const authority = await this.walkAuthority(options.cursor, options.authority);
     const params = new URLSearchParams({ aggregate_id: taskId, limit: String(limit) });
     if (options.cursor !== undefined) params.set('cursor', options.cursor);
     return this.transport.requestJson(

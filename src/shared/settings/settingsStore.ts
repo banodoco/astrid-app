@@ -64,13 +64,7 @@ export function toolPreferencesRef<T extends object>(toolId: string, projectId?:
 }
 
 /** What names one group: a `SettingRef` is one, and so is `{ group, ownerBound }` for settings whose fields are not declared. */
-export type GroupRef = Pick<SettingRef, 'group' | 'ownerBound' | 'scope' | 'scopeId'> & {
-  /**
-   * An owner-bound group that replaces an older record of the same owner: while this group has never been written,
-   * the older record's fields are carried over once (the older record itself is left alone).
-   */
-  readonly migrateFrom?: string;
-};
+export type GroupRef = Pick<SettingRef, 'group' | 'ownerBound' | 'scope' | 'scopeId'>;
 
 function boundRef(ref: GroupRef): boolean {
   return ref.ownerBound === true || ref.scope === 'project' || ref.scope === 'draft';
@@ -118,13 +112,14 @@ interface Group {
   timer: ReturnType<typeof setTimeout> | null;
   loading: Promise<void> | null;
   flushing: Promise<void> | null;
+  /** Set while a reset erases the group: nothing reads or writes it meanwhile, and the promise settles once the reset ends. */
+  clearing: Promise<void> | null;
   flushAgain: boolean;
   /** The Runtime refused the pending changes (too large, or a 4xx): nothing more is sent until the next change. */
   blocked: boolean;
   authority?: Readonly<AppStateAuthority>;
   scope?: SettingRef['scope'];
   scopeId?: string;
-  migrateFrom?: string;
   /** Counts the changes to what readers see; a load that changed nothing but the group's status still tells its subscribers. */
   revision: number;
   snapshotKey: string | null;
@@ -275,10 +270,15 @@ export class SettingsStore {
   }
 
   /**
-   * Erases an owner-bound group in the Runtime and resolves only once the Runtime has acknowledged an empty record.
-   * The group is read afresh (so fields another device added are erased too) and written under the owner verified
-   * when the call began: if the owner changes meanwhile nothing is written for the new owner, and this rejects.
-   * Changes this browser had not yet sent are dropped with the record.
+   * Erases an owner-bound group in the Runtime and resolves only once the Runtime has acknowledged a versioned empty
+   * record, even when the group was absent or already empty (a conditional write is what makes the erase hold against
+   * a write landing right after the read). The group is read afresh (so fields another device added are erased too)
+   * and written under the owner verified when the call began: if the owner changes meanwhile nothing is written for
+   * the new owner, and this rejects.
+   *
+   * A reset starts only once nothing is loading or writing the group, and while it runs nothing else reads or writes
+   * it, so a read begun before the reset cannot land on the acknowledged empty state. Changes this browser had not
+   * yet sent are dropped with the record; changes made while the reset runs are sent after it.
    */
   async clearGroup(ref: GroupRef): Promise<void> {
     if (!boundRef(ref) || ref.scope === 'draft') throw new Error('Only an owner-bound group can be cleared');
@@ -286,37 +286,46 @@ export class SettingsStore {
     const g = this.groupForRef(ref);
     if (!g?.authority) throw new Error(`Settings group "${ref.group}" could not be loaded, so it was not cleared`);
     const frozen = g.authority;
-    if (g.timer) { clearTimeout(g.timer); g.timer = null; }
-    // Let an in-flight write finish so the erase is ordered after it, then drop what has not been sent.
-    await g.flushing?.catch(() => undefined);
-    g.pending.clear();
-    g.blocked = false;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      if (!this.isCurrent(g)) break;
-      let record: AppStateRecord;
-      try { record = await this.api.get(g.name, frozen); } catch (error) {
-        if (this.isAuthorityFailure(error)) this.forgetOwner(frozen);
-        throw new Error(`Settings group "${ref.group}" could not be loaded, so it was not cleared`);
-      }
-      if (!this.isCurrent(g)) break;
-      let acknowledged = record;
-      if (record.content !== null && Object.keys(record.content).length > 0) {
+    // Resets of one group run one after another; each waits for the loads and writes already in flight (one can start the other).
+    for (;;) {
+      if (g.clearing) await g.clearing;
+      else if (g.loading) await g.loading;
+      else if (g.flushing) await g.flushing.catch(() => undefined);
+      else break;
+    }
+    let release!: () => void;
+    g.clearing = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      if (g.timer) { clearTimeout(g.timer); g.timer = null; }
+      g.pending.clear();
+      g.blocked = false;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        if (!this.isCurrent(g)) break;
+        let record: AppStateRecord;
+        try { record = await this.api.get(g.name, frozen); } catch (error) {
+          if (this.isAuthorityFailure(error)) this.forgetOwner(frozen);
+          throw new Error(`Settings group "${ref.group}" could not be loaded, so it was not cleared`);
+        }
+        if (!this.isCurrent(g)) break;
+        let acknowledged: AppStateRecord;
         try { acknowledged = await this.api.put(g.name, {}, record.version, frozen); } catch (error) {
           if (statusOf(error) === 409 && !this.isAuthorityFailure(error)) continue;
           if (this.isAuthorityFailure(error)) this.forgetOwner(frozen);
           throw new Error(`Settings group "${ref.group}" was not erased by the Runtime`);
         }
+        if (!this.isCurrent(g)) break;
+        g.legacy.clear();
+        g.version = acknowledged.version;
+        g.server = {};
+        g.status = 'loaded';
+        this.rebuild(g);
+        return;
       }
-      if (!this.isCurrent(g)) break;
-      g.pending.clear();
-      g.legacy.clear();
-      g.version = acknowledged.version;
-      g.server = {};
-      g.status = 'loaded';
-      this.rebuild(g);
-      return;
+      throw new Error(`Settings group "${ref.group}" was not cleared: the Runtime owner changed or the record kept changing`);
+    } finally {
+      g.clearing = null;
+      release();
     }
-    throw new Error(`Settings group "${ref.group}" was not cleared: the Runtime owner changed or the record kept changing`);
   }
 
   // -- Runtime I/O ---------------------------------------------------------------------------------------------
@@ -508,6 +517,8 @@ export class SettingsStore {
 
   private load(g: Group): Promise<void> {
     if (g.loading) return g.loading;
+    // A reset is erasing the group: reading now could bring back what it erases, and it leaves the group loaded.
+    if (g.clearing) return g.clearing;
     if (!this.connected || this.isNavigating() || !this.isCurrent(g)) return Promise.resolve();
     const statusBefore = g.status;
     g.status = g.status === 'loaded' ? 'loaded' : 'loading';
@@ -516,11 +527,8 @@ export class SettingsStore {
       try {
         const record = await this.readGroup(g);
         if (!this.isCurrent(g)) return;
-        const carried = record.version === 0 ? await this.readMigration(g) : null;
-        if (!this.isCurrent(g)) return;
         g.version = record.version;
         g.server = record.content ?? {};
-        if (carried) for (const [field, value] of Object.entries(carried)) if (!g.pending.has(field)) g.pending.set(field, value);
         g.status = 'loaded';
         this.afterServerState(g);
       } catch (error) {
@@ -537,15 +545,11 @@ export class SettingsStore {
     return g.loading;
   }
 
-  /** The fields of the older record a never-written group replaces, read under the group's own verified owner. */
-  private async readMigration(g: Group): Promise<Record<string, unknown> | null> {
-    if (!g.migrateFrom || !g.authority || g.pending.size > 0) return null;
-    return (await this.api.get(g.migrateFrom, g.authority)).content;
-  }
-
   private flushGroup(g: Group): Promise<void> {
     if (g.timer) { clearTimeout(g.timer); g.timer = null; }
     if (g.blocked || !this.connected || this.isNavigating() || !this.isCurrent(g)) return Promise.resolve();
+    // A reset is erasing the group: what is pending now is sent once it is done.
+    if (g.clearing) return g.clearing.then(() => this.flushGroup(g));
     // A write already in flight: this call resolves after the changes made meanwhile have been sent too.
     if (g.flushing) { g.flushAgain = true; return g.flushing.then(() => (g.pending.size > 0 ? this.flushGroup(g) : undefined)); }
     // A load in flight may import legacy values: wait for it, then send what it left pending.
@@ -628,8 +632,8 @@ export class SettingsStore {
       g = {
         name, content: {}, server: {}, version: 0, status: 'idle', pending: new Map(), refs: new Map(), legacy: new Map(),
         legacyGarbage: new Set(), listeners: new Set(), timer: null, loading: null,
-        flushing: null, flushAgain: false, blocked: false, authority, scope: ref?.scope, scopeId: ref?.scopeId,
-        migrateFrom: ref?.migrateFrom, revision: 0,
+        flushing: null, clearing: null, flushAgain: false, blocked: false, authority, scope: ref?.scope, scopeId: ref?.scopeId,
+        revision: 0,
         snapshotKey: ref?.scope === 'draft'
           ? JSON.stringify([authority!.realm_id, authority!.actor_id, name])
           : authority ? `astrid.settings.snapshot.v2:${key}` : SNAPSHOT_PREFIX + name,

@@ -142,7 +142,9 @@ export function resolveUpdate(input: UpdateResolutionInput, context: ActionConte
   // A source Astrid the Runtime says its local launcher started is named on the hosted page too (Plan 30 LA-5): the
   // launcher owns that update, so the page offers its command and never the hosted Update now.
   const launcherSource = input.installType === 'source' && input.updateReason === 'local-launcher';
-  if (input.updateReason && (input.installType === 'installer' || sourceLocal || launcherSource) && !silentWhenCurrent) {
+  // The source line is only an explanation, never a verdict on compatibility: a real schema mismatch beside it still needs its update card.
+  const schemaBesideSource = sourceLocal && input.compatibility?.kind === 'schema';
+  if (input.updateReason && (input.installType === 'installer' || sourceLocal || launcherSource) && !silentWhenCurrent && !schemaBesideSource) {
     // A recovery or repair is an update card. Without an in-app update the reason is the one line and the command is the path;
     // A source checkout has its own update route, not the installer command. autostart-off takes the command path with its own card.
     const card = input.updateReason === 'recovery-needed' || input.updateReason === 'needs-repair';

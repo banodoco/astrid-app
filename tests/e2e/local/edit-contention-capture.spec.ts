@@ -23,7 +23,10 @@
  * presented the requested frame (`data-preview-presented-frame`, ReadinessVideo), so it is an upper bound, bounded
  * by Playwright's observation; a same-build idle seek of the same frame change is measured beside it. "The right
  * frame is shown" is carried by the editor's own presented-frame evidence plus the shared reference-picture
- * comparator (`support/pictures.ts`), with a different frame of the same clip as the negative control.
+ * comparator (`support/pictures.ts`), with a different frame of the same clip as the negative control: each capture is
+ * the preview surface cropped to the composition's own rect with the preview overlay hidden, so what is compared is the
+ * film's pixels and never the chrome over them, and the contention picture is reported against the starting frame's
+ * picture too, which tells "the same frame, some chrome moved" apart from "the seek drew the starting frame".
  *
  * One baseline row per run is appended to `test-results/tf23-contention-baseline.json` (override with
  * ASTRID_TF23_CAPTURE_OUT) and attached to the test as a `tf23-contention-baseline` annotation.
@@ -40,7 +43,7 @@ import {
   APP_ENTRY_ROUTE, commandOutboxes, editFirstTrackName, expectConnected, firstTrackName, holdTimelineSaves, test, UI,
 } from './support/app.ts';
 import type { DirectHarness, MediaSeed } from './support/harness.ts';
-import { gridDifference, matches, MATCH, pictureGrid, type GridDifference, type PictureGrid } from './support/pictures.ts';
+import { gridDifference, matches, MATCH, pictureGrid, type GridDifference, type PictureGrid, type Rect } from './support/pictures.ts';
 
 /** Every wait in this file is bounded; a hang fails by name rather than by the config's hang guard. */
 const CEILING = { timeout: 90_000 };
@@ -52,11 +55,21 @@ const TARGET_SECONDS = 7.5;
 /** The frame the contention seek starts from: the same clip 1.5 s earlier, whose picture the control rejects. */
 const START_SECONDS = 6;
 /**
- * The editor's overlay chrome (timeline picker, time, Render, transport) lies over the picture: it is hidden for the
- * capture exactly as the render journey hides it, so only the composition's own pixels are compared.
+ * The preview's chrome — the region grips, the panel's drag handle, the overlay wrapper (the timeline picker, the
+ * timecode readout, Render), the transport, the status strip and the revision labels — is laid over the picture, and
+ * none of it is a child of the player: the picker's chip is a near-opaque blurred card (`picker-menu.tsx`, `CHIP`)
+ * that a pending save dims (`disabled:opacity-50`), so its pixels move with the save state while the film does not.
+ * The near-miss that hid only `[data-shell-interaction="true"]` never matched that row (it lives inside the region's
+ * overlay wrapper, not inside the region) and cost one 16x9 cell 18.26 levels — chrome, not film. So everything in the
+ * preview region is hidden, and only the composition's own box and its own pixels are shown again: the surface (the
+ * element the picture is screenshotted from — Playwright waits for that element to be visible, and a hidden one has no
+ * screenshot), the chain of boxes that carries the player, the player itself and everything the composition draws.
+ * `:has()` names that chain exactly, so chrome a layout puts beside it stays hidden whatever the layout does.
  */
-const PREVIEW_OVERLAY_CSS = '[data-video-editor-shell-region="preview"] > [data-shell-interaction="true"], '
-  + '.astrid-preview-transport { visibility: hidden !important; }';
+const PREVIEW_OVERLAY_CSS = '[data-video-editor-shell-region="preview"] * { visibility: hidden !important; } '
+  + '[data-video-editor-shell-region="preview"] :has(.__remotion-player), '
+  + '[data-video-editor-shell-region="preview"] .__remotion-player, '
+  + '[data-video-editor-shell-region="preview"] .__remotion-player * { visibility: visible !important; }';
 
 interface TimelineTrack { id: string; label?: string }
 interface PersistedTimeline { head: string; fps: number; tracks: TimelineTrack[] }
@@ -131,15 +144,56 @@ async function seekAndReadFigure(page: Page, calibration: RulerCalibration, requ
   return { requestedFrame, observedFrame: seek.observedFrame, inputToObservedFrameMs, inputToPresentedFrameMs, adjustments: seek.adjustments };
 }
 
-/** The preview composition's own picture, reduced to a mean-RGB grid by the shared comparator. */
-async function capturePicture(page: Page, file: string): Promise<PictureGrid> {
-  const player = page.locator(`${PREVIEW_SURFACE}:visible .__remotion-player`).first();
-  await expect(player).toBeVisible(CEILING);
-  const box = await player.boundingBox();
-  if (!box) throw new Error('the preview composition has no box');
-  const png = await player.screenshot({ animations: 'disabled', style: PREVIEW_OVERLAY_CSS, path: file });
-  const element = { width: box.width, height: box.height };
-  return pictureGrid(page, png, { x: 0, y: 0, ...element }, element);
+/** The picture's own geometry at a capture, so a box shift or a scale change is visible beside the difference. */
+interface CaptureGeometry {
+  /** The preview surface the picture was screenshotted from (CSS px): the element the crop is relative to. */
+  surface: { width: number; height: number };
+  /** The composition's own rect, relative to the surface's top-left corner: what is cropped and compared. */
+  composition: Rect;
+  /** The composition player's rect in the viewport (CSS px), as the browser laid it out. */
+  player: { x: number; y: number; width: number; height: number };
+  viewport: { width: number; height: number; devicePixelRatio: number };
+}
+
+/** One captured picture: its grid, the geometry it was read from, and the file it was written to. */
+interface PictureCapture { grid: PictureGrid; box: CaptureGeometry; file: string }
+
+/**
+ * The preview composition's own picture, reduced to a mean-RGB grid by the shared comparator.
+ *
+ * The surface is screenshotted and cropped to the composition's own rect (the pipeline the three-products journey
+ * uses), so the picture is the film's pixels and never the bars or chrome around them, and the crop is explicit so a
+ * one-pixel change of the player's box cannot silently rescale the grid. The overlay is hidden by
+ * `PREVIEW_OVERLAY_CSS`, and the frame is presented and the layout settled (two animation frames, then the fonts the
+ * overlay and the title metrics depend on) before the pixels are read.
+ */
+async function capturePicture(page: Page, file: string, presentedFrame: number): Promise<PictureCapture> {
+  const surface = page.locator(`${PREVIEW_SURFACE}:visible`).first();
+  await expect(surface, 'the preview surface must be on screen').toBeVisible(CEILING);
+  await expect(
+    page.locator(`${PREVIEW_SURFACE}:visible [data-preview-decoded-frame="true"][data-preview-presented-frame="${presentedFrame}"]`).first(),
+    `the preview must present frame ${presentedFrame} when its picture is captured`,
+  ).toBeAttached(CEILING);
+  const box = await surface.evaluate((element) => {
+    const outer = element.getBoundingClientRect();
+    const player = element.querySelector('.__remotion-player');
+    if (!player) throw new Error('the preview surface has no .__remotion-player');
+    const inner = player.getBoundingClientRect();
+    return {
+      surface: { width: outer.width, height: outer.height },
+      composition: { x: inner.left - outer.left, y: inner.top - outer.top, width: inner.width, height: inner.height },
+      player: { x: inner.x, y: inner.y, width: inner.width, height: inner.height },
+      viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio },
+    };
+  });
+  // The frame is presented; two frames and the fonts settle the layout the overlay and the title lay out against.
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await document.fonts.ready;
+  });
+  const png = await surface.screenshot({ animations: 'disabled', style: PREVIEW_OVERLAY_CSS, path: file });
+  const grid = await pictureGrid(page, png, box.composition, box.surface);
+  return { grid, box, file };
 }
 
 function writeBaseline(row: Record<string, unknown>): void {
@@ -180,13 +234,13 @@ test('TF-2.3 edit then seek: the seek figure under a pending one-clip edit, and 
   // The frame the contention seek asks for, and the picture of it while nothing is pending: the reference.
   const idleSeek = await seekAndReadFigure(page, calibration, targetFrame, fps, 'idle seek to the measured frame');
   expect(idleSeek.observedFrame, 'the ruler click must land on the measured frame').toBe(targetFrame);
-  const reference = await capturePicture(page, path.join(outputDir, 'idle-reference.png'));
+  const reference = await capturePicture(page, path.join(outputDir, 'idle-reference.png'), targetFrame);
 
   // The position the contention seek starts from, with nothing pending: the control that must be a different frame.
   const idleStart = await seekAndReadFigure(page, calibration, startFrame, fps, 'idle seek to the starting frame');
   expect(idleStart.observedFrame).toBe(startFrame);
-  const control = await capturePicture(page, path.join(outputDir, 'idle-control.png'));
-  const controlDifference = gridDifference(reference, control);
+  const control = await capturePicture(page, path.join(outputDir, 'idle-control.png'), startFrame);
+  const controlDifference = gridDifference(reference.grid, control.grid);
   expect(matches(controlDifference), `a different frame of the same clip must be rejected as the measured frame: ${JSON.stringify(rounded(controlDifference))}`).toBe(false);
   // The evidence tracks the drawn frame, so the measured frame's marker can only come back by being drawn again.
   await expect(page.locator(`${PREVIEW_SURFACE}:visible [data-preview-decoded-frame="true"][data-preview-presented-frame="${targetFrame}"]`), 'the starting seek must move the preview off the measured frame').toHaveCount(0);
@@ -216,8 +270,19 @@ test('TF-2.3 edit then seek: the seek figure under a pending one-clip edit, and 
   const timingSeen = harness.runtimeTimingLines().length;
   const contentionSeek = await seekAndReadFigure(page, calibration, targetFrame, fps, 'contention seek to the measured frame');
   expect(contentionSeek.observedFrame).toBe(targetFrame);
-  const contention = await capturePicture(page, path.join(outputDir, 'contention-seek.png'));
-  const contentionDifference = gridDifference(reference, contention);
+  const contention = await capturePicture(page, path.join(outputDir, 'contention-seek.png'), targetFrame);
+  // Attached before the assertion, so a failing run still uploads the three pictures it read.
+  for (const name of ['idle-reference.png', 'idle-control.png', 'contention-seek.png']) {
+    await testInfo.attach(name, { path: path.join(outputDir, name), contentType: 'image/png' });
+  }
+  const contentionDifference = gridDifference(reference.grid, contention.grid);
+  // The discriminator, reported and never judged: the contention picture against the starting frame's own picture. A
+  // small value here means the contention seek drew the measured frame (the reference's difference being chrome); a
+  // contention picture that equals the control's would mean the seek drew the start frame under the pending edit —
+  // a real Runtime/App defect, not a capture artefact.
+  const contentionVsControl = gridDifference(control.grid, contention.grid);
+  console.log(`TF-2.3 pictures: contention vs idle reference ${JSON.stringify(rounded(contentionDifference))}; contention vs start-frame control ${JSON.stringify(rounded(contentionVsControl))}`);
+  console.log(`TF-2.3 capture boxes: ${JSON.stringify({ reference: reference.box, control: control.box, contention: contention.box })}`);
   expect(matches(contentionDifference), `the frame under the pending edit must be the frame the seek asked for: ${JSON.stringify(rounded(contentionDifference))}`).toBe(true);
   expect((await persistedTimeline(harness, media.timelineId)).head, 'the held save must still be unacknowledged under the seek').toBe(beforeSeek.head);
 
@@ -262,12 +327,14 @@ test('TF-2.3 edit then seek: the seek figure under a pending one-clip edit, and 
       contentionMinusIdleMs: Number((contentionSeek.inputToPresentedFrameMs - idleSeek.inputToPresentedFrameMs).toFixed(3)),
     },
     picture: {
-      method: 'the preview composition screenshotted, reduced to a 16x9 grid of mean RGB cells (tests/e2e/local/support/pictures.ts); crop is the composition box',
+      method: 'the preview surface screenshotted, cropped to the composition rect and reduced to a 16x9 grid of mean RGB cells (tests/e2e/local/support/pictures.ts)',
       matchRule: MATCH,
       contentionDifference: rounded(contentionDifference),
       controlDifference: rounded(controlDifference),
+      contentionVsControl: rounded(contentionVsControl),
       sameFrameMatches: matches(contentionDifference),
       differentFrameMatches: matches(controlDifference),
+      geometry: { reference: reference.box, control: control.box, contention: contention.box },
     },
     edit: {
       label,
@@ -289,9 +356,6 @@ test('TF-2.3 edit then seek: the seek figure under a pending one-clip edit, and 
   };
   writeBaseline(row);
   testInfo.annotations.push({ type: 'tf23-contention-baseline', description: JSON.stringify(row) });
-  for (const name of ['idle-reference.png', 'idle-control.png', 'contention-seek.png']) {
-    await testInfo.attach(name, { path: path.join(outputDir, name), contentType: 'image/png' });
-  }
 
   // Reported, never judged: the figures exist and were measured on this build, beside TF-1's idle figure.
   expect(contentionSeek.inputToPresentedFrameMs).toBeGreaterThan(0);

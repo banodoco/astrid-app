@@ -321,7 +321,8 @@ describe('public Site lifecycle and navigation ownership', () => {
     await paint();
     const stage = document.querySelector('.astrid-editor-stage');
     expect(stage).toHaveAttribute('data-revealed', 'false');
-    expect(stage!.querySelector('[data-astrid-mink-circle]')).not.toBeNull();
+    expect(stage!.querySelector('[data-astrid-mink-circle]')).toBeNull();
+    expect(stage!.querySelector('[role="status"]')).toHaveTextContent('Loading the shared editor');
     act(() => conversationLoad.ready?.());
     expect(stage!.querySelector('.astrid-editor-loading')).toBeNull();
     expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
@@ -681,7 +682,7 @@ describe('room scroll snapshot ownership', () => {
     await finish(transitions[4]);
   });
 
-  it('preserves the deck and editor when the raised star and globe trade places', async () => {
+  it('preserves the deck and editor when the closing sky and globe trade places', async () => {
     vi.stubGlobal('innerWidth', 390);
     await mountedHome();
     const home = document.querySelector<HTMLElement>('.astrid-public-site')!;

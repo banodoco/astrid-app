@@ -102,15 +102,14 @@
   animation: astrid-world-arrive 285ms cubic-bezier(.2, .62, .2, 1) reverse both;
 }
 
-/* At the end of the tour the star above the mink's paws opens into
-   the planet. Let the browser interpolate its actual bounds, including
-   the stacked phone layout. Exchange the two images while still small. */
-@keyframes astrid-star-release {
+/* Carry the live sun or moon into the globe. Only these two subjects
+   exchange pixels. Clouds, stars and both pages retain their own layers. */
+@keyframes astrid-world-fade {
   from { opacity: 1; }
   to { opacity: 0; }
 }
 :root[data-astrid-page-transition-style="finale"] {
-  & .astrid-public-site[data-astrid-lifecycle="active"] .j-star { view-transition-name: astrid-vision-world; }
+  & .astrid-public-site[data-astrid-lifecycle="active"] .astrid-sky-disc { view-transition-name: astrid-vision-world; }
   & .astrid-public-site[data-astrid-lifecycle="active"] .j-finale .j-eyebrow,
   & .astrid-vision-hero .astrid-vision-eyebrow {
     width: fit-content;
@@ -131,7 +130,7 @@
     height: 100%;
     object-fit: contain;
     mix-blend-mode: normal;
-    animation: astrid-star-release 130ms linear 90ms both;
+    animation: astrid-world-fade 350ms ease-in-out 165ms both;
   }
   &::view-transition-new(astrid-vision-world) { animation-direction: reverse; }
   /* Clear the headline before the world rises past it. On return,
@@ -144,7 +143,7 @@
     }
     &::view-transition-group(astrid-vision-world) { animation-timing-function: cubic-bezier(.58, 0, .4, .98); }
     &::view-transition-old(astrid-vision-world),
-    &::view-transition-new(astrid-vision-world) { animation-delay: 565ms; }
+    &::view-transition-new(astrid-vision-world) { animation-delay: 305ms; }
   }
 }
 

@@ -203,7 +203,9 @@
       background: var(--astrid-panel);
     }
     &[data-journey='1'][data-journey-from] .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      transition: opacity 90ms ease 470ms !important;
+      /* Keep the destination covered until the travelling avatar is
+         inside its header, including the longer landscape tablet path. */
+      transition: opacity 50ms ease 555ms !important;
       &::before {
         content: none;
       }
@@ -259,6 +261,12 @@
       --j-note-leave: 300ms;
       --j-note-home: 435ms;
       --j-note-step: 28ms;
+    }
+    @media (width <= 640px) {
+      &[data-audience='agent'] {
+        --j-note-home: 210ms;
+        --j-note-step: 55ms;
+      }
     }
     .astrid-callouts {
       opacity: 1;
@@ -498,8 +506,14 @@
     --j-fold-time: 175ms;
     --j-pickup: calc(var(--j-fold-time) - 48ms);
     &[data-journey-fold='docked'][data-journey='1'] {
-      --j-return-wait: 365ms;
-      --pull-time: 555ms cubic-bezier(0.35, 0, 0.16, 1);
+      --pull-time: 610ms cubic-bezier(0.29, 0, 0.18, 1);
+    }
+    &[data-journey-fold='docked']:not([data-journey='1'])
+      .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+      transition: none !important;
+    }
+    &[data-journey-fold='docked']:has(.j-messenger[data-open='true']) {
+      --j-fold-radius: 18px;
     }
     &:not([data-journey='1'])[data-journey-from='1'] {
       --pull-time: 600ms var(--j-ease) var(--j-pickup);
@@ -514,7 +528,7 @@
       transform: none !important;
       translate: var(--j-fold-to);
       scale: var(--j-fold-size);
-      border-radius: 50%;
+      border-radius: var(--j-fold-radius, 50%);
       visibility: hidden !important;
       animation: none !important;
       transition:
@@ -529,12 +543,13 @@
       }
     }
     &[data-journey='1']:not([data-phone-fold]) .astrid-editor-stage .astrid-surface.astrid-chat-surface {
-      --unfold: 320ms var(--j-ease) var(--j-return-wait, 0ms);
+      --unfold: 610ms cubic-bezier(0.29, 0, 0.18, 1);
+      /* Clear the header and composer before the words reach reading size. */
       transition:
         translate var(--unfold),
         scale var(--unfold),
-        border-radius var(--unfold),
-        visibility 0s var(--j-return-wait, 0ms) !important;
+        border-radius 220ms ease-out,
+        visibility 0s !important;
     }
     .j-stage .j-stack .j-agent {
       background: var(--astrid-panel);

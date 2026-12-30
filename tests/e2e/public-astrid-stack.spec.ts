@@ -157,6 +157,45 @@ test('returning home trades one full-size chat icon for the other while the thre
 test.describe('desktop editor', () => {
   test.use({ hasTouch: false, isMobile: false, viewport: { width: 1440, height: 900 } });
 
+  test('the example centres beside the stack when chat closes and returns above it on reopen', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=app#extend', { waitUntil: 'domcontentloaded' });
+    const site = page.locator('.astrid-public-site');
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+    await site.locator('#example-1').click();
+    await expect(site.locator('.j-stack')).toHaveAttribute('data-highlight', '1');
+    await expect(site.locator('.j-cable')).toHaveAttribute('data-routing', 'true');
+    await expect(site.locator('.j-cable')).not.toHaveAttribute('data-routing');
+    const measure = () => site.evaluate(root => {
+      const box = (selector: string) => root.querySelector(selector)!.getBoundingClientRect();
+      const stack = box('.j-stack');
+      const card = box('.j-work');
+      const chat = box('.j-chat-heading');
+      const wire = box('.j-cable');
+      const socket = (selector: string) => wire.top + Number(root.querySelector(selector)!.getAttribute('cy'));
+      return {
+        top: card.top,
+        centre: Math.abs(card.top + card.height / 2 - stack.top - stack.height / 2),
+        gap: chat.top - card.bottom,
+        error: Math.max(
+          Math.abs(socket('.j-incoming circle:first-of-type') - chat.top),
+          Math.abs(socket('.j-incoming circle:last-of-type') - card.bottom),
+          Math.abs(socket('.j-outgoing circle:first-of-type') - card.top - card.height * 0.53),
+        ),
+      };
+    });
+    const open = await measure();
+    expect(open.centre).toBeGreaterThan(80);
+    const toggle = site.locator('.j-chat-heading');
+    await toggle.click();
+    await expect.poll(async () => (await measure()).centre).toBeLessThan(1);
+    await expect.poll(async () => (await measure()).error).toBeLessThan(2);
+    expect((await measure()).gap).toBeGreaterThan(0);
+    await toggle.click();
+    await expect.poll(async () => Math.abs((await measure()).top - open.top)).toBeLessThan(1);
+    await expect.poll(async () => (await measure()).error).toBeLessThan(2);
+  });
+
   test('every desktop audience change lands three fresh rings, even after returning home', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
@@ -282,14 +321,16 @@ test.describe('phone layer examples', () => {
         return {
           full: Math.abs(box.width - bounds.width) < 1 && Math.abs(box.height - bounds.height) < 1,
           waiting: getComputedStyle(wait).visibility === 'visible' && Number(getComputedStyle(wait).opacity) > 0,
+          highlighted: frame.closest('.j-stack')!.hasAttribute('data-highlight'),
           dots: dots.length,
           title: frame.querySelector('.j-layer-title strong')?.textContent,
         };
       }
       throw new Error('Missing layer card');
     });
-    expect(start).toEqual({ full: true, waiting: true, dots: 3, title: 'Image to video' });
+    expect(start).toEqual({ full: true, waiting: true, highlighted: false, dots: 3, title: 'Image to video' });
     await expect(site.locator('.j-cable')).not.toHaveAttribute('data-routing');
+    await expect(site.locator('.j-stack')).toHaveAttribute('data-highlight', '0');
     await expect(site.locator('.j-layer-wait')).toBeHidden();
     await expect(site.locator('.j-layer-media .j-nodes')).toBeVisible();
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -320,6 +361,12 @@ test.describe('phone layer examples', () => {
     });
     for (const layer of [1, 2, 3, 4, 0]) {
       await stack.locator('#example-' + layer).tap();
+      // The visitor's destination lights before the old card withdraws.
+      // Its result must still wait for the cable to make contact.
+      const plate = ['.j-runtime', '.j-agent', '.astrid-timeline-surface', '.astrid-inspector-surface', '.astrid-player-surface'][layer];
+      await expect(stack).toHaveAttribute('data-highlight', String(layer));
+      await expect(page.locator(plate)).toHaveCSS('outline-color', 'rgb(255, 122, 46)');
+      await expect(wire).toHaveAttribute('data-routing', 'true');
       await expect(stack).toHaveAttribute('data-layer', String(layer));
       await expect(wire).not.toHaveAttribute('data-routing');
       const result = await wire.evaluate((el, index) => {

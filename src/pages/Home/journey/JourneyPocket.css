@@ -697,10 +697,10 @@
       & svg { display: none; }
     }
     @media (prefers-reduced-motion: no-preference) {
-      /* Only the proofs lift out. Keep the large shot lit while
-         the whole monitor travels beyond the top of the viewport. */
+      /* Only the proofs lift out. Follow each frame's visibility so
+         the other four prints can't paint over the large shot. */
       .j-stage[data-splice='edit'] .j-frame .j-image[data-departed] > img {
-        visibility: visible;
+        visibility: inherit;
       }
       .j-tray[data-framing='true'] .j-image { transition: width 1330ms var(--j-ease); }
       .j-tray[data-framing='true'] .j-proof { transition: width 1008ms var(--j-ease) calc(var(--i) * 98ms); }
@@ -1263,8 +1263,7 @@
   }
 }
 
-/* The chapter label itself replays the day when the header is away.
-   The closing chapter gives this control to the mink below the sky. */
+/* The chapter label replays the day whenever the pinned header is away. */
 .j-pocket-day {
   display: none;
 }
@@ -1286,10 +1285,16 @@
   .j-pocket-day:focus-visible {
     outline: 2px solid var(--astrid-accent);
   }
-  .j-lookup .j-pocket-day {
-    inset: 0;
-    width: 100%;
-    height: 100%;
+  .j-finale .j-eyebrow {
+    position: relative;
+    width: fit-content;
+    margin-inline: auto;
+  }
+  .j-finale .j-pocket-day {
+    width: calc(100% + 24px);
+    left: -12px;
+    top: 50%;
+    translate: 0 -50%;
   }
   .j-page-links .j-pocket-day {
     left: max(0px, var(--j-gutter) - 6px);

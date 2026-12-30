@@ -225,7 +225,9 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                     <i
                       className="j-grain"
                       onAnimationEnd={(event) => {
-                        if (event.animationName === 'j-denoise') {
+                        // A completion queued before the tray paused must
+                        // not advance the enlarged picture during takeoff.
+                        if (event.animationName === 'j-denoise' && !d.paused) {
                           // WebKit can batch several reveals during the editor's
                           // entrance. Paint the count with each finished still.
                           flushSync(() => setDeveloped((count) => Math.max(count, i + 1)));

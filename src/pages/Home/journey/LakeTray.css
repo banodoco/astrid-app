@@ -294,6 +294,10 @@
     height: 100%;
     vertical-align: top;
   }
+  /* Hold the exposure and its featured slot during a handoff. The
+     separate filter transition still clears the unfinished prints. */
+  .j-illustration[data-leaving='true'] .j-lakes :is(.j-render-track i, .j-empty-frame, .j-grain),
+  .j-illustration[data-leaving='true'] .j-shot[data-denoising='true'] :is(.j-image, span),
   [data-journey-paused='true'] .j-lakes .j-render-track i,
   [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::before,
   [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::after,

@@ -498,25 +498,8 @@
     color: var(--j-receipt);
     pointer-events: none;
   }
-  /* A single, still glance acknowledges a completed reply. Keep the
-     feet grounded and the entire launcher in place throughout. */
-  .j-chat-avatar[data-received] img {
-    animation: j-glance 840ms step-end;
-  }
-  .j-inbox[data-paused] .j-chat-avatar :is(img, i) {
+  .j-inbox[data-paused] .j-chat-avatar i {
     animation-play-state: paused;
-  }
-  @keyframes j-glance {
-    from {
-      content: url(/astrid-mink-front.png);
-      /* Both sprites use a 128px cell. Align the front pose to the
-         profile's centre and bottom edge, independent of chat size. */
-      translate: -1.5625% .78125%;
-    }
-    to {
-      content: normal;
-      translate: 0;
-    }
   }
   .j-messenger {
     transition: visibility 0s;
@@ -761,7 +744,7 @@
           translate var(--j-flight),
           width var(--j-flight),
           height var(--j-flight),
-          opacity 120ms ease 575ms;
+          opacity 90ms ease 605ms;
       }
       .j-chat-frame {
         border-radius: 12px;
@@ -801,9 +784,8 @@
   .astrid-public-site[data-journey-fold][data-audience='agent'] {
     .j-messenger[data-visible='false'] .j-inbox {
       opacity: 0;
-      transition:
-        translate 365ms var(--j-ease),
-        opacity 55ms ease var(--j-return-wait, 0ms);
+      translate: 0 0;
+      transition: opacity 65ms ease;
     }
     &:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] .j-messenger {
       .j-inbox {

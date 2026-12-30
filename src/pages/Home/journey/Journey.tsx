@@ -225,7 +225,12 @@ export const JourneyFinale = memo(function JourneyFinale({
   return (
     <section className="j-finale" id="vision" aria-labelledby="j-vision-title">
       <div ref={copyRef}>
-        <div className="j-eyebrow">The vision</div>
+        <div className="j-eyebrow">
+          The vision
+          {onPlayDay && (
+            <button type="button" className="j-pocket-day" aria-label="Watch a day go by" title="Watch a day go by" onClick={onPlayDay} />
+          )}
+        </div>
         <h2 id="j-vision-title" tabIndex={-1}>What if your tools <em>learned from us all?</em></h2>
         <p>
           We want every layer of Astrid to adapt to how you work, drawing on the best tools and
@@ -234,12 +239,6 @@ export const JourneyFinale = memo(function JourneyFinale({
         <div className="j-finale-actions">
           {phone ? [vision, demo] : [demo, vision]}
         </div>
-      </div>
-      <div className="j-lookup">
-        <span className="j-star" aria-hidden="true"><span className="j-star-light" /></span>
-        {onPlayDay && (
-          <button type="button" className="j-pocket-day" aria-label="Watch a day go by" onClick={onPlayDay} />
-        )}
       </div>
       <PublicAstridSocialLinks className="j-finale-social" />
     </section>

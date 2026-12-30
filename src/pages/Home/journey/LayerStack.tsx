@@ -68,7 +68,7 @@ function Markers() {
   );
 }
 
-function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
+function LayerButtons({ step, select, leaving }: Pick<Director, 'step' | 'select'> & { leaving: boolean }) {
   return (
     <div role="tablist" aria-label="Editor layers" aria-orientation="vertical" className="j-layer-list">
       {layers.map(({ name }, i) => (
@@ -80,10 +80,10 @@ function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
           role="tab"
           aria-label={name}
           aria-controls="j-example-result"
-          aria-selected={d.step === i}
+          aria-selected={step === i}
           aria-description={conversations[EXTEND][i][1]}
-          tabIndex={!leaving && d.step === i ? 0 : -1}
-          onClick={() => d.select(i)}
+          tabIndex={!leaving && step === i ? 0 : -1}
+          onClick={() => select(i)}
           onKeyDown={(e) => {
             const direction = {
               ArrowUp: i + 1,
@@ -98,7 +98,7 @@ function LayerButtons({ d, leaving }: { d: Director; leaving: boolean }) {
             e.stopPropagation();
             const next = (direction + layers.length) % layers.length;
             document.getElementById('example-' + next)?.focus({ preventScroll: true });
-            d.select(next);
+            select(next);
           }}
         >
           <span>{name}</span>
@@ -164,12 +164,23 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   const cue = n + '-' + take;
   // A contact belongs only to its own visit. A rapid turn back must
   // redraw the wire before the old projection can appear again.
-  const signal = cue + '-' + d.reduced + '-' + visit.id;
+  const [choice, setChoice] = useState({ step: -1, retry: 0 });
+  const signal = cue + '-' + d.reduced + '-' + visit.id + '-' + choice.retry;
   const [delivered, setDelivered] = useState<string>();
   const onConnectionChange = useCallback((connected: boolean) => {
     setDelivered(connected ? signal : undefined);
   }, [signal]);
-  const connected = delivered === signal && !leaving;
+  const connected = delivered === signal && !leaving && !withdrawing;
+  // A tap selects the destination immediately. The outgoing example
+  // and its cable still retire on their own clock before the new result.
+  const select = (step: number) => {
+    // Re-selecting a withdrawing plate keeps its cue. Give it a new
+    // wire so the previous contact cannot satisfy this request.
+    const retry = step === n && (withdrawing || (d.playing && !connected));
+    setChoice({ step, retry: choice.retry + Number(retry) });
+    d.select(step);
+  };
+  const chosen = !d.playing && !leaving && choice.step === d.step;
   const timing = {
     '--j-live-connect': connect + 'ms',
     '--j-withdraw': layerTiming.withdraw + 'ms',
@@ -188,12 +199,13 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
       style={timing}
       className="j-stack"
       data-layer={n}
+      data-highlight={chosen || connected ? d.step : undefined}
       data-brief={brief || undefined}
       data-withdraw={withdrawing}
       data-swap={(!desktop && replaced && d.settled) || undefined}
       data-runtime={runtime ? (pinned ? 'repeat' : 'once') : undefined}
     >
-      <LayerButtons d={d} leaving={leaving} />
+      <LayerButtons step={d.step} select={select} leaving={leaving} />
       <div className="j-agent" aria-hidden="true">
         <img src="/astrid-mink-provisional.webp" alt="" />
         Astrid{' '}
@@ -318,7 +330,7 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
         settled={d.settled}
         live={live}
         direct={!live && !d.paused && !d.reduced && !withdrawing && !leaving}
-        leaving={leaving}
+        leaving={leaving || withdrawing}
       />
     </div>
   );

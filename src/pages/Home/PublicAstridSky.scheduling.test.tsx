@@ -144,6 +144,47 @@ describe('active sky scheduling', () => {
     owner.destroy();
   });
 
+  it.each([
+    [12, false, 1440, 900],
+    [1, true, 390, 844],
+    [18.2, true, 844, 390],
+  ] as const)('frames only the painted disc on return at hour %s, touch %s', (hour, touch, width, height) => {
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('innerHeight', height);
+    const owner = session();
+    owner.setManualHours(hour);
+    vi.stubGlobal('matchMedia', () => ({ matches: touch }));
+    const view = render(<main data-journey="5"><PublicAstridSky session={owner} geometryOwner="home" /></main>);
+    const disc = view.container.querySelector<HTMLElement>('.astrid-sky-disc')!;
+    const sky = disc.querySelector('canvas')!;
+    // No animation frame has run yet. The incoming capture must already
+    // be ready, even if the previous page reset the camera to the hero.
+    expect(disc.querySelectorAll('canvas')).toHaveLength(1);
+    expect(sky.dataset.layer).toBe('sky');
+    const pixels = contexts.get(sky)!.putImageData.mock.calls[0][0].data as Uint8ClampedArray;
+    const px = parseFloat(sky.style.width) / sky.width;
+    const size = parseFloat(disc.style.getPropertyValue('--disc-size'));
+    const left = parseFloat(disc.style.getPropertyValue('--disc-x')) - parseFloat(sky.style.left);
+    const top = parseFloat(disc.style.getPropertyValue('--disc-y')) - parseFloat(sky.style.top);
+    let minX = sky.width, maxX = 0, minY = sky.height, maxY = 0;
+    for (let i = 0; i < pixels.length / 4; i++) {
+      if (!pixels[i * 4 + 3]) continue;
+      const x = i % sky.width;
+      const y = Math.floor(i / sky.width);
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    expect((minX + maxX + 1) * px / 2).toBe(left + size / 2);
+    expect((minY + maxY + 1) * px / 2).toBe(top + size / 2);
+    expect(size - (maxX - minX + 1) * px).toBeLessThanOrEqual(2 * px);
+    expect(parseFloat(disc.parentElement!.style.top)).toBe(touch ? -120 : 0);
+    expect(owner.getSnapshot().hours).toBeCloseTo(hour);
+    view.unmount();
+    owner.destroy();
+  });
+
   it('keeps retained Home quiet while Vision owns geometry and rejects a queued Home resize', () => {
     const owner = session();
     const home = root();

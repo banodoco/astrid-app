@@ -926,7 +926,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
               const page = mainRef.current;
               if (!page?.hasAttribute('data-journey-fold') || !(event.target instanceof Element)
                 || !event.target.matches('.astrid-chat-surface')) return;
-              // Only wait for a returning messenger if it actually left the corner.
+              // Only reposition the folded chat once it has fully disappeared.
               if (!atHero && event.propertyName === 'visibility') page.dataset.journeyFold = 'docked';
               if (atHero && event.propertyName === 'scale') page.removeAttribute('data-journey-fold');
             }}
@@ -951,7 +951,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
             )}
             {!editorRevealed && editorLoadStatus !== 'failed' && editorLoadStatus !== 'loading' && (
               <div className="astrid-editor-loading" data-audience={state.audience} role="status">
-                {visualActive && atHero && agentView && <MinkCircle reducedMotion={prefersReducedMotion} />}
                 <span className="astrid-visually-hidden">Loading the shared editor, preview and timeline…</span>
               </div>
             )}

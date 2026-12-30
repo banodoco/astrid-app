@@ -65,6 +65,42 @@ describe('the request wire', () => {
     expect(wire).toHaveAttribute('data-routing');
   });
 
+  it('keeps both work sockets and the chat end attached throughout a desktop fold', async () => {
+    vi.stubGlobal('innerWidth', 1440);
+    const boxes = {
+      'j-cable': new DOMRect(100, 50, 900, 600),
+      'j-runtime': new DOMRect(150, 500, 530, 80),
+      'j-work': new DOMRect(800, 70, 260, 260),
+      'j-chat-frame': new DOMRect(800, 370, 260, 260),
+      'j-chat-heading': new DOMRect(800, 370, 260, 44),
+    };
+    layout(boxes);
+    let next!: FrameRequestCallback;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { next = callback; return 1; });
+    const { container, rerender } = render(scene());
+    const work = container.querySelector('.j-work')!;
+    const move = { transitionProperty: 'translate', playState: 'running' };
+    Object.defineProperty(work, 'getAnimations', { value: () => [move] });
+    const input = container.querySelector('.j-incoming path')!;
+    const output = container.querySelector('.j-outgoing circle:first-of-type')!;
+    rerender(scene({ open: false }));
+    await Promise.resolve();
+    boxes['j-work'].y = 140;
+    boxes['j-chat-heading'] = new DOMRect(900, 460, 160, 46);
+    next(0);
+    expect(input).toHaveAttribute('d', 'M880,410 L880,350');
+    expect(output).toHaveAttribute('cy', '227.8');
+    // Reverse before the launcher has reached its corner. The full
+    // inbox still occupies its original rectangle behind the header.
+    rerender(scene());
+    boxes['j-work'].y = 110;
+    boxes['j-chat-heading'] = new DOMRect(860, 410, 200, 45);
+    move.playState = 'finished';
+    next(16);
+    expect(input).toHaveAttribute('d', 'M860,360 L860,320');
+    expect(output).toHaveAttribute('cy', '197.8');
+  });
+
   it('routes the request up the right edge and returns down the left to the layer name', () => {
     layout({
       'j-cable': new DOMRect(0, 300, 390, 320),

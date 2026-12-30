@@ -2,21 +2,22 @@ import { PHONE_LAUNCHER_SIZE, phoneLauncher } from '../publicAstridPhoneConnecto
 
 // Keep the fold in the editor's unscaled coordinates. A note or an
 // interrupted switch can have moved the card away from its layout box.
-function phoneFold(page: HTMLElement) {
+function phoneFold(page: HTMLElement, dock?: DOMRect) {
   const card = page.querySelector<HTMLElement>('.astrid-chat-surface');
   const assembly = card?.parentElement;
-  const strip = page.querySelector('.astrid-timeline-surface');
-  if (!card?.offsetWidth || !card.offsetHeight || !assembly?.offsetWidth || !strip) return;
+  if (!card?.offsetWidth || !card.offsetHeight || !assembly?.offsetWidth) return;
   const base = assembly.getBoundingClientRect();
   const scale = base.width / assembly.offsetWidth;
-  const edge = strip.getBoundingClientRect();
-  if (!scale || !edge.width || edge.bottom < 0 || edge.bottom > innerHeight) return;
-  const corner = phoneLauncher(edge);
+  const edge = dock ?? page.querySelector('.astrid-timeline-surface')?.getBoundingClientRect();
+  if (!scale || !edge?.width || edge.bottom < 0 || (dock ? dock.top : edge.bottom) > innerHeight) return;
+  const corner = dock ? { x: dock.left + dock.width / 2, y: dock.top + dock.height / 2 } : phoneLauncher(edge);
   const x = (corner.x - base.left) / scale - card.offsetLeft - card.offsetWidth / 2;
   const y = (corner.y - base.top) / scale - card.offsetTop - card.offsetHeight / 2;
-  const size = PHONE_LAUNCHER_SIZE / scale;
+  const width = (dock?.width ?? PHONE_LAUNCHER_SIZE) / scale;
+  const height = (dock?.height ?? PHONE_LAUNCHER_SIZE) / scale;
   card.style.setProperty('--j-fold-to', `${x}px ${y}px`);
-  card.style.setProperty('--j-fold-size', `${size / card.offsetWidth} ${size / card.offsetHeight}`);
+  card.style.setProperty('--j-fold-size', `${width / card.offsetWidth} ${height / card.offsetHeight}`);
+  if (dock) void card.offsetWidth;
   return corner;
 }
 
@@ -34,6 +35,15 @@ function placeWindow(panel: HTMLElement, right: number, bottom: number, width: n
 }
 
 export function refitConversation(page: HTMLElement) {
+  // The hero chat is already folded and hidden. Place it directly under
+  // the live button (or open thread) before the editor starts moving back.
+  // Mid-fold reversals must instead continue from the current frame.
+  if (innerWidth <= 640 && page.dataset.journeyFold === 'docked') {
+    const dock = page.querySelector('.j-messenger[data-visible="true"]');
+    const target = dock?.querySelector(dock.getAttribute('data-open') === 'true' ? '.j-chat-frame' : '.j-chat-avatar');
+    if (target) phoneFold(page, target.getBoundingClientRect());
+    return;
+  }
   const home = windowHomes.get(page);
   if (!home || !page.hasAttribute('data-journey-window')) return;
   const panel = page.querySelector<HTMLElement>('.j-messenger');

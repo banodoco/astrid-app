@@ -21,6 +21,22 @@
   image-rendering: pixelated;
   will-change: transform;
 }
+/* Only the sun or moon travels to Vision. Its full pixel grid stays
+   registered with the clouds and stars, including the phone's bleed. */
+.astrid-sky-disc {
+  position: absolute;
+  inset: 0;
+}
+.astrid-public-site[data-journey="5"] .astrid-sky-disc {
+  inset: var(--disc-y, 0px) auto auto var(--disc-x, 0px);
+  width: var(--disc-size, 100%);
+  height: var(--disc-size, 100%);
+  overflow: clip;
+}
+.astrid-public-site[data-journey="5"] .astrid-sky-disc canvas {
+  margin-left: calc(-1 * var(--disc-x, 0px));
+  margin-top: calc(-1 * var(--disc-y, 0px));
+}
 .astrid-public-site .astrid-landing-grid { position: relative; z-index: 1; }
 
 /* With the sky on, the stage frame turns slightly see-through so the sun or moon is a hint behind it;

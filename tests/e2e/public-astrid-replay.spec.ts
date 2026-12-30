@@ -8,7 +8,10 @@ test.use({ timezoneId: 'UTC', deviceScaleFactor: 1 });
 const mink = (page: Page) => page.getByRole('button', { name: 'Watch a day go by' })
   .and(page.locator('button:not([inert] *)'));
 async function move(page: Page, id: string, section: number) {
-  await page.locator('#' + id).evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
+  await page.locator('#' + id).evaluate(node => {
+    if (node.closest('[data-chapter-deck]')) location.hash = node.id;
+    else node.scrollIntoView({ behavior: 'instant' });
+  });
   await expect(page.locator('.astrid-public-site')).toHaveAttribute('data-journey', String(section));
 }
 
@@ -53,7 +56,7 @@ test('the mink plays the day in place through a chapter change and from the clos
   await expect(page.locator('.astrid-brand-mink-button')).toHaveAttribute('data-pose', 'profile');
 });
 
-test('the closing social links match the hero and clear the actions and the mink', async ({ page, isMobile }) => {
+test('the closing social links match the hero and clear the actions without a footer mascot', async ({ page, isMobile }) => {
   const sizes = isMobile ? [[390, 844], [320, 568], [844, 390], [744, 1133], [1366, 1024]] :
     [[1728, 975], [1100, 580], [1440, 820]];
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -70,7 +73,7 @@ test('the closing social links match the hero and clear the actions and the mink
       const box = row.getBoundingClientRect();
       return Math.abs(box.left + box.width / 2 - innerWidth / 2) < 1 &&
         box.top > panel.querySelector('.j-finale-actions')!.getBoundingClientRect().bottom &&
-        box.right < panel.querySelector('.j-lookup')!.getBoundingClientRect().left &&
+        !panel.querySelector('.j-lookup, .j-star') &&
         box.bottom <= innerHeight && Array.from(row.querySelectorAll('a')).every(node => {
           const r = node.getBoundingClientRect();
           return r.width >= 44 && r.height >= 44 && node.contains(document.elementFromPoint(r.x + 22, r.y + 22));

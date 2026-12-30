@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { isStackedLayout } from '../publicAstridLayout';
 import { layerShift, layerTargets } from './useJourneyParallax';
 import './LayerSignal.css';
 
@@ -58,10 +59,13 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
       const p = plate.getBoundingClientRect();
       const out = card.getBoundingClientRect();
       const open = chat.dataset.open === 'true';
-      const frame = (open ? inbox : launcher).getBoundingClientRect();
       if (!origin.width || !p.width || !out.width) return;
 
       const above = out.bottom <= origin.top;
+      // The desktop header follows the visible top of the conversation
+      // throughout both folds. The full frame stays in place behind it.
+      const stacked = isStackedLayout();
+      const frame = (open && stacked ? inbox : launcher).getBoundingClientRect();
       // The loop changes the label gutter. Apply that layout before
       // measuring the socket, including the very first frame on WebKit.
       svg.toggleAttribute('data-loop', above);
@@ -88,7 +92,7 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
       const inputY = above ? workY : out.bottom - origin.top;
       const inputX = above
         ? align(out.right) - origin.left
-        : open
+        : open && stacked
           ? workX + out.width / 2
           : Math.max(workX + 22, Math.min(workX + out.width - 22, sourceX));
       const clear = sourceY > inputY && (!above || !open) && !chat.querySelector('[data-reading-history]');
@@ -146,6 +150,11 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
         frame = requestAnimationFrame(() => {
           frame = 0;
           draw();
+          // Translation never fires ResizeObserver. Follow the two sockets
+          // only while the desktop work card is travelling with chat.
+          if (card.getAnimations?.().some(move =>
+            'transitionProperty' in move && move.transitionProperty === 'translate' && move.playState === 'running'
+          )) request();
         });
     };
     draw();
@@ -176,7 +185,7 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
   return (
     <svg
       className="j-cable"
-      data-direct={quick}
+      data-direct={quick && !leaving}
       data-arriving={(quick && entering) || undefined}
       data-routing={routing || undefined}
       aria-hidden="true"

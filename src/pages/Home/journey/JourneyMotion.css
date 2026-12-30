@@ -1,9 +1,4 @@
 /* The journey uses the hero easing curves. Reduced motion is handled last. */
-@keyframes j-wink {
-  from {
-    opacity: 1;
-  }
-}
 @keyframes j-rise {
   from {
     opacity: 0;

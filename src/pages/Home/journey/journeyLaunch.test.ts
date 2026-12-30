@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { locateConversation } from './journeyLaunch';
+import { locateConversation, refitConversation } from './journeyLaunch';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -59,6 +59,25 @@ it('clears a stale agent fold when the user has minimized to App', () => {
   page.dataset.audience = 'app';
   locateConversation(page);
   expect(page.hasAttribute('data-journey-fold')).toBe(false);
+});
+
+it.each([false, true])('returns the folded chat directly from the current phone dock (open: %s)', (open) => {
+  const { page, card, panel } = opening();
+  page.dataset.journeyFold = 'docked';
+  panel.dataset.visible = 'true';
+  panel.dataset.open = String(open);
+  const source = document.createElement('span');
+  source.className = open ? 'j-chat-frame' : 'j-chat-avatar';
+  const rect = open ? new DOMRect(30, 170, 340, 420) : new DOMRect(319, 525, 48, 48);
+  source.getBoundingClientRect = () => rect;
+  panel.append(source);
+  refitConversation(page);
+  const [dx, dy] = card.style.getPropertyValue('--j-fold-to').split(' ').map(parseFloat);
+  const [sx, sy] = card.style.getPropertyValue('--j-fold-size').split(' ').map(Number);
+  expect(30 + (210 + dx) * 0.8).toBeCloseTo(rect.left + rect.width / 2);
+  expect(200 + (175 + dy) * 0.8).toBeCloseTo(rect.top + rect.height / 2);
+  expect(420 * 0.8 * sx).toBeCloseTo(rect.width);
+  expect(350 * 0.8 * sy).toBeCloseTo(rect.height);
 });
 
 it.each([820, 1180, 1440])('carries the full projected chat from the editor at %ipx', (width) => {

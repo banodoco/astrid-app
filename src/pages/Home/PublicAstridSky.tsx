@@ -8,7 +8,7 @@ import {
   SCROLL_DEPTH,
   type PublicAstridSkySession,
 } from './publicAstridSkySession';
-import { createJourneyRaster } from './journey/journeyRaster';
+import { createJourneyRaster, type RasterRequest } from './journey/journeyRaster';
 import { createJourneySkyGlide, journeySkyFrame, journeySkyOpacity } from './journey/journeySky';
 import './PublicAstridSky.css';
 import { PUBLIC_ASTRID_SKY_LAYERS as SKY_LAYERS, type PublicAstridSkyLayer as SkyLayer } from './publicAstridSkyRenderer';
@@ -105,6 +105,7 @@ interface SkySceneGeometry {
 export function PublicAstridSky({ session, active = true, offloadRaster = false, geometryRoot, geometryOwner = 'sky', quietBehind, quietAfterScroll }: PublicAstridSkyProps) {
   const canvasRefs = useRef<Record<SkyLayer, HTMLCanvasElement | null>>({ sky: null, stars: null, far: null, near: null });
   const skyRef = useRef<HTMLDivElement>(null);
+  const discRef = useRef<HTMLDivElement>(null);
   const sceneFrame = useRef<{ width: number; height: number; orientation: number; touch: boolean } | null>(null);
   const { settings } = useSkyControls(session, active);
   useSkyGeometry(session, settings.enabled && active, geometryRoot, quietBehind, geometryOwner, quietAfterScroll);
@@ -119,16 +120,29 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     const glide = createJourneySkyGlide();
     let focus = 0;
     let displayed: ReturnType<typeof journeySkyOpacity> | undefined;
-    function publishTone(darkness: number) {
+    function publishFrame(input: RasterRequest['input']) {
       if (geometryOwner !== 'home' || !skyRef.current) return;
-      const tone = journeySkyOpacity(darkness, focus);
+      // Use the frame that actually reached the canvas. A worker can
+      // still be finishing a scroll or replay when navigation starts.
+      const disc = discRef.current;
+      if (disc && input.centre && input.size) {
+        const { columns, rows, centre, reveal = 1 } = input;
+        const radius = Math.ceil(input.size * rows);
+        const x = Math.round(centre.x * columns) - radius;
+        const y = Math.round((centre.y + (1 - reveal) * 0.22) * rows) - radius;
+        const pixel = PUBLIC_ASTRID_SKY_PIXEL;
+        disc.style.setProperty('--disc-x', x * pixel - PARALLAX_MARGIN + 'px');
+        disc.style.setProperty('--disc-y', y * pixel - PARALLAX_MARGIN + 'px');
+        disc.style.setProperty('--disc-size', 2 * radius * pixel + 'px');
+      }
+      const tone = journeySkyOpacity(input.state.night, focus);
       if (tone.onLight !== displayed?.onLight)
         skyRef.current.style.setProperty('--j-sky-on-light', String(tone.onLight));
       if (tone.onDark !== displayed?.onDark)
         skyRef.current.style.setProperty('--j-sky-on-dark', String(tone.onDark));
       displayed = tone;
     }
-    const background = offloadRaster ? createJourneyRaster(session.renderer, canvasRefs.current, publishTone) : null;
+    const background = offloadRaster ? createJourneyRaster(session.renderer, canvasRefs.current, publishFrame) : null;
     let alive = true;
     let frame = 0;
     let rasterDirty = true;
@@ -184,14 +198,14 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     // Recheck it on first paint after mount, then keep animation off layout.
     let viewport: SkySceneGeometry | undefined;
     const resize = () => { viewport = undefined; invalidate(); };
-    function paint(now: number) {
+    function paint(now: number, returning = false) {
       if (!alive) return;
       frame = 0;
       // Read: no DOM writes until all scene, viewport and geometry inputs have been captured.
       const snapshot = session.getSnapshot();
       if (!snapshot.visible || !snapshot.settings.enabled) return;
       const settings = snapshot.settings;
-      const next = glide.sample(snapshot.journeyFocus, now, geometryOwner !== 'home' || snapshot.reducedMotion);
+      const next = glide.sample(returning ? 1 : snapshot.journeyFocus, now, geometryOwner !== 'home' || snapshot.reducedMotion);
       if (glide.moving) schedule();
       if (next !== focus) {
         focus = next;
@@ -223,10 +237,10 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
           quiet: quiet ?? undefined,
           preserveMoonDetail: focus > 0,
         };
-        if (background) background.paint(input);
+        if (background && !returning) background.paint(input);
         else {
           session.renderer.paint(input, canvasRefs.current);
-          publishTone(input.state.night);
+          publishFrame(input);
           // Keep the moon the size the viewport alone would give, without bleed.
           const moonSize = settings.size[settings.path] * (viewRows / rows);
           const nextMoonKey = [rows, snapshot.phase, moonSize, settings.moonScale].join('|');
@@ -244,8 +258,17 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
       for (const layer of SKY_LAYERS) {
         const canvas = canvasRefs.current[layer];
         if (!canvas) continue;
-        const transform = `translate3d(${snapshot.parallaxX * PARALLAX_DEPTH[layer]}px, ${snapshot.parallaxY * SCROLL_DEPTH[layer]}px, 0)`;
-        if (canvas.style.transform !== transform) canvas.style.transform = transform;
+        const x = snapshot.parallaxX * PARALLAX_DEPTH[layer];
+        const y = snapshot.parallaxY * SCROLL_DEPTH[layer];
+        // The disc and its capture box ride the same parallax. Keep the
+        // transform available for the live transition on touch devices.
+        if (layer === 'sky' && discRef.current) {
+          const translation = `${x}px ${y}px`;
+          if (discRef.current.style.translate !== translation) discRef.current.style.translate = translation;
+        } else {
+          const transform = `translate3d(${x}px, ${y}px, 0)`;
+          if (canvas.style.transform !== transform) canvas.style.transform = transform;
+        }
       }
     }
     const cleanups = [session.subscribeRaster(invalidate), session.subscribeGeometry(invalidate), session.subscribeParallax(schedule)];
@@ -254,7 +277,11 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     // Size the layers now: the geometry is already known, and a starved first frame
     // must not leave the sky undimensioned.
     applyLayerSize(measureScene());
-    schedule();
+    // Home remounts this sky on return. Supply the closing disc before
+    // the browser takes its snapshot, ahead of the first worker reply.
+    if (discRef.current && skyRef.current?.parentElement?.dataset.journey === '5') {
+      paint(performance.now(), true);
+    } else schedule();
     return () => {
       alive = false;
       background?.dispose();
@@ -281,7 +308,9 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
   );
   return (
     <div ref={skyRef} className="astrid-sky" aria-hidden="true">
-      {SKY_LAYERS.map(renderLayer)}
+      {SKY_LAYERS.map((layer) => layer === 'sky' && geometryOwner === 'home'
+        ? <div key={layer} className="astrid-sky-disc" ref={discRef}>{renderLayer(layer)}</div>
+        : renderLayer(layer))}
     </div>
   );
 }

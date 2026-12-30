@@ -259,7 +259,7 @@ test('the phone request opens the example it names even on a return visit', asyn
   await expect(page.locator('#example-0')).toHaveAttribute('aria-selected', 'true');
   await expect(root).toHaveAttribute('data-journey-playing', 'true');
   await go(page, 'edit', 3);
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await go(page, 'tour-start', 1);
   await expect(send).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const count = await page.evaluate(() => history.length);
@@ -273,8 +273,7 @@ test('the phone request opens the example it names even on a return visit', asyn
   expect(await title.evaluate((el) => el.getAnimations().map((anim) => anim.playState))).not.toContain(
     'running',
   );
-  // A swipe to the top left the earlier fragment in the address bar.
-  // Back should return to this use of the prompt.
+  // Back should return to this visit to the opening prompt.
   await expect.poll(() => page.evaluate(() => history.length)).toBe(count + 1);
   await page.goBack();
   await expect(root).toHaveAttribute('data-journey', '1');
@@ -729,12 +728,14 @@ test('returning from scrolled Vision reveals Home without mixing the two pages o
   }
 });
 
-test('the closing star travels to the Vision globe and back to the same keyboard link', async ({ page }) => {
+test('the closing sky disc travels to the Vision globe and back to the same keyboard link', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.route('**/vision.json', (route) => route.fulfill({ json: visionFixture() }));
   await page.goto('/home#vision');
   const read = page.getByRole('link', { name: 'Read the full vision' });
-  await expect(page.locator('#vision[data-peak] .j-star')).toHaveCSS('opacity', '1', { timeout: 60000 });
+  await expect(page.locator('#vision[data-peak]')).toBeInViewport({ timeout: 60000 });
+  await expect(page.locator('.astrid-sky-disc')).toHaveCSS('--disc-size', /[1-9]\d+px/);
+  await expect(page.locator('#vision .j-lookup, #vision .j-star')).toHaveCount(0);
   const html = page.locator('html');
   const supported = await page.evaluate(() => {
     if (!document.startViewTransition) return false;
@@ -743,11 +744,11 @@ test('the closing star travels to the Vision globe and back to the same keyboard
       const root = document.documentElement;
       const entering = root.dataset.astridPageTransition === 'vision';
       const name = (selector: string) => getComputedStyle(document.querySelector(selector)!).viewTransitionName;
-      const from = name(entering ? '.j-star' : '.planet-stage');
+      const from = name(entering ? '.astrid-sky-disc' : '.planet-stage');
       const transition = start(update);
       void transition.ready.then(
         () => {
-          const to = name(entering ? '.planet-stage' : '.j-star');
+          const to = name(entering ? '.planet-stage' : '.astrid-sky-disc');
           root.dataset[entering ? 'worldIn' : 'worldOut'] = [from, to].join('/');
         },
         () => {},
@@ -1070,6 +1071,7 @@ test('each lake shot leaves Gallery before exposing its own editable cell', asyn
     };
     const paths = Array.from(document.querySelectorAll('.j-proof'), proof => [center(proof)]);
     const errors: string[] = [];
+    let featured: Element | null = null;
     const start = performance.now();
     document.querySelector<HTMLElement>('.j-page-links a:last-of-type')!.click();
     // Inspect the same paint on both surfaces. A separate Playwright call for
@@ -1081,6 +1083,16 @@ test('each lake shot leaves Gallery before exposing its own editable cell', asyn
       // the identity of the visible poster, even after the tray unmounts.
       const carrier = document.querySelector('.j-source-prints[data-ready]');
       if (!carrier && !seen.size) continue;
+      if (carrier) {
+        // A hidden frame can still paint over the monitor if a departing
+        // image overrides its visibility. Check the actual posters too.
+        featured ??= document.querySelector('.j-shot[data-featured="true"]');
+        const visible = [...document.querySelectorAll('.j-shot .j-image > img:first-child')]
+          .filter(image => getComputedStyle(image).visibility === 'visible');
+        if (visible.length !== 1 || visible[0].closest('.j-shot') !== featured) {
+          errors.push('The enlarged image changed during the transfer');
+        }
+      }
       for (const [i, cell] of cells.entries()) {
         const n = String(i + 1);
         const print = carrier?.querySelector('[data-print="' + n + '"]');
@@ -2062,7 +2074,7 @@ test('a shallow desktop can reach the hero actions and see the entire edit', asy
   await expect(page.locator('.j-caption')).toBeInViewport({ ratio: 0.99 });
   await expect(page.locator('.j-rhythm')).toBeInViewport({ ratio: 0.99 });
   await go(page, 'vision', 5);
-  await expect(page.locator('.j-lookup')).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator('.j-finale-social')).toBeInViewport({ ratio: 0.99 });
   await page.evaluate((y) => scrollTo(0, y), end);
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expectGridAtWindowBottom(page);

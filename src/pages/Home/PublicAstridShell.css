@@ -2564,21 +2564,19 @@
   .astrid-public-site .astrid-callout-connectors .astrid-callout-dot-end[data-tip] { transition: none; }
 }
 
-/* Make room for the conversation. The panels compress around its centre,
-   keeping the editor's measured layout intact for a mid-switch swipe.
-   Release Play with the launcher at the end of the reversible fold. */
+/* Tuck the upper panels behind the conversation. The timeline anchors
+   both the fold and the launcher, so its corner must stay put. */
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site[data-journey="1"][data-audience]
-    .astrid-surface:is(.astrid-player-surface, .astrid-timeline-surface, .astrid-inspector-surface) {
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
     --astrid-fold-ease: 340ms cubic-bezier(.35, .02, .17, 1);
     transition: transform var(--astrid-fold-ease), opacity var(--astrid-fold-ease);
   }
   .astrid-public-site[data-journey="1"][data-phone-fold]
-    .astrid-surface:is(.astrid-player-surface, .astrid-timeline-surface, .astrid-inspector-surface) {
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
     transform: translateY(var(--astrid-tuck, 0px)) scale(.955);
   }
   .astrid-inspector-surface { --astrid-tuck: clamp(4px, 1.55vw, 11px); }
-  .astrid-timeline-surface { --astrid-tuck: clamp(-13px, -1.9vw, -6px); }
 }
 
 /* The phone shell stays in the same coordinate system as the real editor.

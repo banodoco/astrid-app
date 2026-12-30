@@ -30,11 +30,6 @@
   .j-finale p {
     margin: 14px auto 8px;
   }
-  .j-lookup {
-    height: 18svh;
-    width: auto;
-    aspect-ratio: 94/154;
-  }
 }
 /* The Audio analysis socket needs one unbroken line on the plate. */
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (max-height: 440px) {
@@ -204,10 +199,6 @@
     text-wrap: balance;
     margin-block: clamp(16px, 3svh, 28px) 14px;
   }
-  .j-lookup {
-    width: 65px;
-    height: 106px;
-  }
   .j-finale a {
     scroll-margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
@@ -295,10 +286,6 @@
   .j-finale p {
     margin: 14px auto 4px;
   }
-  .j-lookup {
-    width: 42px;
-    height: 69px;
-  }
 }
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (max-height: 319px) {
   .j-finale {
@@ -306,10 +293,6 @@
   }
   .j-finale p {
     margin: 6px auto 0;
-  }
-  .j-lookup {
-    height: 54px;
-    width: 33px;
   }
 }
 /* Leave room for the lake images in landscape. */

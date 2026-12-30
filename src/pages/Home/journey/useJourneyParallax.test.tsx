@@ -33,7 +33,6 @@ function Scene({ section, reduced = false, paused = false, settled = true, activ
         </div>
       </div>
       <aside className="j-messenger" />
-      <div className="j-star"><span className="j-star-light" /></div>
     </main>
   );
 }
@@ -117,16 +116,18 @@ it('keeps the active socket registered even when switching layers mid-hover with
   expect(node('.astrid-player-surface').style.translate).toBe('');
 });
 
-it('leaves the star’s transition anchor alone and cancels work on pause', () => {
-  const page = render(<Scene section={5} settled={false} />);
+it('clears the camera on pause and leaves the finale to the sky’s own parallax', () => {
+  const page = render(<Scene section={GENERATE} />);
   point(1400, 0);
   settle();
-  expect(node('.j-star-light').style.transform).toContain('rotate(9deg)');
-  expect(node('.j-star').style.transform).toBe('');
+  expect(node('.j-lakes').style.transform).toContain('rotateY(');
   point(0, 0);
-  page.rerender(<Scene section={5} paused />);
+  page.rerender(<Scene section={GENERATE} paused />);
   expect(vi.getTimerCount()).toBe(0);
-  expect(node('.j-star-light').style.transform).toBe('');
+  expect(node('.j-lakes').style.transform).toBe('');
+  page.rerender(<Scene section={5} />);
+  point(1400, 0);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('ignores the hero, transitions, touch, stylus, reduced motion and inactive scenes', () => {

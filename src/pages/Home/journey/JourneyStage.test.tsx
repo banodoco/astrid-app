@@ -329,24 +329,27 @@ describe('changing illustrations', () => {
       expect(current()?.querySelector('.j-reply-words')).toBeNull();
     });
 
-    it('turns the minimized mink back only on a live result, even if playback ends before the print', () => {
+    it('keeps the right-facing profile when typing ends and a reply arrives', () => {
       const scene = (step: number, paused = false, reduced = false) => (
         <JourneyStory director={frame(GENERATE, { step, playing: false, paused, reduced })} />
       );
       const { getByRole, container, rerender } = render(scene(6));
       const avatar = container.querySelector('.j-chat-avatar');
+      const profile = avatar?.querySelector('img');
       const header = getByRole('button', { name: 'Open conversation' });
       expect(avatar?.querySelector('.j-pulse')).toBeInTheDocument();
-      expect(avatar).not.toHaveAttribute('data-received');
+      expect(profile).toHaveAttribute('src', '/astrid-mink-provisional.webp');
       rerender(scene(6, true));
       expect(avatar?.closest('.j-inbox')).toHaveAttribute('data-paused');
       rerender(scene(7));
       expect(avatar?.querySelector('.j-pulse')).toBeNull();
-      expect(avatar).toHaveAttribute('data-received');
+      expect(avatar?.querySelector('img')).toBe(profile);
+      expect(profile).toHaveAttribute('src', '/astrid-mink-provisional.webp');
       expect(header).toHaveAttribute('aria-description', '2 unread messages');
       fireEvent.click(header);
+      expect(avatar?.querySelector('img')).toBe(profile);
       fireEvent.click(header);
-      expect(avatar).not.toHaveAttribute('data-received');
+      expect(avatar?.querySelector('img')).toBe(profile);
       expect(header).not.toHaveAttribute('aria-description');
       rerender(scene(6, false, true));
       expect(avatar?.querySelector('.j-pulse')).toBeNull();
@@ -640,11 +643,11 @@ describe('changing illustrations', () => {
       advance(479);
       expect(thread).toHaveTextContent('Editing');
       expect(note).not.toHaveTextContent('0.5×');
-      expect(avatar).not.toHaveAttribute('data-received');
+      expect(avatar?.querySelector('img')).toHaveAttribute('src', '/astrid-mink-provisional.webp');
       advance(1);
       expect(thread).toHaveTextContent('Each 4s shot now lasts 8s.');
       expect(note).toHaveTextContent('0.5×');
-      expect(avatar).not.toHaveAttribute('data-received');
+      expect(avatar?.querySelector('img')).toHaveAttribute('src', '/astrid-mink-provisional.webp');
       expect(avatar?.querySelector('.j-pulse')).toBeNull();
     });
 
@@ -653,7 +656,7 @@ describe('changing illustrations', () => {
       const { container } = render(editScene(3, { settled: false, reduced: true }));
       expect(container.querySelector('.j-caption .j-pocket')).toHaveTextContent('Beat-sync · 7 / 11 / 15 s');
       expect(container.querySelector('.j-thread')).toHaveTextContent('I cut at 7, 11 and 15s');
-      expect(container.querySelector('.j-chat-avatar')).not.toHaveAttribute('data-received');
+      expect(container.querySelector('.j-chat-avatar img')).toHaveAttribute('src', '/astrid-mink-provisional.webp');
     });
 
     it('holds a half-closed example on pause without building the hidden world', () => {
@@ -1192,6 +1195,37 @@ describe('lake playback', () => {
     vi.unstubAllGlobals();
   });
 
+  function finishExposure(container: HTMLElement, animationName = 'j-denoise') {
+    // React listens for the prefixed event in jsdom without AnimationEvent.
+    const type = 'AnimationEvent' in window ? 'animationend' : 'webkitAnimationEnd';
+    const event = new Event(type, { bubbles: true });
+    fireEvent(container.querySelector('.j-grain')!, Object.assign(event, { animationName }));
+  }
+
+  it.each([1, 3])('holds shot %i through an early departure and resumes on reversal', (shot) => {
+    vi.useFakeTimers();
+    const generate = <JourneyStage director={frame(GENERATE, { settled: true })} />;
+    const edit = <JourneyStage director={frame(EDIT)} />;
+    const { container, rerender } = render(generate);
+    const featured = () => container.querySelector('.j-shot[data-featured=true]');
+    for (let i = 1; i < shot; i++) finishExposure(container);
+    const selected = featured();
+    expect(selected).toHaveAttribute('data-shot', String(shot));
+    rerender(edit);
+    expect(container.querySelectorAll('.j-source-prints i')).toHaveLength(5);
+    // A queued completion can arrive after the outgoing tray has paused.
+    finishExposure(container);
+    act(() => vi.advanceTimersByTime(350));
+    expect(featured()).toBe(selected);
+    rerender(generate);
+    expect(featured()).toBe(selected);
+    finishExposure(container);
+    expect(featured()).toHaveAttribute('data-shot', String(shot + 1));
+    rerender(edit);
+    finishExposure(container);
+    expect(featured()).toHaveAttribute('data-shot', String(shot + 1));
+  });
+
   it('counts completed denoises once, then adds each animated clip to the same Gallery', () => {
     const scene = (step: number, take = 0) => <JourneyStage director={frame(GENERATE, { step, take })} />;
     const { container, rerender } = render(scene(0));
@@ -1199,12 +1233,6 @@ describe('lake playback', () => {
     const counter = container.querySelector('.j-render-count');
     const sampler = container.querySelector('.j-render-step');
     const grain = () => container.querySelectorAll('.j-grain');
-    const finish = (animationName: string) => {
-      // React listens for the prefixed event in jsdom without AnimationEvent.
-      const type = 'AnimationEvent' in window ? 'animationend' : 'webkitAnimationEnd';
-      const event = new Event(type, { bubbles: true });
-      fireEvent(grain()[0], Object.assign(event, { animationName }));
-    };
     expect(container.querySelector('.j-render-status')).toHaveTextContent('Ideogram');
     expect(container.querySelector('.j-lakes')).toHaveAttribute('data-generating', 'true');
     expect(sampler).toHaveTextContent(/Step.*30/);
@@ -1212,10 +1240,10 @@ describe('lake playback', () => {
     expect(grain()).toHaveLength(5);
     expect(container.querySelector('[data-shot="1"] .j-empty-frame')).toBeNull();
     expect(container.querySelectorAll('.j-shot:has(.j-empty-frame)')).toHaveLength(4);
-    finish('j-grain-shift');
+    finishExposure(container, 'j-grain-shift');
     expect(counter).toHaveTextContent('0/10');
     for (let i = 1; i <= 5; i++) {
-      finish('j-denoise');
+      finishExposure(container);
       expect(track).toHaveAttribute('aria-valuenow', String(i));
       expect(counter).toHaveTextContent(i + '/10');
       // Reuse the readout as each successive frame is developed.

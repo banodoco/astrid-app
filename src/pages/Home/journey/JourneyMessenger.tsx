@@ -448,25 +448,11 @@ function useConversationScroll(
   return { reader, flow, onScroll, reading, hold, release };
 }
 
-// The edit cursor already shows Astrid at work. Keep the profile still
-// through its results and let the dots stop when each reply arrives.
-function ChatAvatar({ turn }: { turn?: Message }) {
-  const avatar = useRef<HTMLSpanElement>(null);
-  const watching = useRef<string>();
-  useLayoutEffect(() => {
-    const node = avatar.current;
-    const before = watching.current;
-    watching.current = turn?.pending ? turn.request : undefined;
-    if (!node || !turn || turn.chapter === EDIT || turn.pending || before !== turn.request) return;
-    node.dataset.received = '';
-    return () => {
-      delete node.dataset.received;
-    };
-  }, [turn]);
+function ChatAvatar({ typing }: { typing: boolean }) {
   return (
-    <span ref={avatar} className="j-chat-avatar" data-working={!!turn?.pending || undefined}>
+    <span className="j-chat-avatar" data-working={typing || undefined}>
       <img src="/astrid-mink-provisional.webp" alt="" />
-      {turn?.pending && <TypingDots />}
+      {typing && <TypingDots />}
     </span>
   );
 }
@@ -622,7 +608,7 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
                     choose(true);
                   }}
                 >
-                  <ChatAvatar turn={watching} />
+                  <ChatAvatar typing={!!watching?.pending} />
                   <strong>Astrid</strong>
                   <ChevronDown size={18} aria-hidden="true" />
                 </button>

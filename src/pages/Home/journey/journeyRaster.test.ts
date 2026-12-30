@@ -52,7 +52,7 @@ function setup() {
   const renderer = createPublicAstridSkyRenderer();
   const fallback = vi.spyOn(renderer, 'paint').mockReturnValue({ layers: [], allocations: 0, resizes: 0 });
   const publishTone = vi.fn();
-  const raster = createJourneyRaster(renderer, canvases, publishTone)!;
+  const raster = createJourneyRaster(renderer, canvases, (current) => publishTone(current.state.night))!;
   return { worker, raster, fallback, put, canvases, publishTone };
 }
 

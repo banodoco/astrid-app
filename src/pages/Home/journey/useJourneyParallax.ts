@@ -53,13 +53,6 @@ function stackMotion(showcase: HTMLElement) {
 function camera(stage: HTMLElement, section: Director['section']) {
   const showcase = stage.closest<HTMLElement>('.astrid-showcase');
   if (!showcase) return;
-  if (section === 5) {
-    const star = showcase.closest('.astrid-public-site')?.querySelector<HTMLElement>('.j-star-light');
-    if (!star) return;
-    return (x: number, y: number) => {
-      star.style.transform = x || y ? `translate(${x * 10}px,${y * 7}px) rotate(${x * 9}deg)` : '';
-    };
-  }
   if (section === EXTEND) return stackMotion(showcase);
 
   // The cut cursor, beat flags, caption and film share a single plane.
@@ -88,7 +81,7 @@ export function useJourneyParallax(
   >,
 ) {
   useLayoutEffect(() => {
-    if (!active || paused || reduced || section === 1 || (section !== 5 && !settled)) return;
+    if (!active || paused || reduced || section === 1 || section === 5 || !settled) return;
     const host = stage.current;
     const page = host?.closest<HTMLElement>('.astrid-public-site');
     if (!host || !page) return;

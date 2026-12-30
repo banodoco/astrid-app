@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { isStackedLayout } from './publicAstridLayout';
 import { flushSync } from 'react-dom';
-import { finishPublicTransition, needsLiveControls, type roomTransition } from './publicAstridTransition';
+import { finishPublicTransition, needsLiveControls, prepareLiveWorld, type roomTransition } from './publicAstridTransition';
 import type { PublicAstridEnvironment } from './publicAstridLifecycle';
 import type { PublicAstridExperience } from './publicAstridMotion';
 
@@ -84,6 +84,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
   const environmentRef = useRef(environment);
   environmentRef.current = environment;
   const operationRef = useRef(0);
+  const world = useRef<Animation>();
   const mountedRef = useRef(true);
   const pendingRef = useRef<{ id: number; commit: () => void; transition?: PublicViewTransition; committed: boolean } | null>(null);
   const markerOwnerRef = useRef<number | null>(null);
@@ -106,6 +107,8 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
 
   const invalidate = useCallback(() => {
     operationRef.current += 1;
+    world.current?.cancel();
+    world.current = undefined;
     const pending = pendingRef.current;
     pendingRef.current = null;
     if (pending) {
@@ -122,8 +125,14 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
     // Keep the entire destination live on touch. A snapshot receives the
     // press on <html>, then can disappear before release. The portal, sky
     // and real links can all stay in place during the CSS entrance.
-    if (!page || !inputs.visible || inputs.reducedMotion || !doc.startViewTransition || needsLiveControls()) {
+    if (!page || !inputs.visible || inputs.reducedMotion) {
       flushSync(commit);
+      return;
+    }
+    if (!doc.startViewTransition || needsLiveControls()) {
+      const travel = presentation === 'finale' ? prepareLiveWorld(page === 'vision') : undefined;
+      flushSync(commit);
+      world.current = travel?.();
       return;
     }
     const id = operationRef.current;
@@ -181,6 +190,7 @@ export function usePublicAstridNavigation(environment: PublicAstridEnvironment) 
 
   useEffect(() => {
     if (environment.visible && !environment.reducedMotion) return;
+    world.current?.cancel();
     const pending = pendingRef.current;
     if (!pending) return;
     invalidate();

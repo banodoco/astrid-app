@@ -69,13 +69,13 @@
   outline: 2px solid var(--j-orange);
   outline-offset: -2px;
 }
-/* Keep the selected tab accessible throughout the request. Its lamp
-   and the edge of the matching plate turn on when the signal lands. */
-.j-stack[data-withdraw='false']:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span {
+/* Highlight the requested layer on a tap, or the delivered layer
+   during playback. Only the wire controls the result itself. */
+.j-stack[data-highlight] .j-layer-button[aria-selected='true'] span {
   color: var(--j-accent);
   font-weight: 650;
 }
-.j-stack[data-withdraw='false']:has(.j-cable:not([data-routing])) .j-layer-button[aria-selected='true'] span::after {
+.j-stack[data-highlight] .j-layer-button[aria-selected='true'] span::after {
   box-shadow: 0 0 0 4px #ff7a2e44;
   background: var(--j-orange);
 }
@@ -84,8 +84,8 @@
     box-shadow: 0 0 0 5px #ff7a2e44;
   }
 }
-.j-stack[data-layer='0']:has(.j-cable:not([data-routing])) .j-runtime,
-.j-stack[data-layer='1']:has(.j-cable:not([data-routing])) .j-agent {
+.j-stack[data-highlight='0'] .j-runtime,
+.j-stack[data-highlight='1'] .j-agent {
   outline: 2px solid var(--j-orange);
 }
 .j-stack[data-layer] .j-work {
@@ -421,9 +421,9 @@
     background-color: var(--astrid-panel);
   }
 }
-.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='4'] .j-cable:not([data-routing]))
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-highlight='4'])
   .astrid-player-surface,
-.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='2'] .j-cable:not([data-routing]))
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-highlight='2'])
   .astrid-timeline-surface {
   outline: 3px solid var(--j-orange);
 }
@@ -464,6 +464,14 @@
     inset: 4% -15.74% auto auto;
     width: max(231px, 37.27%);
     height: var(--j-envelope);
+    @media (prefers-reduced-motion: no-preference) {
+      transition: translate 380ms var(--j-ease);
+    }
+  }
+  /* The top of the open pair is 4% down the stage. Bring just the
+     example to the centre of the stack as chat folds into its corner. */
+  .j-track:has(.j-messenger[data-open='false']) .j-stack .j-work {
+    translate: 0 calc(var(--j-scene) * 0.46 - 50%);
   }
   .j-stage :is(.j-lakes, .j-rhythm) {
     inset: calc(var(--j-panel-top) * 100%) 1% auto;

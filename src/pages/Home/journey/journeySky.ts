@@ -14,11 +14,49 @@ export function journeySkyOpacity(darkness: number, focus = 0) {
   };
 }
 
+// The longest travel on a laptop stays within one 6px art pixel per step.
+const focusSteps = 384;
+
 export function setJourneySky(session: PublicAstridSkySession, focus: number) {
-  // Keep the longest travel on a laptop within one 6px art pixel per
-  // step. The session skips a duplicate, even if a snap is still settling.
-  const steps = 384;
-  session.setJourneyFocus(Math.round(steps * Math.max(0, Math.min(1, focus))) / steps);
+  session.setJourneyFocus(Math.round(focusSteps * Math.max(0, Math.min(1, focus))) / focusSteps);
+}
+
+// Only the framing has inertia. The director, clock and navigation always
+// know the actual scroll position. Two equal low-pass stages give a
+// critically damped response without storing a queue of scroll positions.
+export function createJourneySkyGlide() {
+  let position: number | undefined;
+  let lead = 0;
+  let last: number | undefined;
+
+  function rest(target: number) {
+    position = lead = target;
+    last = undefined;
+    return target;
+  }
+
+  return {
+    get moving() { return last !== undefined; },
+    sample(target: number, now: number, immediate = false) {
+      if (immediate || position === undefined) return rest(target);
+      if (last === undefined && position === target) return target;
+
+      // Exact time step, independent of frame rate. A fresh gesture starts
+      // at rest, with no accumulated time from an idle page.
+      const elapsed = last === undefined ? 0 : Math.max(0, now - last);
+      last = now;
+      const t = elapsed / 92;
+      const decay = Math.exp(-t);
+      position = target + (position - target + (lead - target) * t) * decay;
+      lead = target + (lead - target) * decay;
+
+      // Both stages must be quiet. The disc can pass through its new
+      // target mid-reversal with some momentum left.
+      const tolerance = 0.5 / focusSteps;
+      if (Math.max(Math.abs(position - target), Math.abs(lead - target)) < tolerance) return rest(target);
+      return Math.round(position * focusSteps) / focusSteps;
+    },
+  };
 }
 
 // The last sheet starts at the top of an arc, whatever the local hour.
@@ -63,6 +101,7 @@ export function journeySkyFrame(
   width: number,
   height: number,
   rows: number,
+  columns = width,
 ) {
   const { state, settings, journeyFocus, cloudHours } = snapshot;
   const scale = height / rows;
@@ -90,9 +129,14 @@ export function journeySkyFrame(
   const finalLift = ARC_PEAK - 0.5 + 0.05 * scale;
   const closing = { ...state, body, progress: closingProgress(snapshot), hours: cloudHours };
   const end = skyDiscCentre(closing, 'arc', radius, finalLift);
+  // Align only the endpoints with the original pixel grid. Rounding the
+  // centre again on every frame can fight the changing radius and make
+  // the rim move backwards during a slow approach.
+  const axis = (from: number, to: number, count: number) =>
+    mix(Math.round(from * count), Math.round(to * count)) / count;
   return {
     state: { ...closing, progress: mix(gap?.progress ?? state.progress, closing.progress) },
-    centre: { x: mix(start.x, end.x), y: mix(start.y, end.y) },
+    centre: { x: axis(start.x, end.x, columns), y: axis(start.y, end.y, rows) },
     size: mix(startSize, radius),
     lift: mix(lift, finalLift),
     path: 'arc' as const,

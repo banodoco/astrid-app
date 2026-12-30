@@ -115,6 +115,35 @@ describe('active sky scheduling', () => {
     owner.destroy();
   });
 
+  it('lets the Home sky finish after the last scroll without holding back the chapter or clock', () => {
+    const owner = session();
+    const view = render(<PublicAstridSky session={owner} geometryOwner="home" />);
+    const raster = vi.spyOn(owner.renderer, 'paint');
+    settle();
+    const last = () => raster.mock.lastCall![0];
+    const start = last().size!;
+    act(() => owner.setJourneyFocus(1));
+    expect(owner.getSnapshot().journeyFocus).toBe(1);
+    for (let i = 0; i < 7; i++) paint();
+    const midway = last().size!;
+    expect(midway).toBeLessThan(start);
+    expect(last().state.hours).toBe(1);
+    settle();
+    const end = last().size!;
+    expect(end).toBeLessThan(midway);
+    expect(last().state.progress).toBe(0.5);
+    act(() => owner.setJourneyFocus(0));
+    paint();
+    paint();
+    expect(frames.size).toBeGreaterThan(0);
+    act(() => owner.setEnvironment({ visible: true, phone: false, reducedMotion: true }));
+    paint();
+    expect(last().size).toBe(start);
+    expect(frames.size).toBe(0);
+    view.unmount();
+    owner.destroy();
+  });
+
   it('keeps retained Home quiet while Vision owns geometry and rejects a queued Home resize', () => {
     const owner = session();
     const home = root();

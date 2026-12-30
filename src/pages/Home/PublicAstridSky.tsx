@@ -9,7 +9,7 @@ import {
   type PublicAstridSkySession,
 } from './publicAstridSkySession';
 import { createJourneyRaster } from './journey/journeyRaster';
-import { journeySkyFrame, journeySkyOpacity } from './journey/journeySky';
+import { createJourneySkyGlide, journeySkyFrame, journeySkyOpacity } from './journey/journeySky';
 import './PublicAstridSky.css';
 import { PUBLIC_ASTRID_SKY_LAYERS as SKY_LAYERS, type PublicAstridSkyLayer as SkyLayer } from './publicAstridSkyRenderer';
 
@@ -116,10 +116,12 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
   // behind a dialog. Passive cleanup leaves a one-frame repaint window.
   useLayoutEffect(() => {
     if (!active || !settings.enabled) return undefined;
+    const glide = createJourneySkyGlide();
+    let focus = 0;
     let displayed: ReturnType<typeof journeySkyOpacity> | undefined;
     function publishTone(darkness: number) {
       if (geometryOwner !== 'home' || !skyRef.current) return;
-      const tone = journeySkyOpacity(darkness, session.getSnapshot().journeyFocus);
+      const tone = journeySkyOpacity(darkness, focus);
       if (tone.onLight !== displayed?.onLight)
         skyRef.current.style.setProperty('--j-sky-on-light', String(tone.onLight));
       if (tone.onDark !== displayed?.onDark)
@@ -182,13 +184,19 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
     // Recheck it on first paint after mount, then keep animation off layout.
     let viewport: SkySceneGeometry | undefined;
     const resize = () => { viewport = undefined; invalidate(); };
-    function paint() {
+    function paint(now: number) {
       if (!alive) return;
       frame = 0;
       // Read: no DOM writes until all scene, viewport and geometry inputs have been captured.
       const snapshot = session.getSnapshot();
       if (!snapshot.visible || !snapshot.settings.enabled) return;
       const settings = snapshot.settings;
+      const next = glide.sample(snapshot.journeyFocus, now, geometryOwner !== 'home' || snapshot.reducedMotion);
+      if (glide.moving) schedule();
+      if (next !== focus) {
+        focus = next;
+        rasterDirty = true;
+      }
       if (!viewport) {
         viewport = measureScene();
         const { columns, rows, viewRows } = viewport;
@@ -202,7 +210,10 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
         const input = {
           columns,
           rows,
-          ...journeySkyFrame(snapshot, columns - 2 * PARALLAX_MARGIN / PUBLIC_ASTRID_SKY_PIXEL, viewRows, rows),
+          ...journeySkyFrame(
+            focus === snapshot.journeyFocus ? snapshot : { ...snapshot, journeyFocus: focus },
+            columns - 2 * PARALLAX_MARGIN / PUBLIC_ASTRID_SKY_PIXEL, viewRows, rows, columns,
+          ),
           phase: snapshot.phase,
           // Strength is set for day and night; through twilight it moves between the two.
           intensity: settings.intensity.light + (settings.intensity.dark - settings.intensity.light) * snapshot.darkness,
@@ -210,7 +221,7 @@ export function PublicAstridSky({ session, active = true, offloadRaster = false,
           reveal: geometryOwner === 'vision' ? 1 : snapshot.reveal,
           tick: snapshot.tick,
           quiet: quiet ?? undefined,
-          preserveMoonDetail: snapshot.journeyFocus > 0,
+          preserveMoonDetail: focus > 0,
         };
         if (background) background.paint(input);
         else {

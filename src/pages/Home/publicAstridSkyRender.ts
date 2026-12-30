@@ -978,10 +978,13 @@ export function renderPublicAstridSky(input: PublicAstridSkyRenderInput, output?
   const radius = (input.size ?? (arc ? ARC_RADIUS : SKY_RADIUS)) * rows * (state.body === 'moon' ? input.moonScale ?? 1 : 1);
   const bodyVisible = skyBodyVisible(input);
   // On the horizon the disc sits wholly below the viewport, so it rises up from the bottom edge and
-  // sinks back out of view instead of vanishing. Positions are whole art pixels so edges never shimmer.
+  // sinks back out of view instead of vanishing. During a glide the camera
+  // already aligned both endpoints. Sample its exact disc on the pixel grid.
   const centre = input.centre ?? skyDiscCentre(state, input.path, radius / rows, lift);
-  const centreX = Math.round(centre.x * columns);
-  const centreY = Math.round((centre.y + (1 - reveal) * 0.22) * rows);
+  const gridX = centre.x * columns;
+  const gridY = (centre.y + (1 - reveal) * 0.22) * rows;
+  const centreX = input.centre ? gridX : Math.round(gridX);
+  const centreY = input.centre ? gridY : Math.round(gridY);
   // The travelling disc covers far less of the page, so it can carry twice the strength and still sit back.
   const alpha = Math.round(255 * Math.min(1, intensity * (arc ? 2 : 1)) * reveal);
   // Stars and clouds keep their own opacity: tied to the body's, they vanish on the faint App side.

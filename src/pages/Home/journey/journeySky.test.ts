@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createPublicAstridSkySession } from '../publicAstridSkySession';
 import { createPublicAstridSkyRasterCache, DUSK_SWITCH, renderPublicAstridSky, skyDiscCentre, skyState } from '../publicAstridSkyRender';
-import { journeySkyFrame, journeySkyOpacity, setJourneySky } from './journeySky';
+import { createJourneySkyGlide, journeySkyFrame, journeySkyOpacity, setJourneySky } from './journeySky';
 
 const environment = { visible: true, phone: false, reducedMotion: false };
 const noon = Date.UTC(2026, 2, 20, 12);
@@ -13,6 +13,55 @@ function createSession(overrides = {}, now = () => noon) {
   session.patchSettings({ location: 'Europe/London' });
   return session;
 }
+
+describe('sky glide', () => {
+  it('absorbs a short snap-back and turns gently without overshooting', () => {
+    const glide = createJourneySkyGlide();
+    expect(glide.sample(0.25, 0)).toBe(0.25);
+    expect(glide.sample(0.75, 12000)).toBe(0.25);
+    const outward = glide.sample(0.75, 12100);
+    expect(outward).toBeGreaterThan(0.35);
+    expect(outward).toBeLessThan(0.45);
+    expect(glide.sample(0.25, 12100)).toBe(outward);
+    const turning = glide.sample(0.25, 12132);
+    expect(turning).toBeGreaterThan(outward);
+    expect(turning).toBeLessThan(0.5);
+    expect(glide.sample(0.25, 12250)).toBeLessThan(turning);
+    expect(glide.sample(0.25, 12800)).toBeCloseTo(0.25, 2);
+    expect(glide.sample(0.25, 12900)).toBe(0.25);
+    expect(glide.moving).toBe(false);
+  });
+
+  it('keeps the same time course at 30, 60 and 120Hz and after skipped frames', () => {
+    const samples = (hz: number) => {
+      const glide = createJourneySkyGlide();
+      glide.sample(0, 0);
+      glide.sample(1, 0);
+      return Array.from({ length: 10 }, (_, n) => {
+        let value = 0;
+        for (let i = 1; i <= hz / 10; i++) value = glide.sample(1, n * 100 + i * 1000 / hz);
+        return value;
+      });
+    };
+    const path = samples(60);
+    for (const hz of [10, 30, 120]) expect(samples(hz)).toEqual(path);
+    expect(path).toEqual([...path].sort((a, b) => a - b));
+    expect(path[0]).toBeGreaterThan(0.25);
+    expect(path[4]).toBeGreaterThan(0.96);
+    expect(path.at(-1)).toBe(1);
+  });
+
+  it('opens at the restored position and cancels all motion on an immediate sample', () => {
+    const glide = createJourneySkyGlide();
+    expect(glide.sample(1, 0)).toBe(1);
+    expect(glide.moving).toBe(false);
+    glide.sample(0, 10);
+    expect(glide.sample(0, 110)).toBeLessThan(1);
+    expect(glide.sample(0.5, 120, true)).toBe(0.5);
+    expect(glide.moving).toBe(false);
+    expect(glide.sample(0.5, 150)).toBe(0.5);
+  });
+});
 
 describe('journey sky', () => {
   it('keeps the artwork faint during twilight', () => {
@@ -136,16 +185,40 @@ describe('journey sky', () => {
       const hero = frame(0);
       const start = skyDiscCentre(hero.state, hero.path, hero.size * (hero.state.body === 'moon' ? hero.moonScale : 1), hero.lift);
       const end = frame(1).centre!;
-      expect(end.x).toBeCloseTo(0.5);
-      expect(end.y).toBeCloseTo(0.5 - 0.05 * h / rows);
+      expect(Math.abs(end.x * w - 0.5 * w)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(end.y * rows - (0.5 * rows - 0.05 * h))).toBeLessThanOrEqual(0.5);
       for (const f of [0.01, 0.25, 0.5, 0.75, 1, 0.25, 0.01]) {
         const pose = frame(f);
-        expect(pose.centre!.x).toBeCloseTo(start.x + f * (end.x - start.x));
-        expect(pose.centre!.y).toBeCloseTo(start.y + f * (end.y - start.y));
+        expect(pose.centre!.x * w).toBeCloseTo(Math.round(start.x * w) * (1 - f) + f * end.x * w);
+        expect(pose.centre!.y * rows).toBeCloseTo(Math.round(start.y * rows) * (1 - f) + f * end.y * rows);
         expect(pose.state.night).toBe(hero.state.night);
         expect(pose.state.hours).toBe(hero.state.hours);
       }
     }
+    session.destroy();
+  });
+
+  it('moves the rim steadily when the centre moves right and the moon is shrinking', () => {
+    const session = createSession();
+    session.setManualHours(20.75);
+    const snap = session.getSnapshot();
+    // A 1280 × 800 window with four extra pixels of sky on either side.
+    const columns = 222;
+    const rows = 142;
+    const cache = createPublicAstridSkyRasterCache();
+    const pixels = new Uint8ClampedArray(columns * rows * 4);
+    let previous = 0;
+    for (let i = 0; i <= 384; i++) {
+      const pose = journeySkyFrame({ ...snap, journeyFocus: i / 384 }, 214, rows, rows, columns);
+      renderPublicAstridSky({ ...pose, columns, rows, layer: 'sky', phase: 0.49, intensity: 0.45 }, pixels, cache);
+      let right = 0;
+      for (let index = 3; index < pixels.length; index += 4) {
+        if (pixels[index]) right = Math.max(right, Math.floor(index / 4) % columns);
+      }
+      expect(right).toBeGreaterThanOrEqual(previous);
+      previous = right;
+    }
+    expect(previous).toBeGreaterThan(columns / 2);
     session.destroy();
   });
 

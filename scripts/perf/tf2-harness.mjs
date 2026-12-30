@@ -374,12 +374,19 @@ export function makeArtifactsDir(prefix) {
   return mkdtemp(`${tmpdir()}/${prefix}`);
 }
 
-/** A ready-to-drive browser + page + editor, plus the boot handle, for a test's `before`. */
-export async function openVenue({ viewport = { width: 1600, height: 1000 } } = {}) {
+/**
+ * A ready-to-drive browser + page + editor, plus the boot handle, for a test's
+ * `before`. `init(page)` runs once before the editor navigates, which is where a
+ * scenario installs a page script that must exist before React mounts (the
+ * redraw counter, say) — Playwright's `addInitScript` applies on the next
+ * navigation.
+ */
+export async function openVenue({ viewport = { width: 1600, height: 1000 }, init } = {}) {
   const env = await boot();
   const browser = await chromium.launch({ args: BROWSER_ARGS });
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
+  if (init) await init(page);
   const opened = await openEditor(page, env.editorUrl);
   return {
     env, browser, context, page, ...opened,

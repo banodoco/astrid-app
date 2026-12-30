@@ -53,16 +53,14 @@ export function WelcomeFlow({ entry, localBuild = false }: { entry: WelcomeEntry
   // Back goes to the screen this one came from.
   const backFromLocal = localBuild ? backToTour : () => enter('choose');
   const backFromConnection = onlyPhoneCard ? backToTour : localBuild || runMode === 'local' ? () => enter('local') : () => enter('choose');
-  // The hosted page never connects for someone who chose to run Astrid on their computer: Continue opens their own editor
-  // in a new tab and stays at `local`, so neither the click nor a reload asks for local-network access. A same-origin
-  // build connects in place.
-  const continueFromLocal = localBuild
-    ? () => enter('connection')
-    : () => { window.open(LOCAL_SETUP.openUrl, '_blank', 'noopener'); };
+  // The hosted page never connects for someone who chose to run Astrid on their computer: Continue is a link to their own
+  // editor in a new tab and the phase stays `local`, so neither the click nor a reload asks for local-network access. A
+  // same-origin build connects in place.
+  const continueFromLocal = localBuild ? { onContinue: () => enter('connection') } : { continueHref: LOCAL_SETUP.openUrl };
   return <QueryClientProvider client={queryClient}><TooltipProvider><MemoryRouter>
     {phase === 'tour' && <BrowserTourEditor onFinish={finishTour} atEnd={tourAtEnd} />}
     {phase === 'choose' && <WelcomeRunMode onContinue={enter} onBack={backToTour} windowMode={windowMode} setWindowMode={setWindowMode} runMode={runMode} setRunMode={setRunMode} />}
-    {phase === 'local' && <WelcomeLocalSetup onBack={backFromLocal} initiallySetUp={hasRememberedConnection()} onContinue={continueFromLocal} />}
+    {phase === 'local' && <WelcomeLocalSetup onBack={backFromLocal} initiallySetUp={hasRememberedConnection()} {...continueFromLocal} />}
     {phase === 'connection' && <Suspense fallback={<><EditorBackdrop /><p role="status" className="sr-only">Connecting to Astrid…</p></>}><WelcomeConnection onBack={launchedLocal ? undefined : backFromConnection} /></Suspense>}
   </MemoryRouter></TooltipProvider></QueryClientProvider>;
 }

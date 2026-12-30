@@ -1,6 +1,8 @@
 import fs from "fs";
-import type { ServerResponse } from "node:http";
-import { defineConfig, createLogger, type Plugin, type ProxyOptions } from "vite";
+import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
+import { gzipSync } from "node:zlib";
+import { defineConfig, createLogger, type Plugin, type ProxyOptions, type ResolvedConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import {
@@ -67,42 +69,60 @@ export function resolveLocalWorkspaceProxy(
   return !pairedRelay && environment.ASTRID_RUNTIME_OPERATION_ORIGIN === localWorkspaceOrigin;
 }
 
-/** Buffer the served HTML in preview so the witness lands in the body, not the on-disk file. */
-function installLocalWorkspaceEntryPreviewWitness(response: ServerResponse): void {
-  const chunks: Buffer[] = [];
-  let buffering = false;
-  const originalWrite = response.write.bind(response);
-  const originalEnd = response.end.bind(response);
-  const begin = (): boolean => {
-    if (buffering) return true;
-    const contentType = response.getHeader("Content-Type");
-    if (typeof contentType !== "string" || !/^text\/html\b/i.test(contentType)) return false;
-    buffering = true;
-    // Preview serves index.html chunked; drop any stale Content-Length so the client is told the
-    // injected body's length instead.
-    if (!response.headersSent) response.removeHeader("Content-Length");
-    return true;
-  };
-  const push = (chunk: unknown): void => {
-    if (chunk === undefined || chunk === null) return;
-    chunks.push(chunk instanceof Uint8Array ? Buffer.from(chunk) : Buffer.from(String(chunk)));
-  };
-  response.write = ((chunk: unknown, encoding?: unknown, callback?: unknown) => {
-    if (begin()) {
-      push(chunk);
-      const done = typeof encoding === "function" ? encoding : callback;
-      if (typeof done === "function") (done as () => void)();
-      return true;
-    }
-    return (originalWrite as (...args: unknown[]) => boolean)(chunk, encoding, callback);
-  }) as ServerResponse["write"];
-  response.end = ((chunk?: unknown, encoding?: unknown, callback?: unknown) => {
-    if (!begin()) return (originalEnd as (...args: unknown[]) => ServerResponse)(chunk, encoding, callback);
-    if (typeof chunk !== "function") push(chunk);
-    const body = Buffer.from(injectLocalWorkspaceEntryWitness(Buffer.concat(chunks).toString("utf8")), "utf8");
-    if (!response.headersSent) response.setHeader("Content-Length", String(body.byteLength));
-    return (originalEnd as (...args: unknown[]) => ServerResponse)(body, encoding, callback);
-  }) as ServerResponse["end"];
+/**
+ * Vite's preview host check (its DNS-rebinding guard) runs after the witness middleware, so the same rule applies here.
+ * A host this refuses falls through to Vite, which answers it.
+ */
+function isPreviewHostAllowed(host: string | undefined, allowedHosts: ResolvedConfig["preview"]["allowedHosts"]): boolean {
+  if (allowedHosts === true) return true;
+  if (!host) return false;
+  if (host.startsWith("[")) return isIP(host.slice(1, host.indexOf("]"))) === 6;
+  const hostname = host.split(":")[0];
+  return isIP(hostname) === 4 || hostname === "localhost" || hostname.endsWith(".localhost")
+    || (allowedHosts ?? []).some((allowed) => allowed === hostname
+      || (allowed.startsWith(".") && (hostname === allowed.slice(1) || hostname.endsWith(allowed))));
+}
+
+/** Vite preview's static and SPA-fallback resolution: the HTML document in outDir that answers this path, if any. */
+function previewHtmlDocument(outDir: string, pathname: string): string | null {
+  const isFile = (file: string) => fs.existsSync(file) && fs.statSync(file).isFile();
+  const requested = path.join(outDir, pathname);
+  if (!requested.startsWith(outDir + path.sep)) return null;
+  if (pathname.endsWith(".html")) {
+    if (isFile(requested)) return requested;
+  } else {
+    if (isFile(requested)) return null; // A static file is served by Vite, untouched.
+    const page = pathname.endsWith("/") ? path.join(requested, "index.html") : `${requested}.html`;
+    if (isFile(page)) return page;
+    if (pathname.startsWith("/assets/")) return null;
+  }
+  const index = path.join(outDir, "index.html");
+  return isFile(index) ? index : null;
+}
+
+/** The HTML document this preview request asks for, or null when Vite (static files, proxies, APIs) should answer it. */
+function previewDocumentFor(request: IncomingMessage, config: ResolvedConfig, outDir: string): string | null {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const accept = request.headers.accept;
+  if (accept && !accept.includes("text/html") && !accept.includes("*/*")) return null;
+  const url = request.url ?? "/";
+  // Vite's own proxy matching rule.
+  const proxied = Object.keys(config.preview.proxy ?? {}).some((context) =>
+    context.startsWith("^") ? new RegExp(context).test(url) : url.startsWith(context));
+  if (proxied) return null;
+  if (!config.preview.https && !isPreviewHostAllowed(request.headers.host, config.preview.allowedHosts)) return null;
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.replace(/[?#].*$/s, ""));
+  } catch {
+    return null;
+  }
+  if (pathname.startsWith("/api/") || pathname === "/favicon.ico") return null;
+  return previewHtmlDocument(outDir, pathname);
+}
+
+function acceptsGzip(header: string | string[] | undefined): boolean {
+  return String(header ?? "").split(",").some((coding) => /^\s*gzip\s*(;(?!\s*q=0(\.0*)?\s*$)|$)/i.test(coding));
 }
 
 /**
@@ -119,13 +139,32 @@ export function createLocalWorkspaceEntryWitnessPlugin(localWorkspaceProxy: bool
       if (!localWorkspaceProxy || !ctx?.server) return html;
       return injectLocalWorkspaceEntryWitness(html);
     },
-    configurePreviewServer(server) {
-      if (!localWorkspaceProxy) return;
-      server.middlewares.use((request, response, next) => {
-        // Only a GET renders the document the witness is read from.
-        if (request.method === "GET") installLocalWorkspaceEntryPreviewWitness(response);
-        next();
-      });
+    configurePreviewServer: {
+      // After every other plugin's preview middleware, and ahead of Vite's own proxy, compression and static chain:
+      // the document is read, witnessed and encoded here, so no header or validator ever describes other bytes.
+      order: "post",
+      handler(server) {
+        if (!localWorkspaceProxy) return;
+        const { config } = server;
+        const outDir = path.resolve(config.root, config.build.outDir);
+        server.middlewares.use((request, response, next) => {
+          const document = previewDocumentFor(request, config, outDir);
+          if (!document) return next();
+          const html = Buffer.from(injectLocalWorkspaceEntryWitness(fs.readFileSync(document, "utf8")), "utf8");
+          const gzip = acceptsGzip(request.headers["accept-encoding"]);
+          const body = gzip ? gzipSync(html) : html;
+          // `no-store` and no validator: the same dist/ served without the launcher assertion is another document.
+          response.writeHead(200, {
+            ...config.preview.headers,
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Content-Length": body.byteLength,
+            Vary: "Accept-Encoding",
+            ...(gzip ? { "Content-Encoding": "gzip" } : {}),
+          });
+          response.end(request.method === "HEAD" ? undefined : body);
+        });
+      },
     },
   };
 }

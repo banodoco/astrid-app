@@ -169,20 +169,24 @@ it('keeps the full local choice outside the hosted Runtime permission gate', asy
   fireEvent.click(screen.getByRole('button', { name: 'Set up with your agent' }));
 
   expect(await screen.findByRole('heading', { name: 'Have your agent set it up' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Continue' })).toBeInTheDocument();
   expect(autoConnectRequested()).toBe(false);
   expect(loopbackFetchCalls()).toHaveLength(0);
   expect(permissions.query).not.toHaveBeenCalled();
 });
 
 it('hands a hosted fully-local Continue to the local editor, then stays out of the hosted gate on reload', async () => {
-  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  const open = vi.spyOn(window, 'open');
   const first = render(<WelcomeFlow entry="choose" />);
   fireEvent.click(screen.getByRole('radio', { name: 'Run Astrid on your computer' }));
   fireEvent.click(screen.getByRole('button', { name: 'Set up with your agent' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+  const continueLink = await screen.findByRole('link', { name: 'Continue' });
+  expect(continueLink).toHaveAttribute('href', LOCAL_SETUP.openUrl);
+  expect(continueLink).toHaveAttribute('target', '_blank');
+  expect(continueLink).toHaveAttribute('rel', 'noopener noreferrer');
+  fireEvent.click(continueLink);
 
-  expect(open).toHaveBeenCalledExactlyOnceWith(LOCAL_SETUP.openUrl, '_blank', 'noopener');
+  expect(open).not.toHaveBeenCalled();
   expect(screen.getByRole('heading', { name: 'Have your agent set it up' })).toBeInTheDocument();
   expect(localStorage.getItem('astrid:welcome-v1')).toBe('local');
   first.unmount();

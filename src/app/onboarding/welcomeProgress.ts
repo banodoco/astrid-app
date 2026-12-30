@@ -1,6 +1,11 @@
 import { APP_ENTRY_PATH } from '@/app/entryClassification.ts';
 
 export const WELCOME_PROGRESS_KEY = 'astrid:welcome-v1';
+/**
+ * Write-once completion. The phase record is read, checked and rewritten without a lock, so a stale tab can replace a
+ * `complete` another tab stored in between; nothing but `resetWelcomePhase` ever touches this key.
+ */
+export const WELCOME_COMPLETE_KEY = 'astrid:welcome-complete-v1';
 const SETUP_DESTINATION_KEY = 'astrid:welcome-setup-destination';
 const RUN_MODE_KEY = 'astrid:welcome-run-mode-v1';
 export type WelcomeRunMode = 'hosted' | 'local';
@@ -15,6 +20,19 @@ const LEGACY_KEYS = [
 ] as const;
 let memoryPhase: WelcomePhase | null = null;
 
+function recordCompletion(): void {
+  memoryPhase = 'complete';
+  try { localStorage.setItem(WELCOME_COMPLETE_KEY, '1'); } catch { /* This visit still counts as complete. */ }
+}
+
+/** Whether completion is stored, adding the write-once marker to a `complete` record that predates it. Throws if blocked. */
+function hasStoredCompletion(): boolean {
+  if (localStorage.getItem(WELCOME_COMPLETE_KEY) === '1') return true;
+  if (localStorage.getItem(WELCOME_PROGRESS_KEY) !== 'complete') return false;
+  recordCompletion();
+  return true;
+}
+
 /**
  * Fill in the durable record once for an existing browser profile. A stored `setup` (the retired setup page) becomes
  * `local` where that page led to local setup (a local build, or the local run mode) and `connection` everywhere else,
@@ -22,12 +40,13 @@ let memoryPhase: WelcomePhase | null = null;
  */
 export function readWelcomePhase(localBuild = false): WelcomePhase | null {
   try {
+    if (hasStoredCompletion()) return 'complete';
     const value = localStorage.getItem(WELCOME_PROGRESS_KEY);
     if (value === 'setup') {
       writeWelcomePhase(localBuild || readWelcomeRunMode() === 'local' ? 'local' : 'connection');
       return memoryPhase;
     }
-    if (value === 'tour' || value === 'choose' || value === 'connection' || value === 'local' || value === 'complete') return value;
+    if (value === 'tour' || value === 'choose' || value === 'connection' || value === 'local') return value;
     if (value !== null) return null;
     const returning = LEGACY_KEYS.some(key => localStorage.getItem(key) !== null);
     if (returning) {
@@ -44,9 +63,10 @@ export function readWelcomePhase(localBuild = false): WelcomePhase | null {
  */
 export function writeWelcomePhase(phase: WelcomePhase | null): void {
   try {
-    if (localStorage.getItem(WELCOME_PROGRESS_KEY) === 'complete') memoryPhase = 'complete';
+    if (hasStoredCompletion()) memoryPhase = 'complete';
   } catch { /* The in-memory record still applies. */ }
   if (memoryPhase === 'complete') return;
+  if (phase === 'complete') recordCompletion();
   memoryPhase = phase;
   try {
     if (phase === null) localStorage.removeItem(WELCOME_PROGRESS_KEY);
@@ -57,7 +77,10 @@ export function writeWelcomePhase(phase: WelcomePhase | null): void {
 /** Forget all progress, completion included. */
 export function resetWelcomePhase(): void {
   memoryPhase = null;
-  try { localStorage.removeItem(WELCOME_PROGRESS_KEY); } catch { /* Nothing durable to forget. */ }
+  try {
+    localStorage.removeItem(WELCOME_PROGRESS_KEY);
+    localStorage.removeItem(WELCOME_COMPLETE_KEY);
+  } catch { /* Nothing durable to forget. */ }
 }
 
 export function hasRememberedConnection(): boolean {
@@ -104,12 +127,13 @@ function takeSetupDestination(url: URL): boolean {
 
 /**
  * The destination on a page the person's own launcher served (`isLaunchedLocalWorkspace`). It is an editor client, so the
- * welcome record has no say: work links open the editor, and a bare entry goes through the gated connection, which then
- * replaces the address with a work link. Reads nothing from localStorage.
+ * welcome record has no say: work links and a finished setup's one-shot destination (even one still carrying `connect`)
+ * open the editor, and any other bare entry goes through the gated connection, which then replaces the address with a
+ * work link. Reads nothing from localStorage.
  */
 export function localWorkspaceEntryFor(url: URL): 'editor' | 'connection' {
   if (url.pathname !== APP_ENTRY_PATH || isWorkLink(url)) return 'editor';
-  return takeSetupDestination(url) && url.searchParams.get('connect') !== '1' ? 'editor' : 'connection';
+  return takeSetupDestination(url) ? 'editor' : 'connection';
 }
 
 /**

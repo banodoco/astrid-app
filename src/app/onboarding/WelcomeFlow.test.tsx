@@ -21,7 +21,7 @@ vi.mock('./BrowserTourEditor', () => ({ BrowserTourEditor: ({onFinish, atEnd = f
 } }));
 vi.mock('./WelcomeConnection', () => ({ default: ({ onBack }: { onBack?: () => void }) => { spies.connected(); return <><h1>Connect your machine</h1>{onBack && <button onClick={onBack}>Back</button>}</>; } }));
 vi.mock('./WelcomeRunMode', () => ({ WelcomeRunMode: ({ onContinue, onBack, runMode, setRunMode }: { onContinue: (phase: 'connection' | 'local') => void; onBack?: () => void; runMode: 'hosted' | 'local'; setRunMode: (mode: 'hosted' | 'local') => void }) => <><h1>How do you want to run Astrid?</h1><button onClick={() => { setRunMode('hosted'); onContinue('connection'); }}>Connect</button><button onClick={() => { setRunMode('local'); onContinue('local'); }}>Local</button><button onClick={onBack}>Back</button><span>{runMode}</span></> }));
-vi.mock('./WelcomeLocalSetup', () => ({ WelcomeLocalSetup: ({ onBack, onContinue }: { onBack: () => void; onContinue?: () => void }) => <><h1>Have your agent set it up</h1><span>npm run dev:local</span><button onClick={onContinue}>Continue to Astrid</button><button onClick={onBack}>Back</button></> }));
+vi.mock('./WelcomeLocalSetup', () => ({ WelcomeLocalSetup: ({ onBack, onContinue, continueHref }: { onBack: () => void; onContinue?: () => void; continueHref?: string }) => <><h1>Have your agent set it up</h1><span>npm run dev:local</span>{continueHref ? <a href={continueHref}>Continue to Astrid</a> : <button onClick={onContinue}>Continue to Astrid</button>}<button onClick={onBack}>Back</button></> }));
 import { WelcomeFlow } from './WelcomeFlow';
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); spies.record.mockClear(); spies.connected.mockClear();
@@ -76,11 +76,11 @@ it('returns from connection to the saved hosting choice', async () => {
 });
 
 it('hands a hosted Continue on local setup to the local editor instead of the hosted connection', async () => {
-  const open = vi.spyOn(window, 'open').mockReturnValue(null);
   render(<WelcomeFlow entry="choose" />);
   fireEvent.click(screen.getByText('Local'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue to Astrid' }));
-  expect(open).toHaveBeenCalledExactlyOnceWith(LOCAL_SETUP.openUrl, '_blank', 'noopener');
+  const link = await screen.findByRole('link', { name: 'Continue to Astrid' });
+  expect(link).toHaveAttribute('href', LOCAL_SETUP.openUrl);
+  fireEvent.click(link);
   expect(screen.getByText('Have your agent set it up')).toBeInTheDocument();
   expect(localStorage.getItem('astrid:welcome-v1')).toBe('local');
   expect(spies.connected).not.toHaveBeenCalled();

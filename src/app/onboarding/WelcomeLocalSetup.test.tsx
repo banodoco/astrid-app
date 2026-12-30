@@ -119,6 +119,21 @@ describe('local setup card', () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
+  it('continues either by a native new-tab link or in place, never both', () => {
+    const view = render(<WelcomeLocalSetup onBack={vi.fn()} continueHref={LOCAL_SETUP.openUrl} />);
+    const link = screen.getByRole('link', { name: 'Continue' });
+    expect(link).toHaveAttribute('href', LOCAL_SETUP.openUrl);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
+
+    const onContinue = vi.fn();
+    view.rerender(<WelcomeLocalSetup onBack={vi.fn()} onContinue={onContinue} />);
+    expect(screen.queryByRole('link', { name: 'Continue' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(onContinue).toHaveBeenCalledOnce();
+  });
+
   it('offers the local editor in a new tab', () => {
     render(<WelcomeLocalSetup onBack={vi.fn()} />);
     expect(screen.getByRole('link', { name: 'Open my local editor' })).toHaveAttribute('href', LOCAL_SETUP.openUrl);

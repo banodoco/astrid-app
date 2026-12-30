@@ -54,9 +54,9 @@ describe('welcome entry', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it('on a launched local workspace treats a remembered destination as terminal once', async () => {
+  it.each(['/tools/video-editor', '/tools/video-editor?connect=1#continue'])('on a launched local workspace treats a remembered destination %s as terminal once', async target => {
     const progress = await import('./welcomeProgress');
-    const url = new URL('/tools/video-editor', 'http://127.0.0.1:5180');
+    const url = new URL(target, 'http://127.0.0.1:5180');
     progress.rememberSetupDestination(url);
     expect(progress.localWorkspaceEntryFor(url)).toBe('editor');
     expect(progress.localWorkspaceEntryFor(url)).toBe('connection');
@@ -130,6 +130,57 @@ describe('welcome entry', () => {
     expect(localStorage.getItem('astrid:welcome-v1')).toBeNull();
     staleTab.writeWelcomePhase('tour');
     expect(staleTab.readWelcomePhase()).toBe('tour');
+  });
+
+  it.each([
+    ['a normal phase write', 'choose', (tab: typeof import('./welcomeProgress')) => { tab.writeWelcomePhase('connection'); }],
+    ['the retired setup migration', 'setup', (tab: typeof import('./welcomeProgress')) => { tab.readWelcomePhase(); }],
+    ['a null restoration', 'choose', (tab: typeof import('./welcomeProgress')) => { tab.writeWelcomePhase(null); }],
+  ] as const)('keeps a completion that another tab stores between the read and the write of %s', async (_name, stored, act) => {
+    localStorage.setItem('astrid:welcome-v1', stored);
+    const tabA = await import('./welcomeProgress');
+    vi.resetModules();
+    const tabB = await import('./welcomeProgress');
+    let interleaved = false;
+    const { setItem, removeItem } = Storage.prototype;
+    // Tab A has done all its reading by the time it mutates; tab B completes right there, ahead of that mutation.
+    const interleave = () => {
+      if (interleaved) return;
+      interleaved = true;
+      tabB.completeWelcome();
+    };
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      interleave();
+      setItem.call(this, key, value);
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
+      interleave();
+      removeItem.call(this, key);
+    });
+
+    act(tabA);
+    expect(interleaved).toBe(true);
+    // The stale tab did win the mutable record...
+    expect(localStorage.getItem('astrid:welcome-v1')).not.toBe('complete');
+    // ...and a fresh page load still knows the welcome is finished.
+    vi.resetModules();
+    const fresh = await import('./welcomeProgress');
+    expect(fresh.readWelcomePhase()).toBe('complete');
+  });
+
+  it.each(['read', 'write'] as const)('adds the write-once marker to a complete record that predates it on %s', async first => {
+    localStorage.setItem('astrid:welcome-v1', 'complete');
+    const progress = await import('./welcomeProgress');
+    if (first === 'read') expect(progress.readWelcomePhase()).toBe('complete');
+    else progress.writeWelcomePhase('tour');
+    expect(localStorage.getItem('astrid:welcome-v1')).toBe('complete');
+    localStorage.setItem('astrid:welcome-v1', 'choose'); // a tab still running the previous release
+    vi.resetModules();
+    const fresh = await import('./welcomeProgress');
+    expect(fresh.readWelcomePhase()).toBe('complete');
+
+    fresh.resetWelcomePhase();
+    expect(fresh.readWelcomePhase()).toBeNull();
   });
 
   it('keeps unrelated parameters and the hash, consumes connect and replaces other document selectors', async () => {

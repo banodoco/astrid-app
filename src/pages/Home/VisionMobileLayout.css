@@ -131,6 +131,26 @@
   .astrid-vision-details-eyebrow { margin-bottom: 10px; font-size: 10px; }
   .astrid-vision-details-header h2 { font-size: clamp(23px, 6vw, 30px); }
 }
+
+/* A coarse-pointer phone at the 760px edge keeps the full-bleed dialog. The
+   upright-tablet band above only owns the card rhythm, never the panel
+   geometry, so re-state the phone inset here: without it the 760px coarse
+   viewport falls back to the desktop 24px inset and the panel stops reaching
+   the screen edges. Identical geometry to the phone block above. */
+@media (max-width: 760px) and (pointer: coarse) and (orientation: portrait) {
+  .astrid-vision > .astrid-vision-details {
+    width: 100vw; max-width: 100vw; border-inline-width: 0; border-radius: 12px;
+    --vision-edge-space: 24px;
+    --vision-space-top: max(var(--vision-edge-space), env(safe-area-inset-top));
+    --vision-space-bottom: max(var(--vision-edge-space), env(safe-area-inset-bottom));
+    top: calc(var(--vision-viewport-top, 0px) + var(--vision-space-top));
+    bottom: auto; right: 0; left: 0; margin: 0;
+    height: calc(var(--vision-viewport-height, 100dvh) - var(--vision-space-top) - var(--vision-space-bottom));
+    max-height: calc(var(--vision-viewport-height, 100dvh) - var(--vision-space-top) - var(--vision-space-bottom));
+  }
+  .astrid-vision-details-header { padding: 18px max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left)); }
+  .astrid-vision-details-scroll { padding: 16px max(16px, env(safe-area-inset-right)) 20px max(16px, env(safe-area-inset-left)); }
+}
 @media (max-width: 360px) {
   /* Reserve room for every navigation link on the narrowest phones. */
   .astrid-vision-bar .astrid-vision-brand-name { max-width: 0; opacity: 0; }

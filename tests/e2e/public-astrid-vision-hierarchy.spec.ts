@@ -1,8 +1,20 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { legacyVisionFixture } from '../fixtures/public-vision';
 import { displayedSubject } from './support/visionCopy';
 
 const FEED = 'https://raw.githubusercontent.com/banodoco/astrid-dev/vision-published/vision.json';
+
+// R306.1: the vendored Living Planet iframe (public/living-planet/) runs its WebGL
+// loop on the host thread and starves the frame and geometry traces these
+// non-planet specs measure. Hold the embed for the whole spec and release it
+// afterwards; the planet has its own dedicated coverage.
+let releaseLivingPlanet: (() => void) | undefined;
+async function holdLivingPlanet(page: Page) {
+  const gate = new Promise<void>(resolve => { releaseLivingPlanet = resolve; });
+  await page.route('**/living-planet/**', async route => { await gate; await route.continue().catch(() => undefined); });
+}
+test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
+test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
 
 test('pillars and principles open current gaps with correctly linked GitHub project plans', async ({ page, request }) => {
   const response = await request.get(FEED);
@@ -476,14 +488,32 @@ test('principle details cue sits bottom-left on the copy edge, with the sigil on
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/vision', { waitUntil: 'domcontentloaded' });
     const cards = page.locator('.astrid-vision-standards-list > li');
+    await expect(cards).toHaveCount(4);
+    // One round-trip per width instead of five boundingBox probes per card: on a
+    // contended host the serial probes could not finish inside the 30s budget even
+    // though every box was correct. The rects are exactly the values the probes
+    // returned, so each assertion below still measures what it always did.
+    const rects = await cards.evaluateAll(nodes => nodes.map(card => {
+      const box = (selector?: string) => {
+        const el = selector ? card.querySelector(selector) : card;
+        if (!el) return null;
+        const style = getComputedStyle(el);
+        if (style.visibility === 'hidden' || style.display === 'none') return null;
+        const rect = el.getBoundingClientRect();
+        return rect.width === 0 && rect.height === 0 ? null : rect.toJSON();
+      };
+      return {
+        card: box(),
+        arrow: box('.astrid-vision-principle-corner'),
+        title: box('h3'),
+        copy: box('.astrid-vision-principle-statement, .astrid-vision-markdown'),
+        sigil: box('.astrid-vision-principle-sigil'),
+      };
+    }));
     for (let index = 0; index < 4; index++) {
       const card = cards.nth(index);
       const arrow = card.locator('.astrid-vision-principle-corner');
-      const cardBounds = await card.boundingBox();
-      const arrowBounds = await arrow.boundingBox();
-      const titleBounds = await card.locator('h3').boundingBox();
-      const copyBounds = await card.locator('.astrid-vision-principle-statement, .astrid-vision-markdown').boundingBox();
-      const sigilBounds = await card.locator('.astrid-vision-principle-sigil').boundingBox();
+      const { card: cardBounds, arrow: arrowBounds, title: titleBounds, copy: copyBounds, sigil: sigilBounds } = rects[index];
       expect(cardBounds).not.toBeNull();
       expect(arrowBounds).not.toBeNull();
       // Same left edge as the title, close to the card's bottom edge.

@@ -146,10 +146,14 @@ async function placeStoredPanelMedia(
   const timeline = host.timeline();
   const current = timeline?.dataRef.current ?? null;
   if (!timeline || !current || !timeline.applyEdit) return refuse('no-timeline');
-  // The `app` sidecar is this panel's own plain JSON, and the host writes only that.
+  // The `app` sidecar is one entry — this panel's own namespace — holding a plain object. The host
+  // writes nothing else onto the timeline, and nothing at all it cannot write.
   const app = request.app;
   if (app !== undefined) {
     if (typeof app !== 'object' || app === null || Array.isArray(app)) return refuse('app-invalid');
+    const names = Object.keys(app);
+    const namespace = names.length === 1 ? (app as Record<string, unknown>)[names[0]] : undefined;
+    if (typeof namespace !== 'object' || namespace === null || Array.isArray(namespace)) return refuse('app-invalid');
     const size = panelClipAppSize(app);
     if (size === null || size > PANEL_CLIP_APP_MAX_CHARS) return refuse('app-invalid');
   }
@@ -157,9 +161,8 @@ async function placeStoredPanelMedia(
   if (!resolved.ok) return refuse(resolved.reason);
   // Resolving the media crossed an await. Placing into a timeline, or a project, that is no
   // longer the one the panel asked about would put the media somewhere else.
-  if (host.editorProjectId() !== host.projectId || timeline.dataRef.current !== current) {
-    return refuse('timeline-changed');
-  }
+  if (host.editorProjectId() !== host.projectId) return refuse('project-moved');
+  if (timeline.dataRef.current !== current) return refuse('timeline-changed');
   const outcome: { placement?: { clipId: string; trackId: string }; refusal?: PreparedMediaRefusal } = {};
   placeVerifiedMedia({
     prepared: resolved.prepared,

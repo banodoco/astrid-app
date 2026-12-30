@@ -210,8 +210,9 @@ async function mountEditor(
   config: TimelineConfig,
   registry: AssetRegistry,
   provider: ProjectMediaReader,
-  options: { durable?: boolean } = {},
+  options: { durable?: boolean; readOnly?: boolean } = {},
 ) {
+  const readOnly = { allowed: false as const, reason: 'timeline_read_only' as const };
   const data = await buildTimelineData(config, registry, undefined, 1, undefined, {
     projectId: PROJECT, timelineId: 'timeline-recorder', headRevisionId: 'r0', headPublicationId: 'p0',
   });
@@ -238,7 +239,8 @@ async function mountEditor(
     <VideoEditorRuntimeProvider value={runtime}>{children}</VideoEditorRuntimeProvider>
   );
   const hook = renderHook(() => {
-    const commit = useTimelineCommit({ initialData: data, eventBus, lastSavedSignatureRef: { current: data.stableSignature } });
+    const commit = useTimelineCommit({ initialData: data, eventBus, lastSavedSignatureRef: { current: data.stableSignature },
+      ...(options.readOnly ? { editability: { checkTimeline: () => readOnly, check: () => readOnly } } : {}) });
     const history = useTimelineHistory({
       dataRef: commit.dataRef,
       commitData: commit.commitData,
@@ -254,13 +256,13 @@ async function mountEditor(
 /** The panel adapter, on a store that reads that live timeline and playhead. */
 function mountPanelAdapter(
   commit: UseTimelineCommitResult,
-  options: { playhead?: number; timeline?: boolean; projectId?: string } = {},
+  options: { playhead?: number; timeline?: boolean; projectId?: string; applyEdit?: UseTimelineCommitResult['applyEdit'] } = {},
 ) {
   const playhead = options.playhead ?? 0;
   state.runtime = { timelineViewStore: {}, provider: currentProvider, project: { projectId: options.projectId ?? PROJECT } };
   state.store = {
     getState: () => ({
-      ops: { applyEdit: commit.applyEdit, onClickTimeArea: vi.fn(), selectClips: vi.fn() },
+      ops: { applyEdit: options.applyEdit ?? commit.applyEdit, onClickTimeArea: vi.fn(), selectClips: vi.fn() },
       playback: { currentTime: playhead },
       data: {
         data: options.timeline === false ? null : commit.dataRef.current,
@@ -498,12 +500,72 @@ describe('panel placeMedia — stored media onto the open timeline', () => {
     expect(clipsOf(editor.commit)).toEqual([]);
   });
 
-  it('places nothing when the app payload is not one plain-JSON namespace', async () => {
+  it.each([
+    ['an array', []],
+    ['no namespace at all', {}],
+    ['two namespaces', { recorder: {}, other: {} }],
+    ['a namespace that is not an object', { recorder: 'take-7' }],
+    ['a namespace that is an array', { recorder: ['take-7'] }],
+  ])('places nothing when the app payload is %s', async (_label, app) => {
     const editor = await mountEditor(configWith(VISUAL_ONLY), { assets: {} }, currentProvider);
     mountPanelAdapter(editor.commit, { playhead: 5 });
 
-    const result = await place(lastVideo(), { media: VIDEO, app: [] as unknown as Record<string, unknown> });
+    const result = await place(lastVideo(), { media: VIDEO, app: app as Record<string, unknown> });
     expect(result).toMatchObject({ placed: false, reason: 'app-invalid' });
+    expect(clipsOf(editor.commit)).toEqual([]);
+  });
+
+  it('places nothing, and leaves no track behind, when the editor refuses the edit', async () => {
+    const editor = await mountEditor(configWith(VISUAL_ONLY), { assets: {} }, currentProvider, { readOnly: true });
+    const before = canonicalJsonStringify(editor.commit.dataRef.current!.config);
+    const ref = editor.commit.dataRef.current;
+    mountPanelAdapter(editor.commit, { playhead: 0 });
+
+    const result = await place(lastVideo(), { media: WAV, app: TAKE_APP });
+    expect(result).toMatchObject({ placed: false, reason: 'placement' });
+    // A read-only editor refuses by doing nothing: no clip, and no track left for a later edit.
+    expect(canonicalJsonStringify(editor.commit.dataRef.current!.config)).toBe(before);
+    expect(editor.commit.dataRef.current).toBe(ref);
+    expect(editor.commit.dataRef.current!.config.tracks.map(track => track.id)).toEqual(['V1']);
+  });
+
+  it('leaves the timeline as it was when applying the edit throws', async () => {
+    const editor = await mountEditor(configWith(VISUAL_ONLY), { assets: {} }, currentProvider);
+    const before = canonicalJsonStringify(editor.commit.dataRef.current!.config);
+    const ref = editor.commit.dataRef.current;
+    mountPanelAdapter(editor.commit, {
+      playhead: 0,
+      applyEdit: () => { throw new Error('the editor could not apply the edit'); },
+    });
+
+    await expect(place(lastVideo(), { media: WAV, app: TAKE_APP }))
+      .rejects.toThrow('the editor could not apply the edit');
+    // The planned track is this placement's own publication, and goes with it.
+    expect(canonicalJsonStringify(editor.commit.dataRef.current!.config)).toBe(before);
+    expect(editor.commit.dataRef.current).toBe(ref);
+  });
+
+  it('places nothing when the editor moved to another project while the media was resolving', async () => {
+    const editor = await mountEditor(configWith(VISUAL_ONLY), { assets: {} }, currentProvider);
+    let releaseVerification!: () => void;
+    const gate = new Promise<void>(resolve => { releaseVerification = resolve; });
+    currentProvider.getProjectVerifiedMedia.mockImplementation(async () => {
+      await gate;
+      return { selection: Object.freeze({ asset: VIDEO.mediaId, generation_id: VIDEO.generationId,
+        variant_id: VIDEO.variantId, object_id: VIDEO_OBJECT, catalog_digest: CATALOG_DIGEST }),
+        media_type: 'video/webm', size: 4096, duration_seconds: 4 };
+    });
+    const view = mountPanelAdapter(editor.commit, { playhead: 0 });
+    const forThisProject = lastVideo();
+
+    let placed: Promise<PanelMediaPlacementResult> | undefined;
+    act(() => { placed = forThisProject.placeMedia!({ media: VIDEO, app: TAKE_APP }); });
+    state.runtime = { timelineViewStore: {}, provider: currentProvider, project: { projectId: OTHER_PROJECT } };
+    view.rerender(<VideoEditorAssetPanelSurface includeBuiltIn={false} activePanelKey="com.test.panel:probe"
+      settingsByPanelKey={{}} />);
+    await act(async () => { releaseVerification(); });
+
+    await expect(placed!).resolves.toMatchObject({ placed: false, reason: 'project-moved' });
     expect(clipsOf(editor.commit)).toEqual([]);
   });
 

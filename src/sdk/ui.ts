@@ -104,9 +104,9 @@ export interface PanelMediaPlacementRequest {
   /** The stored media, as this panel's own import returned it. */
   readonly media: PanelMediaImportResult;
   /**
-   * The clip's `app` sidecar: one entry, the writing panel's own namespace, plain JSON
-   * (object, serialisable, bounded by the host). The host refuses anything else instead of
-   * writing it onto the timeline.
+   * The clip's `app` sidecar: exactly one entry — the writing panel's own namespace — holding
+   * a plain JSON object, bounded by the host. The host refuses anything else, as
+   * `app-invalid`, instead of writing it onto the timeline.
    */
   readonly app?: Readonly<Record<string, unknown>>;
 }
@@ -182,7 +182,9 @@ export interface PanelVideoAdapter {
    * another project, is stale, is not a video or a WAV, no timeline is open,
    * or the project or timeline changed while the media was being resolved:
    * the result carries the reason and one sentence, and the timeline is
-   * untouched. Optional: absent where the host has no timeline to place on.
+   * untouched; an edit the editor throws while applying is raised instead, with
+   * the timeline left as it was. Optional: absent where the host has no
+   * timeline to place on.
    */
   placeMedia?(request: PanelMediaPlacementRequest): Promise<PanelMediaPlacementResult>;
 }

@@ -397,8 +397,15 @@ export function placeVerifiedMedia({
     trackId: target.trackId, time: start, clipSpanSeconds });
   if (!edit) return decline('placement');
   // A rows edit materializes from the caller's ref, so a track this placement planned has to be
-  // published there before the edit: the clip and its new track then land as one edit.
-  if (target.preparedCurrent !== local) currentRef.current = target.preparedCurrent;
+  // published there before the edit: the clip and its new track then land as one edit. The
+  // publication is this placement's own, and is taken back unless the edit really lands on it — an
+  // editor that refuses the edit silently, or throws while applying it, must not leave the track
+  // behind for a later edit to save.
+  const planned = target.preparedCurrent === local ? null : target.preparedCurrent;
+  if (planned) currentRef.current = planned;
+  const withdrawPlanned = () => {
+    if (planned && currentRef.current === planned) currentRef.current = current;
+  };
   if (nonImage) {
     // The mounted row serializer preserves explicit source fields on held
     // clips. Agent ADD requires both hold and a matching source window.
@@ -406,12 +413,27 @@ export function placeVerifiedMedia({
   }
   // The clip's own `app` sidecar, one namespace per writer. A new clip carries no app of its own.
   if (app) Object.assign(edit.metaUpdates[edit.clipId], { app: { ...app } });
+  try {
+    applyEdit({ type: 'rows', rows: edit.rows, metaUpdates: edit.metaUpdates,
+      metaDeletes: effectiveRemoveClipId ? [effectiveRemoveClipId] : [],
+      clipOrderOverride: edit.clipOrderOverride,
+      registryOverride: { ...current.registry, assets: { ...current.registry.assets, [prepared.assetKey]: prepared.entry } },
+    }, { selectedClipId: edit.clipId, selectedTrackId: target.trackId, semantic: true,
+      gestureBasis: { kind: 'prepared-media', config: current.config, registry: current.registry, clipId: edit.clipId, command } });
+  } catch (error) {
+    withdrawPlanned();
+    throw error;
+  }
+  // The edit is only real if the timeline holds it now: `applyEdit` refuses by doing nothing at
+  // all — no error, no change — so the caller is told the media was placed only once the clip is
+  // in the timeline it will read next.
+  const committed = currentRef.current;
+  const landed = committed !== null && committed.meta[edit.clipId] !== undefined
+    && committed.rows.some(row => row.actions.some(action => action.id === edit.clipId));
+  if (!landed) {
+    withdrawPlanned();
+    return decline('placement', 'The timeline did not take the media.');
+  }
   onPlaced?.({ clipId: edit.clipId, trackId: target.trackId });
-  applyEdit({ type: 'rows', rows: edit.rows, metaUpdates: edit.metaUpdates,
-    metaDeletes: effectiveRemoveClipId ? [effectiveRemoveClipId] : [],
-    clipOrderOverride: edit.clipOrderOverride,
-    registryOverride: { ...current.registry, assets: { ...current.registry.assets, [prepared.assetKey]: prepared.entry } },
-  }, { selectedClipId: edit.clipId, selectedTrackId: target.trackId, semantic: true,
-    gestureBasis: { kind: 'prepared-media', config: current.config, registry: current.registry, clipId: edit.clipId, command } });
   return true;
 }

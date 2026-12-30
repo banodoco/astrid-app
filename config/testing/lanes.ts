@@ -12,6 +12,14 @@ export const CHECKOUT_LANE = [
   // Runs Astrid's pack-owned scene-authoring test through @astrid (ASTRID_CHECKOUT).
   // Astrid has no JS runner, so this wrapper is the only place that test executes.
   'src/tools/video-editor/runtime/astridSceneAuthoring.test.ts',
+  // Run Astrid's pack-owned World Explorer and SceneSurface UI tests through @astrid (ASTRID_CHECKOUT).
+  // One wrapper per file: each test file mocks (or deliberately does not mock) SceneSurface for itself.
+  'src/tools/video-editor/runtime/astridWorldExplorerJourneyMode.test.ts',
+  'src/tools/video-editor/runtime/astridWorldExplorerRoam.test.ts',
+  'src/tools/video-editor/runtime/astridWorldExplorerPanel.test.ts',
+  'src/tools/video-editor/runtime/astridWorldExplorerModel.test.ts',
+  'src/tools/video-editor/runtime/astridWorldExplorerExtension.test.ts',
+  'src/tools/video-editor/runtime/astridSceneSurfaceLifecycle.test.ts',
   // Checks the extension catalog against the selected Astrid checkout.
   'src/tools/video-editor/dev/localExtensions.catalog.test.ts',
   // Builds an installed effect with explicitly selected Agent/Runtime roots,

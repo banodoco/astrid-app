@@ -39,10 +39,18 @@
     --j-track-move: 625ms cubic-bezier(0.39, 0, 0.21, 1) 200ms;
   }
   .astrid-public-site .astrid-landing-grid:has(.j-stage[data-splice]):not([data-journey-refit])
+    .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
+    transition: transform var(--j-track-move) !important;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey='2'][data-journey-from='1'] .astrid-timeline-surface {
+    --j-track-move: var(--pull-time, 810ms cubic-bezier(0.39, 0, 0.18, 1) 40ms);
+  }
+  .astrid-public-site[data-journey='2'][data-journey-from='1'] .astrid-landing-grid:not([data-journey-refit])
+    .astrid-surface.astrid-timeline-surface,
+  .astrid-public-site .astrid-landing-grid:has(.j-stage[data-splice]):not([data-journey-refit])
     .astrid-surface.astrid-timeline-surface {
-    &:not([data-journey-origin]) {
-      transition: transform var(--j-track-move) !important;
-    }
     :is([data-editor-tour-track], [data-testid='timeline-ruler'], [data-timeline-row-layout]) {
       transform-origin: center top;
       /* The editor sets a transform transition inline for row dragging.

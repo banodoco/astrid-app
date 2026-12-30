@@ -5,19 +5,35 @@
     z-index: 0;
   }
 }
-@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='1']:is([data-journey-from='2'], [data-journey-from='3']) .astrid-inspector-surface {
-    --j-return-depth: var(--astrid-surface-duration, 720ms) cubic-bezier(0.58, 0, 0.68, 0.85);
-  }
-  /* Clear the gap first. As the monitor drops, take the inspector
-     down at the same pace, already tucked beneath its right edge. */
-  .astrid-public-site:is([data-journey='2'], [data-journey='3'])[data-journey-from='1']
+@media (prefers-reduced-motion: no-preference) {
+  /* Start the lateral tuck immediately. Hold the monitor high while
+     the gallery rises to meet it, so they trade places near the centre. */
+  .astrid-public-site[data-audience]:is([data-journey='2'], [data-journey='3'])[data-journey-from='1']
     .astrid-landing-grid:not([data-journey-refit]) .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
     transition:
       translate 545ms cubic-bezier(0.38, 0, 0.22, 1),
-      transform 850ms cubic-bezier(0.39, 0, 0.18, 1),
+      transform var(--j-fold-time, 805ms cubic-bezier(0.55, 0, 0.28, 1) 60ms),
       opacity 300ms ease,
       visibility 0s 870ms !important;
+  }
+  /* On the way home, lift the assembly and the panels together. Otherwise
+     the smaller screen scale arrives after the panels and they sag. */
+  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
+    .astrid-editor-surfaces,
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+      --astrid-surface-ease: cubic-bezier(0.21, 0.03, 0.16, 1);
+      --pull-time: 680ms cubic-bezier(0.21, 0.03, 0.16, 1);
+    }
+    .astrid-surface.astrid-timeline-surface {
+      --pull-time: 710ms cubic-bezier(0.27, 0.02, 0.19, 1);
+      --astrid-surface-ease: cubic-bezier(0.29, 0.01, 0.2, 1);
+      --astrid-surface-stagger: 15ms;
+    }
+  }
+}
+@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey='1']:is([data-journey-from='2'], [data-journey-from='3']) .astrid-inspector-surface {
+    --j-return-depth: var(--astrid-surface-duration, 720ms) cubic-bezier(0.58, 0, 0.68, 0.85);
   }
   .astrid-public-site:is([data-journey='2'], [data-journey='3'])[data-journey-from='1'] .astrid-editor-tilt {
     transition: transform 320ms ease-out;
@@ -443,10 +459,10 @@
   /* Phone tabs start above the movie. Slide them under its top edge
      first, then let the monitor carry them down behind the strip. */
   .astrid-public-site:is([data-journey='2'], [data-journey='3'])[data-journey-from='1'] .astrid-inspector-surface {
-    --pull-time: 540ms cubic-bezier(0.38, 0, 0.22, 1);
+    --j-fold-time: 670ms cubic-bezier(0.59, 0, 0.3, 1) 45ms;
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] .astrid-inspector-surface {
-    --pull-time: 710ms var(--j-ease) 50ms;
+  .astrid-public-site[data-journey='1'][data-journey-from='2'] .astrid-surface.astrid-inspector-surface {
+    --pull-time: 635ms cubic-bezier(0.21, 0.02, 0.16, 1) 22ms;
   }
 }
 

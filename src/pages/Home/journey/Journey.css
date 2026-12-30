@@ -197,6 +197,7 @@
   --j-fold-delay: 0ms;
 }
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface[data-journey-origin] {
+  --j-strip-reset: 0s;
   transition: none !important;
 }
 /* Fit only the returning strip's transform. Cancelling all transitions

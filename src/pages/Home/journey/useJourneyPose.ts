@@ -15,6 +15,7 @@ const film = 0.68;
 const sourceFilm = 0.51;
 export const generationTrackHeights = { V1: 40 } as const;
 const pocketFilm = 0.31;
+const heroRow = 52;
 const chat = 0.47;
 const overhang = chat * 0.3;
 const group = panel + gap + film + overhang;
@@ -132,7 +133,7 @@ function stripBox(
   return {
     surface,
     section,
-    row: parseFloat(surface.style.getPropertyValue('--j-row-height')),
+    row: section === 1 ? heroRow : parseFloat(surface.style.getPropertyValue('--j-row-height')),
     x: origin.x - box.x + surface.offsetLeft + width / 2,
     y: origin.y - box.y + surface.offsetTop + (window.innerWidth <= 640 ? 0 : height / 2),
     width,
@@ -148,6 +149,7 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
   if (
     !before ||
     before.section === after.section ||
+    (before.section === 1 && after.section !== GENERATE) ||
     before.surface !== after.surface ||
     !after.width ||
     !after.height ||
@@ -158,17 +160,18 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
     return;
   const { surface } = after;
   const pose = getComputedStyle(surface).transform;
-  if (!pose || pose === 'none') return;
+  if ((!pose || pose === 'none') && before.section !== 1) return;
   const start = new DOMMatrix()
     .translate(before.x - after.x, before.y - after.y)
-    .multiply(new DOMMatrix(pose))
+    .multiply(pose && pose !== 'none' ? new DOMMatrix(pose) : new DOMMatrix())
     .scale(before.width / after.width, before.height / after.height);
   // The ruler and the two tracks have different proportions in Gallery
   // and Edit. Preserve all three inside the resized surface on this same
   // paint. Otherwise the sound jumps when the empty picture lane grows.
-  if (isStackedLayout() && before.row && after.row &&
-      ((before.section === GENERATE && after.section === EDIT) ||
-       (before.section === EDIT && after.section === GENERATE))) {
+  const opening = before.section === 1 && after.section === GENERATE;
+  const splice = (before.section === GENERATE && after.section === EDIT) ||
+    (before.section === EDIT && after.section === GENERATE);
+  if (before.row && after.row && (opening || (isStackedLayout() && splice))) {
     const fit = after.height / before.height;
     const picture = (box: StripBox) => box.section === GENERATE ? generationTrackHeights.V1 : box.row;
     const oldPicture = picture(before) * fit;
@@ -198,7 +201,7 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
   const [rows, setRows] = useState({ sources: 66, edit: 94 });
   // Keep the film's native pixels from Edit through Extend. Replacing
   // the tracks here would re-crop every poster before the first tilt.
-  const activeHeight = section === GENERATE ? rows.sources : section === 1 ? 52 : rows.edit;
+  const activeHeight = section === GENERATE ? rows.sources : section === 1 ? heroRow : rows.edit;
   const lateMount = useRef(false);
   const lastStrip = useRef<StripBox>();
   const fitRows = useRef<() => void>();
@@ -244,10 +247,14 @@ export function useJourneyPose(grid: RefObject<HTMLElement | null>, chapter: Sec
           stripBox(strip, section, relativeOffset(assembly, host), relativeOffset(frame, host)),
         );
       }
-      lastStrip.current = undefined;
-      const observer = new ResizeObserver(() =>
-        measureRows(frame.offsetWidth, frame.offsetHeight, strip.offsetWidth),
-      );
+      // Remember the compact film as well. Loading the two taller tracks
+      // must not drop its bottom edge on the first frame of Generate.
+      const measure = () => {
+        lastStrip.current = stripBox(strip, section, relativeOffset(assembly, host), relativeOffset(frame, host));
+        measureRows(frame.offsetWidth, frame.offsetHeight, strip.offsetWidth);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
       observer.observe(frame);
       observer.observe(strip);
       return () => observer.disconnect();

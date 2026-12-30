@@ -53,7 +53,7 @@
   /* The gallery and the film share a clock on the way home. The film
      can move at once, but it must stay opaque until the gallery clears. */
   .astrid-showcase {
-    --j-gallery-dock: 450ms;
+    --j-gallery-dock: 510ms;
   }
   .astrid-public-site[data-journey='1'] .astrid-showcase:has(.j-tray) .astrid-timeline-surface {
     --astrid-surface-focus: 320ms ease var(--j-gallery-dock);
@@ -88,8 +88,8 @@
   [data-journey='2'][data-journey-from='1'] .j-tray .j-lakes {
     --park: 0 124%;
     --depth: 0.7;
-    --wait: 125ms;
-    --j-open: 710ms;
+    --wait: 20ms;
+    --j-in: cubic-bezier(0.21, 0.08, 0.2, 1);
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
       --park: 0 90%;
     }
@@ -166,7 +166,7 @@
     [data-journey='1'] & {
       --depth: 0.7;
       --park: 0 124%;
-      --j-out: cubic-bezier(0.5, 0.02, 0.46, 1);
+      --j-out: cubic-bezier(0.7, 0, 0.68, 1);
       @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
         --park: 0 100%;
       }

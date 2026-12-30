@@ -90,7 +90,7 @@ export const SCENARIOS = {
       'redo: then Ctrl+Shift+Z, until the edit is applied again',
     ],
     standInFor: [
-      'the venue cannot measure a reversion: the fake Runtime serves no timeline write route, so its fallback answers `POST /v1/projects/demo-project-id/timelines/demo-timeline/commit` with HTTP 404 `not_found` (`src/test/fakeWorkspaceRuntime.ts`: "legacy timeline writes are retired; submit EditCommands through commitTimeline"), the App\'s durable history never settles, its Undo control stays `disabled`, and Ctrl+Z is a no-op — the run records that refusal, never a fast reversion',
+      'the venue cannot measure a reversion: the fake Runtime\'s fixture serves no timeline write, so `POST /v1/projects/demo-project-id/timelines/demo-timeline/commit` is answered HTTP 500 `fake_internal` "unexpected POST /v1/projects/demo-project-id/timelines/demo-timeline/commit" — `src/test/fakeWorkspaceRuntime.ts` throws `unexpected ${method} ${path}` for it ("legacy timeline writes are retired; submit EditCommands through commitTimeline") and `tests/e2e/fake-runtime/server.ts` maps a fixture throw to a 500; the App\'s durable history never settles, its Undo control stays `disabled` (`TimelineEditorShellToolbar.tsx`: `disabled={!chrome.canUndo}`) and Ctrl+Z is a no-op — the run records that refusal, never a fast reversion',
     ],
     handler: 'src/tools/video-editor/components/TimelineEditorShellToolbar.tsx (Undo/Redo) — the history layer',
   },

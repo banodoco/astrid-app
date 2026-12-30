@@ -21,14 +21,15 @@
  * build that ignored the keys could not report a fast reversion.
  *
  * CONDITIONAL, like `export`. A reversion needs the Runtime to accept the edit.
- * This venue's Runtime does not: the fake Runtime serves no timeline write
- * route, and its fallback answers the App's own
- * `POST /v1/projects/demo-project-id/timelines/demo-timeline/commit` with HTTP
- * 404 `not_found` (`src/test/fakeRuntimeRouter.ts`: "It serves no timeline
- * document"; its last line is `No fake route for ${url.pathname}`;
- * `src/test/fakeWorkspaceRuntime.ts`: "legacy timeline writes are retired;
- * submit EditCommands through commitTimeline"). The App's durable history never
- * settles, its Undo control stays `disabled` (`TimelineEditorShellToolbar.tsx`:
+ * This venue's Runtime does not: the fake Runtime's fixture serves no timeline
+ * write, so the App's own
+ * `POST /v1/projects/demo-project-id/timelines/demo-timeline/commit` is answered
+ * HTTP 500 `fake_internal` — `src/test/fakeWorkspaceRuntime.ts` throws
+ * `unexpected ${method} ${path}` for it ("legacy timeline writes are retired;
+ * submit EditCommands through commitTimeline", `retiredTimelineResponse`) and
+ * `tests/e2e/fake-runtime/server.ts` maps a fixture throw to a 500 ("its
+ * failures … become 500s"). The App's durable history never settles, its Undo
+ * control stays `disabled` (`TimelineEditorShellToolbar.tsx`:
  * `disabled={!chrome.canUndo}`) and Ctrl+Z is a no-op. When the venue refuses
  * that route — asked directly, at run time — the run is RECORDED as the named
  * stand-in the card allows, quoting the refusal and the disabled control; on a

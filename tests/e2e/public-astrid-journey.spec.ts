@@ -733,20 +733,28 @@ test('the Agent timeline stays solid until the gallery slides behind it on the w
   const result = await site.evaluate(async (root) => {
     const gallery = root.querySelector('.j-lakes')!;
     const strip = root.querySelector('.astrid-timeline-surface')!;
-    // Sample the browser's real transition clocks before a slow renderer
-    // can skip an intermediate frame.
-    const start = performance.now();
-    window.scrollTo({ top: 0, behavior: 'instant' });
-    do {
-      await new Promise(requestAnimationFrame);
-      const motion = (el: Element, property: string) => el.getAnimations().find(
-        (a) => 'transitionProperty' in a && a.transitionProperty === property,
-      )?.effect?.getComputedTiming();
-      const slide = motion(gallery, 'translate');
-      const dim = motion(strip, 'opacity');
-      if (slide && dim) return { dock: slide.endTime, fade: dim.delay };
-    } while (performance.now() - start < 1200);
-    return null;
+    // Sample the real transitions at the DOM commit. A busy WebKit
+    // renderer can skip past the entire slide before the next paint.
+    const motion = (el: Element, property: string) => el.getAnimations().find(
+      (a) => 'transitionProperty' in a && a.transitionProperty === property,
+    )?.effect?.getComputedTiming();
+    return new Promise<{ dock: number; fade: number } | null>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (root.getAttribute('data-journey') !== '1') return;
+        const slide = motion(gallery, 'translate');
+        const dim = motion(strip, 'opacity');
+        if (!slide || !dim) return;
+        observer.disconnect();
+        clearTimeout(timeout);
+        resolve({ dock: slide.endTime, fade: dim.delay });
+      });
+      const timeout = setTimeout(() => {
+        observer.disconnect();
+        resolve(null);
+      }, 3000);
+      observer.observe(root, { attributes: true, attributeFilter: ['data-journey'] });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
   });
   expect(result).not.toBeNull();
   expect(result!.fade).toBeGreaterThanOrEqual(result!.dock);

@@ -1013,6 +1013,8 @@ const updaterEditor = {
     if (!(await waitForPort(port, VITE_START_TIMEOUT_MS, () => child.exitCode !== null || child.signalCode !== null))) {
       throw new Error(`The editor did not restart on port ${port}${withLast(viteOutput)}`);
     }
+    // The restarted editor drops the toolchain this launch no longer serves, so the person is handed the path again.
+    if (!shuttingDown) await announcePackToolchain();
   },
   async verify({ app, version, rollback }) {
     if (!(await verifyRuntime(endpoint, credential.token, expectedIdentity))) throw new Error('Runtime identity, selected realm, or handshake verification failed');

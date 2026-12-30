@@ -80,8 +80,8 @@ export function followIntoInstalledApp(): void {
 }
 
 /**
- * Once someone has installed Astrid or chosen to use it in the browser, the site root opens the app
- * instead of the landing page. /home always shows the landing page.
+ * Once someone has installed Astrid or chosen to use it in the browser, or when their own launcher served
+ * the page, the site root opens the app instead of the landing page. /home always shows the landing page.
  */
 export function resolveReturningAppEntry(url: URL, prefersApp: boolean): string | null {
   if (!prefersApp || url.pathname !== '/') return null;

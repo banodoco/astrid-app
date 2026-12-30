@@ -121,7 +121,7 @@ describe('local setup card', () => {
 
   it('offers the local editor in a new tab', () => {
     render(<WelcomeLocalSetup onBack={vi.fn()} />);
-    expect(screen.getByRole('link', { name: 'Open my local editor' })).toHaveAttribute('href', 'http://127.0.0.1:5180');
+    expect(screen.getByRole('link', { name: 'Open my local editor' })).toHaveAttribute('href', LOCAL_SETUP.openUrl);
     expect(screen.getByRole('link', { name: 'Open my local editor' })).toHaveAttribute('target', '_blank');
   });
 });

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -7,6 +7,16 @@ const bootstrapMocks = vi.hoisted(() => ({
   initializeWorkspaceRuntimeIdentity: vi.fn(),
   migrateAstridBrowserStorage: vi.fn(),
   renderApp: vi.fn(),
+  renderWelcome: vi.fn(),
+  renderPublicEntry: vi.fn(),
+}));
+
+vi.mock('@/app/onboarding/welcomeBootstrap.tsx', () => ({
+  renderWelcome: bootstrapMocks.renderWelcome,
+}));
+
+vi.mock('@/app/publicBootstrap.tsx', () => ({
+  renderPublicEntry: bootstrapMocks.renderPublicEntry,
 }));
 
 const indexHtml = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
@@ -117,6 +127,91 @@ describe('main entry bootstrap order', () => {
     await vi.waitFor(() => expect(bootstrapMocks.renderApp).toHaveBeenCalledOnce());
     expect(bootstrapMocks.migrateAstridBrowserStorage).toHaveBeenCalledTimes(2);
     expect(bootstrapMocks.renderApp).toHaveBeenCalledWith(root);
+  });
+
+  describe('a launched local workspace', () => {
+    const address = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+    /** One document load of the current address; answers what the entry rendered. */
+    async function load(): Promise<string> {
+      vi.resetModules();
+      for (const render of [bootstrapMocks.renderApp, bootstrapMocks.renderWelcome, bootstrapMocks.renderPublicEntry]) render.mockClear();
+      const root = document.createElement('div');
+      root.id = 'root';
+      document.body.replaceChildren(root);
+      await import('@/app/main');
+      await vi.waitFor(() => expect(bootstrapMocks.renderApp.mock.calls.length
+        + bootstrapMocks.renderWelcome.mock.calls.length + bootstrapMocks.renderPublicEntry.mock.calls.length).toBe(1));
+      if (bootstrapMocks.renderPublicEntry.mock.calls.length) return 'public';
+      return bootstrapMocks.renderApp.mock.calls.length ? 'editor' : bootstrapMocks.renderWelcome.mock.calls[0][1] as string;
+    }
+
+    function useStorage(mode: 'stored' | 'blocked', phase: string | null) {
+      localStorage.clear();
+      if (phase) localStorage.setItem('astrid:welcome-v1', phase);
+      localStorage.setItem('astrid:welcome-run-mode-v1', 'local');
+      if (mode === 'stored') return;
+      for (const method of ['getItem', 'setItem', 'removeItem'] as const) {
+        vi.spyOn(Storage.prototype, method).mockImplementation(() => { throw new DOMException('Storage blocked', 'SecurityError'); });
+      }
+    }
+
+    beforeEach(() => {
+      document.head.insertAdjacentHTML('beforeend', '<meta name="astrid-local-workspace-entry" content="1">');
+      bootstrapMocks.migrateAstridBrowserStorage.mockResolvedValue({ success: true });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      document.head.querySelector('meta[name="astrid-local-workspace-entry"]')?.remove();
+    });
+
+    const cases = (['stored', 'blocked'] as const).flatMap(storage => [null, 'tour', 'choose', 'setup', 'local', 'complete']
+      .flatMap(phase => [
+        ['/', '/tools/video-editor'],
+        ['/?connect=1#continue', '/tools/video-editor?connect=1#continue'],
+        ['/tools/video-editor', '/tools/video-editor'],
+        ['/tools/video-editor?connect=1', '/tools/video-editor?connect=1'],
+      ].map(([original, owned]) => ({ storage, phase, original, owned }))));
+
+    it.each(cases)('$original ($storage, phase $phase) connects once, then stays in the editor', async ({ storage, phase, original, owned }) => {
+      useStorage(storage, phase);
+      window.history.replaceState(null, '', original);
+
+      expect(await load()).toBe('connection');
+      expect(address()).toBe(owned);
+
+      // What the connection screen hands to `location.replace()`, with and without a chosen project. Imported here, not
+      // statically, to share the module instance of the document just loaded (`resetModules` per load).
+      const { completeWelcome } = await import('@/app/onboarding/welcomeProgress.ts');
+      const hash = window.location.hash;
+      for (const [target, expected] of [
+        [completeWelcome({ projectId: 'p', timelineId: 't' }), `/tools/video-editor?project=p&timeline=t${hash}`],
+        [completeWelcome(), `/tools/video-editor?entry=editor${hash}`],
+      ]) {
+        expect(target).toBe(expected);
+        window.history.replaceState(null, '', target); // a new document has no history state
+        expect(await load()).toBe('editor');
+        expect(address()).toBe(expected);
+      }
+    });
+
+    it.each((['stored', 'blocked'] as const).flatMap(storage => ['tour', 'choose', 'setup', 'local'].flatMap(phase => [
+      '/tools/video-editor?project=p&timeline=t',
+      '/tools/video-editor?entry=editor',
+    ].map(original => ({ storage, phase, original })))))('opens work link $original directly ($storage, phase $phase), also on reload', async ({ storage, phase, original }) => {
+      useStorage(storage, phase);
+      window.history.replaceState(null, '', original);
+      expect(await load()).toBe('editor');
+      expect(await load()).toBe('editor');
+      expect(address()).toBe(original);
+    });
+
+    it.each(['/home', '/vision'])('keeps %s public', async path => {
+      window.history.replaceState(null, '', path);
+      expect(await load()).toBe('public');
+      expect(address()).toBe(path);
+    });
   });
 
   it('injects no remote font link: typography is self-hosted', async () => {

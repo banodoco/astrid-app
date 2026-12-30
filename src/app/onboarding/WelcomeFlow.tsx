@@ -8,6 +8,8 @@ import { WelcomeRunMode, type RunMode, type WindowMode } from './WelcomeRunMode.
 import { WelcomeLocalSetup } from './WelcomeLocalSetup.tsx';
 import { hasRememberedConnection, readWelcomePhase, readWelcomeRunMode, writeWelcomePhase, writeWelcomeRunMode, type WelcomeEntry } from './welcomeProgress.ts';
 import { detectInstallScenario } from '@/pages/Home/installScenario.ts';
+import { LOCAL_SETUP } from '@/shared/components/RuntimeConnection/copy.ts';
+import { isLaunchedLocalWorkspace } from '@/app/localWorkspaceWitness.ts';
 
 // Even module initialization for connection/identity stays outside the browser-only tour.
 const WelcomeConnection = lazy(() => import('./WelcomeConnection.tsx'));
@@ -17,20 +19,23 @@ const WelcomeConnection = lazy(() => import('./WelcomeConnection.tsx'));
  * the starter-project handoff behind it. Every screen is an editor card; the connection screen carries the install and
  * permission help. A phone or tablet on the hosted site has no choice and nothing to set up: it goes from the tour to the
  * connection screen, whose phone card says to open Astrid on a computer and sends the link there.
+ *
+ * On a page the person's own launcher served there is only the connection screen: no earlier step, so no Back, and the
+ * welcome record is neither read nor written for the screen.
  */
 export function WelcomeFlow({ entry, localBuild = false }: { entry: WelcomeEntry; localBuild?: boolean }) {
+  const [launchedLocal] = useState(() => isLaunchedLocalWorkspace());
   const [onlyPhoneCard] = useState(() => !localBuild && detectInstallScenario() === 'mobile');
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   const [phase, setPhase] = useState<WelcomeEntry>(() => {
+    if (launchedLocal) return entry;
     const savedPhase = readWelcomePhase(localBuild);
     // A stale choose/local record (another device, an older visit) has no screen a phone can use.
     if (onlyPhoneCard && (entry === 'choose' || entry === 'local' || entry === 'connection') && savedPhase !== 'complete') {
       writeWelcomePhase('connection');
       return 'connection';
     }
-    // An installer handoff must not change a fully local setup into the hosted route.
-    if (entry === 'connection' && savedPhase !== 'complete' && (savedPhase === 'local' || readWelcomeRunMode() === 'local')) return 'local';
-    if (entry !== 'editor' && savedPhase !== 'complete') writeWelcomePhase(entry);
+    if (entry !== 'editor') writeWelcomePhase(entry);
     return entry;
   });
   const [windowMode, setWindowMode] = useState<WindowMode>('app-window');
@@ -48,10 +53,16 @@ export function WelcomeFlow({ entry, localBuild = false }: { entry: WelcomeEntry
   // Back goes to the screen this one came from.
   const backFromLocal = localBuild ? backToTour : () => enter('choose');
   const backFromConnection = onlyPhoneCard ? backToTour : localBuild || runMode === 'local' ? () => enter('local') : () => enter('choose');
+  // The hosted page never connects for someone who chose to run Astrid on their computer: Continue opens their own editor
+  // in a new tab and stays at `local`, so neither the click nor a reload asks for local-network access. A same-origin
+  // build connects in place.
+  const continueFromLocal = localBuild
+    ? () => enter('connection')
+    : () => { window.open(LOCAL_SETUP.openUrl, '_blank', 'noopener'); };
   return <QueryClientProvider client={queryClient}><TooltipProvider><MemoryRouter>
     {phase === 'tour' && <BrowserTourEditor onFinish={finishTour} atEnd={tourAtEnd} />}
     {phase === 'choose' && <WelcomeRunMode onContinue={enter} onBack={backToTour} windowMode={windowMode} setWindowMode={setWindowMode} runMode={runMode} setRunMode={setRunMode} />}
-    {phase === 'local' && <WelcomeLocalSetup onBack={backFromLocal} initiallySetUp={hasRememberedConnection()} onContinue={() => enter('connection')} />}
-    {phase === 'connection' && <Suspense fallback={<><EditorBackdrop /><p role="status" className="sr-only">Connecting to Astrid…</p></>}><WelcomeConnection onBack={backFromConnection} /></Suspense>}
+    {phase === 'local' && <WelcomeLocalSetup onBack={backFromLocal} initiallySetUp={hasRememberedConnection()} onContinue={continueFromLocal} />}
+    {phase === 'connection' && <Suspense fallback={<><EditorBackdrop /><p role="status" className="sr-only">Connecting to Astrid…</p></>}><WelcomeConnection onBack={launchedLocal ? undefined : backFromConnection} /></Suspense>}
   </MemoryRouter></TooltipProvider></QueryClientProvider>;
 }

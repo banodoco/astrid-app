@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); vi.resetModules(); });
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); vi.resetModules(); window.history.replaceState(null, '', '/'); });
 afterEach(() => vi.restoreAllMocks());
 
 describe('welcome entry', () => {
@@ -26,6 +26,7 @@ describe('welcome entry', () => {
     ['/tools/video-editor?connect=1', 'local', 'local', true],
     ['/tools/video-editor?connect=1', 'tour', 'local', true],
     ['/tools/video-editor?connect=1', 'connection', 'connection', true],
+    ['/tools/video-editor', 'connection', 'connection', true],
     ['/tools/video-editor', 'tour', 'tour', true],
     ['/tools/video-editor', 'choose', 'local', true],
     ['/tools/video-editor', 'local', 'local', true],
@@ -35,6 +36,37 @@ describe('welcome entry', () => {
   ] as const)('routes %s at %s to %s', async (path, phase, expected, localBuild = false) => {
     const { entryFor } = await import('./welcomeProgress');
     expect(entryFor(new URL(`https://astrid.haus${path}`), phase, localBuild)).toBe(expected);
+  });
+
+  it.each([
+    ['/tools/video-editor', 'connection'],
+    ['/tools/video-editor?connect=1', 'connection'],
+    ['/tools/video-editor?settings=updates#frame', 'connection'],
+    ['/tools/video-editor?project=p&timeline=t', 'editor'],
+    ['/tools/video-editor?timeline=t', 'editor'],
+    ['/tools/video-editor?localProject=p&connect=1', 'editor'],
+    ['/tools/video-editor?entry=editor', 'editor'],
+    ['/tools/other', 'editor'],
+  ] as const)('on a launched local workspace routes %s to %s without reading browser storage', async (path, expected) => {
+    const { localWorkspaceEntryFor } = await import('./welcomeProgress');
+    const read = vi.spyOn(Storage.prototype, 'getItem');
+    expect(localWorkspaceEntryFor(new URL(path, 'http://127.0.0.1:5180'))).toBe(expected);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('on a launched local workspace treats a remembered destination as terminal once', async () => {
+    const progress = await import('./welcomeProgress');
+    const url = new URL('/tools/video-editor', 'http://127.0.0.1:5180');
+    progress.rememberSetupDestination(url);
+    expect(progress.localWorkspaceEntryFor(url)).toBe('editor');
+    expect(progress.localWorkspaceEntryFor(url)).toBe('connection');
+  });
+
+  it('a hosted browser that chose fully local never drifts into the hosted connection, but an installer link still connects', async () => {
+    const progress = await import('./welcomeProgress');
+    progress.writeWelcomeRunMode('local');
+    expect(progress.entryFor(new URL('https://astrid.haus/tools/video-editor'), 'connection')).toBe('local');
+    expect(progress.entryFor(new URL('https://astrid.haus/tools/video-editor?connect=1'), 'connection')).toBe('connection');
   });
 
   it.each(['/tools/video-editor?project=p&timeline=t#edit', '/tools/video-editor?entry=editor'])('a work link %s marks welcome complete so it is never answered with the demo', async target => {
@@ -77,6 +109,38 @@ describe('welcome entry', () => {
     expect(localStorage.getItem('astrid:welcome-v1')).toBe('complete');
     expect(localStorage.getItem('astrid-setup-complete')).toBeNull();
     expect(localStorage.getItem('astrid-editor-tour-v1')).toBeNull();
+  });
+
+  it('keeps complete over every later write, including a write that interleaves with completion, until an explicit reset', async () => {
+    const staleTab = await import('./welcomeProgress');
+    staleTab.writeWelcomePhase('choose');
+    const previousPhase = staleTab.readWelcomePhase();
+    staleTab.writeWelcomePhase('connection'); // an install prompt is now open in this tab
+    vi.resetModules();
+    const otherTab = await import('./welcomeProgress');
+    otherTab.completeWelcome();
+    staleTab.writeWelcomePhase(previousPhase); // the prompt is dismissed afterwards
+    for (const phase of ['tour', 'choose', 'connection', 'local', null] as const) staleTab.writeWelcomePhase(phase);
+    expect(localStorage.getItem('astrid:welcome-v1')).toBe('complete');
+    expect(staleTab.readWelcomePhase()).toBe('complete');
+
+    staleTab.resetWelcomePhase();
+    expect(localStorage.getItem('astrid:welcome-v1')).toBeNull();
+    staleTab.writeWelcomePhase('tour');
+    expect(staleTab.readWelcomePhase()).toBe('tour');
+  });
+
+  it('keeps unrelated parameters and the hash, consumes connect and replaces other document selectors', async () => {
+    const { completeWelcome } = await import('./welcomeProgress');
+    window.history.replaceState(null, '', '/tools/video-editor?connect=1&source=a&project=old&timeline=old&entry=editor&localProject=x&localTimeline=y&source=b&settings=updates#frame-20');
+
+    const selected = new URL(completeWelcome({ projectId: 'p', timelineId: null }), window.location.origin);
+    expect([...selected.searchParams]).toEqual([['source', 'a'], ['source', 'b'], ['settings', 'updates'], ['project', 'p']]);
+    expect(selected.hash).toBe('#frame-20');
+
+    const unselected = new URL(completeWelcome(), window.location.origin);
+    expect([...unselected.searchParams]).toEqual([['source', 'a'], ['source', 'b'], ['settings', 'updates'], ['entry', 'editor']]);
+    expect(unselected.hash).toBe('#frame-20');
   });
 
   it('continues in memory when browser storage is blocked', async () => {

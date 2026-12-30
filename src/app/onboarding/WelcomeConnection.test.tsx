@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { autoConnectRequested } from '@/integrations/runtime/autoConnectRequest.ts';
 import { setRuntimeOrigin } from '@/integrations/runtime/connection.ts';
-import { entryFor, readWelcomePhase } from './welcomeProgress.ts';
+import { LOCAL_SETUP } from '@/shared/components/RuntimeConnection/copy.ts';
+import { entryFor, readWelcomePhase, resetWelcomePhase } from './welcomeProgress.ts';
 import { WelcomeFlow } from './WelcomeFlow.tsx';
 
 const install = vi.hoisted(() => ({
@@ -53,6 +54,7 @@ beforeEach(() => {
   cleanup();
   localStorage.clear();
   sessionStorage.clear();
+  resetWelcomePhase();
   window.history.replaceState({}, '', '/tools/video-editor');
   setRuntimeOrigin({ VITE_RUNTIME_ORIGIN: 'http://127.0.0.1:17340' });
   permissionStatus.state = 'prompt';
@@ -171,6 +173,38 @@ it('keeps the full local choice outside the hosted Runtime permission gate', asy
   expect(autoConnectRequested()).toBe(false);
   expect(loopbackFetchCalls()).toHaveLength(0);
   expect(permissions.query).not.toHaveBeenCalled();
+});
+
+it('hands a hosted fully-local Continue to the local editor, then stays out of the hosted gate on reload', async () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  const first = render(<WelcomeFlow entry="choose" />);
+  fireEvent.click(screen.getByRole('radio', { name: 'Run Astrid on your computer' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Set up with your agent' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+
+  expect(open).toHaveBeenCalledExactlyOnceWith(LOCAL_SETUP.openUrl, '_blank', 'noopener');
+  expect(screen.getByRole('heading', { name: 'Have your agent set it up' })).toBeInTheDocument();
+  expect(localStorage.getItem('astrid:welcome-v1')).toBe('local');
+  first.unmount();
+
+  const reloadedEntry = entryFor(new URL(window.location.href), readWelcomePhase());
+  expect(reloadedEntry).toBe('local');
+  render(<WelcomeFlow entry={reloadedEntry} />);
+  expect(await screen.findByRole('heading', { name: 'Have your agent set it up' })).toBeInTheDocument();
+  expect(screen.queryByTestId('runtime-not-connected')).not.toBeInTheDocument();
+  expect(autoConnectRequested()).toBe(false);
+  expect(permissions.query).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('keeps a browser that stored connection after choosing fully local out of the hosted gate', async () => {
+  localStorage.setItem('astrid:welcome-v1', 'connection');
+  localStorage.setItem('astrid:welcome-run-mode-v1', 'local');
+  render(<WelcomeFlow entry={entryFor(new URL(window.location.href), readWelcomePhase())} />);
+
+  expect(await screen.findByRole('heading', { name: 'Have your agent set it up' })).toBeInTheDocument();
+  expect(permissions.query).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it.each([

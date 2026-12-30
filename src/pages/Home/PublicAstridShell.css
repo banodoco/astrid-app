@@ -830,46 +830,22 @@
     content-visibility 0s linear calc(var(--astrid-surface-delay, 0ms) + 180ms);
   transition-behavior: allow-discrete;
 }
+/* Keep a native focus target on the timeline. The shared conversation
+   renders the folded portrait, border, shadow and unread count here. */
 .astrid-agent-launcher {
   position: absolute;
   z-index: 30;
-  top: auto;
   right: 24px;
   bottom: 24px;
-  display: grid;
   width: 48px;
   height: 48px;
-  padding: 7px;
-  place-items: center;
-  border: 1px solid #d4c8b7;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: #fffefa;
-  box-shadow: 0 4px 14px rgba(50, 40, 25, .14);
+  background: transparent;
   cursor: pointer;
-  transition: box-shadow 140ms ease, transform 140ms ease;
 }
-.astrid-agent-launcher[data-returning] { animation: astrid-launcher-arrive 200ms ease-out calc(var(--astrid-surface-delay, 0ms) + var(--astrid-surface-duration, var(--astrid-motion-duration, 600ms)) * .8) backwards; }
-@keyframes astrid-launcher-arrive { from { opacity: 0; scale: .8; } }
-.astrid-agent-launcher:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(50, 40, 25, .18); }
 .astrid-agent-launcher:focus-visible { outline: 3px solid #a94714; outline-offset: 3px; }
-.astrid-agent-launcher img { width: 30px; height: 30px; object-fit: contain; image-rendering: pixelated; transform: scale(1.9); }
-.astrid-agent-launcher > span {
-  position: absolute;
-  top: -4px;
-  right: -5px;
-  display: grid;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  place-items: center;
-  border: 2px solid var(--astrid-panel);
-  border-radius: 999px;
-  background: #ed6b23;
-  color: #25241f;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-}
 /* On wide screens the field accepts drafts and explains the example on submit. */
 .astrid-composer { position: relative; margin: 0; }
 .astrid-next { display: none; }
@@ -1379,12 +1355,6 @@
 .astrid-public-site[data-dusk] .astrid-chat-surface {
   border-color: color-mix(in oklab, rgb(213, 208, 197), rgb(64, 70, 98) calc(var(--astrid-dusk) * 100%));
   background-color: color-mix(in oklab, rgb(255, 254, 250), rgb(26, 29, 46) calc(var(--astrid-dusk) * 100%));
-}
-/* The agent launcher is a panel too, so its disc darkens with the others. */
-.astrid-public-site[data-dusk] .astrid-agent-launcher {
-  border-color: color-mix(in oklab, #d4c8b7, #424862 calc(var(--astrid-dusk) * 100%));
-  background-color: color-mix(in oklab, #fffefa, #21253a calc(var(--astrid-dusk) * 100%));
-  box-shadow: 0 4px 14px rgb(0 0 0 / calc(.14 + .3 * var(--astrid-dusk)));
 }
 .astrid-public-site[data-dusk] .astrid-agent-launcher:focus-visible { outline-color: color-mix(in oklab, #a94714, #f28a4e calc(var(--astrid-dusk) * 100%)); }
 .astrid-public-site[data-dusk] .astrid-callout {
@@ -2180,7 +2150,7 @@
   }
   .astrid-result-handoff-button { min-height: 44px; }
   /* The Agent launcher perches on the miniature's lower right corner. */
-  .astrid-agent-launcher { width: 42px; height: 42px; padding: 6px; }
+  .astrid-agent-launcher { width: 42px; height: 42px; }
 }
 
 /* Short phone screens (a small phone with the browser's bars showing): a one-line headline, a tighter
@@ -2249,7 +2219,6 @@
   .astrid-surface { transform: none !important; }
   .astrid-editor-surfaces { transform: none !important; translate: none !important; }
   .astrid-editor-tilt { transform: none !important; }
-  .astrid-agent-launcher[data-returning] { animation: none; }
   .astrid-callouts,
   .astrid-callout,
   .astrid-callout > :is(h2, p),

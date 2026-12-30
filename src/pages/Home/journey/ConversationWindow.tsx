@@ -54,10 +54,21 @@ export function ConversationContents({ home = false, children }: { home?: boolea
     const page = parent.closest<HTMLElement>('.astrid-public-site');
     if (!page) return;
     const agent = page.dataset.audience === 'agent';
-    // During an App toggle the editor already animates the whole surface
-    // into its launcher. Leave the contents with it until the next chapter.
-    if (section === 1 && !agent && frame.isConnected) return;
+    // The App launcher is the folded corner window. Keep the actual log
+    // there, including after a visit to Agent, before any scroll starts.
     if (home !== (section === 1 && agent)) return;
+    if (!reduced && section === 1 && !agent && frame.parentElement?.matches('.astrid-chat-surface')) {
+      // The editor owns the direct Agent → App fold until its final paint.
+      // A section change or another toggle can take the window back sooner.
+      const fold = frame.parentElement.getAnimations?.() ?? [];
+      if (fold.length) {
+        let current = true;
+        void Promise.allSettled(fold.map((animation) => animation.finished)).then(() => {
+          if (current) moveConversation(frame, parent, false, false);
+        });
+        return () => { current = false; };
+      }
+    }
     moveConversation(frame, parent, home, agent && !reduced);
   });
 

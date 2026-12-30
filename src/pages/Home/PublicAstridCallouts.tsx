@@ -3,6 +3,7 @@ import { STACKED_QUERY } from './publicAstridLayout';
 import { ArrowDown } from 'lucide-react';
 import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
 import { chapterIds } from './journey/journeyMotion';
+import { launcherOffset } from './journey/journeyLaunch';
 import { chapters } from './journey/journeyScript';
 import { useInPageLink } from './useInPageLink';
 import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
@@ -503,6 +504,8 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       return undefined;
     }
     const stageElement: HTMLDivElement = stage;
+    const page = stageElement.closest<HTMLElement>('.astrid-public-site');
+    const panel = page?.querySelector<HTMLElement>('.j-messenger');
     const svgElement: SVGSVGElement = svg;
     let frame = 0;
     let alive = true;
@@ -622,6 +625,15 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         setStyle(launcher, 'top', `${top - originY}px`);
         setStyle(launcher, 'right', 'auto');
         setStyle(launcher, 'bottom', 'auto');
+        // The button is the hit target and the cable endpoint. Its artwork is
+        // the actual chat, folded around the portrait. Project both from the
+        // same measured centre. On a return, keep the last resting position
+        // until the timeline is back, otherwise its travelling edge pulls
+        // the launcher across the screen a second time.
+        if (page?.dataset.journey === '1' && panel && !panel.hasAttribute('data-returning')) {
+          setStyle(panel, '--j-launch', launcherOffset(centre, panel.getBoundingClientRect()));
+          setAttribute(panel, 'data-pinned', '');
+        }
       }
 
       if (move && settledCanonicalEpoch.current !== move.epoch) {
@@ -1096,6 +1108,18 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     // Paint the retracted transition state synchronously before the browser can
     // expose the newly committed audience surface/card arrangement.
     draw();
+    if (panel?.hasAttribute('data-returning')) {
+      // Wait for the real travel animations. The hero has no chapter
+      // playback clock, and a second swipe can cancel either transition.
+      const animations = [panel.querySelector('.j-inbox'), stageElement.querySelector(
+        phoneQuery.matches ? '.astrid-timeline-surface' : '.astrid-chat-surface',
+      )].flatMap(element => element?.getAnimations?.() ?? []);
+      void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+        if (!alive) return;
+        panel.removeAttribute('data-returning');
+        schedule();
+      });
+    }
     observeGeometry();
     const onPointerMove = (event: PointerEvent) => {
       if (reducedMotion || phoneQuery.matches || event.pointerType !== 'mouse') return;

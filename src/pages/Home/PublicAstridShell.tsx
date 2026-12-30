@@ -1019,7 +1019,6 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 className="astrid-agent-launcher"
                 type="button"
                 data-astrid-agent-launcher
-                data-returning={motionClockRef.current?.from.audience === 'agent' || undefined}
                 aria-label="Open Agent"
                 aria-description={unreadLabel(count)}
                 title="Open Agent conversation"
@@ -1027,10 +1026,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                   setHasViewedAgent(true);
                   updateState({ audience: 'agent' });
                 }}
-              >
-                <img src="/astrid-mink-provisional.webp" alt="" />
-                {count > 0 && <span aria-hidden="true">{count}</span>}
-              </button>
+              />
             )}
 
             {editorRevealed && (

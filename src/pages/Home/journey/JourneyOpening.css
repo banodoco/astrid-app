@@ -173,7 +173,7 @@
   }
 
   .astrid-public-site[data-journey][data-audience]:not([data-journey='1']) {
-    :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
+    .astrid-preview-transport-outlet {
       scale: 0.01;
       transition:
         scale 130ms ease-in,
@@ -208,17 +208,6 @@
     }
   }
 
-  /* The travelling avatar occupies this exact socket until the editor
-     has settled. Exchange the two discs on a single frame, at full size. */
-  .astrid-public-site[data-journey='1'][data-journey-from][data-audience='app'] {
-    --j-launch-handoff: 720ms;
-    .astrid-agent-launcher {
-      transition:
-        visibility 0s var(--j-launch-handoff),
-        box-shadow 140ms ease,
-        transform 140ms ease;
-    }
-  }
   .astrid-public-site[data-journey][data-audience] {
     --j-note-leave: 365ms;
     --j-note-home: 330ms;
@@ -530,7 +519,7 @@
 
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site:not([data-journey='1'])[data-journey-from='1'][data-audience='app']
-    :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
+    .astrid-preview-transport-outlet {
     scale: 0.01;
     transition:
       scale 105ms ease-in,

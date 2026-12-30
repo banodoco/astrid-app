@@ -201,30 +201,26 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
 }
 
 export function refitConversation(page: HTMLElement) {
-  if (page.dataset.audience === 'agent') captureConversation(page);
+  if (page.dataset.audience === 'agent') {
+    captureConversation(page);
+  } else {
+    page.querySelector('.j-messenger[data-pinned]')?.setAttribute('data-returning', '');
+  }
 }
 
 export function locateConversation(page: HTMLElement) {
   if (page.dataset.audience === 'agent') {
     captureConversation(page);
-    return;
+  } else {
+    page.querySelector('.j-messenger')?.removeAttribute('data-returning');
   }
-  // App starts at its distinct, interactive launcher in the timeline.
-  const panel = page.querySelector<HTMLElement>('.j-messenger');
-  const pin = panel?.querySelector<HTMLElement>('.j-inbox');
-  if (!panel || !pin || getComputedStyle(panel).visibility !== 'hidden') return;
-  const launch = page.querySelector('.astrid-agent-launcher')?.getBoundingClientRect();
-  if (!launch?.width || launch.bottom < 0 || launch.y > innerHeight) {
-    panel.style.removeProperty('--j-launch');
-    return;
-  }
-  const rect = panel.getBoundingClientRect();
-  const x = launch.left + launch.width / 2 - rect.right;
-  const y = launch.top + launch.height / 2 - rect.bottom;
-  panel.style.setProperty('--j-launch', `calc(${x}px + var(--chat-dot) / 2) calc(${y}px + var(--chat-dot) / 2)`);
-  pin.style.transition = 'none';
-  void getComputedStyle(pin).translate;
-  pin.style.removeProperty('transition');
+}
+
+// Keep the initial press and the folded window at the same centre. The
+// two hosts can have different origins and different launcher diameters.
+export function launcherOffset(centre: { x: number; y: number }, corner: Pick<DOMRect, 'right' | 'bottom'>) {
+  const axis = (px: number) => `calc(${px}px + var(--chat-dot) / 2)`;
+  return `${axis(centre.x - corner.right)} ${axis(centre.y - corner.bottom)}`;
 }
 
 export interface SuggestedRequest {

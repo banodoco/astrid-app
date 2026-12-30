@@ -100,7 +100,7 @@ test('returning to a pinned example restarts the wire and keeps the sheet intact
   }
 });
 
-test('returning home trades one full-size chat icon for the other while the three wires reconnect', async ({ page }) => {
+test('one App portrait opens without rewrapping and returns while the three wires reconnect', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
   const site = page.locator('.astrid-public-site');
@@ -108,12 +108,48 @@ test('returning home trades one full-size chat icon for the other while the thre
     timeout: 60_000,
   });
   await expect(site.locator('.astrid-agent-launcher')).toBeVisible();
-  await site.locator('#generate').evaluate(el => {
-    if (el.closest('[data-chapter-deck]')) location.hash = el.id;
-    else el.scrollIntoView({ behavior: 'instant' });
+  const departure = await site.evaluate(async root => {
+    const launcher = root.querySelector('.astrid-agent-launcher')!;
+    const frame = root.querySelector('.j-chat-frame')!;
+    const thread = frame.querySelector('.j-thread')!;
+    const portrait = frame.querySelector('.j-chat-avatar img')!;
+    const anchor = launcher.getBoundingClientRect();
+    const initial = portrait.getBoundingClientRect();
+    const offset = Math.hypot(
+      anchor.left + anchor.width / 2 - initial.left - initial.width / 2,
+      anchor.top + anchor.height / 2 - initial.top - initial.height / 2,
+    );
+    const widths = new Set([thread.clientWidth]);
+    const generate = root.querySelector('#generate')!;
+    if (root.hasAttribute('data-chapter-deck')) location.hash = generate.id;
+    else generate.scrollIntoView({ behavior: 'instant' });
+    const start = performance.now();
+    const missing: { chapter: string | null; visibility: string; size: number }[] = [];
+    let moving = false;
+    while (performance.now() - start < 3000) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      widths.add(thread.clientWidth);
+      const { visibility } = getComputedStyle(portrait);
+      const size = portrait.getBoundingClientRect().width;
+      if (!portrait.isConnected || visibility !== 'visible' || size < 30 || frame.querySelector('.j-thread') !== thread)
+        missing.push({ chapter: root.getAttribute('data-journey'), visibility, size });
+      moving ||= frame.getAnimations().some(a => 'transitionProperty' in a && a.transitionProperty === 'transform');
+      if (root.getAttribute('data-journey') === '2' && root.getAttribute('data-journey-settled') === 'true') break;
+    }
+    return { offset, missing, moving, widths: [...widths], open: !!frame.closest('[data-open="true"]') };
   });
+  expect(departure.offset).toBeLessThan(2);
+  expect(departure.missing).toEqual([]);
+  expect(departure.widths).toHaveLength(1);
+  if (departure.open) expect(departure.moving).toBe(true);
   await expect(site).toHaveAttribute('data-journey', '2');
   await expect(site).toHaveAttribute('data-journey-settled', 'true');
+  if (!departure.open) {
+    // Keep the tap target on the visible disc even on a wide tablet.
+    const button = site.locator('.j-chat-heading');
+    await expect.poll(() => button.evaluate(el =>
+      Math.abs(el.clientWidth - el.querySelector('.j-chat-avatar')!.clientWidth))).toBeLessThan(2);
+  }
   const result = await site.evaluate(async root => {
     const launcher = root.querySelector('.astrid-agent-launcher')!;
     const avatar = root.querySelector('.j-chat-avatar')!;
@@ -137,8 +173,8 @@ test('returning home trades one full-size chat icon for the other while the thre
       // the painted placement after that callback, including on slow WebKit.
       await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
       if (root.getAttribute('data-journey') !== '1') continue;
-      if (!visible(launcher) && !visible(avatar)) missing = true;
-      if (!arrived && visible(launcher)) {
+      if (!visible(avatar) || !avatar.isConnected) missing = true;
+      if (!arrived && visible(launcher) && !root.querySelector('.j-messenger[data-returning]')) {
         const a = avatar.getBoundingClientRect();
         const b = launcher.getBoundingClientRect();
         offset = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width));

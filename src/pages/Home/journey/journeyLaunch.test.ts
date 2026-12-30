@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { locateConversation, moveConversation, refitConversation } from './journeyLaunch';
+import { launcherOffset, locateConversation, moveConversation, refitConversation } from './journeyLaunch';
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -126,16 +126,15 @@ it('places the frame directly with reduced motion or no visible source', () => {
   expect(animate).not.toHaveBeenCalled();
 });
 
-it('keeps the App launcher as the source for an App departure', () => {
+it('keeps the App portrait on the launcher and cancels an interrupted return', () => {
   const { page, dock } = opening();
   const panel = dock.parentElement!;
   page.dataset.audience = 'app';
-  panel.style.visibility = 'hidden';
-  panel.getBoundingClientRect = () => new DOMRect(30, 170, 340, 420);
-  const button = document.createElement('button');
-  button.className = 'astrid-agent-launcher';
-  button.getBoundingClientRect = () => new DOMRect(320, 460, 42, 42);
-  page.append(button);
+  const offset = launcherOffset({ x: 341, y: 481 }, new DOMRect(30, 170, 340, 420));
+  expect(offset).toBe('calc(-29px + var(--chat-dot) / 2) calc(-109px + var(--chat-dot) / 2)');
+  panel.setAttribute('data-pinned', '');
+  refitConversation(page);
+  expect(panel.hasAttribute('data-returning')).toBe(true);
   locateConversation(page);
-  expect(panel.style.getPropertyValue('--j-launch')).toBe('calc(-29px + var(--chat-dot) / 2) calc(-109px + var(--chat-dot) / 2)');
+  expect(panel.hasAttribute('data-returning')).toBe(false);
 });

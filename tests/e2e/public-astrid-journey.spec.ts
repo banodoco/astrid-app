@@ -159,12 +159,14 @@ test('opening the mobile conversation consumes its first badge immediately', asy
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/home');
   const launcher = page.locator('.astrid-agent-launcher');
-  await expect(launcher).toHaveText('1', { timeout: 60000 });
+  await expect(launcher).toHaveAttribute('aria-description', '1 unread message', { timeout: 60000 });
+  await expect(page.locator('.j-unread')).toBeVisible();
+  await expect(page.locator('.j-unread')).toHaveText('1');
   await launcher.tap();
   await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
   await expect(page.locator('.j-unread')).toHaveCount(0);
   await page.locator('.astrid-minimize').tap();
-  await expect(launcher).toHaveText('');
+  await expect(launcher).not.toHaveAttribute('aria-description');
   await expect(launcher).toHaveAccessibleName('Open Agent');
   await expect(page.locator('.j-unread')).toHaveCount(0);
 });
@@ -2236,7 +2238,7 @@ test('one thread rewinds future prompts and unread totals through reversals and 
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
-  await expect(page.locator('[data-astrid-agent-launcher] span')).toHaveCount(0);
+  await expect(page.locator('.j-unread')).toHaveCount(0);
   await go(page, 'edit', 3);
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   await openConversation(page);
@@ -2258,7 +2260,7 @@ test('the opening inbox only counts its own message, even after several chapter 
   const button = page.locator('[data-astrid-agent-launcher]');
   const history = page.getByRole('button', { name: 'All messages' });
   const suggestion = page.getByRole('link', { name: 'Animate this lake with Minimax H3.' });
-  const unread = button.locator('span');
+  const unread = page.locator('.j-unread');
   const log = page.locator('.j-thread');
   await expect(unread).toHaveText('1');
   for (const [section, name] of [
@@ -2287,7 +2289,7 @@ test('the opening inbox only counts its own message, even after several chapter 
   await expect(log).not.toContainText(latest);
   await expect(history).toHaveCount(0);
   await page.locator('.astrid-minimize').tap();
-  await expect(button).toHaveText('');
+  await expect(unread).toHaveCount(0);
   await go(page, 'generate', 2);
   await expect(page.locator('.j-unread')).toHaveText('1');
   await openConversation(page);
@@ -2295,7 +2297,7 @@ test('the opening inbox only counts its own message, even after several chapter 
   await expect(page.locator('.j-unread')).toHaveCount(0);
   await page.getByRole('link', { name: /Previous chapter/ }).tap();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
-  await expect(button).toHaveText('');
+  await expect(unread).toHaveCount(0);
   await button.tap();
   await expect(suggestion).toBeInViewport();
   await expect(history).toHaveCount(0);
@@ -3518,7 +3520,7 @@ test('the phone keeps the words, controls and keyboard focus together during a s
   await expect(minimize).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(launcher).toBeFocused();
-  await expect(launcher.locator('span')).toHaveCount(0);
+  await expect(page.locator('.j-unread')).toHaveCount(0);
 
   // A wide, short phone moves the timeline inward. Leave enough room for
   // the launcher and aim at its outer edge before it becomes the reply.

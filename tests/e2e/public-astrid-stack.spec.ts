@@ -134,120 +134,125 @@ test('returning home trades one full-size chat icon for the other while the thre
   expect(result.offset).toBeLessThan(4);
 });
 
-test('every desktop audience change lands three fresh rings, even after returning home', async ({ page }) => {
-  test.skip((page.viewportSize()?.width ?? 0) < 1100, 'Desktop callouts');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
-  const site = page.locator('.astrid-public-site');
-  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
-    timeout: 60_000,
-  });
-  await site.evaluate(root => {
-    root.addEventListener('animationstart', event => {
-      if ((event as AnimationEvent).animationName === 'astrid-reconnect-ring' &&
-          event.target instanceof SVGCircleElement) event.target.setAttribute('data-test-ring', 'yes');
+test.describe('desktop editor', () => {
+  test.use({ hasTouch: false, isMobile: false, viewport: { width: 1440, height: 900 } });
+
+  test('every desktop audience change lands three fresh rings, even after returning home', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+    const site = page.locator('.astrid-public-site');
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
     });
-  });
-  for (const audience of ['Agent', 'App', 'Agent', 'App']) {
-    await site.evaluate(root => root.querySelectorAll('[data-test-ring]').forEach(el => el.removeAttribute('data-test-ring')));
-    await site.getByRole('button', { name: audience, exact: true }).click();
-    await expect(site.locator('circle[data-test-ring]')).toHaveCount(3);
-    if (audience === 'Agent') {
-      await site.locator('#generate').evaluate(el => el.scrollIntoView({ behavior: 'instant' }));
-      await expect(site).toHaveAttribute('data-journey', '2');
-      await expect(site).toHaveAttribute('data-journey-settled', 'true');
-      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-      await expect(site).toHaveAttribute('data-journey', '1');
-      await expect(site.locator('.astrid-callout-dot-end[data-tip="landed"]')).toHaveCount(3);
+    await site.evaluate(root => {
+      root.addEventListener('animationstart', event => {
+        if ((event as AnimationEvent).animationName === 'astrid-reconnect-ring' &&
+            event.target instanceof SVGCircleElement) event.target.setAttribute('data-test-ring', 'yes');
+      });
+    });
+    for (const audience of ['Agent', 'App', 'Agent', 'App']) {
+      await site.evaluate(root => root.querySelectorAll('[data-test-ring]').forEach(el => el.removeAttribute('data-test-ring')));
+      await site.getByRole('button', { name: audience, exact: true }).click();
+      await expect(site.locator('circle[data-test-ring]')).toHaveCount(3);
+      if (audience === 'Agent') {
+        await site.locator('#generate').evaluate(el => el.scrollIntoView({ behavior: 'instant' }));
+        await expect(site).toHaveAttribute('data-journey', '2');
+        await expect(site).toHaveAttribute('data-journey-settled', 'true');
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        await expect(site).toHaveAttribute('data-journey', '1');
+        await expect(site.locator('.astrid-callout-dot-end[data-tip="landed"]')).toHaveCount(3);
+      }
     }
-  }
+  });
 });
 
-test('mobile shows the framed request and loading dots before the first cable lands', async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'Stacked layout');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/home#edit');
-  const site = page.locator('.astrid-public-site');
-  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
-  const start = await site.evaluate(async root => {
-    root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
-    const limit = performance.now() + 4000;
-    while (performance.now() < limit) {
-      await new Promise(requestAnimationFrame);
-      const frame = root.querySelector('.j-layer-card');
-      if (!frame) continue;
-      const wait = frame.querySelector('.j-layer-wait')!;
-      const box = frame.getBoundingClientRect();
-      const bounds = frame.parentElement!.getBoundingClientRect();
-      const dots = Array.from(wait.children).filter(el => el.getBoundingClientRect().width > 0);
-      return {
-        full: Math.abs(box.width - bounds.width) < 1 && Math.abs(box.height - bounds.height) < 1,
-        waiting: getComputedStyle(wait).visibility === 'visible' && Number(getComputedStyle(wait).opacity) > 0,
-        dots: dots.length,
-        title: frame.querySelector('.j-layer-title strong')?.textContent,
-      };
-    }
-    throw new Error('Missing layer card');
-  });
-  expect(start).toEqual({ full: true, waiting: true, dots: 3, title: 'Image to video' });
-  await expect(site.locator('.j-cable')).not.toHaveAttribute('data-routing');
-  await expect(site.locator('.j-layer-wait')).toBeHidden();
-  await expect(site.locator('.j-layer-media .j-nodes')).toBeVisible();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await site.locator('#example-2').tap();
-  await expect(site.locator('.j-stack')).toHaveAttribute('data-layer', '2');
-  await expect(site.locator('.j-layer-wait')).toBeHidden();
-  await expect(site.locator('.j-layer-card')).toBeVisible();
-});
+test.describe('phone layer examples', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
-test('mobile keeps the tool frame and both sides of the request loop when changing layers', async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'Stacked layout');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/home#extend', { waitUntil: 'domcontentloaded' });
-  const stack = page.locator('.j-stack');
-  const wire = stack.locator('.j-cable');
-  await expect(wire).toHaveAttribute('data-positioned', '', { timeout: 60_000 });
-  await expect(wire).not.toHaveAttribute('data-routing');
-  const card = await stack.locator('.j-layer-card').elementHandle();
-  if (!card) throw new Error('Missing example frame');
-  // Sample the frame through withdrawal, the new request and its return.
-  await card.evaluate(el => {
-    const start = el.getBoundingClientRect();
-    const sample = () => {
-      const area = el.getBoundingClientRect();
-      if (area.width < start.width - 1 || area.height < start.height - 1) el.setAttribute('data-test-collapsed', '');
-      if (el.isConnected && !el.hasAttribute('data-test-done')) requestAnimationFrame(sample);
-    };
-    sample();
+  test('mobile shows the framed request and loading dots before the first cable lands', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home#edit');
+    const site = page.locator('.astrid-public-site');
+    await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+    const start = await site.evaluate(async root => {
+      root.querySelector('#extend')!.scrollIntoView({ behavior: 'instant' });
+      const limit = performance.now() + 4000;
+      while (performance.now() < limit) {
+        await new Promise(requestAnimationFrame);
+        const frame = root.querySelector('.j-layer-card');
+        if (!frame) continue;
+        const wait = frame.querySelector('.j-layer-wait')!;
+        const box = frame.getBoundingClientRect();
+        const bounds = frame.parentElement!.getBoundingClientRect();
+        const dots = Array.from(wait.children).filter(el => el.getBoundingClientRect().width > 0);
+        return {
+          full: Math.abs(box.width - bounds.width) < 1 && Math.abs(box.height - bounds.height) < 1,
+          waiting: getComputedStyle(wait).visibility === 'visible' && Number(getComputedStyle(wait).opacity) > 0,
+          dots: dots.length,
+          title: frame.querySelector('.j-layer-title strong')?.textContent,
+        };
+      }
+      throw new Error('Missing layer card');
+    });
+    expect(start).toEqual({ full: true, waiting: true, dots: 3, title: 'Image to video' });
+    await expect(site.locator('.j-cable')).not.toHaveAttribute('data-routing');
+    await expect(site.locator('.j-layer-wait')).toBeHidden();
+    await expect(site.locator('.j-layer-media .j-nodes')).toBeVisible();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await site.locator('#example-2').tap();
+    await expect(site.locator('.j-stack')).toHaveAttribute('data-layer', '2');
+    await expect(site.locator('.j-layer-wait')).toBeHidden();
+    await expect(site.locator('.j-layer-card')).toBeVisible();
   });
-  for (const layer of [1, 2, 3, 4, 0]) {
-    await stack.locator('#example-' + layer).tap();
-    await expect(stack).toHaveAttribute('data-layer', String(layer));
+
+  test('mobile keeps the tool frame and both sides of the request loop when changing layers', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home#extend', { waitUntil: 'domcontentloaded' });
+    const stack = page.locator('.j-stack');
+    const wire = stack.locator('.j-cable');
+    await expect(wire).toHaveAttribute('data-positioned', '', { timeout: 60_000 });
     await expect(wire).not.toHaveAttribute('data-routing');
-    const result = await wire.evaluate((el, index) => {
-      const frame = el.parentElement!.querySelector('.j-layer-card')!.getBoundingClientRect();
-      const label = document.getElementById('example-' + index)!.getBoundingClientRect();
-      const [up, down] = el.querySelectorAll('g');
-      const visible = (g: Element) => getComputedStyle(g).visibility === 'visible' &&
-        Number(getComputedStyle(g).opacity) > 0 && parseFloat(getComputedStyle(g.querySelector('path')!).strokeDashoffset) === 0;
-      const socket = (selector: string) => {
-        const { x, y, width, height } = el.querySelector(selector)!.getBoundingClientRect();
-        return { x: x + width / 2, y: y + height / 2 };
+    const card = await stack.locator('.j-layer-card').elementHandle();
+    if (!card) throw new Error('Missing example frame');
+    // Sample the frame through withdrawal, the new request and its return.
+    await card.evaluate(el => {
+      const start = el.getBoundingClientRect();
+      const sample = () => {
+        const area = el.getBoundingClientRect();
+        if (area.width < start.width - 1 || area.height < start.height - 1) el.setAttribute('data-test-collapsed', '');
+        if (el.isConnected && !el.hasAttribute('data-test-done')) requestAnimationFrame(sample);
       };
-      return {
-        both: visible(up) && visible(down),
-        right: Math.abs(socket('.j-incoming circle:last-of-type').x - frame.right),
-        left: Math.abs(socket('.j-outgoing circle:first-of-type').x - frame.left),
-        label: Math.abs(socket('.j-outgoing circle:last-of-type').y - label.top - label.height / 2),
-        gap: socket('.j-outgoing circle:last-of-type').x - socket('.j-outgoing polyline').x,
-      };
-    }, layer);
-    expect(result.both).toBe(true);
-    expect(result.gap).toBeGreaterThan(11);
-    expect(Math.max(result.right, result.left, result.label)).toBeLessThan(2);
-  }
-  expect(await card.evaluate(el => {
-    el.setAttribute('data-test-done', '');
-    return el.isConnected && !el.hasAttribute('data-test-collapsed');
-  })).toBe(true);
+      sample();
+    });
+    for (const layer of [1, 2, 3, 4, 0]) {
+      await stack.locator('#example-' + layer).tap();
+      await expect(stack).toHaveAttribute('data-layer', String(layer));
+      await expect(wire).not.toHaveAttribute('data-routing');
+      const result = await wire.evaluate((el, index) => {
+        const frame = el.parentElement!.querySelector('.j-layer-card')!.getBoundingClientRect();
+        const label = document.getElementById('example-' + index)!.getBoundingClientRect();
+        const [up, down] = el.querySelectorAll('g');
+        const visible = (g: Element) => getComputedStyle(g).visibility === 'visible' &&
+          Number(getComputedStyle(g).opacity) > 0 && parseFloat(getComputedStyle(g.querySelector('path')!).strokeDashoffset) === 0;
+        const socket = (selector: string) => {
+          const { x, y, width, height } = el.querySelector(selector)!.getBoundingClientRect();
+          return { x: x + width / 2, y: y + height / 2 };
+        };
+        return {
+          both: visible(up) && visible(down),
+          right: Math.abs(socket('.j-incoming circle:last-of-type').x - frame.right),
+          left: Math.abs(socket('.j-outgoing circle:first-of-type').x - frame.left),
+          label: Math.abs(socket('.j-outgoing circle:last-of-type').y - label.top - label.height / 2),
+          gap: socket('.j-outgoing circle:last-of-type').x - socket('.j-outgoing polyline').x,
+        };
+      }, layer);
+      expect(result.both).toBe(true);
+      expect(result.gap).toBeGreaterThan(11);
+      expect(Math.max(result.right, result.left, result.label)).toBeLessThan(2);
+    }
+    expect(await card.evaluate(el => {
+      el.setAttribute('data-test-done', '');
+      return el.isConnected && !el.hasAttribute('data-test-collapsed');
+    })).toBe(true);
+  });
 });

@@ -497,7 +497,9 @@ describe('V009 public host behavior qualification', () => {
     expect(mountedEditor).toContain('<JourneyPublisher session={session} />');
     expect(mountedEditor).toContain('<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />');
     expect(mountedEditor).toContain('<PublicAstridInspector active={active}');
-    expect(mountedEditor).toContain('<PublicAstridTimeline active={active}');
+    const timeline = mountedEditor.match(/<PublicAstridTimeline\b[\s\S]*?\/>/)?.[0];
+    expect(timeline).toContain('active={active}');
+    expect(timeline).toContain('onReady={markTimelineReady}');
     expect(mountedEditor).toContain("import('./PublicAstridScriptedConversation.tsx')");
     expect(publicBootstrap).not.toContain('@/app/bootstrap');
     expect(publicBootstrap).not.toContain('initializeVideoEditorExtensionRuntime');

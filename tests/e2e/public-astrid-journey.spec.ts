@@ -3749,49 +3749,56 @@ test('phone notes show previews without shifting the chat, composer or close but
   await expect(page.locator('.astrid-callout-body[inert]')).toHaveCount(3);
 });
 
-test('the phone editor and chapter sheet keep their size as the toolbar retracts', async ({
-  page,
-  browserName,
-  isMobile,
-}) => {
-  test.skip(browserName !== 'chromium' || !isMobile, 'Requires independent small and dynamic viewport sizes');
-  const cdp = await page.context().newCDPSession(page);
-  const toolbar = async (hidden: boolean) => {
-    const difference = hidden ? 96 : 0;
-    await cdp.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference });
-    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: hidden ? 34 : 0, bottomMax: 34 } });
-    await page.setViewportSize({ width: 390, height: 664 + difference });
-  };
-  await toolbar(false);
-  await page.goto('/home');
-  const site = page.locator(main);
-  await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
-    timeout: 60_000,
-  });
-  const sizes = () =>
-    site.evaluate((el) => {
-      const box = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
-      return {
-        editor: box('.astrid-editor-stage').height,
-        example: box('.j-stage').height,
-        sheet: innerHeight - box('.j-page-rule').top,
-        arrow: innerHeight - box('.j-page-links a:last-of-type').bottom,
-      };
+test.describe('phone toolbar', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('the phone editor and chapter sheet keep their size as the toolbar retracts', async ({ page, browserName }) => {
+    // Chromium can vary the dynamic and small viewports independently.
+    // WebKit exposes a single viewport, so also check a real resize out
+    // and back, including a press at the larger size.
+    const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+    const toolbar = async (hidden: boolean) => {
+      const difference = hidden ? 96 : 0;
+      await cdp?.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference });
+      await cdp?.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: hidden ? 34 : 0, bottomMax: 34 } });
+      await page.setViewportSize({ width: 390, height: 664 + difference });
+    };
+    await toolbar(false);
+    await page.goto('/home');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
     });
-  const initial = await sizes();
-  await toolbar(true);
-  await expect.poll(sizes).toEqual(initial);
-  expect(initial.arrow).toBeGreaterThanOrEqual(34);
-  await page.getByRole('link', { name: /Next chapter/ }).tap();
-  await expect(site).toHaveAttribute('data-journey', '2');
-  await toolbar(false);
-  await expect.poll(sizes).toEqual(initial);
-  await expect
-    .poll(() => page.locator('#generate').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
-    .toBeLessThan(2);
-  await page.getByRole('link', { name: /Previous chapter/ }).tap();
-  await expect(site).toHaveAttribute('data-journey', '1');
-  await expect.poll(sizes).toEqual(initial);
+    const sizes = () =>
+      site.evaluate((el) => {
+        const box = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+        return {
+          editor: box('.astrid-editor-stage').height,
+          example: box('.j-stage').height,
+          sheet: innerHeight - box('.j-page-rule').top,
+          arrow: innerHeight - box('.j-page-links a:last-of-type').bottom,
+        };
+      });
+    const initial = await sizes();
+    await toolbar(true);
+    if (cdp) {
+      await expect.poll(sizes).toEqual(initial);
+      expect(initial.arrow).toBeGreaterThanOrEqual(34);
+    } else {
+      await expect.poll(async () => (await sizes()).editor).toBeGreaterThan(initial.editor);
+      expect((await sizes()).arrow).toBeGreaterThan(0);
+    }
+    await page.getByRole('link', { name: /Next chapter/ }).tap();
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await toolbar(false);
+    await expect.poll(sizes).toEqual(initial);
+    await expect
+      .poll(() => page.locator('#generate').evaluate((el) => Math.abs(el.getBoundingClientRect().top)))
+      .toBeLessThan(2);
+    await page.getByRole('link', { name: /Previous chapter/ }).tap();
+    await expect(site).toHaveAttribute('data-journey', '1');
+    await expect.poll(sizes).toEqual(initial);
+  });
 });
 
 test('Vision fills the phone as the toolbar retracts and a refresh restores the bottom bar', async ({

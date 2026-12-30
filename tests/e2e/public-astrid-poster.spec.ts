@@ -57,35 +57,38 @@ test('the opening poster hands off directly to the picture on a slow night load'
   await expect(stage.getByTestId('preview-first-frame-cover')).toHaveCount(0);
 });
 
-test('the first player frame keeps the same width and framing through a delayed Agent decode', async ({ page }) => {
-  test.skip((page.viewportSize()?.width ?? 0) < 1100, 'Desktop Agent has the deepest letterbox');
-  let release!: () => void;
-  const waiting = new Promise<void>(resolve => { release = resolve; });
-  await page.route('**/astrid/light-study/first-light.mp4', async route => {
-    await waiting;
-    await route.continue().catch(() => undefined);
-  });
-  const stage = page.locator('.astrid-editor-stage');
-  const film = stage.locator('.astrid-player-surface .__remotion-player').first();
-  let before;
-  try {
-    await page.goto('/home?experience=agent', { waitUntil: 'domcontentloaded' });
-    await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
-    await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
-    before = await film.boundingBox();
-    const fit = await stage.locator('.astrid-player-surface > div').first().evaluate(el => {
-      const style = getComputedStyle(el, '::after');
-      return { fit: style.backgroundSize, repeat: style.backgroundRepeat, position: style.backgroundPosition };
+test.describe('desktop editor', () => {
+  test.use({ hasTouch: false, isMobile: false, viewport: { width: 1440, height: 900 } });
+
+  test('the first player frame keeps the same width and framing through a delayed Agent decode', async ({ page }) => {
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/astrid/light-study/first-light.mp4', async route => {
+      await waiting;
+      await route.continue().catch(() => undefined);
     });
-    expect(fit).toEqual({ fit: 'contain', repeat: 'no-repeat', position: '50% 50%' });
-  } finally {
-    release();
-  }
-  await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15_000 });
-  const after = await film.boundingBox();
-  if (!before || !after) throw new Error('Film missing during handoff');
-  expect(Math.abs(after.width - before.width)).toBeLessThan(1);
-  expect(Math.abs(after.height - before.height)).toBeLessThan(1);
+    const stage = page.locator('.astrid-editor-stage');
+    const film = stage.locator('.astrid-player-surface .__remotion-player').first();
+    let before;
+    try {
+      await page.goto('/home?experience=agent', { waitUntil: 'domcontentloaded' });
+      await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
+      await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
+      before = await film.boundingBox();
+      const fit = await stage.locator('.astrid-player-surface > div').first().evaluate(el => {
+        const style = getComputedStyle(el, '::after');
+        return { fit: style.backgroundSize, repeat: style.backgroundRepeat, position: style.backgroundPosition };
+      });
+      expect(fit).toEqual({ fit: 'contain', repeat: 'no-repeat', position: '50% 50%' });
+    } finally {
+      release();
+    }
+    await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15_000 });
+    const after = await film.boundingBox();
+    if (!before || !after) throw new Error('Film missing during handoff');
+    expect(Math.abs(after.width - before.width)).toBeLessThan(1);
+    expect(Math.abs(after.height - before.height)).toBeLessThan(1);
+  });
 });
 
 test('the reserved monitor reveals the opening shot together with its controls, tracks and labels', async ({ page }) => {

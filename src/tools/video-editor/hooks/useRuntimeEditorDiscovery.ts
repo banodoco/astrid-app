@@ -128,7 +128,11 @@ export function useRuntimeEditorDiscovery({
         throw new Error(
           "Runtime returned a timeline belonging to a different project.",
         );
-      return await Promise.all(rows.map(async (timeline) => {
+      // An archived timeline is a closed document, not a selectable one: a URL
+      // naming it resolves to nothing and the editor shows its missing-timeline
+      // state instead of mounting a provider on a timeline nothing can save.
+      const available = rows.filter((t) => t.archived !== true);
+      return await Promise.all(available.map(async (timeline) => {
         const name = timeline.name?.trim();
         const fallbackName = timeline.slug?.trim() && timeline.slug.trim() !== timeline.timeline_id
           ? timeline.slug.trim()

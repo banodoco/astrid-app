@@ -157,6 +157,8 @@ describe('Runtime timeline commit capability', () => {
     expect(classifyRuntimeCommitFailure(new ApiError(413, 'http_error', 'HTTP 413'))).toBe('too_large');
     expect(classifyRuntimeCommitFailure(new ApiError(404, 'http_error', 'HTTP 404'))).toBe('unsupported_route');
     expect(classifyRuntimeCommitFailure(new ApiError(405, 'http_error', 'HTTP 405'))).toBe('unsupported_route');
+    // A 404 that names its own missing timeline is not a missing route: no Runtime version makes the timeline exist.
+    expect(classifyRuntimeCommitFailure(new ApiError(404, 'not_found', 'timeline not found'))).toBe('timeline_missing');
     expect(classifyRuntimeCommitFailure(new ApiError(418, 'http_error', 'HTTP 418'))).toBe('rejected_request');
     expect(classifyRuntimeCommitFailure(new ApiError(409, 'http_error', 'HTTP 409'))).toBe('conflict');
     // A media-selection digest refusal carries no typed reason; the same bytes can never succeed, so it is never a retry.

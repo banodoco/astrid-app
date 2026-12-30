@@ -41,4 +41,24 @@ describe('saveBarInput: the headline and the action Try again runs come from one
   it('chooses the action in the order it chooses the headline: a refusal beats the watchdog', () => {
     expect(saveBarInput({ ...none, watchdogTripped: true, local: local('error', { error: { message: 'no' } }) })).toMatchObject({ headline: 'no', action: 'local' });
   });
+
+  const gone = 'This timeline is no longer available — it may have been archived.';
+  it.each([
+    ['a classified missing-timeline rejection', { local: local('error', { error: { kind: 'timeline_missing', message: gone } }) }],
+    ['the Runtime’s raw 404 for the classified kind', { local: local('error', { error: { kind: 'timeline_missing', code: 'not_found', message: 'not_found: timeline not found' } }) }],
+    ['a raw not_found that never reached the classifier', { local: local('error', { error: { message: 'not_found: timeline not found' } }) }],
+    ['a provider sentence kept as the failure reason', { local: local('saved'), saveError: 'Timeline 01KMISSING0000000000000000 not found — it may have been deleted' }],
+    ['a session that could not start on a timeline that is gone', { bootstrapFailed: true, local: local('error', { error: { message: 'not_found: timeline not found' } }) }],
+  ] as const)('says a gone timeline plainly, with no Try again that cannot succeed (%s)', (_name, patch) => {
+    expect(saveBarInput({ ...none, ...patch } as SaveBarSources)).toEqual({ kind: 'refused', headline: gone, action: 'none' });
+  });
+
+  it('keeps every other failure on its own path', () => {
+    expect(saveBarInput({ ...none, local: local('error', { error: { kind: 'unsupported_route', message: 'This version of Astrid does not support this save.' } }) }))
+      .toMatchObject({ headline: 'This version of Astrid does not support this save.', action: 'local' });
+    expect(saveBarInput({ ...none, saveError: 'The Runtime did not accept this change.' }))
+      .toMatchObject({ headline: 'The Runtime did not accept this change.', action: 'pending' });
+    expect(saveBarInput({ ...none, local: local('retry', { error: { message: 'not_found: timeline not found' } }) }))
+      .toMatchObject({ kind: 'waiting', action: 'local' });
+  });
 });

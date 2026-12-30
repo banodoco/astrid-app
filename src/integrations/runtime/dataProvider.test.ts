@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AstridRuntimeClient, RuntimeAuthenticationError, RUNTIME_CLIENT_SCOPES } from './client.ts';
 import { acceptedCommit, fixtureDigest } from './__tests__/timelineCommitFixture.ts';
 import { RuntimeDataProvider, toRuntimePublication } from './dataProvider.ts';
-import { TimelineSaveError, TimelineSchemaIncompatibleError } from '@/tools/video-editor/data/DataProvider.ts';
+import { TimelineNotFoundError, TimelineSaveError, TimelineSchemaIncompatibleError } from '@/tools/video-editor/data/DataProvider.ts';
 import { createTimelineReader } from '@/tools/video-editor/lib/timeline-reader.ts';
 import { buildTimelineData } from '@/tools/video-editor/lib/timeline-data.ts';
 import {
@@ -998,6 +998,24 @@ describe('verified basis loader diagnostics', () => {
     expect(basis.history).toBeUndefined();
     expect(calls.filter(path => path.includes('/verified-head'))).toHaveLength(1);
     expect(calls.some(path => path.includes('/commits?'))).toBe(false);
+  });
+
+  it.each([
+    ['verified-head basis', (provider: RuntimeDataProvider) => provider.loadTimelineCommandBasis(TIMELINE_ID)],
+    ['command history', (provider: RuntimeDataProvider) => provider.loadTimelineCommandHistory(TIMELINE_ID)],
+  ] as const)('reports the Runtime\'s own 404 as a missing timeline, not a transport failure (%s)', async (_read, load) => {
+    const fixture = runtimeFixture();
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, transport: async (...args) => {
+      const [, path] = args;
+      return path.includes(`/timelines/${TIMELINE_ID}/`)
+        ? { status: 404, headers: {}, body: json({ code: 'not_found', message: 'timeline not found' }) }
+        : fixture.transport(...args);
+    } });
+
+    const error = await load(provider).catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(TimelineNotFoundError);
+    expect((error as Error).message).toContain(TIMELINE_ID);
   });
 
   it.each(['not-found', 'scope', 'pair', 'closure'] as const)(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/integrations/runtime/generated.ts';
 import type { CanonicalDocument } from '@/integrations/runtime/generated.ts';
+import { isPermanentLocalSaveRejection } from './localSaveSession.ts';
 import { environment, h0 } from './__tests__/localSaveSessionEnvironment.ts';
 
 // A second, independent edit on top of the canonical head (label only).
@@ -59,6 +60,18 @@ describe('local save permanent rejections', () => {
     expect(env.send).toHaveBeenCalledTimes(1);
     expect(session.getState()).toMatchObject({ status: 'error',
       error: { kind: 'unsupported_route', message: expect.stringContaining('does not support this save') } });
+  });
+
+  it('keeps the Runtime’s own 404 for a gone timeline and says so, never as an unsupported Runtime', async () => {
+    const env = environment();
+    const session = await env.mount();
+    await env.append(session);
+    env.send.mockRejectedValueOnce(new ApiError(404, 'not_found', 'timeline not found'));
+
+    await expect(session.flush()).rejects.toThrow('draft retained');
+    expect(session.getState()).toMatchObject({ status: 'error', error: { kind: 'timeline_missing', code: 'not_found',
+      message: 'This timeline is no longer available — it may have been archived.' } });
+    expect(isPermanentLocalSaveRejection(session.getState())).toBe(true);
   });
 
   it.each([

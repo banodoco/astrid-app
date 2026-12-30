@@ -93,8 +93,10 @@ const interveningWrite = (error: OutboxJson | undefined): boolean => {
   return Array.isArray(details.conflicts) && details.conflicts.some((conflict) =>
     conflict && typeof conflict === 'object' && !Array.isArray(conflict) && conflict.kind === 'intervening_write');
 };
+/** The one sentence for a timeline that is gone (archived or deleted), shared by the queue and the save bar. */
+export const MISSING_TIMELINE_COPY = 'This timeline is no longer available — it may have been archived.';
 const PERMANENT_REJECTION_KINDS = new Set([
-  'too_large', 'validation', 'authorization', 'unsupported_route', 'rejected_request', 'refused',
+  'too_large', 'validation', 'authorization', 'unsupported_route', 'timeline_missing', 'rejected_request', 'refused',
 ]);
 function permanentRejection(record: OutboxRecord | undefined) {
   const pending = record?.pending;
@@ -123,6 +125,7 @@ function permanentRejectionMessage(kind: RuntimeCommitFailureKind, error: unknow
       : typeof details?.limit === 'number' ? ` The limit is ${details.limit}.` : '';
     return `This change is too large to save.${limit} Your changes are kept here but have not been saved.`;
   }
+  if (kind === 'timeline_missing') return MISSING_TIMELINE_COPY;
   if (kind === 'unsupported_route') return 'This version of Astrid does not support this save. Your changes are kept but not saved until Astrid is updated.';
   if (kind === 'rejected_request' || kind === 'refused') return `${errorMessage(error)}. Your changes are kept but not saved.`;
   if (kind === 'validation') return `The Runtime rejected this change as invalid: ${errorMessage(error)}. Your changes are kept here but have not been saved.`;

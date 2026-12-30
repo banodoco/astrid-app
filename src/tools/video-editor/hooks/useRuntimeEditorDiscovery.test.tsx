@@ -239,6 +239,23 @@ describe("native Runtime discovery", () => {
     expect(firstLoadedSnapshot).toBeGreaterThanOrEqual(0);
     expect(observedTimelineIds.slice(firstLoadedSnapshot).every((ids) => ids?.length === 2)).toBe(true);
   });
+  it("excludes archived timelines while keeping every active one, and never auto-picks an archived document", async () => {
+    vi.spyOn(AstridRuntimeClient.prototype, "listProjects").mockResolvedValue([project("a")]);
+    vi.spyOn(AstridRuntimeClient.prototype, "listTimelines").mockResolvedValue([
+      { project_id: "a", timeline_id: "archived-cut", name: "Archived Cut", archived: true },
+      { project_id: "a", timeline_id: "active-cut", name: "Active Cut", archived: false },
+      { project_id: "a", timeline_id: "legacy-cut", name: "Legacy Cut" },
+    ]);
+    const h = renderHook(
+      () => useRuntimeEditorDiscovery({ enabled: true, projectId: "a", open: false }),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(h.result.current.timelinesQuery.data).toHaveLength(2));
+    expect(h.result.current.timelinesQuery.data?.map((timeline) => timeline.timeline_id))
+      .toEqual(["active-cut", "legacy-cut"]);
+    expect(chooseRuntimeTimeline(project("a"), h.result.current.timelinesQuery.data ?? [])?.timeline_id)
+      .toBe("active-cut");
+  });
   it("uses project metadata as primary, detects shot slugs, and recovers unnamed labels from Runtime", async () => {
     const selected = { ...project("a"), metadata: { default_timeline_id: "main-alias" } };
     expect(normalizeRuntimeEditorTimelines(selected, [

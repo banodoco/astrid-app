@@ -1,4 +1,4 @@
-import type { LocalSaveState } from '../commands/localSaveSession.ts';
+import { MISSING_TIMELINE_COPY, type LocalSaveState } from '../commands/localSaveSession.ts';
 
 /** What Try again runs. Computed with the headline, so the bar and its button can never disagree. */
 export type SaveBarAction =
@@ -47,9 +47,29 @@ const reasonOf = (error: LocalSaveState['error']): string | undefined => error &
 const HELD_ELSEWHERE = 'This timeline has unsaved changes open in another tab.';
 const withoutPrefix = (message: string) => message.replace(/^Local document save retained: /, '');
 
+/**
+ * A timeline that is gone — archived, deleted, or a Runtime 404 for it — is terminal for this bar: every retry resends
+ * the same request to the same missing timeline. It arrives either as the classified rejection the local queue stores,
+ * or as the raw text of the Runtime's `not_found: timeline not found` (the provider's own TimelineNotFoundError says
+ * the same thing in a sentence), and neither text is ever shown to the person as-is.
+ */
+function missingTimeline(value: unknown): boolean {
+  const record = value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : null;
+  if (record?.kind === 'timeline_missing') return true;
+  const message = typeof value === 'string' ? value : text(record?.message) ?? '';
+  return /^(?:not_found|timeline_not_found):/i.test(message) || /^timeline .+ not found\b/i.test(message);
+}
+
 /** The single function from today's state to the bar. Returns null when everything is saved or in flight. */
 export function saveBarInput(source: SaveBarSources): SaveBarInput | null {
   const { local } = source;
+  // Checked before every other reason, including a save session that could not start: a session that restarts itself,
+  // a replayed chain or a rebase all send the same request back to a timeline that is no longer there.
+  const localFailed = !!local && (local.status === 'conflict' || local.status === 'error' || local.status === 'blocked');
+  if ((localFailed && missingTimeline(local.error)) || missingTimeline(source.saveError)) {
+    return { kind: 'refused', headline: MISSING_TIMELINE_COPY, action: 'none' };
+  }
   if (source.bootstrapFailed) {
     const reason = reasonOf(local?.error) ?? 'The save session could not start.';
     return { kind: 'refused', headline: /already claimed/i.test(reason) ? HELD_ELSEWHERE : reason, action: 'restart' };

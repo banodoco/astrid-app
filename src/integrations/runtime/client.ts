@@ -716,6 +716,8 @@ export type RuntimeCommitFailureKind =
   | 'too_large'
   /** 404/405: this Runtime has no commit route for the request; retrying cannot help. */
   | 'unsupported_route'
+  /** 404 `not_found`: the timeline (or its project) is gone — archived, deleted or never created. */
+  | 'timeline_missing'
   /** Any other 4xx except 408/409/429: a permanent refusal of the exact request. */
   | 'rejected_request';
 
@@ -737,6 +739,10 @@ export function classifyRuntimeCommitFailure(error: unknown): RuntimeCommitFailu
   // Permanent client errors: the same bytes will be refused again, so they must
   // not stay at the outbox head as "retry". 408 (timeout) and 429 (rate limit) stay retryable.
   if (error.status === 413) return 'too_large';
+  // The Runtime's own `not_found` envelope is a missing document, not a missing
+  // route: saying "this version does not support this save" would describe a
+  // Runtime upgrade as the cure for a timeline that is archived or deleted.
+  if (error.status === 404 && error.code === 'not_found') return 'timeline_missing';
   if (error.status === 404 || error.status === 405) return 'unsupported_route';
   // Any other 409 (for example a media-selection digest conflict) is a refusal
   // of the exact request: resending identical bytes can never succeed, so it is

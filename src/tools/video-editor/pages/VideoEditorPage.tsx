@@ -466,12 +466,17 @@ export default function VideoEditorPage() {
   const [settingPrimaryTimelineId, setSettingPrimaryTimelineId] = useState<
     string | null
   >(null);
-  const [runtimeConnectorError, setRuntimeConnectorError] =
-    useState<RuntimeConnectorError | null>(null);
+  // Recovery belongs to the document it was reported for. Each failure keeps the scope it was raised
+  // in, so the render below can gate it on the document on screen instead of clearing it afterwards.
+  const [runtimeConnectorFailure, setRuntimeConnectorFailure] = useState<{
+    scope: string;
+    error: RuntimeConnectorError;
+  } | null>(null);
   const [runtimeRetrying, setRuntimeRetrying] = useState(false);
-  const [nativeRecoveryError, setNativeRecoveryError] = useState<string | null>(
-    null,
-  );
+  const [nativeRecoveryFailure, setNativeRecoveryFailure] = useState<{
+    scope: string;
+    message: string;
+  } | null>(null);
   const [creatingFirstTimeline, setCreatingFirstTimeline] = useState(false);
   const [firstTimelineError, setFirstTimelineError] = useState<string | null>(
     null,
@@ -506,7 +511,7 @@ export default function VideoEditorPage() {
   const reportNativeFailure = useRef<() => void>(() => undefined);
   const onRuntimeError = useCallback((error: RuntimeConnectorError) => {
     if (currentConnectorScope.current !== connectorScope) return;
-    setRuntimeConnectorError(error);
+    setRuntimeConnectorFailure({ scope: connectorScope, error });
     setRuntimeRetrying(false);
     reportNativeFailure.current();
   }, [connectorScope]);
@@ -628,20 +633,28 @@ export default function VideoEditorPage() {
     enabled: !!userProviderSelection,
     scope: displayedScope,
     onRecovered: () => {
-      setRuntimeConnectorError(null);
-      setNativeRecoveryError(null);
+      setRuntimeConnectorFailure(null);
+      setNativeRecoveryFailure(null);
       setRuntimeRetrying(false);
     },
   });
   reportNativeFailure.current = nativeRecovery.reportFailure;
 
-  // These three follow the document on screen, not the URL's own selection: a switch that keeps the old document mounted
+  // The failure has to match the document on screen during this render: a post-render effect is one paint
+  // too late, and would let a replaced document's banner flash over the document that replaced it.
+  const runtimeConnectorError = runtimeConnectorFailure?.scope === displayedScope
+    ? runtimeConnectorFailure.error : null;
+  const nativeRecoveryError = nativeRecoveryFailure?.scope === displayedScope
+    ? nativeRecoveryFailure.message : null;
+
+  // These follow the document on screen, not the URL's own selection: a switch that keeps the old document mounted
   // must not reset that document's save status, its pending extension work or its recovery banner underneath it.
+  // A failure for the document that is still on screen is kept; anything else is gone for good.
   useEffect(() => {
-    setRuntimeConnectorError(null);
-    setNativeRecoveryError(null);
+    setRuntimeConnectorFailure((previous) => previous?.scope === displayedScope ? previous : null);
+    setNativeRecoveryFailure((previous) => previous?.scope === displayedScope ? previous : null);
     setRuntimeRetrying(false);
-  }, [displayedDocument?.selection.remountKey]);
+  }, [displayedDocument?.selection.remountKey, displayedScope]);
 
   const handleRuntimeRetry = useCallback(async () => {
     if (runtimeRetrying || nativeRecovery.retrying) {
@@ -658,7 +671,7 @@ export default function VideoEditorPage() {
     } catch (error) {
       if (currentConnectorScope.current !== attempt.scope) return;
       nativeRecovery.reportFailure();
-      setNativeRecoveryError(error instanceof Error ? error.message : String(error));
+      setNativeRecoveryFailure({ scope: attempt.scope, message: error instanceof Error ? error.message : String(error) });
     } finally {
       setRuntimeRetrying(false);
     }
@@ -998,9 +1011,8 @@ export default function VideoEditorPage() {
       })
       .filter((row, index) => {
         const timeline = runtimeDiscovery.timelinesQuery.data?.[index];
-        return !!timeline
-          && (!timeline.is_shot || timeline.timeline_id === timelineId)
-          && (!timeline.archived || timeline.timeline_id === timelineId);
+        // Discovery already excludes archived timelines (and hides other shots), so every row here is selectable.
+        return !!timeline && (!timeline.is_shot || timeline.timeline_id === timelineId);
       })
       .sort((a, b) => {
         if (a.editTime === null && b.editTime !== null) return 1;

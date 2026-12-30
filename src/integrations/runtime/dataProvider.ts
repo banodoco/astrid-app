@@ -916,7 +916,14 @@ export class RuntimeDataProvider implements DataProvider {
   /** Public verified history pins plus scoped immutable reads, never projected rows. */
   async loadTimelineCommandBasis(timelineId: string): Promise<TimelineCommandBasis> {
     const observe = timelineBasisDiagnostics(this);
-    const verified = await this.client.getTimelineVerifiedHead(this.projectId, timelineId);
+    // A 404 for this timeline is a missing document, not a transport blip: it becomes the provider's own
+    // TimelineNotFoundError here, so every caller branches on identity instead of on a Runtime status code.
+    let verified: unknown;
+    try {
+      verified = await this.client.getTimelineVerifiedHead(this.projectId, timelineId);
+    } catch (error) {
+      throw this.toProviderError(error, timelineId);
+    }
     if (verified !== undefined) {
       const value = requiredRecord(verified, 'verified timeline head');
       if (value.project_id !== this.projectId || value.timeline_id !== timelineId) {
@@ -1037,7 +1044,7 @@ export class RuntimeDataProvider implements DataProvider {
     } catch (error) {
       for (const finish of pendingReads) finish(false);
       finishLoader(false);
-      throw error;
+      throw this.toProviderError(error, timelineId);
     }
   }
 

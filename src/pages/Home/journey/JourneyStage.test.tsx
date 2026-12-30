@@ -5,7 +5,10 @@ import { flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JourneyFinale, JourneyStage, JourneyStory } from './Journey';
-import { layerTiming, pocketResultAt, poseDuration, runtimeTiming, stillsReady } from './journeyMotion';
+import {
+  layerTiming, openingDraft, openingLayerLead, pocketResultAt, poseDuration, runtimeTiming, settleDelay, stillsReady,
+} from './journeyMotion';
+import { conversations } from './journeyScript';
 import { spliceDuration } from './useExampleHandoff';
 import { useOpeningInbox } from './JourneyMessenger';
 import type { Director } from './useJourneyDirector';
@@ -583,6 +586,67 @@ describe('changing illustrations', () => {
         else Reflect.deleteProperty(Element.prototype, 'animate');
         animate.mockClear();
       };
+    });
+
+    it.each([GENERATE, EDIT, EXTEND] as const)('types the opening request past the landing of chapter %i', chapter => {
+      const scene = (settled = false) => <JourneyStory director={frame(chapter, { settled })} />;
+      const { container, rerender } = render(scene());
+      const prompt = conversations[chapter][0][0];
+      const draft = () => container.querySelector('.j-draft')?.textContent;
+      const log = container.querySelector('.j-thread');
+      advance(openingDraft.lead - 1);
+      expect(draft()).toBe('');
+      advance(settleDelay - openingDraft.lead + 1);
+      const typed = draft();
+      expect(typed?.length).toBeGreaterThan(4);
+      expect(typed?.length).toBeLessThan(prompt.length);
+      expect(prompt.startsWith(typed!)).toBe(true);
+      rerender(scene(true));
+      expect(draft()).toBe(typed);
+      expect(log).not.toHaveTextContent(prompt);
+      advance(openingDraft.lead + openingDraft[chapter] - settleDelay - 1);
+      expect(draft()).toBe(prompt);
+      advance(1);
+      expect(draft()).toBeUndefined();
+      expect(log).toHaveTextContent(prompt);
+      expect(container.querySelector('.j-prompt[data-flight]')).toHaveTextContent(prompt);
+    });
+
+    it('cancels a draft on reversal and retypes a delivered turn without duplicating it', () => {
+      const chapter = (section: Director['section']) => <JourneyStory director={frame(section)} />;
+      const { container, rerender } = render(chapter(1));
+      const draft = () => container.querySelector('.j-draft')?.textContent;
+      const prompts = () => container.querySelectorAll('.j-prompt');
+      rerender(chapter(GENERATE));
+      advance(openingDraft.lead + openingDraft[GENERATE]);
+      const original = prompts()[1];
+      rerender(chapter(EDIT));
+      advance(900);
+      expect(draft()).toMatch(/^I’ll trim/);
+      rerender(chapter(GENERATE));
+      advance(900);
+      expect(draft()).toMatch(/^Give me five/);
+      expect(prompts()).toHaveLength(2);
+      rerender(chapter(1));
+      advance(3500);
+      expect(draft()).toBeUndefined();
+      expect(original).toHaveTextContent(conversations[GENERATE][0][0]);
+      rerender(chapter(GENERATE));
+      advance(openingDraft.lead + openingDraft[GENERATE]);
+      expect(prompts()).toHaveLength(2);
+      expect(prompts()[1]).toBe(original);
+      expect(original).toHaveTextContent(conversations[GENERATE][0][0]);
+    });
+
+    it('keeps the first desktop cable behind the send and later tool switches on their original clock', () => {
+      const { container, rerender } = render(stack(0, { settled: false }));
+      const connect = () => parseFloat(container.querySelector<HTMLElement>('.j-stack')!.style.getPropertyValue('--j-live-connect'));
+      expect(connect()).toBeGreaterThan(openingDraft.lead + openingDraft[EXTEND]);
+      rerender(stack(0));
+      expect(connect()).toBe(openingLayerLead + layerTiming.connect);
+      rerender(stack(1));
+      advance(layerTiming.withdraw);
+      expect(connect()).toBe(layerTiming.connect);
     });
 
     it('sends the Beat-sync prompt before the cuts and waits for them before replying', () => {

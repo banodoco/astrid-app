@@ -11,8 +11,8 @@ import { RuntimeJob, RuntimePlate } from './RuntimeDemo';
 import { Orbit } from './Orbit';
 import { LayerSignal } from './LayerSignal';
 import { usePocketLayout } from './JourneyMessenger';
-import { layerTiming, pocketResultAt, runtimeTiming } from './journeyMotion';
-import { useExampleHandoff, useLayerLead } from './useExampleHandoff';
+import { layerTiming, openingLayerLead, pocketResultAt, runtimeTiming } from './journeyMotion';
+import { useExampleHandoff, useChapterEntry } from './useExampleHandoff';
 import type { Director } from './useJourneyDirector';
 
 function BeatTimes() {
@@ -116,7 +116,8 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
   if (visit.leaving !== leaving) setVisit({ leaving, id: visit.id + Number(!leaving) });
   const { icon: Icon, tool, result, source } = layers[n];
   const desktop = !usePocketLayout();
-  const lead = useLayerLead(d);
+  const entering = useChapterEntry(d);
+  const lead = entering && d.section === EXTEND ? (desktop ? openingLayerLead : layerTiming.entry) : 0;
   // Don't build a hidden mountain scene for every Runtime visitor.
   // Once opened, keep this same SVG and renderer for repeat selections.
   const [visitedWorld, rememberWorld] = useState(n === 3);

@@ -102,13 +102,15 @@
   }
 }
 
-/* The wide tablet has room in the gutters. Keep each complete card clear
-   of the player, inspector, timeline and conversation as its preview grows. */
+/* Anchor landscape cards to the editor even when Safari's controls shrink
+   the stage. The centered Agent window leaves a wider margin to overlap. */
 @media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @container journey (orientation: landscape) and (width >= 900px) {
+    .astrid-callouts { --astrid-card-overlap: clamp(28px, 6% - 10px, 48px); }
+    .astrid-callouts[data-audience="agent"] { --astrid-card-overlap: clamp(60px, 10.5%, 88px); }
     .astrid-public-site[data-journey] .astrid-callouts .astrid-callout[data-callout] {
       --astrid-callout-width: 184px;
-      --astrid-callout-overhang: max(calc(50% - 50vw + 16px), -196px);
+      --astrid-callout-overhang: max(calc(50% - 50vw + 16px), var(--astrid-card-overlap) - var(--astrid-callout-width));
       padding: 8px 10px;
     }
     .astrid-callouts .astrid-callout-preview {

@@ -13,8 +13,10 @@ import { LIGHT_STUDY_SCRIPT } from '../content/light-study-v1/authored-script';
 import { EDIT, GENERATE, EXTEND } from './JourneyContext';
 import { ConversationContents } from './ConversationWindow';
 import type { Director } from './useJourneyDirector';
-import { delayFor, layerTiming, runtimeTiming, runCountdown, startAfterLead, type Countdown } from './journeyMotion';
-import { useLayerLead } from './useExampleHandoff';
+import {
+  delayFor, layerTiming, openingDraft, openingLayerLead, runtimeTiming, runCountdown, startAfterLead, type Countdown,
+} from './journeyMotion';
+import { useChapterEntry } from './useExampleHandoff';
 import { addMessage, delivery, type Message } from './journeyMessages';
 import './RequestMotion.css';
 
@@ -102,7 +104,7 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
   const send = useRef<Countdown | null>(null);
   const parked = d.section === 5;
   const chapter = d.section === 5 ? EXTEND : d.section;
-  const entry = useLayerLead(d);
+  const entry = useChapterEntry(d);
   const motion =
     d.playing &&
     !d.reduced &&
@@ -118,7 +120,6 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
       : delivery(chapter, d.step + Number(early), d.playing && !d.reduced, waiting);
   const { request, reply, pending, waiting: placeholder } = message;
   const layer = chapter === EXTEND && !pocket && motion && !!usualDelay;
-  const lead = layer ? entry : 0;
   // The phone's explicit suggestion already flies into the conversation.
   // Opening the chapter window midway through a request cannot replay a send.
   const open = useRef(expanded);
@@ -127,20 +128,29 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
   }, [expanded]);
   const compose =
     motion &&
+    !parked &&
     !!pending &&
     !placeholder &&
-    !(chapter === EDIT && d.step === 2 && !early) &&
+    !(chapter === EDIT && d.step === 2 && !entry && !early) &&
     !(pocket && chapter === EXTEND && d.step === 0 && d.sends);
-  const duration = chapter === EXTEND ? layerTiming.send : draftDuration(request);
+  const opening = entry && compose && !early && chapter !== 1;
+  const lead = opening ? openingDraft.lead : 0;
+  const duration = opening ? openingDraft[chapter] : chapter === EXTEND ? layerTiming.send : draftDuration(request);
+  // A return replays the act of writing, not the delivery. Keep its
+  // original history row and read status even if we reverse mid-word.
+  const [writingEntry, setWritingEntry] = useState(false);
+  useLayoutEffect(() => {
+    setWritingEntry(opening && open.current);
+  }, [opening, request]);
   // Edit prompts travel during the preceding hold. The actor owns the
   // credit time for both an open conversation and the minimized mink.
   const delay =
     early || enteringEdit
       ? null
       : layer
-        ? lead + (d.step === 0 ? runtimeTiming.receive : layerTiming.receive)
+        ? (entry ? openingLayerLead : 0) + (d.step === 0 ? runtimeTiming.receive : layerTiming.receive)
         : chapter === GENERATE && compose && usualDelay
-          ? Math.max(usualDelay, duration + 540)
+          ? Math.max(usualDelay, lead + duration + 540)
           : usualDelay;
   useLayoutEffect(() => {
     send.current = null;
@@ -172,12 +182,14 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     });
     if (!delay) timer.current = null;
   }, [chapter, request, reply, pending, placeholder, delay, parked, layer, compose]);
-  const draft = compose && messages.at(-1)?.request === request && !!messages.at(-1)?.waiting;
+  const current = messages.at(-1);
+  const draft = compose && current?.request === request && (writingEntry || !!current.waiting);
   useEffect(() => {
     if (!draft || !d.active || d.paused) return;
     return runCountdown(send, request, lead + duration, () => {
+      setWritingEntry(false);
       setMessages((history) =>
-        history.map((item) => (item.request === request ? { ...item, waiting: false } : item)),
+        history.map((item) => (item.request === request && item.waiting ? { ...item, waiting: false } : item)),
       );
     });
   }, [d.active, d.paused, draft, request, lead, duration]);
@@ -210,7 +222,7 @@ function Draft({
     const node = line.current;
     if (!running || !node) return;
     const origin = performance.now() - elapsed.current;
-    const writing = duration - 165;
+    const writing = duration - (lead ? 230 : 165);
     let frame = 0;
     const write = (now: number) => {
       const progress = Math.max(0, (now - origin - lead) / writing);

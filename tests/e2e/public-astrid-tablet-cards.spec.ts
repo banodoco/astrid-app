@@ -81,7 +81,7 @@ test('tablet cards keep their illustrations, explanations and primary panels vis
     // Include the smaller viewport left when Safari's controls are open.
     for (const [width, height] of [
       [744, 1031], [768, 922], [768, 1024], [820, 1042], [820, 1078], [820, 1180], [834, 1194], [1024, 1366],
-      [1024, 768], [1133, 642], [1180, 691], [1180, 820],
+      [1024, 609], [1024, 768], [1133, 642], [1180, 690], [1180, 820], [1366, 1024],
     ]) {
       await page.setViewportSize({ width, height });
       if (audience === 'app') {
@@ -101,6 +101,7 @@ test('tablet cards keep their illustrations, explanations and primary panels vis
       await expect.poll(() => cards.evaluateAll((articles) => {
         const top = document.querySelector('.astrid-brand')!.getBoundingClientRect().bottom;
         const bottom = document.querySelector('.j-page-rule')!.getBoundingClientRect().top;
+        const editor = document.querySelector('.astrid-editor-stage')!.getBoundingClientRect();
         return articles.filter(article => {
           const box = article.getBoundingClientRect();
           const picture = article.querySelector('.astrid-callout-preview, .astrid-integration-logos');
@@ -117,16 +118,18 @@ test('tablet cards keep their illustrations, explanations and primary panels vis
           const overlap = (other: DOMRect) => Math.min(box.right, other.right) - Math.max(box.left, other.left) > 2 &&
             Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 2;
           const audience = article.closest('.astrid-callouts')!.getAttribute('data-audience');
+          const inset = Math.min(box.right, editor.right) - Math.max(box.left, editor.left);
+          const detached = innerWidth > innerHeight && inset < (audience === 'app' ? 28 : 60);
           // In Agent mode the chat is the primary surface; the editor recedes behind it.
           const panels = audience === 'app'
             ? ['.astrid-player-surface', '.astrid-inspector-surface', '.astrid-timeline-surface']
             : ['.astrid-chat-surface'];
           const coversPanel = panels.some(selector => overlap(document.querySelector(selector)!.getBoundingClientRect()));
           const coversCard = articles.some(other => other !== article && overlap(other.getBoundingClientRect()));
-          return !inside || !body.textContent?.trim() || image.height < 32 || !link.contains(hit) ||
+          return detached || !inside || !body.textContent?.trim() || image.height < 32 || !link.contains(hit) ||
             coversPanel || coversCard || box.left < 0 || box.right > innerWidth || box.top < top || box.bottom > bottom;
         }).map(article => article.getAttribute('data-callout'));
-      }), `${audience} cards with missing or obscured content at ${width}×${height}`).toEqual([]);
+      }), `${audience} cards detached, missing or obscured at ${width}×${height}`).toEqual([]);
       expect(await page.evaluate(() => scrollY)).toBe(0);
     }
   }

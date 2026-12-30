@@ -1,26 +1,23 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
 import { isStackedLayout } from '../publicAstridLayout';
-import { EDIT, EXTEND } from './JourneyContext';
+import { EDIT } from './JourneyContext';
 import { journeyScene, relativeOffset } from './useJourneyPose';
 import { type Countdown, runCountdown, layerTiming } from './journeyMotion';
 import type { Director } from './useJourneyDirector';
 
-// Capture the entry delay once. Settling the editor mustn't restart
-// a request, and the next lap through Runtime has no entrance to wait for.
-export function useLayerLead(d: Director) {
+// Capture the arrival once per cue. The draft can span the editor
+// settling, but a follow-up or the next lap through Runtime isn't an entry.
+export function useChapterEntry(d: Director) {
   const cue = [d.section, d.step, d.take].join('/');
-  const previous = useRef<{ cue: string; delay: number }>();
-  const delay =
-    previous.current?.cue === cue
-      ? previous.current.delay
-      : d.section === EXTEND && !d.settled && d.playing
-        ? layerTiming.entry
-        : 0;
+  const previous = useRef<{ cue: string; entry: boolean }>();
+  const entry = previous.current?.cue === cue
+    ? previous.current.entry
+    : d.section !== 1 && d.section !== 5 && !d.settled && d.playing;
   useLayoutEffect(() => {
-    previous.current = { cue, delay };
-  }, [cue, delay]);
-  return delay;
+    previous.current = { cue, entry };
+  }, [cue, entry]);
+  return entry;
 }
 
 export function useExampleHandoff(d: Director, leaving: boolean) {

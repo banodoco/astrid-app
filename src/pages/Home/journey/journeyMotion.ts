@@ -17,8 +17,15 @@ export const lastStep = { 1: 0, [GENERATE]: 7, [EDIT]: 6, [EXTEND]: 4, 5: 4 };
 export const poseDuration = 1360;
 export const settleDelay = poseDuration + 200;
 export const slideshowDelay = 1600;
-// Begin the first draft as the conversation moves. Send it once the
-// frame is docked. The layer lights on contact, before its job finishes.
+// The returning header clears and the composer becomes legible at 325ms.
+// Keep typing through the landing. Shorter follow-ups still fit between
+// the editor's existing actions.
+export const openingDraft = {
+  lead: 325,
+  [GENERATE]: 2160,
+  [EDIT]: 1930,
+  [EXTEND]: 1800,
+} as const;
 export const layerTiming = {
   entry: 220,
   withdraw: 230,
@@ -29,6 +36,9 @@ export const layerTiming = {
   receive: 4000,
   dwell: 5950,
 } as const;
+// The desktop wire starts just after Send. Shift its entire sequence by
+// the extra time spent composing, leaving later tool switches untouched.
+export const openingLayerLead = openingDraft.lead + openingDraft[EXTEND] - layerTiming.send;
 // The Runtime sample is two separate operations. Leave enough time to
 // follow the graph, then read the job it hands the finished image to.
 export const runtimeTiming = { switchAt: 3800, receive: 5300, dwell: 8500 } as const;

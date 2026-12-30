@@ -43,6 +43,11 @@ test('the Agent conversation keeps one frame and one text layout on the return t
           root.setAttribute('data-test-chat-gap', 'true');
         const pic = (away ? button : face).getBoundingClientRect();
         const box = frame.getBoundingClientRect();
+        // A request sent in flight is invisible to someone who looks at
+        // the conversation as the new chapter lands.
+        if (away && root.getAttribute('data-journey-settled') === 'true' &&
+            !frame.hasAttribute('data-travelling') && frame.querySelector('.j-draft')?.textContent?.startsWith('Give me five'))
+          root.setAttribute('data-test-visible-draft', 'true');
         if (!pic.width || pic.left + pic.width / 2 < box.left || pic.top + pic.height / 2 < box.top ||
             pic.left + pic.width / 2 > box.right || pic.top + pic.height / 2 > box.bottom)
           root.setAttribute('data-test-lost-icon', 'true');
@@ -93,7 +98,11 @@ test('the Agent conversation keeps one frame and one text layout on the return t
         return Math.abs(frame.left - face.left) + Math.abs(frame.top - face.top);
       })).toBeLessThan(1);
       await page.getByRole('link', { name: /Previous chapter/ }).tap();
-    } else await page.mouse.wheel(0, -height);
+    } else {
+      await expect(site).toHaveAttribute('data-test-visible-draft', 'true');
+      await expect(messenger.locator('.j-exchange[data-current="true"]')).toContainText('Give me five views of the lake');
+      await page.mouse.wheel(0, -height);
+    }
     await expect(site).toHaveAttribute('data-journey', '1');
     await expect(site).toHaveAttribute('data-test-return-layouts', '1');
     if (!isMobile) await expect(composer).toHaveValue('Keep the final shot still');

@@ -149,6 +149,17 @@ test('the Agent conversation keeps one frame and one text layout on the return t
     }
     await expect(site).toHaveAttribute('data-journey', '1');
     await expect(site).toHaveAttribute('data-test-return-layouts', '1');
+    await expect(site.locator('.j-thread .j-exchange')).toHaveCount(1);
+    // WebKit's intersection ratio includes the editor's perspective
+    // transform. Measure the actual message edges against the scrollport.
+    await expect(site.locator('.j-exchange[data-opening] .j-prompt')).toBeInViewport();
+    await expect(site.getByRole('article', { name: 'Light study project' })).toBeInViewport();
+    await expect.poll(() => site.locator('.j-thread').evaluate((el) => {
+      const area = el.getBoundingClientRect();
+      const request = el.querySelector('.j-prompt')!.getBoundingClientRect();
+      const project = el.querySelector('.astrid-example-result')!.getBoundingClientRect();
+      return Math.max(Math.abs(el.scrollTop), area.top - request.top, project.bottom - area.bottom);
+    })).toBeLessThan(1.5);
     if (isMobile) {
       expect(await site.getAttribute('data-test-loose-window')).toBeNull();
       expect(await site.getAttribute('data-test-flew-out')).toBe('true');

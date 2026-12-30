@@ -2179,7 +2179,7 @@ test('a short landscape hero scrolls naturally and its Agent panels stay sharp',
   await expect(page.locator('.j-stage')).toBeInViewport({ ratio: 0.99 });
 });
 
-test('one thread keeps its place and its unread count during reversals and rotations', async ({ page }) => {
+test('one thread rewinds future prompts and unread totals through reversals and rotations', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home');
@@ -2212,13 +2212,13 @@ test('one thread keeps its place and its unread count during reversals and rotat
   await go(page, 'edit', 3);
   await expect(unread).toHaveText('2');
   await go(page, 'generate', 2);
-  await expect(unread).toHaveText('2');
+  await expect(unread).toHaveText('1');
   await openConversation(page);
   await expect(page.locator(currentReply)).toContainText('Your gallery has 5 stills and 5 vertical clips.');
   const requests = page.locator('.j-exchange .j-prompt');
-  await expect(requests).toHaveCount(5);
-  const texts = await requests.allTextContents();
-  expect(new Set(texts).size).toBe(texts.length);
+  await expect(requests).toHaveCount(2);
+  await expect(thread).not.toContainText('Slow the last two lake shots');
+  await expect(thread).not.toContainText('Mark the downbeats');
   await go(page, 'edit', 3);
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(page.locator(currentReply)).toBeInViewport({ ratio: 0.99 });
@@ -2240,11 +2240,11 @@ test('one thread keeps its place and its unread count during reversals and rotat
   await go(page, 'edit', 3);
   await expect(header).toHaveAttribute('aria-expanded', 'false');
   await openConversation(page);
-  // Revisiting an exchange brings that existing row to the bottom. Keep
-  // the other rows in order and never append a duplicate of the prompt.
-  const edit = texts.find((text) => text.includes('Slow the last two lake shots'))!;
-  const timeline = texts.find((text) => text.includes('Mark the downbeats'))!;
-  await expect(requests).toHaveText([...texts.filter((text) => text !== edit && text !== timeline), timeline, edit]);
+  // The hero cleared the earlier trip. A direct jump to Edit includes
+  // only the opening and the edit the viewer is looking at.
+  await expect(requests).toHaveCount(2);
+  await expect(requests.last()).toContainText('Slow the last two lake shots');
+  await expect(thread).not.toContainText('Minimax H3');
   expect(await original?.evaluate((el) => el.isConnected)).toBe(true);
 });
 
@@ -2271,9 +2271,10 @@ test('the opening inbox only counts its own message, even after several chapter 
   ] as const) {
     await go(page, name, section);
   }
-  await expect(page.locator('.j-unread')).toHaveText('4');
-  const latest = await log.locator('.j-exchange:last-child .j-bubble > span:nth-child(2)').innerText();
-  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(page.locator('.j-unread')).toHaveText('2');
+  const latest = 'Use Minimax H3 to ripple the water';
+  await expect(log).toContainText(latest);
+  await page.getByRole('link', { name: /Previous chapter/ }).tap();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expect(unread).toBeVisible();
   await expect(unread).toHaveText('1');
@@ -2281,16 +2282,18 @@ test('the opening inbox only counts its own message, even after several chapter 
   await button.tap();
   await expect(page.locator(main)).toHaveAttribute('data-audience', 'agent');
   await expect(suggestion).toBeInViewport();
-  await expect(log).toHaveAttribute('inert');
+  await expect(log).not.toHaveAttribute('inert');
+  await expect(log.locator('.j-exchange')).toHaveCount(1);
+  await expect(log).not.toContainText(latest);
   await expect(history).toHaveCount(0);
   await page.locator('.astrid-minimize').tap();
   await expect(button).toHaveText('');
   await go(page, 'generate', 2);
-  await expect(page.locator('.j-unread')).toHaveText('3');
+  await expect(page.locator('.j-unread')).toHaveText('1');
   await openConversation(page);
   await expect(log).toContainText(latest);
   await expect(page.locator('.j-unread')).toHaveCount(0);
-  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await page.getByRole('link', { name: /Previous chapter/ }).tap();
   await expect(page.locator(main)).toHaveAttribute('data-journey', '1');
   await expect(button).toHaveText('');
   await button.tap();
@@ -2388,72 +2391,79 @@ test.describe('phone conversation scrolling', () => {
   });
 });
 
-test('crossing the previous bottom leaves later replies unread until they are seen', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 667 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/home#extend');
-  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
-  await page.locator('#example-1').click();
-  await page.locator('#example-2').click();
-  await openConversation(page);
-  const thread = page.locator('.j-thread');
-  const header = page.locator(conversationButton);
-  await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(32);
-  await thread.hover();
-  const oldBottom = await thread.evaluate((el) => {
-    const top = el.scrollTop;
-    el.scrollTop = 0;
-    return top;
-  });
-  await expect(thread).toHaveAttribute('data-reading-history');
-  await go(page, 'generate', 2);
-  await go(page, 'edit', 3);
-  await expect(header).toHaveAttribute('aria-description', '2 unread messages');
-  const remaining = await thread.evaluate(async (el, y) => {
-    el.scrollTop = y;
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
-    return el.scrollHeight - el.clientHeight - el.scrollTop;
-  }, oldBottom);
-  expect(remaining).toBeGreaterThan(32);
-  await expect(thread).toHaveAttribute('data-reading-history');
-  await expect(header).toHaveAttribute('aria-description', '2 unread messages');
-  await thread.evaluate((el) => (el.scrollTop = el.scrollHeight));
-  await expect(thread).not.toHaveAttribute('data-reading-history');
-  await expect(header).not.toHaveAttribute('aria-description');
-  await header.click();
-  await expect(page.locator('.j-unread')).toHaveCount(0);
-});
+test.describe('reading chat with a pointing device', () => {
+  // Synthetic hover after touch is deliberately ignored on touch-only
+  // devices. Exercise a real hover at the narrow layout with a mouse.
+  test.use({ hasTouch: false, isMobile: false });
 
-test('reading earlier messages keeps scrollback still as the example changes', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/home#extend');
-  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
-  await page.locator('#example-1').click();
-  await page.locator('#example-0').click();
-  await openConversation(page);
-  await go(page, 'generate', 2);
-  await go(page, 'edit', 3);
-  const thread = page.locator('.j-thread');
-  await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
-  await thread.hover();
-  await thread.evaluate((el) => (el.scrollTop = 5));
-  await expect(thread).toHaveAttribute('data-reading-history');
-  const first = page.locator('.j-exchange').first();
-  const before = await first.boundingBox();
-  await go(page, 'generate', 2);
-  await expect(thread).toHaveAttribute('data-reading-history');
-  expect(Math.abs((await first.boundingBox())!.y - before!.y)).toBeLessThan(1.5);
-  await page.mouse.move(2, 2);
-  await expect(thread).not.toHaveAttribute('data-reading-history');
-  const remaining = () => thread.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-  await expect.poll(remaining).toBeLessThan(2);
-  await go(page, 'extend', 4);
-  await expect(thread.locator('.j-exchange:last-child')).toHaveAttribute('data-current', 'true');
-  await expect.poll(remaining).toBeLessThan(2);
-  await expect(page.locator(currentPrompt)).toBeInViewport({ ratio: 0.99 });
-  await expect(page.locator(currentReply)).toBeInViewport({ ratio: 0.99 });
+  test('crossing the previous bottom leaves later replies unread until they are seen', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/home#extend');
+    await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+    await page.locator('#example-1').click();
+    await page.locator('#example-2').click();
+    await openConversation(page);
+    const thread = page.locator('.j-thread');
+    const header = page.locator(conversationButton);
+    await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(32);
+    await thread.hover();
+    const oldBottom = await thread.evaluate((el) => {
+      const top = el.scrollTop;
+      el.scrollTop = 0;
+      return top;
+    });
+    await expect(thread).toHaveAttribute('data-reading-history');
+    // Advance inside this chapter without taking the pointer off the log.
+    await page.locator('#example-3').evaluate((tab: HTMLElement) => tab.click());
+    await page.locator('#example-4').evaluate((tab: HTMLElement) => tab.click());
+    await expect(header).toHaveAttribute('aria-description', '2 unread messages');
+    const remaining = await thread.evaluate(async (el, y) => {
+      el.scrollTop = y;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return el.scrollHeight - el.clientHeight - el.scrollTop;
+    }, oldBottom);
+    expect(remaining).toBeGreaterThan(32);
+    await expect(thread).toHaveAttribute('data-reading-history');
+    await expect(header).toHaveAttribute('aria-description', '2 unread messages');
+    await thread.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(thread).not.toHaveAttribute('data-reading-history');
+    await expect(header).not.toHaveAttribute('aria-description');
+    await header.click();
+    await expect(page.locator('.j-unread')).toHaveCount(0);
+  });
+
+  test('reading earlier messages keeps scrollback still as the example changes', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/home#extend');
+    await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+    await page.locator('#example-1').click();
+    await page.locator('#example-0').click();
+    await openConversation(page);
+    await page.locator('#example-2').evaluate((tab: HTMLElement) => tab.click());
+    const thread = page.locator('.j-thread');
+    await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+    await thread.hover();
+    await thread.evaluate((el) => (el.scrollTop = 5));
+    await expect(thread).toHaveAttribute('data-reading-history');
+    const first = page.locator('.j-exchange').first();
+    const before = await first.boundingBox();
+    await page.locator('#example-3').evaluate((tab: HTMLElement) => tab.click());
+    await expect(thread).toHaveAttribute('data-reading-history');
+    expect(Math.abs((await first.boundingBox())!.y - before!.y)).toBeLessThan(1.5);
+    await page.mouse.move(2, 2);
+    await expect(thread).not.toHaveAttribute('data-reading-history');
+    const remaining = () => thread.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await expect.poll(remaining).toBeLessThan(2);
+    await go(page, 'generate', 2);
+    await expect(thread.locator('.j-exchange')).toHaveCount(2);
+    await expect(thread.locator('.j-exchange:last-child')).toHaveAttribute('data-current', 'true');
+    await expect.poll(remaining).toBeLessThan(2);
+    await expect(page.locator(currentPrompt)).toBeInViewport({ ratio: 0.99 });
+    await expect(page.locator(currentReply)).toBeInViewport({ ratio: 0.99 });
+  });
 });
 
 test('a tab hidden during rotation keeps its edit and open conversation', async ({ page }) => {
@@ -4332,4 +4342,40 @@ test.describe('desktop hero responses', () => {
     await idle();
     expect((await pictures()).slice(2, 4)).toEqual([incoming, before[0]]);
   });
+});
+
+test('scrolling up removes later turns without changing the user bubble color', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/home?experience=agent');
+  const root = page.locator(main);
+  await expect(root.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60000,
+  });
+  const thread = page.locator('.j-thread');
+  const opening = await thread.locator('[data-opening]').elementHandle();
+  const assertColors = async (count: number) => {
+    const prompts = thread.locator('.j-prompt');
+    await expect(prompts).toHaveCount(count);
+    const colors = await prompts.evaluateAll((items) => items.map((item) => {
+      const { color, backgroundColor } = getComputedStyle(item);
+      return [color, backgroundColor].join('/');
+    }));
+    expect(new Set(colors).size).toBe(1);
+  };
+  await go(page, 'generate', 2);
+  await go(page, 'edit', 3);
+  await go(page, 'extend', 4);
+  await assertColors(4);
+  await go(page, 'edit', 3);
+  await assertColors(3);
+  await expect(thread).not.toContainText('Animate this lake with Minimax H3.');
+  await go(page, 'generate', 2);
+  await assertColors(2);
+  await expect(thread).not.toContainText('Slow the last two lake shots');
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(root).toHaveAttribute('data-journey', '1');
+  await assertColors(1);
+  expect(await opening?.evaluate((node) => node.isConnected)).toBe(true);
+  await expect(thread.locator('.astrid-example-result')).toBeInViewport({ ratio: 0.99 });
 });

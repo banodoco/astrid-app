@@ -36,8 +36,7 @@ const first: Message = {
 };
 const ease = 'cubic-bezier(.18,.74,.18,1)';
 
-// The launcher represents only the opening exchange. Later replies stay
-// in the editor's chapter log, including across a visit back to the hero.
+// The hero launcher reflects only the Light study exchange.
 export function useOpeningInbox(inAgent: boolean) {
   const [hasViewedAgent, setHasViewedAgent] = useState(inAgent);
   useLayoutEffect(() => {
@@ -113,6 +112,11 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
   const send = useRef<Countdown | null>(null);
   const parked = d.section === 5;
   const chapter = d.section === 5 ? EXTEND : d.section;
+  // Rewind before the shared frame is measured in its new home. The
+  // chapter order is monotonic, even when replaying a tool within a chapter.
+  // This guarded render update keeps the surviving rows and their DOM nodes.
+  const future = messages.findIndex((turn) => turn.chapter > chapter);
+  if (future !== -1) setMessages(messages.slice(0, future));
   const entry = useChapterEntry(d);
   const motion =
     d.playing &&
@@ -213,7 +217,10 @@ function useMessages({ d, waiting }: Props, pocket: boolean, expanded: boolean) 
     if (parked || !delay || !d.active || d.paused) return;
     return runCountdown(timer, request, delay, () => {
       timer.current = null;
-      setMessages((history) => addMessage(history, { chapter, request, reply }));
+      // A late completion must never put a discarded turn back.
+      setMessages((history) =>
+        history.at(-1)?.request === request ? addMessage(history, { chapter, request, reply }) : history,
+      );
     });
   }, [d.active, d.paused, chapter, request, reply, delay, parked]);
   return { messages, request, draft, duration, lead, preparing: motion && !!placeholder };
@@ -409,11 +416,23 @@ function useConversationScroll(
     if (!open) {
       held.current = false;
       deferred.current = false;
+      if (d.section === 1) {
+        last.current = undefined;
+        setReading(false);
+        const el = reader.current;
+        if (el) {
+          el.scrollTop = 0;
+          el.removeAttribute('data-reading-history');
+          el.style.removeProperty('--chat-trim');
+        }
+        flow.current?.style.removeProperty('--chat-leading');
+        flow.current?.style.removeProperty('--chat-pad-end');
+      }
     } else if (!wasOpen.current && unread) {
       last.current = undefined;
     }
     wasOpen.current = open;
-  }, [open, request, unread]);
+  }, [open, request, unread, d.section]);
   const onScroll = () => {
     const el = reader.current;
     const before = last.current;
@@ -562,11 +581,12 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
   const home = !visible && !!conversation?.minimizeHero;
   const open = visible && expanded;
 
-  // Count each incoming turn once, including its acknowledgement. The
-  // result updates that same message and a loop cannot increase the count.
-  const delivered = messages.length - (messages.at(-1)?.waiting ? 1 : 0);
-  const [readThrough, markRead] = useState(0);
-  const unread = delivered - Math.max(agentSeen ? 1 : 0, readThrough);
+  // Read receipts belong to requests, not positions. After rewinding,
+  // the next turn can occupy a slot previously used by a different request.
+  const [read, markRead] = useState<ReadonlySet<string>>(() => new Set());
+  const unread = messages.filter(
+    (item) => !item.waiting && !(agentSeen && item.chapter === 1) && !read.has(item.request),
+  ).length;
   const { reader, flow, onScroll, reading, hold, release } = useConversationScroll(
     open,
     pocket,
@@ -578,16 +598,21 @@ export function JourneyMessenger({ d, waiting, agentSeen, onAgentRead }: Props) 
   useLayoutEffect(() => {
     if (!open || reading || !d.active || d.section === 5) return;
     if (!agentSeen) onAgentRead?.(true);
-    markRead(delivered);
-  }, [open, reading, d.active, d.section, agentSeen, onAgentRead, delivered]);
+    if (unread) {
+      markRead((previous) => {
+        const next = new Set(previous);
+        for (const turn of messages) if (!turn.waiting) next.add(turn.request);
+        return next;
+      });
+    }
+  }, [open, reading, d.active, d.section, agentSeen, onAgentRead, messages, unread]);
 
   function minimize() {
     choose(false);
     header.current?.focus({ preventScroll: true });
   }
 
-  // The travelling disc finishes as the opening inbox. Keep chapter
-  // unread totals intact, but match the hero badge before the handoff.
+  // The travelling disc finishes as the opening inbox.
   const badge = useArrival(unread, open, d);
   const badgeCount = visible ? unread : agentSeen ? 0 : 1;
   // The fifth shot can still be in flight when playback stops. The thread

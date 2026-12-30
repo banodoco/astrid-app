@@ -227,11 +227,15 @@ describe('changing illustrations', () => {
     const view = render(
       <JourneyStory director={frame(EXTEND, { step: 2, playing: false, settled: true })} />,
     );
+    const opening = view.container.querySelector('.j-exchange[data-opening]');
+    const thread = view.container.querySelector('.j-thread');
     const request = view.container.querySelector('.j-exchange:last-child .j-prompt');
     expect(request).toHaveTextContent('Mark the downbeats on my timeline.');
     expect(view.container.querySelector('#extend [role="tablist"]')).toBeNull();
     view.rerender(<JourneyStory director={frame(1, { playing: false })} />);
-    expect(view.container.querySelector('.j-exchange:last-child .j-prompt')).toBe(request);
+    expect(view.container.querySelector('.j-thread')).toBe(thread);
+    expect(view.container.querySelector('.j-exchange:last-child')).toBe(opening);
+    expect(request).not.toBeInTheDocument();
     expect(view.container.querySelector('.j-messenger-track')).toHaveAttribute('inert');
   });
 
@@ -394,12 +398,13 @@ describe('changing illustrations', () => {
       expect(thread).toHaveTextContent('Here’s a five-second clip');
       expect(badge()).toBe('2');
       rerender(page(GENERATE));
-      expect(badge()).toBe('3');
+      expect(badge()).toBe('2');
+      expect(thread).not.toHaveTextContent('Here’s a five-second clip');
       act(() => vi.advanceTimersByTime(1860));
       rerender(page(EXTEND, 1, false));
       act(() => vi.advanceTimersByTime(4000));
       expect(thread).not.toHaveTextContent('Here are five wide shots');
-      expect(button).toHaveAttribute('aria-description', '4 unread messages');
+      expect(button).toHaveAttribute('aria-description', '3 unread messages');
       expect(read).not.toHaveBeenCalled();
       fireEvent.click(button);
       expect(read).toHaveBeenCalledWith(true);
@@ -408,8 +413,10 @@ describe('changing illustrations', () => {
       expect(badge()).toBeUndefined();
       expect(button).not.toHaveAttribute('aria-description');
       fireEvent.click(button);
+      // Runtime was removed before it was read. Show its first unread
+      // reply only while it belongs to the current chapter.
       rerender(page(EXTEND, 0, false));
-      expect(badge()).toBeUndefined();
+      expect(badge()).toBe('1');
       rerender(page(EDIT, 6, false));
       expect(badge()).toBe('1');
       rerender(page(EXTEND, 1, false));
@@ -462,43 +469,76 @@ describe('changing illustrations', () => {
       rerender(<Opening chapter={EXTEND} />);
       expect(badge()).toHaveTextContent('1');
       rerender(<Opening chapter={GENERATE} />);
-      expect(badge()).toHaveTextContent('2');
+      expect(badge()).toHaveTextContent('1');
       rerender(<Opening chapter={1} />);
       expect(launcher).toHaveTextContent('0');
       rerender(<Opening chapter={GENERATE} />);
       fireEvent.click(getByRole('button', { name: 'Open conversation' }));
       expect(badge()).toBeNull();
-      expect(getByRole('log')).toHaveTextContent('Animate this lake with Minimax H3.');
+      expect(getByRole('log')).not.toHaveTextContent('Animate this lake with Minimax H3.');
+      expect(getByRole('log')).toHaveTextContent('Give me five views');
     });
 
-    it('brings the revisited turn to the bottom and excludes editor failures from unread replies', () => {
+    it('rewinds to the surviving request and drops future replies, including pending work', () => {
       const view = (chapter: Director['section'], ready = true) => (
         <JourneyStory director={frame(chapter)} ready={ready} />
       );
       const { rerender, container } = render(view(1));
       const badge = () => container.querySelector('.j-unread')?.textContent;
+      const turns = () => container.querySelectorAll('.j-exchange');
+      const opening = turns()[0];
       expect(badge()).toBe('1');
       rerender(view(EXTEND, false));
       expect(badge()).toBe('1');
       rerender(view(EXTEND));
       expect(badge()).toBe('2');
       rerender(view(GENERATE));
-      expect(badge()).toBe('3');
+      expect(badge()).toBe('2');
+      const generation = turns()[1];
       rerender(view(EDIT));
+      const edit = turns()[2];
+      expect(badge()).toBe('3');
+      rerender(view(EXTEND));
       expect(badge()).toBe('4');
-      const earlier = container.querySelectorAll('.j-prompt');
+      rerender(view(EDIT));
+      expect(badge()).toBe('3');
+      expect(turns()).toHaveLength(3);
+      expect(turns()[2]).toBe(edit);
       rerender(view(GENERATE));
-      act(() => vi.advanceTimersByTime(stillsReady));
-      expect(badge()).toBe('4');
-      expect(container.querySelectorAll('.j-prompt')[3]).toBe(earlier[2]);
-      expect(container.querySelector('.j-exchange[data-current=true]')).toHaveTextContent(
-        'Here are five wide shots',
-      );
-      rerender(view(EXTEND));
+      act(() => vi.advanceTimersByTime(stillsReady + runtimeTiming.receive));
+      expect(badge()).toBe('2');
+      expect(turns()).toHaveLength(2);
+      expect(turns()[1]).toBe(generation);
+      expect(generation).toHaveTextContent('Here are five wide shots');
       rerender(view(1));
+      act(() => vi.advanceTimersByTime(90000));
+      expect(turns()).toHaveLength(1);
+      expect(turns()[0]).toBe(opening);
       rerender(view(EXTEND));
-      expect(badge()).toBe('4');
-      expect(container.querySelectorAll('.j-exchange')).toHaveLength(4);
+      expect(badge()).toBe('2');
+      expect(turns()).toHaveLength(2);
+      expect(container).not.toHaveTextContent('Here are five wide shots');
+    });
+
+    it('keeps read receipts by request after a rewind, even when a new message uses the same slot', () => {
+      const view = (chapter: Director['section']) => (
+        <JourneyStory director={frame(chapter, { playing: false })} agentSeen />
+      );
+      const { rerender, container, getByRole } = render(view(EDIT));
+      const badge = () => container.querySelector('.j-unread')?.textContent;
+      const button = getByRole('button', { name: 'Open conversation' });
+      fireEvent.click(button);
+      fireEvent.click(button);
+      rerender(view(1));
+      expect(badge()).toBeUndefined();
+      rerender(view(GENERATE));
+      expect(badge()).toBe('1');
+      rerender(view(EDIT));
+      expect(badge()).toBe('1');
+      rerender(view(1));
+      rerender(view(EDIT));
+      expect(badge()).toBeUndefined();
+      expect(button).not.toHaveAttribute('aria-description');
     });
 
     it('distinguishes an accepted send from swiping, restoring and replaying', () => {
@@ -630,12 +670,12 @@ describe('changing illustrations', () => {
       rerender(chapter(1));
       advance(3500);
       expect(draft()).toBeUndefined();
-      expect(original).toHaveTextContent(conversations[GENERATE][0][0]);
+      expect(prompts()).toHaveLength(1);
+      expect(original).not.toBeInTheDocument();
       rerender(chapter(GENERATE));
       advance(openingDraft.lead + openingDraft[GENERATE]);
       expect(prompts()).toHaveLength(2);
-      expect(prompts()[1]).toBe(original);
-      expect(original).toHaveTextContent(conversations[GENERATE][0][0]);
+      expect(prompts()[1]).toHaveTextContent(conversations[GENERATE][0][0]);
     });
 
     it('keeps the first desktop cable behind the send and later tool switches on their original clock', () => {
@@ -852,8 +892,8 @@ describe('changing illustrations', () => {
     const first = thread?.querySelector('.j-exchange:last-child');
     rerender(view(GENERATE));
     expect(container.querySelector('.j-thread')).toBe(thread);
-    expect(first?.isConnected).toBe(true);
-    expect(prompts()).toHaveLength(3);
+    expect(first?.isConnected).toBe(false);
+    expect(prompts()).toHaveLength(2);
     expect(thread).not.toHaveTextContent('Here are five wide shots.');
     rerender(view(EDIT));
     act(() => vi.advanceTimersByTime(6000));
@@ -863,8 +903,9 @@ describe('changing illustrations', () => {
     expect(thread).toHaveTextContent('Close the gap');
     rerender(view(EXTEND, 1));
     expect(thread).toHaveTextContent('Close the gap');
-    expect(prompts()).toHaveLength(5);
-    expect(new Set(prompts()).size).toBe(5);
+    expect(prompts()).toHaveLength(4);
+    expect(new Set(prompts()).size).toBe(4);
+    expect(thread).not.toHaveTextContent('Here’s a five-second clip');
   });
 
   it('keeps the same request through retry and waits for the editor before starting the reply clock', () => {

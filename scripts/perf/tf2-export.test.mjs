@@ -30,8 +30,9 @@
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import {
-  clickRender, installRenderObserver, median, openVenue, readRenderProbe, renderBlocker,
-  renderedFilmOpen, timelineDurationSeconds, writeManifest, FPS,
+  clickRender, installRenderObserver, isRefused, median, openVenue, pollUntil, probeCommitRoute,
+  readRenderProbe, renderBlocker, renderControlState, renderedFilmOpen, timelineDurationSeconds,
+  writeManifest, FPS,
 } from './tf2-harness.mjs';
 import { scenarioEntry } from './tf2-scenarios.mjs';
 
@@ -128,31 +129,62 @@ test('TF-2 export: until the first frame and frames per second, measured or name
     'the compiled editor and the heavy project are not exercised by this venue (TF-0/TF-3); this is the development server on the control',
   ];
 
+  /** The App's own Render control, read once before the runs; and the venue's write answer. */
+  let control = null;
+  let commitProbe = null;
+
   try {
     await installRenderObserver(page);
 
-    await t.test('five runs of export: until the first frame and frames per second', async () => {
-      for (let run = 0; run < RUNS; run += 1) {
-        records.push({ run, ...(await measureExport(page)) });
-      }
-    });
+    // Asked at run time, of the venue itself: will it accept the write the
+    // renderer's own save path needs? And of the App: is its Render control live?
+    commitProbe = await probeCommitRoute(venue.env);
+    control = await pollUntil(
+      () => renderControlState(page),
+      (state) => state.found && state.disabled === false,
+      { timeoutMs: 5_000, pollMs: 250 },
+    );
+
+    if (control.disabled === true) {
+      // The App's own control refuses the render in this venue: record the
+      // stand-in the card allows, quoting the control, not a number.
+      records.push({
+        run: 0,
+        status: 'stand-in',
+        kind: 'stand-in',
+        reason: 'the Render control is disabled in this venue',
+        control,
+        venueProbe: { commit: commitProbe },
+      });
+    } else {
+      await t.test('five runs of export: until the first frame and frames per second', async () => {
+        for (let run = 0; run < RUNS; run += 1) {
+          records.push({ run, ...(await measureExport(page)) });
+        }
+      });
+    }
   } finally {
     const rendered = records.filter((record) => record.status === 'rendered');
     const refused = records.filter((record) => record.status === 'refused');
+    const standIn = records.filter((record) => record.status === 'stand-in');
     const fps = rendered.map((record) => record.fps).filter((value) => typeof value === 'number');
     const summary = {
       measured: rendered.length,
-      standIn: refused.length,
+      standIn: refused.length + standIn.length,
       indeterminate: records.filter((record) => record.status === 'indeterminate').length,
       medianFps: median(fps),
       fpsSpread: fps.length ? Number((Math.max(...fps) - Math.min(...fps)).toFixed(2)) : null,
     };
+    const ranAs = records.length > 0 && records.every((record) => record.kind === 'stand-in' || record.status === 'refused')
+      ? 'stand-in' : 'measure';
     const manifestPath = await writeManifest('tf2-export.json', {
       card: 'TF-2 export',
       scenario: entry,
       kind: entry.kind,
+      ranAs,
       measures: entry.measures,
       standInFor: entry.standInFor,
+      venueProbe: { commit: commitProbe },
       venue: 'GitHub-hosted ubuntu-24.04 (focused-proof.yml)',
       control: { project: 'demo-project-id', timeline: 'demo-timeline' },
       runs: RUNS,
@@ -162,12 +194,25 @@ test('TF-2 export: until the first frame and frames per second, measured or name
     });
     t.diagnostic(`manifest written to ${manifestPath}`);
 
-    assert.equal(records.length, RUNS, `expected ${RUNS} export runs, got ${records.length}`);
     const indeterminate = records.filter((record) => record.status === 'indeterminate');
     assert.equal(indeterminate.length, 0, `${indeterminate.length} export run(s) neither rendered nor were refused: ${JSON.stringify(indeterminate)}`);
     const badMeasured = rendered.filter((record) => !(record.fps > 0) || !(record.untilFirstFrameMs > 0));
     assert.equal(badMeasured.length, 0, `${badMeasured.length} measured export(s) recorded no fps/first-frame figure: ${JSON.stringify(badMeasured)}`);
     const unnamedRefusal = refused.filter((record) => !record.blocker || record.blocker.length === 0);
     assert.equal(unnamedRefusal.length, 0, `${unnamedRefusal.length} refusal(s) carried no message`);
+
+    if (standIn.length > 0) {
+      // Recorded stand-in: the run must quote the App's own disabled control.
+      const unnamedStandIn = standIn.filter((record) => !(record.control?.disabled === true || record.blocker));
+      assert.equal(unnamedStandIn.length, 0, `${unnamedStandIn.length} stand-in(s) quoted no disabled control or message: ${JSON.stringify(unnamedStandIn)}`);
+    } else if (rendered.length === 0 && refused.length === 0) {
+      // Neither a render nor a refusal and no disabled control: unexplained.
+      assert.fail(`no export run rendered, refused or was recorded as a disabled-control stand-in: ${JSON.stringify(records)}`);
+    }
+
+    if (!isRefused(commitProbe)) {
+      // The venue accepts the write, so the five real render runs must have happened.
+      assert.equal(records.length, RUNS, `this venue serves ${commitProbe.path} (HTTP ${commitProbe.status}), so ${RUNS} measured exports must run; got ${records.length}`);
+    }
   }
 });

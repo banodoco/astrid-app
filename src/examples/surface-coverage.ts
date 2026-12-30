@@ -124,6 +124,10 @@ import type {
   HostGenerationProvenance,
   ManifestCrossReferenceResult,
   NormalizeFamilyInput,
+  PanelMediaImportProgress,
+  PanelMediaImportRequest,
+  PanelMediaImportResult,
+  PanelVideoAdapter,
   RenderBlocker,
   RenderBlockerReason,
   RenderCapability,
@@ -234,6 +238,24 @@ const exampleProjectReq: ProjectExtensionRequirement = {
 const exampleProjectReqs: ProjectExtensionRequirements = {
   requirements: [exampleProjectReq],
 };
+
+/**
+ * Demonstrate a recorder panel handing a captured take to the host: the panel
+ * names the media and its own operation id, watches the import's progress and
+ * keeps the stored media's digest. Nothing here touches the timeline.
+ */
+export async function importRecordedTake(
+  video: PanelVideoAdapter,
+  request: PanelMediaImportRequest,
+): Promise<PanelMediaImportResult | null> {
+  const progress: PanelMediaImportProgress[] = [];
+  const imported = await video.importMedia?.({
+    ...request,
+    onProgress: (state) => progress.push(state),
+  });
+  void progress;
+  return imported ?? null;
+}
 
 /** Demonstrate a host-rendered data-lane action descriptor. */
 export const exampleDataLaneAction: DataLaneActionDescriptor = {

@@ -14,9 +14,15 @@ import { TimelineOutlinePanel } from '@/tools/video-editor/components/Properties
 import { VideoEditorAssetPanelSurface } from '@/tools/video-editor/components/PropertiesPanel/VideoEditorAssetPanelSurface';
 import type { DataLaneView, FrozenDataItem } from '@/tools/video-editor/data/typed/envelope';
 import type { DataItemInspectorProps } from '@astrid/editor-sdk';
+import type * as ReactQueryModule from '@tanstack/react-query';
 
 const inspectorElementBridge = vi.hoisted(() => ({ context: null as import('@/shared/contexts/AgentChatContext.tsx').AgentChatEditorContext | null }));
 let clipPanelChange: ((patch: { params: Record<string, unknown> }) => void) | undefined;
+// The host imports panel media through the editor's query cache.
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactQueryModule>()),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
 vi.mock('@/shared/contexts/AgentChatContext.tsx', async importOriginal => ({
   ...await importOriginal<typeof import('@/shared/contexts/AgentChatContext.tsx')>(),
   useOptionalAgentChatBridge: () => ({ editorContext: inspectorElementBridge.context }),

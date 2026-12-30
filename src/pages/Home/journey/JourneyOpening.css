@@ -1,5 +1,21 @@
 /* The live editor pulls apart while the hero gives the chapter its place. */
-@media (min-width: 1100px) and (prefers-reduced-motion: no-preference) {
+@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
+  /* The hero restores perspective on the first frame. Keep the two
+     folded panels behind the strip until they clear its upper edge,
+     then bring them forward onto the same plane. */
+  .astrid-public-site:is([data-journey='2'], [data-journey='3']) {
+    .astrid-player-surface {
+      translate: 0 0 -135px;
+    }
+    .astrid-inspector-surface {
+      translate: 0 0 -240px;
+    }
+  }
+  .astrid-public-site[data-journey='1']:is([data-journey-from='2'], [data-journey-from='3']) {
+    --j-return-depth: var(--astrid-surface-duration, 720ms) cubic-bezier(0.58, 0, 0.68, 0.85);
+  }
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (prefers-reduced-motion: no-preference) {
   /* The launcher mink rides into the header at its original size. The
      name, conversation and attachment open in order, each around its
      own corner. Transfer the last frame to the real avatar. */
@@ -101,7 +117,7 @@
   /* Lead with the preview. By the time the inspector reaches the picture's
      centre the orange ball has cleared its upper edge. Keep chat close to
      the strip so the legend has a surface underneath it when it opens. */
-  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     .astrid-surface.astrid-player-surface {
       transition-duration: 850ms, 840ms, 460ms !important;
       transition-timing-function: cubic-bezier(0.39, 0, 0.18, 1), var(--j-ease), ease !important;
@@ -114,6 +130,13 @@
     }
     .astrid-timeline-surface {
       --astrid-surface-stagger: 180ms;
+    }
+    /* Catch the gallery at the ruler. Keep the longer overlap for
+       direct jumps to other chapters where there is no gallery. */
+    &[data-journey='2'] .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
+      --astrid-surface-stagger: 40ms;
+      transition-duration: 810ms, 840ms, 460ms !important;
+      transition-timing-function: cubic-bezier(0.39, 0, 0.18, 1), var(--j-ease), ease !important;
     }
     .astrid-surface.astrid-chat-surface {
       transition-duration: 935ms, 840ms, 460ms !important;
@@ -132,15 +155,9 @@
       --dock: -8% 2%;
       --fold: 0.86 0.92;
     }
-    .j-stack .j-label {
-      --wait: calc(535ms + var(--i) * 92ms);
-      --j-open: 355ms;
-      --dock: 36px 0;
-      --shut: inset(-8px 100% -8px 0);
-    }
   }
 
-  .astrid-public-site[data-journey='2'][data-journey-from='1']
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1']
     .astrid-landing-grid:not([data-journey-refit])
     .astrid-player-surface
     > div {
@@ -149,7 +166,7 @@
       scale var(--j-pull-player),
       transform var(--j-pull-player);
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] .astrid-player-surface > div {
+  .astrid-public-site[data-journey='1'][data-journey-from] .astrid-player-surface > div {
     --j-reset-player: var(--astrid-surface-duration, 720ms) var(--astrid-surface-ease)
       var(--astrid-surface-start);
     transition:
@@ -157,37 +174,7 @@
       transform var(--j-reset-player);
   }
 
-  /* First retract the lines, then take the cards back towards their anchor.
-     Leave their measured layout boxes in place. On return the existing SVG
-     tip tracker follows the pathLength=1 stroke back out to the live panel. */
-  .astrid-public-site[data-journey][data-audience] .astrid-callouts {
-    transition:
-      visibility 0s,
-      opacity 0s;
-  }
   .astrid-public-site[data-journey][data-audience]:not([data-journey='1']) {
-    .astrid-callouts {
-      transition-delay: 315ms;
-    }
-    .astrid-callout-connectors path {
-      stroke-dashoffset: 1;
-      transition: stroke-dashoffset 140ms ease-in-out;
-    }
-    .astrid-callout-connectors circle {
-      visibility: hidden;
-    }
-    .astrid-callout {
-      --tuck: 215ms var(--j-ease) calc(55ms + 20ms * var(--astrid-callout-index, 0));
-      clip-path: inset(0 100% 0 0 round 8px);
-      translate: -28px 0;
-      transition:
-        clip-path var(--tuck),
-        translate var(--tuck);
-    }
-    .astrid-callout:is([data-callout='timeline'], [data-callout='community'], [data-callout='workflows']) {
-      clip-path: inset(0 0 0 100% round 8px);
-      translate: 28px 0;
-    }
     :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
       scale: 0.01;
       transition:
@@ -195,38 +182,11 @@
         visibility 0s 130ms;
     }
   }
-  .astrid-public-site[data-journey='1'] .astrid-callout {
-    clip-path: inset(-84px round 8px);
-  }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
-    .astrid-callout {
-      --untuck: 360ms var(--j-ease) calc(470ms + 42ms * var(--astrid-callout-index, 0));
-      transition:
-        clip-path var(--untuck),
-        translate var(--untuck);
-    }
-    .astrid-callout-connectors path {
-      transition: stroke-dashoffset 290ms ease-in-out calc(665ms + 42ms * var(--astrid-callout-index, 0));
-    }
-    .astrid-callout-dot-start {
-      transition: visibility 0s calc(665ms + 42ms * var(--astrid-callout-index, 0));
-    }
-    .astrid-agent-launcher {
-      transition:
-        scale 240ms var(--j-rise) 535ms,
-        visibility 0s 535ms,
-        box-shadow 140ms ease,
-        transform 140ms ease;
-    }
+  .astrid-public-site[data-journey='1'][data-journey-from] {
     .astrid-preview-transport-outlet {
       transition:
         scale 215ms var(--j-rise) 465ms,
         visibility 0s 465ms;
-    }
-    .j-stack .j-label {
-      --j-close: calc(235ms - var(--i) * 18ms);
-      --dock: 36px 0;
-      --shut: inset(-8px 100% -8px 0);
     }
     .j-stack .j-work {
       --j-close: 325ms;
@@ -242,31 +202,118 @@
   }
 }
 
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
+/* The paper and the wire meet at the orange pin. Draw the wire back
+   first, then gather the whole card into that same point. Reverse the
+   reading order on departure so the first note is the last to leave. */
+@media (prefers-reduced-motion: no-preference) {
+  /* The travelling avatar occupies this exact socket until the editor
+     has settled. Exchange the two discs on a single frame, at full size. */
+  .astrid-public-site[data-journey='1'][data-journey-from][data-audience='app'] {
+    --j-launch-handoff: 720ms;
+    .astrid-agent-launcher {
+      transition:
+        visibility 0s var(--j-launch-handoff),
+        box-shadow 140ms ease,
+        transform 140ms ease;
+    }
+  }
+  .astrid-public-site[data-journey][data-audience] {
+    --j-note-leave: 265ms;
+    --j-note-home: 330ms;
+    --j-note-step: 27ms;
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      --j-note-leave: 225ms;
+      --j-note-home: 435ms;
+      --j-note-step: 19ms;
+    }
+    .astrid-callouts {
+      opacity: 1;
+      transition: visibility 0s var(--j-note-wait, 0ms);
+    }
+    :is(.astrid-callout, .astrid-callout-connectors g) {
+      --order: var(--astrid-callout-index);
+      @media (width <= 640px) {
+        --order: var(--astrid-mobile-callout-index);
+      }
+    }
+    &:is(:not([data-journey='1']), [data-journey-from]) {
+      .astrid-callout {
+        transform-origin: var(--j-note-pin, center);
+      }
+      .astrid-callout-connectors g {
+        transform-box: view-box;
+        transform-origin: var(--j-note-pin, center);
+        /* The independent scale still belongs to disclosure occlusion. */
+        transition:
+          transform var(--j-wire-time),
+          scale 180ms ease;
+      }
+    }
+    &:not([data-journey='1']) {
+      --j-note-wait: calc(var(--j-note-leave) + 2 * var(--j-note-step));
+      .astrid-callout {
+        opacity: var(--j-note-ink, 1);
+        scale: 0;
+        transition: scale var(--j-note-leave) cubic-bezier(0.52, 0, 0.36, 1)
+          calc((2 - var(--order)) * var(--j-note-step));
+      }
+      .astrid-callout-connectors g {
+        --j-wire-time: 175ms cubic-bezier(0.47, 0, 0.33, 1) calc((2 - var(--order)) * 12ms);
+        transform: scale(0);
+        path { stroke-dashoffset: var(--j-note-dash, 0); }
+        &:has([data-tip='waiting']) { opacity: 0; }
+      }
+    }
+    &[data-journey='1'][data-journey-from] {
+      /* Keep links out of the tab order until the cards begin to open. */
+      --j-note-wait: var(--j-note-home);
+      .astrid-callouts[data-note-reversal] {
+        --j-note-home: 0ms;
+        --j-note-step: 0ms;
+      }
+      .astrid-callout {
+        transition: scale 355ms cubic-bezier(0.21, 0.76, 0.28, 1)
+          calc(var(--j-note-home) + var(--order) * var(--j-note-step));
+      }
+      .astrid-callout-connectors g {
+        --j-wire-time: 250ms var(--j-ease);
+      }
+      /* The tip is driven by the length of the painted path. Preserve
+         the old, partially drawn curve on a mid-departure reversal. */
+      .astrid-callouts[data-note-return]:not([data-note-reversal]) .astrid-callout-connectors g {
+        --j-wire-time: 0s;
+        --j-replug: calc(var(--j-note-home) + 125ms + var(--order) * 78ms);
+        path {
+          animation: astrid-connector-draw 445ms ease-in-out var(--j-replug) backwards;
+        }
+        .astrid-callout-dot-start {
+          animation: astrid-dot-in 100ms ease-out var(--j-replug) backwards;
+        }
+        .astrid-callout-ping:not([data-astrid-reconnect-pulse]) {
+          animation: astrid-dot-ping 475ms var(--j-ease) calc(var(--j-replug) + 445ms);
+        }
+      }
+    }
+  }
+}
+
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* The pinned stage must have the same containing block on both sides.
      Otherwise the outgoing labels jump by the height of the brand row. */
   .astrid-public-site[data-journey='1'] .astrid-showcase {
     position: static;
+    perspective: none;
   }
 
   /* Keep the same offscreen endpoints when returning via Generate. */
   .astrid-public-site[data-journey]:not([data-journey='1']) {
     --pull-head: calc(-100% - var(--j-safe-top) - 16px);
-    --pull-chip: 0.96 0;
-    --pull-wire: 1;
-    --pull-pin: 0;
     --pull-brand: 325ms cubic-bezier(0.52, 0, 0.21, 1);
-    --pull-label: 185ms var(--j-ease);
-    --pull-line: 110ms ease-in;
-    --pull-hide: 200ms;
   }
   /* A jump from any chapter should bring the controls back from under
      the editor's edge, just as a one-chapter swipe does. */
   .astrid-public-site[data-journey='1'][data-journey-from] {
     --pull-brand: 355ms var(--j-rise) 140ms;
-    --pull-label: 270ms var(--j-rise) 480ms;
-    --pull-line: 160ms ease-out 570ms;
-    --pull-hide: 0ms;
   }
   .astrid-public-site[data-journey]:is(:not([data-journey='1']), [data-journey-from]) {
     .astrid-hero-copy {
@@ -279,40 +326,19 @@
       translate: 0 var(--pull-head, 0px);
       transition: translate var(--pull-brand);
     }
-    .astrid-callouts {
-      opacity: 1;
-      transition: visibility 0s var(--pull-hide);
-    }
-    .astrid-callout {
-      transform-origin: center bottom;
-      scale: var(--pull-chip, 1);
-      transition: scale var(--pull-label);
-    }
-    .astrid-callout:is([data-callout='models'], [data-callout='tools']) {
-      transform-origin: center top;
-    }
-    .astrid-callout-connectors path {
-      stroke-dashoffset: var(--pull-wire, 0);
-      transition: stroke-dashoffset var(--pull-line);
-    }
-    .astrid-callout-connectors circle {
-      transform-box: fill-box;
-      transform-origin: center;
-      scale: var(--pull-pin, 1);
-      transition: scale var(--pull-line);
-    }
   }
 
-  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     --pull-time: 785ms var(--j-ease);
     --pull-focus: 285ms ease 90ms;
     --pull-chat: 455ms cubic-bezier(0.58, 0, 0.84, 0.35);
     --pull-cover: 615ms;
+    --pull-hide-panel: 800ms;
   }
   .astrid-public-site[data-journey='1'][data-journey-from] .astrid-landing-grid {
     transition-duration: 215ms;
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] {
+  .astrid-public-site[data-journey='1'][data-journey-from] {
     --pull-time: 710ms var(--j-ease) 95ms;
     --pull-focus: 260ms ease 240ms;
     --pull-blur: 335ms;
@@ -320,21 +346,25 @@
     --pull-cover: 0ms;
   }
   .astrid-public-site:is(
-    [data-journey='2'][data-journey-from='1'],
-    [data-journey='1'][data-journey-from='2']
+    :not([data-journey='1'])[data-journey-from='1'],
+    [data-journey='1'][data-journey-from]
   ) {
     .astrid-editor-surfaces {
-      transition: transform var(--pull-time);
-    }
-    &:is([data-journey='2'], :not([data-phone-fold]))
-      .astrid-landing-grid:not([data-journey-refit])
-      .astrid-surface:not([data-journey-origin]) {
       transition:
         transform var(--pull-time),
-        translate var(--astrid-note-shift, var(--pull-time)),
+        translate var(--pull-time);
+    }
+    &:is(:not([data-journey='1']), :not([data-phone-fold]))
+      .astrid-landing-grid:not([data-journey-refit])
+      .astrid-surface {
+      transition:
+        transform var(--j-strip-reset, var(--pull-time)),
+        translate var(--j-return-depth, var(--astrid-note-shift, var(--pull-time))),
         scale var(--pull-time),
         opacity var(--pull-focus),
-        filter 0s var(--pull-blur, 0ms) !important;
+        visibility 0s var(--pull-hide-panel, 0ms),
+        filter 0s var(--pull-blur, 0ms),
+        z-index 0s var(--pull-release, 0ms) !important;
     }
     /* Swap depth only when the panels have room to separate. */
     .astrid-surface.astrid-player-surface {
@@ -344,7 +374,7 @@
       z-index: 26;
       overflow: hidden;
     }
-    &[data-audience='agent']:is([data-journey='2'], :not([data-phone-fold])) .astrid-chat-surface > * {
+    &[data-audience='agent']:is(:not([data-journey='1']), :not([data-phone-fold])) .astrid-chat-surface > * {
       opacity: 1;
       transform-origin: center top;
       transition:
@@ -353,7 +383,7 @@
     }
     /* A tap followed immediately by a swipe still owns a moving card.
        Keep the same rows visible until the launcher finishes closing. */
-    &[data-journey='2'][data-phone-fold][data-audience='app'] .astrid-chat-surface {
+    &:not([data-journey='1'])[data-phone-fold][data-audience='app'] .astrid-chat-surface {
       z-index: 26;
       overflow: hidden;
       > * {
@@ -368,8 +398,7 @@
     &[data-audience='app']:not([data-phone-fold]) .astrid-surface.astrid-chat-surface {
       visibility: hidden !important;
     }
-    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface > div,
-    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface::after {
+    .astrid-landing-grid:not([data-journey-refit]) .astrid-player-surface > div {
       transition:
         scale var(--pull-time),
         transform var(--pull-time);
@@ -387,24 +416,14 @@
       --j-open: 230ms;
       --j-close: 180ms;
     }
-    .j-stack :is(.j-agent, .j-runtime, .j-work, .j-label) {
+    .j-stack :is(.j-agent, .j-runtime, .j-work) {
       --shut: inset(-8px);
       --fold: 0.97 0;
       --dock: 0 0;
       --hinge: center top;
     }
-    .j-stack .j-label {
-      /* The label is already centred by translateY(-50%). Keep the pin
-         still and open the type and its short leader at the same scale. */
-      --hinge: calc(100% - 2px) top;
-      --fold: 0;
-      --shut: inset(-8px -8cqw -8px -8px);
-      --wait: calc(510ms + var(--i) * 42ms);
-      --j-open: 205ms;
-      --j-close: 145ms;
-    }
     .j-stack .j-work {
-      /* Unroll the selected tool from just below its tabs. */
+      /* Unroll the selected result from the top of the stage. */
       --fold: 0.96 0.76;
       --shut: inset(0 0 100% round 14px);
       --hinge: center top;
@@ -413,7 +432,7 @@
       --j-close: 205ms;
     }
   }
-  .astrid-public-site[data-journey='2'][data-journey-from='1'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'] {
     &[data-audience='agent'] .astrid-surface.astrid-chat-surface {
       background: var(--astrid-panel);
       animation: none !important;
@@ -428,44 +447,90 @@
   }
 }
 
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* No clipping through a sentence. Let each piece open about the edge
      that touches the editor. Transitioning the geometry lets it reverse. */
-  .astrid-public-site:is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'])
-    #extend {
+  .astrid-public-site:is(
+      :not([data-journey='1'])[data-journey-from='1'],
+      [data-journey='1'][data-journey-from]
+    )
+    #generate {
     .j-copy {
       opacity: 1;
       transition: none;
       translate: none;
     }
-    .j-tabs {
-      animation: none;
-      transform-origin: center bottom;
-      transition: scale 305ms var(--j-rise) 180ms;
-      @starting-style {
-        scale: 0.96 0;
+  }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  /* On a flat phone screen the strip owns the front until the player
+     and tabs are back in their separate rows. */
+  .astrid-public-site[data-journey='1']:is([data-journey-from='2'], [data-journey-from='3'])
+    .astrid-timeline-surface {
+    --pull-release: 805ms;
+  }
+  /* Let the tab row clear the top of the rising monitor. */
+  .astrid-public-site[data-journey='1'][data-journey-from='2'][data-audience='app']
+    .astrid-inspector-surface {
+    --pull-time: 710ms var(--j-ease) 50ms;
+  }
+  /* First minimise the same conversation as the App switch. Keep its
+     parent at the miniature's scale until the messenger takes the corner.
+     Transitions let a swipe turn around before either move finishes. */
+  .astrid-public-site[data-journey-fold][data-audience='agent'] {
+    /* Start the launcher on the last stretch of the flight. Its previous
+       delayed start left two nearly stationary shapes at the join. */
+    --j-fold-time: 175ms;
+    --j-pickup: calc(var(--j-fold-time) - 48ms);
+    &[data-journey-fold='docked'][data-journey='1'] {
+      --j-return-wait: 365ms;
+      --pull-time: 555ms cubic-bezier(0.35, 0, 0.16, 1);
+    }
+    &:not([data-journey='1'])[data-journey-from='1'] {
+      --pull-time: 600ms var(--j-ease) var(--j-pickup);
+      --pull-focus: 220ms ease 45ms;
+      --j-page-turn: 400ms cubic-bezier(0.32, 0, 0.18, 1) 65ms;
+      .astrid-surface.astrid-timeline-surface {
+        animation-delay: var(--j-pickup) !important;
       }
     }
-  }
-  /* Make keyboard focus visible even during the tab entrance. */
-  .astrid-public-site[data-journey] #extend .j-tabs:focus-within {
-    transition: none;
-  }
-  /* Fold back the tab that was visible, even after the clock resets. */
-  .astrid-public-site[data-journey='1'][data-journey-from='2'] #extend[data-held] .j-copy {
-    > .j-tabs {
-      visibility: visible;
+    &:not([data-journey='1']) .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+      --close: var(--j-fold-time) cubic-bezier(0.2, 0.55, 0.27, 1);
+      transform: none !important;
+      translate: var(--j-fold-to);
+      scale: var(--j-fold-size);
+      border-radius: 50%;
+      visibility: hidden !important;
+      animation: none !important;
+      transition:
+        translate var(--close),
+        scale var(--close),
+        border-radius var(--close),
+        visibility 0s var(--j-fold-time) !important;
+      > * {
+        visibility: inherit;
+        scale: none;
+        transition: none;
+      }
     }
-    .j-tabs {
-      transition: scale 160ms ease-in;
-      scale: 0;
+    &[data-journey='1']:not([data-phone-fold]) .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+      --unfold: 320ms var(--j-ease) var(--j-return-wait, 0ms);
+      transition:
+        translate var(--unfold),
+        scale var(--unfold),
+        border-radius var(--unfold),
+        visibility 0s var(--j-return-wait, 0ms) !important;
+    }
+    .j-stage .j-stack .j-agent {
+      background: var(--astrid-panel);
     }
   }
 }
+
 /* The send button sweeps across the typed line. Use the actual, sized
    request as the orange copy, then tuck the excess paper in on the way up. */
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2'][data-journey-from='1'][data-journey-settled='false'] {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] {
     &:has(.j-sending) .astrid-next {
       animation: j-empty-field 210ms ease-out both;
       & span:first-child {
@@ -548,16 +613,16 @@
   }
 }
 
-@media (width < 1100px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-journey='2'][data-journey-from='1'][data-audience='app']
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
+  .astrid-public-site:not([data-journey='1'])[data-journey-from='1'][data-audience='app']
     :is(.astrid-agent-launcher, .astrid-preview-transport-outlet) {
     scale: 0.01;
     transition:
       scale 105ms ease-in,
       visibility 0s 105ms;
   }
-  .astrid-public-site[data-journey='1'][data-journey-from='2'][data-audience='app']:not([data-phone-fold])
-    :is(.astrid-agent-launcher, .astrid-preview-transport-outlet):not(:focus-within) {
+  .astrid-public-site[data-journey='1'][data-journey-from][data-audience='app']:not([data-phone-fold])
+    .astrid-preview-transport-outlet:not(:focus-within) {
     transition:
       scale 190ms var(--j-rise) 465ms,
       visibility 0s 465ms;

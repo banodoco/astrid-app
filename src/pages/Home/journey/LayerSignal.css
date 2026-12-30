@@ -1,0 +1,568 @@
+/* Follow the request from chat up to the process, then into the editor. */
+.j-cable {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: #f66c1c;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 1px #fff3d8);
+}
+.j-cable:not([data-positioned]) .j-outgoing,
+.j-cable:not([data-incoming]) .j-incoming {
+  opacity: 0;
+}
+.j-layer-wait {
+  display: none;
+}
+.j-cable-pulse,
+.j-layer-progress,
+.j-tool-original {
+  visibility: hidden;
+}
+.j-cable circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  fill: #fffaf0;
+  stroke-width: 2.5;
+}
+.j-cable polyline {
+  stroke-linejoin: round;
+  stroke-width: 2.4;
+}
+.j-outgoing circle:last-of-type {
+  fill: #ff7a2e;
+  stroke: #fff8e9;
+  stroke-width: 2;
+}
+/* Put the lamp on the cable side of each layer name. Reserve a
+   clear gutter on narrow phones, including 320px screens. */
+.j-stack:has(.j-cable[data-loop]) .j-layer-button {
+  /* Keep the cable on the outside rail. The socket follows the button. */
+  --inset: min(1.7%, 7px);
+  left: var(--inset);
+  width: calc(92% - var(--inset));
+}
+.j-stack:has(.j-cable[data-loop]) .j-layer-button span {
+  justify-content: flex-start;
+  font-size: clamp(9px, 2.67cqw, 14px);
+  gap: 6px;
+  &::after { order: -1; }
+}
+.j-cable[data-loop] .j-outgoing circle:last-of-type {
+  r: 3.75px;
+}
+/* Filtering the whole SVG re-rasterizes the two stationary rails as
+   each bright tip changes the bounds of the filter on mobile Safari. */
+.j-stack .j-cable[data-loop] {
+  filter: none;
+  stroke-width: 2;
+  .j-cable-pulse {
+    stroke: #ffb268;
+    filter: none;
+    stroke-width: 5;
+  }
+}
+@container illustration (width < 348px) {
+  /* Make room for the label and its new left socket on narrow phones. */
+  .j-stage .j-stack:has(.j-cable[data-loop]) .j-runtime {
+    left: calc(20% + 7px);
+    width: calc(73% - 7px);
+  }
+}
+
+/* Start the real timeline scan only once the signal has arrived. */
+.astrid-public-site[data-journey-scene='extend']:has(.j-stack[data-layer='2']) {
+  --scan-start: 0ms;
+  --scan-duration: 700ms;
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (min-height: 520px) {
+    --scan-start: 90ms;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The wire, the hinge and the outgoing socket share a single clock.
+     The display frame never scales, so measuring it won't move the wire. */
+  .j-stack {
+    --j-connect: var(--j-live-connect);
+    --approach: 445ms;
+    --unfold: 645ms;
+    --flight: 635ms;
+    --contact: calc(var(--j-connect) + var(--approach));
+    --launch: calc(var(--contact) + var(--unfold) + 120ms);
+    --arrival: calc(var(--launch) + var(--flight));
+    &[data-brief] {
+      --approach: 315ms;
+      --unfold: 455ms;
+      --flight: 420ms;
+    }
+    &:has(.j-cable[data-direct='true']) {
+      --approach: 375ms;
+      --unfold: 535ms;
+      --flight: 535ms;
+    }
+    /* A saved choice is still an entrance. Let the messenger dock. */
+    &:has(.j-cable[data-arriving]) {
+      --j-connect: 790ms;
+    }
+  }
+  .j-stack .j-layer-card {
+    transform-origin: inherit;
+    transition:
+      scale 400ms var(--j-rise),
+      rotate 400ms var(--j-rise);
+  }
+  /* Hold the hinge where the reader turned. The outer scale/rotation
+     retracts the sheet without finishing a half-open request. */
+  .j-illustration[data-leaving='true'] .j-stack .j-layer-card {
+    scale: 0;
+    rotate: x -63deg;
+    transition:
+      scale 360ms var(--j-ease) 95ms,
+      rotate 315ms ease-in 85ms;
+  }
+  .j-cable path:first-child {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 240ms ease-out;
+  }
+  .j-illustration[data-leaving='true'] .j-cable {
+    path:first-child {
+      stroke-dashoffset: 1;
+      transition: stroke-dashoffset 175ms ease-in;
+    }
+    .j-incoming path:first-child {
+      transition-delay: 380ms;
+    }
+    .j-outgoing :is(circle, polyline, .j-cable-pulse) {
+      opacity: 0;
+    }
+    .j-incoming {
+      opacity: 0;
+      transition: opacity 65ms linear 465ms;
+    }
+  }
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+    [data-live='true'] .j-stack[data-withdraw='false'] .j-layer-card,
+    .j-stack[data-withdraw='false']:has(.j-cable[data-direct='true']) .j-layer-card {
+      animation: j-unfold-example var(--unfold) linear var(--contact) both;
+    }
+  }
+  .j-illustration[data-leaving='true'] .j-stack[data-withdraw] .j-layer-card,
+  .j-illustration[data-leaving='true'] .j-stack .j-cable * {
+    animation-play-state: paused;
+  }
+  @keyframes j-unfold-example {
+    0% {
+      transform: perspective(860px) rotateX(-69deg) scale(0);
+      animation-timing-function: cubic-bezier(0.25, 0.6, 0.34, 1);
+    }
+    29% {
+      transform: perspective(860px) rotateX(-49deg) scale(0.79, 0.13);
+      box-shadow:
+        inset 0 0 0 5px #ff8e43,
+        0 1px 14px #ff792b6b;
+      animation-timing-function: cubic-bezier(0.32, 0.1, 0.18, 1);
+    }
+    79% {
+      transform: perspective(860px) rotateX(2deg) scale(1, 1.012);
+      box-shadow:
+        inset 0 0 0 1px #ff8e4370,
+        var(--j-shadow);
+      animation-timing-function: ease-in-out;
+    }
+    100% {
+      transform: perspective(860px) rotateX(0) scale(1);
+    }
+  }
+  .j-stack[data-withdraw='true'] .j-layer-card {
+    transform-origin: inherit;
+    scale: 0;
+    rotate: x -56deg;
+    transition: scale var(--j-withdraw) ease-in, rotate var(--j-withdraw) ease-in;
+  }
+  .j-stack[data-withdraw='true'] .j-cable {
+    path:first-child {
+      stroke-dashoffset: 1;
+      transition: stroke-dashoffset 190ms ease-in;
+    }
+    :is(circle, polyline, .j-cable-pulse) {
+      transition: opacity 110ms ease-in;
+      opacity: 0;
+    }
+  }
+  /* A phone has a permanent monitor. Its heading identifies the next
+     request immediately, and only the artwork waits for the cable. */
+  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+    .j-stack .j-layer-title {
+      animation: none;
+    }
+    .j-stack :is(.j-layer-scene, .j-layer-view:not([hidden])) {
+      clip-path: inset(0 round 5px);
+    }
+    .j-stage .j-stack[data-swap]:has(.j-cable:not([data-arriving])) {
+      --j-connect: 45ms;
+    }
+    .j-stack[data-withdraw='false']:is([data-live='true'] *, :has(.j-cable[data-direct='true'])) {
+      :is(.j-layer-scene, .j-layer-view:not([hidden])) {
+        animation: j-load-example var(--unfold) var(--j-rise) var(--contact) backwards;
+      }
+      .j-layer-wait {
+        display: flex;
+        position: absolute;
+        inset: 0;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        animation: j-wait-end 145ms ease-in calc(var(--contact) - 65ms) forwards;
+        span {
+          width: 5px;
+          height: 5px;
+          border-radius: 50%;
+          background: #ffba85;
+          opacity: 0.46;
+          animation: j-wait-dot 760ms ease-in-out 2;
+        }
+        span:nth-child(2) { animation-delay: 105ms; }
+        span:nth-child(3) { animation-delay: 210ms; }
+      }
+    }
+    /* Keep sockets fixed while the signal moves. Animating scale around
+       a fractional SVG bounding box wobbles on high-density screens. */
+    .j-stage .j-stack .j-cable[data-loop] :is(.j-incoming, .j-outgoing) circle {
+      animation-name: j-contact;
+    }
+    .j-stage .j-stack[data-withdraw='true'] {
+      .j-layer-card {
+        scale: 1;
+        rotate: none;
+      }
+      .j-layer-card > .j-layer-media {
+        translate: none;
+        clip-path: none;
+      }
+      :is(.j-layer-title, .j-layer-scene, .j-layer-view:not([hidden])) {
+        translate: 0 -4px;
+        clip-path: inset(0 100% 0 0 round 5px);
+        transition: translate 115ms ease-in 115ms, clip-path 115ms ease-in 115ms;
+      }
+      .j-cable path:first-child {
+        transition-duration: 125ms;
+      }
+    }
+  }
+  @keyframes j-wait-dot {
+    40% { opacity: 0.96; translate: 0 -2px; }
+    80% { opacity: 0.46; translate: 0 0; }
+  }
+  @keyframes j-wait-end {
+    to { opacity: 0; visibility: hidden; }
+  }
+  @keyframes j-contact {
+    from { opacity: 0; }
+    38% { opacity: 1; fill: #ffce90; stroke: #fff3d8; }
+  }
+  @keyframes j-load-example {
+    from { clip-path: inset(0 0 0 100% round 5px); }
+    to { clip-path: inset(0 round 5px); }
+  }
+  /* A second pulse follows the same live cable when the work finishes. */
+  [data-live='true'] .j-cable,
+  .j-cable[data-direct='true'] {
+    .j-incoming {
+      visibility: visible;
+    }
+    .j-incoming path:first-child {
+      animation: j-plug-in var(--approach) ease-in-out var(--j-connect) backwards;
+    }
+    .j-incoming .j-cable-pulse {
+      animation: j-carry-result var(--approach) ease-in-out var(--j-connect);
+    }
+    .j-incoming polyline {
+      animation: j-plug-mark 140ms ease calc(var(--j-connect) + var(--approach) / 2) backwards;
+    }
+    .j-incoming circle {
+      animation: j-socket 255ms var(--j-rise) calc(var(--j-connect) - 70ms) backwards;
+    }
+    .j-incoming circle:last-of-type {
+      animation-delay: calc(var(--contact) - 30ms);
+    }
+    .j-outgoing path:first-child {
+      animation: j-plug-in var(--flight) ease-in-out var(--launch) backwards;
+    }
+    .j-cable-pulse {
+      stroke: #ff8a2c;
+      stroke-width: 7;
+      stroke-dasharray: 0.003 1;
+      filter: drop-shadow(0 0 3px #ff6d13);
+    }
+    .j-outgoing .j-cable-pulse {
+      animation: j-carry-result var(--flight) ease-in-out var(--launch);
+    }
+    .j-outgoing polyline {
+      animation: j-plug-mark 160ms ease calc(var(--launch) + var(--flight) / 2) backwards;
+    }
+    .j-outgoing circle {
+      animation: j-socket 295ms var(--j-rise) calc(var(--launch) - 85ms) backwards;
+    }
+    .j-outgoing circle:last-of-type {
+      animation: j-light-socket 405ms ease-out calc(var(--arrival) - 35ms) backwards;
+    }
+  }
+  [data-live='true'] .j-stack:not([data-brief]) .j-cable .j-outgoing .j-cable-pulse {
+    animation:
+      j-carry-result var(--flight) ease-in-out var(--launch),
+      j-carry-result 355ms ease-in-out calc(var(--j-arrival) - 355ms);
+  }
+  @keyframes j-light-socket {
+    from {
+      scale: 0;
+    }
+    26% {
+      scale: var(--socket-scale, 1.65);
+      stroke: #ffa34c;
+      stroke-width: var(--socket-stroke, 6);
+      fill: #fff3d8;
+    }
+  }
+  @keyframes j-plug-in {
+    from {
+      stroke-dashoffset: 1;
+      visibility: hidden;
+    }
+  }
+  @keyframes j-socket {
+    from {
+      scale: 0;
+    }
+    65% {
+      scale: 1.35;
+    }
+  }
+  @keyframes j-plug-mark {
+    from {
+      stroke-width: 0;
+    }
+  }
+  @keyframes j-carry-result {
+    0%,
+    100% {
+      visibility: hidden;
+    }
+    0% {
+      stroke-dashoffset: 0.005;
+    }
+    1%,
+    99% {
+      visibility: visible;
+    }
+    100% {
+      stroke-dashoffset: -1;
+    }
+  }
+}
+
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (min-height: 520px) {
+  .j-stage .j-layer-card {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .j-layer-receipt {
+    display: grid;
+    align-items: center;
+    padding: 9px 5px 3px;
+    font-weight: 500;
+    font-size: clamp(12px, 0.95vw, 14px);
+    line-height: 1.2;
+    letter-spacing: -0.012em;
+    overflow: hidden;
+  }
+  .j-layer-receipt > div {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    grid-area: 1/1;
+  }
+  .j-layer-receipt svg {
+    color: var(--j-receipt);
+    stroke-width: 2.5;
+  }
+  .j-layer-progress {
+    color: var(--j-receipt);
+  }
+  .j-stack .j-tool-slot {
+    display: grid;
+    min-width: 6.4em;
+    text-align: center;
+  }
+  .j-tool-slot i {
+    grid-area: 1/1;
+    font-style: normal;
+  }
+  .j-tool-installed {
+    color: var(--j-receipt);
+    font-weight: 550;
+  }
+  .j-layer-loading {
+    display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .j-stack[data-withdraw='true'] .j-layer-receipt {
+      transition: clip-path 130ms ease-in;
+      clip-path: inset(0 0 100%);
+    }
+    [data-live='true'] .j-stack {
+      .j-layer-loading {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        gap: 5px;
+        justify-content: center;
+        align-items: center;
+        background:
+          radial-gradient(circle, #ffe1b428 0.85px, transparent 1px) center/12px 12px,
+          radial-gradient(ellipse at 42% 34%, #30271f, #110f0d 90%);
+        animation: j-print-result 470ms var(--j-rise) calc(var(--j-reveal) - 125ms) both;
+      }
+      .j-layer-loading::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        transform-origin: left;
+        background: linear-gradient(to right, #ff7a2e03, #ff7a2e22);
+        border-right: 2px solid #ff9838;
+        animation: j-work-start 645ms ease-in-out var(--j-load) both;
+      }
+      .j-layer-loading span {
+        background: #ffb078;
+        border-radius: 4px;
+        width: 3px;
+        height: 24px;
+        scale: 1 0.15;
+        animation: j-meter 720ms ease-in-out var(--j-connect) 2;
+      }
+      .j-layer-loading span:nth-child(2) {
+        animation-delay: calc(var(--j-connect) + 60ms);
+      }
+      .j-layer-loading span:nth-child(3) {
+        animation-delay: calc(var(--j-connect) + 120ms);
+      }
+      .j-layer-loading span:nth-child(4) {
+        animation-delay: calc(var(--j-connect) + 180ms);
+      }
+      .j-layer-loading span:nth-child(5) {
+        animation-delay: calc(var(--j-connect) + 240ms);
+      }
+    }
+    [data-live='true'] .j-stack,
+    .j-stack[data-runtime='repeat'] {
+      .j-layer-progress {
+        visibility: visible;
+        animation: j-status-out 230ms ease calc(var(--j-receive) - 565ms) forwards;
+      }
+      .j-layer-complete {
+        animation: j-status-in 360ms var(--j-rise) calc(var(--j-receive) - 440ms) backwards;
+      }
+    }
+    @keyframes j-work-start {
+      from {
+        scale: 0 1;
+      }
+    }
+    @keyframes j-meter {
+      50% {
+        scale: 1 0.9;
+      }
+    }
+    @keyframes j-print-result {
+      from {
+        clip-path: inset(0 0 0 0);
+      }
+      to {
+        clip-path: inset(0 0 0 100%);
+        visibility: hidden;
+      }
+    }
+    @keyframes j-status-in {
+      from {
+        translate: 0 112%;
+        clip-path: inset(0 0 100%);
+      }
+    }
+    @keyframes j-status-out {
+      to {
+        translate: 0 -112%;
+        clip-path: inset(100% 0 0);
+        visibility: hidden;
+      }
+    }
+  }
+}
+.j-layer-progress::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  margin-inline: 2px;
+}
+/* Preview stays on lake-01 when the editor opens into layers. The
+   orbit then renders above the same framing on the last request. */
+.astrid-public-site:is([data-journey-scene='extend'], :has(.j-stage[data-fan]))
+  .astrid-player-surface::before {
+  content: '';
+  z-index: 3;
+}
+.astrid-public-site:is([data-journey-scene='extend'], :has(.j-stage[data-fan]))
+  .astrid-player-surface::before,
+.j-orbit-film {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: #2b2332 url('/astrid/journey/lake-01.webp') center 43% / cover;
+  overflow: hidden;
+  pointer-events: none;
+}
+.j-orbit-film {
+  z-index: 4;
+}
+.j-orbit-film :is(canvas, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 43%;
+}
+.j-orbit-film canvas {
+  background: radial-gradient(ellipse at center, #26142a73, #1811251a);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-orbit-film {
+    animation: j-install-preview 480ms var(--j-rise) backwards;
+  }
+  .j-layer-progress::before {
+    border-color: #e4cfc0;
+    border-right-color: var(--j-orange);
+    animation: j-layer-input 840ms linear var(--j-connect) 3;
+  }
+  @keyframes j-layer-input {
+    to {
+      rotate: 1turn;
+    }
+  }
+  @keyframes j-install-preview {
+    from {
+      clip-path: circle(0% at 100% 50%);
+    }
+    to {
+      clip-path: circle(115% at 100% 50%);
+    }
+  }
+}

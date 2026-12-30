@@ -1,11 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ChevronDown } from 'lucide-react';
 import { PublicAstridSocialLinks } from './PublicAstridSocialLinks.tsx';
 import { PublicAstridSky, usePublicAstridSkyControls } from './PublicAstridSky.tsx';
 import type { PublicAstridSkySession } from './publicAstridSkySession';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
-import { followInPage } from './publicAstridLinks';
+import { useInPageLink } from './useInPageLink';
 import { NORTH_STAR_ART, NorthStarMink, type NorthStarArt } from './PublicAstridNorthStarArt.tsx';
 import { usePublicAstridEnvironment, type PublicAstridEnvironment } from './publicAstridLifecycle';
 import { usePublicVisionContent, PUBLIC_VISION_REPO_URL, type PublicVisionGap, type PublicVisionProject } from './publicVisionContent';
@@ -14,12 +14,29 @@ import { VisionDialog } from './VisionDialog';
 import { VisionPrincipleSigil } from './VisionPrincipleSigil';
 import { VisionSectionNav } from './VisionSectionNav';
 import { PublicAstridPlanet } from './planet/PublicAstridPlanet';
+import { visionHighlights } from './publicVisionHighlights';
 import { VisionRoadmap } from './VisionRoadmap';
 import { aspirationsForSubject, type VisionSubject } from './visionHierarchy';
 import type { PublicVisionContent } from './publicVisionContent';
 import './PublicAstridVision.css';
 import './VisionMobileLayout.css';
 import { PixelUnderline } from '@/shared/components/PixelUnderline';
+
+// Keep the line break with the edited headline. Future feed subjects
+// still use the normal wrapping and the full title in the detail dialog.
+const headlineBreaks = new Map([
+  ['A tool for artistic ambition', 'A tool for'],
+  ['Agent-powered molten software', 'Agent-powered'],
+  ['Unlocking collective intelligence', 'Unlocking collective'],
+  ['A tool we shape together', 'A tool we'],
+]);
+
+function PillarTitle({ title }: { title: string }) {
+  const first = headlineBreaks.get(title);
+  return first
+    ? <span className="astrid-pillar-title"><span>{first}</span> {title.slice(first.length + 1)}</span>
+    : <>{title}</>;
+}
 
 const PILLAR_ART: readonly NorthStarArt[] = [
   NORTH_STAR_ART.art,
@@ -55,7 +72,13 @@ function KeepHyphenated({ value }: { value: string }) {
 }
 
 function VisionTitle({ value }: { value: string }) {
+  // Use the short display title for the current manifesto, both before
+  // and after hydration. A new title in the live feed still takes over.
   const phrase = 'artistic potential';
+  if (value === HERO_TITLE) {
+    return <>Unlock the <PixelUnderline>{phrase}</PixelUnderline>{' '}
+      <span className="astrid-vision-nowrap">of open-source AI</span></>;
+  }
   const at = value.indexOf(phrase);
   if (at < 0) return <KeepHyphenated value={value} />;
   return <><KeepHyphenated value={value.slice(0, at)} /><PixelUnderline>{phrase}</PixelUnderline>
@@ -246,7 +269,8 @@ export function PublicAstridVision({
   planetHostRef?: (host: HTMLDivElement | null) => void;
   onPlanetObscured?: (obscured: boolean) => void;
 } = {}) {
-  const { content, error, retry } = usePublicVisionContent();
+  const { content: source, error, retry } = usePublicVisionContent();
+  const content = useMemo(() => source && visionHighlights(source), [source]);
   const loading = !content && !error;
   const [showSkeleton, setShowSkeleton] = useState(false);
   useEffect(() => {
@@ -267,6 +291,7 @@ export function PublicAstridVision({
   // pause the sky that Home is still showing.
   const { visible: documentVisible, reducedMotion, phone } = environment;
   const visible = documentVisible && !parked;
+  const homeLink = useInPageLink(onGoHome);
   const skySession = usePublicAstridSkySession(suppliedSkySession, environment);
   const skyControls = usePublicAstridSkyControls(skySession, visible);
   const palette = skyControls.palette;
@@ -514,11 +539,11 @@ export function PublicAstridVision({
         quietBehind={VISION_QUIET_TEXT}
       />}
       <header className="astrid-vision-bar" data-condensed={headerCondensed || undefined}>
-        <a className="astrid-vision-brand" href="/home" aria-label="Astrid home" onClick={(event) => followInPage(event, onGoHome)}>
+        <a className="astrid-vision-brand" href="/home" aria-label="Astrid home" {...homeLink}>
           <img src="/astrid-mink-provisional.webp" alt="" />
           <span className="astrid-vision-brand-name">Astrid</span>
         </a>
-        {content && <VisionSectionNav reducedMotion={reducedMotion}
+        {content && <VisionSectionNav visible={visible} reducedMotion={reducedMotion}
           includeHelp={true} includeRoadmap={!!content.roadmap} />}
       </header>
 
@@ -593,7 +618,7 @@ export function PublicAstridVision({
               onClick={() => play(index)}>
               <span className="astrid-vision-pillar-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
               <div className="astrid-vision-pillar-stage"><NorthStarMink art={pillar.art} /></div>
-              <h3>{pillar.title}</h3>
+              <h3 data-pillar={pillar.id}><PillarTitle title={pillar.title} /></h3>
               <p>{pillar.descriptor}</p>
               <span className="astrid-vision-pillar-details">
                 <SubjectCounts content={content} subject={{ kind: 'pillar', id: pillar.id }} /> <span className="astrid-vision-card-arrow"><PixelArrow /></span>
@@ -632,7 +657,7 @@ export function PublicAstridVision({
         </div>
       </section>
       </div>
-      {content.roadmap && <VisionRoadmap milestones={content.roadmap} projects={content.projects} />}
+      {content.roadmap && <VisionRoadmap visible={visible} milestones={content.roadmap} projects={content.projects} />}
 
       </>)}
       {content && selectedSubject && (

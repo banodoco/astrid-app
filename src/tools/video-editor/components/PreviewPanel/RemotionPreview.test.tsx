@@ -194,11 +194,29 @@ describe('RemotionPreview', () => {
     expect(player.parentElement).not.toHaveStyle({visibility:'hidden'});
   });
 
+  it('leaves the first picture to the host poster while still reporting decoded frames', async () => {
+    imageReadinessMock.enabled = true;
+    const playerContainerRef = createRef<HTMLDivElement>();
+    render(
+      <RemotionPreview config={makeConfig('host-poster')} onTimeUpdate={vi.fn()}
+        playerContainerRef={playerContainerRef} firstFrameCover="host" />,
+    );
+    expect(screen.queryByTestId('preview-first-frame-cover')).not.toBeInTheDocument();
+    const image = document.querySelector('img[data-media-state]')!;
+    expect(image).toHaveAttribute('data-media-state', 'pending');
+    expect(playerContainerRef.current).not.toHaveAttribute('data-astrid-preview-frame-ready', 'true');
+    await act(async () => { image.dispatchEvent(new Event('load')); });
+    await act(async () => { vi.advanceTimersByTime(20); });
+    expect(playerContainerRef.current).toHaveAttribute('data-astrid-preview-frame-ready', 'true');
+    expect(screen.queryByTestId('preview-first-frame-cover')).not.toBeInTheDocument();
+  });
+
   it('marks an image-only timeline ready after its still decodes and paints', async () => {
     imageReadinessMock.enabled = true;
     const playerContainerRef = createRef<HTMLDivElement>();
     render(<RemotionPreview config={makeConfig('still-only')} onTimeUpdate={vi.fn()} playerContainerRef={playerContainerRef} />);
 
+    expect(screen.getByTestId('preview-first-frame-cover')).toBeInTheDocument();
     const image = document.querySelector('img[data-media-state]');
     expect(image).toHaveAttribute('data-media-state', 'pending');
     expect(playerContainerRef.current).not.toHaveAttribute('data-astrid-preview-frame-ready', 'true');

@@ -22,6 +22,7 @@ import {
   resolveAstridGenerationComposer,
 } from "./astridGenerationCompose";
 import { createBundleBudgetPlugin } from "./bundleBudget";
+import { createPublicEditorPlugin } from "./publicEditor";
 import { createPairedRelayPlugin, resolvePairedRelayConfig } from "./pairedRelay";
 import { createShareMetaPlugin } from "./shareMeta";
 import { createInstallerAssetsPlugin } from "./installerAssets";
@@ -152,6 +153,7 @@ export default defineConfig(() => {
       createLocalUpdateStatusPlugin({ manifestPath: path.resolve(__dirname, "../../public/install-manifest.json") }),
       createLocalUpdatePagePlugin(),
       createExtensionImportMapPlugin(),
+      createPublicEditorPlugin(),
       createPreviewCacheHeadersPlugin(),
       react(),
       createBundleBudgetPlugin(),
@@ -185,6 +187,12 @@ export default defineConfig(() => {
     build: {
       outDir: "dist",
       sourcemap: true,
+      modulePreload: {
+        // The public payload already carries its own inspector and chat.
+        // Vite still wires their CSS and the split entry can load them normally.
+        resolveDependencies: (_file, dependencies, { hostId }) =>
+          hostId.startsWith('assets/PublicAstridMountedEditor-') ? [] : dependencies,
+      },
       rollupOptions: {
         output: {
           manualChunks: manualVendorChunk,

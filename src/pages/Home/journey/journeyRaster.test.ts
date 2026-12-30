@@ -119,7 +119,9 @@ describe('the scrolling sky', () => {
       port.onmessage!({ data });
       const response = port.postMessage.mock.lastCall![0] as RasterResponse;
       expect(response.pixels).toBe(pixels);
-      const changed = tick === 5 ? ['stars'] : PUBLIC_ASTRID_SKY_LAYERS;
+      // Noon and 4pm share an empty stars buffer. All four pixel arrays
+      // must still match a fresh render, including at the first sunset.
+      const changed = tick === 1 ? ['sky', 'far', 'near'] : tick === 5 ? ['stars'] : PUBLIC_ASTRID_SKY_LAYERS;
       expect(port.postMessage).toHaveBeenLastCalledWith({ pixels, changed }, { transfer: [pixels] });
       PUBLIC_ASTRID_SKY_LAYERS.forEach((layer, i) => {
         expect(new Uint8ClampedArray(pixels, i * size, size)).toEqual(

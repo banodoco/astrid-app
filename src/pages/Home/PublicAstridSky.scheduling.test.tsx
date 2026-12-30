@@ -94,6 +94,7 @@ describe('active sky scheduling', () => {
     const geometry = root();
     const view = render(<PublicAstridSky session={owner} geometryRoot={geometry} quietBehind=".reading" />);
     settle();
+    const height = vi.spyOn(view.container.querySelector<HTMLElement>('.astrid-sky')!, 'clientHeight', 'get');
     const raster = vi.spyOn(owner.renderer, 'paint');
     act(() => { owner.setManualHours(2); owner.setManualHours(3); owner.setManualHours(4); });
     expect(frames.size).toBe(1);
@@ -107,8 +108,38 @@ describe('active sky scheduling', () => {
     act(() => window.dispatchEvent(event));
     settle();
     expect(view.container.querySelector('canvas')!.style.transform).not.toBe(before);
+    expect(height).not.toHaveBeenCalled();
     expect(raster).not.toHaveBeenCalled();
     contexts.forEach((context) => { expect(context.putImageData).not.toHaveBeenCalled(); expect(context.createImageData).not.toHaveBeenCalled(); });
+    view.unmount();
+    owner.destroy();
+  });
+
+  it('lets the Home sky finish after the last scroll without holding back the chapter or clock', () => {
+    const owner = session();
+    const view = render(<PublicAstridSky session={owner} geometryOwner="home" />);
+    const raster = vi.spyOn(owner.renderer, 'paint');
+    settle();
+    const last = () => raster.mock.lastCall![0];
+    const start = last().size!;
+    act(() => owner.setJourneyFocus(1));
+    expect(owner.getSnapshot().journeyFocus).toBe(1);
+    for (let i = 0; i < 7; i++) paint();
+    const midway = last().size!;
+    expect(midway).toBeLessThan(start);
+    expect(last().state.hours).toBe(1);
+    settle();
+    const end = last().size!;
+    expect(end).toBeLessThan(midway);
+    expect(last().state.progress).toBe(0.5);
+    act(() => owner.setJourneyFocus(0));
+    paint();
+    paint();
+    expect(frames.size).toBeGreaterThan(0);
+    act(() => owner.setEnvironment({ visible: true, phone: false, reducedMotion: true }));
+    paint();
+    expect(last().size).toBe(start);
+    expect(frames.size).toBe(0);
     view.unmount();
     owner.destroy();
   });

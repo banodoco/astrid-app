@@ -1,52 +1,6 @@
 /* The editor's real chat surface still belongs to the stack. This is the one
    conversation in front of it. Its pin ends at the same edge as the stack,
    so the last scroll lifts both away without creating another viewport. */
-.astrid-resume {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 4px 8px;
-  margin: -7px -6px -7px 0;
-  border: 0;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-  font: 550 13px/1.1 system-ui;
-  letter-spacing: -0.02em;
-  border-radius: 12px;
-}
-@media (max-width: 640px) {
-  /* Leave the right-hand connector a clear route to the first prompt. */
-  .astrid-resume {
-    margin-right: 22%;
-    padding-inline: 4px;
-  }
-}
-.astrid-resume:hover {
-  background: color-mix(in srgb, currentColor 7%, transparent);
-}
-.astrid-resume:focus-visible {
-  outline: 2px solid var(--j-accent);
-  outline-offset: -2px;
-}
-.astrid-resume span {
-  display: grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  background-color: var(--j-orange);
-  color: #251706;
-}
-.astrid-public-site :is(.astrid-resume, .astrid-agent-launcher)[aria-expanded='true'] {
-  pointer-events: none;
-  opacity: 0;
-}
 .j-messenger-track {
   position: absolute;
   inset: 0;
@@ -82,11 +36,6 @@
   width: 100%;
   height: 100%;
 }
-.j-messenger[data-inside-agent] .j-inbox {
-  width: var(--j-cover-size-x);
-  height: var(--j-cover-size-y);
-  translate: var(--j-cover-origin);
-}
 .j-chat-frame {
   position: absolute;
   inset: 0;
@@ -114,7 +63,8 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-rows: var(--chat-head) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--chat-head) minmax(0, 1fr) auto;
   translate: 0 0;
 }
 .j-chat-heading {
@@ -138,6 +88,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 .j-chat-avatar {
+  position: relative;
   height: var(--chat-head);
   width: var(--chat-head);
   flex: none;
@@ -177,8 +128,36 @@
 .j-messenger[data-open='false'] .j-chat-heading :is(strong, svg) {
   visibility: hidden;
 }
-.j-messenger[data-open='false'] .j-thread {
+.j-messenger[data-open='false'] :is(.j-thread, .j-composer) {
   visibility: hidden;
+}
+.j-composer {
+  position: relative;
+  grid-row: 3;
+  margin: 3px var(--chat-side) var(--chat-side);
+  padding: 8px 41px 8px 12px;
+  min-height: calc(1.35em + 16px);
+  border-radius: 18px;
+  font-size: var(--chat-size);
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  color: var(--astrid-ink);
+  background: color-mix(in srgb, currentColor 3%, var(--astrid-panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 19%, transparent);
+  user-select: none;
+  pointer-events: none;
+}
+.j-draft-send {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: calc(1.35em + 8px);
+  aspect-ratio: 1;
+  color: color-mix(in srgb, var(--astrid-ink) 52%, var(--astrid-panel));
+  background: color-mix(in srgb, var(--astrid-ink) 11%, transparent);
+  border-radius: 50%;
 }
 .j-unread {
   position: absolute;
@@ -239,13 +218,13 @@
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: none;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
   mask-image: linear-gradient(transparent var(--chat-trim, 0px), black calc(var(--chat-trim, 0px) + 4px));
   scroll-behavior: auto;
 }
 .j-thread[data-reading-history] {
   mask-image: linear-gradient(transparent, black 8px);
-  overscroll-behavior-y: contain;
 }
 .j-thread::-webkit-scrollbar {
   display: none;
@@ -318,10 +297,20 @@
   border-radius: 50%;
   background: currentColor;
 }
-@media (min-width: 1100px) {
+.j-messenger[data-open='true'] .j-chat-heading {
+  background: color-mix(in oklab, #29241f, #252a40 calc(var(--astrid-dusk-ink, 0) * 100%));
+  color: #fff9f3;
+  box-shadow: inset 0 0 0 1px #fff3;
+}
+.j-messenger[data-open='true'] .j-chat-heading:focus-visible {
+  outline-color: var(--j-orange);
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
   .j-messenger-pin {
-    --chat-right: calc(max(0px, (100% - 1312px) / 2) + var(--j-inset) - 14px);
-    --chat-bottom: var(--j-margin);
+    --j-picture-width: calc(min(100% - 360px, 952px) - 2 * var(--j-inset));
+    --chat-right: calc(max(0px, (100% - 1312px) / 2) + var(--j-inset));
+    --chat-width: clamp(231px, var(--j-picture-width) * 0.322, 310px);
+    --chat-bottom: calc(50svh - var(--j-scene) * 0.533);
     --chat-height: var(--j-envelope);
     --chat-head: 44px;
     --chat-gap: 6px;
@@ -329,20 +318,44 @@
     --chat-return: calc(36px - var(--chat-height));
   }
 
+  [data-journey-scene='extend'] .j-messenger-pin {
+    --chat-bottom: calc(50svh - var(--j-scene) * 0.46);
+    --chat-height: var(--j-envelope);
+    --chat-return: 0px;
+  }
+  /* Follow the editor's right edge even on wide monitors. The launcher
+     stays on its corner when the full conversation is tucked away. */
+  [data-journey]:is([data-journey-scene='generate'], [data-journey-scene='edit']) .j-messenger-pin {
+    --chat-width: min(clamp(250px, 42vw - 212px, 390px), var(--j-picture-width) * 0.41);
+    --chat-right: max((100% - 100vw) / 2 + 14px, max(0px, (100% - 1312px) / 2) + var(--j-inset) - 40px);
+    --chat-height: calc(var(--j-scene) * var(--j-scene-chat));
+    --chat-bottom: calc(50svh - var(--j-scene) * var(--j-group-height) / 2);
+    --chat-return-x: -32px;
+    --chat-return: calc(12px - var(--j-fold-shift));
+    --chat-size: clamp(13px, 1.1vw, 15px);
+    --chat-gap: 7px;
+    --chat-in: 7px 12px;
+  }
+  @media (prefers-reduced-motion: no-preference) and (height >= 520px) {
+    .astrid-public-site:is(
+        [data-journey-scene='extend'],
+        [data-journey-scene='generate'],
+        [data-journey-scene='edit']
+      )
+      .j-messenger[data-visible='true'] {
+      transition:
+        bottom 700ms var(--j-ease),
+        right 480ms var(--j-ease),
+        width 480ms var(--j-ease),
+        height 480ms var(--j-ease);
+    }
+  }
+
   /* Keep the button on the corner even when the picture is centred on
      a wide monitor. The open panel wraps down around the same corner. */
   .j-messenger[data-visible='true'][data-open='false'] .j-inbox {
-    translate: -14px var(--chat-return);
+    translate: var(--chat-return-x, -14px) var(--chat-return);
   }
-  .j-messenger[data-open='true'] .j-chat-heading {
-    background: color-mix(in oklab, #29241f, #252a40 calc(var(--astrid-dusk-ink, 0) * 100%));
-    color: #fff9f3;
-    box-shadow: inset 0 0 0 1px #fff3;
-  }
-  .j-messenger[data-open='true'] .j-chat-heading:focus-visible {
-    outline-color: var(--j-orange);
-  }
-
   @media (height < 777px) {
     .j-messenger-pin {
       --chat-side: 10px;
@@ -364,21 +377,45 @@
     }
   }
 }
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)), (height < 520px) {
+  /* The whole surface owns a gesture, even before there is enough history
+     to scroll. Leave pinch zoom available over both the heading and log. */
+  .j-messenger[data-open='true'] .j-chat-frame {
+    overscroll-behavior-y: contain;
+  }
+  .j-messenger[data-open='true'] .j-chat-heading {
+    touch-action: pinch-zoom;
+  }
+  .j-thread {
+    touch-action: pan-y pinch-zoom;
+    mask-image: linear-gradient(transparent, black 8px);
+  }
+  .j-thread-roll {
+    display: grid;
+    min-height: 100%;
+  }
+  .j-thread-flow {
+    padding-block: var(--chat-side);
+  }
+  .j-thread .j-exchange {
+    margin-bottom: 0;
+  }
+}
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .j-messenger-pin {
     --chat-dot: 48px;
     --chat-width: min(366px, var(--j-width) - 2 * var(--j-gutter) - 8px);
     --chat-height: min(
-      clamp(272px, 43dvh, 442px),
+      clamp(300px, 50svh, 520px),
       var(--j-window) - var(--chat-bottom) - var(--j-opening) - 8px
     );
-    --chat-bottom: calc(var(--j-foot) + clamp(12px, 1.75dvh, 20px));
+    --chat-bottom: calc(var(--j-foot) + var(--j-toolbar-gap) + clamp(12px, 1.75svh, 20px));
     --chat-right: calc((100% - var(--j-width)) / 2 + var(--j-gutter) + 5px);
     --chat-head: 48px;
     --chat-side: 14px;
     --chat-in: 8px 13px;
     --chat-gap: 9px;
-    --chat-size: clamp(14px, 3.7vw, 16px);
+    --chat-size: clamp(14px, 4vw, 16px);
     --chat-radius: 22px;
   }
   .j-chat-heading {
@@ -390,7 +427,25 @@
     scroll-margin-bottom: max(0px, var(--chat-bottom) - 4px);
   }
   .j-messenger {
-    filter: drop-shadow(0 2px 3px #21160f24) drop-shadow(0 9px 18px #21160f21);
+    filter: drop-shadow(0 2px 4px #21160f33) drop-shadow(0 10px 20px #21160f40);
+  }
+  /* Draw one continuous rim over both the opaque header and the log. */
+  .j-messenger[data-open='true'] .j-chat-frame::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--astrid-ink) 35%, transparent);
+    pointer-events: none;
+  }
+  .j-messenger[data-open='true'] .j-chat-avatar img {
+    width: 70%;
+    height: 70%;
+    border-radius: 50%;
+    background: #fff9f3;
+  }
+  .j-messenger[data-open='true'] .j-chat-heading strong {
+    margin-left: 0;
   }
   .j-thread-flow {
     line-height: 1.33;
@@ -413,7 +468,7 @@
   }
   @media (max-height: 565px) {
     .j-messenger-pin {
-      --chat-bottom: calc(var(--j-foot) + 9px);
+      --chat-bottom: calc(var(--j-foot) + var(--j-toolbar-gap) + 9px);
     }
   }
   /* Rest on the rim of a wide, shallow example. Keep the end of the
@@ -432,6 +487,37 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* The profile stays on the same side of the button throughout a turn.
+     Let the dots carry the typing cue, clear of both the count and rim. */
+  .j-chat-avatar .j-pulse {
+    position: absolute;
+    top: 19%;
+    right: 24%;
+    margin: 0;
+    gap: 2px;
+    color: var(--j-receipt);
+    pointer-events: none;
+  }
+  /* A single, still glance acknowledges a completed reply. Keep the
+     feet grounded and the entire launcher in place throughout. */
+  .j-chat-avatar[data-received] img {
+    animation: j-glance 840ms step-end;
+  }
+  .j-inbox[data-paused] .j-chat-avatar :is(img, i) {
+    animation-play-state: paused;
+  }
+  @keyframes j-glance {
+    from {
+      content: url(/astrid-mink-front.png);
+      /* Both sprites use a 128px cell. Align the front pose to the
+         profile's centre and bottom edge, independent of chat size. */
+      translate: -1.5625% .78125%;
+    }
+    to {
+      content: normal;
+      translate: 0;
+    }
+  }
   .j-messenger {
     transition: visibility 0s;
   }
@@ -440,6 +526,43 @@
   }
   .j-messenger[data-visible='false'] .j-inbox {
     translate: var(--j-launch, 0 0);
+  }
+  /* Carry the editor's last geometry through the fold. On the way home
+     the chat and its launcher have different containing blocks. */
+  .astrid-public-site[data-journey='1'][data-audience='app'] .j-messenger[data-visible='false'] {
+    transition:
+      visibility 0s var(--j-launch-handoff, 0s),
+      bottom 560ms var(--j-ease),
+      right 560ms var(--j-ease),
+      width 560ms var(--j-ease),
+      height 560ms var(--j-ease);
+    .j-inbox {
+      transition: translate 560ms var(--j-ease);
+    }
+    .j-chat-frame,
+    .j-chat-dock {
+      transition-duration: 560ms;
+    }
+    .j-unread {
+      min-width: 18px;
+      height: 18px;
+      bottom: calc(var(--chat-dot) - 15px);
+      right: -4px;
+      background: #ed6b23;
+      box-shadow: none;
+      font-size: 10px;
+      line-height: 1;
+      transition: height 280ms ease, min-width 280ms ease, right 280ms ease, bottom 280ms ease;
+    }
+    .j-chat-avatar img {
+      scale: 1.1875;
+    }
+    @media (width <= 640px) {
+      --chat-dot: 42px;
+      .j-chat-avatar img {
+        scale: 1.357;
+      }
+    }
   }
   .j-inbox {
     translate: 0 0;
@@ -471,14 +594,49 @@
   .j-chat-heading:hover svg {
     translate: 0 2px;
   }
-  .j-messenger[data-open='false'] .j-thread {
+  .j-messenger[data-open='false'] :is(.j-thread, .j-composer) {
     transition: visibility 0s 370ms;
+  }
+  @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+    /* Let the shrinking frame crop the still-visible conversation. The
+       Agent entrance below otherwise hides the log on the first frame. */
+    .astrid-public-site[data-audience='app'] .j-messenger,
+    .astrid-public-site .j-messenger[data-visible='true'] {
+      &[data-open='false'] {
+        --chat-rim-delay: 180ms;
+        .j-thread {
+          transition: visibility 0s 370ms;
+        }
+        .j-chat-heading :is(strong, svg) {
+          transition: visibility 0s 190ms;
+        }
+      }
+      .j-chat-heading {
+        transition:
+          width 380ms var(--j-ease),
+          height 380ms var(--j-ease),
+          background-color 140ms ease var(--chat-rim-delay, 0ms),
+          color 140ms ease var(--chat-rim-delay, 0ms);
+      }
+      .j-chat-avatar {
+        transition:
+          width 380ms var(--j-ease),
+          height 380ms var(--j-ease),
+          background-color 140ms ease var(--chat-rim-delay, 0ms);
+      }
+    }
   }
   .j-messenger .j-bubble {
     animation: j-reply-in 300ms var(--j-rise) backwards;
   }
+  .j-reply-words > span {
+    animation: j-write 145ms ease-out backwards;
+  }
   .j-messenger .j-pulse i {
     animation: j-typing-dot 960ms ease-in-out infinite;
+  }
+  .j-messenger[data-open='false'] .j-thread .j-pulse i {
+    animation-play-state: paused;
   }
   .j-pulse i:nth-child(2) {
     animation-delay: 130ms;
@@ -487,11 +645,16 @@
     animation-delay: 260ms;
   }
 }
+@keyframes j-write {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes j-reply-in {
   from {
     translate: 0 10px;
     scale: 0.84 0.88;
-    clip-path: inset(0 75% 0 0 round 14px);
+    clip-path: inset(0 100% 0 0 round 14px);
   }
   to {
     translate: 0 0;
@@ -510,9 +673,9 @@
   }
 }
 
-/* Agent starts with the conversation already open. Its title travels as a
-   single bar while the messages and plate underneath it part company. */
-@media (prefers-reduced-motion: no-preference) {
+/* Above the phone breakpoint the title travels as a single bar while
+   the messages and plate underneath it part company. */
+@media (width > 640px) and (prefers-reduced-motion: no-preference) {
   .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-chat-frame {
     clip-path: inset(0 0 calc(100% - var(--chat-head)) 0 round var(--chat-radius));
   }
@@ -530,31 +693,61 @@
     visibility: inherit;
   }
   .astrid-public-site[data-audience='agent'] .j-messenger .j-thread {
-    transition: clip-path 285ms var(--j-rise) 190ms;
+    /* Reveal the same exchange as the opening card finishes folding (16% of 760ms). */
+    transition: clip-path 285ms var(--j-rise) 122ms;
     clip-path: inset(0);
   }
   .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-thread {
     clip-path: inset(0 0 100% 0);
     transition: clip-path 185ms ease;
   }
-  .astrid-public-site[data-audience='agent'][data-journey='2'][data-journey-from='1'][data-journey-settled='false']
+  .astrid-public-site[data-audience='agent']:not(
+      [data-journey='1']
+    )[data-journey-from='1'][data-journey-settled='false']
     .astrid-editor-stage
     .astrid-surface.astrid-chat-surface {
     animation: j-recede 760ms linear both !important;
   }
   @keyframes j-recede {
+    /* Gather the transcript upward into its departing title bar. Clear
+       the old bubbles before the moving window opens over the timeline. */
+    0%,
+    16% {
+      z-index: 25;
+    }
     0% {
       clip-path: inset(11% 0 0 round 14px);
     }
-    12% {
-      clip-path: inset(24% 0 0 round 14px);
+    16% {
+      clip-path: inset(11% 0 89% round 14px);
     }
-    31%,
+    45%,
     83% {
       clip-path: inset(100% 0 0 round 14px);
     }
     100% {
       clip-path: inset(0 round 14px);
+    }
+  }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey-fold][data-audience='agent'] {
+    .j-messenger[data-visible='false'] .j-inbox {
+      opacity: 0;
+      transition:
+        translate 365ms var(--j-ease),
+        opacity 55ms ease var(--j-return-wait, 0ms);
+    }
+    &:not([data-journey='1'])[data-journey-from='1'][data-journey-settled='false'] .j-messenger {
+      .j-inbox {
+        transition:
+          translate 295ms cubic-bezier(0.18, 0.46, 0.24, 1) var(--j-pickup),
+          opacity 48ms ease var(--j-pickup);
+      }
+      /* A sent prompt opens the same bubble after it arrives. */
+      &[data-open='true'] :is(.j-chat-dock, .j-chat-frame) {
+        transition-delay: var(--j-fold-time);
+      }
     }
   }
 }

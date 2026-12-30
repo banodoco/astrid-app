@@ -91,7 +91,7 @@
 .astrid-public-site[data-journey] .astrid-showcase {
   position: relative;
 }
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-public-site[data-journey] .astrid-hero-copy {
     transition:
       opacity 350ms ease 200ms,
@@ -148,28 +148,18 @@
     var(--j-floor-shadow, 0 23px 34px #1c0c0066);
 }
 /* At dusk a long shadow can darken the caption below the last track. */
-.astrid-public-site[data-journey='4'][data-theme='light'] .astrid-timeline-surface {
+.astrid-public-site[data-journey-scene='edit'][data-theme='light'] .astrid-timeline-surface {
   --j-floor-shadow: 0 15px 26px -8px #1c0c0050;
 }
 /* The stack stays live. Release the extra layers once Generate or Edit settles. */
-@media (prefers-reduced-motion: no-preference) and (min-width: 1100px) {
-  .astrid-public-site[data-journey='2'] .astrid-surface,
-  .astrid-public-site:is([data-journey='3'], [data-journey='4'])[data-journey-settled='false']
+@media (prefers-reduced-motion: no-preference) and (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+  .astrid-public-site[data-journey-scene='extend'] .astrid-surface,
+  .astrid-public-site:is(
+      [data-journey-scene='generate'],
+      [data-journey-scene='edit']
+    )[data-journey-settled='false']
     .astrid-surface {
     will-change: transform, opacity;
-  }
-
-  /* In the desktop stack the film already fits inside its own player.
-     Keep the panel's rounded border, but avoid clipping the tilted film
-     twice more. The fallback picture still needs the outer corners. */
-  .astrid-public-site[data-journey]:not([data-journey='1'])
-    .astrid-editor-stage[data-astrid-media-ready='true']
-    .astrid-player-surface {
-    contain: layout style;
-    overflow: visible;
-    & > div {
-      overflow: visible;
-    }
   }
 }
 /* A film strip always passes in front of the upper plates. Once
@@ -177,13 +167,14 @@
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface.astrid-timeline-surface {
   z-index: 24;
 }
-.astrid-public-site:is([data-journey='3'], [data-journey='4'], [data-journey='5'])
+.astrid-public-site:is([data-journey-scene='generate'], [data-journey-scene='edit'])
   .astrid-surface:not(.astrid-timeline-surface) {
   visibility: hidden !important;
   transition:
     transform 1080ms var(--j-ease) var(--j-fold-delay, 20ms),
     scale 840ms var(--j-ease),
-    visibility 0s linear 1170ms !important;
+    visibility 0s linear 1170ms,
+    translate 1080ms var(--j-ease) var(--j-fold-delay, 20ms) !important;
 }
 .astrid-public-site[data-journey] .astrid-player-surface {
   --j-fold-delay: 65ms;
@@ -194,10 +185,11 @@
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-surface[data-journey-origin] {
   transition: none !important;
 }
-@media (max-width: 640px) {
-  .astrid-public-site[data-journey='2'][data-journey-step='0'] .astrid-surface.astrid-inspector-surface {
-    outline: 3px solid var(--j-orange);
-  }
+/* Fit only the returning strip's transform. Cancelling all transitions
+   here would drop it behind the preview and blur it on the first frame. */
+.astrid-public-site[data-journey='1'] .astrid-surface[data-journey-origin] {
+  --j-strip-reset: 0s;
+  transform: var(--j-pose) !important;
 }
 /* Chapter text and controls */
 .j-story,
@@ -217,30 +209,11 @@
     --j-horizon: color-mix(in oklab, #b19aac, #58527c calc(var(--astrid-dusk-ink-page) * 100%));
     --j-afterglow: color-mix(in oklab, #f0c7b4, #302b54 calc(var(--astrid-dusk-ink-page) * 100%));
   }
-  .astrid-public-site[data-journey][data-twilight] {
-    --j-direction: 0.5;
-    --j-duration: 290ms;
-    --j-swing: --j-phase var(--j-duration) ease-out;
-  }
   .astrid-public-site[data-journey],
   .astrid-public-site[data-journey] .astrid-landing-grid:before,
   .astrid-public-site[data-journey] .astrid-timeline-surface .timeline-scroll,
   .astrid-public-site[data-journey] .astrid-sky,
-  .astrid-public-site[data-journey]
-    :is(
-      .j-eyebrow,
-      .j-label,
-      .j-finale a,
-      .j-tabs,
-      .j-history,
-      .j-window,
-      .j-readouts > div,
-      .j-rhythm,
-      .j-lakes,
-      .j-code,
-      .j-agent,
-      .j-runtime
-    ) {
+  .astrid-public-site[data-journey] :is(.j-eyebrow, .j-finale-actions a, .j-rhythm, .j-lakes, .j-agent, .j-runtime) {
     --j-phase: var(--j-direction);
     --j-night: var(--astrid-dusk-ink-page);
     --j-twilight: min(1, 2 * max(var(--j-phase) - var(--j-night), var(--j-night) - var(--j-phase)));
@@ -275,22 +248,10 @@
     color: var(--j-ink);
     background-color: var(--j-paper);
   }
-  .astrid-public-site[data-journey]:not([data-journey='1'])
-    :is(.j-eyebrow, .j-label[data-lit='true'], .j-finale a) {
+  .astrid-public-site[data-journey]:not([data-journey='1']) :is(.j-eyebrow, .j-finale-actions a:not(.j-finale-demo)) {
     color: color-mix(in oklab, var(--j-accent), var(--j-bold) calc(var(--j-twilight) * 100%));
   }
-  .astrid-public-site[data-journey]:not([data-journey='1'])
-    :is(
-      .j-tabs,
-      .j-history,
-      .j-window,
-      .j-readouts > div,
-      .j-rhythm,
-      .j-lakes,
-      .j-code,
-      .j-agent,
-      .j-runtime
-    ) {
+  .astrid-public-site[data-journey]:not([data-journey='1']) :is(.j-rhythm, .j-lakes, .j-agent, .j-runtime) {
     background-color: color-mix(
       in oklab,
       var(--j-card),
@@ -331,13 +292,10 @@
   pointer-events: auto;
 }
 .j-eyebrow,
-.j-label,
 .j-caption,
 .j-shot span,
-.j-stamp,
 .j-stage small,
-.j-stage code,
-.j-readouts code {
+.j-stage code {
   font: 400 12px/1.5 var(--j-mono);
 }
 .j-eyebrow {
@@ -365,36 +323,8 @@
   margin: 20px 0 0;
   text-wrap: pretty;
 }
-.j-tabs {
-  display: flex;
-  align-items: center;
-  font-size: 13px;
-}
-.j-tabs {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  background: var(--j-card);
-  border: var(--j-edge);
-  border-radius: 24px;
-  padding: 3px;
-  color: var(--astrid-ink);
-  margin-bottom: 14px;
-}
-.j-tabs::before {
-  content: '';
-  position: absolute;
-  inset: 3px auto 3px 3px;
-  width: calc((100% - 6px) / 3);
-  transform: translateX(calc(var(--chosen) * 100%));
-  background: var(--j-orange);
-  border-radius: 22px;
-}
 .j-copy button,
-.j-stage strong,
-.j-readouts strong,
-.j-stamp,
-.j-route span {
+.j-stage strong {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -409,41 +339,17 @@
   cursor: pointer;
   padding: 0 8px;
 }
-.j-tabs button {
-  position: relative;
-  min-height: 38px;
-  border-radius: 22px;
-  font-size: 12px;
-  padding: 0 5px;
-}
-.j-tabs button[aria-selected='true'] {
-  color: #24190e;
-}
-.j-tabs button[aria-selected='false']:hover {
-  background: color-mix(in srgb, currentColor 7%, transparent);
-}
 .j-copy button:focus-visible,
+.j-discover:focus-visible,
 .j-finale a:focus-visible {
   outline: 3px solid #ff7a2e;
   outline-offset: 3px;
   box-shadow: 0 0 0 7px #22180b;
 }
-.j-history p {
-  margin: 0;
-}
 .j-agent img {
   width: 22px;
   height: 22px;
   image-rendering: pixelated;
-}
-.j-stamp {
-  display: inline-flex;
-  border: 1px solid currentColor;
-  border-radius: 5px;
-  color: var(--astrid-accent);
-  padding: 3px 7px;
-  margin-top: 8px;
-  font-size: 11px;
 }
 .j-home-link {
   position: absolute;
@@ -467,7 +373,7 @@
   color: var(--astrid-ink);
   margin: 8px 0;
 }
-@media (width < 1100px) {
+@media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   /* Bring the first heading into reading position with the pull-apart, so even
    a small wheel gesture has a subject beside the editor. */
   .j-chapter:first-of-type .j-copy {
@@ -485,26 +391,50 @@
 }
 .j-discover {
   position: absolute;
-  bottom: 8px;
   left: 50%;
   translate: -50% 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  font: 12px var(--j-mono);
-  color: var(--j-ink);
-  padding: 14px 18px;
+  justify-content: center;
+  gap: 9px;
+  padding-inline: 14px;
+  min-height: 44px;
+  font: 13px/1.35 var(--j-mono);
+  white-space: nowrap;
   text-decoration: none;
+  color: var(--j-ink);
+  border-radius: 12px;
 }
-.j-discover span {
-  font:
-    18px Georgia,
-    serif;
+.j-discover svg {
+  width: 19px;
+  height: 23px;
   color: var(--j-accent);
-  transition: translate 0.24s;
 }
-.j-discover:hover span {
-  translate: 0 3px;
+.j-discover:is(:hover, :focus-visible) {
+  color: var(--j-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Carry a glint down the two pixels into the arrow. The type and
+     hit area stay still, and the cue rests after the cards have landed. */
+  @keyframes j-glint {
+    40% { fill: #ff9a48; opacity: 1; transform: translateY(1px); }
+  }
+  @keyframes j-invite {
+    40% { transform: translateY(3px); }
+  }
+  .j-discover rect {
+    animation: j-glint 440ms ease-in-out 2.2s;
+  }
+  .j-discover rect + rect {
+    animation-delay: 2.34s;
+  }
+  .j-discover svg {
+    animation: j-invite 660ms ease-in-out 2.48s;
+    transition: translate 240ms var(--j-rise);
+  }
+  .j-discover:is(:hover, :focus-visible) svg {
+    translate: 0 3px;
+  }
 }
 /* Vision */
 .j-finale {
@@ -512,57 +442,128 @@
      the editor's height changes, carrying a paused cut to the end. */
   overflow-anchor: none;
   min-height: 100vh;
-  min-height: 100svh;
+  /* The entire last sheet must be able to leave the screen, even after
+     the browser toolbar retracts and the visible viewport grows. */
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   text-align: center;
   padding: 40px 0 170px;
 }
 .j-finale h2 {
-  font-size: clamp(64px, min(6.6vw, 10svh), 94px);
-  max-width: 19ch;
+  font-size: clamp(64px, min(7vw, 11svh), 104px);
+  max-width: 17ch;
   margin: auto;
 }
-.j-finale p {
-  max-width: 54ch;
-  margin: 28px auto 18px;
+.j-finale h2 em {
+  display: block;
 }
-.j-finale a {
-  font-size: 18px;
+.j-finale p {
+  max-width: 52ch;
+  margin: 28px auto;
+  text-wrap: balance;
+}
+.j-finale-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 14px;
+}
+.j-finale .j-finale-actions a {
   color: var(--j-accent);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   min-height: 48px;
-  text-decoration: underline;
-  text-underline-offset: 5px;
+  text-decoration: none;
+  justify-content: space-between;
+  text-shadow: none;
+  border-radius: 12px;
+  padding: 12px 18px;
+  gap: 18px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.astrid-public-site[data-journey] .j-finale a.j-finale-demo {
+  background-color: var(--j-orange);
+  color: #24190e;
+  box-shadow:
+    inset 0 1px #fff6,
+    inset 0 -3px #8c2c0038;
+}
+@media (width > 640px) {
+  .j-finale-actions a {
+    min-width: 268px;
+  }
+  .astrid-public-site[data-journey] .j-finale .j-finale-actions a:not(.j-finale-demo) {
+    background: color-mix(in srgb, var(--astrid-panel) 65%, transparent);
+    color: var(--j-ink);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 21%, transparent);
+    &:is(:hover, :focus-visible) {
+      background: var(--astrid-panel);
+    }
+  }
+}
+@media (width <= 640px) {
+  .j-finale .j-finale-actions a:not(.j-finale-demo) {
+    padding: 0;
+    gap: 10px;
+    font-weight: 400;
+    font-size: 18px;
+    text-shadow: 0 0 12px var(--astrid-paper);
+  }
+  .j-finale-actions a span {
+    text-decoration: underline;
+    text-decoration-skip-ink: none;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 5px;
+  }
+}
+@media (width < 540px) {
+  .j-finale-actions {
+    flex-direction: column;
+    gap: 10px;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .j-finale a span {
+  .j-finale-actions a svg {
     transition: translate 160ms var(--j-rise);
   }
-  .j-finale a:focus-visible span {
+  .j-finale-actions a:focus-visible svg {
     translate: 6px 0;
   }
   @media (hover: hover) {
-    .j-finale a:hover span {
+    .j-finale-actions a:hover svg {
       translate: 6px 0;
     }
   }
-  .j-finale a:active span {
+  .j-finale-actions a:active svg {
     translate: 4px 0;
     transition-duration: 70ms;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .j-finale a:active {
+  .j-finale a:active span {
     text-decoration-thickness: 2px;
   }
+}
+.astrid-public-site[data-journey] .j-finale a.j-finale-demo:active {
+  background-color: #f39456;
+  box-shadow: inset 0 2px #8c2c0038;
+}
+.j-finale-social {
+  position: absolute;
+  justify-self: center;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(6px, 5svh - 12px, 44px));
+}
+.j-finale-social a {
+  width: 44px;
+  height: 44px;
 }
 .j-lookup {
   position: absolute;
   bottom: env(safe-area-inset-bottom, 0px);
-  left: 72%;
+  left: min(100% - 33px, max(72%, 50% + 108px));
   translate: -50% 0;
   width: 94px;
   height: 154px;
@@ -572,6 +573,31 @@
 .j-finale[data-peak] .j-lookup {
   background-position: 100% 0;
 }
+/* The star the minks reach for in Vision's community illustration.
+   Keep it in the sprite's coordinate system as the page resizes. */
+.j-finale .j-star {
+  position: absolute;
+  width: 27%;
+  aspect-ratio: 1;
+  right: 108%;
+  bottom: 114%;
+  background: url(/astrid-north-star-community-star.png) center / contain no-repeat;
+  pointer-events: none;
+  opacity: 0;
+  translate: 0 250%;
+  transform: translateX(110%) scale(0.25);
+}
+@media (height < 580px) {
+  .j-finale .j-star {
+    /* Stay below the demo button when the actions fill the available space. */
+    bottom: 88%;
+  }
+}
+.j-finale[data-peak] .j-star {
+  opacity: 1;
+  translate: none;
+  transform: none;
+}
 @media (prefers-reduced-motion: no-preference) {
   /* Give the feet time to land before lifting both paws. A transition
      keeps the final pose when Home comes back into view from /vision. */
@@ -580,6 +606,20 @@
   }
   [data-journey-paused='false'] .j-finale[data-peak] .j-lookup {
     transition-delay: 235ms;
+  }
+  /* The star leaves the paws vertically, then drifts out to meet the
+     gaze. A turn back down can catch it anywhere along the same arc. */
+  [data-journey-paused='false'] .j-finale .j-star {
+    transition:
+      opacity 100ms steps(3) 190ms,
+      translate 290ms ease-in,
+      transform 270ms ease-out;
+  }
+  [data-journey-paused='false'] .j-finale[data-peak] .j-star {
+    transition:
+      opacity 180ms steps(3) 235ms,
+      translate 610ms var(--j-rise) 235ms,
+      transform 720ms cubic-bezier(0.36, 0.06, 0.18, 1) 235ms;
   }
   /* Close the eye on the final 47 × 77 pose for one beat. */
   [data-journey-paused='false'] .j-finale[data-peak] .j-lookup::after {
@@ -594,8 +634,8 @@
     animation: j-wink 140ms steps(1) 1.34s;
   }
 }
-/* When the browser cannot decode the hero, keep its real readiness signal
-   false. The chapters can still show the live timeline with a still preview. */
+/* Keep the live editor and playback controls available even when a phone
+   waits for a tap before decoding. Cover only the unpainted player. */
 .astrid-public-site[data-journey]:not([data-journey='1']) .astrid-editor-load-failure {
   display: none;
 }
@@ -604,21 +644,32 @@
   .astrid-editor-tilt {
   opacity: 1;
 }
-[data-journey='2'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface::after {
+/* The mark sits on the monitor's bezel layer. It never changes the
+   poster's dimensions or blocks playback while the film buffers. */
+.astrid-player-surface > [data-astrid-mink-circle] {
+  position: absolute;
+  top: 7%;
+  right: 5%;
+  z-index: 21;
+  width: clamp(30px, 9%, 52px);
+  height: auto;
+  pointer-events: none;
+}
+/* The preview has already painted. Safari may wait for Play before
+   its native video advances past metadata. Retire the loader now. */
+.astrid-editor-stage[data-revealed='true']
+  .astrid-player-surface:has([data-astrid-preview-frame-ready='true']) > [data-astrid-mink-circle] {
+  display: none;
+}
+/* Extend has its own lake poster and Amber orbit. Neither depends on the
+   opening film decoding, so keep its fallback inside the hero player. */
+[data-journey='1'] .astrid-editor-stage[data-astrid-media-ready='false'] .astrid-player-surface > div::after,
+[data-journey='1'] .astrid-player-surface > div:not([data-astrid-advanced])::after {
   content: '';
   position: absolute;
   inset: 0;
   z-index: 20;
-  background: #fff9ef url('../light-study-assets/first-light-thumb.webp') center / cover;
-}
-.astrid-editor-load-failure[data-load-state='delayed'] .astrid-editor-load-failure-card {
-  background: var(--astrid-panel);
-  color: var(--astrid-ink);
-  padding: 16px;
-  gap: 8px;
-}
-.astrid-editor-load-failure[data-load-state='delayed'] a {
-  color: inherit;
-  text-underline-offset: 4px;
-  padding: 8px;
+  pointer-events: none;
+  /* Match the live composition, including the letterbox in Agent view. */
+  background: var(--astrid-preview-poster) center / contain no-repeat;
 }

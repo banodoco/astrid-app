@@ -19,6 +19,78 @@ async function holdLivingPlanet(page: Page) {
 test.beforeEach(async ({ page }) => { await holdLivingPlanet(page); });
 test.afterEach(() => { releaseLivingPlanet?.(); releaseLivingPlanet = undefined; });
 
+test.describe('desktop Vision', () => {
+  test.use({ hasTouch: false, isMobile: false });
+
+  test('the loading grid and manifesto hold the settled planet frame on a cold desktop visit', async ({ page }) => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/*living-planet-poster*.png*', async route => {
+      await pending;
+      await route.continue();
+    });
+    const data = roadmapVisionFixture();
+    data.vision.title = 'A tool to unlock the artistic potential of the open-source AI community';
+    data.vision.introMarkdown = 'Astrid aims to help individuals and the community as a whole pursue artistic work beyond what they thought possible.';
+    await page.route('**/vision.json*', async route => {
+      await pending;
+      await route.fulfill({ json: data });
+    });
+    await page.setViewportSize({ width: 1728, height: 975 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const measure = () => page.evaluate(() => [
+      '.planet-stage', '.planet-denoise canvas', '.astrid-vision-hero-copy', '#astrid-vision-title',
+    ].map(selector => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    }));
+    const poster = page.locator('.planet-denoise');
+    try {
+      await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+      await expect(poster).toHaveAttribute('data-painted');
+      await expect(poster).not.toHaveAttribute('data-armed');
+      await page.evaluate(() => document.fonts.ready);
+      const loading = await measure();
+      expect(loading[0]).toEqual(loading[1]);
+      release();
+      await expect(poster).toHaveAttribute('data-armed');
+      await expect(page.locator('.astrid-vision-section-head').first()).toBeAttached();
+      expect(await measure()).toEqual(loading);
+    } finally {
+      release();
+    }
+  });
+
+  test('the island fills the hero beside the copy with and without laptop browser chrome', async ({ page }) => {
+    await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1728, height: 975 });
+    await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+    const stage = page.locator('.planet-stage');
+    await expect(stage.locator('.planet-denoise[data-painted]')).toBeVisible();
+    for (const height of [975, 1117]) {
+      await page.setViewportSize({ width: 1728, height });
+      const island = await stage.evaluate(node => {
+        // The transparent 1800 × 1600 film includes a separate balloon above the island.
+        const frame = node.getBoundingClientRect();
+        const scale = frame.width / 1800;
+        const copy = document.querySelector('.astrid-vision-hero-copy')!.getBoundingClientRect();
+        return {
+          width: (1468 - 353) * scale,
+          center: frame.left + (1468 + 353) / 2 * scale,
+          gap: frame.left + 353 * scale - copy.right,
+          bottom: frame.top + 1397 * scale,
+        };
+      });
+      expect(island.width).toBeGreaterThan(1050);
+      expect(island.width).toBeLessThan(1070);
+      expect(Math.abs(island.center - 1135)).toBeLessThan(3);
+      expect(island.gap).toBeGreaterThan(27);
+      expect(island.bottom).toBeLessThan(height);
+    }
+  });
+});
+
 test('mobile Vision stays readable when scroll reveals never arrive', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -44,35 +116,155 @@ test('mobile Vision stays readable when scroll reveals never arrive', async ({ p
     .map(node => node.textContent?.slice(0, 40)))).toEqual([]);
 });
 
-test('the mobile globe starts only on request and can return to the still', async ({ page }) => {
+const mobileGlobe = '.astrid-vision-planet[data-live] canvas.planet-mobile';
+
+async function visitGlobe(page: Page, reducedMotion: 'reduce' | 'no-preference') {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion });
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.astrid-vision-planet')).toBeInViewport({ ratio: 0.99 });
+}
+
+// The poster can look convincing even if the engine never drew. Sample real
+// WebGL output after the poster has gone, including after scrolling back.
+async function expectGlobePixels(page: Page) {
+  await expect(page.locator(mobileGlobe)).toBeVisible({ timeout: 12_000 });
+  await expect(page.locator('.planet-denoise')).toHaveCount(0);
+  await expect.poll(() => page.locator(mobileGlobe).evaluate((node: HTMLCanvasElement) => {
+    const gl = node.getContext('webgl2');
+    if (!gl || gl.isContextLost()) return false;
+    const pixel = new Uint8Array(4);
+    gl.readPixels(Math.floor(node.width / 2), Math.floor(node.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return pixel[3] === 255 && pixel[0] + pixel[1] + pixel[2] > 0;
+  })).toBe(true);
+}
+
+test('the mobile globe stays in place from the Home transition through the first local-time draw', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.setFixedTime(await page.evaluate(() => new Date(2026, 6, 14, 0, 5).getTime()));
   await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  // Hold the geometry to observe the frame that a slow connection exposes.
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/mobile-planet(?:-[\w-]+)?\.bin(?:\?.*)?$/, async route => {
+    await gate;
+    await route.continue();
+  });
+  const stage = page.locator('.astrid-vision-planet .planet-stage');
+  const initial = await (async () => {
+    try {
+      await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
+      await page.locator('.astrid-beta').first().tap();
+      await expect(stage.locator('.planet-denoise[data-preview] canvas')).toBeVisible();
+      await expect(stage.locator('.planet-denoise img')).toHaveCount(0);
+      return await stage.boundingBox();
+    } finally { release(); }
+  })();
+  await expectGlobePixels(page);
+  await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:05');
+  expect(await stage.boundingBox()).toEqual(initial);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+async function swipeGlobe(page: Page, y: number, path: number[][]) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 265, y }] });
+  for (const [dx, dy] of path) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 265 - dx, y: y - dy }] });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+test('the mobile globe draws in 3D on arrival and keeps the selected hour across rotation', async ({ page, browserName }) => {
+  await visitGlobe(page, 'no-preference');
+  await expectGlobePixels(page);
+  await expect(page.locator('.planet-explore')).toHaveCount(0);
+  const position = await page.evaluate(() => {
+    const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const planet = rect('.astrid-vision-planet');
+    const copy = rect('.astrid-vision-hero-copy');
+    return { top: planet.top, gap: copy.top - planet.bottom, visible: copy.top < innerHeight };
+  });
+  expect(position.top).toBeGreaterThanOrEqual(0);
+  expect(position.gap).toBeGreaterThan(0);
+  expect(position.visible).toBe(true);
+  await expect(page.locator('.astrid-vision-planet iframe')).toHaveCount(0);
+  const scene = page.locator(mobileGlobe);
+  const before = await scene.getAttribute('aria-valuetext');
+  const box = (await scene.boundingBox())!;
+  const y = Math.round(box.y + box.height * .55);
+  if (browserName === 'chromium') {
+    // Turn first, then curve sharply upwards before continuing the turn.
+    await swipeGlobe(page, y, [[7, 2], [9, 14], [12, 45], [22, 76], [78, 112], [108, 126]]);
+  } else {
+    await page.mouse.move(265, y);
+    await page.mouse.down();
+    await page.mouse.move(145, y, { steps: 4 });
+    await page.mouse.up();
+  }
+  await expect(scene).not.toHaveAttribute('aria-valuetext', before!);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await scene.press('Home');
+  await expect(scene).toHaveAttribute('aria-valuetext', '00:00');
+  await scene.press('ArrowLeft');
+  await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
+  await page.locator('.astrid-vision-standards-list').scrollIntoViewIfNeeded();
+  await expect(scene).not.toBeInViewport();
+  await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator('.astrid-vision-planet').scrollIntoViewIfNeeded();
+  await expectGlobePixels(page);
+  await expect(scene).toHaveAttribute('aria-valuetext', '23:00');
+});
+
+test('the mobile globe retains a painted frame during a viewport resize', async ({ page }) => {
+  await visitGlobe(page, 'no-preference');
+  await expectGlobePixels(page);
+  const scene = page.locator(mobileGlobe);
+  await scene.evaluate((canvas: HTMLCanvasElement) => {
+    const gl = canvas.getContext('webgl2')!;
+    const observer = new ResizeObserver(() => {
+      if (innerWidth !== 320) return;
+      const pixel = new Uint8Array(4);
+      gl.readPixels(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      canvas.dataset.resizeAlpha = String(pixel[3]);
+      observer.disconnect();
+    });
+    observer.observe(canvas);
+  });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(scene).toHaveAttribute('data-resize-alpha', '255');
+  await expectGlobePixels(page);
+});
+
+test('the mobile globe stays still during a vertical scroll with reduced motion', async ({ page, browserName }) => {
+  await visitGlobe(page, 'reduce');
+  await expect(page.locator('.planet-explore')).toHaveCount(0);
+  await expectGlobePixels(page);
+  await page.locator(mobileGlobe).press('Home');
+  await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');
+  if (browserName === 'chromium') {
+    await swipeGlobe(page, 320, [[3, 24], [4, 56], [8, 89], [10, 115], [29, 132]]);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50);
+    await expect(page.locator(mobileGlobe)).toHaveAttribute('aria-valuetext', '00:00');
+  }
+});
+
+test('the mobile globe keeps its still if WebGL context creation fails', async ({ page }) => {
   await page.addInitScript(() => {
-    // Let software-rendered CI exercise the hardware path. The iframe itself
-    // is held by this suite, so its expensive first draw cannot mask a failure.
-    Object.defineProperty(window, 'WebGL2RenderingContext', { value: class {}, configurable: true });
     HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
       apply(original, canvas, args) {
-        if (args[0] === 'webgl2') return { getExtension: () => null, getParameter: () => 'Apple GPU' };
+        if (args[0] === 'webgl2') return null;
         return Reflect.apply(original, canvas, args);
       },
     });
   });
-  await page.goto('/vision', { waitUntil: 'domcontentloaded' });
-  const toggle = page.getByRole('button', { name: 'Explore the globe in 3D' });
-  const frame = page.locator('.astrid-vision-planet iframe');
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await page.locator('.astrid-vision-standards-list').scrollIntoViewIfNeeded();
-  await page.setViewportSize({ width: 844, height: 390 });
-  await toggle.scrollIntoViewIfNeeded();
-  await expect(frame).toHaveCount(0);
-  await toggle.tap();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(frame).toHaveCount(1);
-  await toggle.tap();
-  await expect(frame).toHaveCount(0);
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await visitGlobe(page, 'no-preference');
+  await expect(page.locator('.planet-denoise[data-painted]')).toBeVisible();
+  await expect(page.locator('.planet-explore, .planet-mobile')).toHaveCount(0);
 });
 
 async function live(page: Page) {
@@ -277,5 +469,18 @@ test('latest wording, quiet empty previews, straight faded underline and optical
     await expect(dialog.getByText('No current projects linked yet.', { exact: true })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close details' }).click();
     await expect(dialog).toHaveCount(0);
+  }
+});
+
+test('the mobile manifesto keeps its repository credit in the opening view', async ({ page }) => {
+  await page.route(FEED, route => route.fulfill({ json: roadmapVisionFixture() }));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/vision');
+  await page.evaluate(() => document.fonts.ready);
+  for (const viewport of [{ width: 375, height: 667 }, { width: 393, height: 722 }, { width: 393, height: 852 }]) {
+    await page.setViewportSize(viewport);
+    await expect(page.locator('.astrid-vision-source-attribution')).toBeInViewport({ ratio: 0.99 });
+    await expect(page.locator('.astrid-vision-planet')).toBeInViewport({ ratio: 0.99 });
+    expect(await page.evaluate(() => scrollY)).toBe(0);
   }
 });

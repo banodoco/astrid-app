@@ -196,14 +196,14 @@ test('iPad keeps the hero fitted and lets the journey scroll below it', async ({
         await expect(home).toHaveAttribute('data-audience', audience.toLowerCase());
         await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe('clip');
         await page.locator('#generate').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
-        await expect(home).toHaveAttribute('data-journey', '3');
+        await expect(home).toHaveAttribute('data-journey', '2');
         await page.evaluate(() => window.scrollTo({ left: 0, top: 0, behavior: 'instant' }));
         await expect(home).toHaveAttribute('data-journey', '1');
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
         const geometry = await home.evaluate(node => ({
           height: innerHeight, y: scrollY, scrollHeight: document.documentElement.scrollHeight,
           hero: node.querySelector('.astrid-landing-grid')!.getBoundingClientRect().toJSON(), home: node.getBoundingClientRect().toJSON(),
-          controls: ['.astrid-brand', 'h1', '.astrid-audience-switch', '.astrid-hero-actions'].map(selector => {
+          controls: ['.astrid-brand', 'h1', '.astrid-hero-subtitle', '.astrid-hero-actions'].map(selector => {
             const box = node.querySelector(selector)!.getBoundingClientRect();
             return { selector, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
           }),
@@ -1026,7 +1026,7 @@ test.describe('paired scrolled desktop brand', () => {
       expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--astrid-brand-beta-to'))).toBe('');
       expect(await page.evaluate(() => Array.from(document.documentElement.style)
         .filter(property => property.startsWith('--astrid-brand-word-') || property.startsWith('--astrid-brand-mink-')))).toEqual([]);
-      await expect(page.locator('.astrid-beta-tag')).toHaveText('BETA');
+      await expect(page.locator('.astrid-beta-tag')).toHaveText('0.1.2');
     }
   });
 });

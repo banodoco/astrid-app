@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicAstridCallouts } from './PublicAstridCallouts';
+import { JourneyContext } from './journey/JourneyContext';
 import { followPhoneLabel } from './publicAstridPhoneConnector';
 import {
   CALLOUT_VACUUM_EXTEND_MS,
@@ -123,7 +124,7 @@ describe('bounded stage passes', () => {
     try {
       const view = render(<Stage chatAvailable={false} />);
       settle();
-      const paths = [...view.container.querySelectorAll<SVGPathElement>('path')];
+      const paths = [...view.container.querySelectorAll<SVGPathElement>('.astrid-callout-connectors path')];
       const before = paths.map(path => path.getAttribute('d'));
       view.rerender(<Stage audience="agent" chatAvailable={false} />);
       now = 360;
@@ -217,13 +218,13 @@ describe('bounded stage passes', () => {
       const view = render(<Stage />);
       settle();
       const cards = [...view.container.querySelectorAll('article')];
-      const paths = [...view.container.querySelectorAll('path')];
+      const paths = [...view.container.querySelectorAll('.astrid-callout-connectors path')];
       const oldPath = paths[0].getAttribute('d');
       view.rerender(<Stage audience="agent" />);
       const stage = view.getByTestId('stage');
       const sample = () => { fireEvent.transitionRun(stage); paint(); };
       expect([...view.container.querySelectorAll('article')]).toEqual(cards);
-      expect([...view.container.querySelectorAll('path')]).toEqual(paths);
+      expect([...view.container.querySelectorAll('.astrid-callout-connectors path')]).toEqual(paths);
       expect(animate).toHaveBeenCalledTimes(9);
       if (isPhone) {
         expect(animate).toHaveBeenCalledWith(
@@ -235,18 +236,20 @@ describe('bounded stage passes', () => {
           expect.objectContaining({ duration: 420, fill: 'forwards' }),
         );
         for (const card of cards) {
-          const toggle = card.querySelector(':scope > .astrid-callout-content button');
-          expect(animate.mock.contexts).toContain(toggle?.firstElementChild);
-          expect(animate.mock.contexts).not.toContain(toggle);
+          const content = card.querySelector(':scope > .astrid-callout-content')!;
+          const link = content.querySelector('.astrid-callout-toggle')!;
+          expect(animate.mock.contexts).toContain(link.firstElementChild);
+          expect(animate.mock.contexts).not.toContain(link);
+          expect(animate.mock.contexts).not.toContain(content.querySelector('button'));
         }
       } else {
         expect(animate).toHaveBeenCalledWith(
-          [{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }],
-          expect.objectContaining({ duration: 420, delay: 300, fill: 'backwards' }),
+          [{ translate: '0 80px' }, { translate: '0 0' }],
+          expect.objectContaining({ duration: 560 }),
         );
         expect(animate).toHaveBeenCalledWith(
-          [expect.objectContaining({ opacity: 1 }), expect.objectContaining({ opacity: 0 })],
-          expect.objectContaining({ duration: 300, fill: 'forwards' }),
+          [{ translate: '0 0' }, { translate: '0 -80px' }],
+          expect.objectContaining({ duration: 560, fill: 'forwards' }),
         );
       }
       expect(view.container.querySelectorAll('article > .astrid-callout-outgoing')).toHaveLength(3);
@@ -319,11 +322,11 @@ describe('bounded stage passes', () => {
     } finally { HTMLElement.prototype.animate = original; }
   });
 
-  it('lets a phone fold finish on the way into the stack while the editor takes over its transform', () => {
+  it.each([false, true])('returns an interrupted phone switch to the launcher only for a chat handoff (%s)', (handoff) => {
     phone = true;
     const original = HTMLElement.prototype.animate;
     let poses: Keyframe[] = [];
-    const fold = { cancel: vi.fn(), reverse: vi.fn(), onfinish: null as (() => void) | null };
+    const fold = { cancel: vi.fn(), reverse: vi.fn(), updatePlaybackRate: vi.fn(), onfinish: null as (() => void) | null };
     HTMLElement.prototype.animate = function (this: HTMLElement, keys) {
       if (!this.classList.contains('astrid-chat-surface')) return { cancel: vi.fn() } as unknown as Animation;
       poses = keys as Keyframe[];
@@ -338,8 +341,11 @@ describe('bounded stage passes', () => {
       view.rerender(<Stage audience="agent" />);
       expect(poses[0]).toHaveProperty('scale');
       expect(poses[0]).not.toHaveProperty('transform');
+      view.container.toggleAttribute('data-journey-fold', handoff);
       view.container.dataset.journey = '2';
       view.rerender(<Stage audience="agent" active={false} />);
+      if (handoff) expect(fold.updatePlaybackRate).toHaveBeenCalledWith(-3);
+      else expect(fold.updatePlaybackRate).not.toHaveBeenCalled();
       expect(fold.cancel).not.toHaveBeenCalled();
       expect(view.container.hasAttribute('data-phone-fold')).toBe(true);
       fold.onfinish!();
@@ -549,7 +555,7 @@ describe('bounded stage passes', () => {
     try {
       const view = render(<Stage />);
       settle();
-      const paths = [...view.container.querySelectorAll<SVGPathElement>('path')];
+      const paths = [...view.container.querySelectorAll<SVGPathElement>('.astrid-callout-connectors path')];
       const before = paths.map(path => path.getAttribute('d'));
       view.rerender(<Stage audience="agent" />);
       now = 1320;
@@ -560,16 +566,19 @@ describe('bounded stage passes', () => {
   });
 
   it.each([
-    ['app', ['timeline', 'effects', 'models']],
-    ['agent', ['community', 'tools', 'workflows']],
-  ] as const)('presents %s cards in narrative order with overlapping entrance turns', (audience, order) => {
+    [false, 'app', ['timeline', 'effects', 'models']],
+    [false, 'agent', ['community', 'tools', 'workflows']],
+    [true, 'app', ['effects', 'timeline', 'models']],
+    [true, 'agent', ['community', 'workflows', 'tools']],
+  ] as const)('leaves a beat between complete notes (phone=%s, audience=%s)', (isPhone, audience, order) => {
+    phone = isPhone;
     const view = render(<Stage audience={audience} />);
+    const milliseconds = (element: HTMLElement, name: string) => parseFloat(element.style.getPropertyValue(`--astrid-${name}`));
     const cards = [...view.container.querySelectorAll<HTMLElement>('article.astrid-callout')];
+    if (phone) cards.sort((a, b) => milliseconds(a, 'callout-start') - milliseconds(b, 'callout-start'));
     expect(cards.map(card => card.dataset.callout)).toEqual(order);
-    const milliseconds = (element: HTMLElement | SVGElement, name: string) => parseFloat(element.style.getPropertyValue(`--astrid-${name}`));
-    // Cards enter as a short sequence while connector drawing follows each card's settle.
-    expect(milliseconds(cards[0], 'callout-start')).toBe(120);
-    expect(milliseconds(cards[2], 'endpoint-start') + milliseconds(cards[2], 'endpoint-duration')).toBe(1900);
+    expect(milliseconds(cards[0], 'callout-start')).toBeLessThan(250);
+    expect(milliseconds(cards[2], 'endpoint-start')).toBeLessThan(2250);
     for (const [index, card] of cards.entries()) {
       const group = view.container.querySelector<SVGElement>(`g:has(path[data-callout="${card.dataset.callout}"])`)!;
       expect(group.getAttribute('style')).toBe(card.getAttribute('style'));
@@ -579,10 +588,11 @@ describe('bounded stage passes', () => {
       expect(milliseconds(card, 'card-duration')).toBeGreaterThanOrEqual(350);
       expect(milliseconds(card, 'connector-duration')).toBeGreaterThanOrEqual(200);
       expect(lineStart).toBeGreaterThanOrEqual(start + 250);
-      expect(endStart).toBeGreaterThanOrEqual(lineStart + milliseconds(card, 'connector-duration'));
+      expect(endStart).toBe(lineStart + milliseconds(card, 'connector-duration'));
       if (cards[index + 1]) {
-        expect(milliseconds(cards[index + 1], 'callout-start') - start).toBe(360);
-        expect(milliseconds(cards[index + 1], 'callout-start')).toBeLessThan(endStart + milliseconds(card, 'endpoint-duration'));
+        const next = milliseconds(cards[index + 1], 'callout-start');
+        expect(next - start).toBe(680);
+        expect(next - endStart).toBeGreaterThanOrEqual(80);
       }
     }
   });
@@ -612,6 +622,44 @@ describe('bounded stage passes', () => {
     expect(frames.size).toBe(0);
   });
 
+  it('carries only the visible notes and drawn wire into an early swipe', () => {
+    const view = render(<Stage />);
+    const root = view.getByTestId('stage');
+    root.dataset.astridDirectEntry = 'app';
+    const card = root.querySelector<HTMLElement>('article[data-callout="models"]')!;
+    const wire = root.querySelector<SVGPathElement>('path[data-callout="timeline"]')!;
+    card.style.opacity = '0';
+    wire.style.strokeDashoffset = '0.6';
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-ink')).toBe('0');
+    expect(wire.parentElement!.style.getPropertyValue('--j-note-dash')).toBe('0.6');
+    delete root.dataset.astridDirectEntry;
+    card.style.removeProperty('opacity');
+    wire.style.removeProperty('stroke-dashoffset');
+    view.rerender(<Stage />);
+    settle();
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-ink')).toBe('');
+    expect(wire.parentElement!.style.getPropertyValue('--j-note-dash')).toBe('');
+  });
+
+  it.each([false, true])('keeps the card hinge and wire on the same pin during a return (phone=%s)', (isPhone) => {
+    phone = isPhone;
+    const view = render(<Stage />);
+    settle();
+    const card = view.container.querySelector<HTMLElement>('article[data-callout="timeline"]')!;
+    const wire = view.container.querySelector('path[data-callout="timeline"]')!.parentElement!;
+    const hinge = phone ? '93.0px 80.0px' : '27.0px 0.0px';
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
+    expect(wire.style.getPropertyValue('--j-note-pin')).toBe(phone ? '193px 180px' : '127px 100px');
+    Object.defineProperty(card, 'getBoundingClientRect', { value: () => new DOMRect(124, 120, 45, 36) });
+    view.rerender(<Stage />);
+    settle();
+    view.rerender(<Stage active={false} />);
+    expect(card.style.getPropertyValue('--j-note-pin')).toBe(hinge);
+  });
+
   it('reads all callout/stage boxes before writes and stops after stable scroll/resize bursts', () => {
     const view = render(<Stage />);
     events = [];
@@ -624,7 +672,7 @@ describe('bounded stage passes', () => {
     settle();
     const stage = view.getByTestId('stage');
     expect(stage.style.getPropertyValue('--astrid-player-height')).toBe('39.375px');
-    expect(stage.querySelector('path')!.getAttribute('d')).toMatch(/^M/);
+    expect(stage.querySelector('.astrid-callout-connectors path')!.getAttribute('d')).toMatch(/^M/);
     events = [];
     fireEvent.scroll(stage);
     fireEvent.scroll(window);
@@ -634,6 +682,46 @@ describe('bounded stage passes', () => {
     expect(events).toContain('read');
     expect(events).not.toContain('write');
     expect(frames.size).toBe(0);
+  });
+
+  it.each([true, false])('parks after the browser rounds rider positions and normalizes tilt (phone=%s)', (isPhone) => {
+    phone = isPhone;
+    const view = render(<Stage active={false} />);
+    const stage = view.getByTestId('stage');
+    const player = stage.querySelector<HTMLElement>('.astrid-player-surface')!;
+    const rider = stage.querySelector<HTMLElement>('.astrid-preview-transport-outlet')!;
+    const tilt = stage.querySelector<HTMLElement>('.astrid-editor-tilt')!;
+    let left = 25.46875;
+    player.getBoundingClientRect = () => new DOMRect(left, 100, 100, 80);
+    // Native CSS declarations serialize differently across browsers. jsdom
+    // normally echoes the authored strings and misses an endless redraw.
+    const write = rider.style.setProperty.bind(rider.style);
+    rider.style.setProperty = vi.fn<CSSStyleDeclaration['setProperty']>((name, value) => {
+      write(name, name === 'left' && value ? parseFloat(value).toFixed(4) + 'px' : value);
+    });
+    const rotate = tilt.style.setProperty.bind(tilt.style);
+    tilt.style.setProperty = vi.fn<CSSStyleDeclaration['setProperty']>((name, value) => {
+      rotate(name, value?.replaceAll('0.000deg', '0deg') ?? '');
+    });
+    view.rerender(<Stage />);
+    paint();
+    expect(rider.style.left).toBe('35.4688px');
+    expect(frames.size).toBe(0);
+    expect(rider.style.setProperty).toHaveBeenCalledTimes(4);
+    expect(tilt.style.setProperty).toHaveBeenCalledTimes(isPhone ? 0 : 1);
+    left += 10;
+    fireEvent.resize(window);
+    paint();
+    expect(rider.style.left).toBe('45.4688px');
+    expect(frames.size).toBe(1);
+    paint();
+    expect(frames.size).toBe(0);
+    expect(rider.style.setProperty).toHaveBeenCalledTimes(5);
+    // Restore a detached or externally cleared inline value on invalidation.
+    rider.style.removeProperty('left');
+    fireEvent.resize(window);
+    settle();
+    expect(rider.style.left).toBe('45.4688px');
   });
 
   it('carries the pointer pose through a switch and advances by time between paints', () => {
@@ -720,6 +808,144 @@ describe('bounded stage passes', () => {
   });
 });
 
+it.each([false, true])('links each audience preview to its own example (phone=%s)', (isPhone) => {
+  phone = isPhone;
+  const goToChapter = vi.fn();
+  const renderStage = (audience: 'app' | 'agent') => (
+    <JourneyContext.Provider value={{ section: 1, step: 0, paused: false, reduced: true, goToChapter }}>
+      <Stage audience={audience} reducedMotion />
+    </JourneyContext.Provider>
+  );
+  const view = render(renderStage('app'));
+  const destinations = { effects: '#extend', models: '#generate', timeline: '#edit', community: '#extend', tools: '#generate', workflows: '#edit' };
+  for (const audience of ['app', 'agent'] as const) {
+    view.rerender(renderStage(audience));
+    const cards = view.container.querySelectorAll<HTMLElement>('.astrid-callouts article');
+    expect(cards).toHaveLength(3);
+    for (const card of cards) {
+      const link = card.querySelector<HTMLAnchorElement>('.astrid-callout-link')!;
+      const href = destinations[card.dataset.callout as keyof typeof destinations];
+      const chapter = 2 + ['#generate', '#edit', '#extend'].indexOf(href);
+      if (phone) {
+        const toggle = card.querySelector('button')!;
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(card.querySelector('.astrid-callout-heading a')).toBeNull();
+        expect(link.parentElement?.tagName).toBe('P');
+        expect(link.textContent).toBe(card.querySelector('p')?.textContent);
+        expect(link.querySelector('.astrid-callout-tail svg')).toBeInTheDocument();
+        expect(link.closest('.astrid-callout-body')).toHaveAttribute('inert');
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(link.closest('.astrid-callout-body')).not.toHaveAttribute('inert');
+      }
+      expect(link).toHaveAttribute('href', href);
+      expect(link).toHaveAccessibleName(/, go to (Generate anywhere|Create together|Make it yours)$/);
+      expect(link.querySelector('.astrid-callout-destination')).toHaveTextContent(/^$/);
+      expect(card.querySelectorAll('.astrid-callout-preview, .astrid-integration-logos')).toHaveLength(1);
+      if (card.dataset.callout === 'timeline') {
+        const shots = card.querySelectorAll<HTMLImageElement>('.astrid-edit-clips img[alt=""]');
+        expect(new Set([...shots].map(shot => shot.src)).size).toBe(4);
+        expect(card.querySelectorAll('.astrid-edit-clips img + .astrid-edit-pointer')).toHaveLength(2);
+      }
+      if (card.dataset.callout === 'community') {
+        expect(card.querySelectorAll('.astrid-beat-pin')).toHaveLength(3);
+        const deliveries = card.querySelectorAll('.astrid-beat-delivery');
+        expect(deliveries).toHaveLength(2);
+        for (const delivery of deliveries) {
+          expect(delivery.querySelector('.astrid-beat-user')).toBeInTheDocument();
+          expect(delivery.querySelector('.astrid-beat-signal')?.getAttribute('d')).toBe(
+            delivery.querySelector('.astrid-beat-share')?.getAttribute('d'),
+          );
+        }
+      }
+      if (card.dataset.callout === 'tools') {
+        expect(card.querySelectorAll('.astrid-integration-logos img')).toHaveLength(4);
+        expect(card.querySelector('.astrid-callout-prints')).toBeNull();
+      }
+      if (phone && card.dataset.callout === 'workflows') {
+        expect(card.querySelector('button')).toHaveAccessibleName('Details about Agent workflows');
+      }
+      goToChapter.mockClear();
+      expect(fireEvent.click(link, { detail: 1 })).toBe(false);
+      expect(fireEvent.click(link, { detail: 0 })).toBe(false);
+      for (const key of ['shiftKey', 'metaKey', 'ctrlKey', 'altKey']) {
+        expect(fireEvent.click(link, { [key]: true })).toBe(true);
+      }
+      expect(goToChapter.mock.calls).toEqual([[chapter, false], [chapter, true]]);
+    }
+  }
+  const integrations = view.container.querySelectorAll('li[data-integration]');
+  expect(integrations).toHaveLength(4);
+  expect(view.container.querySelector('article[data-callout="tools"] a[target]')).toBeNull();
+});
+
+it('keeps the developing picture on re-entry and advances the gallery across repeated cycles', () => {
+  const { container } = render(<Stage />);
+  const arrow = container.querySelector('.astrid-render-arrow')!;
+  const start = 'AnimationEvent' in window ? 'animationstart' : 'webkitAnimationStart';
+  const next = 'AnimationEvent' in window ? 'animationiteration' : 'webkitAnimationIteration';
+  const gallery = () => [...container.querySelectorAll<HTMLImageElement>('.astrid-render-gallery img')].map(img => img.src);
+  const initial = gallery();
+  // The last print waits under the visible six until the next transfer.
+  expect(new Set(initial).size).toBe(7);
+  for (let i = 0; i < initial.length * 2; i++) {
+    const before = gallery();
+    const delivery = container.querySelector<HTMLImageElement>('.astrid-render-slot img')!;
+    delivery.getAnimations = () => [{} as Animation];
+    fireEvent(arrow, new Event(start, { bubbles: true }));
+    expect(gallery()).toEqual(before);
+    delivery.getAnimations = () => [];
+    fireEvent(arrow, new Event(next, { bubbles: true }));
+    expect(gallery()).toEqual([before.at(-1), ...before.slice(0, -1)]);
+  }
+  expect(gallery()).toEqual(initial);
+});
+
+it('activates the open tools link on release even when there is no click', () => {
+  phone = true;
+  const goToChapter = vi.fn();
+  const view = render(
+    <JourneyContext.Provider value={{ section: 1, step: 0, paused: false, reduced: true, goToChapter }}>
+      <Stage audience="agent" reducedMotion />
+    </JourneyContext.Provider>,
+  );
+  const card = view.container.querySelector('article[data-callout="tools"]')!;
+  fireEvent.click(card.querySelector('button')!);
+  const link = card.querySelector('.astrid-callout-link')!;
+  const finger = { identifier: 1, clientX: 307, clientY: 481 };
+  const drift = { ...finger, clientX: finger.clientX - 12 };
+  const press = () => fireEvent.touchStart(link, { touches: [finger] });
+  const lift = (end = finger) => fireEvent.touchEnd(link, { touches: [], changedTouches: [end] });
+
+  press();
+  fireEvent.touchMove(link, { touches: [{ ...finger, clientY: 420 }] });
+  lift();
+  press();
+  fireEvent.touchMove(link, { touches: [drift] });
+  lift(drift);
+  press();
+  fireEvent.touchCancel(link);
+  lift();
+  press();
+  fireEvent.pointerCancel(link, { pointerType: 'touch' });
+  lift();
+  expect(goToChapter).not.toHaveBeenCalled();
+
+  press();
+  fireEvent.resize(window);
+  // A tap can drift a little without generating touchmove. If the toolbar
+  // moved the link during contact, the browser may never send its click.
+  expect(lift(drift)).toBe(false);
+  expect(goToChapter).toHaveBeenCalledExactlyOnceWith(2, false);
+  fireEvent.click(link, { detail: 1 });
+  expect(goToChapter).toHaveBeenCalledOnce();
+  fireEvent.click(link, { detail: 0 });
+  expect(goToChapter).toHaveBeenLastCalledWith(2, true);
+  press();
+  expect(lift()).toBe(false);
+  expect(goToChapter).toHaveBeenLastCalledWith(2, false);
+});
+
 it('keeps a phone note open through a scroll or a press on its text', () => {
   phone = true;
   const view = render(<Stage audience="agent" />);
@@ -743,7 +969,7 @@ it('returns Escape to its phone button and closes the note when focus moves on',
   phone = true;
   render(<Stage audience="agent" />);
   const button = document.querySelector<HTMLButtonElement>('article[data-callout="tools"] button')!;
-  const link = document.querySelector<HTMLAnchorElement>('article[data-callout="tools"] a')!;
+  const link = document.querySelector<HTMLAnchorElement>('article[data-callout="tools"] .astrid-callout-link')!;
   const other = document.querySelector<HTMLButtonElement>('article[data-callout="community"] button')!;
   fireEvent.click(button);
   act(() => link.focus());

@@ -38,11 +38,12 @@ export function normalizeTimelineDataLanePlacement(value: unknown): TimelineData
   }
   return result;
 }
-export function buildTimelineRowLayout({ tracks, lanes, placement, mediaRowHeight }: {
+export function buildTimelineRowLayout({ tracks, lanes, placement, mediaRowHeight, trackHeights }: {
   tracks: readonly TrackDefinition[];
   lanes?: readonly DataLaneView[] | null;
   placement?: unknown;
   mediaRowHeight: number;
+  trackHeights?: Readonly<Record<string, number>>;
 }): TimelineRowLayout {
   const visible = visibleDataLanes(lanes);
   const laneMap = new Map(visible.map(lane => [lane.laneId, lane]));
@@ -69,10 +70,12 @@ export function buildTimelineRowLayout({ tracks, lanes, placement, mediaRowHeigh
   };
   tracks.forEach((track, mediaRowIndex) => {
     appendLanes(track.id);
-    const rect = { top, height: mediaRowHeight, mediaRowIndex };
+    const override = trackHeights?.[track.id];
+    const height = override && Number.isFinite(override) && override > 0 ? override : mediaRowHeight;
+    const rect = { top, height, mediaRowIndex };
     trackRects.set(track.id, rect);
     rows.push({ ...rect, sortableId: `track-${track.id}`, kind: 'track', id: track.id });
-    top += mediaRowHeight;
+    top += height;
   });
   appendLanes(null);
   return { rows, totalHeight: top, trackRects };

@@ -2,7 +2,7 @@
 import { StrictMode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { visionFixture } from '../../../tests/fixtures/public-vision';
+import { roadmapVisionFixture, visionFixture } from '../../../tests/fixtures/public-vision';
 
 function deferredResponse() {
   let resolve!: (value: Response) => void;
@@ -16,6 +16,49 @@ beforeEach(() => { vi.resetModules(); window.localStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('shared public vision loading', () => {
+  it('opens a packaged revision immediately without a separate authenticated request', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const script = document.createElement('script');
+    script.type = 'application/json';
+    script.id = 'astrid-vision-snapshot';
+    script.textContent = JSON.stringify(visionFixture());
+    document.head.append(script);
+    try {
+      const module = await import('./publicVisionContent');
+      module.preloadPublicVisionContent();
+      const hook = renderHook(module.usePublicVisionContent);
+      expect(hook.result.current.content?.vision.title).toBe(visionFixture().vision.title);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      script.remove();
+    }
+  });
+
+  it('paints the cached release and updates the badge through the existing Vision request', async () => {
+    const source = roadmapVisionFixture();
+    const previous = source.roadmap![1].releases[1];
+    Object.assign(previous, { state: 'Released', version: '0.1.2', kind: 'patch' });
+    const next = { ...previous, number: 19, version: '0.2.0', githubUrl: previous.githubUrl.replace('18.md', '19.md') };
+    source.roadmap![1].releases.push(next);
+    source.roadmap![2].releases.push({ ...next, number: 20, state: 'Draft', version: '0.3.0',
+      githubUrl: previous.githubUrl.replace('18.md', '20.md') });
+    localStorage.setItem('astrid-public-vision', JSON.stringify(source));
+    const request = deferredResponse();
+    const fetch = vi.fn(() => request.promise);
+    vi.stubGlobal('fetch', fetch);
+    const module = await import('./publicVisionContent');
+    const badge = renderHook(module.usePublishedVersion);
+    expect(badge.result.current).toBe('0.2.0');
+    expect(fetch).not.toHaveBeenCalled();
+    module.preloadPublicVisionContent();
+    renderHook(module.usePublicVisionContent);
+    source.roadmap![2].releases[0].state = 'Released';
+    await act(async () => { request.resolve(new Response(JSON.stringify(source))); });
+    await waitFor(() => expect(badge.result.current).toBe('0.3.0'));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('joins a pending Home preload instead of making a second request', async () => {
     const request = deferredResponse();
     const fetch = vi.fn(() => request.promise); vi.stubGlobal('fetch', fetch);

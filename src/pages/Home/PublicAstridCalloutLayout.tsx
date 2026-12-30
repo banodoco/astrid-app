@@ -1,5 +1,5 @@
 import { Component, createRef, type MutableRefObject, type ReactNode } from 'react';
-import { PHONE_FOLD_MS, connectorPrefix, isLowerPhoneLabel } from './publicAstridPhoneConnector';
+import { PHONE_FOLD_MS, PHONE_LAUNCHER_SIZE, connectorPrefix, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 
 export const CALLOUT_MOVE_MS = 720;
 // Alternate connector choreography: lead, partially retract at a controlled speed,
@@ -25,7 +25,7 @@ export const CALLOUT_VACUUM_RESIDUAL_RATIO = 0.2;
 // moving connectors follow the new S-bend with a soft tail instead of taking a
 // large fraction of a recomputed baseline on one compositor frame.
 export const CALLOUT_CURVE_HANDOFF_MS = 480;
-const CALLOUT_CONTENT_FADE_OUT_MS = 300;
+const CALLOUT_ROLL_MS = 560;
 const PHONE_TITLE_SWAP_MS = 420;
 const PHONE_LABEL = '.astrid-callout-toggle > span:first-child';
 export type CalloutTransitionPhase = 'retracting' | 'waiting-for-layout' | 'extending' | 'canonicalizing';
@@ -34,6 +34,7 @@ export interface CalloutMove {
   phase: CalloutTransitionPhase;
   started: number;
   settledAt?: number;
+  lowerLabel?: Animation;
   boxes: DOMRect[];
   destinations: DOMRect[];
   curves: number[][];
@@ -110,6 +111,41 @@ function keepClosingNote(card: HTMLElement, previous: HTMLElement) {
   return body;
 }
 
+// Capture the last painted pin once, before the editor starts moving.
+// The wire uses stage coordinates, the paper uses its own border box.
+// Reversing halfway through a return must keep the original hinge.
+function pinCallouts(root: HTMLElement) {
+  const stage = root.getBoundingClientRect();
+  const opening = root.closest('[data-astrid-direct-entry]');
+  const pins = [...root.querySelectorAll('article')].map(card => {
+    const dot = root.querySelector(`.astrid-callout-dot-start[data-callout="${card.dataset.callout}"]`);
+    const box = card.getBoundingClientRect();
+    if (!dot?.parentElement || !dot.hasAttribute('cx')) return null;
+    const path = dot.parentElement.querySelector('path');
+    const style = opening && getComputedStyle(card);
+    const scale = style ? parseFloat(style.scale) || 1 : 1;
+    const x = Number(dot.getAttribute('cx'));
+    const y = Number(dot.getAttribute('cy'));
+    return {
+      card, wire: dot.parentElement, x, y,
+      px: (x + stage.left - box.left) / scale, py: (y + stage.top - box.top) / scale,
+      returning: !opening && box.width < card.offsetWidth - 1,
+      ink: style?.opacity ?? '',
+      dash: opening && path ? getComputedStyle(path).strokeDashoffset : '',
+    };
+  });
+  for (const pin of pins) {
+    if (!pin) continue;
+    // Losing the entrance animation must not flash a waiting card or
+    // finish a half-drawn wire on the first frame of a swipe.
+    pin.card.style.setProperty('--j-note-ink', pin.ink);
+    pin.wire.style.setProperty('--j-note-dash', pin.dash);
+    if (pin.returning) continue;
+    pin.wire.style.setProperty('--j-note-pin', `${pin.x}px ${pin.y}px`);
+    pin.card.style.setProperty('--j-note-pin', `${pin.px.toFixed(1)}px ${pin.py.toFixed(1)}px`);
+  }
+}
+
 /** Capture before React changes audience attributes/layout; a layout-effect cleanup is too late.
  * Persistent slots let interrupted switches start from the actual currently painted geometry. */
 export class PublicAstridCalloutLayout extends Component<Props> {
@@ -140,18 +176,17 @@ export class PublicAstridCalloutLayout extends Component<Props> {
     if (!home || !card || !strip || !card.parentElement) return;
     home.dataset.phoneFold = '';
     const box = card.getBoundingClientRect();
-    const edge = strip.getBoundingClientRect();
+    const corner = phoneLauncher(strip.getBoundingClientRect());
     const assembly = card.parentElement;
     const scale = assembly.getBoundingClientRect().width / assembly.offsetWidth;
     if (!Number.isFinite(scale) || !scale || !box.width || !box.height) return this.clearFold();
-    // PublicAstridCallouts perches the 42px launcher at 62%, 56% of its box.
-    const dx = (edge.right - 42 * .12 - box.left - box.width / 2) / scale;
-    const dy = (edge.bottom - 42 * .06 - box.top - box.height / 2) / scale;
+    const dx = (corner.x - box.left - box.width / 2) / scale;
+    const dy = (corner.y - box.top - box.height / 2) / scale;
     // Keep scale and translate separate from the editor's transform. A
     // mid-fold scroll can then pull the card into the stack without a snap.
     const open = Number.parseFloat(getComputedStyle(card).scale) || 1;
     const fold = card.animate([
-      { translate: `${dx}px ${dy}px`, scale: `${42 * open / box.width} ${42 * open / box.height}`, borderRadius: '50%' },
+      { translate: `${dx}px ${dy}px`, scale: `${PHONE_LAUNCHER_SIZE * open / box.width} ${PHONE_LAUNCHER_SIZE * open / box.height}`, borderRadius: '50%' },
       { translate: '0 0', scale: String(open), borderRadius: '14px' },
     ], {
       duration: PHONE_FOLD_MS, easing: 'cubic-bezier(.35, 0, .25, 1)', fill: 'both',
@@ -173,8 +208,20 @@ export class PublicAstridCalloutLayout extends Component<Props> {
   }
 
   getSnapshotBeforeUpdate(previous: Props): Snapshot | null {
+    if (!this.props.reducedMotion && previous.active !== this.props.active) {
+      const root = this.root.current!;
+      root.toggleAttribute('data-note-return', this.props.active);
+      if (!this.props.active) pinCallouts(root);
+      // A quick turn should open from the visible size without waiting
+      // for the editor's usual return delay.
+      root.toggleAttribute('data-note-reversal', this.props.active && [...root.querySelectorAll('article')]
+        .some(card => card.getAnimations?.().some(a => 'transitionProperty' in a && a.transitionProperty === 'scale')));
+    }
     if (previous.audience === this.props.audience || !this.props.active || this.props.reducedMotion) return null;
     const root = this.root.current!;
+    // The audience switch drives its own draw. Retire the chapter
+    // return animation before assigning a new endpoint to each slot.
+    root.removeAttribute('data-note-return');
     const origin = root.getBoundingClientRect();
     const cards = [...root.querySelectorAll<HTMLElement>('article')];
     const epoch = ++this.transitionEpoch;
@@ -214,7 +261,7 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       curves: [...root.querySelectorAll<SVGPathElement>(CONNECTOR_PATHS)].map((path, index) => {
         const current = (path.getAttribute('d')?.match(/-?\d+(?:\.\d+)?/g) ?? []).map((value, coordinate) => Number(value) + (coordinate % 2 ? origin.top : origin.left));
         // A tap during the initial drawing must not reveal the rest of the line.
-        if (phone && current.length === 8 && isLowerPhoneLabel(path.dataset.callout)) {
+        if (current.length === 8) {
           const offset = parseFloat(getComputedStyle(path).strokeDashoffset);
           if (offset > 0) return connectorPrefix(current, Math.max(0, 1 - offset));
         }
@@ -274,6 +321,11 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       const home = this.fold && this.root.current?.closest<HTMLElement>('.astrid-public-site');
       const finish = !this.props.reducedMotion && home?.dataset.journey === '2'
         && home.dataset.astridVisualActive === 'true' && window.matchMedia(PHONE_QUERY).matches;
+      // A swipe can interrupt App → Agent. Turn that live animation
+      // back to the launcher before the messenger leaves it.
+      if (finish && previous.active && home?.hasAttribute('data-journey-fold') && this.fold) {
+        this.fold.updatePlaybackRate(this.fold.effect?.getTiming().direction === 'reverse' ? 3 : -3);
+      }
       this.stop(true, finish);
       return;
     }
@@ -390,7 +442,6 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       const padding = getComputedStyle(card);
       content.style.width = `${content.getBoundingClientRect().width}px`;
       const horizontalPadding = parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight);
-      const outgoingScale = Math.max(.78, Math.min(1, to.height / Math.max(1, from.height), to.width / Math.max(1, from.width)));
       const outgoing = document.createElement('div');
       outgoing.className = 'astrid-callout-outgoing';
       outgoing.setAttribute('aria-hidden', 'true');
@@ -436,12 +487,21 @@ export class PublicAstridCalloutLayout extends Component<Props> {
       card.style.setProperty('translate', lift ? `0 ${-lift}px` : '0 0');
       card.style.setProperty('width', `${from.width}px`);
       card.style.setProperty('height', `${from.height}px`);
+      const linked = phone && isLowerPhoneLabel(card.dataset.callout);
       const animation = card.animate([
         frame(from, `translate(${dx}px, ${dy}px)`),
         frame(to, 'translate(0, 0)'),
       ], {
-        duration: CALLOUT_MOVE_MS, easing: 'cubic-bezier(.4, 0, .2, 1)',
+        duration: CALLOUT_MOVE_MS, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: linked ? 'both' : 'none',
       });
+      // This label changes which edge the line plugs into. WebKit may
+      // advance a compositor transform while the SVG still shows the
+      // previous frame. Let the connector paint both on the same clock.
+      if (linked && typeof animation.pause === 'function') {
+        animation.pause();
+        animation.currentTime = 0;
+        move.lowerLabel = animation;
+      }
       // Height and vertical offset share the shorter disclosure clock.
       // Width and horizontal motion keep the ordinary 720 ms handoff.
       const close = note && card.animate([
@@ -458,12 +518,13 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         card.style.removeProperty('height');
         for (const property of ['left', 'top', 'right', 'bottom']) card.style.removeProperty(property);
         content.style.removeProperty('width');
+        if (linked) animation.cancel();
         close?.cancel();
         note?.remove();
         outgoing.remove();
       };
       // Roll each label through its slot with the sentence below the editor.
-      // Moving just the type keeps the live plus and its whole hit area still.
+      // Moving just the type keeps the live chapter and disclosure targets still.
       const label = phone && content.querySelector<HTMLElement>(PHONE_LABEL);
       if (label) {
         const rise = this.props.audience === 'agent' ? to.height : -to.height;
@@ -484,19 +545,19 @@ export class PublicAstridCalloutLayout extends Component<Props> {
         ];
       }
 
-      // On wide screens the cards keep travelling after the old copy clears.
-      const fadeIn = content.animate([
-        { opacity: 0, translate: '0 4px' },
-        { opacity: 1, translate: '0 0' },
-      ], {
-        duration: CALLOUT_MOVE_MS - CALLOUT_CONTENT_FADE_OUT_MS, delay: CALLOUT_CONTENT_FADE_OUT_MS,
-        easing: 'cubic-bezier(.22,.61,.36,1)', fill: 'backwards',
-      });
-      const fadeOut = outgoing.animate([
-        {opacity: 1, translate: '0 0', scale: '1'},
-        {opacity: 0, translate: '0 -4px', scale: `${outgoingScale}`},
-      ], {duration: CALLOUT_CONTENT_FADE_OUT_MS, easing: 'ease-in', fill: 'forwards'});
-      return [animation, fadeIn, fadeOut];
+      // Clip any earlier roll at the edge where it was interrupted.
+      outgoing.style.height = `${from.height}px`;
+      outgoing.style.overflow = 'clip';
+      // Roll both faces through the travelling frame on one clock. Use
+      // the height of the upper face, so unequal cards never overlap or
+      // leave an empty frame in the middle. Reverse on the way to App.
+      const rise = this.props.audience === 'agent' ? from.height : -to.height;
+      const roll = { duration: CALLOUT_ROLL_MS, easing: 'cubic-bezier(.44, 0, .2, 1)' };
+      return [
+        animation,
+        content.animate([{ translate: `0 ${rise}px` }, { translate: '0 0' }], roll),
+        outgoing.animate([{ translate: '0 0' }, { translate: `0 ${-rise}px` }], { ...roll, fill: 'forwards' }),
+      ];
     });
   }
 

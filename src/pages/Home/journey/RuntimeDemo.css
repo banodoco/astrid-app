@@ -1,0 +1,443 @@
+/* One stationary still bridges the graph and the video job. */
+.j-nodes {
+  background: #17172a;
+  color: #ffeddc;
+  font: 550 clamp(10px, min(4.2cqw, 8.5cqh), 15px)/1.1 system-ui;
+}
+.j-nodes > img {
+  position: absolute;
+  top: 11%;
+  left: 72%;
+  width: 24%;
+  height: 70%;
+  object-fit: cover;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px #fffaef40,
+    0 5px 15px #0007;
+}
+.j-graph,
+.j-job {
+  position: absolute;
+  inset: 0;
+}
+.j-graph {
+  visibility: hidden;
+  background:
+    radial-gradient(circle, #ffdbad2b 0.8px, transparent 1px) center / 10px 10px,
+    linear-gradient(140deg, #332920, #17120f);
+}
+.j-graph > svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  stroke: #ffa066;
+  stroke-width: 1.6;
+  fill: none;
+}
+.j-graph > svg > path:nth-child(2) {
+  stroke: #edbeff;
+}
+.j-graph .j-ratio-cable {
+  stroke: #8edbcf;
+}
+.j-decode-flow {
+  stroke: #fffae5;
+  stroke-linecap: round;
+  stroke-width: 3;
+  stroke-dasharray: 0.18 1;
+  visibility: hidden;
+}
+.j-nodes .j-backend {
+  position: absolute;
+  left: 4%;
+  top: 9%;
+  translate: 0 -50%;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 650;
+}
+.j-backend svg,
+.j-backend span {
+  width: 1.1em;
+  height: 1.1em;
+  color: #ffa469;
+}
+.j-graph > div:not(.j-backend) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  height: 18%;
+  border: 1px solid #ffdbbd44;
+  border-radius: 5px;
+  background: #463932;
+  box-shadow: 0 3px 7px #0004;
+}
+.j-graph :is(.j-sampler, .j-decode, .j-input)::after,
+.j-graph :is(.j-sampler, .j-decode)::before {
+  content: '';
+  position: absolute;
+  right: -3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffb47a;
+}
+/* The sampler takes three inputs. Its latent output runs down into Decode. */
+.j-graph .j-sampler::before {
+  left: -3px;
+  box-shadow:
+    0 -8cqh #ffb47a,
+    0 8cqh #ffb47a;
+}
+.j-graph .j-sampler::after {
+  right: auto;
+  bottom: -3px;
+  background: #edbeff;
+}
+.j-graph .j-decode::before {
+  left: -3px;
+  top: 76%;
+  translate: 0 -50%;
+  background: #8edbcf;
+}
+.j-input {
+  left: 4%;
+  width: 21%;
+  top: 18.33%;
+}
+.j-input:nth-of-type(3) {
+  top: 44.33%;
+}
+.j-input:nth-of-type(4) {
+  top: 70.33%;
+}
+.j-graph .j-sampler {
+  top: 33%;
+  left: 37.5%;
+  width: 26%;
+  height: 27% !important;
+  border-color: #ffaf71 !important;
+}
+.j-decode {
+  top: 73%;
+  left: 38%;
+  width: 24%;
+}
+.j-job,
+.j-manifest {
+  font: 500 clamp(9px, min(4.05cqw, 10.2cqh), 16px)/1.4 var(--j-mono);
+  color: #eeeaff;
+}
+.j-job {
+  background: linear-gradient(120deg, #212441, #151328);
+}
+.j-job .j-backend {
+  font-family: system-ui;
+  color: #ecebff;
+  top: 12%;
+}
+.j-job .j-backend span {
+  width: auto;
+  color: #adacff;
+}
+.j-manifest {
+  position: absolute;
+  top: 57%;
+  left: 4%;
+  translate: 0 -50%;
+  white-space: pre;
+}
+.j-manifest > div:not(:first-child, :last-child) {
+  padding-left: 1ch;
+}
+.j-manifest i {
+  color: #c0b9ff;
+  font-style: normal;
+}
+.j-manifest b {
+  color: #9ee6d7;
+  font-weight: 500;
+}
+.j-input-line b {
+  display: inline-block;
+}
+.j-manifest em {
+  color: #ffc687;
+  font-style: normal;
+}
+.j-runtime-model,
+.j-runtime-running {
+  visibility: hidden;
+}
+.j-runtime-running {
+  width: 2.1em;
+  height: 0.5em;
+  background: radial-gradient(circle, var(--j-orange) 0.18em, transparent 0.23em) 0 / calc(100% / 3) 100%;
+  mask: linear-gradient(90deg, #0005 30%, #000 50%, #0005 70%) 100% / 300% 100%;
+}
+.j-runtime-install {
+  color: var(--j-receipt);
+  font-weight: 600;
+}
+.j-runtime-media {
+  position: relative;
+  height: clamp(20px, 85%, 54px);
+  width: 26%;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px #615ca04a;
+}
+.j-runtime-media :is(img, video, .j-runtime-clip) {
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+}
+.j-runtime-clip > div {
+  position: absolute;
+  inset: 0;
+  padding-inline: 8%;
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding-bottom: 4%;
+  color: white;
+  font: 600 clamp(10px, 1.4cqw, 14px)/1 var(--j-mono);
+  background: linear-gradient(160deg, transparent 40%, #14142ebf);
+  text-shadow: 0 1px 3px #201407;
+}
+.j-runtime-clip svg {
+  width: 0.85em;
+  height: 0.85em;
+}
+@container scene (width < 260px) {
+  .j-manifest {
+    letter-spacing: -0.035em;
+  }
+}
+@container scene (height < 110px) {
+  .j-job,
+  .j-manifest {
+    font-size: clamp(9px, min(4.05cqw, 11cqh), 11px);
+    line-height: 1.22;
+  }
+}
+@container scene (height < 82px) {
+  .j-backend svg,
+  .j-backend span {
+    display: none;
+  }
+  .j-job .j-backend {
+    top: 50%;
+    left: 5%;
+    translate: -50% -50%;
+    transform: rotate(-90deg);
+  }
+  .j-manifest {
+    top: 50%;
+    left: 10%;
+    letter-spacing: min(0px, 2.36cqw - 1ch);
+    line-height: 1.1;
+  }
+  .j-nodes {
+    font-size: 9px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-stack[data-runtime] {
+    --job-open: calc(var(--j-job-start) + 270ms);
+    --clip-start: calc(var(--j-receive) - 145ms);
+    .j-graph,
+    .j-runtime-model {
+      visibility: visible;
+      animation: j-pack-graph 270ms ease-in var(--j-job-start) forwards;
+    }
+    .j-job {
+      animation: j-open-job 390ms var(--j-rise) var(--job-open) backwards;
+    }
+    .j-runtime-running {
+      animation: j-run-dots calc((var(--clip-start) - var(--job-open)) / 2) linear var(--job-open) 2;
+    }
+    .j-manifest > div:not(.j-input-line),
+    .j-input-line span {
+      animation: j-write-job 130ms ease-out calc(var(--job-open) + 175ms) backwards;
+    }
+    .j-manifest > div:nth-child(2) {
+      animation-delay: calc(var(--job-open) + 285ms);
+    }
+    .j-input-line span {
+      animation-delay: calc(var(--job-open) + 395ms);
+    }
+    .j-manifest > div:nth-child(4) {
+      animation-delay: calc(var(--job-open) + 590ms);
+    }
+    .j-manifest > div:last-child {
+      animation-delay: calc(var(--job-open) + 685ms);
+    }
+    .j-input-line b {
+      animation: j-place-file 560ms var(--j-ease) var(--job-open) backwards;
+    }
+    @container scene (height < 82px) {
+      .j-input-line b {
+        animation: j-write-job 130ms ease-out calc(var(--job-open) + 395ms) backwards;
+      }
+    }
+    .j-nodes > img {
+      animation: j-reframe-input 620ms var(--j-rise) calc(var(--j-job-start) + 120ms);
+    }
+    .j-runtime-install,
+    .j-runtime-clip {
+      animation: j-print-clip 340ms var(--j-rise) var(--clip-start) backwards;
+    }
+    /* Move the crop into its socket, then feed it the aspect ratio
+       from the same node that sized the latent. Keep the lake in place. */
+    .j-decode {
+      animation: j-slot-crop 550ms var(--j-rise) calc(var(--j-job-start) - 2420ms) backwards;
+    }
+    .j-ratio-cable {
+      stroke-dasharray: 1;
+      animation: j-plug-ratio 485ms ease-in-out calc(var(--j-job-start) - 1930ms) backwards;
+    }
+    .j-ratio::after,
+    .j-decode::before {
+      animation: j-plug-light 510ms ease-out calc(var(--j-job-start) - 1950ms);
+    }
+    .j-decode::before {
+      animation-delay: calc(var(--j-job-start) - 1470ms);
+    }
+    .j-sampler {
+      animation: j-run-node 860ms ease-in-out calc(var(--j-job-start) - 3200ms) 3;
+    }
+    .j-decode-flow path {
+      animation: j-trace-graph 235ms linear calc(var(--j-job-start) - 685ms);
+    }
+    .j-decode-flow path:last-child {
+      animation-delay: calc(var(--j-job-start) - 425ms);
+      animation-duration: 390ms;
+    }
+  }
+  /* When the tab stays pinned, uncover the original graph beneath the
+     job. The end of this wipe starts the next take, including after a pause. */
+  .j-stack[data-runtime='repeat'] {
+    .j-graph,
+    .j-runtime-model {
+      animation:
+        j-pack-graph 270ms ease-in var(--j-job-start) forwards,
+        j-unpack-graph 350ms var(--j-rise) var(--j-rewind) forwards;
+    }
+    .j-job {
+      animation:
+        j-open-job 390ms var(--j-rise) var(--job-open) backwards,
+        j-store-file 350ms var(--j-rise) var(--j-rewind) forwards;
+    }
+    .j-manifest {
+      animation: j-store-file 310ms ease-in var(--j-rewind) forwards;
+    }
+    .j-runtime-install,
+    .j-runtime-clip {
+      animation:
+        j-print-clip 340ms var(--j-rise) var(--clip-start) backwards,
+        j-store-file 320ms var(--j-rise) var(--j-rewind) forwards;
+    }
+  }
+  @keyframes j-slot-crop {
+    from { transform: translate(10%, 12%) rotate(4deg); }
+    74% { transform: translate(-1%, -2%); }
+    to { transform: none; }
+  }
+  @keyframes j-plug-ratio {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes j-run-node {
+    50% { box-shadow: inset 0 0 12px #ff9a4226, 0 0 9px #ffa05850; }
+  }
+  @keyframes j-plug-light {
+    30% { scale: 1.36; background: #e2fff9; box-shadow: 0 0 6px 2px #8edbcf; }
+  }
+  @keyframes j-unpack-graph {
+    from { clip-path: inset(0 100% 0 0); visibility: visible; }
+    to { clip-path: inset(0); visibility: visible; }
+  }
+  @keyframes j-store-file {
+    from { clip-path: inset(0); }
+    to { clip-path: inset(0 0 0 100%); }
+  }
+  @keyframes j-pack-graph {
+    from {
+      clip-path: inset(0 0 0 0);
+      visibility: visible;
+    }
+    to {
+      clip-path: inset(0 0 0 100%);
+      visibility: hidden;
+    }
+  }
+  @keyframes j-open-job {
+    from {
+      clip-path: inset(0 0 0 100%);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+  @keyframes j-run-dots {
+    from {
+      mask-position: 100%;
+      visibility: visible;
+    }
+    to {
+      mask-position: 0%;
+      visibility: visible;
+    }
+  }
+  @keyframes j-write-job {
+    from {
+      opacity: 0;
+    }
+  }
+  /* The decoded file is the input value itself. Its centre sits 17
+     monospace characters into the middle line once the job opens. */
+  @keyframes j-place-file {
+    from {
+      translate: calc(79cqw - 17ch) 33cqh;
+      scale: 0.86;
+    }
+    70% {
+      color: #fffce7;
+      text-shadow: 0 0 10px #9ee6d7;
+    }
+  }
+  @keyframes j-reframe-input {
+    45% {
+      scale: 1.1;
+      box-shadow:
+        0 0 0 2px #c5bfff,
+        0 0 18px #8274fe;
+    }
+  }
+  @keyframes j-print-clip {
+    from {
+      clip-path: inset(0 0 0 100%);
+      translate: 8px 0;
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+      translate: 0 0;
+    }
+  }
+  @keyframes j-trace-graph {
+    from {
+      visibility: visible;
+      stroke-dashoffset: 0.18;
+    }
+    to {
+      visibility: visible;
+      stroke-dashoffset: -1;
+    }
+  }
+}

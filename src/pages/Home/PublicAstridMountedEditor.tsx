@@ -1,9 +1,12 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react';
 import type { PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { createJourneySession } from './journey/journeyTimeline.ts';
 import { JourneyPublisher } from './journey/journeyTimelinePublisher.tsx';
+import { generationTrackHeights } from './journey/useJourneyPose.ts';
 import { mixAt } from './journey/journeyTiming.ts';
-import { useJourney } from './journey/JourneyContext.ts';
+import { EDIT, EXTEND, GENERATE, useJourney } from './journey/JourneyContext.ts';
+import { PublicAstridEditorFrame } from './PublicAstridEditorFrame.tsx';
 import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx';
 import {
   PublicAstridInitialSelection,
@@ -13,11 +16,13 @@ import {
   PublicAstridTimeline,
 } from './PublicAstridEditorParts.tsx';
 import type { PublicAstridExampleBundle } from './publicAstridExample.tsx';
+import './PublicAstridMountedEditor.css';
 
 export interface PublicAstridMountedEditorProps {
   example: PublicAstridExampleBundle;
   audience: 'app' | 'agent';
   timelineRowHeight?: number;
+  filmLoader?: ReactNode;
   attempt: number;
   active?: boolean;
   transportOutlet: HTMLDivElement | null;
@@ -78,11 +83,30 @@ class ConversationErrorBoundary extends Component<ConversationErrorBoundaryProps
   }
 }
 
+/** Retry the failed clip in place, keeping the editor, selection and conversation mounted. */
+function PreviewRetry() {
+  const policy = useOptionalPreviewMediaFailure();
+  useEffect(() => {
+    if (!policy?.failure || !policy.retryPending) return;
+    const { clipId, source } = policy.failure;
+    const token = policy.retryTokenFor(clipId, source);
+    const timer = window.setTimeout(() => policy.markRetryFailed(clipId, source, token), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [policy]);
+  if (!policy?.enabled || !policy.failure) return null;
+  return (
+    <button className="astrid-preview-retry" type="button" onClick={policy.retry} disabled={policy.retryPending}>
+      {policy.retryPending ? 'Retrying…' : 'Retry video'}
+    </button>
+  );
+}
+
 /** Loads the real shared editor only after the light landing shell can paint. */
 export function PublicAstridMountedEditor({
   example,
   audience,
   timelineRowHeight = 52,
+  filmLoader,
   attempt,
   active = true,
   transportOutlet,
@@ -128,67 +152,67 @@ export function PublicAstridMountedEditor({
   const playerContainerRef = useRef<HTMLDivElement>(null);
 
   return (
-    <PublicAstridEditorProvider example={session.example} previewFailureEnabled={active && appView}>
+    <PublicAstridEditorProvider example={session.example} previewFailureEnabled>
       <PublicAstridInitialSelection />
       <PublicAstridPlaybackCoordinator audience={audience} active={active && section === 1} previewRef={previewRef} />
-      <div className="astrid-editor-tilt">
-        <div className="astrid-editor-surfaces" data-astrid-editor-root>
-          <section
-            className="astrid-surface astrid-player-surface"
-            ref={playerRef}
-            aria-label="Composition preview"
-            aria-hidden={!appView}
-            data-astrid-player-state={appView ? 'active' : 'background'}
-          >
-            <PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />
-          </section>
-          <aside
-            className="astrid-surface astrid-inspector-surface"
-            ref={inspectorRef}
-            id="astrid-public-inspector"
-            aria-label="Inspector"
-            aria-hidden={!appView}
-          >
-            <PublicAstridInspector active={active} onReady={markInspectorReady} />
-          </aside>
-          <section
-            className="astrid-surface astrid-timeline-surface"
-            ref={timelineRef}
-            style={section > 1 ? {
-              '--j-volume': section >= 4 ? mixAt(step).volume : 1,
-              '--j-row-height': `${timelineRowHeight}px`,
-            } as CSSProperties : undefined}
-            aria-label="Timeline"
-            aria-hidden={!appView}
-          >
-            <JourneyPublisher session={session} />
-            <PublicAstridTimeline active={active} onReady={markTimelineReady} rowHeight={timelineRowHeight} />
-          </section>
-          <aside
-            className="astrid-surface astrid-chat-surface"
-            ref={chatRef}
-            aria-label="Agent conversation"
-            aria-hidden={!agentView}
-          >
-            {conversationRequested && (
-              <ConversationErrorBoundary
-                key={conversationAttempt}
-                onRetry={retryConversation}
-                onFailure={markConversationReady}
-              >
-                <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {example.metadata.title} conversation…</div>}>
-                  <LazyConversation
-                    onReady={markConversationReady}
-                    onOpenVerifiedResult={onOpenVerifiedResult}
-                    active={conversationActive}
-                    headerAction={conversationHeaderAction}
-                  />
-                </Suspense>
-              </ConversationErrorBoundary>
-            )}
-          </aside>
-        </div>
-      </div>
+      <PublicAstridEditorFrame
+        appView={appView}
+        filmLoader={filmLoader}
+        playerRef={playerRef}
+        preview={<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />}
+      >
+        <aside
+          className="astrid-surface astrid-inspector-surface"
+          ref={inspectorRef}
+          id="astrid-public-inspector"
+          aria-label="Inspector"
+          aria-hidden={!appView}
+        >
+          <PublicAstridInspector active={active} onReady={markInspectorReady} />
+        </aside>
+        <section
+          className="astrid-surface astrid-timeline-surface"
+          ref={timelineRef}
+          style={section > 1 ? {
+            '--j-volume': mixAt(section === EDIT ? step : section >= EXTEND ? 6 : 0).volume,
+            '--j-picture-height': section === GENERATE ? `${generationTrackHeights.V1}px` : undefined,
+            '--j-row-height': `${timelineRowHeight}px`,
+          } as CSSProperties : undefined}
+          aria-label="Timeline"
+          aria-hidden={!appView}
+        >
+          <JourneyPublisher session={session} />
+          <PublicAstridTimeline
+            active={active}
+            onReady={markTimelineReady}
+            rowHeight={timelineRowHeight}
+            trackHeights={section === GENERATE ? generationTrackHeights : undefined}
+          />
+        </section>
+        <aside
+          className="astrid-surface astrid-chat-surface"
+          ref={chatRef}
+          aria-label="Agent conversation"
+          aria-hidden={!agentView}
+        >
+          {conversationRequested && (
+            <ConversationErrorBoundary
+              key={conversationAttempt}
+              onRetry={retryConversation}
+              onFailure={markConversationReady}
+            >
+              <Suspense fallback={<div className="astrid-conversation-loading" role="status">Loading {example.metadata.title} conversation…</div>}>
+                <LazyConversation
+                  onReady={markConversationReady}
+                  onOpenVerifiedResult={onOpenVerifiedResult}
+                  active={conversationActive}
+                  headerAction={conversationHeaderAction}
+                />
+              </Suspense>
+            </ConversationErrorBoundary>
+          )}
+        </aside>
+      </PublicAstridEditorFrame>
       <div
         className="astrid-preview-transport-outlet"
         data-astrid-rider="app"
@@ -196,7 +220,9 @@ export function PublicAstridMountedEditor({
         aria-label="Preview playback controls"
         aria-hidden={!appView}
         {...(agentView ? { inert: '' } : {})}
-      />
+      >
+        {active && appView && section === 1 && <PreviewRetry />}
+      </div>
     </PublicAstridEditorProvider>
   );
 }

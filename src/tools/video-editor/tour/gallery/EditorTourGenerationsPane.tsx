@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEditorDeviceClass } from '../runner/useIsDesktopEditor';
 import { TOUR_MOVE_EASE, TOUR_MOVE_MS } from '../runner/useSettledRects';
 import { Images } from 'lucide-react';
 import { GenerationsPaneControls } from '@/features/gallery/components/GenerationsPane/components/GenerationsPaneControls';
@@ -15,6 +16,7 @@ import {
   MediaGalleryTileFrame,
   resolveAspectRatioPadding,
 } from '@/shared/components/MediaGalleryItem/components/MediaGalleryTileFrame';
+import { cn } from '@/shared/components/ui/contracts/cn';
 import { UI_Z_LAYERS } from '@/shared/lib/uiLayers';
 import { usePaneControlsHosted } from '@/shared/state/paneControlsHost';
 import { preferredGenerationsHeight, usePanesStore } from '@/shared/state/panesStore';
@@ -30,6 +32,8 @@ interface EditorTourGenerationsPaneProps {
   onClosed?: () => void;
   /** Lay the tiles out in this many columns instead of the real pane's geometry (to compare the two by eye). */
   columns?: number;
+  /** Extra space above the pictures for an expanded phone card. The measurement anchor stays put. */
+  offset?: number;
   /**
    * Whether the resting-rect anchor is there for the tour's spotlight to measure. Defaults to `open`; the tour puts it
    * there as soon as it is heading for the gallery, before the pane opens, because the spotlight decides its move first
@@ -93,8 +97,11 @@ function TourGalleryTile({ image, index }: { image: GeneratedImageWithMetadata; 
  *
  * Mount it a beat before it opens so the four images are decoded by the time it slides in.
  */
-export function EditorTourGenerationsPane({ open, animate, onClosed, columns, anchored }: EditorTourGenerationsPaneProps) {
+export function EditorTourGenerationsPane({ open, animate, onClosed, columns, anchored, offset = 0 }: EditorTourGenerationsPaneProps) {
   const touch = usePaneControlsHosted();
+  // Reserve two lines of heading, the controls and both gaps below the four images.
+  const phone = useEditorDeviceClass() === 'phone';
+  const spaceBelow = phone ? 'calc(164px + env(safe-area-inset-bottom))' : 0;
   const tasksPaneWidth = usePanesStore((state) => state.tasksPaneWidth);
   const generationsPaneCap = usePanesStore((state) => state.generationsPaneHeight);
   // The Tasks pane's reserved width, as BrowserTourEditor computes it: the chat is a sheet or drawer on touch layouts.
@@ -106,13 +113,15 @@ export function EditorTourGenerationsPane({ open, animate, onClosed, columns, an
     false,
     generationsPaneCap,
   );
+  // Fit the four stills in two complete rows on a narrow phone.
+  const gridColumns = columns ?? (phone && realGeometry.width < 500 ? 2 : undefined);
   const geometry = useMemo(
-    () => (columns ? { ...realGeometry, baseCols: Math.max(1, Math.floor(columns)) } : realGeometry),
-    [realGeometry, columns],
+    () => (gridColumns ? { ...realGeometry, baseCols: Math.max(1, Math.floor(gridColumns)) } : realGeometry),
+    [realGeometry, gridColumns],
   );
   // The real pane sizes its page for a full grid, which at a forced column count would shrink the tiles to the cap and
   // change the count; a forced count sizes for the four tiles that are there.
-  const sizedFor = columns ? items.length : geometry.baseCols * geometry.maxRows;
+  const sizedFor = gridColumns ? items.length : geometry.baseCols * geometry.maxRows;
   const stage1 = useMemo(
     () => computePaneLayout({ ...geometry, itemCount: sizedFor }),
     [geometry, sizedFor],
@@ -198,6 +207,7 @@ export function EditorTourGenerationsPane({ open, animate, onClosed, columns, an
 
   const containerStyle: CSSProperties = {
     position: 'fixed', top: 0, left: 0, width: 0, height: 0, zIndex: UI_Z_LAYERS.EDITOR_TOUR_GALLERY,
+    ...(phone && { '--tour-gallery-space': `calc(${spaceBelow} - ${offset}px)` }),
   };
   const tabVisible = slid || closing;
 
@@ -212,7 +222,7 @@ export function EditorTourGenerationsPane({ open, animate, onClosed, columns, an
           right={reserve}
           transformClass={slid ? 'translate-y-0' : 'translate-y-full'}
           ref={frameRef}
-          className={animate ? undefined : 'transition-none'}
+          className={cn(!animate && 'transition-none', phone && slid && '-translate-y-[var(--tour-gallery-space)]')}
           onTransitionEnd={(event) => {
             if (event.target === event.currentTarget && event.propertyName === 'transform') finishClose();
           }}
@@ -306,7 +316,7 @@ export function EditorTourGenerationsPane({ open, animate, onClosed, columns, an
             data-testid="editor-tour-generations-anchor"
             aria-hidden="true"
             style={{
-              position: 'fixed', left: 0, bottom: 0, right: reserve, height: paneHeight,
+              position: 'fixed', left: 0, bottom: spaceBelow, right: reserve, height: paneHeight,
               opacity: 0, pointerEvents: 'none',
             }}
           />

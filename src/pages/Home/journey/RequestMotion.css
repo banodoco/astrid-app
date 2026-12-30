@@ -1,0 +1,98 @@
+/* A draft is transient. Give the previous exchange the whole log until
+   the outgoing message actually leaves the fixed composer. */
+.j-exchange[data-request-phase='typing'] {
+  height: 0;
+  overflow: clip;
+  visibility: hidden;
+}
+.j-exchange[data-request-phase='preparing'] .j-prompt {
+  visibility: hidden;
+}
+.j-draft {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.j-draft::after {
+  content: '';
+  display: inline-block;
+  width: 1.5px;
+  height: 1.16em;
+  margin-left: 1px;
+  vertical-align: -0.21em;
+  border-radius: 2px;
+  background: var(--j-orange);
+}
+@media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (min-height: 520px) {
+  /* Older prompts keep their colour when the reader scrolls back. */
+  [data-journey] .j-thread:not([data-reading-history]) .j-exchange[data-current='false'] .j-prompt {
+    background: color-mix(in srgb, var(--j-orange) 18%, var(--astrid-panel));
+    color: var(--astrid-ink);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .j-draft::after {
+    animation: j-draft-blink 900ms step-end infinite;
+  }
+  .j-composer[data-typing] .j-draft-send {
+    animation: j-draft-press var(--draft-duration) ease-out var(--draft-lead) both;
+  }
+  .j-exchange[data-request-phase='working'] .j-prompt[data-flight] {
+    animation: j-draft-send 315ms cubic-bezier(0.27, 0.83, 0.21, 1) backwards;
+  }
+  .j-exchange .j-prompt[data-flight] + .j-bubble {
+    animation: j-acknowledge 245ms var(--j-rise) 150ms backwards;
+  }
+  .j-composer[data-paused] .j-draft-send,
+  .j-composer[data-paused] .j-draft::after,
+  .j-exchange[data-current='true'][data-paused] .j-reply-words > span,
+  .j-exchange[data-current='true'][data-paused] .j-prompt[data-flight],
+  .j-exchange[data-current='true'][data-paused] .j-prompt[data-flight] + .j-bubble {
+    animation-play-state: paused;
+  }
+}
+@keyframes j-draft-blink {
+  75% {
+    opacity: 0;
+  }
+}
+@keyframes j-draft-press {
+  15%,
+  82% {
+    background: var(--j-orange);
+    color: #251706;
+    scale: 1;
+  }
+  89% {
+    scale: 1.11;
+  }
+  96% {
+    background: var(--astrid-ink);
+    color: var(--astrid-panel);
+    scale: 0.82;
+  }
+  100% {
+    scale: 0.96;
+  }
+}
+@keyframes j-draft-send {
+  from {
+    width: 100%;
+    max-width: 100%;
+    translate: 0 calc(1.35em + var(--chat-gap) + 22px);
+    background: var(--astrid-panel);
+    color: var(--astrid-ink);
+    border-radius: 20px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+  }
+  to {
+    width: var(--sent-width);
+    translate: 0 0;
+  }
+}
+@keyframes j-acknowledge {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.92;
+  }
+}

@@ -42,7 +42,7 @@ describe('main welcome routing', () => {
       boot.steps.push('import public');
       return { renderPublicEntry: () => { boot.steps.push('render public'); } };
     });
-    document.body.innerHTML = '<div id="root"></div>';
+    document.body.innerHTML = '<div id="boot" hidden></div><div id="root"></div>';
     window.history.replaceState({}, '', '/tools/video-editor');
   });
 
@@ -51,6 +51,7 @@ describe('main welcome routing', () => {
   async function enter(): Promise<void> {
     await import('@/app/main');
     await vi.waitFor(() => expect(boot.release).toHaveBeenCalledOnce());
+    expect(document.getElementById('boot')?.hidden).toBe(false);
   }
 
   it('skips the run-mode choice on the same-origin local build', async () => {
@@ -123,8 +124,10 @@ describe('main welcome routing', () => {
 
   it.each(['/', '/home', '/vision'])('keeps %s on the public entry without welcome, migration or Runtime startup', async path => {
     window.history.replaceState({}, '', path);
-    await enter();
-    expect(boot.steps).toEqual(['import public', 'render public']);
+    await import('@/app/main');
+    await vi.waitFor(() => expect(boot.steps).toEqual(['import public', 'render public']));
+    expect(document.getElementById('boot')).toBeNull();
+    expect(boot.release).not.toHaveBeenCalled();
     expect(boot.migrate).not.toHaveBeenCalled();
     expect(boot.identity).not.toHaveBeenCalled();
   });

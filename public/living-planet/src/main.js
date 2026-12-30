@@ -41,6 +41,10 @@ if(embed){
 const stats=opts.has('stats')&&!embed?diagnostics(renderer):null
 let targetA=Number(opts.get('angle'))||0,angle=targetA,tilt=level,targetTilt=level,zoom=defaultZoom,targetZoom=defaultZoom
 const initial=Number(opts.get('hour'))
+function localSun(sun){
+ return sun&&[sun.sunrise,sun.sunset,sun.before,sun.after].every(Number.isFinite)&&sun.before+sun.after>0?sun:null
+}
+let solar=embed?localSun(Object.fromEntries(['sunrise','sunset','before','after'].map(key=>[key,Number(opts.get(key))]))):null
 let hours=16,clock=hours,paused=reduced,compare=false,selected=null
 let aim=V(),point=V(),buttons=[],lastDegree=-1,lastIndex=-1,lastMinute=-1,t=0,intro=embed||reduced?2:0
 let lightHour,light
@@ -187,6 +191,12 @@ addEventListener('message',e=>{
   if(gestures.count)return
   userDriven=false
   gestures.stop()
+  // Keep the same longitude for the same hour on entry, Now and Back.
+  // Advance by the shortest arc, preserving an explicit camera adjustment.
+  targetA+=(mod(d.hours-hours+12,24)-12)*15
+  angle=targetA
+  solar=localSun(d.sun)??solar
+  lightHour=undefined
   setTime(d.hours,true)
  }else if(minuteOfDay(hours)!==minuteOfDay(d.hours))setTime(d.hours)
 })
@@ -341,7 +351,7 @@ function loop(now,dt,resumed){
  }
  const done=paused&&intro>=1.59&&settled({angle,targetA,zoom,targetZoom,tilt,targetTilt,hours,clock,aim,point})
  if(done){angle=targetA;zoom=targetZoom;tilt=targetTilt;clock=hours;aim.copy(point)}
- if(clock!==lightHour){lightHour=clock;light=lightAt(clock)}
+ if(clock!==lightHour){lightHour=clock;light=lightAt(clock,solar)}
  const {day}=light
  intro+=dt;season(day,t)
  if(!embed){atmosphere(light);hud()}

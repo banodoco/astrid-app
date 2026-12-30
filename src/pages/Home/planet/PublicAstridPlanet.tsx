@@ -1,13 +1,15 @@
+import { planetAngle } from './planetTime';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Rotate3d } from 'lucide-react';
 import type { PublicAstridSkySceneSnapshot, PublicAstridSkySession } from '../publicAstridSkySession';
+import type { PlanetCallbacks, PlanetEngineAPI } from './planetEngine';
 import { hasSoftwareWebGLRenderer } from './planetRenderer';
+import { colors, poses } from './mobilePlanetPreview';
 import './PublicAstridPlanet.css';
 
 // Bake /living-planet/index.html?embed&angle=-122&zoom=2.40&hour=16&v=15 at 1800×1600, DPR 1, transparent and uncropped.
 const livingPlanetPoster = new URL('./living-planet-poster.png', import.meta.url).href;
-const defaults = { zoom: 2.40, x: 0, y: 0, angle: -122 };
+const defaults = { zoom: 2.40, x: 0, y: 0 };
 const sliders = [
   ['zoom', 'Zoom', .4, 3.6, .01],
   ['x', 'Left / right (X)', -500, 500, 1],
@@ -88,13 +90,59 @@ function paintSeed(canvas: HTMLCanvasElement, sky: PublicAstridSkySceneSnapshot)
   pen.putImageData(image, 0, 0);
 }
 
-let poster: ImageBitmap | undefined;
-let decoding: Promise<ImageBitmap> | undefined;
-function decodePoster() {
-  return decoding ??= fetch(livingPlanetPoster).then(response => response.blob())
-    .then(blob => createImageBitmap(blob, { resizeWidth: stillCols, resizeHeight: gridRows(stillCols) }))
-    .then(sample => poster = sample)
-    .finally(() => { decoding = undefined; });
+// Keep the incoming view-transition snapshot on the visitor's meridian.
+// The full poster is always at 16:00, up to half a turn from the live view.
+function paintMobilePreview(canvas: HTMLCanvasElement, sky: PublicAstridSkySceneSnapshot) {
+  const pen = canvas.getContext('2d');
+  if (!pen) return;
+  canvas.width = 36;
+  canvas.height = 32;
+  const image = pen.createImageData(36, 32);
+  const packed = atob(poses[Math.round(sky.hours * 2) % poses.length]);
+  for (let i = 0; i < packed.length * 2; i++) {
+    const color = colors[(packed.charCodeAt(i >> 1) >> (4 * (i % 2))) & 15];
+    if (!color) continue;
+    const offset = ((Math.floor(i / 24) + 3) * 36 + (i % 24) + 6) * 4;
+    image.data[offset] = color >> 16;
+    image.data[offset + 1] = (color >> 8) & 255;
+    image.data[offset + 2] = color & 255;
+    image.data[offset + 3] = 255;
+  }
+  gradePoster(image, sky, 0, 0);
+  pen.putImageData(image, 0, 0);
+}
+
+let poster: HTMLCanvasElement | undefined;
+let decoding: Promise<HTMLCanvasElement> | undefined;
+function decodePoster(image: HTMLImageElement) {
+  // Reuse the fallback image's same-origin request. A separate fetch can
+  // download it twice on mobile, competing with the 3D mesh.
+  if (decoding) return decoding;
+  const ready = typeof image.decode === 'function'
+    ? image.decode()
+    : new Promise<void>((resolve, reject) => {
+        const finish = () => {
+          image.removeEventListener('load', finish);
+          image.removeEventListener('error', finish);
+          if (image.naturalWidth) resolve();
+          else reject(new Error('Planet poster unavailable'));
+        };
+        if (image.complete) finish();
+        else {
+          image.addEventListener('load', finish);
+          image.addEventListener('error', finish);
+        }
+      });
+  return decoding = ready.then(() => {
+    const sample = document.createElement('canvas');
+    sample.width = stillCols;
+    sample.height = gridRows(stillCols);
+    const pen = sample.getContext('2d');
+    if (!pen) throw new Error('Unable to sample the planet poster');
+    pen.imageSmoothingQuality = 'high';
+    pen.drawImage(image, 0, 0, sample.width, sample.height);
+    return poster = sample;
+  }).finally(() => { decoding = undefined; });
 }
 
 function gradePoster({ data: pixels, width }: ImageData, { hours, darkness, times }: PublicAstridSkySceneSnapshot,
@@ -134,37 +182,37 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   active?: boolean;
   session: PublicAstridSkySession;
 }) {
-  // Even the first WebGL frame can block the host thread for seconds in mobile
-  // WebKit. Decide once at entry so rotating a phone never starts it under a
-  // reader. Keep the sky-graded still until the visitor opts into the scene.
-  const [onDemand] = useState(() => window.matchMedia('(max-width: 960px), (pointer: coarse)').matches);
-  const [exploring, setExploring] = useState(false);
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const softwareRenderer = hasSoftwareWebGLRenderer();
-  const supported = live && !reduced && typeof WebGL2RenderingContext !== 'undefined' && !softwareRenderer;
-  const posterMode = onDemand || reduced || softwareRenderer;
-  const canRender = supported && (!onDemand || exploring);
-  const graded = canRender || posterMode;
+  // Keep the compact scene across orientation changes. It also runs on
+  // software WebGL, where the full desktop simulation would block scrolling.
+  const [mobile] = useState(() => window.matchMedia('(max-width: 960px), (pointer: coarse)').matches);
+  const reduced = !live || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [unavailable, setUnavailable] = useState(false);
+  const supported = !unavailable && typeof WebGL2RenderingContext !== 'undefined' && (mobile || !hasSoftwareWebGLRenderer());
+  const posterMode = mobile || !supported || reduced;
+  // The compact scene is interactive even with reduced motion. In that
+  // mode it only renders on demand, with no idle animation or momentum.
+  const canRender = supported && (mobile || !reduced);
+
   const stageRef = useRef<HTMLDivElement>(null);
-  const [engine, setEngine] = useState<import('./planetEngine').PlanetEngineAPI | null>(null);
+  const [engine, setEngine] = useState<PlanetEngineAPI | null>(null);
   const [inView, setInView] = useState(true);
   const [rendered, setRendered] = useState(false);
   const stackRef = useRef<HTMLDivElement>(null);
-  const [boot, setBoot] = useState(false);
+  const [boot, setBoot] = useState(mobile && active);
   // A Home↔Vision view transition marks <html> with `data-astrid-page-transition` and
   // clears it once the transition settles. Running the WebGL engine while that marker
   // is up (software-rendered CI especially) starves the main thread and strands the
-  // marker, so the engine starts only once the first transition has settled.
+  // marker, so only the heavy desktop engine waits for the transition.
   const [transitionSettled, setTransitionSettled] = useState(
-    () => typeof document === 'undefined' || !document.documentElement.dataset.astridPageTransition);
+    () => mobile || typeof document === 'undefined' || !document.documentElement.dataset.astridPageTransition);
   // Every later room switch begins with this planet already mounted, and Vision becomes
   // active inside the transition's own callback. Track the marker for as long as the
   // planet is mounted, so each transition holds the engine again rather than only the first.
   const [transitionLive, setTransitionLive] = useState(
     () => typeof document !== 'undefined' && !!document.documentElement.dataset.astridPageTransition);
   const [finished, setFinished] = useState(false);
-  const [adjustments, setAdjustments] = useState<Partial<typeof defaults>>({});
-  const tuning = { ...defaults, ...adjustments };
+  const [adjustments, setAdjustments] = useState<Partial<typeof defaults & { angle: number }>>({});
+  const tuning = { ...defaults, angle: planetAngle(session.getSnapshot().hours), ...adjustments };
   const [showTuner] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.has('tune-planet') || params.get('tune') === '1';
@@ -184,8 +232,15 @@ export function PublicAstridPlanet({ live, active = true, session }: {
   const initialEntrance = useRef(true);
   useLayoutEffect(() => {
     const stack = stackRef.current;
-    if (!stack || finished) return;
+    // The poster is also a renderer. Park its sky subscription with the
+    // globe and sample the current hour before the first visible frame.
+    if (!stack || !active || !inView || finished) return;
     const canvases = stack.querySelectorAll('canvas');
+    if (mobile && canRender) {
+      paintMobilePreview(canvases[0], session.getSnapshot());
+      setBoot(true);
+      return;
+    }
     if (!poster) {
       paintSeed(canvases[0], session.getSnapshot());
       if (canvases[0].getContext('2d')) stack.dataset.painted = '';
@@ -193,17 +248,13 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     let disposed = false;
     let frame = 0;
     let unsubscribe: (() => void) | undefined;
-    // Give the initial grid a paint before the embed starts compiling. Only the
-    // WebGL path boots: under reduced motion the graded poster canvases are the
-    // final picture (see the note above), so scheduling a boot frame for
-    // `setBoot(true)` is dead work that strands the page's main thread on a
-    // software renderer and leaves a pending frame the page must own.
+    // Give the initial grid a paint before starting the renderer.
     if (canRender) {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => setBoot(true));
       });
     }
-    const show = (sample: ImageBitmap) => {
+    const show = (sample: HTMLCanvasElement) => {
       if (disposed) return;
       const layers = posterMode ? calm : diffusion;
       const sky = session.getSnapshot();
@@ -225,23 +276,32 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         stack.dataset.painted = '';
         if (initialEntrance.current) stack.dataset.armed = '';
       }
-      let hours = sky.hours;
+      let previous = sky;
       unsubscribe = session.subscribe(() => {
         const next = session.getSnapshot();
-        if (next.hours === hours) return;
-        hours = next.hours;
+        if (next.hours === previous.hours && next.times.sunrise === previous.times.sunrise &&
+            next.times.sunset === previous.times.sunset) return;
+        previous = next;
         paint(next);
       });
     };
     if (poster) show(poster);
-    else void decodePoster().then(show, () => { /* Keep the inline grid until WebGL draws. */ });
+    else {
+      const image = stack.querySelector('img');
+      if (image) void decodePoster(image).then(show, () => {
+        if (!disposed && image.naturalWidth) {
+          delete stack.dataset.painted;
+          canvases[0].width = 0;
+        }
+      });
+    }
     return () => {
       disposed = true;
       delete stack.dataset.armed;
       unsubscribe?.();
       cancelAnimationFrame(frame);
     };
-  }, [canRender, graded, finished, posterMode, session]);
+  }, [active, inView, canRender, finished, mobile, posterMode, session]);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -262,7 +322,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       for (const layer of layers) layer.updatePlaybackRate(remaining / 350);
     }
     const fade = stack.animate([{ opacity: 1 }, { opacity: 0 }], {
-      delay: Math.min(350, remaining), duration: reduced ? 450 : 280, easing: 'ease-in-out', fill: 'forwards',
+      delay: Math.min(350, remaining), duration: reduced ? 0 : 280, easing: 'ease-in-out', fill: 'forwards',
     });
     fade.onfinish = () => {
       engine.finishDenoise();
@@ -276,7 +336,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
 
   useLayoutEffect(() => {
     const field = stageRef.current?.parentElement;
-    if (!canRender || !active || !field || typeof IntersectionObserver === 'undefined') return;
+    if (!active || !field || typeof IntersectionObserver === 'undefined') return;
     const rect = field.getBoundingClientRect();
     setInView(rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight &&
       rect.right > 0 && rect.left < window.innerWidth);
@@ -285,10 +345,10 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     });
     observer.observe(field);
     return () => observer.disconnect();
-  }, [active, canRender]);
+  }, [active]);
 
   useEffect(() => {
-    if (transitionSettled) return;
+    if (transitionSettled || !active || !inView) return;
     const root = document.documentElement;
     if (!root.dataset.astridPageTransition) { setTransitionSettled(true); return; }
     const observer = new MutationObserver(() => {
@@ -298,7 +358,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     });
     observer.observe(root, { attributes: true, attributeFilter: ['data-astrid-page-transition'] });
     return () => observer.disconnect();
-  }, [transitionSettled]);
+  }, [active, inView, transitionSettled]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -311,10 +371,10 @@ export function PublicAstridPlanet({ live, active = true, session }: {
     const stage = stageRef.current;
     if (!canRender || !boot || !transitionSettled || !stage) return;
     let mounted = true;
-    let scene: import('./planetEngine').PlanetEngineAPI | undefined;
-    void import('./planetEngine').then(({ initPlanetEngine }) => {
-      if (!mounted) return;
-      scene = initPlanetEngine(stage, {
+    let scene: PlanetEngineAPI | undefined;
+    const unavailable = () => { if (mounted) setUnavailable(true); };
+    const start = async () => {
+      const callbacks: PlanetCallbacks = {
         onReady: () => setRendered(true),
         onLost: () => {
           initialEntrance.current = false;
@@ -325,11 +385,19 @@ export function PublicAstridPlanet({ live, active = true, session }: {
           });
         },
         onTimeChange: session.setManualHours,
-      }, session.getSnapshot().hours);
+      };
+      if (mobile) {
+        const { initMobilePlanet } = await import('./mobilePlanet');
+        if (!mounted) return;
+        scene = initMobilePlanet(stage, callbacks, session.getSnapshot(), !reduced, unavailable);
+      } else {
+        const { initPlanetEngine } = await import('./planetEngine');
+        if (!mounted) return;
+        scene = initPlanetEngine(stage, callbacks, session.getSnapshot());
+      }
       setEngine(scene);
-    }).catch((error: unknown) => {
-      if (mounted) console.error('Unable to start the Astrid planet.', error);
-    });
+    };
+    void start().catch(unavailable);
     return () => {
       mounted = false;
       scene?.dispose();
@@ -337,23 +405,25 @@ export function PublicAstridPlanet({ live, active = true, session }: {
       setRendered(false);
       setFinished(false);
     };
-  }, [boot, canRender, session, transitionSettled]);
+  }, [boot, canRender, mobile, reduced, session, transitionSettled]);
 
   useLayoutEffect(() => {
     // A transition holds only the engine. Vision first mounts inside one with its
     // entrance still armed, and a paused embed reports `lost` itself.
-    engine?.setPaused(!active || !inView || transitionLive);
-    if (!active || !inView) {
+    engine?.setPaused(!active || !inView || (!mobile && transitionLive));
+    // The mobile canvas preserves its last frame. Keep that exact view for
+    // scroll-back, modal dismissal and the next Home-to-Vision transition.
+    if (!mobile && (!active || !inView)) {
       initialEntrance.current = false;
       if (stackRef.current) delete stackRef.current.dataset.armed;
       setRendered(false);
       setFinished(false);
     }
-  }, [active, inView, transitionLive, engine]);
+  }, [active, inView, transitionLive, engine, mobile]);
 
   useEffect(() => {
     if (!engine || !active || !inView || !rendered) return;
-    const sync = () => engine.setTimeOfDay(session.getSnapshot().hours);
+    const sync = () => engine.setTimeOfDay(session.getSnapshot());
     sync();
     return session.subscribe(sync);
   }, [active, inView, engine, rendered, session]);
@@ -365,17 +435,12 @@ export function PublicAstridPlanet({ live, active = true, session }: {
         '--tune-y': adjustments.y === undefined ? undefined : `${adjustments.y}px`,
       } as CSSProperties}>
       <div className="planet-stage" ref={stageRef}>
-        {!graded ? <img src={livingPlanetPoster} alt="" /> :
-          (!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true">
+        {(!finished || !rendered) && <div className="planet-denoise" ref={stackRef} aria-hidden="true"
+          data-preview={mobile && canRender || undefined}>
             {(posterMode ? calm : diffusion).map(([cell]) => <canvas key={cell} />)}
-            <img src={livingPlanetPoster} decoding="sync" alt="" />
+            {!poster && !(mobile && canRender) && <img src={livingPlanetPoster} decoding="async" alt="" />}
           </div>}
       </div>
-      {onDemand && supported && <button type="button" className="planet-explore"
-        aria-label="Explore the globe in 3D" aria-pressed={exploring}
-        onClick={() => setExploring(value => !value)}>
-        <Rotate3d size={19} strokeWidth={1.7} aria-hidden="true" /> 3D
-      </button>}
       {showTuner && rendered && engine && <div className="planet-tuner">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Tune planet</button>
         {open && <section aria-label="Zoom & Orientation Tuner">
@@ -396,7 +461,7 @@ export function PublicAstridPlanet({ live, active = true, session }: {
             <button type="button" onClick={() => {
               setAdjustments({});
               setCopied('');
-              engine.tune(defaults.zoom, defaults.angle);
+              engine.tune(defaults.zoom, planetAngle(session.getSnapshot().hours));
             }}>Reset</button>
             <button type="button" onClick={copyConfig}>
               {copied === config ? 'Copied' : copied === 'failed' ? 'Select text to copy' : 'Copy config'}

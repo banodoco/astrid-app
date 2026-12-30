@@ -8,6 +8,7 @@ import { TourCard } from '../card/TourCard';
 import { TourGalleryLayer } from '../gallery/TourGalleryLayer';
 import { TourSpotlight } from './TourSpotlight';
 import { backEditorTour, finishEditorTour, isEditorTourBeatReady, runEditorTourPrimary, watchEditorTourSend } from './tourBeats';
+import { PHONE_GAP, usePhoneResultOffset } from './phoneResult';
 import { placeCard, type CardPosition } from './cardPlacement';
 import { TOUR_LEAVE_MS, TOUR_MOVE_EASE, TOUR_MOVE_MS, useSettledRects } from './useSettledRects';
 import { spotlightTargetKey, useSpotlightMeasurement, useSpotlightRects, type SpotlightRect, type SpotlightTarget } from './useSpotlightRects';
@@ -19,10 +20,6 @@ import type { TimelineDeviceClass } from '../../lib/mobile-interaction-model';
 
 /** Matches the phone card's `w-[calc(100vw-24px)]`. */
 const PHONE_EDGE = 12;
-/** How close to the top of the screen a phone's land card may sit, to stay off the preview on the shortest phones. */
-const PHONE_LAND_TOP = 6;
-/** The gap between a phone's card and what it points at. */
-const PHONE_GAP = 8;
 
 /** How long into a step with no card its unseen card takes that step's own content: once the spotlight's move is over. */
 const HIDDEN_CARD_SWAP_MS = TOUR_MOVE_MS + 140;
@@ -85,13 +82,9 @@ export function cardHidden(device: TimelineDeviceClass, phase: string | undefine
   return (phase === 'working' && device !== 'desktop') || phase === 'watch';
 }
 
-/**
- * A phone's land card hangs from the top of the screen, over the editor's dimmed header and above the preview, so the
- * preview and the timeline rows under it stay in view. Its top never moves: with its body showing it reaches down over
- * the top of the preview, and folding the body away (the tab on its bottom edge) shrinks it back up, clear of it.
- */
-export function phoneLandPosition(): CardPosition {
-  return { left: PHONE_EDGE, top: PHONE_LAND_TOP };
+/** The last lit edge may belong to a row, the preview or the Generations pane. */
+export function phoneExplainerPosition(rects: readonly SpotlightRect[]): CardPosition {
+  return { left: PHONE_EDGE, top: Math.max(...rects.map((rect) => rect.y + rect.height)) + PHONE_GAP };
 }
 
 /**
@@ -193,6 +186,7 @@ function RunningTour() {
 
   // The card and the cutouts take their new places together, on the render that knows the new card's size; until then
   // (the render that mounts the new content, before paint) they hold where they are.
+  const phoneExplainer = device === 'phone' && (shownBeat === 'land' || shownBeat === 'gallery');
   const shown = useRef<{ rects: readonly SpotlightRect[]; position: CardPosition } | null>(null);
   if (size?.key === commit.key || !shown.current) {
     const cardSize = size ?? { width: 360, height: 160 };
@@ -200,9 +194,8 @@ function RunningTour() {
     const rects = commit.rects;
     // Desktop's working card stays beside the transcript as a whole, so it does not hop when the lit exchange expands.
     const beside = device === 'desktop' && shownPhase === 'working' && transcriptBox.length ? transcriptBox : rects;
-    // A phone's card spans the width: in the middle of the screen, or right above or below what it points at; on a land
-    // beat always above the preview. On touch the reply's card sits just above the actions it explains, in the chat.
-    const position = device === 'phone' && shownBeat === 'land' && rects.length ? phoneLandPosition() : placeCard(beside, cardSize, viewport, {
+    // Folding and unfolding keeps the step and spotlight in place. CSS anchors the open card at the top.
+    const position = phoneExplainer && rects.length ? phoneExplainerPosition(rects) : placeCard(beside, cardSize, viewport, {
       ...(device === 'phone' ? { edge: PHONE_EDGE, gap: PHONE_GAP } : {}),
       preferAbove: device !== 'desktop' && shownBeat === 'respond',
       ...(device === 'desktop' ? { avoid: desktopCardAvoid(shownBeat) } : {}),
@@ -211,7 +204,10 @@ function RunningTour() {
   }
   const { rects: spotlit, position } = shown.current;
   // Stable elements: a new rect or position re-renders this component, not the gallery layer or the card's content.
-  const gallery = useMemo(() => <TourGalleryLayer />, []);
+  const shift = usePhoneResultOffset(cardRef, phoneExplainer && !hidden ? commit.key : '', size, spotlit, shownBeat === 'gallery');
+  const shifted = shift ? spotlit.map((rect) => ({ ...rect, y: rect.y + shift })) : spotlit;
+  const galleryShift = shownBeat === 'gallery' ? shift : 0;
+  const gallery = useMemo(() => <TourGalleryLayer offset={galleryShift} />, [galleryShift]);
   // A step with no card keeps the last card's content while its host fades out where it stands: the next card's content
   // never shows inside a box that is on its way out. Once the spotlight's move is over the unseen card takes the step's
   // own content, so its size and place are final long before it fades in (and mounting it never lands on the move).
@@ -239,12 +235,17 @@ function RunningTour() {
     />
   ), [shownActNumber, cardBeat, shownWorking, arrived, cardRise, device]);
   const moves = motion && commit.animate;
+  // The host includes the safe-area padding. Clamp against its live height while the details fold.
+  const top = phoneExplainer
+    ? `var(--tour-expanded-top, min(${position.top + Math.min(0, shift)}px, calc(100dvh - 100% - 8px)))`
+    : `${position.top}px`;
+  const travel = `transform ${TOUR_MOVE_MS}ms ${TOUR_MOVE_EASE}`;
   return (
     <>
       {gallery}
       {/* While a result plays alone there is no card on screen: say so to those who cannot see it play. */}
       <div role="status" aria-live="polite" className="sr-only" data-editor-tour-watch-status>{watchShown ? SCRIPT.watching : ''}</div>
-      <TourSpotlight rects={spotlit} clickable={sendRects[0] ?? null} reducedMotion={reducedMotion} animate={commit.animate} />
+      <TourSpotlight rects={shifted} clickable={sendRects[0] ?? null} reducedMotion={reducedMotion} animate={commit.animate} />
       <div
         ref={cardRef}
         data-editor-tour-card-host
@@ -256,13 +257,13 @@ function RunningTour() {
         className={device === 'phone' ? 'fixed left-0 top-0 pb-[env(safe-area-inset-bottom)]' : 'fixed left-0 top-0'}
         style={{
           zIndex: UI_Z_LAYERS.EDITOR_TOUR_CARD,
-          transform: `translate3d(${position.left}px, ${position.top}px, 0)`,
+          transform: `translate3d(${position.left}px, ${top}, 0)`,
           willChange: 'transform',
           opacity: hidden ? 0 : 1,
           transition: !moves ? 'none'
             : hidden ? `opacity ${TOUR_LEAVE_MS}ms ease-out, transform 0s linear ${TOUR_LEAVE_MS}ms`
-            : inPlace ? `opacity ${TOUR_ARRIVE_MS}ms ease-out`
-            : `transform ${TOUR_MOVE_MS}ms ${TOUR_MOVE_EASE}`,
+            : inPlace ? `opacity ${TOUR_ARRIVE_MS}ms ease-out${phoneExplainer ? `, ${travel}` : ''}`
+            : travel,
           // Between the store's beat changing and the card showing it, the old card's buttons would act on the new beat;
           // while it travels in, its content is not there yet.
           pointerEvents: pending || !landed || hidden ? 'none' : undefined,

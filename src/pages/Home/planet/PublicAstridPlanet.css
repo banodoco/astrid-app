@@ -1,26 +1,26 @@
 /* The manifesto starts in flow just below the sticky desktop bar. */
 .astrid-vision > .astrid-vision-manifesto {
   --opening: calc(100svh - 86px);
-  --hero-pad: 14px;
+  --hero-pad: clamp(16px, 3svh, 36px);
   --copy-gap: clamp(20px, 3vw, 44px);
-  --column: min(100% - var(--astrid-vision-gutter) * 1.5, 1360px);
+  --column: min(100% - var(--astrid-vision-gutter) * 1.5, 1600px);
   --copy-width: min(36vw, 510px);
   /* WebGL alpha edges in the resting 1800 × 1600 frame at 2.40, -122°:
      land [353,426 → 1468,1397], Balloon House [1338,164 → 1484,475].
-     Center symmetrically on the full vertical silhouette [164..1397] so both
-     the balloon crown and island fill the opening boldly without dead space. */
-  --scene-width: calc(1468 - 353);
-  --scene-center-x: calc((353 + 1468) / 2);
-  --scene-center-y: calc((426 + 1397) / 2 + 95);
-  --slot-width: calc(50vw + var(--column) / 2 - var(--copy-width) - var(--copy-gap) + 220px);
-  --slot-center: calc(50% - var(--column) / 2 + var(--copy-width) + var(--copy-gap) + var(--slot-width) / 2);
-  --desktop-x: -137px;
-  --desktop-y: 75px;
-  /* Bold up-close desktop scale (equivalent to zoom=2.52 x=-137px y=75px at angle=-122°). */
+     The live iframe and the poster have the same transparent margins. */
+  --scene-width: calc(1484 - 353);
+  /* Size the desktop composition to the land. Allow the balloon and
+     the very top of the canopy to pass behind the navigation. */
+  --scene-top: 440;
+  --scene-height: calc(1397 - var(--scene-top));
+  --scene-center-x: calc((353 + 1484) / 2);
+  --scene-center-y: calc((var(--scene-top) + 1397) / 2);
+  --slot-width: calc(var(--column) - var(--copy-width) - var(--copy-gap));
+  --slot-center: calc(50% + (var(--copy-width) + var(--copy-gap)) / 2);
   --disc: calc(min(
     var(--slot-width) / var(--scene-width),
-    (var(--opening) - var(--hero-pad) * 2) / 760
-  ) * 1600 / 2.8 * 1.05);
+    (var(--opening) - 18px) / var(--scene-height)
+  ) * 1600 / 2.8);
   width: auto;
   margin-inline: calc(-1 * var(--astrid-vision-gutter));
   overflow-x: clip;
@@ -48,6 +48,30 @@
   z-index: 1;
   width: var(--copy-width);
 }
+@media (width >= 1100px) and (pointer: fine) {
+  /* Match the type to the island's visible height. When the window
+     is shallow, bring the copy in with the shrinking silhouette. */
+  .astrid-vision > .astrid-vision-manifesto {
+    --column: min(100% - var(--astrid-vision-gutter) * 1.5, clamp(1200px, 190svh, 1600px));
+    /* Give the island part of the unused gutter on either side while
+       keeping its horizontal centre and lower rim in place. The crown
+       can pass behind the glass bar. The poster uses the same frame. */
+    --slot-width: calc(var(--column) - var(--copy-width) - 18px);
+    --scene-top: 486;
+  }
+  .astrid-vision-hero-copy {
+    padding-bottom: clamp(0px, 5svh - 28px, 30px);
+  }
+  .astrid-vision .astrid-vision-manifesto h1 {
+    font-size: clamp(52px, min(5vw, 7.6svh), 69px);
+    line-height: 1.02;
+  }
+  .astrid-vision .astrid-vision-lead {
+    max-width: 20em;
+    margin-top: clamp(18px, 3.6svh, 32px);
+    text-wrap: pretty;
+  }
+}
 .astrid-vision-planet {
   --tune-x: 0px;
   --tune-y: 0px;
@@ -65,11 +89,11 @@
   position: absolute;
   left: var(--slot-center);
   top: 50%;
-  translate: calc(var(--desktop-x, 0px) + var(--tune-x) - 100% * var(--scene-center-x) / 1800)
-             calc(var(--desktop-y, 0px) + var(--tune-y) - 100% * var(--scene-center-y) / 1600);
+  translate: calc(var(--tune-x) - 100% * var(--scene-center-x) / 1800)
+             calc(var(--tune-y) - 100% * var(--scene-center-y) / 1600);
   user-select: none;
 }
-.planet-stage > :is(img, iframe, .planet-denoise) {
+.planet-stage > :is(img, iframe, .planet-mobile, .planet-denoise) {
   position: absolute;
   inset: 0;
   display: block;
@@ -94,6 +118,7 @@
 }
 .planet-denoise[data-painted] img { display: none; }
 .astrid-vision-planet:not([data-live]) iframe { opacity: 0; }
+.astrid-vision-planet:not([data-live]) .planet-mobile { visibility: hidden; }
 .planet-denoise canvas {
   position: absolute;
   inset: 0;
@@ -103,6 +128,7 @@
   image-rendering: pixelated;
 }
 .planet-denoise canvas:first-child { opacity: 1; }
+.planet-denoise[data-preview] canvas { image-rendering: auto; }
 /* Keep the outgoing grid dense until the next grid covers it. All four
    animations share one clock, including when accelerated on a cache hit. */
 .planet-denoise[data-armed] canvas:not(:only-of-type) {
@@ -125,29 +151,18 @@
 @keyframes planet-detail {
   0%, 67% { opacity: 0; } 100% { opacity: 1; }
 }
-.astrid-vision-planet[data-live] iframe { pointer-events: auto; }
-.planet-explore {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 2;
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 13px;
-  color: var(--astrid-ink);
-  background: color-mix(in oklab, var(--astrid-panel) 92%, transparent);
-  border: 1px solid var(--astrid-line);
-  border-radius: 24px;
-  box-shadow: 0 3px 12px #25160812;
-  font: 600 13px/1 Inter, system-ui, sans-serif;
-  cursor: pointer;
-  touch-action: manipulation;
+.astrid-vision-planet[data-live] :is(iframe, .planet-mobile) { pointer-events: auto; }
+.planet-mobile {
+  cursor: grab;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
-.planet-explore[aria-pressed="true"] { background: var(--astrid-ink); color: var(--astrid-panel); }
-.planet-explore:focus-visible { outline: 2px solid var(--astrid-accent); outline-offset: 3px; }
+.planet-mobile:active { cursor: grabbing; }
+.planet-mobile:focus-visible { outline: none; }
+.astrid-vision-planet:has(.planet-mobile:focus-visible) {
+  outline: 2px solid var(--astrid-accent);
+  outline-offset: 3px;
+}
 .planet-tuner {
   position: absolute;
   right: clamp(16px, 2vw, 32px);
@@ -188,16 +203,16 @@
 }
 .planet-tuner input { width: 54%; margin: 0; accent-color: var(--astrid-accent); }
 .planet-tuner output { font: 12px/1.5 monospace; user-select: all; }
-@media (max-width: 960px) {
+@media (max-width: 960px), (pointer: coarse) and (width < 1100px) and (orientation: portrait) {
   .astrid-vision > .astrid-vision-manifesto {
     --column: calc(100% - var(--astrid-vision-gutter) * 2);
     --slot-center: 50%;
-    --scene-center-y: calc((164 + 1397) / 2);
-    --disc: calc(90vw / var(--scene-width) * 1600 / 2.8);
-    --desktop-x: 0px;
-    --desktop-y: 0px;
+    --scene-top: 164;
+    /* Anchor the illustration to the small viewport so a retracting
+       toolbar never pushes the headline away from the reader. */
+    --disc: calc(min(88vw, clamp(260px, 43svh, 540px)) / var(--scene-width) * 1600 / 2.8);
     min-height: 0;
-    padding-block: 26px 0;
+    padding-block: clamp(12px, 2.2svh, 24px) 0;
   }
   /* Reserve a full row for the silhouette, from balloon to lower cliff. */
   .astrid-vision .astrid-vision-hero {
@@ -205,13 +220,42 @@
     min-height: 0;
     padding-block: 0;
   }
-  .astrid-vision-hero-copy { width: 100%; }
+  .astrid-vision-hero-copy { width: 100%; grid-row: 2; }
   .astrid-vision-planet {
+    grid-row: 1;
     position: relative;
-    height: calc(var(--disc) * 2.8 * (1397 - 164) / 1600);
+    height: calc(var(--disc) * 2.8 * var(--scene-height) / 1600);
   }
 
   .planet-tuner { right: 0; bottom: 4px; }
+}
+
+/* The taller tablet screen has space for both the island and the
+   complete introduction. Keep the lead aligned with the goals below. */
+@media (pointer: coarse) and (720px <= width < 1100px) and (orientation: portrait) {
+  .astrid-vision > .astrid-vision-manifesto {
+    --disc: calc(min(72vw, 52svh) / var(--scene-width) * 1600 / 2.8);
+    padding-block-start: 10px;
+  }
+  .astrid-vision .astrid-vision-manifesto h1 {
+    max-width: 24ch;
+    font-size: clamp(42px, 5.6vw, 56px);
+  }
+  .astrid-vision .astrid-vision-lead { max-width: 56ch; }
+}
+
+/* Let the orbiting balloon pass under the bar on a phone. Keep the land
+   clear of the title and use the recovered height for the source link.
+   The same box positions the still, 3D world and touch surface. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .astrid-vision > .astrid-vision-manifesto {
+    --disc: calc(min(92vw, clamp(240px, 46svh, 510px)) / var(--scene-width) * 1600 / 2.8);
+    --copy-gap: 16px;
+    padding-block-start: 0;
+  }
+  .astrid-vision-planet {
+    margin-top: clamp(-48px, 15svh - 138px, -6px);
+  }
 }
 
 .astrid-vision > .astrid-vision-chapters {
@@ -229,7 +273,7 @@
   padding-top: 0;
 }
 .astrid-vision-chapters .astrid-vision-standards { margin-top: clamp(42px, 5vw, 72px); }
-@media (max-width: 760px) {
+@media (max-width: 760px) and ((width < 720px) or (height < 600px) or (not (pointer: coarse))) {
   .astrid-vision > .astrid-vision-chapters {
     width: auto;
     margin-inline: calc(8px - var(--astrid-vision-gutter));

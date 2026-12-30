@@ -179,7 +179,7 @@ test('optional aspiration commitments are separately collapsed and empty project
 });
 
 test('mobile sigils share full-height alignment and the footer illustration needs no entrance', async ({ page }, info) => {
-  const feed = await pinLive(page);
+  await pinLive(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/vision', { waitUntil: 'domcontentloaded' });
@@ -196,7 +196,9 @@ test('mobile sigils share full-height alignment and the footer illustration need
   await expect(underline).toHaveText('artistic potential');
   await expect(underline.locator('svg')).toHaveAttribute('shape-rendering', 'crispEdges');
   await expect(underline.locator('path')).toHaveAttribute('stroke-linecap', 'square');
-  await expect(page.locator('#astrid-vision-title')).toHaveText(feed.vision.title);
+  const title = page.locator('#astrid-vision-title');
+  await expect(title).toHaveText('Unlock the artistic potential of open-source AI');
+  expect(await title.evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))).toBeLessThan(2.05);
   await expect(page.locator('#astrid-vision-standards-title')).toHaveText('What guides us');
   await expect(page.locator('#astrid-vision-north-star-title')).toHaveText('What we’re building');
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -374,7 +376,25 @@ for (const width of [390, 1440]) {
     await expect(home).toHaveAttribute('data-retained-proof', 'same');
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(expectedHomeY, 0);
     const supported = await page.evaluate(() => typeof document.startViewTransition === 'function');
-    if (supported) {
+    const direct = await page.evaluate(() => matchMedia('(pointer: coarse), (max-width: 1099px)').matches);
+    if (direct) {
+      // A touch return paints the live page directly. Keep the same
+      // twelve-frame scroll and geometry contract without a snapshot.
+      const trace = await home.evaluate(async (node) => {
+        const frames = [];
+        for (let i = 0; i < 12; i++) {
+          await new Promise(requestAnimationFrame);
+          frames.push({ scroll: scrollY, top: node.getBoundingClientRect().top });
+        }
+        const transitions = (window as typeof window & { __roomTransitions: unknown[] }).__roomTransitions;
+        return { frames, transitions };
+      });
+      expect(trace.transitions).toHaveLength(0);
+      for (const frame of trace.frames) {
+        expect(frame.scroll).toBeCloseTo(expectedHomeY, 0);
+        expect(Math.abs(frame.top - trace.frames[0].top)).toBeLessThan(1);
+      }
+    } else if (supported) {
       await expect.poll(() => page.evaluate(() => (window as typeof window & {
         __roomTransitions: { destination?: string; frames: unknown[] }[];
       }).__roomTransitions.filter(r => r.destination === 'home').at(-1)?.frames.length ?? 0)).toBe(12);
@@ -390,7 +410,6 @@ for (const width of [390, 1440]) {
       expect(record.outgoing).toBeCloseTo(outgoing, 0);
       expect(record.snapshot.scroll).toBeCloseTo(expectedHomeY, 0);
       const names = ['astrid-brand-mink', 'astrid-brand-name', 'astrid-brand-beta'];
-      if (width <= 640) names.push('astrid-home-links');
       expect(record.named).toEqual(sharedBrand ? names : []);
       for (const frame of record.frames) {
         expect(frame.scroll).toBeCloseTo(expectedHomeY, 0);

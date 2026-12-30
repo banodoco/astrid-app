@@ -405,7 +405,7 @@ export function TrackLabelContent({
     <>
       <div
         className={cn(
-          'group relative flex h-9 items-center gap-1 border-b border-border text-xs text-foreground',
+          'group relative flex h-full items-center gap-1 text-xs text-foreground',
           deviceClass === 'desktop' ? 'px-2' : 'px-1.5',
           isSelected ? 'bg-accent/70' : 'bg-card/60 hover:bg-accent/50',
           isSource && 'border-l-2 border-l-amber-500/60',
@@ -513,7 +513,7 @@ export function TrackLabel({
   };
 
   return (
-    <div ref={setNodeRef} style={style}>
+    <div ref={setNodeRef} className="h-9 border-b border-border" style={style}>
       <TrackLabelContent
         track={track}
         isSelected={isSelected}

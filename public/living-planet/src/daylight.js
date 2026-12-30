@@ -10,7 +10,22 @@ export function hhmm(h){
 }
 // The arc is periodic, so the same palette is reached whether the clock
 // slid through midnight, turned backwards or arrived via a preset.
-export function lightAt(hour){
+export function lightAt(hour,solar){
+ if(solar){
+  // Use the host's local horizon and twilight interval even during a drag.
+  // Interpolating a fixed 07:00–19:00 day makes winter nights look sunlit.
+  const {sunrise,sunset,before,after}=solar
+  const wrap=h=>(h%24+24)%24
+  const local=wrap(hour)
+  const up=local>sunrise&&local<sunset
+  const intoDay=up?Math.min(local-sunrise,sunset-local):-Math.min(wrap(local-sunset),wrap(sunrise-local))
+  const night=Math.max(0,Math.min(1,(before-intoDay)/(before+after)))
+  const noonHour=(sunrise+sunset)/2
+  const h=(local-noonHour)*TAU/24
+  const horizon=t=>Math.max(0,1-Math.abs(wrap(local-t+12)-12)/1.5)
+  return {altitude:cos(h),west:sin(h),day:1-night,night,dawn:horizon(sunrise),sunset:horizon(sunset),
+   stars:night,noon:step(.758,1,cos(h))*(1-night)}
+ }
  const h=(hour-13)*TAU/24
  const altitude=cos(h),west=sin(h)
  const day=step(-.32,.421,altitude),night=1-step(-.64,.063,altitude)

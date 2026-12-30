@@ -1,8 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
+import { STACKED_QUERY } from './publicAstridLayout';
+import { ArrowDown } from 'lucide-react';
+import { GENERATE, EDIT, EXTEND, useJourney, type Chapter } from './journey/JourneyContext';
+import { chapterIds } from './journey/journeyMotion';
+import { chapters } from './journey/journeyScript';
+import { useInPageLink } from './useInPageLink';
 import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
-import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel } from './publicAstridPhoneConnector';
+import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 import { readPublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
+import { PublicAstridCalloutPreview } from './PublicAstridCalloutPreview';
+import './PublicAstridCallouts.css';
 import {
   PublicAstridCalloutLayout,
   CALLOUT_CURVE_HANDOFF_MS,
@@ -26,6 +34,7 @@ type CalloutSide = 'left' | 'right' | 'top' | 'bottom';
 
 interface CalloutDefinition {
   id: string;
+  chapter: Chapter;
   title: string;
   body: string;
   /** Selector resolved inside the editor stage. */
@@ -53,10 +62,8 @@ interface CalloutDefinition {
   phoneTarget?: string;
   /** Fraction along the card edge where the phone connector leaves. */
   phoneAnchor?: number;
-  /** A shorter title for the phone's one-line chip, which unfolds to show the body when tapped. */
+  /** Short label on the mobile disclosure. */
   phoneTitle: string;
-  /** Body copy for the unfolded phone card, when the full sentence would cover the demo. */
-  phoneBody?: string;
 }
 
 /** Phone connectors into the conversation stop at its edges when the thread is scrolled. */
@@ -65,13 +72,13 @@ const PHONE_CLAMP_SELECTOR = '.astrid-chat-surface';
 const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'community',
-    title: 'The community’s intelligence',
-    body: 'Shared discoveries inform every agent decision.',
+    chapter: EXTEND,
+    title: 'Shared knowledge',
+    body: 'Make a tool once and share it with others.',
     target: '.astrid-chat-surface',
     at: [0, 0.2],
     side: 'right',
-    phoneTitle: 'Open knowledge',
-    phoneBody: 'Astrid can use tips shared by other editors.',
+    phoneTitle: 'Shared tools',
     // On phones: straight down onto the top edge of the conversation window, above Astrid's avatar.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface [data-conversation-presentation] > div:first-child',
@@ -79,13 +86,13 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'workflows',
-    title: 'Leverages reusable agent workflows',
-    body: 'Community-built plans and tools for creative work.',
+    chapter: EDIT,
+    title: 'Reusable workflows',
+    body: 'Save steps for Astrid to repeat.',
     target: '.astrid-chat-surface',
     at: [0, 0.68],
     side: 'right',
     phoneTitle: 'Agent workflows',
-    phoneBody: 'Reuse a plan for tasks like timing an edit.',
     // On phones the chip sits top-right: straight down onto the top edge of the person's request.
     phoneSide: 'bottom',
     phoneTarget: '.astrid-chat-surface .justify-end > .rounded-2xl',
@@ -93,15 +100,15 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'tools',
-    title: 'Integrated into many open-source tools',
-    body: 'It works with popular tools, but you can also integrate anything you’d like.',
+    chapter: GENERATE,
+    title: 'Open-source tools',
+    body: 'Use open tools together in one project.',
     target: '.astrid-chat-surface',
     at: [1, 0.42],
     side: 'left',
-    phoneTitle: 'Leverage open source tools',
-    phoneBody: 'Use these or connect your own.',
+    phoneTitle: 'Open-source tools',
     // On phones the chip sits along the bottom, where its logos have room. Its connector rises beside
-    // the conversation and turns in to Astrid's reply as the footer tucks away.
+    // the conversation and turns in to Astrid's reply.
     phoneSide: 'left',
     phoneTarget: '.astrid-chat-surface .justify-start > .rounded-2xl',
     phoneAt: [0, 0.6],
@@ -110,21 +117,20 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
 ];
 
 const INTEGRATIONS = [
-  { id: 'comfyui', name: 'ComfyUI', href: 'https://github.com/Comfy-Org/ComfyUI' },
-  { id: 'wan2gp', name: 'Wan2GP', href: 'https://github.com/deepbeepmeep/Wan2GP' },
-  { id: 'hyperframes', name: 'HyperFrames', href: 'https://github.com/heygen-com/hyperframes' },
-  { id: 'ai-toolkit', name: 'AI Toolkit', href: 'https://github.com/ostris/ai-toolkit' },
+  { id: 'comfyui', name: 'ComfyUI' },
+  { id: 'wan2gp', name: 'Wan2GP' },
+  { id: 'hyperframes', name: 'HyperFrames' },
+  { id: 'ai-toolkit', name: 'AI Toolkit' },
 ] as const;
 
-function IntegrationLinks() {
+function IntegrationLogos() {
   return (
     <ul className="astrid-integration-logos" aria-label="Open-source integrations">
-      {INTEGRATIONS.map(({ id, name, href }) => (
-        <li key={id}>
-          <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${name} on GitHub`} data-integration={id}>
-            <img src={`/integration-logos/${id}.webp`} alt="" decoding="async" width={32} height={32} />
-            <span>{name}</span>
-          </a>
+      {INTEGRATIONS.map(({ id, name }) => (
+        <li key={id} data-integration={id}>
+          <div className="astrid-tool-mark">
+            <img src={`/integration-logos/${id}.webp`} alt={name} decoding="async" width={32} height={32} />
+          </div>
         </li>
       ))}
     </ul>
@@ -134,17 +140,18 @@ function IntegrationLinks() {
 const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
+    chapter: EXTEND,
     title: 'Live-code effects',
-    body: 'Describe an effect and watch Astrid build it.',
+    body: 'Build effects and see them change as you edit.',
     // Target the whole card so the connector also works with no clip selected.
     target: '.astrid-inspector-surface',
     at: [0.5, 0.5],
     side: 'bottom',
-    phoneTitle: 'Live-code effects',
+    phoneTitle: 'Live effects',
     phoneSide: 'bottom',
     // On phones the inspector is a compact strip of tabs right under this chip: land inside the Effects
     // tab, in the middle of the clear space to the left of its label.
-    phoneTarget: '.astrid-inspector-surface [role="tablist"].grid-cols-4 > [role="tab"]:first-child',
+    phoneTarget: '.astrid-inspector-loading, .astrid-inspector-surface [role="tablist"].grid-cols-4 > [role="tab"]:first-child',
     phoneAt: [0.15, 0.5],
     // Tablets draw the inspector small and zoomed out, with the label just above it: land on its top
     // edge there too, instead of on the clip title in the middle of the card.
@@ -152,8 +159,9 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
   },
   {
     id: 'timeline',
-    title: 'Do complex editing with your agents',
-    body: "Edit by hand or with your agent's help.",
+    chapter: EDIT,
+    title: 'Edit with Astrid',
+    body: 'Work on the same timeline as your agent.',
     // A fixed point on the timeline panel (where the first clip rests), not the clip itself, so the
     // connector holds still when the timeline is scrolled.
     target: '.astrid-timeline-surface',
@@ -164,27 +172,54 @@ const APP_CALLOUTS: readonly CalloutDefinition[] = [
     // the timeline's top edge, just inside its top right corner.
     phoneAt: [0.955, 0],
     side: 'top',
-    phoneTitle: 'Agent editing',
+    phoneTitle: 'Edit together',
     phoneSide: 'bottom',
     phoneAnchor: 0.93,
   },
   {
     id: 'models',
-    title: 'Your agent runs your local models',
-    body: 'It figures out how to get local models to do the job, and makes the generations run efficiently on your machine.',
+    chapter: GENERATE,
+    title: 'Run models locally',
+    body: 'Generate images and video on your machine.',
     target: '[data-astrid-agent-launcher]',
     at: [0.5, 0],
     // On phones the chip sits to the launcher's lower left and reaches across to its edge; on tablets
     // it rises from the label hanging below the timeline to the launcher's lower edge.
     phoneAt: [0, 0.5],
-    phoneTitle: 'Your agent runs local models',
-    phoneBody: 'Astrid sets up the model and runs it on your machine.',
+    phoneTitle: 'Run models locally',
     tabletSide: 'top',
     tabletAt: [0.5, 1],
     side: 'bottom',
     phoneSide: 'right',
   },
 ];
+
+function ChapterLink({ chapter, title, sentence }: { chapter: Chapter; title: string; sentence?: string }) {
+  const { active, goToChapter } = useJourney();
+  const navigation = useInPageLink(active !== false && goToChapter ? (keyboard) => goToChapter(chapter, keyboard) : undefined);
+  const arrow = (
+    <span className="astrid-callout-destination" aria-hidden="true">
+      <ArrowDown size={sentence ? 15 : 17} />
+    </span>
+  );
+  // Keep the arrow with the last word even in the narrowest disclosure.
+  const split = sentence ? sentence.lastIndexOf(' ') + 1 : 0;
+  const link = (
+    <a
+      className="astrid-callout-link"
+      href={'#' + chapterIds[chapter - 2]}
+      aria-label={`${sentence?.replace(/\.$/, '') ?? title}, go to ${chapters[chapter - 2].tag}`}
+      {...navigation}
+    >
+      {sentence ? (
+        <>{sentence.slice(0, split)}<span className="astrid-callout-tail">{sentence.slice(split)}{arrow}</span></>
+      ) : (
+        <><span>{title}</span>{arrow}</>
+      )}
+    </a>
+  );
+  return sentence ? <p>{link}</p> : <h2>{link}</h2>;
+}
 
 interface PointerTilt {
   current: { x: number; y: number };
@@ -209,7 +244,6 @@ const PARALLAX_TILT_X_DEG = 4;
 const PARALLAX_TILT_Y_DEG = 5;
 /** Keep in step with the phone and tablet breakpoints in PublicAstridShell.css. */
 const PHONE_MEDIA_QUERY = '(max-width: 640px)';
-const TABLET_MEDIA_QUERY = '(max-width: 1099px)';
 
 function subscribePhoneLayout(onChange: () => void) {
   if (typeof window.matchMedia !== 'function') return () => {};
@@ -244,29 +278,22 @@ function calloutSequenceIndex(audience: PublicAstridAudience, id: string, phone:
   return Math.max(0, order.indexOf(id));
 }
 
-// One complete turn: card settles, line draws, endpoint lands, then a short breath.
-// Both the card and its SVG group consume these same timings on every screen size.
-function calloutTiming(index: number, audience: PublicAstridAudience, id: string): CSSProperties {
-  const card = 360;
-  // Let the card visibly settle before the initial connector draw begins. The draw waits
-  // for the card entrance, so the first connection is visible on a real page load.
-  const connector = 480;
-  const endpoint = 180;
-  const connectorLead = card + 40;
+// A note settles, its wire draws, then the pin gets a moment on its own
+// before the next note. Keep the card, preview and SVG on the same beat.
+function calloutTiming(index: number, audience: PublicAstridAudience, id: string, phone: boolean): CSSProperties {
   const mobileIndex = calloutSequenceIndex(audience, id, true);
-  // Keep the card and its connector choreography intact, but let the next
-  // card enter while the previous connector is drawing instead of serializing
-  // three full card→connector turns on the first page load.
-  const start = 120 + index * 360;
+  const start = 180 + (phone ? mobileIndex : index) * 680;
+  const card = 360;
+  const connector = 300;
+  const drawAt = start + card - 65;
   return {
     '--astrid-callout-index': index,
     '--astrid-mobile-callout-index': mobileIndex,
     '--astrid-callout-start': `${start}ms`,
     '--astrid-card-duration': `${card}ms`,
-    '--astrid-connector-start': `${start + connectorLead}ms`,
+    '--astrid-connector-start': `${drawAt}ms`,
     '--astrid-connector-duration': `${connector}ms`,
-    '--astrid-endpoint-start': `${start + connectorLead + connector}ms`,
-    '--astrid-endpoint-duration': `${endpoint}ms`,
+    '--astrid-endpoint-start': `${drawAt + connector}ms`,
   } as CSSProperties;
 }
 
@@ -428,10 +455,14 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
   const moveRef = useRef<CalloutMove | null>(null);
   const settledCanonicalCurves = useRef<number[][]>([]);
   const settledCanonicalEpoch = useRef<number | undefined>(undefined);
-  // Phones show each card as a one-line chip; tapping one unfolds its body over the demo, one at a time.
+  // The entire phone chip is one disclosure. Its destination is inside the note.
   const phone = usePhoneLayout();
+  // Rotating the device mid-beat must not send a visible note back into its delay.
+  const openingPhone = useRef(phone).current;
   const bodyIdPrefix = useId();
   const [openId, setOpenId] = useState<string | null>(null);
+  // A swipe carries the open note and its shortened conversation into the
+  // next view together. Reset only when changing layouts or audience.
   useLayoutEffect(() => { setOpenId(null); }, [audience, phone]);
   useEffect(() => {
     if (!openId) return undefined;
@@ -449,7 +480,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      // Return from an integration link before its list becomes inert.
+      // Return from the chapter link before closing its disclosure.
       if (card?.contains(document.activeElement)) {
         card.querySelector<HTMLButtonElement>('.astrid-callout-toggle')?.focus({ preventScroll: true });
       }
@@ -490,21 +521,41 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     const motion = tiltMotion.current;
     const { target: targetTilt, current: currentTilt } = motion;
     const phoneQuery = window.matchMedia(PHONE_MEDIA_QUERY);
-    const tabletQuery = window.matchMedia(TABLET_MEDIA_QUERY);
+    const tabletQuery = window.matchMedia(STACKED_QUERY);
+    // CSSOM rounds fractional pixels and normalizes transforms. Remember both
+    // forms so a stable pose can sleep, but repair cleared or replaced styles.
+    const applied = new WeakMap<HTMLElement, Map<string, { value: string; serialized: string }>>();
     const schedule = () => {
       if (alive && !frame) frame = window.requestAnimationFrame(draw);
     };
     function draw(time?: number) {
       if (!alive) return;
       frame = 0;
+      const move = moveRef.current;
+      const elapsed = move ? performance.now() - move.started : Infinity;
+      if (move?.lowerLabel) {
+        if (elapsed < CALLOUT_MOVE_MS) move.lowerLabel.currentTime = Math.max(0, elapsed);
+        else {
+          move.lowerLabel.finish();
+          move.lowerLabel = undefined;
+        }
+      }
       // Read every projected box before touching styles/SVG. Writes cannot force a later read in this
       // pass. One final pass after a tilt write measures the projection at its settled transform.
       const writes: Array<() => void> = [];
       let trackedChanged = false;
       const setStyle = (element: HTMLElement, name: string, value: string) => {
-        if (element.style.getPropertyValue(name) === value) return;
-        trackedChanged = true;
-        writes.push(() => element.style.setProperty(name, value));
+        const current = element.style.getPropertyValue(name);
+        const last = applied.get(element)?.get(name);
+        if (current === value || (last?.value === value && last.serialized === current)) return;
+        writes.push(() => {
+          element.style.setProperty(name, value);
+          const serialized = element.style.getPropertyValue(name);
+          if (serialized !== current) trackedChanged = true;
+          let properties = applied.get(element);
+          if (!properties) applied.set(element, properties = new Map());
+          properties.set(name, { value, serialized });
+        });
       };
       const setAttribute = (element: Element, name: string, value: string) => writes.push(() => {
         if (element.getAttribute(name) !== value) element.setAttribute(name, value);
@@ -549,8 +600,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         motion.lastFrame = undefined;
       }
       const transform = reducedMotion || phone ? '' : `rotateX(${(currentTilt.y * -PARALLAX_TILT_X_DEG).toFixed(3)}deg) rotateY(${(currentTilt.x * PARALLAX_TILT_Y_DEG).toFixed(3)}deg)`;
-      const tiltChanged = !!tilt && tilt.style.transform !== transform;
-      if (tiltChanged) setStyle(tilt!, 'transform', transform);
+      if (tilt) setStyle(tilt, 'transform', transform);
 
       // Riders (the transport) are glued to their host's rendered box on every frame, in both
       // audiences: the host's CSS transition runs through the whole journey, so the sampled box is
@@ -576,9 +626,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         // hidden chat's desktop positioning box, which can move independently on resize.
         const box = launcherAnchor.getBoundingClientRect();
         const size = launcher.offsetWidth;
-        // On phones it perches on the miniature's lower right corner, overhanging into the gutter.
-        const left = phone ? box.right - size * .62 : box.left + box.width / 2 - size / 2;
-        const top = phone ? box.bottom - size * .56 : box.top + box.height / 2 - size / 2;
+        const centre = phone ? phoneLauncher(box, size) : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        const left = centre.x - size / 2;
+        const top = centre.y - size / 2;
         setAttribute(launcher, 'data-astrid-tracked', 'true');
         setStyle(launcher, 'left', `${left - originX}px`);
         setStyle(launcher, 'top', `${top - originY}px`);
@@ -586,14 +636,12 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         setStyle(launcher, 'bottom', 'auto');
       }
 
-      const move = moveRef.current;
       if (move && settledCanonicalEpoch.current !== move.epoch) {
         // A new epoch owns a new slot order and must not inherit a terminal
         // curve from the audience that is being replaced.
         settledCanonicalCurves.current = [];
         settledCanonicalEpoch.current = move.epoch;
       }
-      const elapsed = move ? performance.now() - move.started : Infinity;
       const retractUntil = phone ? CALLOUT_VACUUM_PHONE_RETRACT_MS : CALLOUT_VACUUM_RETRACT_MS;
       if (move && move.staggerIndices.length === 0) {
         // Freeze the breakpoint-aware introduction order for this epoch. A resize
@@ -965,6 +1013,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         const effect = animation.effect;
         return typeof KeyframeEffect !== 'undefined' && effect instanceof KeyframeEffect && effect.target instanceof HTMLElement
           && effect.getTiming().iterations !== Infinity
+          // Thumbnail motion is clipped inside fixed frames. Its transforms
+          // cannot move either endpoint, even during the staggered entrance.
+          && !effect.target.closest('.astrid-callout-preview, .astrid-integration-logos')
           && effect.getKeyframes().some((keyframe) => ['transform', 'translate', 'scale', 'rotate', ...TRACKED_PROPERTIES].some((property) => keyframe[property] !== undefined));
       });
       // A final WAAPI frame can be missed by the geometry epsilon. Treat the end
@@ -1003,7 +1054,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         settledCanonicalEpoch.current = move.epoch;
         moveRef.current = null;
       }
-      if (trackedChanged || !settled || moving || waitingForLayout || connectorRetracting || connectorAnimating || introDrawing) schedule();
+      if (move?.lowerLabel || trackedChanged || !settled || moving || waitingForLayout || connectorRetracting || connectorAnimating || introDrawing) schedule();
     }
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     const observeGeometry = () => {
@@ -1080,7 +1131,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
     <PublicAstridCalloutLayout audience={audience} reducedMotion={reducedMotion} active={active} move={moveRef}>
       <svg ref={svgRef} className="astrid-callout-connectors" aria-hidden="true">
         {callouts.map((callout, index) => (
-            <g key={index} style={calloutTiming(index, audience, callout.id)}>
+            <g key={index} style={calloutTiming(index, audience, callout.id, openingPhone)}>
             <path data-callout={callout.id} pathLength={1} />
             <circle className="astrid-callout-ping" data-callout-ping={callout.id} r="0" />
             <circle className="astrid-callout-dot-start" data-callout={callout.id} r="0" />
@@ -1095,7 +1146,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           data-callout={callout.id}
           data-compact
           data-open={openId === callout.id}
-          style={calloutTiming(index, audience, callout.id)}
+          style={calloutTiming(index, audience, callout.id, openingPhone)}
           ref={(element) => {
             if (element) cardRefs.current.set(callout.id, element);
             else cardRefs.current.delete(callout.id);
@@ -1105,10 +1156,11 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
               its subject: inheriting an outgoing grid-row transition gives another
               slot a temporary expanded destination and a snap at the end. */}
           <div key={callout.id} className="astrid-callout-content">
-            <h2>
+            <h2 className="astrid-callout-heading">
               <button
                 type="button"
                 className="astrid-callout-toggle"
+                aria-label={`Details about ${callout.phoneTitle}`}
                 aria-expanded={openId === callout.id}
                 aria-controls={`${bodyIdPrefix}${callout.id}`}
                 onClick={() => setOpenId(current => current === callout.id ? null : callout.id)}
@@ -1119,10 +1171,10 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             </h2>
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
-                {callout.id === 'tools' && <IntegrationLinks />}
-                {/* A real focus target keeps a touch on the text from being
-                    redirected to the nearby close button. Skip it on Tab. */}
-                <p tabIndex={-1}>{callout.phoneBody ?? callout.body}</p>
+                {callout.id === 'tools' ? <IntegrationLogos /> : (
+                  <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
+                )}
+                <ChapterLink sentence={callout.body} title={callout.phoneTitle} chapter={callout.chapter} />
               </div>
             </div>
           </div>
@@ -1132,21 +1184,17 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           key={index}
           className="astrid-callout"
           data-callout={callout.id}
-          style={calloutTiming(index, audience, callout.id)}
+          style={calloutTiming(index, audience, callout.id, openingPhone)}
           ref={(element) => {
             if (element) cardRefs.current.set(callout.id, element);
             else cardRefs.current.delete(callout.id);
           }}
         >
-          <div className="astrid-callout-content">
-          <h2>{callout.id === 'workflows' ? <><span className="astrid-workflows-title-line">Leverages reusable</span>{' '}<span className="astrid-workflows-title-line">agent workflows</span></> : callout.title}</h2>
-          {callout.id === 'tools' && <><p>For example:</p><IntegrationLinks /></>}
-          <p>{callout.id === 'models' ? (
-            <>
-              <span className="astrid-wide-models">{callout.body}</span>
-              <span className="astrid-tablet-models">{callout.phoneBody}</span>
-            </>
-          ) : callout.body}</p>
+          <div className="astrid-callout-content" data-card-audience={audience}>
+            {callout.id !== 'tools' && <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />}
+            <ChapterLink title={callout.title} chapter={callout.chapter} />
+            <p>{callout.body}</p>
+            {callout.id === 'tools' && <IntegrationLogos />}
           </div>
         </article>
       ))}

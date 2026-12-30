@@ -1,0 +1,161 @@
+/* The movie is the top lane, the music the lower one. Only the head and
+   the waveform highlight move. The five shot boundaries never shift. */
+.j-strip {
+  --played: 100%;
+  width: 88%;
+  position: relative;
+  display: grid;
+  grid-template-rows: max-content 1fr;
+  height: min(81cqh, 61cqw);
+  gap: clamp(14px, 10cqh, 22px);
+  padding-bottom: clamp(15px, 12cqh, 23px);
+  font: 500 clamp(10px, 3.9cqw, 14px)/1.1 var(--j-mono);
+  color: #ffdebc;
+  letter-spacing: -0.02em;
+}
+.j-score-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+.j-score-heading time {
+  margin-left: auto;
+  color: #fff3da;
+}
+.j-score-heading span {
+  color: #d7ae91;
+}
+.j-sound-meter {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 1.25em;
+}
+.j-sound-meter b {
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: #ff8c43;
+}
+.j-sound-meter b:nth-child(even) {
+  scale: 1 0.48;
+}
+.j-sound-meter b:last-child {
+  scale: 1 0.27;
+}
+.j-score-lanes {
+  position: relative;
+  min-height: 0;
+  background: #39291f;
+  border-radius: 5px;
+}
+.j-strip-film {
+  display: grid;
+  grid-template-columns: 3fr 4fr 4fr 8fr 9fr;
+  overflow: hidden;
+  border-radius: 5px 5px 0 0;
+  height: 58%;
+}
+.j-strip-film img {
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  border-right: 1px solid #241a18;
+  object-fit: cover;
+}
+.j-strip-film::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 42% var(--played);
+  background: #160c0947;
+}
+.j-score-lanes svg {
+  display: block;
+  width: 100%;
+  height: 42%;
+}
+.j-played-signal {
+  clip-path: inset(0 calc(100% - var(--played)) 0 0);
+}
+.j-playhead {
+  position: absolute;
+  left: var(--played);
+  inset-block: -6px -2px;
+  translate: -50% 0;
+  width: 2px;
+  background: #fff9da;
+  box-shadow:
+    0 0 8px #fff493,
+    -4px 0 9px #ffb36488;
+}
+.j-playhead::before {
+  content: '';
+  position: absolute;
+  inset: -2px -3px auto;
+  height: 7px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.j-strip i {
+  --drop: 1;
+  --hit: 0;
+  position: absolute;
+  width: 2px;
+  bottom: 0;
+  height: calc(100% + 9px);
+  translate: -50% calc((var(--drop) - 1) * 34%);
+  opacity: var(--drop);
+  background: color-mix(in srgb, #ff7426, #ffe6a8 calc(100% * var(--hit)));
+  box-shadow: 0 1px calc(11px * var(--hit)) #ff752e;
+}
+.j-strip i::before {
+  content: '';
+  position: absolute;
+  inset: 0 -4px auto;
+  height: 9px;
+  transform-origin: center bottom;
+  scale: calc(1 + 0.58 * var(--hit));
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 100% 52%, 50% 100%, 0 52%);
+}
+.j-strip i::after {
+  content: '';
+  position: absolute;
+  border: 2px solid #fff9cb;
+  background: #ff8a354d;
+  border-radius: 50%;
+  left: 50%;
+  bottom: 18%;
+  width: 22px;
+  height: 22px;
+  opacity: var(--hit);
+  translate: -50% 50%;
+  scale: calc(1.9 - 1.38 * var(--hit));
+}
+.j-strip i span {
+  position: absolute;
+  inset: calc(100% + 0.45em) auto auto 50%;
+  white-space: nowrap;
+  opacity: var(--drop);
+  font-style: normal;
+  translate: -50% 0;
+  color: #ffae75;
+  scale: calc(1 + 0.18 * var(--hit));
+}
+@container scene (height < 90px) {
+  .j-strip {
+    grid-template-rows: 1fr;
+    height: 90cqh;
+    padding-top: 10px;
+  }
+  .j-score-heading {
+    display: none;
+  }
+}
+@container scene (width < 205px) {
+  .j-score-heading span {
+    display: none;
+  }
+}

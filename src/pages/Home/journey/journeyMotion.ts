@@ -1,17 +1,51 @@
-import type { Chapter, Section } from './JourneyContext';
+import { GENERATE, EDIT, EXTEND, type Chapter, type Section } from './JourneyContext';
 
-export const chapterIds = ['extend', 'generate', 'edit', 'vision'] as const;
-// A direct link to Vision leaves the finished cut on the page above it.
-export const lastStep = [0, 0, 2, 7, 6, 6];
+const sectionIds = {
+  1: 'home',
+  [GENERATE]: 'generate',
+  [EDIT]: 'edit',
+  [EXTEND]: 'extend',
+  5: 'vision',
+} as const;
+export const chapterIds = [sectionIds[2], sectionIds[3], sectionIds[4], sectionIds[5]] as const;
+// Vision scrolls the last illustration offscreen, so the backdrop and
+// the mounted editor keep the same pose and frame on either side.
+export function sceneFor(section: Section) {
+  return sectionIds[section === 5 ? 4 : section];
+}
+export const lastStep = { 1: 0, [GENERATE]: 7, [EDIT]: 6, [EXTEND]: 4, 5: 4 };
 export const poseDuration = 1360;
 export const settleDelay = poseDuration + 200;
 export const slideshowDelay = 1600;
-export const exampleDelay = 6500;
+// Begin the first draft as the conversation moves. Send it once the
+// frame is docked. The layer lights on contact, before its job finishes.
+export const layerTiming = {
+  entry: 220,
+  withdraw: 230,
+  send: 800,
+  connect: 920,
+  load: 1560,
+  reveal: 2170,
+  receive: 4000,
+  dwell: 5950,
+} as const;
+// The Runtime sample is two separate operations. Leave enough time to
+// follow the graph, then read the job it hands the finished image to.
+export const runtimeTiming = { switchAt: 3800, receive: 5300, dwell: 8500 } as const;
+// Milliseconds from the request on a phone. After Runtime the incoming
+// card mounts one withdrawal later. Its local clock starts at that point.
+export const pocketResultAt = [runtimeTiming.receive, 2590, 2470, 2410, 2380] as const;
+export const exampleDelay: number = layerTiming.dwell;
+// The CSS exposure clock and the reply must agree even after a pause.
+// The first exposure develops as the gallery opens. The remaining four
+// keep their full render time, and the reply follows the last one.
+export const stillTiming = { exposure: 1890, crop: 2170 } as const;
+export const stillsReady = 5 * stillTiming.exposure + 280;
 const dwell = {
-  2: [exampleDelay, exampleDelay, exampleDelay],
   // Print five pictures, then leave the full reply in view for two seconds.
-  3: [settleDelay + 3600, 3200, 2700, 740, 740, 740, 740, 5100],
-  4: [2100, 2000, 3000, 3500, 2200, 3400],
+  [GENERATE]: [stillsReady + 3430, 4480, 2700, 740, 740, 740, 740, 5100],
+  [EDIT]: [2100, 2000, 3000, 3500, 2200, 3400],
+  [EXTEND]: [runtimeTiming.dwell, ...Array<number>(lastStep[EXTEND]).fill(exampleDelay)],
 };
 
 export interface Countdown {
@@ -19,7 +53,23 @@ export interface Countdown {
   remaining: number;
 }
 
-// The edit and its history both stop when the reader pauses or hides the
+// Sleep through the lead-in instead of asking the compositor for an
+// identical frame every refresh. The caller retains its active elapsed
+// time, so pausing before the first frame preserves the remaining lead.
+export function startAfterLead(delay: number, draw: FrameRequestCallback) {
+  let frame = 0;
+  const start = () => {
+    frame = requestAnimationFrame(draw);
+  };
+  const timer = delay > 0 ? window.setTimeout(start, delay) : undefined;
+  if (timer === undefined) start();
+  return () => {
+    window.clearTimeout(timer);
+    cancelAnimationFrame(frame);
+  };
+}
+
+// The edit and its caption both stop when the reader pauses or hides the
 // tab. Resume the same step from its remaining time, never from the start.
 export function runCountdown(
   held: { current: Countdown | null },
@@ -36,16 +86,18 @@ export function runCountdown(
   };
 }
 
-// Leave the 520 ms drag or 800 ms crossfade visible before crediting
-// the edit. The three downbeats have their own two-second sequence.
-export function historyDelay(step: number) {
+// The pointer releases, then the caption, reply and mink acknowledge
+// the same edit. Keep the three downbeats on their two-second sequence.
+export function captionDelay(step: number) {
+  if (step === 2) return 1280;
   if (step === 3) return 2000;
+  if (step === 5) return 1480;
   if (step === 1 || step === 4 || step === 6) return 600;
   return 820;
 }
 
 export function nextStep(section: Chapter, step: number) {
-  if (section === 2) return (step + 1) % 3;
+  if (section === EXTEND) return (step + 1) % (lastStep[EXTEND] + 1);
   return Math.min(lastStep[section], step + 1);
 }
 
@@ -82,21 +134,39 @@ export function sectionAt(
   current: Section,
   heroOverflow = 0,
   snap = false,
+  departure?: Section,
+  desktopStops?: readonly (number | undefined)[],
 ): Section {
   // A retained page can have no layout boxes yet. All four anchors then
   // report the same position, even when the previous scroll was nonzero.
   // Wait for real geometry instead of promoting the hero to the finale.
   if (tops.length > 1 && tops[0] === tops[tops.length - 1]) return current;
   if (!tops.length || tops[0] <= 0) return 1;
+  // Start the handoff a little before the usual line when leaving a stop.
+  // Keep the same offset through a small reversal. Using the last scroll
+  // delta here would change the threshold under a resting finger.
+  const lead = (candidate: number) =>
+    departure === candidate - 1 ? 1 : departure === candidate ? -1 : 0;
+  // On the way back, open the previous example by the time its
+  // heading is nearer. Keep the same departure until we reach the stop,
+  // so a small reversal cannot immediately reopen the other example.
+  function boundary(candidate: number, entry: number) {
+    if (!desktopStops || !departure || departure < candidate) return entry;
+    const previous = desktopStops[candidate - 2];
+    const next = desktopStops[candidate - 1];
+    if (previous === undefined || next === undefined) return entry;
+    const midpoint = (previous + next) / 2;
+    return Math.max(entry, midpoint + (current < candidate ? height * 0.06 : 0));
+  }
   if (snap) {
     // All four pinned screens share the same distance. Measure it from
     // the stops themselves so a moving browser toolbar cannot shift them.
     const stride = tops[1] - tops[0];
     for (const candidate of [2, 3, 4] as const) {
-      const halfway = tops[candidate - 2] - stride * (current < candidate ? 0.46 : 0.54);
-      if (y < halfway) return (candidate - 1) as Section;
+      const line = (current < candidate ? 0.46 : 0.54) + lead(candidate) * 0.10;
+      if (y < tops[candidate - 2] - stride * line) return (candidate - 1) as Section;
     }
-  } else if (y < heroOverflow + height * (current === 1 ? 0.1 : 0.04)) return 1;
+  } else if (y < boundary(2, heroOverflow + height * (current === 1 ? 0.1 : 0.04))) return 1;
   // The first two pinned chapters each span 90svh. Keep their trigger
   // lines fixed when browser chrome moves. Vision uses the live sheet edge.
   const span = tops[1] - tops[0];
@@ -104,9 +174,12 @@ export function sectionAt(
   let section: Section = snap ? 4 : 2;
   for (const candidate of [3, 4, 5] as const) {
     if (snap && candidate !== 5) continue;
-    const line = entryLine(candidate, phone) + (candidate <= current ? 0.06 : 0);
+    // Vision stays tied to the sheet's real edge. Keep the reading
+    // layout's trigger in sync with its inline description.
+    const advance = candidate === 5 || phone ? 0 : lead(candidate) * 0.06;
+    const line = entryLine(candidate, phone) + advance + (candidate <= current ? 0.06 : 0);
     const viewport = candidate === 5 ? height : pinnedHeight;
-    if (tops[candidate - 2] > y + viewport * line) break;
+    if (boundary(candidate, tops[candidate - 2] - viewport * line) > y) break;
     section = candidate;
   }
   return section;

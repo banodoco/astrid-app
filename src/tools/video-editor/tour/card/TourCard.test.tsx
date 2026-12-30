@@ -595,43 +595,51 @@ describe('TourCard on touch', () => {
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([SCRIPT.controls['skip'], SCRIPT.controls.back]);
   });
 
-  it('shows a phone’s land explainer with its body, and a tab on its bottom edge that folds the body away and brings it back', () => {
-    const { container } = renderTouch(1, 'land', 'phone');
-    expect(screen.getByRole('heading')).toHaveTextContent(SCRIPT.acts[1].card.title);
+  it.each([
+    [1, 'land', SCRIPT.acts[1].card],
+    [2, 'land', SCRIPT.acts[2].card],
+    [2, 'gallery', SCRIPT.gallery],
+    [3, 'land', SCRIPT.acts[3].card],
+  ] as const)('starts the phone explanation for %i %s folded and allows details to be opened and closed', (tourAct, beat, copy) => {
+    const { container } = renderTouch(tourAct, beat, 'phone');
+    expect(screen.getByRole('heading')).toHaveTextContent(copy.title);
     const body = container.querySelector<HTMLElement>('[data-editor-tour-details]')!;
-    expect(body).toHaveAttribute('data-editor-tour-details', 'open');
-    expect(body).toHaveTextContent(SCRIPT.acts[1].card.body);
-    const tab = screen.getByRole('button', { name: SCRIPT.controls.hideDetails });
-    expect(tab).toHaveAttribute('aria-expanded', 'true');
+    expect(body).toHaveAttribute('data-editor-tour-details', 'folded');
+    expect(body).toHaveTextContent(copy.body);
+    expect(body).toHaveAttribute('inert');
+    expect(body).toHaveClass('grid-rows-[0fr]');
+    const tab = screen.getByRole('button', { name: SCRIPT.controls.showDetails });
+    expect(tab).toHaveAttribute('aria-expanded', 'false');
     expect(tab).toHaveAttribute('aria-controls', body.id);
-    // A finger-sized target, though the tab itself is small.
     expect(tab).toHaveClass('h-11');
+
+    fireEvent.click(tab);
+    expect(body).toHaveAttribute('data-editor-tour-details', 'open');
+    expect(body).not.toHaveAttribute('inert');
+    expect(screen.getByRole('button', { name: SCRIPT.controls.hideDetails })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /Next/ })).toHaveClass('h-11');
+    expect(screen.getByRole('button', { name: /Back/ })).toBeInTheDocument();
 
     fireEvent.click(tab);
     expect(body).toHaveAttribute('data-editor-tour-details', 'folded');
     expect(body).toHaveAttribute('inert');
-    expect(body).toHaveClass('grid-rows-[0fr]');
-    expect(screen.getByRole('button', { name: SCRIPT.controls.showDetails })).toHaveAttribute('aria-expanded', 'false');
-    // Back and Next are there either way.
-    expect(screen.getByRole('button', { name: /Next/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Back/ })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: SCRIPT.controls.showDetails }));
-    expect(body).toHaveAttribute('data-editor-tour-details', 'open');
-    expect(body).not.toHaveAttribute('inert');
+    expect(tab).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('keeps the choice for the following explainers of the run, and starts open again on a new run', () => {
+  it('resets an open explanation on Next, on Back and on a new run', () => {
     const view = renderTouch(1, 'land', 'phone');
-    fireEvent.click(screen.getByRole('button', { name: SCRIPT.controls.hideDetails }));
-    act(() => setEditorTourBeat(2, 'land'));
-    view.rerender(<TourCard act={2} beat="land" device="phone" onPrimary={vi.fn()} onBack={vi.fn()} onSkip={vi.fn()} />);
+    function step(tourAct: EditorTourAct, beat: EditorTourBeat, instant = false) {
+      fireEvent.click(screen.getByRole('button', { name: SCRIPT.controls.showDetails }));
+      act(() => setEditorTourBeat(tourAct, beat, instant));
+      view.rerender(<TourCard act={tourAct} beat={beat} device="phone" onPrimary={vi.fn()} onBack={vi.fn()} onSkip={vi.fn()} />);
+      expect(screen.getByRole('button', { name: SCRIPT.controls.showDetails })).toHaveAttribute('aria-expanded', 'false');
+    }
+    step(2, 'land');
+    step(2, 'gallery');
+    step(2, 'land', true);
+    fireEvent.click(screen.getByRole('button', { name: SCRIPT.controls.showDetails }));
+    act(() => { startEditorTour(); setEditorTourBeat(2, 'land'); });
     expect(view.container.querySelector('[data-editor-tour-details]')).toHaveAttribute('data-editor-tour-details', 'folded');
-    expect(screen.getByRole('button', { name: SCRIPT.controls.showDetails })).toBeInTheDocument();
-
-    act(() => { startEditorTour(); setEditorTourBeat(1, 'land'); });
-    view.rerender(<TourCard act={1} beat="land" device="phone" onPrimary={vi.fn()} onBack={vi.fn()} onSkip={vi.fn()} />);
-    expect(view.container.querySelector('[data-editor-tour-details]')).toHaveAttribute('data-editor-tour-details', 'open');
   });
 
   it('has no tab on a tablet or on desktop, where the body always shows', () => {

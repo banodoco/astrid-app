@@ -42,18 +42,18 @@ Local deviations from upstream, all under `?embed`:
   so the planet is never cropped at any zoom level. The post shader also
   fades alpha at the canvas edges (`edgeFade` in `src/renderer.js`, widening
   only beyond the fit range) as a safety net for landmark-focus shifts.
-  Bump the `?v=26` asset version when files in this copy change.
+  Bump the `?v=27` asset version when files in this copy change.
 - `src/main.js`: the `K` compare shortcut is ignored in embed mode (the
   concept-art `references/` are not shipped in the embed copy).
-- `src/main.js`: time sync with the host page. The planet posts its displayed
-  time to the parent once per displayed minute, and accepts
-  `living-planet:set-time` messages from the parent (ignored when the target
-  minute already matches, which stops echo loops). The host seeds the
-  initial hour from its own sky session, so the planet defaults to page time
-  and dragging it turns the page sky with it.
+- The host seeds the local hour, orientation and twilight bounds together.
+  The scene uses the same sunrise and sunset as the page in `src/daylight.js`.
+  Only a visitor turning the scene sends a new hour to the page. A clock
+  update rotates the scene by 15 degrees per hour without echoing it back.
+  Rebuild from the app root with
+  `node_modules/.bin/esbuild public/living-planet/src/main.js --format=esm --minify --external:three --bundle --outfile=public/living-planet/planet.bundle.js`.
 - Not shipped: `work/`, `docs/`, `references/`, `server.mjs`, `package.json`.
 
-All embed assets carry a `?v=26` cache-bust (stylesheet, pre-bundled entry and
+All embed assets carry a `?v=27` cache-bust (stylesheet, pre-bundled entry and
 an import map pinning the vendored three modules): bump the version whenever
 files in this copy change, or long-lived host tabs keep running the old build.
 

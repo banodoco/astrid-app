@@ -258,7 +258,9 @@ function isFile(file) {
  * The Agent checks the descriptor exactly (these keys, absolute paths, the pinned versions and their sha256 digests) and
  * refuses a pack whose tool does not match, so a missing or unexpected tool is reported and nothing is written. Only this
  * Node (`process.execPath`) and the App's own `node_modules/esbuild` are named: no tool is ever resolved from PATH. The
- * descriptor and the directory holding it are owner-only. Returns `{ path }` or `{ error }`.
+ * descriptor also carries the sha256 of the shared-module lock as it is now, so the Agent can tell that the lock it reads
+ * at install time is the one this launcher prepared. The descriptor and the directory holding it are owner-only.
+ * Returns `{ path }` or `{ error }`.
  */
 export function preparePackBuildToolchain({
   appRoot, lockPath, directory, nodePath = process.execPath, nodeVersion = process.version,
@@ -279,6 +281,12 @@ export function preparePackBuildToolchain({
   if (!isFile(esbuild) || !isFile(api)) {
     return { error: `the App's own esbuild install is incomplete: ${isFile(esbuild) ? api : esbuild} is missing` };
   }
+  let sharedLockSha256;
+  try {
+    sharedLockSha256 = sha256File(lockPath);
+  } catch {
+    return { error: `the shared-module lock ${lockPath} could not be read` };
+  }
   const descriptor = {
     version: 1,
     node_path: nodePath,
@@ -288,6 +296,7 @@ export function preparePackBuildToolchain({
     esbuild_version: version,
     esbuild_sha256: sha256File(esbuild),
     shared_modules_lock: lockPath,
+    shared_modules_lock_sha256: sharedLockSha256,
   };
   const path = join(directory, PACK_BUILD_TOOLCHAIN_FILE);
   const temporary = `${path}.${process.pid}.tmp`;

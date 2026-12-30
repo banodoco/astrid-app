@@ -206,31 +206,33 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
       data-swap={(!desktop && replaced && d.settled) || undefined}
       data-runtime={runtime ? (pinned ? 'repeat' : 'once') : undefined}
     >
-      <LayerButtons step={d.step} select={select} leaving={leaving} />
-      <div className="j-agent" aria-hidden="true">
-        <img src="/astrid-mink-provisional.webp" alt="" />
-        Astrid{' '}
-        <span className="j-tool-slot">
-          {n > 0 ? (
-            <>
-              <i className="j-tool-original">Tools</i>
-              <i className="j-tool-installed">Color picker</i>
-            </>
-          ) : (
-            'Tools'
-          )}
-        </span>
-        <span>Models</span>
-        <span>Workflows</span>
-      </div>
-      {/* Replay the demo inside a stable plate. Its label and cable share
-          that plate's position through every loop and selection. */}
-      <div className="j-runtime" aria-hidden="true">
-        <RuntimePlate
-          key={'runtime-' + take + '-' + loop}
-          showClip={n === 0 && d.settled && !d.reduced && !leaving}
-          paused={d.paused}
-        />
+      <div className="j-stack-plates">
+        <LayerButtons step={d.step} select={select} leaving={leaving} />
+        <div className="j-agent" aria-hidden="true">
+          <img src="/astrid-mink-provisional.webp" alt="" />
+          Astrid{' '}
+          <span className="j-tool-slot">
+            {n > 0 ? (
+              <>
+                <i className="j-tool-original">Tools</i>
+                <i className="j-tool-installed">Color picker</i>
+              </>
+            ) : (
+              'Tools'
+            )}
+          </span>
+          <span>Models</span>
+          <span>Workflows</span>
+        </div>
+        {/* Replay the demo inside a stable plate. Its label and cable share
+            that plate's position through every loop and selection. */}
+        <div className="j-runtime" aria-hidden="true">
+          <RuntimePlate
+            key={'runtime-' + take + '-' + loop}
+            showClip={n === 0 && d.settled && !d.reduced && !leaving}
+            paused={d.paused}
+          />
+        </div>
       </div>
       <div
         className="j-work"

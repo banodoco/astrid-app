@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { isStackedLayout } from '../publicAstridLayout';
-import { layerShift, layerTargets } from './useJourneyParallax';
+import { layerShift, layerTargets, measureJourneyLayout } from './useJourneyParallax';
 import './LayerSignal.css';
 
 // Route the result out of the work card and into the active editor plate.
@@ -54,7 +54,7 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
     const label = svg.parentElement?.querySelector<HTMLElement>('#example-' + index);
     const anchors = [plate, card, inbox, launcher, svg];
     if (label) anchors.push(label);
-    const draw = () => {
+    const draw = () => measureJourneyLayout(plate, () => {
       const origin = svg.getBoundingClientRect();
       const p = plate.getBoundingClientRect();
       const out = card.getBoundingClientRect();
@@ -120,8 +120,9 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
       const paths = svg.querySelectorAll('.j-outgoing path');
       const socket = svg.querySelector('.j-outgoing circle:last-child')!;
       offset.route = () => {
-        const endX = restX + offset.x;
-        const endY = restY + offset.y;
+        const x = restX + offset.x;
+        const y = restY + offset.y;
+        const { x: endX, y: endY } = offset.project?.(x, y) ?? { x, y };
         const gutter = above ? lane : (workX + endX) / 2;
         const outgoing = cable(workX, workY, gutter, endX, endY);
         for (const path of paths) {
@@ -143,7 +144,7 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
         port.setAttribute('cx', String(places[i][0]));
         port.setAttribute('cy', String(places[i][1]));
       });
-    };
+    });
     let frame = 0;
     const request = () => {
       if (!frame)

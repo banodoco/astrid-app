@@ -1,3 +1,15 @@
+/* The five plates turn together. Keep the example and its cable in
+   the same stationary coordinates as the messenger. */
+.j-stack-plates {
+  display: contents;
+}
+@media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
+  .j-stack-plates {
+    display: block;
+    position: absolute;
+    inset: 0;
+  }
+}
 /* Each layer has one hit area, from the legend to the far edge of its
    actual editor surface. The five accessible controls climb from Runtime. */
 .j-layer-list {

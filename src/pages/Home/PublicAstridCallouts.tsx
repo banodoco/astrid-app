@@ -6,7 +6,7 @@ import { chapterIds } from './journey/journeyMotion';
 import { launcherOffset } from './journey/journeyLaunch';
 import { chapters } from './journey/journeyScript';
 import { useInPageLink } from './useInPageLink';
-import { parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
+import { editorTilt, parallaxWeight, type PublicAstridAudience } from './publicAstridMotion';
 import { RIDERS } from './publicAstridRiders';
 import { connectorPrefix, followPhoneLabel, isLowerPhoneLabel, phoneLauncher } from './publicAstridPhoneConnector';
 import { readPublicAstridPlayerHeight } from './usePublicAstridPlayerHeight';
@@ -213,7 +213,6 @@ function levelTilt(): PointerTilt {
   return { current: { x: 0, y: 0 }, target: { x: 0, y: 0 } };
 }
 
-const PARALLAX_EASE = 0.1;
 const CALLOUT_RESTING_BEND_MIN_PX = 2;
 const CALLOUT_RESTING_BEND_MAX_PX = 4;
 const CALLOUT_RESTING_BEND_RATIO = 0.012;
@@ -221,8 +220,6 @@ const CALLOUT_RESTING_BEND_RATIO = 0.012;
 // unchanged. Larger movement means the layout is still settling and the slot
 // must keep its endpoints live and recanonicalize instead of freezing stale work.
 const CALLOUT_CANONICAL_ENDPOINT_EPSILON_PX = 0.25;
-const PARALLAX_TILT_X_DEG = 4;
-const PARALLAX_TILT_Y_DEG = 5;
 /** Keep in step with the phone and tablet breakpoints in PublicAstridShell.css. */
 const PHONE_MEDIA_QUERY = '(max-width: 640px)';
 
@@ -580,7 +577,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
       // A synchronous change of labels should reuse the last painted
       // angle. Advance only when the browser supplies another frame.
       if (time !== undefined) {
-        const weight = parallaxWeight(PARALLAX_EASE, time, motion.lastFrame);
+        const weight = parallaxWeight(editorTilt.ease, time, motion.lastFrame);
         currentTilt.x += (targetTilt.x - currentTilt.x) * weight;
         currentTilt.y += (targetTilt.y - currentTilt.y) * weight;
         motion.lastFrame = time;
@@ -591,7 +588,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
         currentTilt.y = targetTilt.y;
         motion.lastFrame = undefined;
       }
-      const transform = reducedMotion || phone ? '' : `rotateX(${(currentTilt.y * -PARALLAX_TILT_X_DEG).toFixed(3)}deg) rotateY(${(currentTilt.x * PARALLAX_TILT_Y_DEG).toFixed(3)}deg)`;
+      const transform = reducedMotion || phone ? '' : `rotateX(${(currentTilt.y * -editorTilt.pitch).toFixed(3)}deg) rotateY(${(currentTilt.x * editorTilt.yaw).toFixed(3)}deg)`;
       if (tilt) setStyle(tilt, 'transform', transform);
 
       // Riders (the transport) are glued to their host's rendered box on every frame, in both

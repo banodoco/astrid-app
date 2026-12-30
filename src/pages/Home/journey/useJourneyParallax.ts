@@ -1,5 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react';
-import { parallaxWeight } from '../publicAstridMotion';
+import { editorTilt, parallaxWeight } from '../publicAstridMotion';
 import { EDIT, EXTEND, GENERATE } from './JourneyContext';
 import type { Director } from './useJourneyDirector';
 
@@ -13,7 +13,9 @@ export const layerTargets = [
 
 // Only the connected plate has a cable. Move its socket from the last
 // measured position without forcing layout on every pointer frame.
-type LayerShift = { x: number; y: number; route?: () => void };
+type Point = { x: number; y: number };
+type Project = (x: number, y: number) => Point;
+type LayerShift = Point & { project?: Project; route?: () => void };
 const shifts = new WeakMap<HTMLElement, LayerShift>();
 
 export function layerShift(plate: HTMLElement) {
@@ -25,16 +27,39 @@ export function layerShift(plate: HTMLElement) {
   return shift;
 }
 
-function stackMotion(showcase: HTMLElement) {
+// The editor's real clips and sockets are measured in the plane they
+// inhabit. Reading a projected bounding box would feed the tilt back into
+// the next cut or cable. Only refits and cue changes need these reads.
+const cameras = new WeakMap<HTMLElement, HTMLElement[]>();
+export function measureJourneyLayout(host: HTMLElement, measure: () => void) {
+  const showcase = host.closest<HTMLElement>('.astrid-showcase');
+  const planes = showcase && cameras.get(showcase);
+  if (!planes) return measure();
+  const poses = planes.map((plane) => plane.style.transform);
+  for (const plane of planes) plane.style.transform = '';
+  try {
+    measure();
+  } finally {
+    planes.forEach((plane, i) => { plane.style.transform = poses[i]; });
+  }
+}
+
+// Match the lens on the opening editor stage.
+const lens = 1400;
+
+function stackMotion(showcase: HTMLElement, pivot: Point) {
   const planes = layerTargets.map((selector, index) => {
     const plate = showcase.querySelector<HTMLElement>(selector);
     const label = showcase.querySelector<HTMLElement>('#example-' + index);
     const backing = index === 1 ? showcase.querySelector<HTMLElement>('.astrid-chat-surface') : null;
     if (!plate) return;
     const offset = layerShift(plate);
-    return (x: number, y: number) => {
-      const dx = x * (3 + 2.25 * index);
-      const dy = y * (2 + 1.25 * index);
+    // Rotate around the timeline. The monitor leans toward the pointer
+    // while the two plates behind the timeline travel in the other direction.
+    const depth = (index - 2) * 70;
+    return (side: number, rise: number, project?: Project) => {
+      const dx = side * depth;
+      const dy = rise * depth;
       const shift = dx || dy ? `translate(${dx}px,${dy}px)` : '';
       const translation = shift ? `${dx}px ${dy}px` : '';
       // The two lower cards already use translate for their entrance.
@@ -44,34 +69,77 @@ function stackMotion(showcase: HTMLElement) {
       if (label) label.style.transform = shift;
       offset.x = dx;
       offset.y = dy;
+      offset.project = project;
       offset.route?.();
     };
   });
-  return (x: number, y: number) => planes.forEach((paint) => paint?.(x, y));
+  return (pitch: number, yaw: number) => {
+    // Project the cached socket with the same CSS rotateX · rotateY
+    // transform as the plates. No layout reads as the camera moves.
+    const a = pitch * Math.PI / 180;
+    const b = yaw * Math.PI / 180;
+    const sx = Math.sin(a), cx = Math.cos(a);
+    const sy = Math.sin(b), cy = Math.cos(b);
+    const project = (x: number, y: number) => {
+      const dx = x - pivot.x;
+      const dy = y - pivot.y;
+      const scale = lens / (lens - (dy * sx - dx * sy * cx));
+      return {
+        x: pivot.x + dx * cy * scale,
+        y: pivot.y + (dy * cx + dx * sy * sx) * scale,
+      };
+    };
+    planes.forEach((paint) => paint?.(sy, -sx * cy, pitch || yaw ? project : undefined));
+  };
 }
 
 function camera(stage: HTMLElement, section: Director['section']) {
   const showcase = stage.closest<HTMLElement>('.astrid-showcase');
-  if (!showcase) return;
-  if (section === EXTEND) return stackMotion(showcase);
-
-  // The cut cursor, beat flags and film share a single plane.
-  // Leave their horizontal scale untouched so live clip measurements
-  // remain valid. The gallery can lean further over the strip.
-  const gallery = stage.querySelector<HTMLElement>('.j-lakes');
-  const score = stage.querySelector<HTMLElement>('.j-rhythm');
-  return (x: number, y: number) => {
-    const moving = !!(x || y);
-    showcase.style.transform = moving ? `translate3d(${x * 7}px,${y * 5}px,0)` : '';
-    if (section === GENERATE && gallery) {
-      gallery.style.transform = moving
-        ? `perspective(1800px) rotateX(${-y * 3}deg) rotateY(${x * 3.5}deg)`
-        : '';
-    }
-    if (section === EDIT && score) {
-      score.style.transform = moving ? `perspective(2000px) rotateX(${-y * 3}deg)` : '';
-    }
+  const editor = showcase?.querySelector<HTMLElement>('.astrid-editor-stage');
+  if (!showcase || !editor) return;
+  const bounds = stage.getBoundingClientRect();
+  const centerX = bounds.left + bounds.width / 2;
+  const centerY = bounds.top + bounds.height / 2;
+  const planes: HTMLElement[] = [];
+  // The live editor and the illustration are siblings with different
+  // layout boxes. Give them one vanishing point in stage coordinates.
+  function plane(element: HTMLElement | null, depth: number) {
+    if (!element) return;
+    const box = element.getBoundingClientRect();
+    const origin = `${centerX - box.left}px ${centerY - box.top}px`;
+    planes.push(element);
+    // Counter the lens magnification at rest so entering and leaving
+    // a tilted layer never changes the original layout or the panel gap.
+    const position = depth ? ` translateZ(${depth}px) scale(${1 - depth / lens})` : '';
+    return (rotation: string) => {
+      element.style.transformOrigin = rotation ? origin : '';
+      element.style.transform = rotation ? rotation + position : '';
+    };
+  }
+  const spread = section === EXTEND ? 0 : bounds.height * 0.08;
+  const film = plane(editor, -spread);
+  const actors = section === EDIT ? plane(stage.querySelector('.j-edit-actors'), -spread) : undefined;
+  const front = plane(stage.querySelector(
+    section === EXTEND ? '.j-stack-plates' : section === GENERATE ? '.j-lakes' : '.j-rhythm',
+  ), spread);
+  const stack = section === EXTEND
+    ? stackMotion(showcase, { x: bounds.width / 2, y: bounds.height / 2 })
+    : undefined;
+  const paint = (x: number, y: number) => {
+    const pitch = -y * editorTilt.pitch;
+    const yaw = x * editorTilt.yaw;
+    const rotation = x || y ? `perspective(${lens}px) rotateX(${pitch}deg) rotateY(${yaw}deg)` : '';
+    // The opening showcase has an additional perspective property. Use
+    // just the shared lens above while its two children turn independently.
+    showcase.style.perspective = rotation ? 'none' : '';
+    if (rotation) cameras.set(showcase, planes);
+    else cameras.delete(showcase);
+    film?.(rotation);
+    actors?.(rotation);
+    front?.(rotation);
+    stack?.(pitch, yaw);
   };
+  return { bounds, paint };
 }
 
 export function useJourneyParallax(
@@ -86,8 +154,8 @@ export function useJourneyParallax(
     const page = host?.closest<HTMLElement>('.astrid-public-site');
     if (!host || !page) return;
     const media = window.matchMedia('(min-width: 1100px) and (hover: hover) and (pointer: fine)');
-    const paint = camera(host, section);
-    if (!paint) return;
+    let view = media.matches ? camera(host, section) : undefined;
+    let moved = false;
     let frame = 0;
     let last: number | undefined;
     let x = 0;
@@ -95,7 +163,7 @@ export function useJourneyParallax(
     let targetX = 0;
     let targetY = 0;
     function draw(time: number) {
-      const weight = parallaxWeight(0.1, time, last);
+      const weight = parallaxWeight(editorTilt.ease, time, last);
       x += (targetX - x) * weight;
       y += (targetY - y) * weight;
       const done = Math.max(Math.abs(x - targetX), Math.abs(y - targetY)) < 0.001;
@@ -103,7 +171,7 @@ export function useJourneyParallax(
         x = targetX;
         y = targetY;
       }
-      paint?.(x, y);
+      view?.paint(x, y);
       frame = done ? 0 : requestAnimationFrame(draw);
       last = done ? undefined : time;
     }
@@ -112,30 +180,52 @@ export function useJourneyParallax(
       targetY = dy;
       if (!frame && (x !== targetX || y !== targetY)) frame = requestAnimationFrame(draw);
     }
-    function move(event: PointerEvent) {
+    const move = (event: PointerEvent) => {
       if (!media.matches || event.pointerType !== 'mouse' || event.buttons) return;
-      // Use the fixed viewport as the reference. The sticky illustration
-      // itself moves and deliberately lets pointer events pass through.
-      aim(2 * event.clientX / window.innerWidth - 1, 2 * event.clientY / window.innerHeight - 1);
-    }
-    const leave = () => aim(0, 0);
+      if (!view) return;
+      // The stage itself stays flat. Only a scroll or a conversation
+      // fold can move its centre without changing the layout dimensions.
+      if (moved) {
+        view.bounds = host.getBoundingClientRect();
+        moved = false;
+      }
+      const { left, top, width, height } = view.bounds;
+      if (!width || !height) return;
+      const clamp = (value: number) => Math.max(-1, Math.min(1, value));
+      aim(clamp(2 * (event.clientX - left) / width - 1), clamp(2 * (event.clientY - top) / height - 1));
+    };
+    const leave = () => {
+      moved = true;
+      aim(0, 0);
+    };
+    const fold = (event: TransitionEvent) => {
+      if (event.target === host.parentElement && event.propertyName === 'translate') moved = true;
+    };
     function reset() {
       cancelAnimationFrame(frame);
-      if (x || y) paint?.(0, 0);
+      if (x || y) view?.paint(0, 0);
       x = y = targetX = targetY = frame = 0;
       last = undefined;
     }
+    const refit = () => {
+      reset();
+      view = media.matches ? camera(host, section) : undefined;
+    };
     page.addEventListener('pointermove', move, { passive: true });
     page.addEventListener('pointerleave', leave);
     window.addEventListener('blur', leave);
     window.addEventListener('scroll', leave, { passive: true });
-    media.addEventListener('change', reset);
+    page.addEventListener('transitionend', fold);
+    window.addEventListener('resize', refit);
+    media.addEventListener('change', refit);
     return () => {
       page.removeEventListener('pointermove', move);
       page.removeEventListener('pointerleave', leave);
       window.removeEventListener('blur', leave);
       window.removeEventListener('scroll', leave);
-      media.removeEventListener('change', reset);
+      page.removeEventListener('transitionend', fold);
+      window.removeEventListener('resize', refit);
+      media.removeEventListener('change', refit);
       reset();
     };
   }, [stage, active, section, settled, reduced, paused, take]);

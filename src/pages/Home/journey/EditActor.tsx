@@ -1,4 +1,5 @@
 import { beatCuts } from './beatCuts';
+import { measureJourneyLayout } from './useJourneyParallax';
 import { EDIT } from './JourneyContext';
 import { editResultDelay, delayFor } from './journeyMotion';
 import {
@@ -49,9 +50,14 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
     const tail = host.querySelector<HTMLElement>('.j-tail');
     let edge: HTMLElement | null = null;
     let beat = 0;
+    let edgeOrigin = 0;
+    let edgeScale = 1;
     const followEdge = () => {
       if (!edge || !hand) return;
-      const right = edge.getBoundingClientRect().right - host.getBoundingClientRect().left;
+      // Follow the live clip in its own coordinate system. A tilted
+      // rectangle's rightmost corner is no longer the trim handle.
+      const current = getComputedStyle(edge);
+      const right = edgeOrigin + edgeScale * (parseFloat(current.left) + parseFloat(current.width));
       hand.style.left = right + 'px';
       // The editor can adopt the new out point a frame after the gesture.
       // Keep the fill between the fixed beat and the actual moving edge.
@@ -59,7 +65,7 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
     };
     const trim = trimId ? new ResizeObserver(followEdge) : null;
 
-    const measure = () => {
+    const measure = () => measureJourneyLayout(host, () => {
       const stage = host.getBoundingClientRect();
       if (!stage.width || !timeline.offsetWidth) return;
       const scale = timeline.getBoundingClientRect().width / timeline.offsetWidth;
@@ -76,6 +82,10 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
         // A CSS transition may be in flight. Inline styles hold its destination.
         const rect = slot.getBoundingClientRect();
         const current = getComputedStyle(slot);
+        if (slot === edge) {
+          edgeOrigin = rect.left - stage.left - scale * parseFloat(current.left);
+          edgeScale = scale;
+        }
         const left =
           rect.left - stage.left + scale * (parseFloat(slot.style.left) - parseFloat(current.left));
         const width = scale * parseFloat(slot.style.width);
@@ -136,7 +146,7 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
       for (const [name, value] of Object.entries(anchors))
         host.style.setProperty('--edit-' + name, px(value));
       host.dataset.ready = 'true';
-    };
+    });
 
     measure();
     const resize = new ResizeObserver(measure);

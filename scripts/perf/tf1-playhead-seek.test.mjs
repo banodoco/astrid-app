@@ -310,7 +310,7 @@ test('TF-1 moving the playhead: first and repeated seeks at five kinds of point,
         targetTime: 1.0, referencePath: referencePaths.hero, wrongReferencePath: referencePaths.detail,
         label: `control-delayed-${INJECT_DELAY_MS}`, threshold: IMAGE_THRESHOLD, injectDelayMs: INJECT_DELAY_MS, artifactsDir,
       });
-      controlResults.injectedDelay = { injectDelayMs: INJECT_DELAY_MS, plainMs: base.inputToPixelMatchMs, delayedMs: delayed.inputToPixelMatchMs, plain, delayed };
+      controlResults.injectedDelay = { injectDelayMs: INJECT_DELAY_MS, plainMs: base.inputToPixelMatchMs, delayedMs: delayed.inputToPixelMatchMs, plain: base, delayed };
       assert.equal(base.matched, true, `plain control seek did not show the right frame: ${JSON.stringify(base)}`);
       assert.equal(delayed.matched, true, `delayed control seek did not show the right frame: ${JSON.stringify(delayed)}`);
       assert.ok(

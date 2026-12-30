@@ -2,8 +2,10 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FAKE_RUNTIME_AUTHORITY } from '@/test/fakeRuntimeAuthority';
 import { useAstridTimelinesList } from './useAstridTimelinesList.ts';
 
+vi.mock('@/integrations/astrid/runtimeAuthority', async (original) => (await import('@/test/fakeRuntimeAuthority')).withFakeRuntimeAuthority(await original()));
 const fetchMock = vi.fn();
 
 function wrapper({ children }: { children: React.ReactNode }) {
@@ -25,10 +27,11 @@ describe('useAstridTimelinesList — Astrid cutover', () => {
     const { result } = renderHook(() => useAstridTimelinesList('demo project', 'fixed-user'), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/astrid/v1/projects/demo%20project/timelines',
-      expect.objectContaining({ method: 'GET' }),
-    );
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const request = new URL(url, 'http://app.test');
+    expect(request.pathname).toBe('/api/astrid/v1/projects/demo%20project/timelines');
+    expect(JSON.parse(request.searchParams.get('expected_authority')!)).toEqual(FAKE_RUNTIME_AUTHORITY);
+    expect(init).toEqual(expect.objectContaining({ method: 'GET' }));
     expect(result.current.data).toEqual([expect.objectContaining({
       id: 'tl-1',
       project_id: 'demo project',

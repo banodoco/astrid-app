@@ -547,13 +547,14 @@ export async function performUninstallRepositoryCleanup(
   const lifecycleEventIds: string[] = [];
 
   try {
+    // The user's saved settings live in the Runtime: they go only when the extension is uninstalled. The Runtime
+    // must acknowledge the erase before anything else is deleted, so a failed erase leaves the extension installed.
+    await clearExtensionSettings(extensionId);
     // Delete in order: lock → pack → enablement → settings → dev overrides
     await repository.deleteLockEntry(extensionId);
     await repository.deletePackRecord(extensionId);
     await repository.deleteEnablementState(extensionId);
     await repository.deleteSettingsSnapshot(extensionId);
-    // The user's saved settings live in the Runtime: they go only when the extension is uninstalled.
-    await clearExtensionSettings(extensionId);
     await repository.deleteDevOverride(extensionId);
 
     // Append uninstall lifecycle event (preserved for audit)

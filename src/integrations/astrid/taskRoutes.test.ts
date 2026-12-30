@@ -23,9 +23,41 @@ describe('Astrid task event reads', () => {
     await expect(routes.events('task/1', { cursor: 'cursor/opaque', limit: 12 }))
       .resolves.toMatchObject({ items: [event], next_cursor: 'cursor-2' });
     expect(requestJson).toHaveBeenCalledWith(
-      '/v1/events?aggregate_id=task%2F1&limit=12&cursor=cursor%2Fopaque',
+      `/v1/events?aggregate_id=task%2F1&limit=12&cursor=cursor%2Fopaque&expected_authority=${encodeURIComponent(JSON.stringify(verified))}`,
       {}, expect.anything(), 'task events',
     );
+  });
+
+  it('binds every event page of a walk to the authority verified before the first, and never sends one unbound', async () => {
+    const requestJson = vi.fn(async () => ({ items: [], next_cursor: null }));
+    const second = { ...verified, runtime_session_id: 'session-2' };
+    const provider = vi.fn(async () => verified).mockResolvedValueOnce(verified).mockResolvedValue(second);
+    const routes = new AstridLocalTaskRoutes({ requestJson } as unknown as AstridBridgeTransport, { projectSlug: 'demo', authority: provider });
+
+    const frozen = await provider();
+    await routes.events('task-1', { authority: frozen });
+    await routes.events('task-1', { cursor: 'c2', authority: frozen });
+    for (const [path] of requestJson.mock.calls as unknown as [string][]) {
+      expect(JSON.parse(new URL(path, 'http://x').searchParams.get('expected_authority')!)).toEqual(verified);
+    }
+
+    requestJson.mockClear();
+    const failing = new AstridLocalTaskRoutes({ requestJson } as unknown as AstridBridgeTransport, {
+      projectSlug: 'demo', authority: async () => { throw new Error('Runtime authority unavailable'); },
+    });
+    await expect(failing.events('task-1')).rejects.toThrow('Runtime authority unavailable');
+    expect(requestJson).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['whitespace-only', { ...verified, runtime_session_id: '   ' }],
+    ['missing member', { actor_id: 'actor-1', realm_id: 'realm-1', runtime_instance_id: 'instance-1' } as never],
+  ])('refuses a %s authority before any request', async (_label, bad) => {
+    const requestJson = vi.fn();
+    const routes = new AstridLocalTaskRoutes({ requestJson } as unknown as AstridBridgeTransport, { projectSlug: 'demo', authority: async () => bad });
+    await expect(routes.list()).rejects.toThrow('verified Runtime authority');
+    await expect(routes.events('task-1')).rejects.toThrow('verified Runtime authority');
+    expect(requestJson).not.toHaveBeenCalled();
   });
 
   it('rejects an unbounded or invalid event limit before transport', async () => {

@@ -7,6 +7,7 @@
 
 import type { AstridBridgeTransport } from './transport.ts';
 import { withExpectedAuthority, type RuntimeAuthorityProvider } from './runtimeAuthority.ts';
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
 import { dispatchAppEvent } from '@/shared/lib/typedEvents';
 import {
   bridgeCancelRequestSchema,
@@ -43,8 +44,9 @@ export type TaskRoutesOptions = {
   /** The project slug every task route is scoped under (`/projects/:slug/…`). */
   projectSlug: string;
   /**
-   * The verified Runtime authority (actor, realm, instance, session) a project task enumeration is bound to. The
-   * Runtime refuses `GET /projects/:slug/tasks` without it, so the list read never leaves without one.
+   * The verified Runtime authority (actor, realm, instance, session) a project task enumeration and a task event read
+   * are bound to. The Runtime refuses `GET /projects/:slug/tasks` and `GET /events` without it, so neither read
+   * ever leaves without one.
    */
   authority: RuntimeAuthorityProvider;
 };
@@ -152,12 +154,15 @@ export class AstridLocalTaskRoutes {
     return { task };
   }
 
-  /** Bounded task page for polling reads (`limit`, opaque Runtime cursor). */
-  async list(options: { limit?: number; offset?: number; cursor?: string } = {}): Promise<BridgeTaskList & { next_cursor: string | null }> {
+  /**
+   * Bounded task page for polling reads (`limit`, opaque Runtime cursor). A walk across pages passes the `authority`
+   * its first page was bound to, so every later cursor page is read under that same frozen authority.
+   */
+  async list(options: { limit?: number; offset?: number; cursor?: string; authority?: Readonly<AppStateAuthority> } = {}): Promise<BridgeTaskList & { next_cursor: string | null }> {
     if (options.offset !== undefined && options.offset !== 0 && options.cursor === undefined) {
       throw new Error('Astrid task pagination uses an opaque Runtime cursor; offset > 0 is unsupported');
     }
-    const authority = await this.authority();
+    const authority = options.authority ?? await this.authority();
     const params = new URLSearchParams();
     if (options.limit !== undefined) params.set('limit', String(options.limit));
     if (options.cursor !== undefined) params.set('cursor', options.cursor);
@@ -185,16 +190,20 @@ export class AstridLocalTaskRoutes {
     return runtimeTaskToDetail(resource, this.projectSlug);
   }
 
-  /** Bounded Runtime-owned task event page; cursor remains opaque to the app. */
-  async events(taskId: string, options: { cursor?: string; limit?: number } = {}) {
+  /**
+   * Bounded Runtime-owned task event page; cursor remains opaque to the app. Bound to the verified Runtime authority;
+   * a walk across pages passes the `authority` its first page was bound to.
+   */
+  async events(taskId: string, options: { cursor?: string; limit?: number; authority?: Readonly<AppStateAuthority> } = {}) {
     const limit = options.limit ?? 50;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new Error('Astrid task event limit must be an integer from 1 to 100');
     }
+    const authority = options.authority ?? await this.authority();
     const params = new URLSearchParams({ aggregate_id: taskId, limit: String(limit) });
     if (options.cursor !== undefined) params.set('cursor', options.cursor);
     return this.transport.requestJson(
-      `/v1/events?${params.toString()}`,
+      `/v1/events?${withExpectedAuthority(params, authority)}`,
       {},
       runtimeEventPageSchema,
       'task events',

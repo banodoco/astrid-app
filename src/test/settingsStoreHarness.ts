@@ -57,6 +57,8 @@ export function createOwnedSettingsHarness() {
   let owner: AppStateAuthority = { actor_id: 'actor-a', realm_id: 'realm-a', runtime_instance_id: 'runtime-a', runtime_session_id: 'boot-a' };
   let unreachable = false;
   let historyUnavailable = false;
+  let putFailure: Error | null = null;
+  let afterGet: ((key: string) => void) | null = null;
   const records = new Map<string, AppStateRecord>();
   const histories = new Map<string, PublishedGenerationHistory['entries']>();
   const calls: Array<{ op: string; key: string; authority: AppStateAuthority; content?: Record<string, unknown> }> = [];
@@ -81,12 +83,15 @@ export function createOwnedSettingsHarness() {
       check(authority);
       calls.push({ op: 'get', key, authority: { ...authority! } });
       if (unreachable) throw new Error('Settings unavailable');
-      return get(ownerKey(key));
+      const record = get(ownerKey(key));
+      afterGet?.(key);
+      return record;
     },
     async put(key, content, version, authority) {
       check(authority);
       calls.push({ op: 'put', key, authority: { ...authority! }, content: structuredClone(content) });
       if (unreachable) throw new Error('Settings unavailable');
+      if (putFailure) throw putFailure;
       return put(ownerKey(key), content, version);
     },
     async getProjectSettings(projectId, authority) {
@@ -114,6 +119,15 @@ export function createOwnedSettingsHarness() {
     owner: () => ({ ...owner }),
     setOwner: (next: AppStateAuthority) => { owner = { ...next }; },
     setUnreachable: (next: boolean) => { unreachable = next; },
+    /** Every write is refused with this error until it is cleared (null). */
+    setPutFailure: (next: Error | null) => { putFailure = next; },
+    /** Runs after each owner-record read has been answered (a test changes the world mid-operation). */
+    setAfterGet: (next: ((key: string) => void) | null) => { afterGet = next; },
+    /** Another device writes the owner's record. */
+    writeElsewhere(key: string, content: Record<string, unknown>) {
+      const previous = get(ownerKey(key));
+      records.set(ownerKey(key), { version: previous.version + 1, content: structuredClone(content) });
+    },
     setHistoryUnavailable: (next: boolean) => { historyUnavailable = next; },
     setHistory: (projectId: string, entries: PublishedGenerationHistory['entries']) => { histories.set(projectId, entries); },
     seed<T>(ref: SettingRef<T>, value: T) {

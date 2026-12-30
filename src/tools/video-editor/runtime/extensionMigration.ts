@@ -500,8 +500,8 @@ function buildMetadataGapResult(
 // ---------------------------------------------------------------------------
 
 /**
- * Read an extension's saved settings from the settings store (the Runtime-backed `ext.<id>` record, including old
- * `astrid.ext.*` browser keys not yet imported).
+ * Read an extension's saved settings from the settings store: the verified owner's Runtime-backed record (empty until
+ * the owner is verified and the record read). Unowned `astrid.ext.*` browser keys are not read.
  *
  * Returns all key-value pairs currently stored for the extension.
  */

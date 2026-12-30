@@ -300,8 +300,9 @@ export function PackageSettingsSection({
     setSettingsError(null);
 
     try {
-      await repository.deleteSettingsSnapshot(extensionId);
+      // The Runtime acknowledges the erase first: a failed erase leaves the local snapshot and the view as they were.
       await clearExtensionSettings(extensionId);
+      await repository.deleteSettingsSnapshot(extensionId);
       if (mountedRef.current) {
         setSavedSnapshot(null);
         setReconciliationResult(null);

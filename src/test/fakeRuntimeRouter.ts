@@ -276,6 +276,27 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
     return json(200, { items, next_cursor: nextCursor });
   }
 
+  /**
+   * The Runtime refuses an enumeration or event read that carries no frozen authority
+   * (server.py `_expected_authority_parameter`): the condition must occur once and be a JSON object whose four
+   * members are non-blank strings. Returns the refusal, or null when the read is bound.
+   */
+  function requireBoundAuthority(url: URL): Response | null {
+    const authority = url.searchParams.getAll('expected_authority');
+    let bound: unknown;
+    try { bound = authority.length === 1 ? JSON.parse(authority[0]) : undefined; } catch { bound = undefined; }
+    if (typeof bound !== 'object' || bound === null || Array.isArray(bound)) {
+      return runtimeError(400, 'invalid_request', 'expected_authority query parameter is required');
+    }
+    const members = bound as Record<string, unknown>;
+    const keys = ['actor_id', 'realm_id', 'runtime_instance_id', 'runtime_session_id'];
+    if (Object.keys(members).length !== keys.length
+      || keys.some((key) => typeof members[key] !== 'string' || (members[key] as string).trim().length === 0)) {
+      return runtimeError(400, 'invalid_request', 'expected_authority must name the actor, realm, instance and session');
+    }
+    return null;
+  }
+
   function projectRow() {
     return {
       project_id: PROJECT_ROW_ID,
@@ -825,6 +846,8 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
       return serveRuntimeObject(request, decodeURIComponent(parts[2]));
     }
     if (parts[0] === 'v1' && parts[1] === 'projects' && parts.length === 2 && request.method === 'GET') {
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
       const page = { items: [projectRow()], next_cursor: null };
       runtimeProjectPageSchema.parse(page);
       return json(200, page);
@@ -839,7 +862,14 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
       runtimeProjectPageSchema.parse({ items: [row], next_cursor: null });
       return json(200, row);
     }
+    if (parts[0] === 'v1' && parts[1] === 'projects' && parts[3] === 'timelines' && parts.length === 4 && request.method === 'GET') {
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
+      return json(200, { items: [{ timeline_id: 'timeline-main', name: 'Main', is_default: true }], next_cursor: null });
+    }
     if (parts[0] === 'v1' && parts[1] === 'events' && parts.length === 2 && request.method === 'GET') {
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
       return listEvents(url);
     }
     // Neutral Runtime task admission and reads.
@@ -849,13 +879,8 @@ const ADMITTED_CLASSIFICATION = { is_generation: false, is_root: true, version: 
       return await admitRuntimeTask(request, body);
     }
     if (parts[0] === 'v1' && parts[1] === 'projects' && parts[3] === 'tasks' && parts.length === 4 && request.method === 'GET') {
-      // The Runtime refuses an enumeration that carries no frozen authority (server.py `_expected_authority_parameter`).
-      const authority = new URL(request.url).searchParams.getAll('expected_authority');
-      let bound: unknown;
-      try { bound = authority.length === 1 ? JSON.parse(authority[0]) : undefined; } catch { bound = undefined; }
-      if (typeof bound !== 'object' || bound === null || Array.isArray(bound)) {
-        return runtimeError(400, 'invalid_request', 'expected_authority query parameter is required');
-      }
+      const unbound = requireBoundAuthority(url);
+      if (unbound) return unbound;
       const items = [...state.tasks.keys()].map((taskId) => runtimeTaskResource(taskId));
       const page = { items, next_cursor: null };
       runtimeTaskPageSchema.parse(page);

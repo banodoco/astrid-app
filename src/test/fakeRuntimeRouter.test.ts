@@ -5,6 +5,7 @@ import { classifyRouteError } from '@/integrations/astrid/transport.ts';
 import { createFakeRuntimeRouter } from '@/test/fakeRuntimeRouter.ts';
 import { taskSummaryFromReadModel, makeAdmittedTaskReadModel } from '@/test/bridgeFixtures.mjs';
 import { createGalleryFixtures, createTimelineFixtures } from '@/test/fakeRuntimeSeed.mjs';
+import { FAKE_RUNTIME_AUTHORITY, FAKE_RUNTIME_AUTHORITY_QUERY } from '@/test/fakeRuntimeAuthority.ts';
 
 const BASE = 'http://bridge.fake';
 
@@ -52,7 +53,7 @@ describe('fakeRuntimeRouter wire conformance', () => {
     expect(admitted.spec.family).toBe('image_generation');
 
     // Reads and cancellation ride the neutral Runtime routes.
-    const list = await (await router.handle(new Request(`${BASE}/v1/projects/demo-project/tasks`))).json();
+    const list = await (await router.handle(new Request(`${BASE}/v1/projects/demo-project/tasks?${FAKE_RUNTIME_AUTHORITY_QUERY}`))).json();
     expect(list.items[0].task_id).toBe(admitted.id);
     expect(list.items[0].state).toBe('queued');
 
@@ -159,7 +160,7 @@ describe('fakeRuntimeRouter wire conformance', () => {
       }));
       return (await response.json() as { data: { task_id: string } }).data.task_id;
     };
-    const read = async (query: string) => await (await router.handle(new Request(`${BASE}/v1/events${query}`))).json() as {
+    const read = async (query: string) => await (await router.handle(new Request(`${BASE}/v1/events${query}${query ? '&' : '?'}${FAKE_RUNTIME_AUTHORITY_QUERY}`))).json() as {
       items: Array<{ aggregate_id: string; event_type: string; cursor: string; sequence: number }>;
       next_cursor: string | null;
     };
@@ -191,7 +192,7 @@ describe('fakeRuntimeRouter wire conformance', () => {
     expect(await read('?cursor=0&limit=2')).toMatchObject({ next_cursor: '2' });
     expect(await read('?cursor=2')).toMatchObject({ items: [{ event_type: 'task.cancelled' }], next_cursor: '3' });
     expect(await read('?cursor=3')).toEqual({ items: [], next_cursor: '3' });
-    const bad = await router.handle(new Request(`${BASE}/v1/events?cursor=nope`));
+    const bad = await router.handle(new Request(`${BASE}/v1/events?cursor=nope&${FAKE_RUNTIME_AUTHORITY_QUERY}`));
     expect(bad.status).toBe(400);
   });
 
@@ -211,15 +212,31 @@ describe('fakeRuntimeRouter wire conformance', () => {
         settlement_effect: {},
       }),
     }));
-    const page = await (await router.handle(new Request(`${BASE}/v1/events?cursor=40`))).json() as {
+    const page = await (await router.handle(new Request(`${BASE}/v1/events?cursor=40&${FAKE_RUNTIME_AUTHORITY_QUERY}`))).json() as {
       items: Array<{ sequence: number }>;
     };
     expect(page.items.map((event) => event.sequence)).toEqual([41]);
   });
 
+  it('refuses every enumeration and event read that is not bound to a complete verified authority', async () => {
+    const router = createFakeRuntimeRouter();
+    const paths = ['/v1/projects', '/v1/projects/demo-project/timelines', '/v1/projects/demo-project/tasks', '/v1/events?aggregate_id=task-1'];
+    const bound = (path: string, value: string) => `${BASE}${path}${path.includes('?') ? '&' : '?'}expected_authority=${encodeURIComponent(value)}`;
+    const blank = JSON.stringify({ ...FAKE_RUNTIME_AUTHORITY, runtime_session_id: '  ' });
+    const partial = JSON.stringify({ actor_id: FAKE_RUNTIME_AUTHORITY.actor_id });
+    for (const path of paths) {
+      expect((await router.handle(new Request(`${BASE}${path}`))).status, `${path} unbound`).toBe(400);
+      expect((await router.handle(new Request(bound(path, '[]')))).status, `${path} not an object`).toBe(400);
+      expect((await router.handle(new Request(bound(path, blank)))).status, `${path} blank member`).toBe(400);
+      expect((await router.handle(new Request(bound(path, partial)))).status, `${path} partial`).toBe(400);
+      expect((await router.handle(new Request(`${BASE}${path}${path.includes('?') ? '&' : '?'}${FAKE_RUNTIME_AUTHORITY_QUERY}&${FAKE_RUNTIME_AUTHORITY_QUERY}`))).status, `${path} repeated`).toBe(400);
+      expect((await router.handle(new Request(`${BASE}${path}${path.includes('?') ? '&' : '?'}${FAKE_RUNTIME_AUTHORITY_QUERY}`))).status, `${path} bound`).toBe(200);
+    }
+  });
+
   it('answers one project by slug or canonical id from the same row as the list, and 404s otherwise', async () => {
     const router = createFakeRuntimeRouter();
-    const listed = (await (await router.handle(new Request(`${BASE}/v1/projects`))).json() as { items: Array<{ project_id: string; slug: string }> }).items[0]!;
+    const listed = (await (await router.handle(new Request(`${BASE}/v1/projects?${FAKE_RUNTIME_AUTHORITY_QUERY}`))).json() as { items: Array<{ project_id: string; slug: string }> }).items[0]!;
     for (const selector of [listed.slug, listed.project_id]) {
       const response = await router.handle(new Request(`${BASE}/v1/projects/${selector}`));
       expect(response.status, selector).toBe(200);

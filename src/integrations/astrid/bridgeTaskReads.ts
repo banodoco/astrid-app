@@ -91,6 +91,8 @@ export function isRootBridgeTask(params: Record<string, unknown>): boolean {
 /** All current tasks of a project as app `Task`s (one bounded list read). */
 export async function listBridgeTasks(projectSlug: string): Promise<Task[]> {
   const client = getBridgeTaskClient(projectSlug);
+  // One authority for the whole walk: a later cursor page is never read under a different Runtime session.
+  const authority = await client.authority();
   const tasks: Task[] = [];
   let cursor: string | undefined;
   let hasMore = true;
@@ -100,7 +102,7 @@ export async function listBridgeTasks(projectSlug: string): Promise<Task[]> {
       throw new Error('Astrid task pagination repeated a cursor');
     }
     if (cursor !== undefined) seenCursors.add(cursor);
-    const page = await client.tasks.list({ limit: 200, cursor });
+    const page = await client.tasks.list({ limit: 200, cursor, authority });
     tasks.push(...page.tasks.map(bridgeTaskSummaryToTask));
     hasMore = page.next_cursor !== null;
     cursor = page.next_cursor ?? undefined;

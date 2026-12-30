@@ -5,10 +5,12 @@ import { setSettingsStoreForTests } from '@/shared/settings/instance';
 import { SettingsStore, type SettingRef } from '@/shared/settings/settingsStore';
 import { createOwnedSettingsHarness } from '@/test/settingsStoreHarness';
 import { clearExtensionSettings } from './diagnosticCollectionSync';
-import { createRuntimeSettingsBacking, extensionSettingsGroup } from './extensionSettingsBacking';
+import { createRuntimeSettingsBacking, extensionSettingsGroup, loadExtensionSettings } from './extensionSettingsBacking';
 
 const manifest = { id: 'acme.tool', settingsDefaults: { theme: 'light' } } as unknown as ExtensionManifest;
-const field = (name: string): SettingRef => ({ group: 'ext.acme.tool', field: name, default: undefined, validate: () => true, ownerBound: true });
+const ownerB = { actor_id: 'actor-b', realm_id: 'realm-a', runtime_instance_id: 'runtime-a', runtime_session_id: 'boot-a' };
+const fieldIn = (group: string, name: string): SettingRef => ({ group, field: name, default: undefined, validate: () => true, ownerBound: true });
+const field = (name: string): SettingRef => fieldIn(extensionSettingsGroup('acme.tool'), name);
 
 let fake: ReturnType<typeof createOwnedSettingsHarness>;
 let store: SettingsStore;
@@ -21,15 +23,37 @@ beforeEach(() => {
 });
 
 /** Lets the owner be verified and the extension record be read, so the synchronous backing can answer. */
-async function settle() {
-  await store.loadGroup({ group: 'ext.acme.tool', ownerBound: true });
+async function settle(extensionId = 'acme.tool') {
+  await loadExtensionSettings(extensionId);
 }
 
 describe('extension settings in the Runtime', () => {
-  it('names the group ext.<id> with the id made key-safe', () => {
-    expect(extensionSettingsGroup('acme.tool')).toBe('ext.acme.tool');
-    expect(extensionSettingsGroup('Acme Tool/Pro')).toBe('ext.acme-tool-pro');
-    expect(extensionSettingsGroup('x'.repeat(100))).toHaveLength(64);
+  it('names each extension a Runtime-valid key in a reserved namespace that no other id or central state can reach', () => {
+    const ids = ['Foo.Bar', 'foo.bar', 'state.settings', 'state.enablement', `${'long-prefix.'.repeat(8)}one`, `${'long-prefix.'.repeat(8)}two`,
+      'x'.repeat(100), 'x'.repeat(101), 'Acme Tool/Pro', 'acme-tool-pro', 'a', 'A'];
+    const keys = ids.map(extensionSettingsGroup);
+    expect(new Set(keys).size).toBe(ids.length);
+    for (const key of keys) {
+      expect(key).toMatch(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+      expect(key.startsWith('ext.cfg.')).toBe(true);
+      expect(key.startsWith('ext.state.')).toBe(false);
+    }
+    expect(extensionSettingsGroup('acme.tool')).toBe(extensionSettingsGroup('acme.tool'));
+  });
+
+  it('keeps case-distinct, long-prefix and state.settings extensions in independent records', async () => {
+    const central = 'ext.state.settings';
+    fake.seed(fieldIn(central, 'value'), '{"central":true}');
+    const make = (id: string) => createRuntimeSettingsBacking(id);
+    const ids = ['Foo.Bar', 'foo.bar', 'state.settings', `${'p'.repeat(70)}.one`, `${'p'.repeat(70)}.two`];
+    const backings = ids.map(make);
+    await Promise.all(ids.map((id) => settle(id)));
+    backings.forEach((backing, index) => backing.set('v', index));
+    await store.flush();
+    await store.flush();
+    backings.forEach((backing, index) => expect(backing.get('v')).toBe(index));
+    ids.forEach((id, index) => expect(fake.record(fieldIn(extensionSettingsGroup(id), 'v')).content).toEqual({ v: index }));
+    expect(fake.record(fieldIn(central, 'value')).content).toEqual({ value: '{"central":true}' });
   });
 
   it('saves a setting under the verified owner and reads it back through the service', async () => {
@@ -45,7 +69,7 @@ describe('extension settings in the Runtime', () => {
     expect(fake.record(field('theme')).content).toEqual({ theme: 'dark' });
     const puts = fake.calls.filter((call) => call.op === 'put');
     expect(puts).toHaveLength(1);
-    expect(puts[0]).toMatchObject({ key: 'ext.acme.tool', authority: fake.owner() });
+    expect(puts[0]).toMatchObject({ key: extensionSettingsGroup('acme.tool'), authority: fake.owner() });
   });
 
   it('refuses a write before the owner is verified instead of sending it unconditioned', async () => {
@@ -73,21 +97,73 @@ describe('extension settings in the Runtime', () => {
     expect(fake.calls.every((call) => call.authority.realm_id === fake.owner().realm_id)).toBe(true);
   });
 
-  it('imports the old astrid.ext.<id>.* browser keys once into the owner record and removes them', async () => {
+  it('never adopts unowned astrid.ext.<id>.* browser keys: another actor in the same browser sees none of them', async () => {
     localStorage.setItem('astrid.ext.acme.tool.theme', JSON.stringify('dark'));
+    const unowned = () => Object.entries({ ...localStorage }).filter(([key]) => key.startsWith('astrid.ext.'));
+    const before = unowned();
     const backing = createRuntimeSettingsBacking('acme.tool');
-    // The owner is not known yet: the legacy value is not adopted by anyone, nor written anywhere.
+    await settle();
     expect(backing.get('theme')).toBeUndefined();
-    expect(fake.calls).toEqual([]);
+    expect(backing.keys()).toEqual([]);
+    await store.flush();
+    await store.flush();
+    expect(fake.calls.filter((call) => call.op === 'put')).toEqual([]);
+    expect(unowned()).toEqual(before);
+  });
 
+  it('actor B in actor A\'s browser gets nothing derived from A across realms and an interrupted first flush', async () => {
+    // A used the extension before this release: values sit in unowned browser keys. A's session starts a first flush
+    // (the Runtime is unreachable) and the tab is left; B then connects in a different realm in the same browser.
+    localStorage.setItem('astrid.ext.acme.tool.theme', JSON.stringify('dark'));
+    const backingA = createRuntimeSettingsBacking('acme.tool');
+    fake.setUnreachable(true);
+    await loadExtensionSettings('acme.tool');
+    backingA.set('size', 3);
+    await store.flush();
+    store.dispose();
+
+    fake.setUnreachable(false);
+    fake.setOwner({ ...ownerB, realm_id: 'realm-b' });
+    store = new SettingsStore({ api: fake.api, storage: window.localStorage });
+    setSettingsStoreForTests(store);
+    const backingB = createRuntimeSettingsBacking('acme.tool');
+    await settle();
+    expect(backingB.get('theme')).toBeUndefined();
+    expect(backingB.keys()).toEqual([]);
+    await store.flush();
+    await store.flush();
+    expect(fake.calls.filter((call) => call.op === 'put').every((call) => call.authority.actor_id === 'actor-b'
+      && !JSON.stringify(call.content).includes('dark'))).toBe(true);
+    expect(fake.calls.filter((call) => call.op === 'put' && 'theme' in (call.content ?? {}))).toEqual([]);
+    expect(localStorage.getItem('astrid.ext.acme.tool.theme')).toBe(JSON.stringify('dark'));
+  });
+
+  it('carries an extension\'s own earlier ext.<id> record over once for the same owner, leaving that record alone', async () => {
+    fake.seed(fieldIn('ext.acme.tool', 'theme'), 'dark');
+    const backing = createRuntimeSettingsBacking('acme.tool');
     await settle();
     expect(backing.get('theme')).toBe('dark');
     await store.flush();
     await store.flush();
-
     expect(fake.record(field('theme')).content).toEqual({ theme: 'dark' });
-    expect(fake.calls.filter((call) => call.op === 'put')[0]?.authority).toEqual(fake.owner());
-    expect(localStorage.getItem('astrid.ext.acme.tool.theme')).toBeNull();
+    expect(fake.record(fieldIn('ext.acme.tool', 'theme')).content).toEqual({ theme: 'dark' });
+
+    // Later changes are not overwritten by a second import.
+    backing.remove('theme');
+    await store.flush();
+    await store.flush();
+    await store.refresh();
+    expect(backing.get('theme')).toBeUndefined();
+  });
+
+  it('does not carry an ambiguous earlier record over (a case variant, central state, the reserved namespace)', async () => {
+    fake.seed(fieldIn('ext.foo.bar', 'secret'), 'of-another-extension');
+    fake.seed(fieldIn('ext.state.settings', 'value'), '{}');
+    const upper = createRuntimeSettingsBacking('Foo.Bar');
+    const central = createRuntimeSettingsBacking('state.settings');
+    await Promise.all([settle('Foo.Bar'), settle('state.settings')]);
+    expect(upper.keys()).toEqual([]);
+    expect(central.keys()).toEqual([]);
   });
 
   it('delete removes the key from the owner record and does not come back from a legacy key', async () => {
@@ -118,11 +194,55 @@ describe('extension settings in the Runtime', () => {
     const before = calls;
     fake.seed(field('theme'), 'blue');
     await store.refresh();
-    expect(calls).toBeGreaterThan(before);
+    expect(calls).toBe(before + 1);
     expect(service.get('theme')).toBe('blue');
   });
 
-  it('clearExtensionSettings (uninstall or reset) erases the owner record, and a service disposing does not', async () => {
+  it('does not notify an extension of another extension\'s group refreshing, and stops after unsubscribe', async () => {
+    const a = createRuntimeSettingsBacking('acme.tool');
+    const b = createRuntimeSettingsBacking('other.tool');
+    await Promise.all([settle('acme.tool'), settle('other.tool')]);
+    let aCalls = 0;
+    let bCalls = 0;
+    const offA = a.subscribe?.(() => { aCalls += 1; });
+    b.subscribe?.(() => { bCalls += 1; });
+
+    fake.seed(fieldIn(extensionSettingsGroup('other.tool'), 'x'), 1);
+    await store.refresh();
+    expect(bCalls).toBe(1);
+    expect(aCalls).toBe(0);
+
+    offA?.();
+    fake.seed(fieldIn(extensionSettingsGroup('acme.tool'), 'y'), 1);
+    await store.refresh();
+    expect(aCalls).toBe(0);
+  });
+
+  it('tells subscribers when the owner changes', async () => {
+    const backing = createRuntimeSettingsBacking('acme.tool');
+    fake.seed(field('theme'), 'dark');
+    await settle();
+    let calls = 0;
+    backing.subscribe?.(() => { calls += 1; });
+    fake.setOwner({ ...ownerB });
+    await store.refresh();
+    expect(calls).toBeGreaterThan(0);
+  });
+
+  it('a delete made while the group is still being read is applied to the Runtime record, not dropped', async () => {
+    fake.seed(field('theme'), 'dark');
+    fake.seed(field('size'), 3);
+    const backing = createRuntimeSettingsBacking('acme.tool');
+    await store.loadGroup({ group: 'ui.test-owner', ownerBound: true });
+    expect(backing.remove('theme')).toBe(true);
+    await store.flush();
+    await settle();
+    await store.flush();
+    await store.flush();
+    expect(fake.record(field('theme')).content).toEqual({ size: 3 });
+  });
+
+  it('clearExtensionSettings erases the owner record before it resolves, and a service disposing does not', async () => {
     fake.seed(field('theme'), 'dark');
     const { service, dispose } = createExtensionSettingsService('acme.tool', manifest, { backing: createRuntimeSettingsBacking('acme.tool') });
     await settle();
@@ -133,8 +253,17 @@ describe('extension settings in the Runtime', () => {
     expect(service.get('theme')).toBe('dark');
 
     await clearExtensionSettings('acme.tool');
-    await store.flush();
-    await store.flush();
+    // No flush needed: the Runtime had already acknowledged the empty record.
+    expect(fake.record(field('theme')).content).toEqual({});
+    expect(service.get('theme')).toBe('light');
+  });
+
+  it('clearExtensionSettings erases keys another device added since this browser last read', async () => {
+    fake.seed(field('theme'), 'dark');
+    createRuntimeSettingsBacking('acme.tool');
+    await settle();
+    fake.writeElsewhere(extensionSettingsGroup('acme.tool'), { theme: 'dark', remote: 1 });
+    await clearExtensionSettings('acme.tool');
     expect(fake.record(field('theme')).content).toEqual({});
   });
 
@@ -143,6 +272,28 @@ describe('extension settings in the Runtime', () => {
     fake.setUnreachable(true);
     await expect(clearExtensionSettings('acme.tool')).rejects.toThrow('could not be loaded');
     fake.setUnreachable(false);
+    expect(fake.record(field('theme')).content).toEqual({ theme: 'dark' });
+  });
+
+  it('clearExtensionSettings rejects, with the settings still stored, when the Runtime refuses the erase', async () => {
+    fake.seed(field('theme'), 'dark');
+    createRuntimeSettingsBacking('acme.tool');
+    await settle();
+    fake.setPutFailure(Object.assign(new Error('refused'), { status: 503 }));
+    await expect(clearExtensionSettings('acme.tool')).rejects.toThrow('was not erased');
+    expect(fake.record(field('theme')).content).toEqual({ theme: 'dark' });
+  });
+
+  it('clearExtensionSettings never writes for a new owner when the owner changes during the erase', async () => {
+    fake.seed(field('theme'), 'dark');
+    createRuntimeSettingsBacking('acme.tool');
+    await settle();
+    const ownerA = fake.owner();
+    fake.setAfterGet((key) => { if (key === extensionSettingsGroup('acme.tool')) fake.setOwner({ ...ownerB }); });
+    await expect(clearExtensionSettings('acme.tool')).rejects.toThrow();
+    fake.setAfterGet(null);
+    expect(fake.calls.filter((call) => call.op === 'put')).toEqual([]);
+    fake.setOwner(ownerA);
     expect(fake.record(field('theme')).content).toEqual({ theme: 'dark' });
   });
 });

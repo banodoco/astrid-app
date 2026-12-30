@@ -4,7 +4,7 @@ import type {
   ExtensionDiagnostic,
   LiveSourceDiagnostic,
 } from '@astrid/editor-sdk';
-import { createRuntimeSettingsBacking, loadExtensionSettings } from './extensionSettingsBacking';
+import { clearExtensionSettingsRecord } from './extensionSettingsBacking';
 import { DIAGNOSTIC_SOURCE_EXTENSION } from '@astrid/editor-sdk';
 import type {
   CapabilityFinding,
@@ -135,19 +135,17 @@ export function syncPlannerDiagnosticsToCollection(
 
 
 /**
- * Erase all saved settings for a given extension (its `ext.<id>` record in the settings store, and any old
- * browser keys not yet imported).
+ * Erase all saved settings for a given extension: its `ext.cfg.…` record in the Runtime for the verified owner.
+ * Resolves only once the Runtime has acknowledged the empty record; rejects otherwise, so callers never report
+ * success or go on to destructive cleanup for settings that are still stored. Browser keys an older release left
+ * under `astrid.ext.<id>.*` belong to no verified owner and are not touched.
  *
  * The settings are the user's, kept in the Runtime on every device: call this only when the user uninstalls the
  * extension or resets its settings, never from lifecycle dispose (disable, editor unmount), which only clears
  * diagnostics and registries.
  */
-export async function clearExtensionSettings(extensionId: string): Promise<void> {
-  if (!await loadExtensionSettings(extensionId)) {
-    throw new Error(`Settings for extension "${extensionId}" could not be loaded, so they were not cleared`);
-  }
-  const backing = createRuntimeSettingsBacking(extensionId);
-  for (const key of backing.keys()) backing.remove(key);
+export function clearExtensionSettings(extensionId: string): Promise<void> {
+  return clearExtensionSettingsRecord(extensionId);
 }
 
 export function syncLiveDiagnosticsToCollection(

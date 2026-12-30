@@ -3,9 +3,9 @@ import { AstridRuntimeClient } from '@/integrations/runtime/client.ts';
 import type { Task } from '@/integrations/runtime/generated.ts';
 import { runtimeApiBase } from '@/integrations/runtime/connection.ts';
 import { getBridgeTaskClient } from '@/integrations/astrid/bridgeTaskReads.ts';
-import { writeStoredZip, verifyStoredZipEntry, type StoredZipProgress } from './timeline-transfer-zip.ts';
-import { readTimelineArchiveMetadata } from './timeline-archive-reader.ts';
-import { collectLiveSceneObjects, type LiveSceneObject } from './timeline-live-scenes.ts';
+import { writeStoredZip, type StoredZipProgress } from './timeline-transfer-zip.ts';
+import { readTimelineArchive } from './timeline-archive-reader.ts';
+import { collectLiveSceneObjects, collectPublicationSceneObjects, sameLiveSceneObjects, type LiveSceneObject } from './timeline-live-scenes.ts';
 export { readTimelineArchive } from './timeline-archive-reader.ts';
 
 const INLINE_MANIFEST_LIMIT = 256 * 1024;
@@ -17,7 +17,7 @@ const encoder = new TextEncoder();
 
 type TaskClient = Pick<AstridRuntimeClient,
   'admitTask' | 'getTask' | 'listManagedOutputs' | 'ingestProjectObject'
-  | 'listProjectObjects' | 'importTimeline'> & Partial<Pick<AstridRuntimeClient, 'listCapabilities'>>;
+  | 'listProjectObjects' | 'getProjectObjectLocation' | 'getObject' | 'importTimeline'> & Partial<Pick<AstridRuntimeClient, 'listCapabilities'>>;
 
 export type TransferProgress = { phase: string; loaded: number; total: number };
 export type TransferToast = { loading(message: string): unknown; update(id: unknown, message: string): void; success(message: string, id?: unknown, description?: string): void; warning(message: string, id?: unknown, description?: string): void; error(message: string, id?: unknown, description?: string): void; dismiss?(id: unknown): void };
@@ -401,6 +401,9 @@ export async function exportTimelineArchive(input: { projectId: string; timeline
       };
     }
     const { manifest, timeline, transcriptMap, media } = parsed;
+    // The exact bytes of every embedded live scene travel from the verified inline envelope: an inline-only head has
+    // not necessarily put them in the Runtime's object store, and a tampered envelope refuses the export.
+    const sceneObjects = await collectLiveSceneObjects(timeline);
     const manifestBlob = jsonBlob(manifest), timelineBlob = jsonBlob(timeline);
     const transcriptBlobs = Object.entries(transcriptMap).map(([entryName, item]) => {
       const row = asRecord(item, 'Transcript');
@@ -409,7 +412,10 @@ export async function exportTimelineArchive(input: { projectId: string; timeline
       const content = asRecord(row.content ?? row.transcript ?? row, 'Transcript content');
       return { name: path, blob: jsonBlob(content) };
     });
-    const entries = [
+    // Import reads the manifest, timeline and transcripts within one 64 MiB total; a larger archive could never be imported again.
+    const metadataBytes = manifestBlob.size + timelineBlob.size + transcriptBlobs.reduce((sum, item) => sum + item.blob.size, 0);
+    if (metadataBytes > MAX_JSON_ENTRY) throw new Error('This timeline\'s archive metadata exceeds the 64 MiB import limit (embedded live scenes are mirrored inside the timeline), so it could not be imported again.');
+    const entries: Array<{ name: string; blob: Blob | null; digest?: string; size?: number }> = [
       { name: 'manifest.json', blob: manifestBlob },
       { name: 'timeline.json', blob: timelineBlob },
       ...transcriptBlobs,
@@ -417,10 +423,12 @@ export async function exportTimelineArchive(input: { projectId: string; timeline
         const sha = String(row.sha256 ?? '');
         const size = row.size;
         if (!/^[a-f0-9]{64}$/.test(sha) || typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) throw new Error('Export plan contains invalid media metadata.');
-        return { name: `media/${sha}`, blob: null as Blob | null, digest: `sha256:${sha}`, size };
+        const scene = sceneObjects.get(sha);
+        if (scene && size !== scene.bytes.byteLength) throw new Error(`Export plan lists live scene object ${scene.filename} with a size that differs from the scene embedded in the timeline.`);
+        return { name: `media/${sha}`, blob: scene ? new Blob([scene.bytes as BlobPart], { type: scene.mediaType }) : null, digest: `sha256:${sha}`, size };
       }),
     ];
-    const total = entries.reduce((sum, entry) => sum + (entry.blob?.size ?? (Number((entry as { size?: number }).size) || 0)), 0);
+    const total = entries.reduce((sum, entry) => sum + (entry.blob?.size ?? (entry.size || 0)), 0);
     const pickerApi = !!handle;
     const zipOverhead = entries.reduce((sum, entry) => sum + 160 + encoder.encode(entry.name).byteLength, 98);
     if (!pickerApi && total + Math.max(1024 * 1024, Math.ceil(total * 0.03), zipOverhead) > MAX_FALLBACK_ARCHIVE) {
@@ -428,8 +436,8 @@ export async function exportTimelineArchive(input: { projectId: string; timeline
     }
     const sources = entries.map((entry) => ({
       name: entry.name,
-      size: entry.blob?.size ?? Number((entry as { size?: number }).size),
-      stream: () => entry.blob ? blobStream(entry.blob) : mediaObjectStream((entry as { digest: string }).digest, Number((entry as { size: number }).size), fetchImpl),
+      size: entry.blob?.size ?? Number(entry.size),
+      stream: () => entry.blob ? blobStream(entry.blob) : mediaObjectStream(entry.digest!, Number(entry.size), fetchImpl),
     }));
     const progress: StoredZipProgress = (p) => {
       options.onProgress?.({ phase: p.entry, loaded: p.totalBytes, total: p.totalSize });
@@ -613,7 +621,7 @@ async function ingestLiveSceneObjects(client: TaskClient, projectId: string, sce
     const objectId = `sha256:${scene.digest}`;
     const stored = await client.ingestProjectObject(projectId, new Blob([scene.bytes as BlobPart], { type: scene.mediaType }), scene.mediaType, scene.filename);
     if (stored.object_id !== objectId || stored.digest !== objectId || stored.media_type !== scene.mediaType || stored.size !== scene.bytes.byteLength
-      || (stored.relation !== undefined && stored.relation !== 'managed')) {
+      || stored.relation !== 'managed') {
       throw new Error(`Runtime stored live scene object ${scene.filename} with different identity or metadata than the archive carries.`);
     }
     bytes += scene.bytes.byteLength;
@@ -621,10 +629,34 @@ async function ingestLiveSceneObjects(client: TaskClient, projectId: string, sce
   return { count: scenes.length, bytes };
 }
 
-async function bytesEqual(blob: Blob, expected: Uint8Array): Promise<boolean> {
-  if (blob.size !== expected.byteLength) return false;
-  const actual = new Uint8Array(await blob.arrayBuffer());
-  return actual.every((value, index) => value === expected[index]);
+/**
+ * Whether the project's managed object is exactly the scene object the render needs: the Runtime must locate it as a
+ * verified managed object of this project with the exact media type and size, and its stored bytes must read back
+ * identical. Runs for objects already in the project as well as for the ones just uploaded: the Runtime keeps one
+ * media type per digest across projects, so an earlier admission under another type is only visible here.
+ */
+async function verifyManagedSceneObjects(client: TaskClient, projectId: string, scenes: readonly LiveSceneObject[]): Promise<void> {
+  for (const scene of scenes) {
+    const objectId = `sha256:${scene.digest}`;
+    const describe = `live scene object ${scene.filename} (${objectId})`;
+    let location: Awaited<ReturnType<TaskClient['getProjectObjectLocation']>>;
+    try { location = await client.getProjectObjectLocation(projectId, objectId); }
+    catch (error) { throw new Error(`Runtime does not manage ${describe} in this project: ${error instanceof Error ? error.message : String(error)}`); }
+    if (location.verified !== true || location.storage !== 'runtime_cas' || location.object_id !== objectId || location.digest !== objectId) {
+      throw new Error(`Runtime did not verify ${describe} as a managed object of this project.`);
+    }
+    if (location.media_type !== scene.mediaType || location.size !== scene.bytes.byteLength) {
+      throw new Error(`Runtime holds ${describe} as ${location.media_type} (${location.size} bytes), not the ${scene.mediaType} (${scene.bytes.byteLength} bytes) the render requires.`);
+    }
+    const stored = await client.getObject(objectId);
+    if (!bytesMatch(stored.data, scene.bytes)) throw new Error(`Runtime returned different bytes than the archive carries for ${describe}.`);
+  }
+}
+
+function bytesMatch(actual: Uint8Array, expected: Uint8Array): boolean {
+  if (actual.byteLength !== expected.byteLength) return false;
+  for (let index = 0; index < actual.byteLength; index += 1) if (actual[index] !== expected[index]) return false;
+  return true;
 }
 
 /**
@@ -678,25 +710,23 @@ function validatePreparedMedia(prepared: Record<string, unknown>, manifestMedia:
   }
 }
 
-/** Validate and prepare the archive before uploading any media, then commit its Runtime-prepared body. */
+/**
+ * Validate and prepare the archive, and prove its closure, before any media or live-scene object reaches the Runtime;
+ * then ingest what the project lacks, verify every scene object as the Runtime holds it, and commit the prepared body.
+ */
 export async function importTimelineArchive(file: File, projectId: string, options: TransferOptions = {}): Promise<Record<string, unknown>> {
   const toastId = options.toast?.loading('Reading timeline archive…');
   try {
     const client = options.client ?? new AstridRuntimeClient();
     const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-    const { entries, manifest, timeline, transcripts, media } = await readTimelineArchiveMetadata(file);
+    // Every entry is checked against its CRC and every media entry against its declared SHA-256 before anything else.
+    const { entries, manifest, timeline, transcripts, media } = await readTimelineArchive(file);
     // A tampered or malformed embedded live scene refuses the import before anything reaches the Runtime.
     const sceneObjects = await collectLiveSceneObjects(timeline);
-    // Declared and embedded copies of a live-scene object must be the same bytes.
+    // Declared and embedded copies of a live-scene object are the same bytes: the entry's digest is its identity.
     for (const item of media) {
       const scene = sceneObjects.get(mediaIdentity(item.sha256));
-      if (!scene) continue;
-      const archived = entries.find((candidate) => candidate.name === `media/${scene.digest}`);
-      if (!archived) throw new Error(`Archive is missing media/${scene.digest}.`);
-      await verifyStoredZipEntry(archived);
-      if (item.size !== scene.bytes.byteLength || !await bytesEqual(archived.blob, scene.bytes)) {
-        throw new Error(`Archive media/${scene.digest} disagrees with the live scene embedded in timeline.json.`);
-      }
+      if (scene && item.size !== scene.bytes.byteLength) throw new Error(`Archive media/${scene.digest} disagrees with the live scene embedded in timeline.json.`);
     }
     const payloadBlob = jsonBlob({ timeline, transcripts });
     if (payloadBlob.size > MAX_JSON_ENTRY) throw new Error('Import payload exceeds 64 MiB.');
@@ -712,6 +742,27 @@ export async function importTimelineArchive(file: File, projectId: string, optio
     const check = await getActionJson(client, projectId, 'rendering.timeline_prepare_import', checkInputs, 'result', fetchImpl, options.client !== undefined);
     const missingEffects = effectNames(Array.isArray(check.value.missing_effects) ? check.value.missing_effects : []);
     const differentEffects = effectNames(Array.isArray(check.value.different_effects) ? check.value.different_effects : []);
+    const actionInputs: Record<string, unknown> = { project: projectId, name: uniqueTimelineName(String(manifest.name ?? file.name.replace(/\.astrid$/i, '')), options.existingNames ?? []) };
+    if (manifestBytes.byteLength <= INLINE_MANIFEST_LIMIT) actionInputs.manifest = JSON.parse(manifestText);
+    else {
+      const manifestObject = await uploadJson(client, projectId, new Blob([manifestBytes], { type: 'application/json' }), 'manifest.json');
+      actionInputs.manifest_file = manifestObject;
+    }
+    const payloadObject = await uploadJson(client, projectId, payloadBlob, 'timeline-import-payload.json');
+    actionInputs.payload = payloadObject;
+    options.toast?.update(toastId, 'Preparing imported timeline…');
+    const preparedAction = await getActionJson(client, projectId, 'rendering.timeline_prepare_import', actionInputs, 'prepared', fetchImpl, options.client !== undefined);
+    validatePreparedMedia(preparedAction.value, media, transcripts, new Set(sceneObjects.keys()));
+    // Copying remaps ids and rewrites references; an embedded scene is immutable, so the prepared publication must
+    // hold exactly the scene objects the archive's reachable clips declared.
+    if (!sameLiveSceneObjects(sceneObjects, await collectPublicationSceneObjects(preparedAction.value.publication))) {
+      throw new Error('Preparing the import changed the embedded live scenes, so nothing was imported.');
+    }
+    const inlineRequest = { ...preparedAction.value, source: { via: 'app' } };
+    const preparedBytes = encoder.encode(JSON.stringify(preparedAction.value));
+    if (preparedBytes.byteLength > MAX_JSON_ENTRY) throw new Error('Prepared timeline metadata exceeds 64 MiB.');
+
+    // Everything is validated: only now does media or a scene object reach the Runtime.
     options.toast?.update(toastId, 'Checking media…');
     const managedDigests = new Set<string>();
     const managedMediaTypes = new Map<string, Set<string>>();
@@ -730,19 +781,14 @@ export async function importTimelineArchive(file: File, projectId: string, optio
     } while (objectsCursor);
     const missing: Array<{ digest: string; size: number; filename: string; mediaType: string; blob: Blob }> = [];
     let totalUpload = 0;
-    for (const [index, item] of media.entries()) {
-      options.toast?.update(toastId, `Checking media ${index + 1} of ${media.length}…`);
+    for (const item of media) {
       const digest = mediaDigest(item.sha256);
       const size = item.size as number;
-      const entry = entries.find((candidate) => candidate.name === `media/${digest.slice(7)}`);
-      if (!entry) throw new Error(`Archive is missing media/${digest.slice(7)}.`);
-      await verifyStoredZipEntry(entry);
       // A declared live-scene object is ingested below with the type and filename the Runtime requires, not as media.
-      if (sceneObjects.has(digest.slice(7))) continue;
-      if (!managedDigests.has(digest.slice(7))) {
-        missing.push({ digest, size, filename: String(item.original_name ?? digest.slice(7)), mediaType: typeof item.media_type === 'string' ? item.media_type : 'application/octet-stream', blob: entry.blob });
-        totalUpload += size;
-      }
+      if (sceneObjects.has(digest.slice(7)) || managedDigests.has(digest.slice(7))) continue;
+      const entry = entries.find((candidate) => candidate.name === `media/${digest.slice(7)}`)!;
+      missing.push({ digest, size, filename: String(item.original_name ?? digest.slice(7)), mediaType: typeof item.media_type === 'string' ? item.media_type : 'application/octet-stream', blob: entry.blob });
+      totalUpload += size;
     }
     let uploadedBytes = 0;
     for (const item of missing) {
@@ -753,24 +799,11 @@ export async function importTimelineArchive(file: File, projectId: string, optio
     const missingScenes = [...sceneObjects.values()].filter((scene) => !managedMediaTypes.get(scene.digest)?.has(scene.mediaType));
     if (missingScenes.length) options.toast?.update(toastId, 'Uploading live scenes…');
     const uploadedScenes = await ingestLiveSceneObjects(client, projectId, missingScenes);
-    const actionInputs: Record<string, unknown> = { project: projectId, name: uniqueTimelineName(String(manifest.name ?? file.name.replace(/\.astrid$/i, '')), options.existingNames ?? []) };
-    if (manifestBytes.byteLength <= INLINE_MANIFEST_LIMIT) actionInputs.manifest = JSON.parse(manifestText);
-    else {
-      const manifestObject = await uploadJson(client, projectId, new Blob([manifestBytes], { type: 'application/json' }), 'manifest.json');
-      actionInputs.manifest_file = manifestObject;
-    }
-    const payloadObject = await uploadJson(client, projectId, payloadBlob, 'timeline-import-payload.json');
-    actionInputs.payload = payloadObject;
-    options.toast?.update(toastId, 'Preparing imported timeline…');
-    const preparedAction = await getActionJson(client, projectId, 'rendering.timeline_prepare_import', actionInputs, 'prepared', fetchImpl, options.client !== undefined);
-    validatePreparedMedia(preparedAction.value, media, transcripts, new Set(sceneObjects.keys()));
-    const inlineRequest = { ...preparedAction.value, source: { via: 'app' } };
-    const preparedBytes = encoder.encode(JSON.stringify(preparedAction.value));
-    if (preparedBytes.byteLength > MAX_JSON_ENTRY) throw new Error('Prepared timeline metadata exceeds 64 MiB.');
+    // Reused and uploaded alike: the Runtime must hold each exact scene object before the head that renders it is published.
+    await verifyManagedSceneObjects(client, projectId, [...sceneObjects.values()]);
     let receipt: Record<string, unknown>;
     if (preparedBytes.byteLength <= INLINE_COMMIT_LIMIT) {
-      const result = await client.importTimeline(projectId, inlineRequest, randomKey('timeline-import'));
-      receipt = result;
+      receipt = await client.importTimeline(projectId, inlineRequest, randomKey('timeline-import'));
     } else {
       const preparedObject = await uploadJson(client, projectId, new Blob([preparedBytes], { type: 'application/json' }), 'timeline-prepared-import.json');
       receipt = await client.importTimeline(projectId, { prepared_object_id: preparedObject, source: { via: 'app' } }, randomKey('timeline-import'));

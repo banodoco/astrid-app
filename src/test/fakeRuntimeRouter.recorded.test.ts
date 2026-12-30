@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createFakeRuntimeRouter, type FakeRuntimeRouter } from '@/test/fakeRuntimeRouter.ts';
+import { FAKE_RUNTIME_AUTHORITY_QUERY } from '@/test/fakeRuntimeAuthority.ts';
 import { filled, jsonShape, PLACEHOLDER_VALUES, type RecordedResponse } from '@/test/recordedResponses.ts';
 
 const BASE = 'http://bridge.fake/api/astrid';
@@ -110,7 +111,7 @@ describe('fakeRuntimeRouter GET /v1/events reproduces the recorded real-daemon r
     const page1 = await send(router, page1Fixture);
     const cursor = (page1.body as { next_cursor: string | null }).next_cursor;
     expect(cursor, 'a page with more behind it carries a cursor').not.toBeNull();
-    const actual = await send(router, { ...fixture, request: { ...fixture.request, path: `/v1/events?limit=2&cursor=${cursor}` } });
+    const actual = await send(router, { ...fixture, request: { ...fixture.request, path: `/v1/events?limit=2&cursor=${cursor}&${FAKE_RUNTIME_AUTHORITY_QUERY}` } });
 
     expect(actual.status).toBe(fixture.status);
     expect(jsonShape(actual.body)).toEqual(jsonShape(fixture.body));

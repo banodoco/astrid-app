@@ -5,6 +5,8 @@ import { ApiError } from '@/integrations/runtime/generated.ts';
 import { createCommitOutbox } from '@/tools/video-editor/commands/commitOutbox.ts';
 import { createDefaultTimelineConfig } from '@/tools/video-editor/lib/defaults';
 
+vi.mock('@/integrations/astrid/runtimeAuthority', async (original) => (await import('@/test/fakeRuntimeAuthority')).withFakeRuntimeAuthority(await original()));
+
 /**
  * Placement publishes through the same canonical commit/outbox path the editor
  * saves with; the old `…/timelines/:ref/save` route is not available.

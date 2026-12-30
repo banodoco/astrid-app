@@ -56,18 +56,61 @@ describe('Astrid capability inspection', () => {
     expect(result.capabilities.tasks).toBe('supported');
   });
 
-  it('reports the task capability unknown, without probing, when the Runtime authority cannot be verified', async () => {
+  it('binds the project enumeration, and everything after it, to the verified Runtime authority', async () => {
     const router = createFakeRuntimeRouter();
-    let probed = false;
+    const bound: Array<[string, string | null]> = [];
     installFetch(async (request) => {
-      if (new URL(request.url).pathname.endsWith('/tasks')) probed = true;
+      const url = new URL(request.url);
+      if (/\/v1\/projects(\/[^/]+\/tasks)?$/.test(url.pathname)) bound.push([url.pathname, url.searchParams.get('expected_authority')]);
+      return router.handle(request);
+    });
+
+    const result = await inspectAstridCapabilities(undefined, authority);
+
+    expect(result.readiness).toBe('ready');
+    expect(bound.map(([path]) => path.replace(/^.*\/v1/, '/v1'))).toEqual(['/v1/projects', '/v1/projects/demo-project/tasks']);
+    for (const [, query] of bound) expect(JSON.parse(query!)).toEqual(verified);
+  });
+
+  it('probes nothing, and never falls back to an unbound read, when the Runtime authority cannot be verified', async () => {
+    const router = createFakeRuntimeRouter();
+    const dependent: string[] = [];
+    installFetch(async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname.includes('/projects')) dependent.push(pathname);
       return router.handle(request);
     });
 
     const result = await inspectAstridCapabilities(undefined, async () => { throw new Error('Runtime authority unavailable'); });
 
-    expect(probed).toBe(false);
-    expect(result).toMatchObject({ readiness: 'degraded', capabilities: { tasks: 'unknown' }, reasons: { tasks: 'Runtime authority unavailable' } });
+    expect(dependent).toEqual([]);
+    expect(result).toMatchObject({
+      health: 'available', readiness: 'degraded',
+      capabilities: { tasks: 'unknown', generations: 'unknown', media: 'unknown' },
+      reasons: { projects: 'Runtime authority unavailable' },
+    });
+  });
+
+  it('refuses a whitespace-only authority instead of sending it', async () => {
+    const router = createFakeRuntimeRouter();
+    const dependent: string[] = [];
+    installFetch(async (request) => {
+      if (new URL(request.url).pathname.includes('/projects')) dependent.push(request.url);
+      return router.handle(request);
+    });
+    const result = await inspectAstridCapabilities(undefined, async () => ({ ...verified, runtime_session_id: ' ' }));
+    expect(dependent).toEqual([]);
+    expect(result.reasons.projects).toMatch(/verified Runtime authority/);
+  });
+
+  it('recovers on the next census, with no reload, once a failed negotiation is followed by a valid connection', async () => {
+    const router = createFakeRuntimeRouter();
+    installFetch((request) => router.handle(request));
+    let attempt = 0;
+    const flaky = async () => { if ((attempt += 1) === 1) throw new Error('Runtime authority unavailable'); return verified; };
+
+    expect((await inspectAstridCapabilities(undefined, flaky)).readiness).toBe('degraded');
+    expect(await inspectAstridCapabilities(undefined, flaky)).toMatchObject({ readiness: 'ready', capabilities: { tasks: 'supported' } });
   });
 
   it('accepts historical task identities during the GET capability probe', async () => {

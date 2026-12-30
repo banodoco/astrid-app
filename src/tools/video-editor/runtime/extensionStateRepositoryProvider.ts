@@ -118,13 +118,13 @@ export class RuntimeProviderStore implements ProviderBackedStore {
   }
 
   async get(key: string): Promise<string | null> {
-    await this.authority();
-    return this.readValue((await this.options.api.get(key)).content);
+    const expectedAuthority = await this.authority();
+    return this.readValue((await this.options.api.get(key, expectedAuthority)).content);
   }
 
   async mutate(key: string, change: (raw: string | null) => string | null): Promise<void> {
     const expectedAuthority = await this.authority();
-    const current = await this.options.api.get(key);
+    const current = await this.options.api.get(key, expectedAuthority);
     const value = change(this.readValue(current.content));
     await this.options.api.put(key, value === null ? {} : { value }, current.version, expectedAuthority);
   }

@@ -221,6 +221,39 @@ const MissingAssetBody: FC<{ clipId: string; clipType: string }> = ({ clipId, cl
 
 
 
+/**
+ * How long a registered-but-unresolved asset keeps the quiet surface before the
+ * clip reports itself missing. The renderer cannot tell a resolver that is
+ * about to answer from one that never will, so the quiet state is bounded: the
+ * loud missing-asset body is reserved for a reference with no playback URL, and
+ * after this grace that is what it is.
+ */
+const ASSET_PENDING_GRACE_MS = 5000;
+
+/**
+ * The preview's loading surface for a media clip: the asset id is registered and
+ * its URL is still resolving, so there is nothing to paint and nothing wrong.
+ * Marked `data-asset-pending` so the first-frame cover holds over it instead of
+ * revealing a frame that has no pictures yet.
+ */
+const PendingAssetBody: FC<{ clipId: string; clipType: string }> = ({ clipId, clipType }) => {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setExpired(true), ASSET_PENDING_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (expired) return <MissingAssetBody clipId={clipId} clipType={clipType} />;
+  return (
+    <AbsoluteFill
+      data-testid="asset-pending-placeholder"
+      data-asset-pending="true"
+      data-clip-id={clipId}
+      data-clip-type={clipType}
+      style={{ backgroundColor: '#0b0b0b' }}
+    />
+  );
+};
+
 const UnsupportedAssetBody: FC<{ clipId: string; clipType: string; assetType?: string }> = ({ clipId, clipType, assetType }) => (
   <AbsoluteFill
     data-testid="unsupported-asset-placeholder"
@@ -409,6 +442,14 @@ const VisualAsset: FC<VisualClipProps & { isRendering: boolean }> = ({ clip, tra
   // Never silent-null when a built-in clip is missing its asset.
   // Render a labeled red band so the gap is obvious in preview/export.
   if (!clip.assetEntry) {
+    // A registered asset whose playback URL has not resolved yet is a load
+    // state, not a broken clip: hold a quiet surface while the resolver works,
+    // so opening a project never flashes the loud body over media that is about
+    // to arrive. Export keeps the loud body — an unresolved asset there must not
+    // be swallowed into a silent hole.
+    if (clip.assetPending === true && !isRendering) {
+      return <PendingAssetBody clipId={clip.id} clipType={clip.clipType ?? 'media'} />;
+    }
     return <MissingAssetBody clipId={clip.id} clipType={clip.clipType ?? 'media'} />;
   }
 

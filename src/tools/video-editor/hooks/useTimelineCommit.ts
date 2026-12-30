@@ -24,7 +24,7 @@ import { migrateToFlatTracks } from '@/tools/video-editor/lib/migrate.ts';
 import { serializeResolvedTimelineEdit, withHeldClipSourceFields, TIMELINE_CLIP_FIELDS } from '@/tools/video-editor/lib/serialize.ts';
 import { getConfigSignature } from '@/tools/video-editor/lib/config-utils.ts';
 import { buildDataFromCurrentRegistry } from '@/tools/video-editor/lib/timeline-save-utils.ts';
-import { buildAssetReferenceMap, getAssetMediaId, getAssetResolutionToken, getAssetSourceForLocalEdit } from '@/tools/video-editor/lib/asset-registry.ts';
+import { buildAssetReferenceMap, getAssetMediaId, getAssetResolutionToken, getAssetSourceForLocalEdit, resolveClipAssetPending } from '@/tools/video-editor/lib/asset-registry.ts';
 import {
   assembleTimelineData,
   preserveUploadingClips,
@@ -306,6 +306,7 @@ export function useTimelineCommit({
           registry,
           clips: data.resolvedConfig.clips.map((clip) => ({
             ...clip, assetEntry: clip.asset ? registry[clip.asset] : undefined,
+            ...resolveClipAssetPending(clip.asset, registry, data.registry.assets),
           })),
         },
       };

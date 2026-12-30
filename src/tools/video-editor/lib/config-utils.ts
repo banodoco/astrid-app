@@ -18,6 +18,7 @@ import {
   getConfigTimelineClipDuration,
   getConfigTimelineClipSourceDuration,
 } from './timeline-domain.ts';
+import { resolveClipAssetPending } from './asset-registry.ts';
 import { secondsToFrames } from './time-grid.ts';
 
 // Frame math is owned by `lib/time-grid.ts`; re-exported here because the
@@ -248,17 +249,18 @@ export const resolveTimelineConfig = async (
     }
 
     const assetEntry = resolvedRegistry[clip.asset];
-    if (!assetEntry) {
+    const pending = resolveClipAssetPending(clip.asset, resolvedRegistry, registry.assets);
+    // A registered reference whose playback URL has not resolved yet is a load
+    // state and says so through `assetPending`; only a reference that cannot be
+    // resolved at all is reported as missing.
+    if (!assetEntry && !pending.assetPending) {
       console.warn(`Clip '${clip.id}' references missing asset '${clip.asset}' - skipping`);
-      return {
-        ...clip,
-        assetEntry: undefined,
-      };
     }
 
     return {
       ...clip,
       assetEntry,
+      ...pending,
     };
   });
 

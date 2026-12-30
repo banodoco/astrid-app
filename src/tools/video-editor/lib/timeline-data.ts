@@ -41,7 +41,7 @@ import {
   type TimelineDomainIssue,
   serializeTimelineConfigSnapshot,
 } from '@/tools/video-editor/lib/timeline-domain.ts';
-import { buildAssetReferenceMap } from '@/tools/video-editor/lib/asset-registry.ts';
+import { buildAssetReferenceMap, resolveClipAssetPending } from '@/tools/video-editor/lib/asset-registry.ts';
 import { snapToFrameGrid } from '@/tools/video-editor/lib/time-grid.ts';
 import { deriveClipNameBasis, isExplicitClipLabel } from '@/tools/video-editor/lib/clipDisplayNames.ts';
 
@@ -526,8 +526,12 @@ export const assembleTimelineData = ({
     canonicalResolvedConfig.tracks,
   );
   const displayNames = nameBasis.shown;
+  // Asset-resolution state is derived here so every producer of TimelineData
+  // agrees on it: a clip whose registered asset has no playback URL yet is
+  // pending (the preview holds a quiet surface), never silently missing.
   const resolvedClips = canonicalResolvedConfig.clips.map((clip) => ({
     ...clip,
+    ...resolveClipAssetPending(clip.asset, canonicalResolvedConfig.registry, registry.assets),
   })).map((clip, index) => {
     const label = displayNames.get(canonicalResolvedConfig.clips[index].id);
     if (label === undefined || label === canonicalResolvedConfig.clips[index].label) {

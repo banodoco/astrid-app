@@ -3,7 +3,7 @@
 import type { FC, PropsWithChildren } from 'react';
 import * as composition from '@banodoco/timeline-composition';
 import { useEffect } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createTransitionRegistry,
@@ -907,6 +907,59 @@ describe('shared media placement', () => {
 
 });
 
+
+describe('asset resolution states', () => {
+  const pendingClip = () => mediaClip({
+    asset: 'media-a8f1080cff2d4eaab666d1cc335e929b',
+    assetEntry: undefined,
+    assetPending: true,
+  });
+
+  afterEach(() => {
+    currentEnvironment = { isRendering: false, isClientSideRendering: false };
+    vi.useRealTimers();
+  });
+
+  it('holds a quiet pending surface while a registered asset resolves instead of the missing-asset body', () => {
+    render(<VisualClip clip={pendingClip()} track={track} fps={30} />);
+
+    const pending = screen.getByTestId('asset-pending-placeholder');
+    expect(pending).toHaveAttribute('data-asset-pending', 'true');
+    expect(pending).toHaveAttribute('data-clip-id', 'clip-1');
+    expect(pending.querySelector('img, video')).toBeNull();
+    expect(screen.queryByTestId('missing-asset-placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByText(/missing asset/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the loud missing-asset body for a pending clip while a render is running', () => {
+    currentEnvironment = { isRendering: true, isClientSideRendering: false };
+    render(<VisualClip clip={pendingClip()} track={track} fps={30} />);
+
+    expect(screen.getByTestId('missing-asset-placeholder'))
+      .toHaveTextContent("clipType 'media' missing asset — clip will not appear in render");
+    expect(screen.queryByTestId('asset-pending-placeholder')).not.toBeInTheDocument();
+  });
+
+  it('reports a clip whose asset is not registered at all as missing', () => {
+    render(<VisualClip clip={mediaClip({ asset: 'asset-that-never-existed', assetEntry: undefined })} track={track} fps={30} />);
+
+    expect(screen.getByTestId('missing-asset-placeholder'))
+      .toHaveTextContent("clipType 'media' missing asset — clip will not appear in render");
+    expect(screen.queryByTestId('asset-pending-placeholder')).not.toBeInTheDocument();
+  });
+
+  it('gives up the pending surface for the loud body once no resolver answers', () => {
+    vi.useFakeTimers();
+    render(<VisualClip clip={pendingClip()} track={track} fps={30} />);
+    expect(screen.getByTestId('asset-pending-placeholder')).toBeInTheDocument();
+
+    act(() => { vi.advanceTimersByTime(5000); });
+
+    expect(screen.queryByTestId('asset-pending-placeholder')).not.toBeInTheDocument();
+    expect(screen.getByTestId('missing-asset-placeholder'))
+      .toHaveTextContent("clipType 'media' missing asset — clip will not appear in render");
+  });
+});
 
 it('draws the exact viewport and media rectangles returned by shared placement', async () => {
   const actual = composition.resolveClipPlacement;

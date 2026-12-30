@@ -1,4 +1,8 @@
-import type { AssetRegistry, AssetRegistryEntry } from '@/tools/video-editor/types/index.ts';
+import type {
+  AssetRegistry,
+  AssetRegistryEntry,
+  ResolvedAssetRegistryEntry,
+} from '@/tools/video-editor/types/index.ts';
 
 type AssetEntryWithSource = Pick<AssetRegistryEntry, 'file' | 'media_id'> & {
   src?: string;
@@ -62,6 +66,29 @@ export const getAssetSourceForLocalEdit = (
   // A newly prepared asset may supply a browser URL. A replaced managed
   // entry's old compatibility file must never override its new identity.
   return !previous && file !== getAssetMediaId(entry) ? file : undefined;
+};
+
+/**
+ * The pending mark for one clip's asset reference, as a patch to spread onto a
+ * resolved clip (`{...clip, ...resolveClipAssetPending(...)}`).
+ *
+ * A registered asset with a resolution token but no resolved `src` is a load
+ * state, not a broken reference: the URL resolver — or the editor's hydration
+ * pass — still owes the renderer a playback URL, and the preview holds a quiet
+ * surface while it arrives. Everything else stays loud: no asset id, no
+ * registry entry, or an entry with nothing to resolve. `assetPending:
+ * undefined` always clears an earlier mark, so a clip that has just resolved
+ * can never keep a stale one.
+ */
+export const resolveClipAssetPending = (
+  asset: string | undefined,
+  resolvedRegistry: Record<string, ResolvedAssetRegistryEntry>,
+  registeredAssets: Record<string, AssetRegistryEntry> | undefined,
+): { assetPending?: true } => {
+  const registered = asset ? registeredAssets?.[asset] : undefined;
+  return !resolvedRegistry[asset ?? ''] && registered && getAssetResolutionToken(registered)
+    ? { assetPending: true }
+    : { assetPending: undefined };
 };
 
 /** Return a stable user-facing reference without ever rendering an undefined value. */

@@ -73,10 +73,20 @@ const STANDALONE_PREVIEW_MIN_HEIGHT_PX = 220;
 const UNKNOWN_PREVIEW_REVISION: PreviewRevision = Object.freeze({ kind: 'unknown' });
 
 /**
+ * How long the cover outlasts a clip whose asset URL is still resolving. The pending surface
+ * is a load state, so the cover waits through it — but never indefinitely: a resolver that
+ * stalls must not leave the preview covered.
+ */
+const FIRST_FRAME_PENDING_ASSET_HOLD_MS = 6000;
+
+/**
  * Keeps the loading surface over a mounted composition until its first frame has pictures:
  * the shots have arrived and the first image or video in view has loaded, or the frame has
- * none. Then it fades once and stays gone for this mount, so seeking and playback never
- * bring it back. The composition's own black ground is render output and stays untouched.
+ * none. A clip still resolving its asset URL is the one case that is neither — it has no
+ * media yet and nothing wrong with it — so the cover holds until that surface goes away,
+ * bounded by `FIRST_FRAME_PENDING_ASSET_HOLD_MS`. Then it fades once and stays gone for this
+ * mount, so seeking and playback never bring it back. The composition's own black ground is
+ * render output and stays untouched.
  */
 export function FirstFrameCover({ settling, children, getCurrentFrame }: { settling: boolean; children: ReactNode; getCurrentFrame: () => number | undefined }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -95,21 +105,40 @@ export function FirstFrameCover({ settling, children, getCurrentFrame }: { settl
         element => element.getAttribute('data-preview-presented-frame') === String(currentFrame),
       )) reveal();
     };
-    const observer = new MutationObserver(inspectDecodedFrame);
+    // The pending asset surface belongs to a clip whose playback URL has not arrived: the
+    // frame has no media to paint and none missing either, so "no pictures" is not yet an
+    // answer. Only a hold taken here re-decides, so no unrelated mutation lifts the cover
+    // ahead of the frame it is waiting for.
+    let heldForPendingAsset = false;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    const decideFirstFrame = () => {
+      const media = [...root.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img, video')];
+      const painted = (element: HTMLImageElement | HTMLVideoElement) => (
+        element instanceof HTMLImageElement ? element.complete : element.readyState >= 2
+      );
+      if (media.some(painted)) {
+        reveal();
+        return;
+      }
+      // A decoding canvas reports its own readiness at the current frame.
+      if (root.querySelector('[data-preview-decoded-frame]')) return;
+      // Mounted media that has not painted yet: its load event reveals.
+      if (media.length > 0) return;
+      heldForPendingAsset = Boolean(root.querySelector('[data-asset-pending="true"]'));
+      if (!heldForPendingAsset) reveal();
+      else if (holdTimer === undefined) holdTimer = setTimeout(reveal, FIRST_FRAME_PENDING_ASSET_HOLD_MS);
+    };
+    const observer = new MutationObserver(() => {
+      inspectDecodedFrame();
+      if (heldForPendingAsset) decideFirstFrame();
+    });
     observer.observe(root, {childList: true, subtree: true, attributes: true,
       attributeFilter: ['data-preview-decoded-frame', 'data-preview-presented-frame']});
     inspectDecodedFrame();
     // The clips' media mount in the commit that settles the shots; give it a frame before
     // deciding that the first frame has no media (or that it has already loaded).
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        const media = [...root.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img, video')];
-        const painted = (element: HTMLImageElement | HTMLVideoElement) => (
-          element instanceof HTMLImageElement ? element.complete : element.readyState >= 2
-        );
-        const pendingVideo = root.querySelector('[data-preview-decoded-frame]');
-        if ((!pendingVideo && media.length === 0) || media.some(painted)) reveal();
-      });
+      frame = requestAnimationFrame(decideFirstFrame);
     });
     // Media load events do not bubble; listen in the capture phase. A failed picture
     // also lifts the cover, so the clip's own failure state shows.
@@ -119,6 +148,7 @@ export function FirstFrameCover({ settling, children, getCurrentFrame }: { settl
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      clearTimeout(holdTimer);
       root.removeEventListener('load', revealOnPicture, true);
       root.removeEventListener('loadeddata', revealOnPicture, true);
       root.removeEventListener('error', revealOnPicture, true);

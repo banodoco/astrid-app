@@ -793,6 +793,44 @@ it('keeps a canvas migration visible and synchronized during direct data assembl
   expect(data.resolvedConfig.clips[0]).toMatchObject({x: 320, y: 180, width: 640, height: 360, fit: 'cover'});
 });
 
+it('derives the pending mark for a registered asset with no playback URL and clears it once the URL resolves', async () => {
+  const config: TimelineConfig = {
+    output: { resolution: '1920x1080', fps: 30, file: 'out.mp4' },
+    tracks: [{ id: 'V1', kind: 'visual', label: 'V1' }],
+    clips: [
+      { id: 'shot', at: 0, track: 'V1', clipType: 'media', asset: 'media-1', hold: 1 },
+      { id: 'ghost', at: 1, track: 'V1', clipType: 'media', asset: 'never-registered', hold: 1 },
+    ],
+  };
+  const assetRegistry: AssetRegistry = {
+    assets: { 'media-1': { media_id: 'media-1', type: 'video/mp4' } },
+  };
+  const data = await buildTimelineData(config, assetRegistry, async () => { throw new Error('runtime not ready'); });
+
+  expect(data.resolvedConfig.clips[0]).toMatchObject({ asset: 'media-1', assetPending: true });
+  expect(data.resolvedConfig.clips[0].assetEntry).toBeUndefined();
+  expect(data.resolvedConfig.clips[1].assetPending).toBeUndefined();
+
+  const resolvedEntry = { media_id: 'media-1', type: 'video/mp4', src: 'https://cdn.test/media-1.mp4' };
+  const hydrated = assembleTimelineData({
+    config: data.config,
+    configVersion: data.configVersion,
+    registry: assetRegistry,
+    resolvedConfig: {
+      ...data.resolvedConfig,
+      registry: { 'media-1': resolvedEntry },
+      clips: data.resolvedConfig.clips.map((clip) => (
+        clip.asset === 'media-1' ? { ...clip, assetEntry: resolvedEntry } : clip
+      )),
+    },
+    output: data.output,
+    assetMap: data.assetMap,
+  });
+
+  expect(hydrated.resolvedConfig.clips[0]).toMatchObject({ assetEntry: resolvedEntry });
+  expect(hydrated.resolvedConfig.clips[0].assetPending).toBeUndefined();
+});
+
 describe('materializeAuthoredOutput', () => {
   const base = { clips: [], tracks: [] } as unknown as TimelineConfig;
   it('keeps an authored resolution verbatim, without inventing background fields', () => {

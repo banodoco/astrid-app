@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   getConfigSignature,
   getClipDurationInFrames,
@@ -116,6 +116,39 @@ describe('config-utils media sanitizers', () => {
 
     expect(resolved.registry).toEqual({});
     expect(resolved.clips[0].assetEntry).toBeUndefined();
+    // Registered with nothing to resolve: broken, so never a pending load state.
+    expect(resolved.clips[0].assetPending).toBeUndefined();
+  });
+
+  it('marks a registered asset as pending while its playback URL is unresolved and reports only unregistered references as missing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const resolved = await resolveTimelineConfig(
+      {
+        output: { file: 'out.mp4', resolution: '1920x1080' },
+        tracks: [{ id: 'V1', kind: 'visual', label: 'Visual' }],
+        clips: [
+          { id: 'resolving', at: 0, track: 'V1', clipType: 'media', asset: 'media-pending' },
+          { id: 'unregistered', at: 1, track: 'V1', clipType: 'media', asset: 'media-gone' },
+          { id: 'nothing-to-resolve', at: 2, track: 'V1', clipType: 'media', asset: 'media-broken' },
+        ],
+      },
+      {
+        assets: {
+          'media-pending': { media_id: 'media-pending', type: 'video/mp4' },
+          'media-broken': { file: '', type: 'video/mp4' },
+        },
+      },
+      async () => { throw new Error('runtime not ready'); },
+    );
+
+    expect(resolved.clips[0]).toMatchObject({ asset: 'media-pending', assetPending: true });
+    expect(resolved.clips[0].assetEntry).toBeUndefined();
+    expect(resolved.clips[1].assetPending).toBeUndefined();
+    expect(resolved.clips[2].assetPending).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith("Clip 'unregistered' references missing asset 'media-gone' - skipping");
+    expect(warn).toHaveBeenCalledWith("Clip 'nothing-to-resolve' references missing asset 'media-broken' - skipping");
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("'resolving'"));
+    warn.mockRestore();
   });
 
   it('resolves managed media_id-only entries and passes identity context', async () => {

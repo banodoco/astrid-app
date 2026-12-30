@@ -1210,6 +1210,8 @@ describe('lake playback', () => {
     expect(sampler).toHaveTextContent(/Step.*30/);
     expect(track).toHaveAttribute('aria-valuenow', '0');
     expect(grain()).toHaveLength(5);
+    expect(container.querySelector('[data-shot="1"] .j-empty-frame')).toBeNull();
+    expect(container.querySelectorAll('.j-shot:has(.j-empty-frame)')).toHaveLength(4);
     finish('j-grain-shift');
     expect(counter).toHaveTextContent('0/10');
     for (let i = 1; i <= 5; i++) {
@@ -1240,6 +1242,8 @@ describe('lake playback', () => {
     }
     rerender(scene(0, 1));
     expect(grain()).toHaveLength(5);
+    expect(container.querySelector('[data-shot="1"] .j-empty-frame')).toBeNull();
+    expect(container.querySelectorAll('.j-shot:has(.j-empty-frame)')).toHaveLength(4);
     expect(container.querySelector('.j-render-count')).toHaveTextContent('0/10');
   });
 

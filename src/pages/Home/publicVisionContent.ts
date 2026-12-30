@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { latestPublishedRelease, verifiedRelease } from './publicVisionHighlights';
 
 // CI publishes this static file from reviewed Astrid Dev main commits.
 // The browser uses HTTP caching and never needs an Astrid App content release.
@@ -266,6 +267,22 @@ function writeCachedVision(content: PublicVisionContent) {
   }
 }
 
+// The wordmark follows the existing preload and any subsequent Vision
+// retry. Only a change to the published version needs to repaint Home.
+const versionListeners = new Set<() => void>();
+function subscribeVersion(listener: () => void) {
+  versionListeners.add(listener);
+  return () => { versionListeners.delete(listener); };
+}
+function publishedVersion() {
+  const latest = latestPublishedRelease((fresh ?? readCachedVision())?.roadmap);
+  return latest?.version && latest.number >= verifiedRelease.number ? latest.version : verifiedRelease.version;
+}
+
+export function usePublishedVersion() {
+  return useSyncExternalStore(subscribeVersion, publishedVersion, () => verifiedRelease.version);
+}
+
 function requestPublicVisionContent(): Promise<PublicVisionContent> {
   if (bundled) return Promise.resolve(bundled);
   if (pending) return pending;
@@ -279,6 +296,7 @@ function requestPublicVisionContent(): Promise<PublicVisionContent> {
   }).then(next => {
     fresh = next;
     writeCachedVision(next);
+    for (const listener of versionListeners) listener();
     return next;
   }).finally(() => {
     window.clearTimeout(timeout);

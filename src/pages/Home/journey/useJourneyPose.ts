@@ -97,7 +97,7 @@ function rowHeight(pose: Pose, width: number, height: number, nativeWidth: numbe
   return Math.max(52, Math.min(108, Math.round(row)));
 }
 
-function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
+export function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
   let x = 0,
     y = 0;
   let parent: HTMLElement | null = element;
@@ -112,6 +112,7 @@ function relativeOffset(element: HTMLElement, ancestor: HTMLElement) {
 type StripBox = {
   section: Section;
   surface: HTMLElement;
+  row: number;
   x: number;
   y: number;
   width: number;
@@ -130,6 +131,7 @@ function stripBox(
   return {
     surface,
     section,
+    row: parseFloat(surface.style.getPropertyValue('--j-row-height')),
     x: origin.x - box.x + surface.offsetLeft + width / 2,
     y: origin.y - box.y + surface.offsetTop + (window.innerWidth <= 640 ? 0 : height / 2),
     width,
@@ -160,6 +162,22 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
     .translate(before.x - after.x, before.y - after.y)
     .multiply(new DOMMatrix(pose))
     .scale(before.width / after.width, before.height / after.height);
+  // The ruler and the two tracks have different proportions in Gallery
+  // and Edit. Preserve all three inside the resized surface on this same
+  // paint. Otherwise the sound jumps when the empty picture lane grows.
+  if (isStackedLayout() && before.row && after.row &&
+      ((before.section === GENERATE && after.section === EDIT) ||
+       (before.section === EDIT && after.section === GENERATE))) {
+    const fit = after.height / before.height;
+    const picture = (box: StripBox) => box.section === GENERATE ? generationTrackHeights.V1 : box.row;
+    const oldPicture = picture(before) * fit;
+    const ruler = surface.querySelector<HTMLElement>('[data-testid="timeline-ruler"]')?.offsetHeight ?? 0;
+    surface.style.setProperty('--j-origin-ruler', String(fit));
+    surface.style.setProperty('--j-origin-tracks', (ruler + 2) * (fit - 1) + 'px');
+    surface.style.setProperty('--j-origin-picture', String(oldPicture / picture(after)));
+    surface.style.setProperty('--j-origin-music', String(before.row * fit / after.row));
+    surface.style.setProperty('--j-origin-seam', oldPicture - picture(after) + 'px');
+  }
   surface.dataset.journeyOrigin = '';
   // Changing the native rows also changes the poster aspect ratio. Give the
   // five film frames the scale of this starting pose before the style flush.

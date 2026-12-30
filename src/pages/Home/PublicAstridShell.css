@@ -60,9 +60,7 @@
 
 .astrid-brand { color: var(--astrid-ink); cursor: default; user-select: none; }
 .astrid-brand { display: inline-flex; align-items: center; gap: 12px; }
-/* Beta: a small tracked-out mark raised beside the wordmark, part of the lockup rather than a badge. */
-/* The beta stamp is also the link to the Vision & Issue page: a split pill, the orange BETA tag and
-   then the page name, which warms to the accent on hover as the arrow nudges out. */
+/* The release number beside the wordmark also opens Vision. */
 .astrid-beta {
   align-self: flex-start;
   display: inline-flex;
@@ -77,6 +75,8 @@
   transition: background-color 180ms ease, border-color 180ms ease;
 }
 .astrid-beta-tag {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   padding: 3px 6px 2px 7px;
   font-size: 9px;
   font-weight: 600;

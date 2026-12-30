@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ACTION_ID_ATTR } from '@/tools/video-editor/lib/timeline-dom.ts';
-import { EXTEND } from './JourneyContext';
+import { isStackedLayout } from '../publicAstridLayout';
+import { EDIT, EXTEND } from './JourneyContext';
+import { journeyScene, relativeOffset } from './useJourneyPose';
 import { type Countdown, runCountdown, layerTiming } from './journeyMotion';
 import type { Director } from './useJourneyDirector';
 
@@ -103,6 +105,12 @@ export function useExampleHandoff(d: Director, leaving: boolean) {
 const lead = 115;
 const interval = 170;
 const flight = 690;
+// Lift five proofs, join their edges, then reveal a clip on each beat.
+const proofInterval = 45;
+const alignStart = lead + 4 * proofInterval;
+const alignEnd = alignStart + 530;
+const clipInterval = 130;
+const clipArrival = (index: number) => alignEnd + 45 + index * clipInterval;
 // Retain the last cell through its entire selection ring (370 ms).
 export const spliceDuration = lead + 4 * interval + flight + 380;
 
@@ -136,17 +144,67 @@ function project(print: HTMLElement, start: Aperture, end: Aperture, anchor: Ape
   const narrow = start.width > start.height ? ease((t - 0.15) / 0.36) : crop;
   const width = start.width + (end.width - start.width) * narrow;
   const height = start.height + (end.height - start.height) * crop;
+  drawPrint(print, { x: start.x + swing, y: start.y + drop, width, height }, anchor, crop, tilt, lift);
+}
+
+function drawPrint(
+  print: HTMLElement, { x, y, width, height }: Aperture, anchor: Aperture, crop: number, tilt = 0, lift = 0,
+) {
   const scale = Math.max(width / 320, height / 180);
   const trim = Math.max(0, 90 - height / scale / 2);
   const edge = Math.max(0, 160 - width / scale / 2);
-  print.style.setProperty('--drop-x', start.x + swing - anchor.x + 'px');
-  print.style.setProperty('--drop-y', start.y + drop - anchor.y + 'px');
+  print.style.setProperty('--drop-x', x - anchor.x + 'px');
+  print.style.setProperty('--drop-y', y - anchor.y + 'px');
   print.style.setProperty('--window', `inset(${trim}px ${edge}px round ${(7 - crop) / scale}px)`);
   print.style.transform = `rotate(${tilt}deg) scale(${scale * (1 + lift * 0.05)})`;
 }
 
-// The video row moves underneath the prints on phones. Follow all five
-// real actions independently, including a return to a previously cut edit.
+// The phone's proofs already sit on the future edit's centreline.
+// Express the actual clip in the settled strip, so the travelling ruler
+// underneath cannot pull the photo down and then carry it back up.
+function stripTarget(stage: HTMLElement): Aperture {
+  const { width, height, poses } = journeyScene(stage, EDIT, true);
+  const [x, y, w, h] = poses.timeline;
+  return { x: x * width, y: y * height, width: w * width, height: h * height };
+}
+
+function inSettledStrip(cell: HTMLElement, strip: HTMLElement, target: Aperture): Aperture {
+  // Native offsets ignore both the strip's transform and the row's
+  // counter-scale. Measure once and let the paper open behind the shots.
+  const { x, y } = relativeOffset(cell, strip);
+  const sx = target.width / strip.offsetWidth;
+  const sy = target.height / strip.offsetHeight;
+  const width = cell.offsetWidth * sx;
+  const height = cell.offsetHeight * sy;
+  return {
+    x: target.x - target.width / 2 + (x + strip.clientLeft) * sx + width / 2,
+    y: target.y - target.height / 2 + (y + strip.clientTop) * sy + height / 2,
+    width, height,
+  };
+}
+
+function alignPrint(
+  print: HTMLElement, start: Aperture, end: Aperture, anchor: Aperture,
+  elapsed: number, index: number, twoRows: boolean,
+) {
+  // One horizontal motion keeps neighbouring edges in shot order. On
+  // shorter screens clear both banks before bringing the two rows together.
+  const progress = (elapsed - alignStart) / (alignEnd - alignStart);
+  const align = ease(progress);
+  const travel = twoRows ? ease((progress - 0.3) / 0.7) : align;
+  const narrow = twoRows ? ease(progress / 0.45) : align;
+  // Only the opening of each crop and its orange landing beat are staggered.
+  const open = alignStart + (twoRows ? 160 : 20) + index * 95;
+  const crop = ease((elapsed - open) / (alignEnd + index * clipInterval - open));
+  drawPrint(print, {
+    x: start.x + (end.x - start.x) * align,
+    y: start.y + (end.y - start.y) * travel,
+    width: start.width + (end.width - start.width) * narrow,
+    height: start.height + (end.height - start.height) * crop,
+  }, anchor, crop);
+}
+
+// Follow the real actions, including a return to a previously cut edit.
 export function useSourceHandoff() {
   const carrier = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -164,6 +222,11 @@ export function useSourceHandoff() {
       const proof = image.closest('.j-shot')?.querySelector<HTMLElement>('.j-proof');
       return proof?.offsetWidth ? proof : image;
     });
+    const target = isStackedLayout() && host.parentElement?.offsetWidth ? stripTarget(host.parentElement) : null;
+    let timeline: HTMLElement | null = null;
+    let proofs: Aperture[] | undefined;
+    let row: Aperture[] | undefined;
+    let twoRows = false;
     let frame = 0;
     let cells: HTMLElement[] = [];
     let anchors: Aperture[] = [];
@@ -195,19 +258,37 @@ export function useSourceHandoff() {
       if (!cells.length || cells.some((cell) => !cell.isConnected)) {
         // The lightweight strip owns the landing until the mounted
         // editor takes over. Rebind in place, keeping the flight clock.
-        const timeline = site.querySelector('.j-pending-timeline') ?? site.querySelector('.astrid-timeline-surface');
+        timeline = site.querySelector<HTMLElement>('.j-pending-timeline') ??
+          site.querySelector<HTMLElement>('.astrid-timeline-surface');
         const slots = prints.map((print) =>
           timeline?.querySelector<HTMLElement>(`[${ACTION_ID_ATTR}="lake-0${print.dataset.print}"]`),
         );
         if (!slots.every((slot): slot is HTMLElement => !!slot)) return;
         cells = slots;
         anchors = [];
+        row = undefined;
       }
-      const bounds = host.getBoundingClientRect();
-      const starts = origins.map((image) => frameIn(image.getBoundingClientRect(), bounds));
-      const ends = cells.map((cell) => frameIn(cell.getBoundingClientRect(), bounds));
-      if ([...starts, ...ends].some((box) => !box.width || !box.height)) return;
+      const elapsed = firstPaint === undefined ? 0 : ((time ?? firstPaint) - firstPaint) * rate;
+      // Cache the stationary proofs. The mounted editor can replace
+      // its lightweight stand-in, so only bind the destination once its
+      // tracks have their native sizes. Finish on the true rendered cells.
+      if (target && timeline && !row && elapsed >= lead && timeline.offsetWidth && timeline.offsetHeight) {
+        const surface = timeline;
+        row = cells.map((cell) => inSettledStrip(cell, surface, target));
+      }
+      let bounds: DOMRect | undefined;
+      const measure = (el: HTMLElement) => frameIn(el.getBoundingClientRect(), bounds ??= host.getBoundingClientRect());
+      const starts = proofs ?? origins.map(measure);
+      const ends = row && elapsed < alignEnd ? row : cells.map(measure);
+      if ([...starts, ...ends].some((box) => !box.width || !box.height)) {
+        row = undefined;
+        return;
+      }
       if (!anchors.length) {
+        if (target) {
+          proofs = starts;
+          twoRows = starts.some((box) => Math.abs(box.y - starts[0].y) > 2);
+        }
         const posters = cells.map((cell) => {
           const poster = getComputedStyle(cell);
           return [poster.getPropertyValue('--j-shot'), poster.getPropertyValue('--j-lake-preview')];
@@ -231,13 +312,17 @@ export function useSourceHandoff() {
         const remaining = total - Math.max(0, time - mounted);
         rate = total / Math.max(300, remaining);
       }
-      const elapsed = firstPaint === undefined ? 0 : ((time ?? firstPaint) - firstPaint) * rate;
       prints.forEach((print, i) => {
-        const progress = Math.max(0, Math.min(1, (elapsed - lead - i * interval) / flight));
-        images[i].toggleAttribute('data-departed', progress > 0);
-        cells[i].toggleAttribute('data-awaiting-print', progress < 1);
-        print.toggleAttribute('data-flying', progress > 0 && progress < 1);
-        if (progress < 1) {
+        const depart = lead + i * (target ? proofInterval : interval);
+        const arrive = target ? clipArrival(i) : depart + flight;
+        images[i].toggleAttribute('data-departed', elapsed > depart);
+        cells[i].toggleAttribute('data-awaiting-print', elapsed < arrive);
+        print.toggleAttribute('data-flying', elapsed > depart && elapsed < arrive);
+        if (elapsed >= arrive) return;
+        if (target) {
+          alignPrint(print, starts[i], ends[i], anchors[i], elapsed, i, twoRows);
+        } else {
+          const progress = (elapsed - depart) / flight;
           // Spend a frame in each exact aperture. Even on a phone still
           // moving the row, the last frame sits on the receiving action.
           const travel = Math.max(0, Math.min(1, (progress - 0.045) / 0.88));

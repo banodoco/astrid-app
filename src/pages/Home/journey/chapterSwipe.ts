@@ -1,7 +1,19 @@
 import { tapOrigin, withinTap } from '../publicAstridLinks';
 import type { Section } from './JourneyContext';
 
-type Contact = ReturnType<typeof tapOrigin> & { from: Section; claimed: boolean };
+type Contact = ReturnType<typeof tapOrigin> & {
+  from: Section;
+  claimed: boolean;
+  arrow?: { box: DOMRect; direction: -1 | 1 };
+};
+
+function insideArrow(contact: Contact, finger: Touch) {
+  if (!contact.arrow) return false;
+  const { box } = contact.arrow;
+  return withinTap(contact, finger, box.height / 2)
+    && finger.clientX >= box.left && finger.clientX <= box.right
+    && finger.clientY >= box.top && finger.clientY <= box.bottom;
+}
 
 // A swipe is one chapter command. Decide ownership on the first vertical
 // movement, before native momentum can choose a second destination. Keep
@@ -10,6 +22,7 @@ export function listenForChapterSwipes(
   page: HTMLElement,
   origin: () => Section | undefined,
   step: (from: Section, direction: -1 | 1) => void,
+  moreToRead?: () => boolean,
 ) {
   let contact: Contact | undefined;
   function reset() {
@@ -29,18 +42,30 @@ export function listenForChapterSwipes(
     // Reserve the browser's history gesture and text selection.
     if (finger.clientX < 18 || finger.clientX > innerWidth - 18 || window.getSelection()?.isCollapsed === false) return;
     contact = { ...tapOrigin(finger), from, claimed: false };
+    const arrow = event.target.closest('.j-page-links a[href]');
+    if (arrow && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      contact.arrow = {
+        box: arrow.getBoundingClientRect(),
+        direction: arrow.matches(':first-of-type') ? -1 : 1,
+      };
+    }
   }
   function move(event: TouchEvent) {
     if (!contact) return;
     const finger = event.touches[0];
     if (event.touches.length !== 1 || finger.identifier !== contact.id || event.defaultPrevented) return reset();
+    if (contact.arrow && !insideArrow(contact, finger)) contact.arrow = undefined;
     if (!contact.claimed) {
       if (!event.cancelable) return reset();
       if (withinTap(contact, finger)) return;
       const dx = finger.clientX - contact.x;
       const dy = finger.clientY - contact.y;
-      if (Math.abs(dy) < Math.abs(dx) * 1.2) return reset();
-      if ((contact.from === 1 && dy > 0) || (contact.from === 5 && dy < 0)) return reset();
+      if (!contact.arrow && Math.abs(dy) <= Math.abs(dx)) return reset();
+      if (!contact.arrow && contact.from === 1 && dy > 0) return reset();
+      // Allow scrolling to content below the fold on a short screen.
+      // At the bottom, absorb the outward drag so rubber-banding cannot
+      // take over a quick reversal or the next press.
+      if (contact.from === 5 && dy < 0 && moreToRead?.()) return reset();
       contact.claimed = true;
     }
     if (event.cancelable) event.preventDefault();
@@ -52,9 +77,15 @@ export function listenForChapterSwipes(
     if (!held?.claimed || event.touches.length || finger?.identifier !== held.id || event.defaultPrevented) return;
     // Keep an aborted swipe over a link from also triggering its click.
     if (event.cancelable) event.preventDefault();
+    // Taking ownership of touchmove also suppresses the native click.
+    // A thumb can drift inside a 52px arrow without intending a swipe.
+    // Once it leaves the original target, dragging back cannot activate it.
+    if (held.arrow && insideArrow(held, finger)) return step(held.from, held.arrow.direction);
     const dy = held.y - finger.clientY;
-    const minimum = Math.max(36, Math.min(54, innerHeight * 0.055));
-    if (Math.abs(dy) < minimum || Math.abs(dy) < Math.abs(held.x - finger.clientX)) return;
+    // Just beyond half a tablet arrow. A short swipe should work equally
+    // well in both orientations, even if the toolbar changes height.
+    if (Math.abs(dy) < 28 || Math.abs(dy) <= Math.abs(held.x - finger.clientX)) return;
+    if (held.from === 5 && dy > 0) return;
     step(held.from, dy > 0 ? 1 : -1);
   }
   page.addEventListener('touchstart', start, { passive: true, capture: true });

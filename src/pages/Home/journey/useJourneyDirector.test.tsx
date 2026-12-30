@@ -566,6 +566,50 @@ describe('chapter playback time', () => {
     }
   });
 
+  it.each([320, 305])('returns below the Vision anchor before the next press at height %ipx', (height) => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const previousSnap = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    vi.stubGlobal('innerWidth', 640);
+    vi.stubGlobal('innerHeight', 320);
+    vi.stubGlobal('scrollY', 3205);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    const finale = root.current.querySelector('#vision')!;
+    finale.getBoundingClientRect = () => new DOMRect(0, 3200 - window.scrollY, 640, 325);
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const touch = (type: string, y: number) => {
+      const finger = { clientX: 120, clientY: y, identifier: 1 };
+      finale.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+        touches: type === 'touchend' ? [] : [finger], changedTouches: [finger],
+      }));
+    };
+    try {
+      advance(48);
+      expect(view.result.current.section).toBe(5);
+      touch('touchstart', 100);
+      if (height !== window.innerHeight) {
+        vi.stubGlobal('innerHeight', height);
+        window.dispatchEvent(new Event('resize'));
+      }
+      touch('touchmove', 134);
+      act(() => touch('touchend', 134));
+      expect(window.scrollY).toBe(2200);
+      expect(location.hash).toBe('#extend');
+      act(() => view.result.current.moveChapter(-1));
+      advance(160);
+      expect(window.scrollY).toBe(1200);
+      expect(view.result.current.section).toBe(EDIT);
+      expect(location.hash).toBe('#edit');
+    } finally {
+      view.unmount();
+      style.scrollSnapType = previousSnap;
+      history.replaceState(state, '', initial);
+    }
+  });
+
   it('keeps one Back stop per chapter when a swipe retraces the last arrow', () => {
     const initial = location.href;
     const state = history.state;

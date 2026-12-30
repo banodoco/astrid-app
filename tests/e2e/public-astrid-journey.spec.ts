@@ -991,10 +991,13 @@ test('waiting shots show a frame until their own exposure, including the phone t
   await page.goto('/home?experience=app#generate', { waitUntil: 'domcontentloaded' });
   const shots = page.locator('.j-lakes .j-shot');
   await expect(shots).toHaveCount(5);
+  const first = shots.first();
+  await expect(first.locator('.j-empty-frame')).toHaveCount(0);
+  await expect(first.locator('.j-grain')).toHaveCSS('animation-delay', '0s');
   const frames = await shots.evaluateAll((items) => {
     // Sample on either side of the actual per-shot animation delay.
     // Avoid a race with the editor download or the OS paint cadence.
-    return items.map(shot => [...shot.querySelectorAll('.j-empty-frame')].flatMap(slot => {
+    return items.slice(1).map(shot => [...shot.querySelectorAll('.j-empty-frame')].flatMap(slot => {
       const [wait] = slot.getAnimations();
       if (!wait) return [];
       wait.pause();
@@ -1006,11 +1009,47 @@ test('waiting shots show a frame until their own exposure, including the phone t
     }));
   });
   const starts = frames.map(([frame]) => frame.start);
-  expect(new Set(starts).size).toBe(5);
+  expect(new Set(starts).size).toBe(4);
   for (const [i, slots] of frames.entries()) {
     expect(slots.length).toBeGreaterThan(0);
     for (const slot of slots) expect(slot).toEqual({ before: '1', after: '0', start: starts[i] });
     if (i) expect(starts[i]).toBeGreaterThan(starts[i - 1]);
+  }
+});
+
+test('the sound and picture lanes keep their edges when the mobile strip changes size', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home#generate');
+  const film = page.locator('.astrid-timeline-surface');
+  await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 60_000 });
+  await expect(film.locator('[data-action-id="music"]')).toBeVisible();
+
+  for (const direction of ['last', 'first']) {
+    const shift = await film.evaluate(async (strip, arrow) => {
+      const edges = () => Array.from(strip.querySelectorAll('[data-editor-tour-track]'), row => {
+        const rect = row.getBoundingClientRect();
+        return [rect.top, rect.bottom];
+      }).flat();
+      const before = edges();
+      document.querySelector<HTMLElement>('.j-page-links a:' + arrow + '-of-type')!.click();
+      // Inspect the initial pose of the real transition. Sampling at wall
+      // time also measures how far a slow browser travelled between frames.
+      for (let frame = 0; frame < 60; frame++) {
+        await new Promise(requestAnimationFrame);
+        if (!strip.getAnimations().some(a => (a as CSSTransition).transitionProperty === 'transform')) continue;
+        const motion = strip.getAnimations({ subtree: true }).filter(a =>
+          ['transform', 'translate', 'scale'].includes((a as CSSTransition).transitionProperty));
+        motion.forEach(a => { a.currentTime = 0; });
+        const after = edges();
+        motion.forEach(a => a.finish());
+        return before.map((px, i) => Math.abs(px - after[i]));
+      }
+      throw new Error('The film did not expand or contract');
+    }, direction);
+    expect(shift).toHaveLength(4);
+    expect(Math.max(...shift)).toBeLessThan(3);
+    await expect(page.locator(main)).toHaveAttribute('data-journey-settled', 'true', { timeout: 10_000 });
   }
 });
 
@@ -1024,6 +1063,13 @@ test('each lake shot leaves Gallery before exposing its own editable cell', asyn
     const cells = Array.from(document.querySelectorAll('.astrid-timeline-surface [data-action-id^="lake-"]'));
     const seen = new Set<string>();
     const landed = new Set<string>();
+    // The film opens around the proofs. A poster must never chase its
+    // slot to the bottom of the screen and ride back up on the music.
+    const center = (node: Element) => {
+      const rect = node.getBoundingClientRect();
+      return rect.top + rect.height / 2;
+    };
+    const paths = Array.from(document.querySelectorAll('.j-proof'), proof => [center(proof)]);
     const errors: string[] = [];
     const start = performance.now();
     document.getElementById('edit')!.scrollIntoView({ behavior: 'instant' });
@@ -1045,9 +1091,20 @@ test('each lake shot leaves Gallery before exposing its own editable cell', asyn
         const poster = getComputedStyle(cell, '::after');
         const inRow = poster.visibility === 'visible' && poster.backgroundImage.includes('lake-0' + n + '-wide.webp');
         if (Number(inTray) + Number(flying) + Number(inRow) !== 1) errors.push(n);
-        if (flying) seen.add(n);
+        if (flying) {
+          seen.add(n);
+          paths[i].push(center(print));
+        }
         if (inRow) landed.add(n);
       }
+    }
+    for (const [i, path] of paths.entries()) {
+      const end = center(cells[i]);
+      const excursion = Math.max(
+        Math.max(...path) - Math.max(path[0], end),
+        Math.min(path[0], end) - Math.min(...path),
+      );
+      if (excursion > 3) errors.push('shot ' + (i + 1) + ' overshot by ' + excursion.toFixed(1) + 'px');
     }
     return { seen: [...seen], landed: [...landed], errors, preserved: cells.every((el) => el.isConnected) };
   });
@@ -1565,7 +1622,7 @@ test.describe('desktop scroll and editor geometry', () => {
   // desktop density here. The touch tests exercise the device scale.
   test.use({ deviceScaleFactor: 1, hasTouch: false, isMobile: false });
 
-  test('the original Beta link stays beside the pinned mark and returns to the same edit', async ({ page }) => {
+  test('the release number stays beside the pinned mark and returns to the same edit', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.route('**/vision.json', (route) => route.fulfill({ json: visionFixture() }));
@@ -1576,7 +1633,7 @@ test.describe('desktop scroll and editor geometry', () => {
     const tag = page.locator('.astrid-beta');
     const original = await tag.elementHandle();
     await expect(tag).toHaveAccessibleName('Vision');
-    await expect(tag.locator('.astrid-beta-tag')).toHaveText('BETA');
+    await expect(tag.locator('.astrid-beta-tag')).toHaveText('0.1.2');
     for (const [width, height] of [[1440, 900], [1100, 580], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
       await go(page, 'edit', 3);

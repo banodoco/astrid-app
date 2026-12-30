@@ -1,4 +1,14 @@
-import type { PublicVisionContent } from './publicVisionContent';
+import type { PublicVisionContent, PublicVisionMilestone } from './publicVisionContent';
+
+// Last verified publication for offline starts and older roadmap snapshots.
+// https://github.com/banodoco/astrid-dev/blob/main/releases/18.md
+export const verifiedRelease = { number: 18, version: '0.1.2' } as const;
+
+export function latestPublishedRelease(milestones?: PublicVisionMilestone[]) {
+  // The feed validator requires increasing release numbers across milestones.
+  return milestones?.flatMap(milestone => milestone.releases)
+    .filter(release => release.state === 'Released' && release.version).at(-1);
+}
 
 // Editorial introductions for the website. Keep the published explanations,
 // goals and project links attached to their stable subject IDs.
@@ -33,7 +43,6 @@ const guidance = new Map([
 
 // The roadmap snapshot can predate the release record. Never infer a
 // shipped patch by counting briefs, which may be drafts or cancelled.
-// https://github.com/banodoco/astrid-dev/blob/main/releases/18.md
 export function visionHighlights(source: PublicVisionContent): PublicVisionContent {
   return {
     ...source,
@@ -49,8 +58,9 @@ export function visionHighlights(source: PublicVisionContent): PublicVisionConte
     roadmap: source.roadmap?.map(milestone => ({
       ...milestone,
       releases: milestone.releases.map(release => {
-        if (release.number !== 18 || release.kind !== 'patch' || milestone.version !== '0.2') return release;
-        return { ...release, state: 'Released' as const, version: '0.1.2' };
+        if (release.number !== verifiedRelease.number || release.kind !== 'patch' || milestone.version !== '0.2' ||
+            (release.state === 'Released' && release.version)) return release;
+        return { ...release, state: 'Released' as const, version: verifiedRelease.version };
       }),
     })),
   };

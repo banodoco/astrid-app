@@ -98,8 +98,9 @@
 }
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* Match the film's lead-in while the gallery prints lift out. */
-  .j-stage[data-splice='edit'] .j-pending-editor .j-pending-timeline {
-    transition-delay: 380ms;
-    transition-duration: 780ms;
+  .j-stage[data-splice] .j-pending-editor .j-pending-timeline {
+    transition-delay: 45ms;
+    transition-duration: 700ms;
+    transition-timing-function: cubic-bezier(0.39, 0, 0.21, 1);
   }
 }

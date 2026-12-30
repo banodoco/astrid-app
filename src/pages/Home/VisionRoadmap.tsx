@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { PublicVisionMilestone, PublicVisionProject, PublicVisionRoadmapRelease } from './publicVisionContent';
+import { latestPublishedRelease } from './publicVisionHighlights';
 import { VisionRoadmapSigil } from './VisionRoadmapSigil';
 import './VisionRoadmap.css';
 
@@ -382,8 +383,7 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
     onReleaseActivate: activateRelease,
   };
   const projectMap = new Map(projects.map(project => [project.id, project]));
-  const latest = milestones.flatMap(milestone => milestone.releases)
-    .filter(release => release.state === 'Released' && release.version).at(-1);
+  const latest = latestPublishedRelease(milestones);
   // Older feeds with no release record can only show a milestone interval.
   const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state !== 'Draft'));
   const nextMilestone = nextIndex < 0 ? undefined : milestones[nextIndex];

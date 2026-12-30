@@ -660,6 +660,11 @@
     .j-shot[data-denoising='true'] .j-proof {
       background: var(--grain) center / 64px, var(--astrid-line);
     }
+    /* Reveal the actual shot underneath the waiting icon before lifting
+       it into the strip, even when generation was interrupted. */
+    :where(.j-stage[data-splice='edit']) .j-shot[data-denoising='true'] .j-proof {
+      background: var(--j-shot) center / cover, var(--j-lake-preview) center / cover;
+    }
     .j-shot:has(.j-image[data-departed]) .j-proof {
       background: color-mix(in srgb, currentColor 6%, transparent);
       outline: 1px dashed var(--astrid-line);
@@ -670,11 +675,17 @@
       /* Roll the monitor away first to reveal the score behind it.
          Keep the proofs on screen until the last one has taken off. */
       .j-stage[data-splice='edit']:has(.j-source-prints[data-ready]) .j-tray .j-lakes:has(.j-image:not([data-departed])) {
-        --wipe: 360ms var(--j-ease);
+        --wipe: 230ms var(--j-ease);
         clip-path: inset(calc(100% - clamp(105px, 14cqh + 54px, 142px)) 0 0 round 14px);
       }
       .j-stage[data-splice='edit'] .j-illustration[data-leaving] .j-tray .j-lakes {
         --closed: inset(100% 0 0 round 14px);
+        --close: 240ms var(--j-ease);
+      }
+      /* Only the small proof moves. Keep the larger monitor lit until
+         its own edge rolls past, even when the first shot leaves early. */
+      .j-stage[data-splice='edit'] .j-frame .j-image[data-departed] > img {
+        visibility: visible;
       }
       .j-tray[data-framing='true'] .j-image { transition: width 1330ms var(--j-ease); }
       .j-tray[data-framing='true'] .j-proof { transition: width 1008ms var(--j-ease) calc(var(--i) * 98ms); }
@@ -924,16 +935,53 @@
 
 /* Let the film and the sheet grow together on tablets. Leave room for
    the App/Agent switch alongside the heading, clear of the arrows. */
-@media (720px <= width < 1400px) and (pointer: coarse) and (height >= 600px) {
+@media (720px <= width < 1400px) and (height >= 600px) and ((pointer: coarse) or ((width < 1100px) and (any-pointer: coarse))) {
+  /* The pin, paper and progress rule share the actual page width. In
+     particular, don't give WebKit a three-viewport-wide clip to composite
+     or leave a landscape-sized layer behind the portrait editor. Put the
+     insets on the header and showcase instead of the scrolling track. */
   .astrid-public-site[data-journey] {
-    --j-width: min(100%, 91vw, 920px, 123svh);
+    --j-width: min(91%, 920px, 123svh);
+    --j-edge-inset: max(28px, var(--j-safe-edge));
     --j-gutter: 16px;
     --j-control: 52px;
     --j-control-gap: 10px;
+    padding-inline: 0;
+  }
+  .astrid-public-site[data-journey] .astrid-landing-grid {
+    width: 100%;
+    min-width: 0;
+    clip-path: none;
+    overflow: clip;
+    padding-top: max(10px, var(--j-safe-top));
+  }
+  .astrid-public-site[data-journey] .astrid-landing-grid::after {
+    width: 100%;
+  }
+  .astrid-hero-copy .astrid-brand {
+    margin-inline-start: var(--j-edge-inset);
+  }
+  .astrid-hero-copy .astrid-hero-note {
+    margin-inline-end: var(--j-edge-inset);
+  }
+  .astrid-public-site[data-journey] .astrid-showcase {
+    padding-inline: calc(var(--j-edge-inset) + 36px);
+  }
+  .j-page-range.j-pocket {
+    container-type: inline-size;
+  }
+  .j-page-rule {
+    width: 100cqw;
+  }
+  /* The positioned heading would otherwise cover both touch targets. */
+  .astrid-public-site[data-journey] .astrid-hero-copy .j-sheet {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-areas: 'title toggle' 'sub sub' 'cta cta';
+    column-gap: 16px;
   }
   .astrid-hero-copy .j-sheet .astrid-audience-switch {
     display: grid;
-    grid-area: title;
+    grid-area: toggle;
     margin: 0;
     justify-self: end;
     align-self: center;
@@ -945,10 +993,68 @@
   .astrid-hero-copy .j-sheet h1 {
     font-size: var(--j-title);
   }
+  @media (orientation: portrait) {
+    .j-sheet .astrid-hero-subtitle {
+      text-wrap: balance;
+    }
+    /* Leave room for the preview cards with browser controls expanded. */
+    .astrid-public-site[data-journey] .astrid-showcase {
+      padding-block: 32px 76px;
+    }
+    /* Give the inspector a full second row of tabs. Keep the 16:9
+       monitor level with it and the same clearance above the strip. */
+    .astrid-public-site[data-journey] .astrid-editor-stage {
+      width: min(100cqw, 120cqh);
+      aspect-ratio: 6 / 5;
+    }
+    .astrid-public-site[data-audience='app'] .astrid-player-surface {
+      top: 11%;
+    }
+  }
+  /* Reserve the other two panes on the monitor's own plane. This gate
+     also removes the placeholders on a chapter change before download. */
+  .astrid-public-site[data-journey='1'][data-audience='app']
+    .astrid-editor-stage[data-revealed='false']:not([data-editor-load-state='loading'], [data-editor-load-state='failed'])
+    .astrid-editor-surfaces {
+    --ghost-paper: color-mix(in srgb, var(--astrid-panel) 84%, var(--astrid-line));
+    --ghost-line: color-mix(in srgb, var(--astrid-ink) 13%, var(--ghost-paper));
+    --ghost-bar: linear-gradient(var(--ghost-line) 0 0);
+    &::before,
+    &::after {
+      content: '';
+      position: absolute;
+      pointer-events: none;
+      border-radius: 9px;
+      border: 1px solid var(--astrid-line);
+      background-color: var(--ghost-paper);
+      background-repeat: no-repeat;
+    }
+    &::before {
+      inset: var(--j-inspector-top, 100px) 4% 50.1% 64%;
+      background-image: var(--ghost-bar), var(--ghost-bar), var(--ghost-bar);
+      background-size: 45% 6%, 80% 6%, 60% 6%;
+      background-position: 20% 20%, 50% 50%, 25% 80%;
+    }
+    &::after {
+      inset: 51.2% 4% 10.8%;
+      background-image:
+        repeating-linear-gradient(to right, var(--ghost-line) 0 1px, transparent 1px 9%),
+        var(--ghost-bar),
+        var(--ghost-bar);
+      background-size: 85% 6%, 36% 24%, 48% 24%;
+      background-position: right 10%, 22% 32%, 98% 32%;
+    }
+  }
+  /* WebKit can paint a native media indicator in the letterbox while
+     decoding. The poster covers that area until playback advances. */
+  .astrid-public-site[data-journey='1'][data-audience] .astrid-player-surface > div::after {
+    background-color: var(--astrid-panel);
+  }
   /* In landscape put the sentence alongside its heading so the editor
      gets the extra row. The chapter marker and arrows keep their baseline. */
   @media (orientation: landscape) and (width >= 900px) {
     .astrid-public-site[data-journey] {
+      --j-inspector-top: 84px;
       --j-title: clamp(34px, 5.25svh, 48px);
       --j-body: clamp(16px, 2.4svh, 19px);
       --j-pad: clamp(12px, 1.8svh, 18px);
@@ -968,7 +1074,6 @@
       align-items: center;
     }
     .astrid-hero-copy .j-sheet .astrid-audience-switch {
-      grid-area: toggle;
       justify-self: start;
     }
     .j-sheet .astrid-hero-actions {
@@ -998,7 +1103,7 @@
       aspect-ratio: auto;
     }
     .astrid-public-site[data-audience='app'] .astrid-inspector-surface {
-      top: 84px;
+      top: var(--j-inspector-top);
     }
     .astrid-public-site[data-audience='app'] .astrid-callout {
       --astrid-callout-overhang: max(-100px, 50% - 50vw + 16px);

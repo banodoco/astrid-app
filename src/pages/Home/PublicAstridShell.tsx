@@ -41,7 +41,7 @@ import {
 } from './PublicAstridSky.tsx';
 import type { PublicAstridSkySession } from './publicAstridSkySession';
 import { usePublicAstridSkySession } from './usePublicAstridSkySession';
-import { preloadPublicVisionContent } from './publicVisionContent';
+import { preloadPublicVisionContent, usePublishedVersion } from './publicVisionContent';
 
 const AUDIENCE_CHOICES = [
   { audience: 'app', label: 'App' },
@@ -277,6 +277,7 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   const journeyReady = isPublicAstridReadinessUsable(readiness);
   const journey = useJourneyDirector(mainRef, skySession, visualActive, prefersReducedMotion, journeyReady);
   const visionLink = useInPageLink(onOpenVision);
+  const version = usePublishedVersion();
   const discoverLink = useInPageLink(
     visualActive ? (keyboard) => journey.goToChapter(GENERATE, keyboard) : undefined,
   );
@@ -846,12 +847,10 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
                 </span>
               </button>
               <span className="astrid-brand-name">Astrid</span>
-              <span className="astrid-visually-hidden">(beta)</span>
-              {/* The beta stamp doubles as the way into the Vision page: what we're building
-                  toward, and what's still open, is the natural companion to "this is a beta". */}
+              <span className="astrid-visually-hidden">Version {version}</span>
               <span className="astrid-beta-anchor">
                 <a className="astrid-beta" href={VISION_PATH} aria-label="Vision" {...visionLink}>
-                  <span className="astrid-beta-tag" aria-hidden="true">BETA</span>
+                  <span className="astrid-beta-tag" aria-hidden="true">{version}</span>
                   <span className="astrid-beta-link">
                     <span className="astrid-beta-link-text">Vision</span>
                     <ArrowUpRight size={10} strokeWidth={2.2} aria-hidden="true" />

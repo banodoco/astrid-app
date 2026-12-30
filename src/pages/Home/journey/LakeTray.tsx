@@ -199,7 +199,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
       <div
         className="j-lakes"
         data-generating={denoising}
-        style={{ '--begin': stillTiming.begin + 'ms', '--exposure': stillTiming.exposure + 'ms' } as CSSProperties}
+        style={{ '--exposure': stillTiming.exposure + 'ms' } as CSSProperties}
       >
         <div className="j-film">
           {shots.map(({ id, waterline, wide, portrait }, i) => (
@@ -242,7 +242,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                       )}
                     </i>
                   )}
-                  {denoising && i >= developed && emptyFrame}
+                  {denoising && i > 0 && i >= developed && emptyFrame}
                   {rolling && clip === i && !failed.includes(i) && (
                     <>
                       <video
@@ -272,7 +272,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                 </div>
               </div>
               <div className="j-proof" aria-hidden="true">
-                {denoising && i >= developed && emptyFrame}
+                {denoising && i > 0 && i >= developed && emptyFrame}
                 {i + 3 <= d.step && <Play fill="currentColor" />}
               </div>
               <span>{id}</span>

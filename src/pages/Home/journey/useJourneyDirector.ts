@@ -258,7 +258,11 @@ export function useJourneyDirector(
             landing.interruptedSnap = true;
           landing.stillFrames =
             arrived && !moving && landing.observedY !== undefined ? landing.stillFrames + 1 : 0;
-          if (!arrived && (expired || resized || ((!snap || !moving) && now >= (landing.retryAt ?? 0)))) {
+          // On a short screen the reader can be below Vision's anchor.
+          // Put the arrows back under the finger on the first return frame.
+          const leavingVision = landing.pressed === 5 && landing.observedY === undefined;
+          const canRetry = (!snap || !moving) && now >= (landing.retryAt ?? 0);
+          if (!arrived && (leavingVision || expired || resized || canRetry)) {
             if (tapped && landing.failures > 0) {
               const target =
                 landing.section === 1 ? page.querySelector('#tour-start') : sections[landing.section - 2];
@@ -418,6 +422,9 @@ export function useJourneyDirector(
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current !== 5 && next === 1;
       const returnFocus = next === 1 && page.querySelector('.j-messenger:focus-within');
+      // Only a chapter command jumps over the paper. With native scrolling
+      // the sticky sheet is already travelling with the page.
+      page.toggleAttribute('data-sheet-exit', phone && !reduced && next === 5 && directed?.pressed === EXTEND);
       page.dataset.journeyFrom = String(current.current);
       page.dataset.journeyDirection = next < current.current ? 'up' : 'down';
       const turnPage = sharesLayer(current.current, next);
@@ -740,15 +747,21 @@ export function useJourneyDirector(
       const smooth = !reduced && desktop && (to === 5 || !!jump.smoothHome || jump.card?.keyboard === false);
       jumpTo(to, jump, smooth);
     };
-    const stopSwipes = listenForChapterSwipes(page, () => {
-      // Only replace the native page-by-page gesture in the compact
-      // journey. Short windows and enlarged type still need free reading.
-      if (!isStackedLayout() || page.matches('[data-reading], [data-long-opening]')) return;
+    function swipeOrigin() {
+      if (!isStackedLayout()) return;
       const from = landing?.pressed ? landing.section : current.current;
+      // Earlier chapters can need native scrolling. In Extend the
+      // enlarged text pane keeps its own gestures, even on a short phone.
+      if (from < EXTEND && page.matches('[data-reading], [data-long-opening]')) return;
       if (from === 1 && heroOverflow && window.scrollY < heroOverflow - 1) return;
-      if (from === 5 && finale.getBoundingClientRect().top < -1) return;
       return from;
-    }, stepChapter);
+    }
+    const stopSwipes = listenForChapterSwipes(page, swipeOrigin, stepChapter, () => {
+      // Only an outward swipe needs room to read. A return belongs to
+      // Previous even below the anchor or during a toolbar resize.
+      const box = finale.getBoundingClientRect();
+      return box.height > innerHeight + 1 && box.bottom > innerHeight + 1;
+    });
     // Even reading the viewport can force layout during the hero's first
     // commit. Check for a restored scroll in the first frame instead.
     // An explicit chapter or a return from Vision needs its bounds now.

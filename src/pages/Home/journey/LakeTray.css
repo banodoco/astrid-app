@@ -169,6 +169,9 @@
   .j-stage[data-splice='edit'] :is(.j-grain, .j-empty-frame) {
     filter: opacity(0);
     transition: filter 135ms ease-out calc(var(--i) * 90ms);
+    @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+      transition: filter 110ms ease-out calc(var(--i) * 45ms);
+    }
   }
   .j-stage[data-splice='edit'] .j-shot[data-denoising='true'] .j-image {
     animation-fill-mode: none;
@@ -238,10 +241,10 @@
   /* The bar shows the entire batch. The active preview owns the
      individual step counter. Both clocks come from stillTiming. */
   .j-lakes[data-generating='true'] .j-render-track i {
-    animation: j-lake-progress calc(5 * var(--exposure)) linear var(--begin) both;
+    animation: j-lake-progress calc(5 * var(--exposure)) linear both;
   }
   .j-shot[data-denoising='true'] {
-    --start: calc(var(--begin) + var(--i) * var(--exposure));
+    --start: calc(var(--i) * var(--exposure));
   }
   .j-shot[data-denoising='true'] .j-image {
     animation: j-focus var(--exposure) var(--j-rise) var(--start) backwards;

@@ -37,8 +37,10 @@ export const runtimeTiming = { switchAt: 3800, receive: 5300, dwell: 8500 } as c
 export const pocketResultAt = [runtimeTiming.receive, 2590, 2470, 2410, 2380] as const;
 export const exampleDelay: number = layerTiming.dwell;
 // The CSS exposure clock and the reply must agree even after a pause.
-export const stillTiming = { begin: 1330, exposure: 1890, crop: 2170 } as const;
-export const stillsReady = stillTiming.begin + 5 * stillTiming.exposure + 280;
+// The first exposure develops as the gallery opens. The remaining four
+// keep their full render time, and the reply follows the last one.
+export const stillTiming = { exposure: 1890, crop: 2170 } as const;
+export const stillsReady = 5 * stillTiming.exposure + 280;
 const dwell = {
   // Print five pictures, then leave the full reply in view for two seconds.
   [GENERATE]: [stillsReady + 3430, 4480, 2700, 740, 740, 740, 740, 5100],

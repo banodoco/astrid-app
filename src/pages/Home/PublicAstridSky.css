@@ -77,7 +77,7 @@
 }
 
 
-/* Pixel type, used sparingly for the page's "system" voice: the install line and the BETA tag. Departure
+/* Pixel type, used sparingly for the page's "system" voice: the install line and the release number. Departure
    Mono (SIL Open Font License, public/fonts/departure-mono) is drawn on an 11px grid, so it is set at 11px. */
 @font-face {
   font-family: "Departure Mono";

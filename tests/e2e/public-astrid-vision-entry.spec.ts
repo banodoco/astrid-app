@@ -1026,7 +1026,7 @@ test.describe('paired scrolled desktop brand', () => {
       expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--astrid-brand-beta-to'))).toBe('');
       expect(await page.evaluate(() => Array.from(document.documentElement.style)
         .filter(property => property.startsWith('--astrid-brand-word-') || property.startsWith('--astrid-brand-mink-')))).toEqual([]);
-      await expect(page.locator('.astrid-beta-tag')).toHaveText('BETA');
+      await expect(page.locator('.astrid-beta-tag')).toHaveText('0.1.2');
     }
   });
 });

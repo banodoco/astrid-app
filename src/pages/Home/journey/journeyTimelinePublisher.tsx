@@ -6,7 +6,7 @@ import {
   useTimelineDataSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { timelineQueryKey } from '@/tools/video-editor/hooks/useTimeline.ts';
-import { EDIT, useJourney } from './JourneyContext.ts';
+import { EDIT, GENERATE, useJourney } from './JourneyContext.ts';
 import { sceneFor } from './journeyMotion.ts';
 import type { createJourneySession } from './journeyTimeline.ts';
 import { JOURNEY_DOWNBEATS, waveformPath } from './journeyTiming.ts';
@@ -52,7 +52,8 @@ export function JourneyPublisher({ session }: { session: Session }) {
   const device = useTimelineDataSelector((data) => data.deviceClass);
   const refit = useRef<() => void>();
   const rolling = useOpeningTrack(marker, section, version, reduced);
-  const inJourney = section > 1 && !rolling;
+  const leavingScore = section === 1 && rolling;
+  const inJourney = leavingScore || (section > 1 && !rolling);
 
   useEffect(() => {
     // Let the first read finish so TanStack can cancel superseded refetches.
@@ -124,7 +125,7 @@ export function JourneyPublisher({ session }: { session: Session }) {
       ref={marker}
       hidden
       data-journey-timeline={section}
-      data-timeline-scene={sceneFor(section)}
+      data-timeline-scene={sceneFor(leavingScore ? GENERATE : section)}
       data-version={version}
       data-reduced={reduced}
     />

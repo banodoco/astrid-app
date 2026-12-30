@@ -236,6 +236,10 @@
         background-color 330ms ease 335ms,
         border-color 330ms ease 335ms,
         box-shadow 330ms ease 335ms;
+      @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
+        transition-duration: 660ms;
+        transition-timing-function: ease-in-out;
+      }
     }
   }
 
@@ -250,13 +254,22 @@
     }
     @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
       --j-note-leave: 300ms;
-      --j-note-home: 435ms;
       --j-note-step: 28ms;
+      /* Let the paper fill in behind the cards. Their wires follow once
+         the leading edge is on screen and settle after the last card. */
+      &[data-journey='1'] {
+        --j-note-home: 390ms;
+        --j-note-step: 88ms;
+        --j-note-travel: 670ms;
+        --j-note-curve: cubic-bezier(0.26, 0.58, 0.24, 1);
+        --j-note-connect: 190ms;
+        --j-note-draw: 590ms;
+      }
     }
     @media (width <= 640px) {
       &[data-audience='agent'] {
-        --j-note-home: 210ms;
-        --j-note-step: 55ms;
+        --j-note-home: 250ms;
+        &:not([data-journey='1']) { --j-note-step: 55ms; }
       }
     }
     .astrid-callouts {
@@ -316,12 +329,12 @@
       }
       .astrid-callout {
         translate: 0 0;
-        transition: translate 420ms cubic-bezier(0.21, 0.76, 0.28, 1)
+        transition: translate var(--j-note-travel, 420ms) var(--j-note-curve, cubic-bezier(0.21, 0.76, 0.28, 1))
           calc(var(--j-note-home) + var(--order) * var(--j-note-step));
       }
       .astrid-callouts[data-note-return] .astrid-callout-connectors g {
-        --j-replug: calc(var(--j-note-home) + 108ms + var(--order) * var(--j-note-step));
-        --j-draw: 390ms;
+        --j-replug: calc(var(--j-note-home) + var(--j-note-connect, 108ms) + var(--order) * var(--j-note-step));
+        --j-draw: var(--j-note-draw, 390ms);
         path {
           animation: j-replug var(--j-draw) ease-in-out var(--j-replug) backwards;
         }

@@ -179,6 +179,57 @@ describe('public timeline journey', () => {
     expect(surface.querySelector('.j-roll-guides')).toBeNull();
   });
 
+  it('keeps the live waveform through a mobile return and reverses the same movement on interruption', () => {
+    const surface = document.createElement('div');
+    surface.innerHTML = `
+      <span></span>
+      <div data-editor-tour-track="V1"></div>
+      <div data-editor-tour-track="A1"><div data-action-id="music"></div></div>`;
+    const marker = { current: surface.querySelector('span')! };
+    const music = surface.querySelector<HTMLElement>('[data-action-id="music"]')!;
+    const move = { reverse: vi.fn(), cancel: vi.fn(), onfinish: null as (() => void) | null };
+    Object.defineProperty(music, 'animate', { value: vi.fn(() => move) });
+    vi.stubGlobal('innerWidth', 390);
+    try {
+      const { result, rerender, unmount } = renderHook(
+        ({ section, reduced }: { section: Section; reduced: boolean }) =>
+          useOpeningTrack(marker, section, 1, reduced),
+        { initialProps: { section: GENERATE as Section, reduced: false } },
+      );
+      const go = (section: Section, reduced = false) => rerender({ section, reduced });
+      go(1);
+      expect(result.current).toBe(true);
+      expect(music.animate).toHaveBeenCalledWith(
+        [expect.anything(), { translate: 'calc(-100% - 2px)' }],
+        expect.objectContaining({ fill: 'both' }),
+      );
+      go(GENERATE);
+      expect(result.current).toBe(false);
+      go(1);
+      expect(move.reverse).toHaveBeenCalledTimes(2);
+      expect(music.animate).toHaveBeenCalledOnce();
+      act(() => move.onfinish?.());
+      expect(result.current).toBe(false);
+      expect(move.cancel).toHaveBeenCalledOnce();
+      go(GENERATE);
+      go(1);
+      go(EDIT);
+      expect(move.onfinish).toBeNull();
+      expect(result.current).toBe(false);
+      go(GENERATE);
+      go(1, true);
+      expect(result.current).toBe(false);
+      go(GENERATE);
+      vi.stubGlobal('innerWidth', 1440);
+      go(1);
+      expect(result.current).toBe(false);
+      expect(music.animate).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('fits both wider and narrower rows before paint and restores the original zoom and scroll on return', async () => {
     const observers = new Map<Element, () => void>();
     const OriginalResizeObserver = window.ResizeObserver;

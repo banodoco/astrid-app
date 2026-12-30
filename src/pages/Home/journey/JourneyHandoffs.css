@@ -133,6 +133,21 @@
   }
   .j-stage:has(> .j-illustration[data-at-ruler]) {
     z-index: 3;
+    /* Chat and monitor share the editor's stacking context. In Agent
+       mode the whole gallery must pass behind the opening conversation. */
+    [data-audience='agent'] & { z-index: 1; }
+  }
+  /* Keep the recessed monitor and inspector out of the gallery's way.
+     Use the current chapter here, since the source changes a frame
+     before the destination when the visitor turns back. */
+  .astrid-public-site[data-audience='agent'][data-journey='2']
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+    opacity: 0 !important;
+  }
+  .astrid-public-site[data-audience='agent'][data-journey='1'][data-journey-from='2']
+    .astrid-surface:is(.astrid-player-surface, .astrid-inspector-surface) {
+    --astrid-surface-focus: 300ms ease calc(var(--j-gallery-dock) - 100ms);
+    --pull-focus: var(--astrid-surface-focus);
   }
   /* Keep the parked gallery out of the open gaps until it moves. */
   .j-stage:not([data-splice]) .j-illustration[data-leaving] .j-tray .j-lakes {

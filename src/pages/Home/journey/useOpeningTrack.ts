@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SCALE_SECONDS } from '@/tools/video-editor/lib/coordinate-utils.ts';
 import { MAX_TIMELINE_SCALE_WIDTH } from '@/tools/video-editor/lib/timeline-scale.ts';
+import { isStackedLayout } from '../publicAstridLayout';
 import { GENERATE, type Section } from './JourneyContext';
 import { ROUGH_SECONDS, SCORE_SECONDS, SHOT_SECONDS } from './journeyTiming';
 
@@ -41,9 +42,10 @@ function roll(row: HTMLElement, entering: boolean) {
   if (travel <= 0) return;
   const removeGuides = showGuides(row, bounds.origin, bounds.scale);
   const frames = [{ translate: '0px' }, { translate: '-' + (travel + 2) + 'px' }];
+  const stacked = isStackedLayout();
   const moves = clips.map((clip) => clip.animate(frames, {
-    duration: 580,
-    easing: 'cubic-bezier(.44, 0, .24, 1)',
+    duration: stacked ? 820 : 580,
+    easing: stacked ? 'cubic-bezier(.4, 0, .48, 1)' : 'cubic-bezier(.44, 0, .24, 1)',
     direction: entering ? 'reverse' : 'normal',
     fill: 'both',
   }));
@@ -68,13 +70,22 @@ export function useOpeningTrack(
   version: number | undefined,
   reduced: boolean,
 ) {
-  const [home, setHome] = useState(section === 1);
+  // The destination can change while the lane still belongs to the
+  // previous chapter. Keep its cells and zoom until they clear the label.
+  const [strip, setStrip] = useState(section);
   const previous = useRef(section);
   const flight = useRef<ReturnType<typeof roll>>();
   const returning = useRef(false);
-  const hold = home && section === GENERATE && !reduced && version !== undefined;
+  const sound = useRef<Animation>();
+  const motion = !reduced && version !== undefined;
+  const hold = motion && strip === 1 && section === GENERATE;
+  const rewind = motion && strip === GENERATE && section === 1 && isStackedLayout();
 
-  useLayoutEffect(() => () => flight.current?.clear(), []);
+  useLayoutEffect(() => () => {
+    flight.current?.clear();
+    if (sound.current) sound.current.onfinish = null;
+    sound.current?.cancel();
+  }, []);
   useLayoutEffect(() => {
     const from = previous.current;
     previous.current = section;
@@ -83,28 +94,61 @@ export function useOpeningTrack(
       flight.current?.clear();
       flight.current = undefined;
     };
-    if (reduced || !row || section > GENERATE || version === undefined) {
+    const clearSound = () => {
+      if (!sound.current) return;
+      sound.current.onfinish = null;
+      sound.current.cancel();
+      sound.current = undefined;
+    };
+    if (!motion || !row || section > GENERATE) {
       clear();
+      clearSound();
       returning.current = false;
-      setHome(section === 1);
+      setStrip(section);
       return;
     }
     if (section === GENERATE) {
+      if (sound.current && from === 1) {
+        sound.current.reverse();
+        sound.current.onfinish = clearSound;
+      }
       returning.current = false;
       if (!hold) {
         // Keep the exhausted strip parked behind the label until the
         // provider has actually mounted the replacement cells.
         if (row.querySelector('[data-action-id|="lake"]')) clear();
+        setStrip(GENERATE);
         return;
       }
       if (flight.current && from === 1) flight.current.reverse();
       else if (!flight.current) flight.current = roll(row, false);
-      if (flight.current) flight.current.finish(() => setHome(false));
-      else setHome(false);
+      if (flight.current) flight.current.finish(() => setStrip(GENERATE));
+      else setStrip(GENERATE);
       return;
     }
-    setHome(true);
     if (from === GENERATE) returning.current = true;
+    if (rewind) {
+      // Use the real music cell, including its downbeats. Its percentage
+      // travel stays relative to the lane as the whole editor shrinks.
+      if (sound.current) {
+        if (from === GENERATE) sound.current.reverse();
+      } else {
+        const music = marker.current?.parentElement?.querySelector<HTMLElement>('[data-action-id="music"]');
+        if (music?.animate) {
+          sound.current = music.animate([{ translate: getComputedStyle(music).translate || 'none' }, { translate: 'calc(-100% - 2px)' }], {
+            duration: 540,
+            easing: 'cubic-bezier(.36, 0, .32, 1)',
+            fill: 'both',
+          });
+        }
+      }
+      if (sound.current) {
+        sound.current.onfinish = () => setStrip(1);
+        return;
+      }
+    }
+    clearSound();
+    setStrip(1);
     if (!returning.current) return;
     // On the return trip the editor can still have the generated clips for
     // a paint or two. Bridge the read with the same five empty slots.
@@ -121,7 +165,7 @@ export function useOpeningTrack(
       returning.current = false;
       flight.current.finish(clear);
     }
-  }, [hold, marker, reduced, section, version]);
+  }, [hold, marker, motion, rewind, section, version]);
 
-  return hold;
+  return hold || rewind;
 }

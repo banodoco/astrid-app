@@ -662,6 +662,44 @@ test('the mobile film and its frame return together from Generate without a zoom
   }
 });
 
+test('the mobile gallery passes behind the returning Agent chat while the waveform slides sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=agent#generate');
+  const site = page.locator(main);
+  await expect(site).toHaveAttribute('data-journey', '2');
+  await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 60000 });
+  await expect(site.locator('[data-action-id="music"]')).toBeVisible();
+  const result = await site.evaluate((root) => {
+    const gallery = root.querySelector('.j-lakes')!.closest('.j-stage')!;
+    const chat = root.querySelector('.astrid-chat-surface')!;
+    const editor = chat.closest('.astrid-editor-stage')!;
+    const music = editor.querySelector('[data-action-id="music"]')!;
+    // Sample at the commit so even a busy phone observes the exchange
+    // before the gallery clears the ruler and releases its layer.
+    return new Promise<{ chatAbove: boolean; waveform: string; sameChat: boolean } | null>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (root.getAttribute('data-journey') !== '1' || !gallery.querySelector('[data-at-ruler]')) return;
+        const slide = music.getAnimations().find((animation) => !('animationName' in animation));
+        if (!slide) return;
+        observer.disconnect();
+        clearTimeout(timeout);
+        resolve({
+          chatAbove: Number(getComputedStyle(editor).zIndex) > Number(getComputedStyle(gallery).zIndex),
+          waveform: getComputedStyle(music).visibility,
+          sameChat: chat === root.querySelector('.astrid-chat-surface'),
+        });
+      });
+      const timeout = setTimeout(() => { observer.disconnect(); resolve(null); }, 3000);
+      observer.observe(root, { attributes: true, subtree: true, attributeFilter: ['data-journey', 'data-at-ruler'] });
+      root.querySelector<HTMLAnchorElement>('.j-page-links a')!.click();
+    });
+  });
+  expect(result).toEqual({ chatAbove: true, waveform: 'visible', sameChat: true });
+  await expect(site.locator('[data-action-id="music"], .j-lakes')).toHaveCount(0);
+  await expect(site.locator('.astrid-chat-surface')).toBeVisible();
+});
+
 test('the opening folds intact under the ruler and reels each cable into its own card', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });

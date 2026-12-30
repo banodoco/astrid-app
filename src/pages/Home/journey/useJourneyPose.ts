@@ -170,7 +170,8 @@ function keepStripInPlace(before: StripBox | undefined, after: StripBox) {
   const opening = before.section === 1 && after.section === GENERATE;
   const splice = (before.section === GENERATE && after.section === EDIT) ||
     (before.section === EDIT && after.section === GENERATE);
-  if (before.row && after.row && (opening || (isStackedLayout() && splice))) {
+  const closing = before.section === GENERATE && after.section === 1;
+  if (before.row && after.row && (opening || (isStackedLayout() && (closing || splice)))) {
     const fit = after.height / before.height;
     const picture = (box: StripBox) => box.section === GENERATE ? generationTrackHeights.V1 : box.row;
     const oldPicture = picture(before) * fit;

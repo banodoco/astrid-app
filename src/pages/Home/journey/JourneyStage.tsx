@@ -184,8 +184,8 @@ export const JourneyStage = memo(function JourneyStage({
       : outgoing?.section === EDIT && scene === GENERATE
         ? 'generate'
         : undefined;
-  // The gallery is a sibling of the editor. During the opening exchange
-  // it passes in front of the monitor, but the live ruler still masks it.
+  // The gallery is a sibling of the editor. It crosses the monitor in
+  // App and passes behind chat in Agent. The ruler masks it in both.
   // Follow that edge only while the two panels are actually exchanging.
   const exchanging =
     animate && (scene === GENERATE ? !d.settled : scene === 1 && outgoing?.section === GENERATE);

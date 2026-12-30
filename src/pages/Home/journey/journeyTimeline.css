@@ -22,12 +22,17 @@
     [data-action-id|='lake'] {
     transition: none;
   }
-  .astrid-timeline-surface:has([data-journey-timeline]:not([data-journey-timeline='1']))
+  .astrid-timeline-surface:has([data-timeline-scene]:not([data-timeline-scene='home']))
     [data-action-id='music'] {
     animation: astrid-clip-arrive 360ms ease-out;
   }
 }
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
+  /* On the way home, keep the ruler and both lanes in their old
+     proportions while the music travels under its own track label. */
+  [data-journey='1'][data-journey-from='2'] .astrid-timeline-surface {
+    --j-track-move: 510ms cubic-bezier(0.35, 0, 0.24, 1) 200ms;
+  }
   /* The ruler and both rows follow one continuous expansion. Give the
      reverse move a head start so the gallery never covers a tall track. */
   .astrid-landing-grid:has(.j-stage[data-splice='generate']) {
@@ -47,8 +52,8 @@
   .astrid-public-site[data-journey='2'][data-journey-from='1'] .astrid-timeline-surface {
     --j-track-move: var(--pull-time, 810ms cubic-bezier(0.39, 0, 0.18, 1) 40ms);
   }
-  .astrid-public-site[data-journey='2'][data-journey-from='1'] .astrid-landing-grid:not([data-journey-refit])
-    .astrid-surface.astrid-timeline-surface,
+  .astrid-public-site:is([data-journey='2'][data-journey-from='1'], [data-journey='1'][data-journey-from='2'][data-chapter-deck])
+    .astrid-landing-grid:not([data-journey-refit]) .astrid-surface.astrid-timeline-surface,
   .astrid-public-site .astrid-landing-grid:has(.j-stage[data-splice]):not([data-journey-refit])
     .astrid-surface.astrid-timeline-surface {
     :is([data-editor-tour-track], [data-testid='timeline-ruler'], [data-timeline-row-layout]) {
@@ -80,7 +85,8 @@
   /* Two tracks, the 30px ruler, panel edges and a little bottom breathing room. */
   min-height: calc(var(--j-picture-height, var(--j-row-height, 52px)) + var(--j-row-height, 52px) + 58px);
   max-height: calc(var(--j-picture-height, var(--j-row-height, 52px)) + var(--j-row-height, 52px) + 58px);
-
+}
+.astrid-timeline-surface:has([data-timeline-scene]:not([data-timeline-scene='home'])) {
   /* The read-only host has no create tools. Its empty sticky footer would
      otherwise cover the lower half of the music row on short timelines. */
   [data-testid='timeline-footer-row'] {
@@ -207,7 +213,7 @@
 }
 /* The route can lead the provider by one render. Never expose the raw
    editor filenames or music strip while the opening clips are loading. */
-.astrid-timeline-surface:has([data-journey-timeline='1'])
+.astrid-timeline-surface:has([data-timeline-scene='home'])
   :is([data-action-id|='lake'], [data-action-id='music']) {
   visibility: hidden;
 }
@@ -332,8 +338,7 @@
 
 /* Compact track headers work best with one complete icon for the
    picture and sound rows. Keep the labels on desktop. */
-.astrid-public-site[data-journey]:not([data-journey='1'])
-  .astrid-timeline-surface
+.astrid-timeline-surface:has([data-timeline-scene]:not([data-timeline-scene='home']))
   [data-action-id='music']
   .clip-action
   > * {

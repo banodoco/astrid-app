@@ -98,7 +98,7 @@
      score, flags and project stay at their working size throughout. */
   .j-edit :is(.j-rhythm, .j-project) {
     --park: calc(50vw + 50% + 56px) 0;
-    --wait: 265ms;
+    --wait: 155ms;
     --j-open: 1040ms;
     --j-close: 575ms;
   }
@@ -181,9 +181,6 @@
       translate: 100vw 0;
       transition: translate 420ms var(--j-out);
     }
-    :is(.j-rhythm, .j-project) {
-      --wait: 275ms;
-    }
     /* The monitor shares the film's centre until the stack starts
        spreading. Leave the cable's measuring box in its final place. */
     .j-stack .j-work {
@@ -260,9 +257,10 @@
     translate: 0 0;
     scale: 1;
   }
+  /* Start Beat-sync with the timeline's expansion on both layouts. */
   .j-stage[data-splice] .j-edit :is(.j-rhythm, .j-project) {
     z-index: 1;
-    --wait: 720ms;
+    --wait: 565ms;
     --j-open: 1080ms;
     --j-in: cubic-bezier(0.39, 0, 0.24, 1);
   }
@@ -286,7 +284,7 @@
       --j-open: 760ms;
     }
     .j-stage[data-splice] .j-edit :is(.j-project, .j-rhythm) {
-      --wait: 350ms;
+      --wait: 200ms;
       --j-open: 1060ms;
     }
     .j-stage[data-splice] .j-edit .j-caption {

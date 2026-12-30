@@ -97,7 +97,6 @@ test('the Agent conversation keeps a single avatar on the round trip', async ({ 
 });
 
 test('the phone launcher stays where the Agent window lands', async ({ isMobile, page }) => {
-  test.skip(!isMobile, 'Only the phone folds the window into the editor corner');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/home?experience=agent', { waitUntil: 'domcontentloaded' });
@@ -106,7 +105,9 @@ test('the phone launcher stays where the Agent window lands', async ({ isMobile,
     timeout: 60_000,
   });
   await page.evaluate(() => document.fonts.ready);
-  await site.locator('.astrid-minimize').tap();
+  const minimize = site.locator('.astrid-minimize');
+  if (isMobile) await minimize.tap();
+  else await minimize.click();
   await expect(site).toHaveAttribute('data-audience', 'app');
   const drift = await site.evaluate(async (root) => {
     const launcher = root.querySelector('.astrid-agent-launcher')!;

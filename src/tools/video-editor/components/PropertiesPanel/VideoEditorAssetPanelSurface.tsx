@@ -10,6 +10,7 @@ import {
   useVideoEditorPanelRegistry,
 } from '@/tools/video-editor/runtime/useVideoEditorRenderContext.ts';
 import { useOptionalVideoEditorRuntime } from '@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx';
+import { usePanelScope } from '@/tools/video-editor/runtime/usePanelScope.ts';
 import type { ContributionErrorInfo } from '@/tools/video-editor/runtime/ContributionErrorBoundary.tsx';
 import { findContributionOwnerId } from '@/tools/video-editor/runtime/extensionSurface.ts';
 import { ExtensionPanelHost, getPanelKey } from '@/tools/video-editor/runtime/ExtensionPanelHost';
@@ -43,6 +44,7 @@ function VideoEditorAssetPanelSurfaceComponent({
 }: VideoEditorAssetPanelSurfaceProps) {
   const runtime = useOptionalVideoEditorRuntime();
   const store = useTimelineStoreApiSafe();
+  const scope = usePanelScope(runtime?.provider, runtime?.project.projectId);
   const view = runtime?.timelineViewStore;
   const { data, preferences, resolvedConfig } = useTimelineEditorData();
   const previewComposition = useVideoEditorPreviewComposition(resolvedConfig);
@@ -124,7 +126,7 @@ function VideoEditorAssetPanelSurfaceComponent({
   return (
     <div ref={surfaceRef} className="flex h-full min-h-0 flex-col">
       {builtInPanel}
-      <ExtensionPanelHost panels={panels} visiblePanelKeys={visiblePanelKeys} video={panelVideo} bindVideo={bindVideo} settingsByPanelKey={settingsByPanelKey} fullscreenPanelKey={fullscreenPanelKey} onFullscreenPanelKeyChange={onFullscreenPanelKeyChange} onError={handleContributionError} />
+      <ExtensionPanelHost panels={panels} visiblePanelKeys={visiblePanelKeys} video={panelVideo} bindVideo={bindVideo} settingsByPanelKey={settingsByPanelKey} scope={scope} fullscreenPanelKey={fullscreenPanelKey} onFullscreenPanelKeyChange={onFullscreenPanelKeyChange} onError={handleContributionError} />
       <TimelineFramePreview config={previewComposition.config} request={framePreview.request} bounds={surfaceRef} />
     </div>
   );

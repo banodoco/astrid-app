@@ -1,7 +1,7 @@
 import { admittedCatalogEntries, getAdmittedElementSelection, subscribeAdmittedElements, setAdmittedElementScope, refreshAdmittedElements } from '../runtime/admitted-elements';
 import { useVideoEditorPreviewComposition } from '../components/PreviewPanel/useVideoEditorPreviewComposition.ts';
 import { bindElementParameterOwner } from '../hooks/useTimelineSave.ts';
-import type { ExtensionPendingWorkState } from '@/sdk/context.ts';
+import type { PendingWorkSnapshot } from '@/tools/video-editor/runtime/pendingWorkRegistry.ts';
 import { useEffects } from '@/tools/video-editor/hooks/useEffects.ts';
 /**
  * Internal host-only provider wiring for the Astrid App shell.
@@ -439,7 +439,7 @@ function InnerProvider({
   effectCatalog?: VideoEditorEffectCatalog | null;
   sequenceComponentCatalog?: VideoEditorSequenceComponentCatalog | null;
   onSaveStatusChange?: (status: SaveStatus) => void;
-  onPendingWorkChange?: (state: ExtensionPendingWorkState) => void;
+  onPendingWorkChange?: (state: PendingWorkSnapshot) => void;
   operationalEmitter?: HostOwnedExtensionOperationalEmitter;
   assembly: EditorRuntimeAssembly;
   initialTimelineData?: TimelineData;
@@ -500,7 +500,7 @@ export function VideoEditorRuntimeContent({
   assembly: EditorRuntimeAssembly;
   sync: ReturnType<typeof useEditorRuntimeSync>;
   onSaveStatusChange?: (status: SaveStatus) => void;
-  onPendingWorkChange?: (state: ExtensionPendingWorkState) => void;
+  onPendingWorkChange?: (state: PendingWorkSnapshot) => void;
   operationalEmitter?: HostOwnedExtensionOperationalEmitter;
   operationsEnabled?: boolean;
 }) {
@@ -923,7 +923,7 @@ export interface VideoEditorProviderProps {
   effectCatalog?: VideoEditorEffectCatalog | null;
   sequenceComponentCatalog?: VideoEditorSequenceComponentCatalog | null;
   onSaveStatusChange?: (status: SaveStatus) => void;
-  onPendingWorkChange?: (state: ExtensionPendingWorkState) => void;
+  onPendingWorkChange?: (state: PendingWorkSnapshot) => void;
   extensions?: readonly AstridExtension[];
   /** Package-state inventory entries propagated from the loader. */
   packageStateEntries?: readonly import('@/tools/video-editor/runtime/extensionSurface').PackageStateInventoryEntry[];

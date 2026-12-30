@@ -84,6 +84,8 @@ import {
   type ExtensionCommandService,
   type DiagnosticCollection,
   type CreativeContext,
+  type ExtensionPendingWork,
+  type ExtensionPendingWorkState,
   type AgentToolContribution,
   type AgentToolRegistrationService,
   type AgentToolHandler,
@@ -931,8 +933,10 @@ export function useEditorRuntimeSync({
           ...liveCreativeOverrides,
           ...(liveRegistry ? { sessions: createExtensionLiveSessions(liveRegistry, extId) } : {}),
           pendingWork: {
-            report: (state: import('@/sdk/context.ts').ExtensionPendingWorkState) =>
+            report: (state: ExtensionPendingWorkState) =>
               store.getState().pendingWorkRegistry?.report(extId, state),
+            begin: (work: ExtensionPendingWork) =>
+              store.getState().pendingWorkRegistry?.begin(extId, work) ?? (() => {}),
           },
         };
         // Build settings service options when repository is available

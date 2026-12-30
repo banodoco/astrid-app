@@ -143,11 +143,11 @@ describe('public timeline journey', () => {
       return move;
     });
     const { result, rerender, unmount } = renderHook(
-      ({ section, reduced }: { section: Section; reduced: boolean }) =>
-        useOpeningTrack(marker, section, 1, reduced),
-      { initialProps: { section: 1 as Section, reduced: false } },
+      ({ section, reduced, version }: { section: Section; reduced: boolean; version: number }) =>
+        useOpeningTrack(marker, section, version, reduced),
+      { initialProps: { section: 1 as Section, reduced: false, version: 1 } },
     );
-    const go = (section: Section, reduced = false) => rerender({ section, reduced });
+    const go = (section: Section, reduced = false, version = 1) => rerender({ section, reduced, version });
     go(GENERATE);
     expect(result.current).toBe(true);
     expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
@@ -166,7 +166,17 @@ describe('public timeline journey', () => {
     go(GENERATE, true);
     expect(result.current).toBe(false);
     expect(surface.querySelector('.j-roll-guides')).toBeNull();
+    // Hold the empty slots across a delayed read. The new clips take
+    // over the guides without a gap or a second set of placeholders.
+    clips.forEach((clip, i) => { clip.dataset.actionId = 'lake-0' + (i + 1); });
+    go(1, false, 2);
+    expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
+    clips.forEach((clip, i) => { clip.dataset.actionId = 'light-study-0' + (i + 1); });
+    go(1, false, 3);
+    expect(surface.querySelectorAll('.j-roll-guides i')).toHaveLength(5);
+    expect(clips[0].animate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ direction: 'reverse' }));
     unmount();
+    expect(surface.querySelector('.j-roll-guides')).toBeNull();
   });
 
   it('fits both wider and narrower rows before paint and restores the original zoom and scroll on return', async () => {

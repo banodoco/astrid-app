@@ -197,6 +197,12 @@
   > * {
   visibility: hidden;
 }
+/* The route can lead the provider by one render. Never expose the raw
+   editor filenames or music strip while the opening clips are loading. */
+.astrid-timeline-surface:has([data-journey-timeline='1'])
+  :is([data-action-id|='lake'], [data-action-id='music']) {
+  visibility: hidden;
+}
 .j-roll-guides {
   position: absolute;
   display: flex;

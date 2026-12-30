@@ -976,7 +976,11 @@ test('picture and music labels fill their own track through the edit and resize'
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(site).toHaveAttribute('data-journey', '3');
   await checkRows();
-  await go(page, 'generate', 2);
+  // The desktop scroll preserved the original #generate fragment. Assigning
+  // it again cannot fire hashchange. Use the actual phone control after resize.
+  await site.getByRole('link', { name: /Previous chapter/ }).click();
+  await expect(site).toHaveAttribute('data-journey', '2');
+  await expect(site.locator('[data-journey-timeline]')).toHaveAttribute('data-journey-timeline', '2');
   await checkRows();
   const gallery = site.locator('.j-lakes');
   const featured = gallery.locator('[data-featured="true"] .j-image');
@@ -1218,7 +1222,9 @@ test.describe('live trim playback', () => {
     expect(last.error).toBeLessThan(0.5);
     expect(last.width).toBeGreaterThan(last.destination);
     await expect(page.locator('.j-history')).toHaveCount(0);
-    const reply = page.locator(currentReply);
+    // Follow this specific exchange. The next prompt starts typing just
+    // 170 ms after delivery, sooner than a slow browser can poll again.
+    const reply = page.locator('.j-exchange').filter({ hasText: 'Close the gap.' }).locator('.j-bubble');
     await expect(page.locator('.j-project')).toContainText('Light study');
     await expect(reply).toContainText('Closing the gap');
 

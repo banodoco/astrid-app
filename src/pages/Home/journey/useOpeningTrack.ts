@@ -11,26 +11,35 @@ export function scoreScale(availableWidth: number) {
   return Math.min(MAX_TIMELINE_SCALE_WIDTH, Math.max(1, target));
 }
 
-// Animate the live clips in lane coordinates. Their parent is itself
-// moving and tilting, so a viewport-space distance would miss the gutter.
-function roll(row: HTMLElement, entering: boolean) {
+// Measure in lane coordinates. The parent is itself moving and tilting,
+// so a viewport-space distance would miss the gutter.
+function laneBounds(row: HTMLElement) {
   const scroller = row.closest<HTMLElement>('[data-timeline-row-layout="managed"]');
-  const clips = Array.from(row.querySelectorAll<HTMLElement>('[data-action-id|="light-study"]'));
-  if (!scroller?.clientWidth || !clips.length || !clips[0].animate) return;
+  if (!scroller?.clientWidth) return;
   const gutter = row.querySelector<HTMLElement>('[data-track-label]')?.parentElement?.offsetWidth ?? 0;
-  const origin = scroller.scrollLeft + gutter;
-  const travel = Math.max(...clips.map((clip) => clip.offsetLeft + clip.offsetWidth)) - origin;
-  if (travel <= 0) return;
+  return { origin: scroller.scrollLeft + gutter, scale: scoreScale(scroller.clientWidth - gutter) };
+}
 
-  // The actual drop targets replace these guides when the new score is
-  // published. Keep the guides underneath the film and the sticky header.
+// Keep the drop targets in place until the editor has the incoming film.
+function showGuides(row: HTMLElement, origin: number, scale: number) {
   const guides = document.createElement('div');
   guides.className = 'j-roll-guides';
   guides.setAttribute('aria-hidden', 'true');
   guides.style.left = origin + 'px';
-  guides.style.width = (scoreScale(scroller.clientWidth - gutter) * ROUGH_SECONDS) / SCALE_SECONDS + 'px';
+  guides.style.width = (scale * ROUGH_SECONDS) / SCALE_SECONDS + 'px';
   for (let t = 0; t < ROUGH_SECONDS; t += SHOT_SECONDS) guides.append(document.createElement('i'));
   row.append(guides);
+  return () => guides.remove();
+}
+
+function roll(row: HTMLElement, entering: boolean) {
+  const bounds = laneBounds(row);
+  if (!bounds) return;
+  const clips = Array.from(row.querySelectorAll<HTMLElement>('[data-action-id|="light-study"]'));
+  if (!clips.length || !clips[0].animate) return;
+  const travel = Math.max(...clips.map((clip) => clip.offsetLeft + clip.offsetWidth)) - bounds.origin;
+  if (travel <= 0) return;
+  const removeGuides = showGuides(row, bounds.origin, bounds.scale);
   const frames = [{ translate: '0px' }, { translate: '-' + (travel + 2) + 'px' }];
   const moves = clips.map((clip) => clip.animate(frames, {
     duration: 580,
@@ -48,7 +57,7 @@ function roll(row: HTMLElement, entering: boolean) {
     clear() {
       moves[0].onfinish = null;
       moves.forEach((move) => move.cancel());
-      guides.remove();
+      removeGuides();
     },
   };
 }
@@ -97,6 +106,13 @@ export function useOpeningTrack(
     setHome(true);
     if (from === GENERATE) returning.current = true;
     if (!returning.current) return;
+    // On the return trip the editor can still have the generated clips for
+    // a paint or two. Bridge the read with the same five empty slots.
+    if (!flight.current && row.querySelector('[data-action-id|="lake"]')) {
+      const bounds = laneBounds(row);
+      if (bounds) return showGuides(row, bounds.origin, bounds.scale);
+      return;
+    }
     // A turn interrupted mid-roll uses exactly the same playhead. After
     // a completed turn wait for the real hero cells to be mounted.
     if (flight.current) flight.current.reverse();

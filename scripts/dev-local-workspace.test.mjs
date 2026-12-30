@@ -292,13 +292,15 @@ describe('pack build toolchain', () => {
   // The Agent's `_toolchain` accepts exactly these keys and nothing else (astrid/core/pack/cli_manage.py).
   const FIELDS = [
     'esbuild_path', 'esbuild_sha256', 'esbuild_version', 'node_path', 'node_sha256', 'node_version',
-    'shared_modules_lock', 'version',
+    'shared_modules_lock', 'shared_modules_lock_sha256', 'version',
   ];
 
   it('names this Node and the App own esbuild, with the digests the Agent verifies, owner-only', async () => {
     const appRoot = await toolchainFixture();
     const directory = join(appRoot, 'pack-build');
     const lockPath = join(directory, 'extension-shared-modules.json');
+    await mkdir(directory, { recursive: true });
+    await writeFile(lockPath, JSON.stringify({ version: 1, shared_modules: {} }));
     const result = preparePackBuildToolchain({ appRoot, lockPath, directory });
     assert.equal(result.error, undefined);
     assert.equal(result.path, join(directory, PACK_BUILD_TOOLCHAIN_FILE));
@@ -313,9 +315,19 @@ describe('pack build toolchain', () => {
       esbuild_version: PACK_BUILD_ESBUILD_VERSION,
       esbuild_sha256: sha256File(join(appRoot, 'node_modules', 'esbuild', 'bin', 'esbuild')),
       shared_modules_lock: lockPath,
+      shared_modules_lock_sha256: sha256File(lockPath),
     });
     assert.equal(descriptor.esbuild_path.includes('node_modules'), true, 'the App own node_modules, never PATH');
     if (process.platform !== 'win32') assert.equal(statSync(result.path).mode & 0o777, 0o600);
+  });
+
+  it('reports a shared-module lock it cannot read and writes nothing', async () => {
+    const appRoot = await toolchainFixture();
+    const directory = join(appRoot, 'pack-build');
+    const result = preparePackBuildToolchain({ appRoot, lockPath: join(directory, 'missing-lock.json'), directory });
+    assert.equal(result.path, undefined);
+    assert.match(result.error, /shared-module lock .* could not be read/);
+    assert.equal(existsSync(join(directory, PACK_BUILD_TOOLCHAIN_FILE)), false);
   });
 
   it('reports a missing or unexpected esbuild, writes nothing, and never the copy on PATH', async () => {
@@ -897,7 +909,7 @@ const packToolchainPath = (dataRoot) => join(dataRoot, 'pack-build', PACK_BUILD_
 const packLockPath = (dataRoot) => join(dataRoot, 'pack-build', 'extension-shared-modules.json');
 const AGENT_TOOLCHAIN_FIELDS = [
   'esbuild_path', 'esbuild_sha256', 'esbuild_version', 'node_path', 'node_sha256', 'node_version',
-  'shared_modules_lock', 'version',
+  'shared_modules_lock', 'shared_modules_lock_sha256', 'version',
 ];
 
 test('a ready dev server hands the person the --toolchain path, naming this Node and the App own esbuild', async () => {
@@ -932,6 +944,8 @@ test('a ready dev server hands the person the --toolchain path, naming this Node
       assert.equal(descriptor.esbuild_version, '0.27.7');
       assert.equal(descriptor.esbuild_sha256, sha256File(descriptor.esbuild_path));
       assert.equal(descriptor.shared_modules_lock, packLockPath(started.fixture.fixture));
+      // The digest is of the lock this launch's dev server wrote, which is the one the Agent will read.
+      assert.equal(descriptor.shared_modules_lock_sha256, sha256File(packLockPath(started.fixture.fixture)));
       if (process.platform !== 'win32') assert.equal(statSync(descriptorPath).mode & 0o777, 0o600);
       // The dev server was told the same private path, so the lock it writes is the one the descriptor names.
       assert.equal(JSON.parse(readFileSync(started.fixture.env.FAKE_RUNTIME_APP_ENV, 'utf8')).sharedModulesLock, packLockPath(started.fixture.fixture));

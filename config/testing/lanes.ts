@@ -24,6 +24,7 @@ export const CHECKOUT_LANE = [
   // mixed world export, and the real editor copy action against that same host.
   'src/tools/video-editor/compositions/RendererPack.integration.test.ts',
   'src/sdk/documentSchema.checkout.test.ts', // The App's pack schema check against the agent's shared examples.
+  'src/sdk/manifest.checkout.test.ts', // The App's installed-manifest check against the agent's shared rules and cases.
 ];
 
 /**

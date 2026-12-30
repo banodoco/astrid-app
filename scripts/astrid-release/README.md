@@ -25,9 +25,27 @@ Budget about **10 GB in practice** before database copies: roughly 3.6 GB for th
 | Runtime | The selected Agent's `runtime.lock.json`. [Reader](../installer/pin.mjs#L50-L57). |
 | VibeComfy and runpod-lifecycle | The selected Agent's `astrid/packs/runpod/pins.json`. [Reader](../installer/pin.mjs#L59-L79). |
 | timeline-composition | This tool never switches it; the existing App/Agent bundles remain. Its branch-tip lookup is informational. [Diagnostic](astrid-release#L84-L87). |
-| Manifest | The tool's own `pin.mjs --in/--out` derives it; `pin.mjs --check` validates the Agent, Runtime, dependency pins and Runtime schema digest. There is no additional promised consistency checker. [Calls](astrid-release#L249-L261) · [Checks](../installer/pin.mjs#L112-L140). |
+| Manifest | The tool's own `pin.mjs --in/--out` derives it. `pin.mjs --check` validates the Agent, Runtime, dependency pins and Runtime schema digest. [Calls](astrid-release#L271-L283) · [Checks](../installer/pin.mjs). |
+| Default packs | The selected App's `public/install-manifest.json`. Use `status` to see the selected program's Agent and pack pins, including the repository, full commit, tree digest and install roots. Check the Agent's pack inventory separately for user removals and disabled add-ons. |
 
 The installed `version.json` owns the door port. Missing/stale saved ports or an occupied editor port cannot replace that door; an occupied installed door on a stopped stack causes refusal when starting. The pointer and door are validated once before comparing manifests; changed-pin updates print their rebuild instructions before checking port availability. The live ports 2222, 17340, 17336 and 17391 are excluded. [Protected ports](astrid-release#L37) · [Structural validation](astrid-release#L199-L209) · [Selection after manifest decision](astrid-release#L278-L336).
+
+## Rehearse the Steerable Motion defaults
+
+The release maintainer can check the proposed pack group before the App manifest is cut. Start with the exact App checkout and the reviewed flat `poms_packs` snapshot. Its `tools/steerable_motion_snapshot.py` projects the Agent's `bundle_release_pins` plus the unchanged Astrid Motion tree at that same commit. Use its `--github-preview` output for the App schema check. A local snapshot still needs review and a reachable distribution commit before installation.
+
+The input JSON contains only `packs` and `requested_packs`. Pin `astrid_motion`, `steerable_motion`, `nkd`, `ramp`, `dials` and `context_smashing`. Request only `astrid_motion` and `steerable_motion` so the Agent applies the host's default add-ons and respects opt-outs.
+
+Set `AGENT_SHA` to the full integrated Agent commit, `GROUP` to that JSON file and `SCRATCH` to an existing private directory outside `public/`. Use a new output file.
+
+```sh
+node scripts/installer/pin.mjs "$AGENT_SHA" --in public/install-manifest.json \
+  --steerable-motion "$GROUP" --out "$SCRATCH/install-manifest.json"
+node scripts/installer/pin.mjs --check --in "$SCRATCH/install-manifest.json" \
+  --steerable-motion "$GROUP"
+```
+
+This compares the manifest to the supplied pins and the Agent's locks. It leaves the release number, update policy and normal launcher unchanged. Before the Lead uses these pins, verify the integrated Agent's H3 migration and consent handling, reconcile the App and Agent Runtime locks, and exercise the real installer against the reviewed snapshot. A scratch manifest alone cannot establish installation or release approval.
 
 ## Updates and keeping edits
 

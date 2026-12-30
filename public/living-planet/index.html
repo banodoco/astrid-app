@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Astrid · Living Planet</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=6">
+<script type="importmap">{"imports":{"three":"./three.module.js?v=26"}}</script>
+<link rel="modulepreload" href="./three.core.js">
+<link rel="modulepreload" href="./three.module.js?v=26">
+<script>if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embed')</script>
+</head>
+<body>
+<div id="noon"></div><div id="dawn"></div><div id="dusk"></div><div id="night"></div><canvas id="sky" aria-hidden="true"></canvas>
+<main id="view">
+ <figure hidden id="ref"><img alt="Original concept art"></figure>
+ <div id="stage"><canvas id="world" aria-label="Astrid’s interactive 3D planet" tabindex="0" aria-describedby="tips"></canvas>
+  <div id="points" hidden role="group" aria-label="Visible points of interest"></div>
+ </div>
+</main>
+<header>
+ <div class="brand">
+ <svg width="49" height="49" viewBox="0 0 52 52" fill="none" aria-hidden="true">
+ <circle cx="26" cy="26" r="25" fill="#f4b760"/>
+ <path d="M7 42Q17 35 15 24Q15 13 28 13L42 21L32 27Q26 32 29 51Q15 53 7 42" fill="#cf5022"/>
+ <path d="M18 49Q19 35 27 27L41 21Q41 25 33 28Q27 33 30 51Q24 52 18 49" fill="#fff3d9"/>
+ <circle cx="19" cy="15" r="5" fill="#cf5022"/><circle cx="19" cy="15" r="2.5" fill="#522b19"/>
+ <circle cx="30" cy="18.7" r="2.1" fill="#361e19"/><circle cx="41" cy="21" r="2.5" fill="#361e19"/>
+ <path d="M39 4l1.3 4.7L45 10l-4.7 1.3L39 16l-1.3-4.7L33 10l4.7-1.3Z" fill="white"/>
+ </svg><div>Astrid<small>LIVING PLANET</small></div>
+ </div>
+ <div class="tools">
+ <div class="pill clock">
+ <button id="sun" aria-label="Day" title="Day" data-icon="sun"></button>
+ <button id="time" aria-expanded="false" aria-controls="clock-menu" title="Set the time">16:00</button>
+ <button id="moon" aria-label="Night" title="Night" data-icon="moon"></button>
+ <section class="pill" id="clock-menu" aria-label="Light and time" hidden>
+  <label for="hours">Time of day</label><b>16:00</b>
+  <input id="hours" aria-label="Time of day" type="range" min="0" max="1439" step="1" value="960">
+  <button data-hour="7">Dawn</button>
+  <button data-hour="13">Midday</button>
+  <button data-hour="19">Sunset</button>
+ </section>
+ </div>
+ <button id="compare" class="pill" title="Compare with concept art" aria-label="Compare with concept art" data-icon="split"><span>Compare</span></button>
+ </div>
+</header>
+<span id="hover" hidden></span>
+<aside id="story" hidden aria-live="polite"><button id="close" data-icon="close" aria-label="Close details" title="Close details"></button><b></b><p></p><button id="resume" data-icon="play" hidden>Resume animation</button></aside>
+<footer>
+ <div class="pill tools">
+ <button id="reset" data-icon="reset" aria-label="Reset view" title="Reset view"></button>
+ <button id="minus" data-icon="minus" aria-label="Zoom out" title="Zoom out"></button>
+ <button id="plus" data-icon="plus" aria-label="Zoom in" title="Zoom in"></button>
+ </div>
+ <nav class="pill" aria-label="View">
+  <button id="prev" data-icon="left" aria-label="Previous view"></button>
+  <div><output id="angle">0° · Front</output><div id="dots"></div></div>
+  <button id="next" data-icon="right" aria-label="Next view"></button>
+ </nav>
+ <div class="pill tools">
+  <button id="guide" data-icon="pin" aria-label="Explore" aria-controls="points" aria-pressed="false" title="Show markers (E)"></button>
+  <button id="motion" title="Pause animation" aria-label="Pause animation" data-icon="pause"></button><button id="help" title="How to explore" aria-label="How to explore" data-icon="help"></button></div>
+</footer>
+<dialog aria-labelledby="help-title"><form method="dialog"><button data-icon="close" aria-label="Close"></button></form>
+<h2 id="help-title">Explore the planet</h2>
+<p id="tips">Drag sideways to turn the planet and move through the day. Tap the clock to set the light. Drag up or down to see over the hills. Pinch or scroll to zoom.</p>
+<p>Tap the pin to show places to explore. Try the blue bird on the bridge or the eagle overhead. Make ripples in the pond, or join the stargazer to watch for a shooting star.</p>
+<div class="keys">
+ <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span><span>Turn and tilt</span>
+ <span><kbd>1</kbd> – <kbd>8</kbd></span><span>Choose a view</span>
+ <span><kbd>+</kbd> <kbd>−</kbd></span><span>Zoom in and out</span>
+ <span><kbd>E</kbd> · <kbd>Tab</kbd></span><span>Show and browse markers</span>
+ <span><kbd>Enter</kbd></span><span>Explore a marker</span>
+ <span><kbd>Space</kbd></span><span>Pause or resume</span>
+ <span><kbd>K</kbd></span><span>Compare with concept art</span>
+ <span><kbd>Home</kbd></span><span>Reset view</span>
+ <span><kbd>Esc</kbd></span><span>Close</span>
+</div>
+</dialog>
+<canvas id="sparks" aria-hidden="true"></canvas><div id="load" role="status">Waking up the planet…</div>
+<script type="module" src="./planet.bundle.js?v=26"></script>
+</body></html>

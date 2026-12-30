@@ -74,6 +74,19 @@ describe('public Astrid sky geometry', () => {
     expect(initial).not.toEqual(scrolled);
   });
 
+  it('leaves the sky clear for text fully outside the grid on any side', () => {
+    const boxes = [rect(-120, -24, 20, 20), rect(600, 0, 4, 8), rect(0, -88, 30, 7), rect(10, 680, 20, 20)];
+    expect(quietField(boxes, 100, 100, 6).some(Boolean)).toBe(false);
+  });
+
+  it('clips square rings to the canvas and keeps the strongest one where lines overlap', () => {
+    const boxes = [rect(-0.4, 1.4, 0.6, 0.3), rect(4.1, 4.5, 0.5, 0.4)];
+    const rows = ['3321000', '3321111', '3322222', '2223332', '1123332', '0123332'];
+    const expected = Uint8Array.from(rows.join('').split('').map(Number));
+    expect(quietField(boxes, 7, 6, 1, 0)).toEqual(expected);
+    expect(quietField([...boxes].reverse(), 7, 6, 1, 0)).toEqual(expected);
+  });
+
   it('measures only the committed active root and ignores stale observer work after a round trip', () => {
     const home = document.createElement('main');
     const vision = document.createElement('main');

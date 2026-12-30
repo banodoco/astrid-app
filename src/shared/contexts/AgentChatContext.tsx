@@ -4,6 +4,7 @@ import { useToolSettings } from '@/shared/hooks/settings/useToolSettings';
 import { videoEditorSettings } from '@/tools/video-editor/settings/videoEditorDefaults';
 import type { AstridAgentElementContext } from '@/tools/video-editor/runtime/element-contract.ts';
 import type { AstridElementOperationAdapter } from '@/tools/video-editor/runtime/element-adapter.ts';
+import type { LayoutUtteranceToolRegistry } from '@/tools/video-editor/runtime/layoutUtteranceTool.ts';
 
 export type AgentChatEditorContext = {
   tool: 'video-editor';
@@ -14,6 +15,25 @@ export type AgentChatEditorContext = {
   timelineId: string | null;
   timelineName: string | null;
   deepLink?: string | null;
+  /**
+   * The panel an agent utterance like *"cut here"* or *"fullscreen that"*
+   * resolves against (Plan 24 LW-2 §2); null when no panel holds focus.
+   */
+  focusedPanelId?: string | null;
+  /**
+   * The focused player's playhead, in seconds, read at capture time (Plan 24
+   * `R1.12`). A reader rather than a value: the playhead advances every tick,
+   * so a value would re-register this editor — and every chat consumer — on
+   * each frame. `null` (or a missing reader) means no focused player has a
+   * position to report.
+   */
+  focusedTimeReader?: () => number | null;
+  /**
+   * The timeline's output fps, read at capture time (Plan 24 `R1.12`), so the
+   * agent can turn "cut here" into a frame. `null` means the timeline has no
+   * usable output rate.
+   */
+  fpsReader?: () => number | null;
   /** Compact, host-owned timeline facts for agent scope display and prompts. */
   timelineSummary?: {
     configVersion: number;
@@ -36,6 +56,15 @@ export type AgentChatContextValue = {
   requestComposerPrompt?: (prompt: string) => void;
   pendingComposerPrompt?: string | null;
   clearPendingComposerPrompt?: () => void;
+  /**
+   * Plan 24 `LW-3` — the active editor's App-local layout tool. The chat renders
+   * in another subtree (the tasks pane), so this bridge is the only way a chat
+   * turn reaches the mounted editor's `LW-3` operations: the send path dispatches
+   * through this registry, and a chat turn that names a layout move runs the same
+   * `movePanel`/`enterFullScreen` a drag runs. `null` (no editor mounted, or one
+   * that published nothing) leaves the send path exactly as it was.
+   */
+  layoutUtteranceTool?: LayoutUtteranceToolRegistry | null;
 };
 
 export type AgentChatRegistryOwner = string | symbol;
@@ -48,6 +77,14 @@ export type AgentChatRegistryValue = {
   /** Route-selected project scope exists before a timeline editor mounts. */
   registerProject: (value: AgentChatContextValue) => void;
   unregisterProject: () => void;
+  /**
+   * Plan 24 `LW-3` — publish the App-local layout tool the chat dispatches
+   * through. It is published, not registered by owner: a layout order belongs to
+   * the editor that holds the panels, and an editor that mounts later is the one
+   * whose panels the creator is looking at (the tool's own contract). The
+   * returned disposer clears only its own publication.
+   */
+  publishLayoutUtteranceTool: (tool: LayoutUtteranceToolRegistry) => () => void;
 };
 
 // AgentChatPanel-side handlers that live as long as the panel is mounted.
@@ -147,7 +184,20 @@ export function AgentChatProvider({ children }: { children: ReactNode }) {
 
   const registerProject = useCallback((value: AgentChatContextValue) => setProjectScope(value), []);
   const unregisterProject = useCallback(() => setProjectScope(null), []);
-  const registry = useMemo(() => ({ register, unregister, activate, registerProject, unregisterProject }), [register, unregister, activate, registerProject, unregisterProject]);
+  // Plan 24 `LW-3` — the layout tool the mounted editor published for the chat.
+  // The latest mount wins (a second editor's panels are the ones on screen), and
+  // an unmounting editor clears only its own publication.
+  const [layoutUtteranceTool, setLayoutUtteranceTool] = useState<LayoutUtteranceToolRegistry | null>(null);
+  const publishLayoutUtteranceTool = useCallback((tool: LayoutUtteranceToolRegistry) => {
+    setLayoutUtteranceTool(tool);
+    return () => {
+      setLayoutUtteranceTool((current) => (current === tool ? null : current));
+    };
+  }, []);
+  const registry = useMemo(
+    () => ({ register, unregister, activate, registerProject, unregisterProject, publishLayoutUtteranceTool }),
+    [register, unregister, activate, registerProject, unregisterProject, publishLayoutUtteranceTool],
+  );
 
   // Actions bridge — kept in a ref so registered handlers always invoke the latest
   // panel-side closures even after the AgentChatPanel re-renders. Reactive state
@@ -203,8 +253,9 @@ export function AgentChatProvider({ children }: { children: ReactNode }) {
       requestComposerPrompt,
       pendingComposerPrompt,
       clearPendingComposerPrompt,
+      layoutUtteranceTool,
     };
-  }, [clearPendingComposerPrompt, defaultValue, override, projectScope, pendingComposerPrompt, requestComposerPrompt]);
+  }, [clearPendingComposerPrompt, defaultValue, override, projectScope, pendingComposerPrompt, requestComposerPrompt, layoutUtteranceTool]);
 
   return (
     <AgentChatRegistryContext.Provider value={registry}>

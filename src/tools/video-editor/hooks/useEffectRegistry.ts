@@ -5,7 +5,7 @@ import {
   entranceEffects,
   exitEffects,
 } from '@/tools/video-editor/effects/index.tsx';
-import { loadDraftEffects } from '@/tools/video-editor/effects/effect-store.ts';
+import { useDraftEffects, type DraftEffectScope } from '@/tools/video-editor/effects/effect-store.ts';
 import { createEffectRegistry } from '@/tools/video-editor/effects/registry/EffectRegistry.ts';
 import { useOptionalEffectRegistryContext } from '@/tools/video-editor/effects/registry/EffectRegistryContext.tsx';
 import {
@@ -54,8 +54,9 @@ function signature(entries: ReadonlyArray<readonly [string, string]>): string {
 export function useEffectRegistry(
   dbEffects: Array<{ slug: string; code: string }> | undefined,
   resourceEffects?: EffectResource[],
+  draftScope?: DraftEffectScope,
 ): EffectRegistry {
-  const draftEffects = useMemo(() => loadDraftEffects(), []);
+  const draftEffects = useDraftEffects(draftScope);
   const standaloneRegistry = useMemo(() => createEffectRegistry(), []);
   const registryContext = useOptionalEffectRegistryContext();
   const registry = registryContext?.registry ?? standaloneRegistry;

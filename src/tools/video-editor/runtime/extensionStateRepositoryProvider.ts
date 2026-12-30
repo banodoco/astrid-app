@@ -1,24 +1,7 @@
-/**
- * Provider-backed implementation of ExtensionStateRepository.
- *
- * Stores extension metadata (enablement, dev overrides, settings snapshots,
- * lifecycle events, lock entries) in a provider-backed store using reserved
- * tool-settings keys. Bundle content bytes are NOT stored in provider-backed
- * state — they remain in browser-local IndexedDB.
- *
- * Reserved keys:
- *   astrid.ext.state.enablement  — Record<string, ExtensionEnablementState>
- *   astrid.ext.state.overrides   — Record<string, DevOverrideState>
- *   astrid.ext.state.settings   — Record<string, ExtensionSettingsSnapshot>
- *   astrid.ext.state.events     — ExtensionLifecycleEvent[] (append-only)
- *   astrid.ext.state.lock       — ExtensionLock
- *   astrid.ext.state.packs      — Record<string, ExtensionPackRecord>
- *
- * This adapter uses a simple provider interface that supports get/set/delete
- * for string-keyed JSON state. It is designed to work with any provider that
- * exposes a key-value storage API (localStorage, a settings service, etc.).
- */
-
+/** Extension metadata in Runtime user app-state; no browser metadata import. */
+import { AstridRuntimeClient } from '@/integrations/runtime/client';
+import type { AppStateAuthority } from '@/integrations/runtime/generated';
+import { createRuntimeAppStateApi, type RuntimeAppStateApi } from '@/shared/settings/runtimeAppStateApi';
 import type {
   ExtensionStateRepository,
   ExtensionPackRecord,
@@ -39,8 +22,7 @@ import type {
 /**
  * Minimal provider-backed storage interface.
  *
- * Concrete implementations may wrap localStorage or any other
- * key-value settings service.
+ * Production uses Runtime app-state; explicitly injected memory stores are useful in tests.
  */
 export interface ProviderBackedStore {
   /** Retrieve a value by key. Returns null when not found. */
@@ -49,21 +31,23 @@ export interface ProviderBackedStore {
   set(key: string, value: string): Promise<void>;
   /** Delete a value by key. Idempotent. */
   delete(key: string): Promise<void>;
+  /** Atomic read/modify/write for versioned stores. */
+  mutate?(key: string, change: (raw: string | null) => string | null): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
 // Reserved key constants
 // ---------------------------------------------------------------------------
 
-const KEY_ENABLEMENT = 'astrid.ext.state.enablement';
-const KEY_OVERRIDES = 'astrid.ext.state.overrides';
-const KEY_SETTINGS = 'astrid.ext.state.settings';
-const KEY_EVENTS = 'astrid.ext.state.events';
-const KEY_LOCK = 'astrid.ext.state.lock';
-const KEY_PACKS = 'astrid.ext.state.packs';
+const KEY_ENABLEMENT = 'ext.state.enablement';
+const KEY_OVERRIDES = 'ext.state.overrides';
+const KEY_SETTINGS = 'ext.state.settings';
+const KEY_EVENTS = 'ext.state.events';
+const KEY_LOCK = 'ext.state.lock';
+const KEY_PACKS = 'ext.state.packs';
 
 // ---------------------------------------------------------------------------
-// In-memory fallback store (for testing / no-provider scenarios)
+// Explicit in-memory store (for testing)
 // ---------------------------------------------------------------------------
 
 /**
@@ -91,40 +75,66 @@ export class InMemoryProviderStore implements ProviderBackedStore {
 }
 
 // ---------------------------------------------------------------------------
-// localStorage-backed store (for direct local extensions)
-//
-// Settings source of truth remains provider/localStorage with no
-// migration to an alternative backend (IndexedDB, settings sync API, etc.).
-// The ProviderBackedStore interface (get/set/delete) and reserved keys are
-// stable.
+// Runtime app-state store
 // ---------------------------------------------------------------------------
 
-/**
- * A localStorage-backed implementation of ProviderBackedStore.
- */
-export class LocalStorageProviderStore implements ProviderBackedStore {
-  async get(key: string): Promise<string | null> {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
+export interface RuntimeProviderStoreOptions {
+  api: RuntimeAppStateApi;
+  getAuthority: () => Promise<AppStateAuthority>;
+}
+
+function runtimeStoreOptions(): RuntimeProviderStoreOptions {
+  const client = new AstridRuntimeClient();
+  return {
+    api: createRuntimeAppStateApi(client),
+    async getAuthority() {
+      const { handshake, health } = await client.ensureSession();
+      return {
+        actor_id: handshake.actor_id,
+        realm_id: handshake.realm_id,
+        runtime_instance_id: health.runtime_instance_id,
+        runtime_session_id: health.runtime_session_id,
+      };
+    },
+  };
+}
+
+/** Use the exact read version and frozen authority; never rebase a stale mutation. */
+export class RuntimeProviderStore implements ProviderBackedStore {
+  constructor(private readonly options: RuntimeProviderStoreOptions = runtimeStoreOptions()) {}
+
+  private async authority(): Promise<AppStateAuthority> {
+    const authority = Object.freeze({ ...await this.options.getAuthority() });
+    if (Object.keys(authority).length !== 4
+        || [authority.actor_id, authority.realm_id, authority.runtime_instance_id, authority.runtime_session_id]
+          .some(value => typeof value !== 'string' || !value.trim())) {
+      throw new Error('Extension app-state requires verified Runtime authority');
     }
+    return authority;
+  }
+
+  private readValue(content: Record<string, unknown> | null): string | null {
+    return typeof content?.value === 'string' ? content.value : null;
+  }
+
+  async get(key: string): Promise<string | null> {
+    await this.authority();
+    return this.readValue((await this.options.api.get(key)).content);
+  }
+
+  async mutate(key: string, change: (raw: string | null) => string | null): Promise<void> {
+    const expectedAuthority = await this.authority();
+    const current = await this.options.api.get(key);
+    const value = change(this.readValue(current.content));
+    await this.options.api.put(key, value === null ? {} : { value }, current.version, expectedAuthority);
   }
 
   async set(key: string, value: string): Promise<void> {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // Quota exceeded or unavailable — silently no-op
-    }
+    await this.mutate(key, () => value);
   }
 
   async delete(key: string): Promise<void> {
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      // localStorage unavailable — silently no-op
-    }
+    await this.mutate(key, () => null);
   }
 }
 
@@ -149,7 +159,7 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
   private _store: ProviderBackedStore;
   private _disposed = false;
 
-  constructor(store: ProviderBackedStore) {
+  constructor(store: ProviderBackedStore = new RuntimeProviderStore()) {
     this._store = store;
   }
 
@@ -170,37 +180,46 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
     return this._disposed;
   }
 
-  private requireStore(): ProviderBackedStore {
+  protected requireStore(): ProviderBackedStore {
     if (this._disposed) throw new Error('Repository is disposed');
     return this._store;
+  }
+
+  private async mutate(key: string, change: (raw: string | null) => string): Promise<void> {
+    const store = this.requireStore();
+    if (store.mutate) {
+      await store.mutate(key, change);
+    } else {
+      await store.set(key, change(await store.get(key)));
+    }
   }
 
   // ---- pack records -------------------------------------------------------
 
   async putPackRecord(record: ExtensionPackRecord): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_PACKS);
-    const packs = safeJsonParse<Record<string, ExtensionPackRecord>>(raw, {});
+    await this.mutate(KEY_PACKS, raw => {
+      const packs = safeJsonParse<Record<string, ExtensionPackRecord>>(raw, {});
 
-    if (packs[record.extensionId]) {
-      throw new Error(`Pack record already exists for extension "${record.extensionId}"`);
-    }
+      if (packs[record.extensionId]) {
+        throw new Error(`Pack record already exists for extension "${record.extensionId}"`);
+      }
 
-    packs[record.extensionId] = record;
-    await store.set(KEY_PACKS, JSON.stringify(packs));
+      packs[record.extensionId] = record;
+      return JSON.stringify(packs);
+    });
   }
 
   async updatePackRecord(extensionId: string, record: ExtensionPackRecord): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_PACKS);
-    const packs = safeJsonParse<Record<string, ExtensionPackRecord>>(raw, {});
+    await this.mutate(KEY_PACKS, raw => {
+      const packs = safeJsonParse<Record<string, ExtensionPackRecord>>(raw, {});
 
-    if (!packs[extensionId]) {
-      throw new Error(`No pack record exists for extension "${extensionId}"`);
-    }
+      if (!packs[extensionId]) {
+        throw new Error(`No pack record exists for extension "${extensionId}"`);
+      }
 
-    packs[extensionId] = record;
-    await store.set(KEY_PACKS, JSON.stringify(packs));
+      packs[extensionId] = record;
+      return JSON.stringify(packs);
+    });
   }
 
   async getPackRecord(extensionId: string): Promise<ExtensionPackRecord | null> {
@@ -218,21 +237,21 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
   }
 
   async deletePackRecord(extensionId: string): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_PACKS);
-    const packs = safeJsonParse<Record<string, ExtensionPackRecord>>(raw, {});
-    delete packs[extensionId];
-    await store.set(KEY_PACKS, JSON.stringify(packs));
+    await this.mutate(KEY_PACKS, raw => {
+      const packs = safeJsonParse<Record<string, ExtensionPackRecord>>(raw, {});
+      delete packs[extensionId];
+      return JSON.stringify(packs);
+    });
   }
 
   // ---- enablement state ---------------------------------------------------
 
   async putEnablementState(state: ExtensionEnablementState): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_ENABLEMENT);
-    const states = safeJsonParse<Record<string, ExtensionEnablementState>>(raw, {});
-    states[state.extensionId] = state;
-    await store.set(KEY_ENABLEMENT, JSON.stringify(states));
+    await this.mutate(KEY_ENABLEMENT, raw => {
+      const states = safeJsonParse<Record<string, ExtensionEnablementState>>(raw, {});
+      states[state.extensionId] = state;
+      return JSON.stringify(states);
+    });
   }
 
   async getEnablementState(extensionId: string): Promise<ExtensionEnablementState | null> {
@@ -250,21 +269,21 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
   }
 
   async deleteEnablementState(extensionId: string): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_ENABLEMENT);
-    const states = safeJsonParse<Record<string, ExtensionEnablementState>>(raw, {});
-    delete states[extensionId];
-    await store.set(KEY_ENABLEMENT, JSON.stringify(states));
+    await this.mutate(KEY_ENABLEMENT, raw => {
+      const states = safeJsonParse<Record<string, ExtensionEnablementState>>(raw, {});
+      delete states[extensionId];
+      return JSON.stringify(states);
+    });
   }
 
   // ---- dev overrides ------------------------------------------------------
 
   async putDevOverride(override: DevOverrideState): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_OVERRIDES);
-    const overrides = safeJsonParse<Record<string, DevOverrideState>>(raw, {});
-    overrides[override.extensionId] = override;
-    await store.set(KEY_OVERRIDES, JSON.stringify(overrides));
+    await this.mutate(KEY_OVERRIDES, raw => {
+      const overrides = safeJsonParse<Record<string, DevOverrideState>>(raw, {});
+      overrides[override.extensionId] = override;
+      return JSON.stringify(overrides);
+    });
   }
 
   async getDevOverride(extensionId: string): Promise<DevOverrideState | null> {
@@ -282,21 +301,21 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
   }
 
   async deleteDevOverride(extensionId: string): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_OVERRIDES);
-    const overrides = safeJsonParse<Record<string, DevOverrideState>>(raw, {});
-    delete overrides[extensionId];
-    await store.set(KEY_OVERRIDES, JSON.stringify(overrides));
+    await this.mutate(KEY_OVERRIDES, raw => {
+      const overrides = safeJsonParse<Record<string, DevOverrideState>>(raw, {});
+      delete overrides[extensionId];
+      return JSON.stringify(overrides);
+    });
   }
 
   // ---- settings snapshots -------------------------------------------------
 
   async putSettingsSnapshot(snapshot: ExtensionSettingsSnapshot): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_SETTINGS);
-    const settings = safeJsonParse<Record<string, ExtensionSettingsSnapshot>>(raw, {});
-    settings[snapshot.extensionId] = snapshot;
-    await store.set(KEY_SETTINGS, JSON.stringify(settings));
+    await this.mutate(KEY_SETTINGS, raw => {
+      const settings = safeJsonParse<Record<string, ExtensionSettingsSnapshot>>(raw, {});
+      settings[snapshot.extensionId] = snapshot;
+      return JSON.stringify(settings);
+    });
   }
 
   async getSettingsSnapshot(extensionId: string): Promise<ExtensionSettingsSnapshot | null> {
@@ -314,27 +333,27 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
   }
 
   async deleteSettingsSnapshot(extensionId: string): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_SETTINGS);
-    const settings = safeJsonParse<Record<string, ExtensionSettingsSnapshot>>(raw, {});
-    delete settings[extensionId];
-    await store.set(KEY_SETTINGS, JSON.stringify(settings));
+    await this.mutate(KEY_SETTINGS, raw => {
+      const settings = safeJsonParse<Record<string, ExtensionSettingsSnapshot>>(raw, {});
+      delete settings[extensionId];
+      return JSON.stringify(settings);
+    });
   }
 
   // ---- lifecycle events ---------------------------------------------------
 
   async appendLifecycleEvent(event: ExtensionLifecycleEvent): Promise<void> {
-    const store = this.requireStore();
-    const raw = await store.get(KEY_EVENTS);
-    const events = safeJsonParse<ExtensionLifecycleEvent[]>(raw, []);
+    await this.mutate(KEY_EVENTS, raw => {
+      const events = safeJsonParse<ExtensionLifecycleEvent[]>(raw, []);
 
-    // Reject duplicate IDs
-    if (events.some((e) => e.id === event.id)) {
-      throw new Error(`Lifecycle event with ID "${event.id}" already exists`);
-    }
+      // Reject duplicate IDs
+      if (events.some((e) => e.id === event.id)) {
+        throw new Error(`Lifecycle event with ID "${event.id}" already exists`);
+      }
 
-    events.push(event);
-    await store.set(KEY_EVENTS, JSON.stringify(events));
+      events.push(event);
+      return JSON.stringify(events);
+    });
   }
 
   async queryLifecycleEvents(query: LifecycleEventQuery): Promise<ExtensionLifecycleEvent[]> {
@@ -387,26 +406,20 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
   }
 
   async putLockEntry(entry: ExtensionLockEntry): Promise<void> {
-    const store = this.requireStore();
-    const lock = await this.getLock();
-    const entries = { ...lock.entries, [entry.extensionId]: entry };
-    const newLock: ExtensionLock = {
-      entries,
-      lastUpdatedAt: new Date().toISOString(),
-    };
-    await store.set(KEY_LOCK, JSON.stringify(newLock));
+    await this.mutate(KEY_LOCK, raw => {
+      const lock = safeJsonParse<ExtensionLock>(raw, { entries: {}, lastUpdatedAt: new Date().toISOString() });
+      const entries = { ...lock.entries, [entry.extensionId]: entry };
+      return JSON.stringify({ entries, lastUpdatedAt: new Date().toISOString() });
+    });
   }
 
   async deleteLockEntry(extensionId: string): Promise<void> {
-    const store = this.requireStore();
-    const lock = await this.getLock();
-    const entries = { ...lock.entries };
-    delete entries[extensionId];
-    const newLock: ExtensionLock = {
-      entries,
-      lastUpdatedAt: new Date().toISOString(),
-    };
-    await store.set(KEY_LOCK, JSON.stringify(newLock));
+    await this.mutate(KEY_LOCK, raw => {
+      const lock = safeJsonParse<ExtensionLock>(raw, { entries: {}, lastUpdatedAt: new Date().toISOString() });
+      const entries = { ...lock.entries };
+      delete entries[extensionId];
+      return JSON.stringify({ entries, lastUpdatedAt: new Date().toISOString() });
+    });
   }
 
   // ---- composite ----------------------------------------------------------
@@ -434,7 +447,7 @@ export class ProviderBackedExtensionStateRepository implements ExtensionStateRep
  * Create a provider-backed extension state repository.
  */
 export function createProviderBackedExtensionStateRepository(
-  store: ProviderBackedStore,
+  store: ProviderBackedStore = new RuntimeProviderStore(),
 ): ProviderBackedExtensionStateRepository {
   return new ProviderBackedExtensionStateRepository(store);
 }

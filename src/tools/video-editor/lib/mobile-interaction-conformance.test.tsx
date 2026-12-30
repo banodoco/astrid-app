@@ -55,6 +55,7 @@ import {
 import { createInteractionState } from '@/tools/video-editor/lib/interaction-state.ts';
 import type { TrackDefinition } from '@/tools/video-editor/types';
 import type { TimelineAction, TimelineRow } from '@/tools/video-editor/types/timeline-canvas';
+import type { PanelSlotRegistryApi } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 
 // ---------------------------------------------------------------------------
 // Harness mocks. The shell half mirrors TimelineEditorShellCore.test.tsx and the
@@ -71,6 +72,12 @@ const __playback = {
 
 let __deviceClass: TimelineDeviceClass = 'desktop';
 let __interactionMode: TimelineInteractionMode = 'browse';
+
+/** Plan 24 `RS1.5`/`RS1.7` — the App-local store seam the shell's seek-target
+ *  bridge writes: the shell's own registry is the one that resolves the focused
+ *  panel's player, so the real bridge runs here, not a stub. */
+let __focusedPanelId: string | null = null;
+let __focusedPreviewResolver: (() => unknown) | null = null;
 
 const __editorOps = {
   applyEdit: vi.fn(),
@@ -136,7 +143,14 @@ vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async () => {
     // The shell reads playback through a selector + the store API (perf(editor):
     // keep the editor shell off the playhead), so the seam is a stable playback slice.
     useTimelinePlaybackSelector: (selector: (playback: typeof __playback) => unknown) => selector(__playback),
-    useTimelineStoreApi: () => ({ getState: () => ({ playback: __playback }) }),
+    useTimelineStoreApi: () => ({
+      getState: () => ({
+        playback: __playback,
+        focusedPanelId: __focusedPanelId,
+        setFocusedPreviewResolver: (resolve: (() => unknown) | null) => { __focusedPreviewResolver = resolve; },
+        setFocusedPanelId: (panelId: string | null) => { __focusedPanelId = panelId; },
+      }),
+    }),
     useProposalRuntimeFromStoreSafe: () => null,
     useProposalImportDiagnosticsFromStoreSafe: () => null,
   };
@@ -211,9 +225,40 @@ vi.mock('@/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx', () => (
   PreviewPanel: () => <div data-testid="preview-panel">Preview</div>,
   default: () => <div data-testid="preview-panel">Preview</div>,
 }));
-vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx', () => ({
-  useVideoEditorPreviewSurface: () => ({ slotRef: { current: null }, portal: null }),
-}));
+vi.mock('@/tools/video-editor/components/PreviewPanel/useVideoEditorPreviewSurface.tsx', async () => {
+  // The shell reads layout metadata from the registry it owns (Plan 24 LW-2
+  // §1.3). Resolve the *real* slot so a shell that lost its registry is a real
+  // failure, not a stub — the regression this suite exists to catch.
+  const { useOptionalPanelRegistry, usePanelSlotFrom } = await vi.importActual<
+    typeof import('@/tools/video-editor/runtime/PanelRegistryProvider.tsx')
+  >('@/tools/video-editor/runtime/PanelRegistryProvider.tsx');
+  const { PANEL_PREVIEW_MAIN } = await vi.importActual<
+    typeof import('@/tools/video-editor/runtime/panelSlotRegistry.ts')
+  >('@/tools/video-editor/runtime/panelSlotRegistry.ts');
+  return {
+    useVideoEditorPreviewSurface: () => ({ slotRef: { current: null }, portal: null }),
+    usePreviewPanelMetadata: ({
+      panelId = PANEL_PREVIEW_MAIN,
+      registry,
+    }: { panelId?: string; registry?: PanelSlotRegistryApi | null } = {}) => {
+      const contextRegistry = useOptionalPanelRegistry();
+      const slot = usePanelSlotFrom(registry ?? contextRegistry, panelId);
+      if (!slot) {
+        throw new Error('usePreviewPanelMetadata needs a PanelRegistryProvider or an explicit registry.');
+      }
+      return {
+        panelId,
+        slotRef: slot.slotRef,
+        portal: null,
+        hasConfig: false,
+        lifecycle: slot.lifecycle,
+        hidden: slot.hidden,
+        previewRef: slot.previewRef,
+        playerContainerRef: slot.playerContainerRef,
+      };
+    },
+  };
+});
 vi.mock('@/tools/video-editor/components/PropertiesPanel/PropertiesPanel.tsx', () => ({
   PropertiesPanel: () => null,
 }));

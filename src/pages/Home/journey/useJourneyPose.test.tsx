@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { act, render } from '@testing-library/react';
+import { useRef } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { Section } from './JourneyContext';
+import { useJourneyPose } from './useJourneyPose';
+
+const originalObserver = window.ResizeObserver;
+
+afterEach(() => {
+  window.ResizeObserver = originalObserver;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function Editor({ chapter }: { chapter: Section }) {
+  const grid = useRef<HTMLElement>(null);
+  const height = useJourneyPose(grid, chapter, true);
+  return (
+    <main ref={grid}>
+      <div className="j-stage" />
+      <div className="astrid-editor-surfaces">
+        <div className="astrid-surface astrid-timeline-surface" data-row={height} />
+      </div>
+    </main>
+  );
+}
+
+it('fits changed rows in the same commit and suppresses transitions on late measurements', () => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  vi.stubGlobal('innerWidth', 844);
+  let measure: () => void;
+  window.ResizeObserver = class implements ResizeObserver {
+    constructor(read: ResizeObserverCallback) {
+      measure = () => read([], this);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  const page = render(<Editor chapter={4} />);
+  const host = page.getByRole('main');
+  const stage = host.querySelector<HTMLElement>('.j-stage')!;
+  const strip = host.querySelector<HTMLElement>('.astrid-surface')!;
+  let expanded = false;
+  let extra = 0;
+  Object.defineProperties(stage, {
+    offsetWidth: { get: () => (expanded ? 952 : 460) },
+    offsetHeight: { get: () => (expanded ? 680 : 173) },
+  });
+  Object.defineProperties(strip, {
+    offsetWidth: { get: () => (expanded ? 902 : 610) },
+    offsetHeight: { get: () => Number(strip.dataset.row) * 3 + 58 + extra },
+  });
+  const flush = () =>
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
+  const transform = () => strip.style.getPropertyValue('--j-pose');
+  act(() => measure());
+  flush();
+  expect(strip.dataset.row).toBe('52');
+
+  expanded = true;
+  vi.stubGlobal('innerWidth', 1440);
+  act(() => measure());
+  // Edit starts at 38.5% and meets the same lower edge as Source at 97%.
+  // Fit three tracks into this strip, allowing 58px for its ruler and edges.
+  const projectedHeight = 680 * (0.97 - 0.385);
+  const xScale = (952 * 0.99) / 902;
+  expect(Number(strip.dataset.row)).toBe(Math.round((projectedHeight / xScale - 58) / 3));
+  expect(host.dataset.journeyRefit).toBe('');
+  const fitted = transform();
+  // Waiting for ResizeObserver a second time would expose one stretched frame.
+  act(() => measure());
+  expect(transform()).toBe(fitted);
+  flush();
+  expect(host.dataset.journeyRefit).toBeUndefined();
+
+  // A later layout correction should fit immediately, even after the guard clears.
+  extra = 3;
+  act(() => measure());
+  expect(transform()).not.toBe(fitted);
+  expect(host.dataset.journeyRefit).toBe('');
+  flush();
+  act(() => measure());
+  expect(host.dataset.journeyRefit).toBeUndefined();
+
+  // A real chapter change still animates its live surfaces.
+  page.rerender(<Editor chapter={3} />);
+  expect(host.dataset.journeyRefit).toBeUndefined();
+  page.unmount();
+});

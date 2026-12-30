@@ -49,6 +49,10 @@ export const PLACEHOLDER_VALUES: Record<string, string> = {
   timestamp: '2026-09-06T00:00:00Z',
   digest: `sha256:${HEX_64}`,
   hash: `sha256:${HEX_64}`,
+  // The authority an authority-bound read names in its `expected_authority` query.
+  realm_id: 'realm-example',
+  runtime_instance_id: 'runtime-instance-example',
+  runtime_session_id: 'runtime-session-example',
 };
 
 export function fillPlaceholders<T>(value: T): T {

@@ -265,7 +265,10 @@ export function usePollSync({
       }
       // A same-payload remote publication still changes the CAS base. Local
       // counters have no ordering meaning across provider instances.
-      if (!currentHead || currentHead.headRevisionId !== polledData.head.headRevisionId) {
+      const publicationChangedAtSameRevision = currentHead !== undefined
+        && currentHead.headRevisionId === polledData.head.headRevisionId
+        && currentHead.headPublicationId !== polledData.head.headPublicationId;
+      if (!currentHead || currentHead.headRevisionId !== polledData.head.headRevisionId || publicationChangedAtSameRevision) {
         // The numeric version is not the CAS authority, but it is still a
         // useful freshness fence within this live editor. A delayed response
         // from the old head must not roll back a newer acknowledged head.

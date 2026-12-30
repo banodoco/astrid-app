@@ -16,6 +16,7 @@ import {
   useTimelineOpsFromStore,
   useTimelinePlaybackSelector,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { editorTourSelector } from '@/tools/video-editor/tour/anchors.ts';
 import { useEditorDeviceClass } from '@/tools/video-editor/tour/runner/useIsDesktopEditor.ts';
 import { TOUR_MOVE_MS } from '@/tools/video-editor/tour/runner/useSettledRects.ts';
@@ -128,6 +129,8 @@ export function EditorTourTimelineDriver() {
   const beat = useEditorTour((state) => state.beat);
   const stage = editorTourStage(act, beat);
   const ops = useTimelineOpsFromStore();
+  // The tour's picture is the preview panel's picture — its <video> is layered
+  // inside that surface — so the tour reports that panel's time (Plan 24 RS1.7).
   const reportPreviewTime = useTimelinePlaybackSelector((playback) => playback.onPreviewTimeUpdate);
   const loaded = useTimelineDataSelector((data) => !data.isLoading && data.data !== null);
   useTourTimelineFraming(loaded);
@@ -196,9 +199,9 @@ export function EditorTourTimelineDriver() {
   report.current = reportPreviewTime;
   const trailing = useRef<ReturnType<typeof setTimeout>>();
   const reportJump = useRef((seconds: number) => {
-    report.current(seconds);
+    report.current(PANEL_PREVIEW_MAIN, seconds);
     clearTimeout(trailing.current);
-    trailing.current = setTimeout(() => report.current(seconds), 300);
+    trailing.current = setTimeout(() => report.current(PANEL_PREVIEW_MAIN, seconds), 300);
   }).current;
   useEffect(() => () => clearTimeout(trailing.current), []);
   // While the video plays, the playhead moves imperatively (no React work) ten times a second, and the editor's
@@ -212,7 +215,7 @@ export function EditorTourTimelineDriver() {
       const now = performance.now();
       if (ended || now - lastState >= TOUR_TIMECODE_REPORT_MS) {
         lastState = now;
-        report.current(seconds);
+        report.current(PANEL_PREVIEW_MAIN, seconds);
       } else timelineRef.current?.setTime(seconds);
     };
     return () => { engine.onTime = null; };

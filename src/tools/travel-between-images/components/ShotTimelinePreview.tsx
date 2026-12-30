@@ -9,12 +9,15 @@ import { SaveBar } from '@/tools/video-editor/components/SaveBar.tsx';
 import { TimelineSaveNotice } from '@/tools/video-editor/components/TimelineSaveNotice.tsx';
 import { VideoEditorProvider } from '@/tools/video-editor/contexts/VideoEditorProvider.tsx';
 import { TimelineEditorCore } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCore.tsx';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import type { PreviewRevision } from '@/tools/video-editor/components/PreviewPanel/previewRevision.ts';
 import { projectCanonicalComposition } from '@/tools/video-editor/data/shotCompositionProjection.ts';
 import { useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useTimelineChromeContext } from '@/tools/video-editor/hooks/timelineStore.ts';
 import { useTimelineEditorData } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { createTimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import type { TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import { recordShotTimelinePhase, SHOT_TIMELINE_TIMING_EVENT, type ShotTimelineTimingDetail } from '@/tools/video-editor/lib/shot-timeline-timing.ts';
@@ -158,7 +161,23 @@ function ShotTimelineEditorSurface({
   onActiveConfigChange?: (config: ResolvedTimelineConfig) => void;
 }) {
   const chrome = useTimelineChromeContext();
-  const { previewRef, playerContainerRef, currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  const { currentTime, onPreviewTimeUpdate } = useTimelinePlaybackContext();
+  // The standalone shot preview hosts one player: it is the focused panel, so
+  // its frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
+  useStandalonePreviewPanelFocus();
+  // A standalone preview surface owns its player handles; the editor store no longer
+  // carries one shared preview ref for every mounted player.
+  const previewRef = useRef<PreviewHandle>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
+  // Plan 24 RS1.5 — the standalone shot surface owns its player ref, so it
+  // publishes the timeline seek target itself; the synchroniser runs above it.
+  const store = useTimelineStoreApiSafe();
+  useEffect(() => {
+    if (!store) return;
+    const resolve = () => previewRef.current;
+    store.getState().setFocusedPreviewResolver(resolve);
+    return () => store.getState().setFocusedPreviewResolver(null);
+  }, [previewRef, store]);
   const editorData = useTimelineEditorData();
   const activeConfig = editorData.resolvedConfig ?? config;
   // Resolved config is the visual/rendering model and may omit timeline-level
@@ -309,7 +328,7 @@ function ShotTimelineEditorSurface({
             config={previewConfig}
             previewRevision={previewRevision}
             compact
-            onTimeUpdate={onPreviewTimeUpdate}
+            onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
             playerContainerRef={playerContainerRef}
           />
         </div>

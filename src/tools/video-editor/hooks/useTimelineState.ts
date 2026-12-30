@@ -30,14 +30,16 @@ import { useDragCoordinator } from '@/tools/video-editor/hooks/useDragCoordinato
 import { useEditorPreferences } from '@/tools/video-editor/hooks/useEditorPreferences.ts';
 import { useExternalDrop } from '@/tools/video-editor/hooks/useExternalDrop.ts';
 import { useTimelinePlayback } from '@/tools/video-editor/hooks/useTimelinePlayback.ts';
+import { useStoreWithEqualityFn } from 'zustand/traditional';
 import { useRenderState } from '@/tools/video-editor/hooks/useRenderState.ts';
 import { useTimelineHistory } from '@/tools/video-editor/hooks/useTimelineHistory.ts';
 import { useTimelineQueries } from '@/tools/video-editor/hooks/useTimelineQueries.ts';
 import { useTimelineSave } from '@/tools/video-editor/hooks/useTimelineSave.ts';
-import { withTimelineSaveReadiness } from '@/tools/video-editor/lib/timeline-editability.ts';
+import { withTimelineSaveReadiness, type TimelineEditability } from '@/tools/video-editor/lib/timeline-editability.ts';
 import { useTimelineSelection } from '@/tools/video-editor/hooks/useTimelineSelection.ts';
 import {
   createTimelineStore,
+  resolvePlayablePanelId,
   seedTimelineStoreBeforeRender,
 } from '@/tools/video-editor/hooks/timelineStore.ts';
 import {
@@ -581,21 +583,32 @@ function useTimelineChromeContextValue({
 function useTimelinePlaybackContextValue({
   playback,
 }: {
-  playback: Pick<TimelinePlaybackHook, 'currentTime' | 'previewRef' | 'playerContainerRef' | 'onPreviewTimeUpdate' | 'formatTime'>;
+  playback: Pick<TimelinePlaybackHook, 'currentTime' | 'focusedPanelId' | 'onPreviewTimeUpdate' | 'formatTime'>;
 }): TimelinePlaybackContextValue {
   return useMemo<TimelinePlaybackContextValue>(() => ({
     currentTime: playback.currentTime,
-    previewRef: playback.previewRef,
-    playerContainerRef: playback.playerContainerRef,
+    focusedPanelId: playback.focusedPanelId,
     onPreviewTimeUpdate: playback.onPreviewTimeUpdate,
     formatTime: playback.formatTime,
   }), [
     playback.currentTime,
     playback.formatTime,
+    playback.focusedPanelId,
     playback.onPreviewTimeUpdate,
-    playback.playerContainerRef,
-    playback.previewRef,
   ]);
+}
+
+// Drag and overlay callbacks outlive individual renders. Keep the edit
+// guard in its own scope so they retain only this policy and save handler,
+// never the other handlers from a previous timeline.
+function useGuardedEdit(
+  applyEdit: ReturnType<typeof useTimelineSave>['applyEdit'],
+  editability: TimelineEditability,
+) {
+  return useCallback<typeof applyEdit>((mutation, options) => {
+    if (editability.checkTimeline?.().allowed === false) return;
+    applyEdit(mutation, options);
+  }, [applyEdit, editability]);
 }
 
 export function useTimelineState(services: TimelineHostServiceHooks, initialTimelineData?: TimelineData): UseTimelineStateResult {
@@ -616,7 +629,21 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
   // Non-null alias: closures below (effects, memo bodies) lose the narrowing
   // that the lazy-init guard above establishes on `storeRef.current`.
   const store = storeRef.current;
-  const playback = useTimelinePlayback();
+  // Plan 24 `RS1.5` — the seek target is resolved at call time from the App-local
+  // store, which the mounted surface populates. Capturing a ref here (above the
+  // shell-owned registry) would freeze the empty placeholder.
+  const resolvePreviewHandle = useCallback(
+    () => store.getState().focusedPreviewResolver?.() ?? null,
+    [store],
+  );
+  // Plan 24 `RS1.7` — the store owns focus; read it reactively here (this hook
+  // runs above the `TimelineStoreProvider`, so a context read would see nothing).
+  const focusedPanelId = useStoreWithEqualityFn(store, (state) => state.focusedPanelId);
+  // Plan 24 `R1.13` — the synchroniser and the transport address the playable
+  // target (demonstrated focus, else the shell's declared panel), while agent
+  // context keeps reading demonstrated focus alone.
+  const targetPanelId = useStoreWithEqualityFn(store, resolvePlayablePanelId);
+  const playback = useTimelinePlayback({ resolvePreviewHandle, focusedPanelId, targetPanelId });
   const preferences = useEditorPreferences(runtime.timelineId, viewportWidth, { persist: isDataProviderPersistenceEnabled(runtime.provider) });
   const resolveAssetUrl = useCallback(async (file: string) => {
     if (runtime.assetResolver) {
@@ -753,10 +780,7 @@ export function useTimelineState(services: TimelineHostServiceHooks, initialTime
     pendingOpsRef,
     isLoading,
   } = save;
-  const applyEdit = useCallback<typeof applySaveEdit>((mutation, options) => {
-    if (timelineEditability.checkTimeline?.().allowed === false) return;
-    applySaveEdit(mutation, options);
-  }, [applySaveEdit, timelineEditability]);
+  const applyEdit = useGuardedEdit(applySaveEdit, timelineEditability);
   const {
     compositionSize,
     trackScaleMap,

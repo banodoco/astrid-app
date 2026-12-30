@@ -5,6 +5,36 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { branch, fixture, inventory, put } from './release-fixture.mjs';
 
+test('status shows selected pack pins and roots even if the cached manifest is stale', (t) => {
+  const f = fixture(t);
+  const pin = { repo: 'https://github.com/banodoco/poms_packs', commit: 'a'.repeat(40),
+    digest_rule: 'pack-tree-v1', digest: 'c'.repeat(64) };
+  put(path.join(f.root, 'state/install-manifest.json'), JSON.stringify({
+    ...f.manifest, packs: { h3_nkd_steering: pin },
+  }));
+  put(path.join(f.root, 'program/versions/fixture-version/manifest.json'), JSON.stringify({
+    ...f.manifest, packs: { steerable_motion: pin, nkd: { ...pin, digest: 'd'.repeat(64) } },
+    requested_packs: ['steerable_motion'],
+  }));
+  const before = inventory(f.root);
+  const r = f.run('status');
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /steerable_motion \(root\).*a{40}.*c{64}/);
+  assert.match(r.output, /nkd \(add-on\).*a{40}.*d{64}/);
+  assert.doesNotMatch(r.output, /h3_nkd_steering/);
+  assert.deepEqual(inventory(f.root), before);
+  assert.deepEqual(f.events(), []);
+});
+
+test('status never reports a prepared manifest as installed after a failed first install', (t) => {
+  const f = fixture(t, { installed: false, realm: false });
+  put(path.join(f.root, 'state/install-manifest.json'), JSON.stringify(f.manifest));
+  const r = f.run('status');
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /No installed version is selected/);
+  assert.doesNotMatch(r.output, /Selected Agent|Agent lock|Selected manifest pins/);
+});
+
 for (const [name, options, busy] of [
   ['stored door overrides stale saved port', { savedPorts: '2400,17500,17501' }, []],
   ['stored door survives missing ports file', { savedPorts: null }, []],

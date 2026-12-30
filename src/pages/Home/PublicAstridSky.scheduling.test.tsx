@@ -7,12 +7,16 @@ import { createPublicAstridSkySession } from './publicAstridSkySession';
 
 let frames: Map<number, FrameRequestCallback>;
 let sequence: number;
+let frameTime: number;
 const contexts = new Map<HTMLCanvasElement, { createImageData: ReturnType<typeof vi.fn>; putImageData: ReturnType<typeof vi.fn> }>();
 
 function paint() {
   const pending = [...frames.values()];
   frames.clear();
-  act(() => pending.forEach((callback) => callback(performance.now())));
+  // A paint advances the parallax clock even when the test holds timers still.
+  // Every callback on one frame receives the same timestamp, as in a browser.
+  frameTime = Math.max(frameTime + 1000 / 60, performance.now());
+  act(() => pending.forEach((callback) => callback(frameTime)));
 }
 function settle() {
   for (let count = 0; frames.size && count < 250; count += 1) paint();
@@ -39,6 +43,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   frames = new Map();
   sequence = 0;
+  frameTime = performance.now();
   contexts.clear();
   vi.stubGlobal('innerWidth', 100);
   vi.stubGlobal('innerHeight', 60);
@@ -61,6 +66,29 @@ afterEach(() => {
 });
 
 describe('active sky scheduling', () => {
+  it('only registers resting text after scrolling stops and cancels pending work on departure', () => {
+    const owner = session();
+    const geometry = root();
+    const register = vi.spyOn(owner, 'registerGeometryRoot');
+    const view = render(<PublicAstridSky session={owner} geometryRoot={geometry} quietBehind=".reading" quietAfterScroll />);
+    for (let i = 0; i < 10; i++) {
+      act(() => {
+        vi.advanceTimersByTime(60);
+        window.dispatchEvent(new Event('scroll'));
+      });
+    }
+    expect(register).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(180));
+    settle();
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(owner.getGeometrySnapshot().root).toBe(geometry.current);
+    act(() => window.dispatchEvent(new Event('scroll')));
+    expect(owner.getGeometrySnapshot().root).toBeNull();
+    view.unmount();
+    vi.advanceTimersByTime(300);
+    expect(register).toHaveBeenCalledTimes(1);
+    owner.destroy();
+  });
   it('coalesces raster bursts and makes parallax-only updates without any raster writes or allocations', () => {
     const owner = session();
     const geometry = root();

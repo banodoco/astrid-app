@@ -25,6 +25,7 @@ export type ProjectElementComponent = ComponentType<AstridElementComponentProps>
 
 const KINDS = new Set(['effect', 'animation', 'transition']);
 const SUPPORT = new Set(['supported', 'blocked', 'unknown']);
+const PREVIEW_SUPPORT = new Set([...SUPPORT, 'rendered']);
 const RENDERABILITY_KEYS = ['preview', 'browserExport', 'workerExport'] as const;
 /** Bare specifiers the admitted bundles leave external; the document's pinned import map must bind each one. */
 const HOST_SPECIFIERS = ['react', 'react/jsx-runtime', 'remotion'] as const;
@@ -40,7 +41,7 @@ const validDescriptor = (descriptor: Record<string, unknown>, ref: Record<string
     && record(descriptor.defaults) && record(renderability) && Object.keys(renderability).length === RENDERABILITY_KEYS.length
     && RENDERABILITY_KEYS.every(key => {
       const status = renderability[key];
-      return text(status) && SUPPORT.has(status);
+      return text(status) && (key === 'preview' ? PREVIEW_SUPPORT : SUPPORT).has(status);
     });
 };
 const validAuthoring = (authoring: Record<string, unknown>) => allText(authoring, ['packRoot', 'descriptorPath', 'componentPath', 'status']);

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useInRouterContext } from 'react-router-dom';
-import { EditorRuntimeProvider } from '@/tools/video-editor/contexts/EditorRuntimeProvider.tsx';
+import { EditorRuntimeRoot } from '@/tools/video-editor/contexts/EditorRuntimeRoot.tsx';
 import { PublicPreviewMediaFailureProvider } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 import { createVideoEditorEffectCatalog } from '@/tools/video-editor/lib/effect-catalog.ts';
 import { createVideoEditorSequenceComponentCatalog } from '@/tools/video-editor/lib/sequence-component-catalog.ts';
@@ -24,6 +24,19 @@ function createPublicQueryClient(): QueryClient {
   return new QueryClient({defaultOptions: {queries: {retry: false}}});
 }
 
+// Some WebCodecs implementations emit the string "unspecified" for untagged
+// H.264 frames. The bundled media decoder rejects that value after startup,
+// too late for its own native fallback. Probe the enum, not the user agent.
+function needsNativeVideoPreview(): boolean {
+  if (typeof VideoColorSpace === 'undefined') return false;
+  const unspecified = 'unspecified' as VideoColorPrimaries;
+  try {
+    return new VideoColorSpace({primaries: unspecified}).primaries === unspecified;
+  } catch {
+    return false;
+  }
+}
+
 /** One runtime parent for public preview, timeline, and inspector. */
 export function PublicAstridEditorProvider({
   children,
@@ -35,9 +48,10 @@ export function PublicAstridEditorProvider({
   previewFailureEnabled?: boolean;
 }) {
   const [queryClient] = useState(createPublicQueryClient);
+  const [preferNativeVideo] = useState(needsNativeVideoPreview);
   const hasRouter = useInRouterContext();
   const editor = (
-    <EditorRuntimeProvider
+    <EditorRuntimeRoot
       astridElementHost={PUBLIC_ASTRID_ELEMENT_HOST}
       dataProvider={example.dataProvider}
       timelineServices={PUBLIC_TIMELINE_SERVICE_HOOKS}
@@ -53,13 +67,13 @@ export function PublicAstridEditorProvider({
       timelineOverlaysEnabled={false}
     >
       {children}
-    </EditorRuntimeProvider>
+    </EditorRuntimeRoot>
   );
 
   return (
     <PublicAstridExampleProvider example={example}>
       <QueryClientProvider client={queryClient}>
-        <PublicPreviewMediaFailureProvider enabled={previewFailureEnabled}>
+        <PublicPreviewMediaFailureProvider enabled={previewFailureEnabled} preferNativeVideo={preferNativeVideo}>
           {hasRouter ? editor : <MemoryRouter initialEntries={['/']}>{editor}</MemoryRouter>}
         </PublicPreviewMediaFailureProvider>
       </QueryClientProvider>

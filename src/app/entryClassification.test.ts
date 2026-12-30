@@ -43,9 +43,9 @@ describe('browser entry classification', () => {
     expect(shell).toContain('EditorChunkBoundary');
     expect(shell).toContain('Loading the shared editor, preview and timeline');
     expect(mountedEditor).toContain("import { PublicAstridEditorProvider } from './PublicAstridEditorProvider.tsx'");
-    expect(mountedEditor).toContain('<PublicAstridPreview transportOutlet={transportOutlet} />');
+    expect(mountedEditor).toContain('<PublicAstridPreview transportOutlet={transportOutlet} previewRef={previewRef} playerContainerRef={playerContainerRef} />');
     expect(mountedEditor).toContain('<PublicAstridInspector active={active} onReady={markInspectorReady} />');
-    expect(mountedEditor).toContain('<PublicAstridTimeline active={active} onReady={markTimelineReady} />');
+    expect(mountedEditor).toContain('<PublicAstridTimeline active={active} onReady={markTimelineReady} rowHeight={timelineRowHeight} />');
     expect(editorParts).toContain('<RemotionPreview');
     expect(editorParts).toContain('<TimelineEditorCoreBody');
     expect(editorParts).toContain('<LazyPropertiesPanelBody hostObservations');

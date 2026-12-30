@@ -97,11 +97,21 @@ describe('formatTime centisecond timecodes', () => {
     expect(formatTime(0, CENTISECOND_TIME_OPTIONS)).toBe('0:00.00');
     expect(formatTime(5, CENTISECOND_TIME_OPTIONS)).toBe('0:05.00');
     expect(formatTime(65.5, CENTISECOND_TIME_OPTIONS)).toBe('1:05.50');
-    expect(formatTime(1.239, CENTISECOND_TIME_OPTIONS)).toBe('0:01.23');
+    expect(formatTime(1.239, CENTISECOND_TIME_OPTIONS)).toBe('0:01.24');
   });
 
   it('pads the invalid-input zero to the requested digit count', () => {
     expect(formatTime(NaN, CENTISECOND_TIME_OPTIONS)).toBe('0:00.00');
+  });
+
+  it('rounds to the nearest centisecond instead of truncating', () => {
+    expect(formatTime(196.566667, CENTISECOND_TIME_OPTIONS)).toBe('3:16.57');
+    expect(formatTime(7.6, CENTISECOND_TIME_OPTIONS)).toBe('0:07.60');
+    expect(formatTime(0, CENTISECOND_TIME_OPTIONS)).toBe('0:00.00');
+  });
+
+  it('rolls over to the next minute when rounding crosses a minute boundary', () => {
+    expect(formatTime(59.996, CENTISECOND_TIME_OPTIONS)).toBe('1:00.00');
   });
 });
 

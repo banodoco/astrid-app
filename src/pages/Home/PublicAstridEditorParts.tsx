@@ -1,17 +1,20 @@
-import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
-import { RemotionPreview } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
+import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { RemotionPreview, type PreviewHandle } from '@/tools/video-editor/components/PreviewPanel/RemotionPreview.tsx';
 import { TimelineEditorCoreBody } from '@/tools/video-editor/components/TimelineEditor/TimelineEditorCoreBody.tsx';
 import { PUBLIC_TIMELINE_OBSERVATIONS } from '@/tools/video-editor/runtime/editorHostObservations.ts';
 import { useRequiredEffectCatalog } from '@/tools/video-editor/runtime/catalogContexts.tsx';
-import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useTimelineEditorData, useTimelineOpsSelector, useTimelinePlaybackContext, useTimelineStoreApiSafe } from '@/tools/video-editor/hooks/timelineStore.ts';
+import { useStandalonePreviewPanelFocus } from '@/tools/video-editor/hooks/useStandalonePreviewPanelFocus.ts';
+import { PANEL_PREVIEW_MAIN } from '@/tools/video-editor/runtime/panelSlotRegistry.ts';
 import { usePublicAstridExample } from './publicAstridExample.tsx';
 
 function usePublicAstridTimelineObservations() {
-  const {silentVideoWaveformAssetHashes} = usePublicAstridExample();
+  const {silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes} = usePublicAstridExample();
   return useMemo(() => Object.freeze({
     ...PUBLIC_TIMELINE_OBSERVATIONS,
     silentVideoWaveformAssetHashes,
-  }), [silentVideoWaveformAssetHashes]);
+    precomputedAudioWaveformAssetHashes,
+  }), [silentVideoWaveformAssetHashes, precomputedAudioWaveformAssetHashes]);
 }
 
 const LazyPropertiesPanelBody = lazy(async () => {
@@ -57,18 +60,45 @@ class InspectorChunkBoundary extends Component<{children: ReactNode; active: boo
  * Mount these siblings under one PublicAstridEditorProvider. The heavy parts are memoised: they read their
  * data from context, so switching App/Agent (which re-renders the mounted editor) doesn't re-render them.
  */
-export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet}: {transportOutlet: HTMLElement | null}) {
+export const PublicAstridPreview = memo(function PublicAstridPreview({transportOutlet, previewRef, playerContainerRef}: {
+  transportOutlet: HTMLElement | null;
+  // The standalone public surface owns its player handles; the mount point creates them
+  // once and shares them with the playback coordinator.
+  previewRef: RefObject<PreviewHandle>;
+  playerContainerRef: RefObject<HTMLDivElement>;
+}) {
   const example = usePublicAstridExample();
   const {resolvedConfig} = useTimelineEditorData();
-  const {currentTime, previewRef, playerContainerRef, onPreviewTimeUpdate} = useTimelinePlaybackContext();
-  if (!resolvedConfig) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
+  const {currentTime, onPreviewTimeUpdate} = useTimelinePlaybackContext();
+  // The staged homepage editor hosts one player: it is the focused panel, so its
+  // frames drive the shared timeline playhead and timecode (Plan 24 RS1.7).
+  useStandalonePreviewPanelFocus();
+  // Keep the paused player on its last hero frame while the same editor
+  // adopts the illustrated edits. The waveform needs no audio request.
+  const hero = useRef(resolvedConfig);
+  const hasSeparateSoundtrack = resolvedConfig?.clips.some((clip) => {
+    const hash = clip.asset && example.precomputedAudioWaveformAssetHashes?.[clip.asset];
+    return hash && clip.assetEntry?.content_sha256 === hash;
+  });
+  useLayoutEffect(() => {
+    if (resolvedConfig && !hasSeparateSoundtrack) hero.current = resolvedConfig;
+  }, [resolvedConfig, hasSeparateSoundtrack]);
+  const playback = hasSeparateSoundtrack ? hero.current : resolvedConfig;
+  if (!playback) return <div aria-label={`Loading ${example.metadata.title} preview`} />;
+  // A silent film should play even on a device with no audio output. Only
+  // opt in when every clip still matches the example's verified files.
+  const silentPreview = playback.clips.length > 0 && playback.clips.every((clip) => {
+    const hash = clip.asset && example.silentVideoWaveformAssetHashes[clip.asset];
+    return hash && clip.assetEntry?.type?.startsWith('video/') && clip.assetEntry.content_sha256 === hash;
+  });
   return (
     <RemotionPreview
       ref={previewRef}
-      config={resolvedConfig}
+      config={playback}
+      silentPreview={silentPreview}
       initialTime={currentTime}
       currentTime={currentTime}
-      onTimeUpdate={onPreviewTimeUpdate}
+      onTimeUpdate={(time) => onPreviewTimeUpdate(PANEL_PREVIEW_MAIN, time)}
       playerContainerRef={playerContainerRef}
       transportOutlet={transportOutlet}
       touchChrome
@@ -78,14 +108,17 @@ export const PublicAstridPreview = memo(function PublicAstridPreview({transportO
   );
 });
 
-export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady}: {active: boolean; onReady: () => void}) {
+export const PublicAstridTimeline = memo(function PublicAstridTimeline({active, onReady, rowHeight}: {
+  active: boolean;
+  onReady: () => void;
+  rowHeight: number;
+}) {
   const hostObservations = usePublicAstridTimelineObservations();
   useEffect(() => {
     if (active) onReady();
   }, [active, onReady]);
-  // Public preview targets are touch sized; other app timelines retain the
-  // shared editor's existing 36px geometry.
-  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={52} />;
+  // Use real, taller rows for the close-up so the labels retain their proportions.
+  return <TimelineEditorCoreBody hostObservations={hostObservations} rowHeight={rowHeight} />;
 });
 
 /** Start with the first real asset selected so the App view opens on useful inspector data. */
@@ -105,8 +138,20 @@ export function PublicAstridInitialSelection() {
 }
 
 /** The preview stays live across App/Agent; only an inactive page lifecycle pauses it. */
-export function PublicAstridPlaybackCoordinator({active = true}: {audience: 'app' | 'agent'; active?: boolean}) {
-  const {previewRef} = useTimelinePlaybackContext();
+export function PublicAstridPlaybackCoordinator({active = true, previewRef}: {
+  audience: 'app' | 'agent';
+  active?: boolean;
+  previewRef: RefObject<PreviewHandle>;
+}) {
+  // Plan 24 RS1.5 — the public surface owns its player ref, so it publishes the
+  // timeline seek target itself; the synchroniser runs above this ref.
+  const store = useTimelineStoreApiSafe();
+  useEffect(() => {
+    if (!store) return;
+    const resolve = () => previewRef.current;
+    store.getState().setFocusedPreviewResolver(resolve);
+    return () => store.getState().setFocusedPreviewResolver(null);
+  }, [previewRef, store]);
   useLayoutEffect(() => {
     if (!active) previewRef.current?.pause();
   }, [active, previewRef]);

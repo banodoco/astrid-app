@@ -24,9 +24,11 @@ import { PreviewTransport } from './PreviewTransport.tsx';
 import {DemoPreviewCaptureContext} from './demoCaptureContext.ts';
 import {getClipTimelineDuration} from '@/tools/video-editor/lib/config-utils.ts';
 import { PREVIEW_FULLSCREEN_ATTRIBUTE, usePreviewFullscreen } from './usePreviewFullscreen.ts';
+import { usePausedSeekHold } from './usePausedSeekHold.ts';
 import {
   getPreviewPlaybackPreferences,
   setPreviewPlaybackPreferences,
+  STANDALONE_PREVIEW_PANEL_ID,
   togglePreviewMuted,
   usePreviewPlaybackPreferences,
 } from './previewPlaybackPreferences.ts';
@@ -38,6 +40,14 @@ export interface PreviewHandle {
   togglePlayPause: () => void;
   /** Fills the screen with the picture and its own controls, or returns it to the editor. */
   toggleFullscreen: () => void;
+  /**
+   * This player's own position, in seconds (Plan 24 `R1.17`). A whole-player
+   * command relative to where the artist actually is — the arrow-key seeks —
+   * reads this rather than the shared timeline clock: that clock advances only
+   * for the target panel and is throttled, so after a focus change it still
+   * describes the panel the artist left, and a paused player never corrects it.
+   */
+  getCurrentTime: () => number;
   readonly isPlaying: boolean;
 }
 
@@ -53,6 +63,13 @@ const FULLSCREEN_VOLUME_STEP = 0.05;
 // own its media element instead; this keeps source identity and timing local
 // to the clip and avoids a lifetime-fixed shared-pool prop during config swaps.
 const PREVIEW_SHARED_AUDIO_TAGS = 0;
+/**
+ * The floor for a preview that is not mounted through a panel definition (the
+ * standalone shot preview). A panel-mounted preview passes its definition's
+ * declared `constraints.minHeight` instead, so the floor is the component's own
+ * rule rather than one global constant.
+ */
+const STANDALONE_PREVIEW_MIN_HEIGHT_PX = 220;
 const UNKNOWN_PREVIEW_REVISION: PreviewRevision = Object.freeze({ kind: 'unknown' });
 
 /**
@@ -145,11 +162,31 @@ interface RemotionPreviewProps {
   currentTime?: number;
   /** Optional host-owned outlet for transport controls (e.g. public shells). */
   transportOutlet?: HTMLElement | null;
+  /** Skip the audio clock for verified silent examples, without changing viewer preferences. */
+  silentPreview?: boolean;
   /** Provenance of the config that is allowed to reach the Player. */
   previewRevision?: PreviewRevision;
   /** Volume, speed and fullscreen beside the transport (default). A staged shell that
    *  sizes the transport itself leaves them out. */
   playerControls?: boolean;
+  /**
+   * Plan 24 `LW-4` — auto-solo. `false` keeps this player mounted, decoding and
+   * state-holding but silent, so with two live players side by side only the one
+   * the artist is working in is heard. Standalone previews default to audible.
+   */
+  audible?: boolean;
+  /**
+   * Minimum height of the player surface, in CSS pixels. The panel's own
+   * declared adaptation constraints drive it (`RS1.2`); a standalone preview
+   * that belongs to no panel definition keeps the default floor.
+   */
+  /**
+   * Plan 24 `R1.16` — the panel whose volume, mute and speed this player owns. Each live
+   * player keeps its own, so two side-by-side players never share one slider. A player
+   * outside any panel registry keeps the standalone default.
+   */
+  panelId?: string;
+  minHeightPx?: number;
 }
 
 interface PreviewDelivery {
@@ -159,11 +196,15 @@ interface PreviewDelivery {
 }
 
 const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>(function RemotionPreview(
-  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true },
+  { config, previewRevision = UNKNOWN_PREVIEW_REVISION, onTimeUpdate, playerContainerRef, transportOutlet, compact = false, touchChrome = false, initialTime = 0, playerControls = true, silentPreview = false, minHeightPx = STANDALONE_PREVIEW_MIN_HEIGHT_PX, audible = true, panelId = STANDALONE_PREVIEW_PANEL_ID },
   ref,
 ) {
   const runtime = useOptionalVideoEditorRuntime();
   const playerRef = useRef<PlayerRef>(null);
+  // Published to the optional demo capture bridge so the demo controller drives
+  // play/pause/seek through this surface's handle (Plan 24 LW-2 §7). Separate
+  // from the forwarded `ref`, which the panel registry owns.
+  const demoPreviewRef = useRef<PreviewHandle | null>(null);
   const captureSlot=useContext(DemoPreviewCaptureContext);
   const lastFrameEvent=useRef<number|null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -171,6 +212,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
   const activeSeekFrameRef = useRef<number | null>(null);
   const pendingSeekRef = useRef<PendingSeek | null>(null);
   const seekFlushRafRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const seekHoldHostRef = useRef<HTMLDivElement>(null);
+  const { holdForPausedSeek, releaseHold: releaseSeekHold } = usePausedSeekHold(stageRef, seekHoldHostRef);
   const appliedConfigGenerationRef = useRef(0);
   const configIdentityRef = useRef(config);
   const configGenerationRef = useRef(0);
@@ -322,7 +366,10 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       lastFrameEvent.current=event.detail.frame;
       onTimeUpdate(event.detail.frame / metadata.fps);
     };
-    const onPlay = () => setIsPlaying(true);
+    const onPlay = () => {
+      releaseSeekHold();
+      setIsPlaying(true);
+    };
     const onPause = () => setIsPlaying(false);
 
     player.addEventListener('frameupdate', onFrameUpdate);
@@ -334,13 +381,14 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       player.removeEventListener('play', onPlay);
       player.removeEventListener('pause', onPause);
     };
-  }, [markEventsEffect, metadata.fps, onTimeUpdate]);
+  }, [markEventsEffect, metadata.fps, onTimeUpdate, releaseSeekHold]);
 
   // The optional bridge is owned by the demo host; absent provider means the
   // ordinary player, debounce and transport paths are completely unchanged.
   useLayoutEffect(()=>{
     if(!captureSlot)return;
     const capture={
+      previewRef:demoPreviewRef,
       observe(){
         const player=playerRef.current;if(!player)return null;
         return {frame:player.getCurrentFrame(),lastFrameEvent:lastFrameEvent.current,generation:configGenerationRef.current,deliveredGeneration:delivery.generation,
@@ -396,6 +444,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       const wasPlaying = player.isPlaying() && playbackIntentRef.current !== 'paused';
       if (wasPlaying) {
         player.pause();
+      } else if (!player.isPlaying() && frame !== player.getCurrentFrame()) {
+        // Paused: keep the last picture up until the sought frame decodes (#1262).
+        holdForPausedSeek(frame);
       }
       player.seekTo(frame);
       if (wasPlaying && frame < lastFrame && playbackIntentRef.current !== 'paused') {
@@ -416,7 +467,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     };
 
     dispatchSeek({ frame: targetFrame, configGeneration });
-  }, []);
+  }, [holdForPausedSeek]);
 
   useEffect(() => {
     appliedConfigGenerationRef.current = delivery.generation;
@@ -456,8 +507,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 
   const play = useCallback(() => {
     playbackIntentRef.current = 'playing';
+    releaseSeekHold();
     playerRef.current?.play();
-  }, []);
+  }, [releaseSeekHold]);
 
   const pause = useCallback(() => {
     playbackIntentRef.current = 'paused';
@@ -473,23 +525,29 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
 
   // Listening and watching preferences belong to the viewer, not the timeline: they reach only
   // this Player (which scales every clip's own level), never the timeline's levels or an export.
-  const playback = usePreviewPlaybackPreferences();
+  const playback = usePreviewPlaybackPreferences(panelId);
+  // Plan 24 `LW-4` — auto-solo: the viewer's own volume/mute reach only the panel the
+  // artist is working in. A non-focused live player stays silent (muted) while keeping
+  // its decoder, frame and state, so two side-by-side players never both sound.
+  const desiredVolume = audible ? playback.volume : 0;
+  const desiredMuted = silentPreview || !audible || playback.muted;
   const [initialAudio] = useState(() => {
-    const { volume, muted } = getPreviewPlaybackPreferences();
-    return { volume, muted };
+    const { volume, muted } = getPreviewPlaybackPreferences(panelId);
+    return { volume, muted: silentPreview || muted };
   });
-  const appliedAudioRef = useRef(initialAudio);
+  const [initialAudible] = useState(audible);
+  const appliedAudioRef = useRef(initialAudible ? initialAudio : { volume: 0, muted: true });
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
     const applied = appliedAudioRef.current;
-    if (applied.volume !== playback.volume) player.setVolume(playback.volume);
-    if (applied.muted !== playback.muted) {
-      if (playback.muted) player.mute();
+    if (applied.volume !== desiredVolume) player.setVolume(desiredVolume);
+    if (applied.muted !== desiredMuted) {
+      if (desiredMuted) player.mute();
       else player.unmute();
     }
-    appliedAudioRef.current = { volume: playback.volume, muted: playback.muted };
-  }, [playback.muted, playback.volume]);
+    appliedAudioRef.current = { volume: desiredVolume, muted: desiredMuted };
+  }, [desiredMuted, desiredVolume]);
 
   const { mode: fullscreenMode, toggle: toggleFullscreen, exit: exitFullscreen } = usePreviewFullscreen(playerContainerRef);
   const fullscreen = fullscreenMode !== 'off';
@@ -563,9 +621,9 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       const { fps } = metadataRef.current;
       const step = (seconds: number) => seek(Math.max(0, (player?.getCurrentFrame() ?? 0) / fps + seconds));
       const nudgeVolume = (delta: number) => {
-        const { volume, muted } = getPreviewPlaybackPreferences();
+        const { volume, muted } = getPreviewPlaybackPreferences(panelId);
         const next = Math.min(1, Math.max(0, (muted ? 0 : volume) + delta));
-        setPreviewPlaybackPreferences({ volume: next, muted: next === 0 });
+        setPreviewPlaybackPreferences(panelId, { volume: next, muted: next === 0 });
       };
       switch (event.key.length === 1 ? event.key.toLowerCase() : event.key) {
         case 'Escape':
@@ -577,7 +635,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           togglePlayPause();
           break;
         case 'm':
-          togglePreviewMuted();
+          togglePreviewMuted(panelId);
           break;
         case 'ArrowLeft':
           step(-FULLSCREEN_SEEK_SECONDS);
@@ -653,19 +711,27 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
     };
   }, [playerContainerRef]);
 
-  useImperativeHandle(ref, () => ({
-    seek,
-    play,
-    pause,
-    togglePlayPause,
-    toggleFullscreen,
-    get isPlaying() {
-      return playerRef.current?.isPlaying() ?? isPlaying;
-    },
-  }), [isPlaying, pause, play, seek, toggleFullscreen, togglePlayPause]);
+  useImperativeHandle(ref, () => {
+    const handle: PreviewHandle = {
+      seek,
+      play,
+      pause,
+      togglePlayPause,
+      toggleFullscreen,
+      // The player's own frame, not the shared clock: `seek` above reads the
+      // same `metadataRef` fps, so a relative command composes with it exactly.
+      getCurrentTime: () => (playerRef.current?.getCurrentFrame() ?? 0) / metadataRef.current.fps,
+      get isPlaying() {
+        return playerRef.current?.isPlaying() ?? isPlaying;
+      },
+    };
+    demoPreviewRef.current = handle;
+    return handle;
+  }, [isPlaying, pause, play, seek, toggleFullscreen, togglePlayPause]);
 
   const transportControls = (
     <PreviewTransport
+      panelId={panelId}
       playerRef={playerRef}
       fps={metadata.fps}
       durationInFrames={metadata.durationInFrames}
@@ -691,16 +757,16 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
       // Focusable so fullscreen can take the keyboard; never a tab stop.
       tabIndex={-1}
       // The phone sizes its preview to the film, which can be shorter than the
-      // desktop floor; there the floor would push the transport out of view.
+      // declared floor; a window-fullscreen preview covers the viewport itself.
+      // Every other case honours the panel definition's own minimum height.
       className={cn(
         'group/preview relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-transparent outline-none',
-        compact && touchChrome ? 'min-h-0' : 'min-h-[220px]',
         fullscreen && 'rounded-none bg-[var(--video-editor-stage-bg)]',
         // Where the browser cannot fullscreen an element (iPhone), the picture covers the window.
-        fullscreenMode === 'window' && 'fixed inset-0 z-[100017] h-[100dvh] min-h-0 w-screen',
+        fullscreenMode === 'window' && 'fixed inset-0 z-[100017] h-[100dvh] w-screen',
         chromeIdle && 'cursor-none',
       )}
-      style={VIDEO_EDITOR_THEME_VARS}
+      style={{ ...VIDEO_EDITOR_THEME_VARS, minHeight: fullscreenMode === 'window' || (compact && touchChrome) ? 0 : minHeightPx }}
       onPointerMove={fullscreen ? (event) => { if (event.pointerType === 'mouse') wakeChrome(); } : undefined}
       {...(fullscreen ? { [PREVIEW_FULLSCREEN_ATTRIBUTE]: fullscreenMode } : {})}
       // The delivered revision: the committed id, or the unavailable target's id. Inspection only; no visual change.
@@ -733,7 +799,7 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           {previewUnavailableLabel(unavailableTarget)}
         </div>
       )}
-      <div className="h-full w-full">
+      <div ref={stageRef} className="h-full w-full">
         <Player
           ref={playerRef}
           component={PreviewComposition}
@@ -755,11 +821,12 @@ const RemotionPreviewComponent = forwardRef<PreviewHandle, RemotionPreviewProps>
           bufferStateDelayInMilliseconds={1000}
           renderLoading={() => <PreviewLoadingPlaceholder />}
           style={{ width: '100%', height: '100%' }}
-          initialVolume={initialAudio.volume}
-          initiallyMuted={initialAudio.muted}
+          initialVolume={initialAudible ? initialAudio.volume : 0}
+          initiallyMuted={initialAudible ? initialAudio.muted : true}
           playbackRate={playback.rate}
         />
       </div>
+      <div ref={seekHoldHostRef} aria-hidden className="pointer-events-none absolute inset-0" data-preview-seek-hold-host />
       {fullscreen && (
         <div
           aria-hidden

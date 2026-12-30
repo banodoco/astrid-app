@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
 import { ExtensionManager } from '@/tools/video-editor/components/ExtensionManager';
 import { defaultPreferences, type EditorPreferences } from '../../hooks/useEditorPreferences';
-import { VideoEditorRightPanelDock } from './VideoEditorRightPanelDock';
+import { VideoEditorRightPanelDock, type VideoEditorRightPanelTab } from './VideoEditorRightPanelDock';
 import { VideoEditorPanelDisplayControl } from './VideoEditorPanelDisplayControl';
+import { PanelRegistryProvider } from '@/tools/video-editor/runtime/PanelRegistryProvider';
+import { PANEL_PREVIEW_MAIN, createPanelSlotRegistry, type PanelSlotRegistryApi } from '@/tools/video-editor/runtime/panelSlotRegistry';
 const state = vi.hoisted(() => ({ panels: [] as Array<{extensionId:string;id:string;label:string}>, timelineData: {} as object | null, preferences: {} as EditorPreferences, selection: {} as {selectedClipIds?:Set<string>;selectedTrackId?:string|null;inspectorTarget?:{kind:string}|null}, update: (_next: EditorPreferences | ((current: EditorPreferences) => EditorPreferences)) => {}, inventory: null as null | Array<{extensionId:string; packageSource:string; packageState:string; packageMetadata?:{label:string}}>, extensions: [] as Array<{manifest:{id:string;label?:string;description?:string;contributions?:Array<Record<string,unknown>>}}>, commandRegistry: { executeCommand: vi.fn(async (_commandId: string) => {}) } as { executeCommand: (commandId: string) => Promise<unknown> } | null, toggle: vi.fn(async () => {}), refresh: vi.fn() }));
 const panelKey = 'haus.astrid.transcript-lane:transcript-lane-panel';
 vi.mock('./PropertiesPanel', () => ({ PropertiesPanel: () => <div>Inspector content</div> }));
@@ -37,6 +39,18 @@ function SharedManagerHarness() {
       <DialogContent><DialogHeader><DialogTitle>Extensions</DialogTitle></DialogHeader><ExtensionManager /></DialogContent>
     </Dialog>
   </>;
+}
+function DockVisibilityHarness({ registry, video }: {
+  registry: PanelSlotRegistryApi;
+  video?: { content: ReactNode; activeTab: VideoEditorRightPanelTab; onTabChange: (tab: VideoEditorRightPanelTab) => void; panelId?: string };
+}) {
+  return (
+    <PanelRegistryProvider registry={registry}>
+      <div data-video-editor-instance="test">
+        <VideoEditorRightPanelDock leftPanelPresent={false} compactDock video={video} />
+      </div>
+    </PanelRegistryProvider>
+  );
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -455,4 +469,31 @@ it('shows the Compact layout while the editor tour runs, without writing it to t
   expect(state.preferences.rightPanelLayoutSlotsByPanelId['host:properties']).toBe('dock');
   act(() => exitEditorTour());
   expect(region).toHaveAttribute('data-layout', 'dock');
+});
+it('releases only the hide the dock itself set, and never reveals a separately hidden panel', () => {
+  const registry = createPanelSlotRegistry();
+  registry.register(PANEL_PREVIEW_MAIN);
+  registry.register('preview:side');
+  // Hidden by someone other than the dock, so the dock owns no release for it.
+  registry.hide('preview:side');
+  state.preferences = { ...defaultPreferences, selectedRightPanelId: null, rightPanelTab: 'inspector' };
+  state.selection = { selectedClipIds: new Set(), selectedTrackId: null, inspectorTarget: null };
+  const video = { content: <span>player</span>, activeTab: 'inspector' as VideoEditorRightPanelTab, onTabChange: () => {}, panelId: PANEL_PREVIEW_MAIN };
+  const view = render(<DockVisibilityHarness registry={registry} video={video} />);
+  // The dock's non-Video tab owns the hide it set.
+  expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
+
+  // Sliding to the Video tab releases the dock's own hide.
+  view.rerender(<DockVisibilityHarness registry={registry} video={{ ...video, activeTab: 'video' }} />);
+  expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+
+  // Condensed Inspector → desktop supplies no video panel at all: the hide the
+  // dock set on the previous branch is released, the dock's Video tab re-hides it.
+  view.rerender(<DockVisibilityHarness registry={registry} video={video} />);
+  expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(true);
+  view.rerender(<DockVisibilityHarness registry={registry} />);
+  expect(registry.isHidden(PANEL_PREVIEW_MAIN)).toBe(false);
+
+  // The panel hidden by someone else is never revealed by the dock's release.
+  expect(registry.isHidden('preview:side')).toBe(true);
 });

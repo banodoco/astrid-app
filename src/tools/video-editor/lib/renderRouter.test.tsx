@@ -1289,26 +1289,29 @@ describe('Sprint 8 enqueueAstridRuntimeRenderTimeline', () => {
     });
   });
 
-  it('selects the existing Three.js route for saved scenes with ordinary audio', async () => {
+  it('leaves renderer selection to the host for saved scenes with ordinary audio', async () => {
     const fetchImpl = canonicalRenderFetch();
     vi.stubGlobal('fetch', fetchImpl);
     const scenePayload = { ...payload, timeline: { tracks: [{ id: 'v', kind: 'visual' }, { id: 'a', kind: 'audio' }], clips: [{ clipType: 'haus.astrid.liveScene', track: 'v' }, { clipType: 'media', track: 'a' }] } };
     const result = await enqueueAstridRuntimeRenderTimeline(scenePayload, { client: new AstridLocalClient({ projectSlug: 'p', baseUrl: 'http://bridge.fake' }) });
     expect(result.status).toBe('queued');
     const body = JSON.parse((fetchImpl.mock.calls[1][1] as RequestInit).body as string);
-    expect(body.spec.params).toMatchObject({ selector: 'rendering.threejs', timeline_ref: 't' });
+    expect(body.spec.params).toMatchObject({ timeline_ref: 't' });
+    expect(body.spec.params).not.toHaveProperty('selector');
     expect(body.spec.params).not.toHaveProperty('expected_version');
     expect(body.input_object_ids).toEqual([]);
     vi.unstubAllGlobals();
   });
 
-  it('rejects unsupported mixed scene clips before task admission', async () => {
+  it('admits mixed scene clips for host renderer selection', async () => {
     const fetchImpl = canonicalRenderFetch();
     vi.stubGlobal('fetch', fetchImpl);
     const result = await enqueueAstridRuntimeRenderTimeline({ ...payload, timeline: { clips: [{ clipType: 'haus.astrid.liveScene' }, { clipType: 'media' }] } }, { client: new AstridLocalClient({ projectSlug: 'p', baseUrl: 'http://bridge.fake' }) });
-    expect(result.status).toBe('error');
-    expect(result.message).toContain('mixed or unsupported');
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe('queued');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const body = JSON.parse((fetchImpl.mock.calls[1][1] as RequestInit).body as string);
+    expect(body.spec.params).toMatchObject({ timeline_ref: 't' });
+    expect(body.spec.params).not.toHaveProperty('selector');
     vi.unstubAllGlobals();
   });
 

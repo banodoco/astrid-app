@@ -6,16 +6,36 @@ import { PUBLIC_ASTRID_ELEMENT_HOST } from './astrid-public-host.tsx';
 import { PUBLIC_TIMELINE_SERVICE_HOOKS } from '@/tools/video-editor/runtime/timelineHostServiceHooks.ts';
 import { PUBLIC_LIGHT_STUDY_PROVIDER, PUBLIC_LIGHT_TIMELINE_ID, PublicLightStudyWriteError } from './astrid-light-study.ts';
 import { LIGHT_STUDY_PUBLIC_EXAMPLE } from './content/light-study-v1/public-example.ts';
+import { useOptionalPreviewMediaFailure } from '@/tools/video-editor/compositions/PreviewMediaFailureContext.tsx';
 
 const runtimeProviderSpy = vi.fn();
-vi.mock('@/tools/video-editor/contexts/EditorRuntimeProvider.tsx', () => ({
-  EditorRuntimeProvider: ({children, ...props}: {children: React.ReactNode}) => {
+vi.mock('@/tools/video-editor/contexts/EditorRuntimeRoot.tsx', () => ({
+  EditorRuntimeRoot: ({children, ...props}: {children: React.ReactNode}) => {
     runtimeProviderSpy(props);
     return <>{children}</>;
   },
 }));
 
 describe('public Light study runtime boundary', () => {
+  it.each([true, false])('prefers native video only if the browser reports unspecified primaries (%s)', (accepts) => {
+    vi.stubGlobal('VideoColorSpace', class {
+      constructor(readonly init: VideoColorSpaceInit) {
+        if (!accepts) throw new TypeError('Unsupported primaries');
+      }
+      get primaries() { return this.init.primaries; }
+    });
+    function Probe() {
+      const policy = useOptionalPreviewMediaFailure();
+      return <span>{policy?.preferNativeVideo ? 'native' : 'decoder'}</span>;
+    }
+    try {
+      render(<PublicAstridEditorProvider example={LIGHT_STUDY_PUBLIC_EXAMPLE}><Probe /></PublicAstridEditorProvider>);
+      expect(screen.getByText(accepts ? 'native' : 'decoder')).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('provides fresh document snapshots and rejects writes', async () => {
     const first = await PUBLIC_LIGHT_STUDY_PROVIDER.loadTimeline(PUBLIC_LIGHT_TIMELINE_ID);
     expect(first.configVersion).toBe(1);

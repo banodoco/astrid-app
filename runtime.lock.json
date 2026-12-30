@@ -6,15 +6,15 @@
     },
     "src/integrations/runtime/fixtures/responses/events_page_1_200.json": {
       "from": "conformance/responses/events_page_1_200.json",
-      "sha256": "sha256:235b4de800c6a234d537c2607682f0ba9a03331af76c664e4bbf890acba285fb"
+      "sha256": "sha256:b1203ddba6d798ad6afb904ca5311120ec81bfea5237da6f89259fa6beb2b12c"
     },
     "src/integrations/runtime/fixtures/responses/events_page_2_200.json": {
       "from": "conformance/responses/events_page_2_200.json",
-      "sha256": "sha256:d5bffdc93e9939779c92a18c047e70df21711f12e16c345f43f3cbdec5b27eb2"
+      "sha256": "sha256:616383de6084cd1aa6f938cc6b6ec6409b5f619c679a7ca947437b0f1eb0d8c5"
     },
     "src/integrations/runtime/fixtures/responses/invalid_cursor_400.json": {
       "from": "conformance/responses/invalid_cursor_400.json",
-      "sha256": "sha256:16a1db399e06b8d059472f567a091b4bd579d13d8885595376f61835646bfbff"
+      "sha256": "sha256:2d7162a9d6beb8b5e85675bda4644d4c15df3ec8145aa7381d4d92c5d920608d"
     },
     "src/integrations/runtime/fixtures/responses/managed_outputs_200.json": {
       "from": "conformance/responses/managed_outputs_200.json",
@@ -42,11 +42,11 @@
     },
     "src/integrations/runtime/generated-contract-metadata.ts": {
       "from": "packages/typescript/src/contract-metadata.ts",
-      "sha256": "sha256:acd39ed4c52506d24b23a0b952a15ad02e58b6853483c335bb83424dc21f0485"
+      "sha256": "sha256:dd479167e697e29809453a4b306b4c4796db72df3e4bc15f0b4f46216a63766f"
     },
     "src/integrations/runtime/generated.ts": {
       "from": "packages/typescript/src/generated.ts",
-      "sha256": "sha256:c5a004bf2907628be6cb13d3b4a9883e897f60aa199ce27babdccd41f93afef5"
+      "sha256": "sha256:4ebb1a61669be42ce202d52dc38f773f6db0813a602a58d72252455a92753f86"
     },
     "src/integrations/runtime/timeline-commit-types.ts": {
       "from": "packages/typescript/src/timeline-commit-types.ts",
@@ -54,11 +54,11 @@
     },
     "vendor/timeline-schema/python/banodoco_timeline_schema/timeline.schema.json": {
       "from": "contract/schemas/timeline-config.schema.json",
-      "sha256": "sha256:599f6fc2ff76a3385f99427f5861a81f3eb1b5c4232a5017fc143f0a154741cf"
+      "sha256": "sha256:c943442bffee6a6926fe3996b7a025632637345e1e319910e26009af6e11f4c3"
     }
   },
   "manifest": "contract/artifacts.json",
   "producer": "astrid-runtime",
-  "producer_version": "sha256:7ecaafc397b8c86026df9f1e8d6f6adfcee4dbb5978cd750e3385d07f0091f74",
-  "source_commit": "759fa41ed83e8004abd610966379a6e942902c29"
+  "producer_version": "sha256:184974d964bec3e889e6245b6abb11411799b9e7654b55c9ecc938ea58ec8c18",
+  "source_commit": "7bc42ec217d418ed53341909b9172c4e6f201110"
 }

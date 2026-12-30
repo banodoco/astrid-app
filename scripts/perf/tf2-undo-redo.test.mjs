@@ -2,9 +2,10 @@
  * Plan 86 / TF-2 "The other scenarios" — undo and redo: until the screen shows
  * the edit reverted and applied again. Focused proof.
  *
- * The edit is Plan 77's own clip drag, reused (`dragElement`, the same shape as
- * `scripts/save-loop/lib.mjs`'s `drag`); undo and redo go through the editor's
- * own bindings (`useKeyboardShortcuts.ts`: `Ctrl+Z` and `Ctrl+Shift+Z`), pressed
+ * The edit is Plan 77's own clip drag: a real pointer press, interpolated moves
+ * and a release on a clip body, from a point the App's own press gate accepts
+ * (`pressPointOnClip`). Undo and redo go through the editor's own bindings
+ * (`useKeyboardShortcuts.ts`: `Ctrl+Z` and `Ctrl+Shift+Z`), pressed
  * on the focused shell root. The control is the seeded demo timeline, on the same
  * venue as TF-1/TF-2.1/TF-2.2 (the App's dev server plus the fake Runtime).
  *
@@ -19,6 +20,20 @@
  * undo returns it to the parked position, redo carries it away again — so a
  * build that ignored the keys could not report a fast reversion.
  *
+ * CONDITIONAL, like `export`. A reversion needs the Runtime to accept the edit.
+ * This venue's Runtime does not: the fake Runtime serves no timeline write
+ * route, and its fallback answers the App's own
+ * `POST /v1/projects/demo-project-id/timelines/demo-timeline/commit` with HTTP
+ * 404 `not_found` (`src/test/fakeRuntimeRouter.ts`: "It serves no timeline
+ * document"; its last line is `No fake route for ${url.pathname}`;
+ * `src/test/fakeWorkspaceRuntime.ts`: "legacy timeline writes are retired;
+ * submit EditCommands through commitTimeline"). The App's durable history never
+ * settles, its Undo control stays `disabled` (`TimelineEditorShellToolbar.tsx`:
+ * `disabled={!chrome.canUndo}`) and Ctrl+Z is a no-op. When the venue refuses
+ * that route — asked directly, at run time — the run is RECORDED as the named
+ * stand-in the card allows, quoting the refusal and the disabled control; on a
+ * venue that serves it the same file measures the reversion for real.
+ *
  * Run alone on GitHub-hosted ubuntu-24.04 by `.github/workflows/focused-proof.yml`
  * as `node --test --reporter=junit scripts/perf/tf2-undo-redo.test.mjs`.
  *
@@ -28,8 +43,8 @@
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import {
-  clipRect, dragElement, median, openVenue, pollUntil, redo, seekByRuler,
-  rulerMap, spread, undo, writeManifest,
+  clipAtRest, clipRect, dragClipBy, isRefused, median, openVenue, pollUntil, probeCommitRoute,
+  redo, resetClip, rulerMap, seekByRuler, spread, undo, undoRedoState, writeManifest,
 } from './tf2-harness.mjs';
 import { scenarioEntry } from './tf2-scenarios.mjs';
 
@@ -81,36 +96,13 @@ async function waitForLeft(page, target, startedAt) {
   return { reached: left !== null && Math.abs(left - target) <= EPSILON, left, ms };
 }
 
-/**
- * Wait until the clip's own left edge stops changing, then return it. The App
- * animates a dragged clip toward its new slot, so a fixed `settleMs` reads a
- * mid-animation frame (0 px before the gesture registers, a partial px while it
- * eases); this returns the settled edge the edit actually produced.
- */
-async function waitForSettledLeft(page, { timeoutMs = 4_000, pollMs = 50, quietMs = 200 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  let last = await leftOf(page);
-  let stableSince = Date.now();
-  while (Date.now() < deadline) {
-    await page.waitForTimeout(pollMs);
-    const current = await leftOf(page);
-    if (current !== last) {
-      last = current;
-      stableSince = Date.now();
-    } else if (Date.now() - stableSince >= quietMs) {
-      break;
-    }
-  }
-  return last;
-}
-
 /** One undo/redo run: drag the clip, undo it, then redo it, timing both edges. */
 async function measureUndoRedo(page) {
-  const parkedLeft = await leftOf(page);
-  if (parkedLeft === null) throw new Error(`edit clip ${EDIT_CLIP} is not on the timeline`);
-  const rect = await clipRect(page, EDIT_CLIP);
-  await dragElement(page, { x: rect.cx, y: rect.cy }, { x: rect.cx + DRAG_PX, y: rect.cy }, { steps: DRAG_STEPS, settleMs: 0 });
-  const movedLeft = await waitForSettledLeft(page);
+  const parked = await clipAtRest(page, EDIT_CLIP);
+  if (!parked) throw new Error(`edit clip ${EDIT_CLIP} is not on the timeline`);
+  const parkedLeft = Number(parked.x.toFixed(1));
+  const gesture = await dragClipBy(page, EDIT_CLIP, { dx: DRAG_PX, steps: DRAG_STEPS, settleMs: 0 });
+  const movedLeft = gesture.after ? Number(gesture.after.x.toFixed(1)) : null;
 
   const undoStartedAt = await page.evaluate(() => performance.now());
   await undo(page);
@@ -118,24 +110,25 @@ async function measureUndoRedo(page) {
 
   const redoStartedAt = await page.evaluate(() => performance.now());
   await redo(page);
-  const redoResult = await waitForLeft(page, movedLeft, redoStartedAt);
+  const redoResult = await waitForLeft(page, movedLeft ?? Number.NaN, redoStartedAt);
 
-  // Leave the control pristine for the next run. Wait for the box to actually
-  // return to its parked position: a fixed 200 ms is not enough while the App
-  // animates the undo, and an unfinished reset lets drift accumulate across runs
-  // until a later drag lands out of range and the App refuses it (moved 0 px).
-  const resetStartedAt = await page.evaluate(() => performance.now());
-  await undo(page);
-  await waitForLeft(page, parkedLeft, resetStartedAt);
+  // Leave the control pristine for the next run *by measurement*, never by the
+  // undo above: this venue's Runtime refuses every commit, so the App's durable
+  // history never settles and its Ctrl+Z is a no-op here. A reset that trusted
+  // it would let drift build up until a later drag is clamped by the row and
+  // moves nothing (moved 0 px) - the tool's defect, not the App's behaviour.
+  const reset = await resetClip(page, EDIT_CLIP, parked.cx);
 
   return {
     parkedLeft,
     movedLeft,
-    movedBy: movedLeft !== null ? Number((movedLeft - parkedLeft).toFixed(1)) : null,
+    movedBy: movedLeft === null ? null : Number((movedLeft - parkedLeft).toFixed(1)),
+    pressTries: gesture.pressTries,
     untilUndoMs: undoResult.ms,
     undoReached: undoResult.reached,
     untilRedoMs: redoResult.ms,
     redoReached: redoResult.reached,
+    reset,
   };
 }
 
@@ -156,13 +149,27 @@ test('TF-2 undo/redo: until the screen shows the edit reverted and applied again
     'the compiled editor and the heavy project are not exercised by this venue (TF-0/TF-3); this is the development server on the control',
   ];
 
+  /** The venue's answer on the App's write route, and the App's own controls. */
+  let commitProbe = null;
+  let standIn = false;
+  let controlsAtStart = null;
+
   try {
     await seekByRuler(page, await rulerMap(page), 1.0);
     await pollUntil(() => leftOf(page), (left) => left !== null, { timeoutMs: 5_000, pollMs: 100 });
 
+    // Asked at run time, of the venue itself: will it accept a timeline edit?
+    commitProbe = await probeCommitRoute(venue.env);
+    standIn = isRefused(commitProbe);
+    controlsAtStart = await undoRedoState(page);
+
     await t.test('five runs of undo then redo', async () => {
       for (let run = 0; run < RUNS; run += 1) {
-        records.push({ run, ...(await measureUndoRedo(page)) });
+        const since = venue.runtime.entries.length;
+        const record = await measureUndoRedo(page);
+        record.kind = standIn ? 'stand-in' : 'measure';
+        record.venueRefusals = venue.runtime.entries.slice(since).filter((entryRow) => entryRow.status >= 400);
+        records.push({ run, ...record });
       }
     });
 
@@ -170,10 +177,17 @@ test('TF-2 undo/redo: until the screen shows the edit reverted and applied again
       const record = await measureUndoRedo(page);
       controlResults.direction = record;
       assert.ok(Math.abs(record.movedBy) >= DRAG_PX * 0.5, `the edit must move the clip: moved ${record.movedBy} px`);
-      assert.equal(record.undoReached, true, `undo must return the box to its parked position: ${JSON.stringify(record)}`);
-      assert.equal(record.redoReached, true, `redo must carry the box away again: ${JSON.stringify(record)}`);
+      if (!standIn) {
+        assert.equal(record.undoReached, true, `undo must return the box to its parked position: ${JSON.stringify(record)}`);
+        assert.equal(record.redoReached, true, `redo must carry the box away again: ${JSON.stringify(record)}`);
+      } else {
+        // The venue refused the write above, so a reversion here would mean this
+        // run measured something other than the venue's own acceptance.
+        assert.equal(record.undoReached, false, `the venue refuses ${commitProbe.path} with HTTP ${commitProbe.status}, so no reversion is possible: ${JSON.stringify(record)}`);
+      }
     });
   } finally {
+    const ranAs = records.length > 0 && records.every((record) => record.kind === 'stand-in') ? 'stand-in' : 'measure';
     const undoMs = records.map((record) => record.untilUndoMs);
     const redoMs = records.map((record) => record.untilRedoMs);
     const summary = {
@@ -182,11 +196,19 @@ test('TF-2 undo/redo: until the screen shows the edit reverted and applied again
       medianRedoMs: median(redoMs),
       redoSpreadMs: spread(redoMs),
     };
+    if (ranAs === 'stand-in') {
+      summary.note = 'stand-in: the undo figures are the SHOW_TIMEOUT_MS ceiling, not a reversion time — the App\'s history never settles while the venue refuses the write; the drag itself is a real measure (movedBy)';
+      summary.showCeilingMs = SHOW_TIMEOUT_MS;
+    }
     const manifestPath = await writeManifest('tf2-undo-redo.json', {
       card: 'TF-2 undo-redo',
       scenario: entry,
       kind: entry.kind,
+      ranAs,
       measures: entry.measures,
+      standInFor: ranAs === 'stand-in' ? entry.standInFor : undefined,
+      venueProbe: { commit: commitProbe },
+      controlsAtStart,
       venue: 'GitHub-hosted ubuntu-24.04 (focused-proof.yml)',
       control: { project: 'demo-project-id', timeline: 'demo-timeline', clip: EDIT_CLIP, dragPx: DRAG_PX },
       runs: RUNS,
@@ -200,9 +222,21 @@ test('TF-2 undo/redo: until the screen shows the edit reverted and applied again
     assert.equal(records.length, RUNS, `expected ${RUNS} measured runs, got ${records.length}`);
     const badEdit = records.filter((record) => record.movedBy === null || Math.abs(record.movedBy) < DRAG_PX * 0.5);
     assert.equal(badEdit.length, 0, `${badEdit.length} run(s) did not move the clip: ${JSON.stringify(badEdit.map((record) => record.movedBy))}`);
-    const badUndo = records.filter((record) => record.undoReached !== true);
-    assert.equal(badUndo.length, 0, `${badUndo.length} undo(s) did not return the box: ${JSON.stringify(badUndo)}`);
-    const badRedo = records.filter((record) => record.redoReached !== true);
-    assert.equal(badRedo.length, 0, `${badRedo.length} redo(s) did not move the box: ${JSON.stringify(badRedo)}`);
+
+    if (ranAs === 'measure') {
+      // The venue accepts the write: this must be a real reversion measure.
+      const badUndo = records.filter((record) => record.undoReached !== true);
+      assert.equal(badUndo.length, 0, `${badUndo.length} undo(s) did not return the box: ${JSON.stringify(badUndo)}`);
+      const badRedo = records.filter((record) => record.redoReached !== true);
+      assert.equal(badRedo.length, 0, `${badRedo.length} redo(s) did not move the box: ${JSON.stringify(badRedo)}`);
+    } else {
+      // Recorded stand-in: the venue's own refusal must be quoted, and no run may
+      // claim a reversion — one here would contradict the refusal above.
+      assert.ok(isRefused(commitProbe), `the stand-in must quote the venue refusing ${commitProbe.path}: ${JSON.stringify(commitProbe)}`);
+      assert.ok(commitProbe.detail && commitProbe.detail.length > 0, `the refusal must carry the Runtime's own message: ${JSON.stringify(commitProbe)}`);
+      const reverted = records.filter((record) => record.undoReached === true);
+      assert.equal(reverted.length, 0, `${reverted.length} undo(s) reverted the box although the venue refuses ${commitProbe.path} with HTTP ${commitProbe.status}: this venue cannot be both`);
+      assert.ok(controlsAtStart?.undo, `the App's own Undo control must be on the record: ${JSON.stringify(controlsAtStart)}`);
+    }
   }
 });

@@ -581,7 +581,11 @@
   aspect-ratio: 1;
   right: 108%;
   bottom: 114%;
-  background: url(/astrid-north-star-community-star.png) center / contain no-repeat;
+  .j-star-light {
+    position: absolute;
+    inset: 0;
+    background: url(/astrid-north-star-community-star.png) center / contain no-repeat;
+  }
   pointer-events: none;
   opacity: 0;
   translate: 0 250%;

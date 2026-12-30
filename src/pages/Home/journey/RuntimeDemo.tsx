@@ -92,7 +92,7 @@ export function LakeClip({ paused }: { paused: boolean }) {
 
 export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: boolean }) {
   return (
-    <div className="j-runtime" aria-hidden="true">
+    <>
       <Cpu />
       <div>Local</div>
       <span className="j-runner">
@@ -110,6 +110,6 @@ export function RuntimePlate({ showClip, paused }: { showClip: boolean; paused: 
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

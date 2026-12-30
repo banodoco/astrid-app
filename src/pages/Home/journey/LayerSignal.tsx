@@ -1,13 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { layerShift, layerTargets } from './useJourneyParallax';
 import './LayerSignal.css';
-
-const targets = [
-  '.j-runtime',
-  '.j-agent',
-  '.astrid-timeline-surface',
-  '.astrid-inspector-surface',
-  '.astrid-player-surface',
-];
 
 // Route the result out of the work card and into the active editor plate.
 function cable(x: number, y: number, lane: number, endX: number, endY: number) {
@@ -50,10 +43,11 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
     const svg = root.current;
     const site = svg?.closest('.astrid-public-site');
     const card = svg?.parentElement?.querySelector<HTMLElement>('.j-work');
-    const plate = site?.querySelector<HTMLElement>(targets[index]);
+    const plate = site?.querySelector<HTMLElement>(layerTargets[index]);
     const chat = site?.querySelector<HTMLElement>('.j-messenger');
     if (!svg || !plate || !card || !chat || !site) return;
 
+    const offset = layerShift(plate);
     const inbox = chat.querySelector('.j-chat-frame') || chat;
     const launcher = chat.querySelector('.j-chat-heading') || inbox;
     const label = svg.parentElement?.querySelector<HTMLElement>('#example-' + index);
@@ -106,26 +100,42 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
       const incoming = above
         ? cable(sourceX, sourceY, requestLane, inputX, inputY)
         : `M${sourceX},${sourceY} L${inputX},${inputY}`;
-      const outgoing = cable(workX, workY, lane, x, y);
-      for (const path of svg.querySelectorAll('path')) {
-        const route = path.closest('.j-incoming') ? incoming : outgoing;
-        if (path.getAttribute('d') !== route) path.setAttribute('d', route);
+
+      for (const path of svg.querySelectorAll('.j-incoming path')) {
+        if (path.getAttribute('d') !== incoming) path.setAttribute('d', incoming);
       }
       // Leave both directions legible after the animation, including
       // a paused example or a visitor who prefers reduced motion.
       const [up, across] = svg.querySelectorAll('polyline');
       up.setAttribute('transform', `translate(${above ? requestLane : inputX} ${(sourceY + inputY) / 2})`);
       up.style.visibility = sourceY - inputY < 20 ? 'hidden' : '';
-      const vertical = Math.abs(y - workY) > 12;
-      const direction = vertical ? (y > workY ? 180 : 0) : -90;
-      across.setAttribute('transform', `translate(${lane} ${(y + workY) / 2}) rotate(${direction})`);
+      // A new layer can connect while the mouse is still. Subtract the
+      // displacement already present in the measured box exactly once.
+      const restX = x - offset.x;
+      const restY = y - offset.y;
+      const paths = svg.querySelectorAll('.j-outgoing path');
+      const socket = svg.querySelector('.j-outgoing circle:last-child')!;
+      offset.route = () => {
+        const endX = restX + offset.x;
+        const endY = restY + offset.y;
+        const gutter = above ? lane : (workX + endX) / 2;
+        const outgoing = cable(workX, workY, gutter, endX, endY);
+        for (const path of paths) {
+          if (path.getAttribute('d') !== outgoing) path.setAttribute('d', outgoing);
+        }
+        const vertical = Math.abs(endY - workY) > 12;
+        const direction = vertical ? (endY > workY ? 180 : 0) : -90;
+        across.setAttribute('transform', `translate(${gutter} ${(endY + workY) / 2}) rotate(${direction})`);
+        socket.setAttribute('cx', String(endX));
+        socket.setAttribute('cy', String(endY));
+      };
+      offset.route();
       const places = [
         [sourceX, sourceY],
         [inputX, inputY],
         [workX, workY],
-        [x, y],
       ];
-      svg.querySelectorAll('circle').forEach((port, i) => {
+      svg.querySelectorAll('.j-incoming circle, .j-outgoing circle:first-of-type').forEach((port, i) => {
         port.setAttribute('cx', String(places[i][0]));
         port.setAttribute('cy', String(places[i][1]));
       });
@@ -155,6 +165,7 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
     site.addEventListener('transitionend', onMotionEnd);
     site.addEventListener('animationend', onMotionEnd);
     return () => {
+      offset.route = undefined;
       cancelAnimationFrame(frame);
       observer.disconnect();
       changes.disconnect();

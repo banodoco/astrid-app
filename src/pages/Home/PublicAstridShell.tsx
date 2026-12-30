@@ -320,6 +320,11 @@ export function PublicAstridShell({ onOpenVision, lifecycle = 'active', environm
   });
   const appView = state.audience === 'app';
   const agentView = state.audience === 'agent';
+  // Keep the hero avatar in place after docking. Clearing this as the
+  // messenger hides would replay the App-to-Agent entrance in WebKit.
+  useLayoutEffect(() => {
+    if (!agentView) mainRef.current?.removeAttribute('data-journey-window');
+  }, [agentView]);
   const { count, hasViewedAgent, setHasViewedAgent } = useOpeningInbox(atHero && agentView);
   const playerRef = useInactiveSurface(!appView);
   const transportRef = useInactiveSurface<HTMLDivElement>(!appView);

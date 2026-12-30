@@ -20,6 +20,72 @@ function phoneFold(page: HTMLElement) {
   return corner;
 }
 
+// The stage and the card's layout box survive the pull into the timeline.
+// On rotation use those boxes, never the projected, folded Agent plate.
+const windowHomes = new WeakMap<HTMLElement, {
+  sx: number; sy: number; dx: number; dy: number; width: number; height: number;
+}>();
+
+function placeWindow(panel: HTMLElement, right: number, bottom: number, width: number, height: number) {
+  panel.style.setProperty('--j-home-right', right + 'px');
+  panel.style.setProperty('--j-home-bottom', bottom + 'px');
+  panel.style.setProperty('--j-home-width', width + 'px');
+  panel.style.setProperty('--j-home-height', height + 'px');
+}
+
+export function refitConversation(page: HTMLElement) {
+  const home = windowHomes.get(page);
+  if (!home || !page.hasAttribute('data-journey-window')) return;
+  const panel = page.querySelector<HTMLElement>('.j-messenger');
+  const frame = panel?.parentElement?.getBoundingClientRect();
+  if (!panel || !frame || (frame.width === home.width && frame.height === home.height)) return;
+  const surface = page.querySelector<HTMLElement>('.astrid-chat-surface');
+  const box = surface?.closest('.astrid-editor-stage')?.getBoundingClientRect();
+  if (!box || !surface?.offsetWidth || !surface.offsetHeight) return;
+  const width = surface.offsetWidth * home.sx;
+  const height = surface.offsetHeight * home.sy;
+  placeWindow(panel,
+    frame.right - box.left - (box.width + width) / 2 - home.dx,
+    frame.bottom - box.top - (box.height + height) / 2 - home.dy,
+    width, height,
+  );
+}
+
+// The open Agent window has a different containing block from the editor.
+// Take the projected bounds before the editor loses its perspective. The
+// messenger can then move the entire conversation, including its avatar,
+// to either its open position or its minimized button.
+function dockWindow(page: HTMLElement, panel: HTMLElement) {
+  const surface = page.querySelector<HTMLElement>('.astrid-chat-surface');
+  const card = surface?.getBoundingClientRect();
+  const pin = panel.parentElement?.getBoundingClientRect();
+  if (!surface || !card?.width || !card.height || !pin?.width || !pin.height ||
+      card.bottom <= pin.top || card.top >= pin.bottom) return false;
+  const face = surface.querySelector('[data-conversation-presentation] img')?.getBoundingClientRect();
+  const stage = surface.closest('.astrid-editor-stage')?.getBoundingClientRect();
+  if (stage?.width && stage.height && surface.offsetWidth && surface.offsetHeight) {
+    windowHomes.set(page, {
+      sx: card.width / surface.offsetWidth,
+      sy: card.height / surface.offsetHeight,
+      dx: card.left + card.width / 2 - (stage.left + stage.width / 2),
+      dy: card.top + card.height / 2 - (stage.top + stage.height / 2),
+      width: pin.width, height: pin.height,
+    });
+  }
+  panel.style.removeProperty('--j-launch');
+  placeWindow(panel, pin.right - card.right, pin.bottom - card.bottom, card.width, card.height);
+  if (face?.width) {
+    panel.style.setProperty('--j-face-x', face.left + face.width / 2 - card.left + 'px');
+    panel.style.setProperty('--j-face-y', face.top + face.height / 2 - card.top + 'px');
+  }
+  // Commit the source frame, including the clip and avatar, before motion
+  // is enabled. Otherwise the first trip starts at the last App position.
+  page.dataset.journeyWindow = 'measuring';
+  void panel.offsetWidth;
+  page.dataset.journeyWindow = '';
+  return true;
+}
+
 // The launcher and the thread live in different coordinate spaces. Measure
 // both while the original editor is still on screen. CSS can then reverse the
 // same path on a small upward scroll, even midway through the opening.
@@ -30,14 +96,17 @@ export function locateConversation(page: HTMLElement) {
   const app = page.dataset.audience === 'app';
   if (app) {
     page.removeAttribute('data-journey-fold');
+    page.removeAttribute('data-journey-window');
   }
   // A reversal already has a valid origin. Keep its transition in flight.
   if (getComputedStyle(panel).visibility !== 'hidden') return;
+  if (!app && innerWidth > 640 && dockWindow(page, panel)) {
+    page.removeAttribute('data-journey-fold');
+    return;
+  }
+  page.removeAttribute('data-journey-window');
   const corner = !app && innerWidth <= 640 ? phoneFold(page) : undefined;
-  const selector = app
-    ? '.astrid-agent-launcher'
-    : '.astrid-chat-surface [data-conversation-presentation] img';
-  const launch = corner ? undefined : page.querySelector(selector)?.getBoundingClientRect();
+  const launch = app ? page.querySelector('.astrid-agent-launcher')?.getBoundingClientRect() : undefined;
   const source =
     corner ??
     (launch?.width && launch.bottom >= 0 && launch.y <= innerHeight
@@ -49,11 +118,9 @@ export function locateConversation(page: HTMLElement) {
     return;
   }
   const rect = panel.getBoundingClientRect();
-  const bubble = app || innerWidth <= 640;
-  const x = source.x - (bubble ? rect.right : rect.left);
-  const y = source.y - (bubble ? rect.bottom : rect.top);
-  const radius = bubble ? '+ var(--chat-dot) / 2' : '- var(--chat-head) / 2';
-  panel.style.setProperty('--j-launch', `calc(${x}px ${radius}) calc(${y}px ${radius})`);
+  const x = source.x - rect.right;
+  const y = source.y - rect.bottom;
+  panel.style.setProperty('--j-launch', `calc(${x}px + var(--chat-dot) / 2) calc(${y}px + var(--chat-dot) / 2)`);
   // Commit the starting position before the new chapter changes the clip.
   pin.style.transition = 'none';
   void getComputedStyle(pin).translate;

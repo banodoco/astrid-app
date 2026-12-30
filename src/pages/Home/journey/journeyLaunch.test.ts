@@ -61,11 +61,29 @@ it('clears a stale agent fold when the user has minimized to App', () => {
   expect(page.hasAttribute('data-journey-fold')).toBe(false);
 });
 
-it('keeps the desktop title aligned with the opening avatar', () => {
-  const { page, panel } = opening(1280);
+it.each([820, 1180, 1440])('carries the full projected chat from the editor at %ipx', (width) => {
+  const { page, panel, card } = opening(width);
+  page.getBoundingClientRect = () => new DOMRect(10, 4, width, 800);
+  card.getBoundingClientRect = () => new DOMRect(210, 154, 370, 360);
+  card.querySelector('img')!.getBoundingClientRect = () => new DOMRect(214, 161, 42, 42);
+  panel.style.setProperty('--j-launch', '100px 100px');
   locateConversation(page);
   expect(page.hasAttribute('data-journey-fold')).toBe(false);
-  expect(panel.style.getPropertyValue('--j-launch')).toBe(
-    'calc(20px - var(--chat-head) / 2) calc(50px - var(--chat-head) / 2)',
-  );
+  expect(page.dataset.journeyWindow).toBe('');
+  expect(panel.style.getPropertyValue('--j-launch')).toBe('');
+  expect(panel.style.getPropertyValue('--j-home-right')).toBe(width - 570 + 'px');
+  expect(panel.style.getPropertyValue('--j-home-bottom')).toBe('290px');
+  expect(panel.style.getPropertyValue('--j-home-width')).toBe('370px');
+  expect(panel.style.getPropertyValue('--j-home-height')).toBe('360px');
+  expect(panel.style.getPropertyValue('--j-face-x')).toBe('25px');
+  expect(panel.style.getPropertyValue('--j-face-y')).toBe('28px');
+
+  // Reversing mid-flight must not replace the origin with a folded plate.
+  panel.style.visibility = 'visible';
+  card.getBoundingClientRect = () => new DOMRect(0, 0, 80, 8);
+  locateConversation(page);
+  expect(panel.style.getPropertyValue('--j-home-height')).toBe('360px');
+  page.dataset.audience = 'app';
+  locateConversation(page);
+  expect(page.hasAttribute('data-journey-window')).toBe(false);
 });

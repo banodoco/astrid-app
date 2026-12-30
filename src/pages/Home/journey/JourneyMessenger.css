@@ -671,33 +671,130 @@
   }
 }
 
-/* Above the phone breakpoint the title travels as a single bar while
-   the messages and plate underneath it part company. */
+/* Carry the same frame and avatar between the projected Agent window and
+   the messenger. A tablet uses the normal minimize motion inside that
+   frame. A desktop keeps the conversation open unless the reader closed it. */
 @media (width > 640px) and (prefers-reduced-motion: no-preference) {
-  .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-chat-frame {
-    clip-path: inset(0 0 calc(100% - var(--chat-head)) 0 round var(--chat-radius));
-  }
-  .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-chat-dock {
-    translate: 0 0;
-  }
-  .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-chat-heading {
-    width: 100%;
-    height: var(--chat-head);
-  }
-  .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-unread {
-    display: none;
-  }
-  .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-chat-heading strong {
-    visibility: inherit;
-  }
-  .astrid-public-site[data-audience='agent'] .j-messenger .j-thread {
-    /* The title stays in front as the conversation slides out from behind it. */
-    transition: translate 345ms var(--j-rise) 122ms;
-    translate: 0 0;
-  }
-  .astrid-public-site[data-audience='agent'] .j-messenger[data-visible='false'] .j-thread {
-    translate: 0 -100%;
-    transition: translate 240ms ease;
+  .astrid-public-site[data-journey-window][data-audience='agent'] {
+    --j-flight: 645ms cubic-bezier(0.35, 0, 0.19, 1);
+
+    &[data-journey-window='measuring'] .j-messenger,
+    &[data-journey-window='measuring'] .j-messenger * {
+      transition: none !important;
+    }
+
+    /* A second moving clip can pass the avatar while the window resizes.
+       Keep the avatar in the upper left and move the window's edges. */
+    .j-inbox {
+      inset: auto 0 0 auto;
+      transition: translate var(--j-flight), width var(--j-flight), height var(--j-flight);
+    }
+    .j-chat-frame {
+      clip-path: none;
+      transition: border-radius var(--j-flight);
+    }
+    .j-chat-dock {
+      translate: 0 0;
+    }
+    .j-chat-avatar {
+      translate: 0 0;
+      transition: translate var(--j-flight), width var(--j-flight), height var(--j-flight);
+    }
+    @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
+      .j-messenger[data-open='true'] .j-chat-heading {
+        color: var(--astrid-ink);
+        background: var(--astrid-panel);
+        box-shadow: inset 0 -1px color-mix(in srgb, currentColor 11%, transparent);
+      }
+      .j-chat-heading strong {
+        font: 600 14px/1 system-ui;
+        margin-left: -3px;
+        letter-spacing: -0.02em;
+      }
+      .j-thread .j-prompt {
+        transition: background-color 280ms ease, color 280ms ease;
+      }
+    }
+    .j-messenger[data-visible='true'][data-open='false'] {
+      .j-inbox {
+        width: var(--chat-dot);
+        height: var(--chat-dot);
+      }
+      .j-chat-frame {
+        border-radius: 50px;
+      }
+      .j-thread {
+        width: var(--j-home-width);
+        visibility: inherit;
+        transition: none;
+      }
+      .j-thread-flow {
+        opacity: 0;
+        transition: opacity 180ms ease 60ms;
+      }
+    }
+    &:is([data-journey='1'], [data-journey-from='1']) .j-messenger {
+      transition:
+        bottom var(--j-flight),
+        right var(--j-flight),
+        width var(--j-flight),
+        height var(--j-flight),
+        visibility 0s var(--j-hide, 0ms);
+      .j-chat-heading {
+        transition:
+          width var(--j-flight),
+          height var(--j-flight),
+          background-color 240ms ease,
+          color 240ms ease;
+      }
+    }
+
+    .j-messenger[data-visible='false'] {
+      --j-hide: 695ms;
+      right: var(--j-home-right);
+      bottom: var(--j-home-bottom);
+      width: var(--j-home-width);
+      height: var(--j-home-height);
+      .j-inbox {
+        opacity: 0;
+        transition:
+          translate var(--j-flight),
+          width var(--j-flight),
+          height var(--j-flight),
+          opacity 120ms ease 575ms;
+      }
+      .j-chat-frame {
+        border-radius: 12px;
+      }
+      .j-thread-flow {
+        transition: opacity 200ms ease 240ms;
+      }
+      .j-chat-heading {
+        width: 100%;
+        height: var(--chat-head);
+        box-shadow: inset 0 -1px color-mix(in srgb, currentColor 11%, transparent);
+      }
+      .j-chat-avatar {
+        width: var(--chat-head);
+        height: var(--chat-head);
+        translate: calc(var(--j-face-x, 50%) - 50%) calc(var(--j-face-y, 50%) - 50%);
+        outline: none;
+        background: transparent;
+      }
+      .j-chat-avatar img {
+        animation: none;
+      }
+      :is(.j-chat-heading strong, .j-chat-heading svg, .j-thread, .j-composer) {
+        visibility: inherit;
+        transition: none;
+      }
+      .j-unread {
+        display: none;
+      }
+    }
+    &[data-journey-from='1'] .j-messenger[data-open='false'] .j-chat-heading :is(strong, svg) {
+      transition: visibility 0s 120ms;
+    }
   }
 }
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {

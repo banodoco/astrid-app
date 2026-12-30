@@ -189,6 +189,33 @@
   }
 }
 
+/* The messenger covers the hero until the editor is back in perspective.
+   The App/Agent toggle has its own moving mink. Never replay it here. */
+@media (width > 640px) and (prefers-reduced-motion: no-preference) {
+  .astrid-public-site[data-journey-window][data-audience='agent'] {
+    &:not([data-journey='1']) .astrid-landing-grid .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      transition: none !important;
+      animation: none !important;
+    }
+    .j-stage .j-stack .j-agent {
+      background: var(--astrid-panel);
+    }
+    &[data-journey='1'][data-journey-from] .astrid-editor-stage .astrid-surface.astrid-chat-surface {
+      transition: opacity 90ms ease 470ms !important;
+      &::before {
+        content: none;
+      }
+      > .astrid-scripted-conversation,
+      [data-conversation-presentation] > div,
+      [data-conversation-presentation] > div:first-child img {
+        transition: none;
+      }
+    }
+  }
+}
+
 /* Release the cables first. Each note clears its nearest screen edge as
    a single piece, then retraces that path when the editor returns. */
 @media (prefers-reduced-motion: no-preference) {
@@ -375,7 +402,7 @@
     }
     &:is(:not([data-journey='1']), :not([data-phone-fold]))
       .astrid-landing-grid:not([data-journey-refit])
-      .astrid-surface {
+      .astrid-surface:where(:not([data-journey-window] .astrid-chat-surface)) {
       transition:
         transform var(--j-strip-reset, var(--pull-time)),
         translate var(--j-return-depth, var(--astrid-note-shift, var(--pull-time))),
@@ -393,7 +420,7 @@
       z-index: 26;
       overflow: hidden;
     }
-    &[data-audience='agent']:is(:not([data-journey='1']), :not([data-phone-fold])) .astrid-chat-surface > * {
+    &[data-audience='agent']:not([data-journey-window]):is(:not([data-journey='1']), :not([data-phone-fold])) .astrid-chat-surface > * {
       opacity: 1;
       transform-origin: center top;
       transition:
@@ -429,7 +456,7 @@
       animation: none !important;
       border: 1px solid transparent;
     }
-    &[data-audience='agent'] .astrid-chat-surface > * {
+    &[data-audience='agent']:not([data-journey-window]) .astrid-chat-surface > * {
       scale: 1 2.85;
     }
   }

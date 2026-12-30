@@ -841,7 +841,7 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
       expect(link).toHaveAttribute('href', href);
       expect(link).toHaveAccessibleName(/, go to (Generate anywhere|Create together|Make it yours)$/);
       expect(link.querySelector('.astrid-callout-destination')).toHaveTextContent(/^$/);
-      expect(card.querySelectorAll('.astrid-callout-preview, .astrid-integration-logos')).toHaveLength(1);
+      expect(card.querySelectorAll('.astrid-callout-preview')).toHaveLength(1);
       if (card.dataset.callout === 'timeline') {
         const shots = card.querySelectorAll<HTMLImageElement>('.astrid-edit-clips img[alt=""]');
         expect(new Set([...shots].map(shot => shot.src)).size).toBe(4);
@@ -859,7 +859,12 @@ it.each([false, true])('links each audience preview to its own example (phone=%s
         }
       }
       if (card.dataset.callout === 'tools') {
-        expect(card.querySelectorAll('.astrid-integration-logos img')).toHaveLength(4);
+        const preview = card.querySelector('.astrid-callout-preview.astrid-integration-logos')!;
+        expect(preview.nextElementSibling).toBe(link.parentElement);
+        expect(preview).toHaveTextContent(/^$/);
+        const logos = preview.querySelectorAll<HTMLImageElement>('img');
+        expect(logos).toHaveLength(4);
+        expect(new Set([...logos].map(logo => logo.src)).size).toBe(4);
         expect(card.querySelector('.astrid-callout-prints')).toBeNull();
       }
       if (phone && card.dataset.callout === 'workflows') {

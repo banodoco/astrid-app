@@ -21,7 +21,7 @@ import { setJourneySky } from './journeySky';
 import { createChapterPull } from './chapterPull';
 import { listenForChapterSwipes } from './chapterSwipe';
 import { createVisionTurn } from './visionTurn';
-import { deliverRequest, locateConversation, type SuggestedRequest } from './journeyLaunch';
+import { deliverRequest, locateConversation, refitConversation, type SuggestedRequest } from './journeyLaunch';
 
 type Jump = {
   pressed?: Section;
@@ -456,6 +456,7 @@ export function useJourneyDirector(
           : undefined;
       const request = typeof opening === 'function' ? opening() : undefined;
       if (!reduced && current.current === 1 && next !== 5) locateConversation(page);
+      if (!reduced && next === 1) refitConversation(page);
       const betweenChapters = current.current > 1 && next > 1;
       const foldingBack = phone && current.current !== 5 && next === 1;
       const returnFocus = next === 1 && page.querySelector('.j-messenger:focus-within');

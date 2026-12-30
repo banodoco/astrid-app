@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AudioLines, Check, MousePointer2 } from 'lucide-react';
 import { type Countdown, captionDelay, poseDuration, runCountdown } from './journeyMotion';
+import { useJourneyParallax } from './useJourneyParallax';
 import { LayerStack } from './LayerStack';
 import {
   ARRANGED_SECONDS,
@@ -238,6 +239,8 @@ export const JourneyStage = memo(function JourneyStage({
   director: Director;
   children?: ReactNode;
 }) {
+  const stage = useRef<HTMLDivElement>(null);
+  useJourneyParallax(stage, d);
   const [front, show] = useState(d);
   const [back, retain] = useState<Director>();
   const [opened, markOpened] = useState(false);
@@ -280,6 +283,7 @@ export const JourneyStage = memo(function JourneyStage({
   }, [outgoing, splice, fan]);
   return (
     <div
+      ref={stage}
       className="j-stage"
       aria-hidden={d.section !== EXTEND}
       data-splice={splice}

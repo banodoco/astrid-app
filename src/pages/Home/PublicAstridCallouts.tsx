@@ -116,27 +116,6 @@ const AGENT_CALLOUTS: readonly CalloutDefinition[] = [
   },
 ];
 
-const INTEGRATIONS = [
-  { id: 'comfyui', name: 'ComfyUI' },
-  { id: 'wan2gp', name: 'Wan2GP' },
-  { id: 'hyperframes', name: 'HyperFrames' },
-  { id: 'ai-toolkit', name: 'AI Toolkit' },
-] as const;
-
-function IntegrationLogos() {
-  return (
-    <ul className="astrid-integration-logos" aria-label="Open-source integrations">
-      {INTEGRATIONS.map(({ id, name }) => (
-        <li key={id} data-integration={id}>
-          <div className="astrid-tool-mark">
-            <img src={`/integration-logos/${id}.webp`} alt={name} decoding="async" width={32} height={32} />
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 const APP_CALLOUTS: readonly CalloutDefinition[] = [
   {
     id: 'effects',
@@ -1021,7 +1000,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           && effect.getTiming().iterations !== Infinity
           // Thumbnail motion is clipped inside fixed frames. Its transforms
           // cannot move either endpoint, even during the staggered entrance.
-          && !effect.target.closest('.astrid-callout-preview, .astrid-integration-logos')
+          && !effect.target.closest('.astrid-callout-preview')
           && effect.getKeyframes().some((keyframe) => ['transform', 'translate', 'scale', 'rotate', ...TRACKED_PROPERTIES].some((property) => keyframe[property] !== undefined));
       });
       // A final WAAPI frame can be missed by the geometry epsilon. Treat the end
@@ -1177,9 +1156,7 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
             </h2>
             <div className="astrid-callout-body" id={`${bodyIdPrefix}${callout.id}`} {...(openId === callout.id ? {} : { inert: '' })}>
               <div className="astrid-callout-body-inner">
-                {callout.id === 'tools' ? <IntegrationLogos /> : (
-                  <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
-                )}
+                <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
                 <ChapterLink sentence={callout.body} title={callout.phoneTitle} chapter={callout.chapter} />
               </div>
             </div>
@@ -1197,10 +1174,9 @@ export function PublicAstridCallouts({ stageRef, audience, reducedMotion, active
           }}
         >
           <div className="astrid-callout-content" data-card-audience={audience}>
-            {callout.id !== 'tools' && <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />}
+            <PublicAstridCalloutPreview chapter={callout.chapter} audience={audience} />
             <ChapterLink title={callout.title} chapter={callout.chapter} />
             <p>{callout.body}</p>
-            {callout.id === 'tools' && <IntegrationLogos />}
           </div>
         </article>
       ))}

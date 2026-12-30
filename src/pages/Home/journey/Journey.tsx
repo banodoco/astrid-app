@@ -236,7 +236,7 @@ export const JourneyFinale = memo(function JourneyFinale({
         </div>
       </div>
       <div className="j-lookup">
-        <span className="j-star" aria-hidden="true" />
+        <span className="j-star" aria-hidden="true"><span className="j-star-light" /></span>
         {onPlayDay && (
           <button type="button" className="j-pocket-day" aria-label="Watch a day go by" onClick={onPlayDay} />
         )}

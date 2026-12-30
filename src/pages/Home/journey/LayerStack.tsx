@@ -210,11 +210,15 @@ export function LayerStack({ d, leaving }: { d: Director; leaving: boolean }) {
         <span>Models</span>
         <span>Workflows</span>
       </div>
-      <RuntimePlate
-        key={'runtime-' + take + '-' + loop}
-        showClip={n === 0 && d.settled && !d.reduced && !leaving}
-        paused={d.paused}
-      />
+      {/* Replay the demo inside a stable plate. Its label and cable share
+          that plate's position through every loop and selection. */}
+      <div className="j-runtime" aria-hidden="true">
+        <RuntimePlate
+          key={'runtime-' + take + '-' + loop}
+          showClip={n === 0 && d.settled && !d.reduced && !leaving}
+          paused={d.paused}
+        />
+      </div>
       <div
         className="j-work"
         id="j-example-result"

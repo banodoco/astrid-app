@@ -57,6 +57,15 @@
     outline-offset: 3px;
   }
 }
+.astrid-callout .astrid-callout-preview {
+  position: relative;
+  height: clamp(36px, 5.3svh, 50px);
+  margin: 0 -2px 8px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #151929;
+  pointer-events: none;
+}
 @media (641px <= width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   .astrid-callout-preview { display: none; }
   .astrid-callout .astrid-callout-link {
@@ -78,7 +87,6 @@
       margin-top: 3px;
       text-wrap: pretty;
     }
-    .astrid-callout .astrid-integration-logos { min-height: 42px; }
 
     /* Grow away from the inspector and timeline so that the connector
        endpoints and the launcher remain visible. */
@@ -108,7 +116,6 @@
       height: clamp(36px, 5.5cqh, 44px);
       margin-bottom: 6px;
     }
-    .astrid-callouts .astrid-integration-logos { min-height: 36px; }
     .astrid-callouts .astrid-callout:is([data-callout="effects"], [data-callout="community"]) {
       top: 0;
       bottom: auto;
@@ -135,7 +142,8 @@
     margin: 0 9px;
     height: clamp(32px, 5svh, 42px);
   }
-  .astrid-callout[data-callout="models"] .astrid-callout-preview { margin-top: 9px; }
+  .astrid-callout:is([data-callout="models"], [data-callout="tools"]) .astrid-callout-preview { margin-top: 9px; }
+  .astrid-callout .astrid-integration-logos { pointer-events: auto; }
   .astrid-callout .astrid-callout-link {
     display: block;
     align-content: center;
@@ -164,11 +172,10 @@
     line-height: 1.3;
     text-wrap: pretty;
   }
-  .astrid-callout .astrid-integration-logos { min-height: 48px; }
 }
 
-/* Give the two Agent thumbnails a taller frame and use the same inset
-   for the tool row. Short screens keep space between the left notes. */
+/* Give the Agent previews a taller frame. Short screens keep space
+   between the left notes. */
 @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) and (height >= 640px) {
   .astrid-callouts .astrid-callout:is([data-callout="community"], [data-callout="workflows"], [data-callout="tools"]) {
     padding: 12px 14px 14px;
@@ -184,23 +191,10 @@
       margin-top: 6px;
       line-height: 1.4;
     }
-    & .astrid-integration-logos {
-      min-height: clamp(52px, 7svh, 68px);
-      margin-top: 9px;
-    }
   }
 }
 @media (width >= 1100px), (width <= 640px), (orientation: portrait), (any-pointer: coarse) {
-  .astrid-callout-preview {
-    position: relative;
-    height: clamp(36px, 5.3svh, 50px);
-    margin: 0 -2px 8px;
-    overflow: hidden;
-    border-radius: 5px;
-    background: #151929;
-    pointer-events: none;
-  }
-  .astrid-callout-preview img {
+  .astrid-callout-preview:where(:not(.astrid-integration-logos)) img {
     height: 100%;
     width: 100%;
     min-width: 0;
@@ -436,13 +430,26 @@
 
 /* The middle tools meet first, then the outside pair click into place.
    The joins stay between slots as the combinations change. */
+.astrid-callout-preview.astrid-integration-logos {
+  container-type: size;
+  display: grid;
+  padding: 0 2px;
+  background:
+    radial-gradient(circle, #ffdbbb26 .7px, transparent 1px) center / 8px 8px,
+    radial-gradient(ellipse at 48% 110%, #a05d486b, transparent 75%),
+    linear-gradient(110deg, #393359, #201e36);
+}
 .astrid-integration-logos li { --icon-lag: 235ms; --join-lag: 370ms; --approach: -7px; }
 .astrid-integration-logos li:nth-child(2) { --icon-lag: 0ms; --join-lag: 135ms; }
 .astrid-integration-logos li:nth-child(3) { --icon-lag: 55ms; }
 .astrid-integration-logos li:nth-child(4) { --icon-lag: 290ms; }
 .astrid-integration-logos li:nth-child(n+3) { --approach: 7px; }
 .astrid-integration-logos img {
-  box-shadow: 0 1px 2px #2b1d152b, 0 3px 6px #23190914;
+  box-shadow: 0 1px 2px #100e20a6, 0 3px 6px #100e204d;
+}
+.astrid-callout-preview.astrid-integration-logos img {
+  width: min(64%, 32px, 72cqh);
+  border-color: #ffebcf4d;
 }
 .astrid-integration-logos li:not(:last-child)::before {
   content: '';
@@ -451,7 +458,7 @@
   top: calc(50% - 4px);
   width: 8px;
   height: 8px;
-  color: #cc632f;
+  color: #ffc48e;
   background:
     linear-gradient(currentColor 0 0) center / 100% 1.5px no-repeat,
     linear-gradient(currentColor 0 0) center / 1.5px 100% no-repeat;
@@ -700,7 +707,7 @@
   65% { scale: 1.08; }
 }
 @keyframes astrid-inspect-plus {
-  50% { rotate: 13deg; scale: 1.36; color: #ff6e12; }
+  50% { rotate: 13deg; scale: 1.36; color: #fff5c3; }
   80% { rotate: -5deg; }
 }
 
@@ -801,12 +808,12 @@
     transition-delay: calc(640ms * var(--inspect, 0));
   }
 
-  /* Exchange the middle two tools around their shared plus. Counter-
-     rotate the marks so each logo stays upright on its half-circle. */
+  /* Only exchange the middle pair when both upright marks fit on
+     their half-circles. Smaller frames keep the in-place pulse. */
   .astrid-tool-mark {
     animation: var(--inspect-animation, astrid-inspect-pair) 740ms ease var(--icon-lag);
   }
-  @media (width > 640px) {
+  @container (aspect-ratio <= 2.4) {
     .astrid-integration-logos li:is(:nth-child(2), :nth-child(3)) .astrid-tool-mark {
       rotate: calc(180deg * var(--inspect, 0));
       transform-origin: right center;

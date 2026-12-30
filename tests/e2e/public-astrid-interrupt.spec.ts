@@ -13,7 +13,15 @@ test('skip and reverse while the editor is downloading, then land in the current
   const main = page.locator('main.astrid-public-site');
   const strip = page.locator('.j-pending-timeline');
   const move = async (id: string, section: number) => {
-    await page.locator('#' + id).evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    // On the touch deck the whole page stays fixed. Exercise the same
+    // chapter command as a swipe, including before the editor arrives.
+    if (await main.getAttribute('data-chapter-deck') !== null) {
+      const current = Number(await main.getAttribute('data-journey'));
+      const link = section > current ? /Next chapter/ : /Previous chapter/;
+      await main.getByRole('link', { name: link }).click();
+    } else {
+      await page.locator('#' + id).evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    }
     await expect(main).toHaveAttribute('data-journey', String(section));
   };
   try {
@@ -58,8 +66,7 @@ test('skip and reverse while the editor is downloading, then land in the current
   expect(Number(await live.getAttribute('data-test-offset'))).toBeLessThan(3);
   await expect(main).toHaveAttribute('data-journey', '3');
   await move('generate', 2);
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-  await expect(main).toHaveAttribute('data-journey', '1');
+  await move('tour-start', 1);
   await expect(hero.locator('.astrid-player-surface')).toBeInViewport();
   await expect(page.locator('.j-illustration, .j-source-prints, .j-pending-editor')).toHaveCount(0);
 });

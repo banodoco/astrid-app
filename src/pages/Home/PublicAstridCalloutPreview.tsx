@@ -235,8 +235,31 @@ function AgentWorkflow() {
   );
 }
 
+const INTEGRATIONS = [
+  { id: 'comfyui', name: 'ComfyUI' },
+  { id: 'wan2gp', name: 'Wan2GP' },
+  { id: 'hyperframes', name: 'HyperFrames' },
+  { id: 'ai-toolkit', name: 'AI Toolkit' },
+] as const;
+
+function IntegrationLogos() {
+  return (
+    <ul className="astrid-callout-preview astrid-integration-logos" aria-label="Open-source integrations">
+      {INTEGRATIONS.map(({ id, name }) => (
+        <li key={id} data-integration={id}>
+          <div className="astrid-tool-mark">
+            <img src={`/integration-logos/${id}.webp`} alt={name} decoding="async" width={32} height={32} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function PublicAstridCalloutPreview({ chapter, audience }: { chapter: Chapter; audience: PublicAstridAudience }) {
   const agent = audience === 'agent';
+  // Keep the four tools accessible by name alongside the chapter link.
+  if (agent && chapter === GENERATE) return <IntegrationLogos />;
   return (
     <div className="astrid-callout-preview" aria-hidden="true">
       {chapter === EXTEND && (agent ? <SharedBeats /> : <AmberOrbit />)}

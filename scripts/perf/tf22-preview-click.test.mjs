@@ -127,6 +127,9 @@ const RUNS = Number(process.env.TF22_RUNS ?? 5);
 const SCRUBBER_INPUT = 'input[type="range"][aria-label="Playback position"]';
 /** The same control, scoped to the preview surface's player (`PreviewPanel.tsx:210`). */
 const SCRUBBER_SELECTOR = `${PREVIEW} ${SCRUBBER_INPUT}`;
+
+/** Attempts allowed to land the pointer input on the target frame before the probe fails. */
+const MAX_DRAG_ATTEMPTS = 4;
 /** Set on the player while the preview fills the screen (`RemotionPreview.tsx:771`). */
 const FULLSCREEN_ATTRIBUTE = 'data-preview-fullscreen';
 /** The transport bar that carries the scrubber; the probe hides it so chrome never bleeds into the compared pixels. */
@@ -603,55 +606,121 @@ async function waitForPicture(page, label, timeoutMs = PICTURE_WAIT_MS) {
 }
 
 /**
- * Drag the preview pane's own position control to `targetFrame` and read back
- * the editor's position, stamped on the page clock immediately before the
- * pointer input.
+ * The position control's own frame: `PreviewScrubber` feeds its slider Remotion's
+ * `frameupdate`, so this is the frame the player is on. Null when the control is
+ * not in the DOM.
+ */
+async function scrubberFrame(page) {
+  return page.evaluate((selector) => {
+    const input = document.querySelector(selector);
+    if (!(input instanceof HTMLInputElement)) return null;
+    const value = Number(input.value);
+    return Number.isFinite(value) ? value : null;
+  }, SCRUBBER_SELECTOR);
+}
+
+/**
+ * The frame the player itself published for the media it drew
+ * (`ReadinessVideo.tsx:61`), recorded beside the control's frame as a second
+ * opinion. Null for a frame whose media publishes no marker (a still), which is
+ * why it never drives the aim.
+ */
+async function drawnFrame(page) {
+  return page.evaluate((selector) => {
+    const frames = [...document.querySelectorAll(`${selector} [data-preview-presented-frame]`)]
+      .map((marker) => Number(marker.getAttribute('data-preview-presented-frame')))
+      .filter((frame) => Number.isFinite(frame));
+    return frames.length ? Math.max(...frames) : null;
+  }, PREVIEW);
+}
+
+/**
+ * Drag the preview pane's own position control to `targetFrame`, stamped on the
+ * page clock immediately before the pointer input.
  *
- * The pixel for a frame comes from the track/thumb boxes (`getFingerState`),
- * and the 3-attempt loop is the ruler probe's idea: re-aim by the frames the
- * move missed. Once two attempts have been seen it takes the slope those two
- * points measure instead of the geometric one, so a layout the formula does not
- * describe still converges (never from a frame clamped at either end). Every
- * press is aimed through `elementFromPoint` first, so the input can only land on
- * the scrubber: underneath the transport sits the fullscreen picture, whose
- * click plays or pauses, and that is not a seek.
+ * The control measured is the preview pane's own fullscreen transport scrubber
+ * (`PreviewTransport.tsx:322-363`, reached by the transport's Full screen button):
+ * at this base the normal pane has no click-to-seek (`PreviewPanel.tsx:159` only
+ * sets the context/inspector target and clears selection) and a click on the
+ * fullscreen picture plays or pauses (`RemotionPreview.tsx:830-838`), so the
+ * scrubber's thumb is the preview's own pointer-to-time path.
+ *
+ * The frame is read from the control's own value, never from the editor's
+ * `data-current-time` clock, which trails the drawn frame by ~10 frames at this
+ * base and so cannot be compared against a frame. The pixel for a frame comes
+ * from the track/thumb boxes, and the correction loop is the ruler probe's idea —
+ * re-aim by the frames the move missed — with two differences that keep it
+ * stable: the pixels-per-frame is measured between the frames the previous attempt
+ * landed on (bounded to 0.2-5x the geometric value), and no single attempt may
+ * move the thumb more than a quarter of the track, so a bad sample re-aims
+ * instead of throwing the thumb to an end of the track.
+ *
+ * Every press is aimed through `elementFromPoint` first, so the input can only
+ * land on the scrubber: underneath the transport sits the fullscreen picture,
+ * whose click plays or pauses, and that is not a seek.
  */
 async function seekByScrubber(page, targetFrame, { settleMs = 350 } = {}) {
   await revealTransport(page);
   const first = await scrubberGeometry(page);
   const inputStartedAt = await beginInput(page);
   const { min, max } = first;
-  const thumbWidth = first.thumb.width;
   const track = first.track;
+  const thumbWidth = first.thumb.width;
   const y = track.y + track.height / 2;
-  let perFrame = (track.width - thumbWidth) / Math.max(1, max - min);
-  let x = track.x + thumbWidth / 2 + perFrame * (targetFrame - min);
+  // Base UI's edge alignment: the thumb's centre travels from the track's left
+  // inset to its right inset.
+  const geometric = (track.width - thumbWidth) / Math.max(1, max - min);
+  const maxStep = Math.max(8, track.width * 0.25);
+  let perFrame = geometric;
+  let x = track.x + thumbWidth / 2 + geometric * (targetFrame - min);
   let previous = null;
   const presses = [];
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    // Press the thumb where it currently is (Base UI records the grab offset),
-    // move to the pixel for the target frame, and release to commit.
+  let observed = null;
+  let attempts = 0;
+  for (; attempts < MAX_DRAG_ATTEMPTS; attempts += 1) {
     const current = await scrubberGeometry(page);
     const thumbCentreX = current.thumb.x + current.thumb.width / 2;
+    if (attempts > 0) {
+      const correction = (targetFrame - current.value) * perFrame;
+      x = thumbCentreX + Math.max(-maxStep, Math.min(maxStep, correction));
+    }
+    // Press the thumb where it currently is (Base UI records the grab offset),
+    // move to the pixel for the target frame, and release to commit.
     presses.push(await aimAtScrubber(page, thumbCentreX, y));
     await page.mouse.move(thumbCentreX, y);
     await page.mouse.down();
     await page.mouse.move(x, y, { steps: 4 });
     await page.mouse.up();
     await page.waitForTimeout(settleMs);
-    const observed = Math.round((await currentTime(page)) * FPS);
+    observed = await scrubberFrame(page);
     if (observed === targetFrame) {
-      return { observedTime: await currentTime(page), inputStartedAt, attempts: attempt + 1, presses };
+      attempts += 1;
+      break;
     }
-    const inside = observed > min && observed < max && previous !== null && previous.frame > min && previous.frame < max;
-    if (inside && observed !== previous.frame && x !== previous.x) {
-      const measured = (x - previous.x) / (observed - previous.frame);
-      if (Number.isFinite(measured) && Math.abs(measured) > 1e-6) perFrame = measured;
+    if (attempts > 0 && previous !== null && observed !== null && observed !== previous.value && x !== previous.x) {
+      const measured = (x - previous.x) / (observed - previous.value);
+      if (Number.isFinite(measured) && measured > 0) {
+        perFrame = Math.min(geometric * 5, Math.max(geometric * 0.2, measured));
+      }
     }
-    previous = { x, frame: observed };
-    x += (targetFrame - observed) * perFrame;
+    previous = { x, value: observed };
   }
-  return { observedTime: await currentTime(page), inputStartedAt, attempts: 3, presses };
+  const editorTime = await currentTime(page);
+  const frame = observed === null ? Math.round(editorTime * FPS) : observed;
+  return {
+    inputStartedAt,
+    targetFrame,
+    frame,
+    drawnFrame: await drawnFrame(page),
+    editorTime,
+    attempts,
+    presses,
+    perFrame: Number(perFrame.toFixed(4)),
+    geometricPerFrame: Number(geometric.toFixed(4)),
+    maxStep: Number(maxStep.toFixed(1)),
+    aimSignal: observed === null ? 'current-time-fallback' : 'scrubber-value',
+    aimed: frame === targetFrame,
+  };
 }
 
 /**
@@ -677,6 +746,17 @@ async function probeScrub(page, options) {
   } = options;
   const playingBefore = await isPlaying(page);
   const seek = await seekByScrubber(page, frameOf(targetTime), { settleMs });
+  // The aim is enforced before the picture check: a pointer input that landed on
+  // the wrong frame fails here, with the geometry, instead of being masked by a
+  // static clip whose reference picture cannot tell two frames apart. The picture
+  // check below stays the falsifiability control for the frame that is shown.
+  if (!seek.aimed) {
+    throw new Error(
+      `the pointer input did not land on the target frame: target ${seek.targetFrame}, control reported ${seek.frame} `
+      + `(signal ${seek.aimSignal}, ${seek.perFrame} px/frame vs geometric ${seek.geometricPerFrame}, max step ${seek.maxStep}), `
+      + `attempts ${seek.attempts}, presses ${JSON.stringify(seek.presses)}`,
+    );
+  }
   if (injectDelayMs > 0) await page.waitForTimeout(injectDelayMs);
   const picture = await waitForPicture(page, label);
   const playingAfter = await isPlaying(page);
@@ -701,9 +781,15 @@ async function probeScrub(page, options) {
   }
   return {
     inputStartedAt: seek.inputStartedAt,
-    observedTime: seek.observedTime,
+    targetFrame: seek.targetFrame,
+    frame: seek.frame,
+    drawnFrame: seek.drawnFrame,
+    observedTime: seek.editorTime,
+    aimSignal: seek.aimSignal,
     dragAttempts: seek.attempts,
     presses: seek.presses,
+    perFrame: seek.perFrame,
+    geometricPerFrame: seek.geometricPerFrame,
     playingBefore,
     playingAfter,
     pictureWaitMs: picture.waitedMs,
@@ -771,6 +857,7 @@ test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of p
   const records = [];
   const controlResults = {};
   const limitations = [
+    'the input measured is the preview pane\'s own fullscreen transport scrubber, not a click on the picture: at this base the normal pane has no click-to-seek (PreviewPanel.tsx:159 only sets context/inspector target and clears selection) and a click on the fullscreen picture plays or pauses (RemotionPreview.tsx:830-838), so the scrubber\'s thumb is the preview\'s pointer-to-time path',
     'inputToPixelMatchMs is an upper bound: the probe polls every 100 ms (the source probe\'s cadence)',
     'the player can briefly replace the picture while it catches up with a seek (Remotion\'s loading placeholder) or hold the previous one over the stage (the paused-seek hold, usePausedSeekHold.ts); the probe waits those out, records the wait as pictureWaitMs, and never photographs the hold, so the figure includes the wait and the pixel check still sees only the frame the player drew',
     'the normal preview pane has no click-to-seek (PreviewPanel.tsx:159 clears selection only); the measured control is the preview pane\'s fullscreen scrubber (PreviewTransport.tsx:322-363), reached through the transport\'s Full screen button',
@@ -876,13 +963,19 @@ test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of p
       venue: 'GitHub-hosted ubuntu-24.04 (focused-proof.yml)',
       project: { id: PROJECT_ID, timeline: TIMELINE_SLUG, note: 'the small several-clip control' },
       control: {
-        path: 'the preview pane\'s fullscreen scrubber (PreviewTransport.tsx:322-363), via the transport\'s Full screen button',
+        measured: 'the preview pane\'s own fullscreen transport scrubber/thumb (PreviewTransport.tsx:322-363), reached by the transport\'s Full screen button: the preview-carried pointer-to-time path at this base',
         normalPane: 'no click-to-seek: PreviewPanel.tsx:159 only sets context/inspector target and clears selection',
+        fullscreenPicture: 'a click on the picture plays or pauses (RemotionPreview.tsx:830-838), which is why every press is aimed at the scrubber\'s thumb and guarded by elementFromPoint',
       },
       fps: FPS,
       runs: RUNS,
       imageThreshold: IMAGE_THRESHOLD,
       records,
+      aim: {
+        signal: 'scrubber-value: the control\'s own frame (`PreviewScrubber` feeds its slider Remotion\'s `frameupdate`), read back after every attempt and required to equal the target frame before the picture check',
+        beside: 'the editor\'s `data-current-time` is recorded per record as `editorTime` and never used to aim (it trails the drawn frame); the player\'s own `data-preview-presented-frame` is recorded as `drawnFrame` where its media publishes one',
+        fallback: 'current-time-fallback, recorded per record, when the control is not in the DOM',
+      },
       summaryByKind: byKind,
       controls: controlResults,
       limitations,
@@ -895,8 +988,13 @@ test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of p
     t.diagnostic(`summary by kind: ${JSON.stringify(byKind)}`);
     for (const record of records) {
       t.diagnostic(`${record.kind}/${record.phase}/${record.run}: ${JSON.stringify({
+        targetFrame: record.targetFrame,
+        frame: record.frame,
+        drawnFrame: record.drawnFrame,
         observedTime: record.observedTime,
+        aimSignal: record.aimSignal,
         dragAttempts: record.dragAttempts,
+        perFrame: record.perFrame,
         presses: record.presses,
         playingBefore: record.playingBefore,
         playingAfter: record.playingAfter,

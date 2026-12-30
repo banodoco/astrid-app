@@ -9,7 +9,9 @@
  *   - a launcher that never becomes ready, so `LocalLauncher.start` throws after it has created a git worktree, spawned a
  *     detached process group and started its private Vite cache directory;
  *   - a Runtime interpreter that removes itself after the Runtime's CLI call, and a launcher executable that does not
- *     exist, so both spawn paths fail the way a missing executable does — an `'error'` event and never an `'exit'`.
+ *     exist, so both spawn paths fail the way a missing executable does — an `'error'` event and never an `'exit'`;
+ *   - a canonicalization that fails on the private Vite cache directory after that directory has been made, so the
+ *     directory's own creation is the only record the rollback has of it.
  *
  * `TMPDIR` is pointed at this file's own scratch directory, so every temp root the subjects create lands in one listing:
  * "no leftovers" is then a directory comparison, "no surviving process" is a `ps` search for that path, and the
@@ -237,6 +239,33 @@ test('a Runtime interpreter that vanishes before its daemon starts leaves no tem
   assert.equal(existsSync(vanishing), false, 'the fixture interpreter really removed itself, so the Runtime spawn really failed');
   assert.deepEqual(tempRoots(), rootsBefore, 'the Runtime temp root must be removed');
   assert.deepEqual(readdirSync(TEMP_HOME), [], 'nothing may be left in the temp home');
+});
+
+test('a canonicalization failure after the Vite cache directory is made still removes the cache and the worktree', async () => {
+  const rootsBefore = tempRoots();
+  const worktreesBefore = gitWorktrees();
+  // The launcher makes its private Vite cache directory and then canonicalizes it. The replacement below is the real
+  // failure mode of that second step, so what it is handed is the only thing that can still name the directory: if the
+  // assignment happens after canonicalization instead of before it, the rollback has nothing to remove and this leaks.
+  let canonicalized: string | null = null;
+  const failure = await LocalLauncher.start({
+    dataRoot: fixtures.dataRoot,
+    mode: 'dev',
+    hostedOrigin: 'off',
+    canonicalizePath: (directory: string) => {
+      canonicalized = directory;
+      assert.equal(existsSync(directory), true, 'canonicalization is asked about a directory that has already been made');
+      throw new Error(`canonicalization of ${directory} failed`);
+    },
+  }).then(() => null, (error: unknown) => error as Error);
+
+  assert.ok(failure, 'a launcher whose canonicalization failed must not be reported as one that is still starting');
+  assert.match(failure.message, /canonicalization of .* failed/, `the launcher failed on its own terms: ${failure.message}`);
+  assert.ok(canonicalized !== null, 'the launcher canonicalized the Vite cache directory it made before it failed');
+  assert.equal(existsSync(canonicalized), false, `the Vite cache directory ${canonicalized} must not outlive the failed start`);
+  assert.deepEqual(gitWorktrees(), worktreesBefore, 'the worktree and its metadata entry must be removed');
+  assert.deepEqual(tempRoots(), rootsBefore, 'the worktree scratch root and the Vite cache must be removed');
+  assert.deepEqual(readdirSync(TEMP_HOME), [], `nothing may be left in the temp home: ${readdirSync(TEMP_HOME).join(', ')}`);
 });
 
 test('a launcher whose executable cannot be spawned rolls back the worktree and cache it made', async () => {

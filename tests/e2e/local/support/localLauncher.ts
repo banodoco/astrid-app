@@ -632,6 +632,11 @@ export interface LauncherOptions {
   readonly hostedOrigin: 'hosted' | 'off';
   /** A checkout to run from, already built if the mode is `preview`; one is created and removed with this launcher otherwise. */
   readonly appRoot?: string;
+  /**
+   * How this launcher canonicalizes the scratch directory it makes for Vite (`realpathSync` unless a test says otherwise).
+   * A replacement may fail: the directory it is given already exists and is the rollback's business from then on.
+   */
+  readonly canonicalizePath?: (directory: string) => string;
 }
 
 /**
@@ -678,6 +683,7 @@ export class LocalLauncher {
       previewArgs.push('--preview', '--preview-dir', options.previewDirectory);
     }
     const environment = resolveLauncherEnvironment();
+    const canonicalizePath = options.canonicalizePath ?? realpathSync;
     const port = await freePort();
     // Every allocation this start makes — the worktree, the Vite cache directory, the process group — is inside this one
     // rollback, so a failure at any point (a git that refuses the worktree, a cache directory that cannot be made, a
@@ -688,7 +694,10 @@ export class LocalLauncher {
     let launcher: LocalLauncher | undefined;
     try {
       appRoot = options.appRoot ?? createAppWorktree();
-      viteCacheDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'astrid-launcher-vite-cache-')));
+      // Made first, canonicalized second: a canonicalization that fails must not be able to leave the directory it was
+      // handed — a directory nothing recorded — outside the rollback below.
+      viteCacheDir = mkdtempSync(path.join(tmpdir(), 'astrid-launcher-vite-cache-'));
+      viteCacheDir = canonicalizePath(viteCacheDir);
       const args = [path.join(appRoot, 'scripts', 'dev-local-workspace.mjs'), '--data-root', options.dataRoot, ...previewArgs];
       const child = spawn(process.execPath, args, {
         cwd: appRoot,

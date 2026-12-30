@@ -122,6 +122,22 @@ const FULLSCREEN_ATTRIBUTE = 'data-preview-fullscreen';
 const TRANSPORT_SELECTOR = '.astrid-preview-transport';
 
 /**
+ * The player's own interim states, neither of which is the frame under the
+ * pointer: the loading placeholder Remotion swaps in place of the composition
+ * while the frame's media is still arriving (`RemotionPreview.tsx:822`), and the
+ * paused-seek hold — a canvas copy of the previous picture drawn over the stage
+ * (`usePausedSeekHold.ts:139-142`). A capture taken while either is up reads the
+ * wrong thing, so the probe waits for a real picture and never photographs the hold.
+ */
+const LOADING_PLACEHOLDER = '[data-testid="preview-loading-placeholder"]';
+const SEEK_HOLD = '[data-preview-seek-hold]';
+
+/** How long the picture may take to come back after a pointer input before the probe fails. */
+const PICTURE_WAIT_MS = Number(process.env.TF22_PICTURE_WAIT_MS ?? 30_000);
+/** How many times a capture may lose the picture to an interim state before the probe fails. */
+const CAPTURE_ATTEMPTS = Number(process.env.TF22_CAPTURE_ATTEMPTS ?? 3);
+
+/**
  * The five kinds of point, on the seeded control timeline.
  *
  * Control geometry — track V1 paints above V2, so the visible picture is V1:
@@ -366,6 +382,72 @@ async function revealTransport(page) {
 }
 
 /**
+ * What the preview surface is showing right now, read from the DOM the pixel
+ * check will screenshot: every media element with the box Playwright's own
+ * `:visible` is built from (a non-empty rectangle and no `visibility: hidden`),
+ * the interim states above, and the surface's own box. Kept as one object so a
+ * slow or missing picture is reported by name instead of as a bare timeout.
+ */
+async function pictureCensus(page) {
+  return page.evaluate((selectors) => {
+    const surface = document.querySelector(selectors.surface);
+    if (!surface) return { surface: false };
+    const describe = (node) => {
+      const rect = node.getBoundingClientRect();
+      const style = window.getComputedStyle(node);
+      const src = node.getAttribute('src') ?? '';
+      return {
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+        visibility: style.visibility,
+        display: style.display,
+        mediaState: node.getAttribute('data-media-state'),
+        src: src.split('/').pop() || null,
+      };
+    };
+    const rect = surface.getBoundingClientRect();
+    return {
+      surface: true,
+      surfaceBox: [Math.round(rect.width), Math.round(rect.height)],
+      surfaceHidden: surface.hasAttribute('hidden'),
+      pictures: [...surface.querySelectorAll('img')].map(describe),
+      videos: surface.querySelectorAll('video').length,
+      canvases: surface.querySelectorAll('canvas').length,
+      loadingPlaceholder: surface.querySelector(selectors.loadingPlaceholder) !== null,
+      seekHold: surface.querySelector(selectors.seekHold) !== null,
+      fullscreen: document.querySelector('[data-preview-fullscreen]')?.getAttribute('data-preview-fullscreen') ?? null,
+    };
+  }, { surface: PREVIEW, loadingPlaceholder: LOADING_PLACEHOLDER, seekHold: SEEK_HOLD });
+}
+
+/** Whether the census describes a picture the pixel check can photograph. */
+function pictureIsUp(census) {
+  return census.surface === true
+    && census.seekHold !== true
+    && census.pictures.some((picture) => picture.w > 0 && picture.h > 0 && picture.visibility !== 'hidden');
+}
+
+/**
+ * Wait until the preview is actually showing a picture again: a visible media
+ * element and no paused-seek hold over the stage. Returns how long that took and
+ * the census it settled on, so a picture that arrives late is a recorded number
+ * in the figure rather than a silent retry, and a picture that never arrives
+ * fails with the DOM that was there instead of a bare locator timeout.
+ */
+async function waitForPicture(page, label, timeoutMs = PICTURE_WAIT_MS) {
+  const startedAt = Date.now();
+  let census = null;
+  for (;;) {
+    census = await pictureCensus(page);
+    if (pictureIsUp(census)) return { waitedMs: Date.now() - startedAt, census };
+    if (Date.now() - startedAt >= timeoutMs) break;
+    await page.waitForTimeout(100);
+  }
+  process.stderr.write(`[tf22] ${label}: no picture after ${timeoutMs} ms: ${JSON.stringify(census)}\n`);
+  throw new Error(`the preview showed no picture within ${timeoutMs} ms of the pointer input: ${JSON.stringify(census)}`);
+}
+
+/**
  * Drag the preview pane's own position control to `targetFrame` and read back
  * the editor's position, stamped on the page clock immediately before the
  * pointer input.
@@ -417,6 +499,13 @@ async function seekByScrubber(page, targetFrame, { settleMs = 350 } = {}) {
  * for `targetTime`, optionally wait `injectDelayMs`, then poll until the preview
  * matches `referencePath` (the probe's independent reference-picture check).
  *
+ * The seek is measured until the right frame is shown, so the wait for a picture
+ * is inside the figure, and a picture the player takes seconds to put back stands
+ * in it. What is never inside it is the wrong picture: the hold over the stage and
+ * Remotion's loading placeholder are waited out, and the capture is retried when
+ * one of them takes the picture away between the wait and the screenshot.
+ * `pictureWaitMs` and `captureAttempts` are recorded so that shows in the run.
+ *
  * Returns the same contract the run manifest records for TF-1 plus the pixel
  * evidence: the matched RMSE, the wrong-reference RMSE, and whether the right
  * frame was actually shown.
@@ -428,14 +517,32 @@ async function probeScrub(page, options) {
   } = options;
   const seek = await seekByScrubber(page, frameOf(targetTime), { settleMs });
   if (injectDelayMs > 0) await page.waitForTimeout(injectDelayMs);
-  const match = await matchPixels(page, {
-    label, referencePath, wrongReferencePath,
-    inputStartedAt: seek.inputStartedAt, mediaSelector, threshold, artifactsDir,
-  });
+  const picture = await waitForPicture(page, label);
+  let match = null;
+  let captureAttempts = 0;
+  while (captureAttempts < CAPTURE_ATTEMPTS) {
+    captureAttempts += 1;
+    try {
+      match = await matchPixels(page, {
+        label, referencePath, wrongReferencePath,
+        inputStartedAt: seek.inputStartedAt, mediaSelector, threshold, artifactsDir,
+      });
+      break;
+    } catch (error) {
+      if (captureAttempts >= CAPTURE_ATTEMPTS) throw error;
+      process.stderr.write(`[tf22] ${label}: capture ${captureAttempts} lost the picture (${error.message.split('\n')[0]}); waiting for it again\n`);
+      await waitForPicture(page, `${label}-retry${captureAttempts}`);
+    }
+  }
+  if (picture.waitedMs > 1_000 || captureAttempts > 1) {
+    process.stderr.write(`[tf22] ${label}: picture after ${picture.waitedMs} ms, capture attempts ${captureAttempts}\n`);
+  }
   return {
     inputStartedAt: seek.inputStartedAt,
     observedTime: seek.observedTime,
     dragAttempts: seek.attempts,
+    pictureWaitMs: picture.waitedMs,
+    captureAttempts,
     inputToPixelMatchMs: match.matched ? match.inputToPixelMatchMs : null,
     rmse: match.rmse,
     wrongRmse: match.wrongRmse,
@@ -499,6 +606,7 @@ test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of p
   const controlResults = {};
   const limitations = [
     'inputToPixelMatchMs is an upper bound: the probe polls every 100 ms (the source probe\'s cadence)',
+    'the player can briefly replace the picture while it catches up with a seek (Remotion\'s loading placeholder) or hold the previous one over the stage (the paused-seek hold, usePausedSeekHold.ts); the probe waits those out, records the wait as pictureWaitMs, and never photographs the hold, so the figure includes the wait and the pixel check still sees only the frame the player drew',
     'the normal preview pane has no click-to-seek (PreviewPanel.tsx:159 clears selection only); the measured control is the preview pane\'s fullscreen scrubber (PreviewTransport.tsx:322-363), reached through the transport\'s Full screen button',
     'the control is the seeded demo timeline; it carries no nested shot and no crossfade element, so those two kinds are exercised at the nearest representative media position (see each record\'s note)',
     'the preview is image-only here: the demo\'s V2 clip is H.264, which Playwright\'s bundled Chromium cannot decode, so no target lands on it',
@@ -590,6 +698,11 @@ test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of p
         repeatedMs: rows.filter((row) => row.phase === 'repeated').map((row) => row.inputToPixelMatchMs),
         medianFirstMs: median(rows.filter((row) => row.phase === 'first').map((row) => row.inputToPixelMatchMs)),
         medianRepeatedMs: median(rows.filter((row) => row.phase === 'repeated').map((row) => row.inputToPixelMatchMs)),
+        // The wait for the picture is part of the figure (the seek is measured
+        // until the right frame is shown), so it is summarised beside it.
+        medianPictureWaitMs: median(rows.map((row) => row.pictureWaitMs)),
+        maxPictureWaitMs: rows.length ? Math.max(...rows.map((row) => row.pictureWaitMs)) : null,
+        capturesRetried: rows.filter((row) => row.captureAttempts > 1).length,
       };
     }
     const manifest = {

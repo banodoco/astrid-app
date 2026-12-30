@@ -63,13 +63,16 @@ export interface MediaImportOptions {
  */
 export const RUNTIME_MEDIA_IMPORT_MAX_BYTES = 5 * 1024 ** 3;
 
-export function assertRuntimeMediaImportSize(file: Pick<File, 'name' | 'size'>): void {
+/** Bytes to import, with the name a File carries for free and a Blob does not. */
+export type MediaImportSource = Blob & { readonly name?: string };
+
+export function assertRuntimeMediaImportSize(file: Pick<MediaImportSource, 'name' | 'size'>): void {
   if (file.size <= RUNTIME_MEDIA_IMPORT_MAX_BYTES) {
     return;
   }
 
   throw new Error(
-    `${file.name} exceeds the Workspace Runtime media limit of 5 GiB`,
+    `${file.name ?? 'The media'} exceeds the Workspace Runtime media limit of 5 GiB`,
   );
 }
 
@@ -142,9 +145,10 @@ export interface AssetResolver {
     file: File,
     options: UploadAssetOptions,
   ): Promise<UploadedAssetResult>;
-  /** Import image/video bytes into the provider's canonical media catalog. */
+  /** Import image/video/audio bytes into the provider's canonical media catalog.
+   *  Bytes that carry no name of their own must be named in `options.filename`. */
   prepareMediaImport?(
-    file: File,
+    file: MediaImportSource,
     options?: MediaImportOptions,
   ): Promise<PreparedMediaImport>;
   uploadAsset?(

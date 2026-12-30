@@ -55,6 +55,7 @@ import {
   type AssetResolveRequest,
   type AssetUploadRequest,
   type MediaImportOptions,
+  type MediaImportSource,
   type PreparedMediaImport,
 } from '@/tools/video-editor/data/AssetResolver.ts';
 import type { TimelineBundleEnvelope } from '@/tools/video-editor/data/typed/timelineBundle.ts';
@@ -1407,22 +1408,25 @@ export class RuntimeDataProvider implements DataProvider {
    * crash or a lost reply asks Runtime for the very same operation.
    */
   async prepareMediaImport(
-    file: File,
+    file: MediaImportSource,
     options: MediaImportOptions = {},
   ): Promise<PreparedMediaImport> {
     return this.prepareMediaImportAtBoundary(file, options, true);
   }
 
   private async prepareMediaImportAtBoundary(
-    file: File,
+    file: MediaImportSource,
     options: MediaImportOptions,
     captureNativeSelection: boolean,
   ): Promise<PreparedMediaImport> {
     assertRuntimeMediaImportSize(file);
+    const filename = options.filename ?? file.name;
+    if (filename === undefined) {
+      throw new Error('A media import must name the bytes it stores');
+    }
     const importOperationId = options.importOperationId ?? generateUUID();
     assertRuntimeMediaImportOperationId(importOperationId);
     const mediaType = options.mediaType ?? file.type;
-    const filename = options.filename ?? file.name;
     persistMediaImportOperation(this.projectId, importOperationId, { filename, mediaType });
 
     const data = file;

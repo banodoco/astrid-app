@@ -1,6 +1,7 @@
 import { createElement, useState } from 'react';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type * as ReactQueryModule from '@tanstack/react-query';
 import type { TimelineStoreApi } from '../../hooks/timelineStore.ts';
 import type { TimelineViewStoreApi } from '../../lib/timeline-view-store.ts';
 import { setupTranscriptHost } from '../../lib/transcript-panel-binding.fixture.ts';
@@ -10,6 +11,11 @@ import { VideoEditorAssetPanelSurface } from './VideoEditorAssetPanelSurface';
 
 const state = vi.hoisted(() => ({ store: null as TimelineStoreApi | null, view: null as TimelineViewStoreApi | null }));
 vi.mock('./AssetPanel.tsx', () => ({ default: () => null }));
+// The host imports panel media through the editor's query cache.
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactQueryModule>()),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
 vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({ useOptionalVideoEditorRuntime: () => ({ timelineViewStore: state.view }) }));
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async (importOriginal) => ({
   ...await importOriginal<object>(),

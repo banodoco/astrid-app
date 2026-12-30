@@ -30,8 +30,6 @@ export default defineConfig({
       // Edge function tests run the function under Node: Deno's std `serve` becomes a recorder of the handler.
       'https://deno.land/std@0.224.0/http/server.ts': path.resolve(projectRoot, 'supabase/functions/_tests/mocks/denoHttpServer.ts'),
       'npm:groq-sdk@0.26.0': path.resolve(projectRoot, 'supabase/functions/_tests/mocks/groqSdk.ts'),
-      // Astrid's pack-owned UI tests (run through checkout-lane wrappers) have no node_modules of their own.
-      '@testing-library/react': path.resolve(projectRoot, 'node_modules/@testing-library/react'),
       'remotion': path.resolve(projectRoot, 'node_modules/remotion'),
       '@remotion/layout-utils': path.resolve(projectRoot, 'node_modules/@remotion/layout-utils'),
       '@remotion/media': path.resolve(projectRoot, 'node_modules/@remotion/media'),

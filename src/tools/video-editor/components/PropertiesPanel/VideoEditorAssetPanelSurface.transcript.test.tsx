@@ -16,7 +16,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactQueryModule>()),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
-vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({ useOptionalVideoEditorRuntime: () => ({ timelineViewStore: state.view }) }));
+vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({ useOptionalVideoEditorRuntime: () => ({ timelineViewStore: state.view, project: { projectId: 'project-1' } }) }));
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', async (importOriginal) => ({
   ...await importOriginal<object>(),
   useTimelineStoreApiSafe: () => state.store,

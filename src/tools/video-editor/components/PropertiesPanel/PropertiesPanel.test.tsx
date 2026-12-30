@@ -467,6 +467,7 @@ describe('PropertiesPanel registry surfaces', () => {
 
   it('keeps the public editor Inspector selected when its Extensions surface is unavailable', () => {
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       timelineEditability: { checkTimeline: () => ({ allowed: false }) },
     });
     const BodyInspector = () => <div data-testid="mock-public-editor-inspector" />;
@@ -872,6 +873,7 @@ describe('HostContributionErrorBoundary — inspector sections', () => {
     // Build a runtime with the host-owned contribution index.
 
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       extensionRuntime: {
         contributionIndex: createContributionIndex([
           { kind: 'inspectorSection', contributionId: 'before-alpha', extensionId: 'ext.alpha' },
@@ -901,6 +903,7 @@ describe('HostContributionErrorBoundary — inspector sections', () => {
   it('falls back to undefined extensionId when contributionIndex is unavailable', () => {
     // Runtime exists but without extensionRuntime or contributionIndex
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       getRecoveryKey: vi.fn(() => '0'),
       incrementRecoveryKey: vi.fn(() => '0'),
     });
@@ -943,6 +946,7 @@ describe('HostContributionErrorBoundary — inspector sections', () => {
     });
 
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       extensionRuntime: {
         contributionIndex: createContributionIndex([
           { kind: 'inspectorSection', contributionId: 'before-tracked', extensionId: 'ext.tracked' },
@@ -982,6 +986,7 @@ describe('HostContributionErrorBoundary — inspector sections', () => {
     const incrementRecoveryKeySpy = vi.fn(() => '2');
 
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       extensionRuntime: {
         contributionIndex: createContributionIndex([
           { kind: 'inspectorSection', contributionId: 'before-once', extensionId: 'ext.once' },
@@ -1019,6 +1024,7 @@ describe('HostContributionErrorBoundary — inspector sections', () => {
     const getRecoveryKeySpy = vi.fn(() => '1');
 
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       extensionRuntime: {
         contributionIndex: createContributionIndex([]), // empty index
       },
@@ -1069,6 +1075,7 @@ describe('HostContributionErrorBoundary — asset panels', () => {
 
   it('renders extension asset panels through HostContributionErrorBoundary with extensionId from ownerMap', () => {
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       extensionRuntime: {
         contributionIndex: createContributionIndex([
           { kind: 'panel', contributionId: 'asset-panel-extra', extensionId: 'ext.panels' },
@@ -1098,6 +1105,7 @@ describe('HostContributionErrorBoundary — asset panels', () => {
     const incrementRecoveryKeySpy = vi.fn(() => '2');
 
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       extensionRuntime: {
         contributionIndex: createContributionIndex([
           { kind: 'panel', contributionId: 'asset-panel-tracked', extensionId: 'ext.tracked' },
@@ -1127,6 +1135,7 @@ describe('HostContributionErrorBoundary — asset panels', () => {
     const getRecoveryKeySpy = vi.fn(() => '1');
 
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       extensionRuntime: {
         contributionIndex: createContributionIndex([]),
       },
@@ -1292,6 +1301,7 @@ describe('PropertiesPanel — data item inspector dispatch', () => {
       selectedTrackId: 'picture',
     });
     useOptionalVideoEditorRuntimeMock.mockReturnValue({
+      project: { projectId: 'project-1' },
       shots: {
         canonicalOccurrences: [{
           occurrenceId: 'occurrence-opening',

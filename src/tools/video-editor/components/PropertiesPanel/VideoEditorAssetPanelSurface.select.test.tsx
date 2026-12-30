@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock('@/tools/video-editor/contexts/VideoEditorRuntimeContext.tsx', () => ({
-  useOptionalVideoEditorRuntime: () => ({ timelineViewStore: {} }),
+  useOptionalVideoEditorRuntime: () => ({ timelineViewStore: {}, project: { projectId: 'project-1' } }),
 }));
 vi.mock('@/tools/video-editor/hooks/timelineStore.ts', () => ({
   useTimelineEditorData: () => ({ data: null, preferences: {} }),

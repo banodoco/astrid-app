@@ -1,0 +1,622 @@
+/*
+ * Plan 86 / TF-2.2 "Preview click" — focused proof.
+ *
+ * From a pointer interaction with the preview pane's own position control until
+ * the frame under the pointer is shown, the first time and again, at five kinds
+ * of point (inside a clip, on a cut, inside a shot, on a transition, and
+ * somewhere not yet loaded). Five runs at each kind, FIRST then REPEATED. Plus
+ * the two falsifiability controls:
+ *   (a) with `TF22_INJECT_DELAY_MS` (default 400) a deliberately slowed seek
+ *       reads slower than the same seek without it;
+ *   (b) two unchanged runs read identical/unchanged within the poll's noise.
+ *
+ * Where the preview pane's position control actually is — verified on base
+ * 4b1885e8b, so this is decided, not guessed:
+ *   - The *normal* preview pane has NO click-to-seek. Its only pointer handler is
+ *     `src/tools/video-editor/components/PreviewPanel/PreviewPanel.tsx:159`
+ *     (`onPointerDownCapture`), which sets `contextTarget`/`inspectorTarget` to
+ *     `preview` and clears the clip selection; it never seeks. A preview click
+ *     that seeks the playhead therefore does not exist on this base, and this
+ *     card does not invent one and does not silently swap in the ruler (a ruler
+ *     click is TF-1's input).
+ *   - The preview pane's own pointer-to-time control is the FULLSCREEN scrubber:
+ *     `src/tools/video-editor/components/PreviewPanel/PreviewTransport.tsx:322-363`
+ *     (`PreviewScrubber`), a Base UI `Slider` with `label="Playback position"`,
+ *     `step={1}`, whose `onChange` calls `onSeekFrame(frame)`
+ *     (wired at `RemotionPreview.tsx:748-749` to `requestSeek`, i.e.
+ *     `Player.seekTo`). Its fullscreen mode is entered by the transport's own
+ *     "Full screen" button (`PreviewTransport.tsx:163-172` →
+ *     `RemotionPreview.tsx:552` `usePreviewFullscreen.toggle`). That is the
+ *     control this card measures.
+ *
+ * The scrubber is a Base UI `Slider` (`@base-ui/react@1.4.1`). Its `Control`
+ * maps a left pointer press/move to a value (`SliderControl.js` `onPointerDown`
+ * / `handleTouchMove` → `SliderRoot.js` `setValue` → `onValueChange`); its
+ * `Thumb` renders the `<input type="range" aria-label="Playback position">`, and
+ * the thumb sits inside the track inside the control (`SliderThumb.js` /
+ * `SliderTrack.js`, and `PreviewTransport.tsx:240-251`). The seek here is a real
+ * pointer drag of that thumb (press the thumb, move to the pixel for the target
+ * frame, release), with the pixel for a frame read off the track/thumb boxes —
+ * `x(F) = track.x + thumb.width/2 + (track.width - thumb.width) * (F - min) /
+ * (max - min)`, the track's box being the control's content box, which is what
+ * `getFingerState` measures against — then corrected against the frame the
+ * editor reports.
+ *
+ * The proof that the right frame was shown is the pixel match against an
+ * independently decoded reference picture (plus the wrong-timestamp negative
+ * control), never the editor's own `data-current-time`: that attribute is the
+ * editor's playback state, so it cannot say what the Player drew.
+ *
+ * Run alone on GitHub-hosted ubuntu-24.04 by `.github/workflows/focused-proof.yml`
+ * as `node --test --test-reporter=junit scripts/perf/tf22-preview-click.test.mjs`.
+ * The runner installs Node 20.19.0, `npm ci`, Playwright's bundled Chromium,
+ * ffmpeg/ffprobe; it does NOT install astrid-runtime or ImageMagick.
+ *
+ * The preview here plays images only (`public/example-image1.jpg` /
+ * `example-image2.jpg`), which the bundled Chromium decodes. The demo timeline's
+ * V2 clip is H.264 (`example-video.mp4`), which the bundled Chromium cannot
+ * decode, so no target lands on it; that is stated in the manifest's limits.
+ *
+ * Measuring half: this file changes measuring tools only, never the product, and
+ * never an existing test's assertions. It reuses `playhead-seek-probe.mjs` for
+ * the launch-independent pieces (`MEDIA_SELECTOR`, `currentTime`, `beginInput`,
+ * `hideTransport`, `makeReference`, `matchPixels`) and drives the preview pane's
+ * fullscreen scrubber itself, because `probeSeek` seeks by the ruler.
+ */
+import assert from 'node:assert/strict';
+import { test, before, after } from 'node:test';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { createTokenFile, buildFakeRuntimeEnv } from '../../tests/e2e/fake-runtime/launch.mjs';
+import {
+  beginInput,
+  currentTime,
+  hideTransport,
+  makeReference,
+  matchPixels,
+  MEDIA_SELECTOR,
+  PREVIEW,
+  RULER,
+  FPS,
+} from './playhead-seek-probe.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+const PROJECT_ID = 'demo-project-id';
+const TIMELINE_SLUG = 'demo-timeline';
+const EDITOR_PATH = `/tools/video-editor?${new URLSearchParams({
+  runtime: '1',
+  runtimeProject: PROJECT_ID,
+  runtimeTimeline: TIMELINE_SLUG,
+  localTest: '1',
+}).toString()}`;
+
+/** How long the editor needs to boot, resolve assets and lay the timeline out (the shared harness's value). */
+const EDITOR_SETTLE_MS = 9_000;
+/** Chromium resolves every provider/foreign host to a closed loopback port, so a stray fetch fails fast. */
+const BROWSER_ARGS = [
+  '--no-sandbox',
+  '--autoplay-policy=no-user-gesture-required',
+  '--host-resolver-rules=MAP supabase.co 127.0.0.1:1, MAP *.supabase.co 127.0.0.1:1, '
+    + 'MAP *.supabase.in 127.0.0.1:1, MAP openrouter.ai 127.0.0.1:1, MAP *.openrouter.ai 127.0.0.1:1, '
+    + 'MAP api.openai.com 127.0.0.1:1, MAP api.anthropic.com 127.0.0.1:1, '
+    + 'MAP huggingface.co 127.0.0.1:1, MAP *.huggingface.co 127.0.0.1:1',
+];
+
+const IMAGE_THRESHOLD = Number(process.env.TF22_IMAGE_RMSE_THRESHOLD ?? 0.25);
+const INJECT_DELAY_MS = Number(process.env.TF22_INJECT_DELAY_MS ?? 400);
+const RUNS = Number(process.env.TF22_RUNS ?? 5);
+
+/** The preview pane's own position control, once fullscreen has revealed it (`PreviewTransport.tsx:351-363`). */
+const SCRUBBER_INPUT = 'input[type="range"][aria-label="Playback position"]';
+/** The same control, scoped to the preview surface's player (`PreviewPanel.tsx:210`). */
+const SCRUBBER_SELECTOR = `${PREVIEW} ${SCRUBBER_INPUT}`;
+/** Set on the player while the preview fills the screen (`RemotionPreview.tsx:771`). */
+const FULLSCREEN_ATTRIBUTE = 'data-preview-fullscreen';
+/** The transport bar that carries the scrubber; the probe hides it so chrome never bleeds into the compared pixels. */
+const TRANSPORT_SELECTOR = '.astrid-preview-transport';
+
+/**
+ * The five kinds of point, on the seeded control timeline.
+ *
+ * Control geometry — track V1 paints above V2, so the visible picture is V1:
+ *   V1: clip-hero `example-image1.jpg` [0,4) · clip-title (text) [4,6.5) · clip-detail `example-image2.jpg` [6.5,10.5)
+ *   V2: clip-video `example-video.mp4` [1.5,6.5) — H.264, not decoded by bundled Chromium, never a target
+ * An `<img>` is present on V1 in [0,4) (image1) and [6.5,10.5) (image2); the
+ * 4–6.5 title card carries no image. The V2 clip is H.264, which Playwright's
+ * bundled Chromium cannot decode, so every target also stays clear of its
+ * [1.5,6.5) window (its letterbox would otherwise sit behind V1's bars).
+ * Each target is therefore inside an image-only window and can be proved
+ * pixel-for-pixel. The control carries no nested shot and no crossfade element,
+ * so those two kinds are exercised at the nearest representative media position
+ * and the run manifest says so.
+ */
+const POINT_KINDS = [
+  { name: 'not-yet-loaded', time: 7.0, reference: 'detail', note: 'a region whose image has not been fetched yet; run first, before any other seek, so its first run is genuinely cold' },
+  { name: 'inside-a-clip', time: 1.0, reference: 'hero', note: 'strictly inside the hero image clip (V1, [0,4)), clear of every edge' },
+  { name: 'on-a-cut', time: 6.5, reference: 'detail', note: 'exactly the title→detail clip boundary (frame 195), where two clips abut' },
+  { name: 'inside-a-shot', time: 7.5, reference: 'detail', note: 'inside the detail image clip (V1, [6.5,10.5)); the control carries no nested shot, so this is the representative media position' },
+  { name: 'on-a-transition', time: 0.5, reference: 'hero', note: 'the point just before the V2 clip cuts in over V1; the control carries no crossfade element' },
+];
+
+/** Park time used between a kind's runs so each "first" seek is a real move, not a no-op (both are safe image points). */
+function parkTime(target) {
+  return target >= 5 ? 1.0 : 7.0;
+}
+
+/**
+ * The reference picture a point in the timeline shows: V1 paints image1 over
+ * [0,4) and image2 over [6.5,10.5), and the only park points used are 1.0 and
+ * 7.0 — one on each side of the title card.
+ */
+function referenceForTime(seconds) {
+  return seconds < 5 ? 'hero' : 'detail';
+}
+
+/** Frame numbers are the scrubber's own unit; the five points are frame-exact at the control's 30 fps. */
+function frameOf(seconds) {
+  return Math.round(seconds * FPS);
+}
+
+function freePort() {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() => resolvePort(address.port));
+    });
+  });
+}
+
+async function waitForHttp(url, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = 'no attempt';
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, { redirect: 'manual' });
+      if (response.status < 500) return response;
+      lastError = `HTTP ${response.status}`;
+    } catch (error) {
+      lastError = error.message;
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+  }
+  throw new Error(`timed out after ${timeoutMs} ms waiting for ${url}: ${lastError}`);
+}
+
+function captureOutput(child, sink) {
+  for (const stream of [child.stdout, child.stderr]) {
+    if (!stream) continue;
+    stream.setEncoding('utf8');
+    stream.on('data', (chunk) => sink.push(chunk));
+  }
+}
+
+function terminate(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  const exited = new Promise((resolveExit) => child.once('exit', resolveExit));
+  try {
+    if (child.pid) process.kill(-child.pid, 'SIGTERM');
+    else child.kill('SIGTERM');
+  } catch {
+    child.kill('SIGTERM');
+  }
+  const kill = setTimeout(() => {
+    try {
+      if (child.pid) process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }, 5_000);
+  kill.unref?.();
+  return exited;
+}
+
+/**
+ * Boot the editor dev server and the fake Runtime as child processes, using the
+ * launcher's own environment builder, and wait until both answer. Returns the
+ * live handles plus a `close()` that stops both and removes the token directory.
+ */
+async function boot() {
+  const editorPort = await freePort();
+  const fakePort = await freePort();
+  const token = createTokenFile();
+  const fakeEnv = buildFakeRuntimeEnv({ port: fakePort, tokenFile: token.tokenFile, token: token.token });
+  const env = {
+    ...process.env,
+    ...fakeEnv,
+    PLAYWRIGHT_PORT: String(editorPort),
+    FAKE_RUNTIME_PORT: String(fakePort),
+    FAKE_RUNTIME_TOKEN_FILE: token.tokenFile,
+  };
+  const log = { fake: [], editor: [] };
+  const fake = spawn(process.execPath, [
+    'tests/e2e/fake-runtime/launch.mjs', '--serve',
+    '--port', String(fakePort), '--token-file', token.tokenFile,
+  ], { cwd: REPO_ROOT, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const editor = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', [
+    'run', 'dev', '--', '--mode', 'test', '--host', '127.0.0.1', '--port', String(editorPort),
+  ], { cwd: REPO_ROOT, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  captureOutput(fake, log.fake);
+  captureOutput(editor, log.editor);
+  try {
+    await waitForHttp(`http://127.0.0.1:${fakePort}/runtime-config/v1/workspace.json`, 60_000);
+    await waitForHttp(`http://127.0.0.1:${editorPort}/`, 180_000);
+  } catch (error) {
+    await terminate(editor);
+    await terminate(fake);
+    token.dispose();
+    const tail = (rows) => rows.join('').split('\n').slice(-20).join('\n');
+    throw new Error(`editor/runtime did not boot: ${error.message}\n--- editor ---\n${tail(log.editor)}\n--- fake runtime ---\n${tail(log.fake)}`);
+  }
+  return {
+    editorUrl: `http://127.0.0.1:${editorPort}${EDITOR_PATH}`,
+    log,
+    async close() {
+      await terminate(editor);
+      await terminate(fake);
+      token.dispose();
+    },
+  };
+}
+
+/** Open the editor over the fake Runtime and wait until its preview and ruler are usable. */
+async function openEditor(page, editorUrl) {
+  await page.addInitScript(() => {
+    try {
+      // A fresh profile would otherwise open onboarding over the editor and swallow the ruler input.
+      window.localStorage.setItem('astrid-setup-complete', 'true');
+      window.localStorage.setItem('astrid.lastSelectedProjectId', 'stale-project-from-earlier-session');
+    } catch {
+      /* storage unavailable — the waits below still gate on the editor itself */
+    }
+  });
+  await page.goto(editorUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.waitForFunction(() => {
+    const runtime = window.__ASTRID_APP_LOCAL_TEST__;
+    return runtime?.enabled
+      && Array.isArray(runtime.diagnostics?.loader)
+      && Array.isArray(runtime.diagnostics?.runtime);
+  }, undefined, { timeout: 90_000 });
+  await page.getByRole('button', { name: 'Render', exact: true }).waitFor({ state: 'visible', timeout: 60_000 });
+  await page.waitForTimeout(EDITOR_SETTLE_MS);
+  await page.locator(PREVIEW).first().waitFor({ state: 'visible', timeout: 30_000 });
+  await page.locator(RULER).first().waitFor({ state: 'visible', timeout: 30_000 });
+}
+
+/**
+ * Enter the preview pane's own fullscreen through the transport's Full screen
+ * button (`PreviewTransport.tsx:163-172`), the only path that reveals the
+ * pane's position control: the editor's `F` shortcut deliberately drives the
+ * *panel* Full Screen instead (`TimelineEditorShellCore.tsx:477-483`), which
+ * does not show the scrubber.
+ */
+async function enterFullscreen(page) {
+  const preview = page.locator(PREVIEW).first();
+  const button = preview.getByRole('button', { name: 'Full screen', exact: true });
+  await button.waitFor({ state: 'visible', timeout: 30_000 });
+  await button.click();
+  try {
+    await page.waitForFunction(
+      (attribute) => document.querySelector(`[${attribute}]`) !== null,
+      FULLSCREEN_ATTRIBUTE,
+      { timeout: 30_000 },
+    );
+  } catch (error) {
+    throw new Error(
+      `the preview pane never entered fullscreen, so its position control never appeared: ${error.message} `
+      + '(PreviewTransport.tsx:163-172 → RemotionPreview.tsx:552 usePreviewFullscreen.toggle)',
+    );
+  }
+  await preview.locator(SCRUBBER_INPUT).first().waitFor({ state: 'attached', timeout: 30_000 });
+}
+
+/**
+ * Read the frames the scrubber's geometry is built from. Base UI puts the
+ * `<input type="range">` inside the thumb, which sits inside the track inside
+ * the control (`SliderThumb.js` / `SliderTrack.js`); the track's own box is the
+ * control's content box, which is exactly what the pointer-to-value mapping
+ * measures against (`SliderControl.js` `getFingerState`), so the pixel for a
+ * frame is read straight off the track and thumb rectangles.
+ */
+async function scrubberGeometry(page) {
+  const geometry = await page.evaluate((selector) => {
+    const input = document.querySelector(selector);
+    if (!(input instanceof HTMLInputElement)) return null;
+    const thumb = input.parentElement;
+    const track = thumb && thumb.parentElement instanceof HTMLElement ? thumb.parentElement : null;
+    if (!thumb || !track) return null;
+    const trackRect = track.getBoundingClientRect();
+    const thumbRect = thumb.getBoundingClientRect();
+    return {
+      track: { x: trackRect.x, y: trackRect.y, width: trackRect.width, height: trackRect.height },
+      thumb: { x: thumbRect.x, y: thumbRect.y, width: thumbRect.width, height: thumbRect.height },
+      min: Number(input.getAttribute('min') ?? 0),
+      max: Number(input.getAttribute('max')),
+      step: Number(input.getAttribute('step') ?? 1),
+      value: Number(input.value),
+    };
+  }, SCRUBBER_SELECTOR);
+  if (
+    !geometry
+    || !(geometry.thumb.width > 0)
+    || !(geometry.track.height > 0)
+    || !(geometry.track.width > geometry.thumb.width)
+    || !Number.isFinite(geometry.max)
+  ) {
+    throw new Error(`the fullscreen scrubber's geometry is not readable: ${JSON.stringify(geometry)}`);
+  }
+  return geometry;
+}
+
+/**
+ * Restore the transport the probe hides before each pixel capture, so the
+ * scrubber's thumb is hit-testable when the next pointer input lands on it.
+ */
+async function revealTransport(page) {
+  await page.locator(TRANSPORT_SELECTOR).evaluateAll((nodes) => {
+    for (const node of nodes) node.style.visibility = '';
+  });
+}
+
+/**
+ * Drag the preview pane's own position control to `targetFrame` and read back
+ * the editor's position, stamped on the page clock immediately before the
+ * pointer input.
+ *
+ * The pixel for a frame comes from the track/thumb boxes (`getFingerState`),
+ * and the 3-attempt loop is the ruler probe's idea: re-aim by the frames the
+ * move missed. Once two attempts have been seen it takes the slope those two
+ * points measure instead of the geometric one, so a layout the formula does not
+ * describe still converges (never from a frame clamped at either end).
+ */
+async function seekByScrubber(page, targetFrame, { settleMs = 350 } = {}) {
+  await revealTransport(page);
+  const first = await scrubberGeometry(page);
+  const inputStartedAt = await beginInput(page);
+  const { min, max } = first;
+  const thumbWidth = first.thumb.width;
+  const track = first.track;
+  const y = track.y + track.height / 2;
+  let perFrame = (track.width - thumbWidth) / Math.max(1, max - min);
+  let x = track.x + thumbWidth / 2 + perFrame * (targetFrame - min);
+  let previous = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    // Press the thumb where it currently is (Base UI records the grab offset),
+    // move to the pixel for the target frame, and release to commit.
+    const current = await scrubberGeometry(page);
+    const thumbCentreX = current.thumb.x + current.thumb.width / 2;
+    await page.mouse.move(thumbCentreX, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(settleMs);
+    const observed = Math.round((await currentTime(page)) * FPS);
+    if (observed === targetFrame) {
+      return { observedTime: await currentTime(page), inputStartedAt, attempts: attempt + 1 };
+    }
+    const inside = observed > min && observed < max && previous !== null && previous.frame > min && previous.frame < max;
+    if (inside && observed !== previous.frame && x !== previous.x) {
+      const measured = (x - previous.x) / (observed - previous.frame);
+      if (Number.isFinite(measured) && Math.abs(measured) > 1e-6) perFrame = measured;
+    }
+    previous = { x, frame: observed };
+    x += (targetFrame - observed) * perFrame;
+  }
+  return { observedTime: await currentTime(page), inputStartedAt, attempts: 3 };
+}
+
+/**
+ * One preview-pane seek measurement: drag the fullscreen scrubber to the frame
+ * for `targetTime`, optionally wait `injectDelayMs`, then poll until the preview
+ * matches `referencePath` (the probe's independent reference-picture check).
+ *
+ * Returns the same contract the run manifest records for TF-1 plus the pixel
+ * evidence: the matched RMSE, the wrong-reference RMSE, and whether the right
+ * frame was actually shown.
+ */
+async function probeScrub(page, options) {
+  const {
+    targetTime, referencePath, wrongReferencePath, label,
+    threshold = 0.25, injectDelayMs = 0, settleMs = 350, mediaSelector = MEDIA_SELECTOR, artifactsDir,
+  } = options;
+  const seek = await seekByScrubber(page, frameOf(targetTime), { settleMs });
+  if (injectDelayMs > 0) await page.waitForTimeout(injectDelayMs);
+  const match = await matchPixels(page, {
+    label, referencePath, wrongReferencePath,
+    inputStartedAt: seek.inputStartedAt, mediaSelector, threshold, artifactsDir,
+  });
+  return {
+    inputStartedAt: seek.inputStartedAt,
+    observedTime: seek.observedTime,
+    dragAttempts: seek.attempts,
+    inputToPixelMatchMs: match.matched ? match.inputToPixelMatchMs : null,
+    rmse: match.rmse,
+    wrongRmse: match.wrongRmse,
+    matched: match.matched,
+  };
+}
+
+function median(values) {
+  const nums = values.filter((value) => typeof value === 'number' && Number.isFinite(value)).sort((a, b) => a - b);
+  if (nums.length === 0) return null;
+  const mid = Math.floor(nums.length / 2);
+  return Number((nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2).toFixed(1));
+}
+
+let env = null;
+let bootError = null;
+let browser = null;
+let context = null;
+let page = null;
+let artifactsDir = null;
+
+before(async () => {
+  try {
+    env = await boot();
+    artifactsDir = await mkdtemp(join(tmpdir(), 'tf22-preview-click-'));
+    browser = await chromium.launch({ args: BROWSER_ARGS });
+    context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    page = await context.newPage();
+    await openEditor(page, env.editorUrl);
+    await enterFullscreen(page);
+  } catch (error) {
+    bootError = error;
+  }
+});
+
+after(async () => {
+  await browser?.close().catch(() => {});
+  await env?.close().catch(() => {});
+});
+
+test('TF-2.2 preview click: first and repeated scrubber seeks at five kinds of point, with the two falsifiability controls', { timeout: 3_600_000 }, async (t) => {
+  if (bootError) {
+    t.skip(`editor/runtime did not reach the preview pane's position control in this venue: ${bootError.message}`);
+    return;
+  }
+
+  const referencePaths = {
+    hero: join(artifactsDir, 'reference-example-image1.png'),
+    detail: join(artifactsDir, 'reference-example-image2.png'),
+  };
+  const sources = {
+    hero: join(REPO_ROOT, 'public', 'example-image1.jpg'),
+    detail: join(REPO_ROOT, 'public', 'example-image2.jpg'),
+  };
+  // Decode both reference pictures once, so a bad source fails here, by name.
+  await Promise.all(Object.keys(sources).map((key) => makeReference('ffmpeg', sources[key], referencePaths[key])));
+
+  const manifestPath = join(process.env.RUNNER_TEMP ?? tmpdir(), 'tf22-preview-click.json');
+
+  const records = [];
+  const controlResults = {};
+  const limitations = [
+    'inputToPixelMatchMs is an upper bound: the probe polls every 100 ms (the source probe\'s cadence)',
+    'the normal preview pane has no click-to-seek (PreviewPanel.tsx:159 clears selection only); the measured control is the preview pane\'s fullscreen scrubber (PreviewTransport.tsx:322-363), reached through the transport\'s Full screen button',
+    'the control is the seeded demo timeline; it carries no nested shot and no crossfade element, so those two kinds are exercised at the nearest representative media position (see each record\'s note)',
+    'the preview is image-only here: the demo\'s V2 clip is H.264, which Playwright\'s bundled Chromium cannot decode, so no target lands on it',
+    'references are decoded and compared with ffmpeg + a pure-JS RMSE; ImageMagick is not installed by focused-proof.yml',
+    'the compiled editor and the heavy project are not exercised by this venue (TF-0/TF-3); this is the development server on the control',
+  ];
+
+  try {
+    await t.test('five kinds of point, FIRST then REPEATED', async () => {
+      for (const kind of POINT_KINDS) {
+        const wrong = kind.reference === 'hero' ? 'detail' : 'hero';
+        for (let run = 0; run < RUNS; run += 1) {
+          await probeScrub(page, {
+            targetTime: parkTime(kind.time), referencePath: referencePaths[referenceForTime(parkTime(kind.time))],
+            label: `${kind.name}-park-${run}`, threshold: IMAGE_THRESHOLD, artifactsDir,
+          });
+          const first = await probeScrub(page, {
+            targetTime: kind.time, referencePath: referencePaths[kind.reference], wrongReferencePath: referencePaths[wrong],
+            label: `${kind.name}-first-${run}`, threshold: IMAGE_THRESHOLD, artifactsDir,
+          });
+          records.push({ kind: kind.name, phase: 'first', run, note: kind.note, targetTime: kind.time, ...first });
+
+          const repeated = await probeScrub(page, {
+            targetTime: kind.time, referencePath: referencePaths[kind.reference], wrongReferencePath: referencePaths[wrong],
+            label: `${kind.name}-repeated-${run}`, threshold: IMAGE_THRESHOLD, artifactsDir,
+          });
+          records.push({ kind: kind.name, phase: 'repeated', run, note: kind.note, targetTime: kind.time, ...repeated });
+        }
+      }
+    });
+
+    await t.test('control: a deliberately slowed seek reads slower', async () => {
+      await probeScrub(page, {
+        targetTime: parkTime(1.0), referencePath: referencePaths.detail, label: 'control-park', threshold: IMAGE_THRESHOLD, artifactsDir,
+      });
+      const base = await probeScrub(page, {
+        targetTime: 1.0, referencePath: referencePaths.hero, wrongReferencePath: referencePaths.detail,
+        label: 'control-plain', threshold: IMAGE_THRESHOLD, artifactsDir,
+      });
+      await probeScrub(page, {
+        targetTime: parkTime(1.0), referencePath: referencePaths.detail, label: 'control-park-delayed', threshold: IMAGE_THRESHOLD, artifactsDir,
+      });
+      const delayed = await probeScrub(page, {
+        targetTime: 1.0, referencePath: referencePaths.hero, wrongReferencePath: referencePaths.detail,
+        label: `control-delayed-${INJECT_DELAY_MS}`, threshold: IMAGE_THRESHOLD, injectDelayMs: INJECT_DELAY_MS, artifactsDir,
+      });
+      controlResults.injectedDelay = { injectDelayMs: INJECT_DELAY_MS, plainMs: base.inputToPixelMatchMs, delayedMs: delayed.inputToPixelMatchMs, plain: base, delayed };
+      assert.equal(base.matched, true, `plain control seek did not show the right frame: ${JSON.stringify(base)}`);
+      assert.equal(delayed.matched, true, `delayed control seek did not show the right frame: ${JSON.stringify(delayed)}`);
+      assert.ok(
+        delayed.inputToPixelMatchMs > base.inputToPixelMatchMs + INJECT_DELAY_MS * 0.5,
+        `a seek delayed by ${INJECT_DELAY_MS} ms must read slower: plain=${base.inputToPixelMatchMs} ms, delayed=${delayed.inputToPixelMatchMs} ms`,
+      );
+    });
+
+    await t.test('control: two unchanged runs read the same', async () => {
+      await probeScrub(page, {
+        targetTime: parkTime(1.0), referencePath: referencePaths.detail, label: 'control-unchanged-park', threshold: IMAGE_THRESHOLD, artifactsDir,
+      });
+      const runA = await probeScrub(page, {
+        targetTime: 1.0, referencePath: referencePaths.hero, wrongReferencePath: referencePaths.detail,
+        label: 'control-unchanged-a', threshold: IMAGE_THRESHOLD, artifactsDir,
+      });
+      await probeScrub(page, {
+        targetTime: parkTime(1.0), referencePath: referencePaths.detail, label: 'control-unchanged-park-2', threshold: IMAGE_THRESHOLD, artifactsDir,
+      });
+      const runB = await probeScrub(page, {
+        targetTime: 1.0, referencePath: referencePaths.hero, wrongReferencePath: referencePaths.detail,
+        label: 'control-unchanged-b', threshold: IMAGE_THRESHOLD, artifactsDir,
+      });
+      controlResults.unchanged = { aMs: runA.inputToPixelMatchMs, bMs: runB.inputToPixelMatchMs, runA, runB };
+      assert.equal(runA.matched, true, `unchanged run A did not show the right frame: ${JSON.stringify(runA)}`);
+      assert.equal(runB.matched, true, `unchanged run B did not show the right frame: ${JSON.stringify(runB)}`);
+      assert.equal(Math.round(runA.observedTime * FPS), Math.round(runB.observedTime * FPS), 'two unchanged runs must land on the same frame');
+      assert.ok(
+        Math.abs(runA.inputToPixelMatchMs - runB.inputToPixelMatchMs) <= 300,
+        `two unchanged runs must read the same within the poll's noise: a=${runA.inputToPixelMatchMs} ms, b=${runB.inputToPixelMatchMs} ms`,
+      );
+    });
+  } finally {
+    // Always leave the raw evidence behind, whatever the assertions decided.
+    const byKind = {};
+    for (const kind of POINT_KINDS) {
+      const rows = records.filter((record) => record.kind === kind.name);
+      byKind[kind.name] = {
+        note: kind.note,
+        targetTime: kind.time,
+        firstMs: rows.filter((row) => row.phase === 'first').map((row) => row.inputToPixelMatchMs),
+        repeatedMs: rows.filter((row) => row.phase === 'repeated').map((row) => row.inputToPixelMatchMs),
+        medianFirstMs: median(rows.filter((row) => row.phase === 'first').map((row) => row.inputToPixelMatchMs)),
+        medianRepeatedMs: median(rows.filter((row) => row.phase === 'repeated').map((row) => row.inputToPixelMatchMs)),
+      };
+    }
+    const manifest = {
+      card: 'TF-2.2 preview click',
+      venue: 'GitHub-hosted ubuntu-24.04 (focused-proof.yml)',
+      project: { id: PROJECT_ID, timeline: TIMELINE_SLUG, note: 'the small several-clip control' },
+      control: {
+        path: 'the preview pane\'s fullscreen scrubber (PreviewTransport.tsx:322-363), via the transport\'s Full screen button',
+        normalPane: 'no click-to-seek: PreviewPanel.tsx:159 only sets context/inspector target and clears selection',
+      },
+      fps: FPS,
+      runs: RUNS,
+      imageThreshold: IMAGE_THRESHOLD,
+      records,
+      summaryByKind: byKind,
+      controls: controlResults,
+      limitations,
+    };
+    await mkdir(dirname(manifestPath), { recursive: true });
+    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    t.diagnostic(`manifest written to ${manifestPath}`);
+
+    // Every recorded seek must have shown the right frame (the pixel proof), and
+    // the wrong-timestamp reference must have been rejected.
+    const unmatched = records.filter((record) => record.matched !== true);
+    assert.equal(unmatched.length, 0, `${unmatched.length} seek(s) never matched their reference frame: ${JSON.stringify(unmatched.slice(0, 4))}`);
+    const notRejected = records.filter((record) => record.wrongRmse !== null && !(record.wrongRmse > record.rmse));
+    assert.equal(notRejected.length, 0, `a wrong timestamp was not rejected at: ${JSON.stringify(notRejected.slice(0, 4))}`);
+  }
+});

@@ -296,18 +296,146 @@ export function rowPoint(page, rowId) {
   }, rowId);
 }
 
+/** A clip box's identity, rounded so sub-pixel jitter does not read as movement. */
+function boxKey(rect) {
+  return rect ? `${Math.round(rect.x * 10) / 10},${Math.round(rect.y * 10) / 10}` : 'none';
+}
+
+/** Let one animation frame run, so the App's own rAF work happens between two pointer moves. */
+async function nextFrame(page) {
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+}
+
+/** How long a clip's own box must hold still, and for how long to keep looking. */
+const SETTLE = { quietMs: 150, timeoutMs: 2_000, pollMs: 50 };
+
 /**
- * Drag from a clip body to a point, the way the save-loop fixture gestures do
- * (`scripts/save-loop/lib.mjs`'s `drag`, which `scripts/save-loop/edits.mjs`
- * builds its `dragClipToRow` on): press, a few interpolated moves, release.
+ * Wait until the clip's own box stops changing, then return that box (or null
+ * when the clip is not on the timeline). The App animates a clip toward its
+ * slot, re-lays the row out when the save banner appears, and repaints from the
+ * head it believes it saved, so a press point read while any of those are in
+ * flight lands off the clip and the App's own press gate refuses it.
  */
-export async function dragElement(page, from, to, { steps = 6, settleMs = 250 } = {}) {
+export async function clipAtRest(page, clipId, { quietMs, timeoutMs, pollMs } = {}) {
+  const quietFor = quietMs ?? SETTLE.quietMs;
+  const deadline = Date.now() + (timeoutMs ?? SETTLE.timeoutMs);
+  let last = await clipRect(page, clipId);
+  if (!last) return null;
+  let key = boxKey(last);
+  let stableSince = Date.now();
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(pollMs ?? SETTLE.pollMs);
+    const current = await clipRect(page, clipId);
+    if (!current) return null;
+    const next = boxKey(current);
+    if (next !== key) {
+      last = current;
+      key = next;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= quietFor) {
+      break;
+    }
+  }
+  return last;
+}
+
+/** Whether a point is over this clip's own action element right now (the App's press gate). */
+export async function clipUnderPoint(page, clipId, point) {
+  return page.evaluate(({ id, x, y }) => {
+    const node = document.elementFromPoint(x, y);
+    const clip = node && node.closest ? node.closest('.clip-action[data-clip-id]') : null;
+    return Boolean(clip) && clip.getAttribute('data-clip-id') === id;
+  }, { id: clipId, x: point.x, y: point.y });
+}
+
+/**
+ * A press point the App's own gate accepts: the clip's box read once it is at
+ * rest, the pointer hovered over it for two frames, and the element under the
+ * point confirmed to be this clip (`useClipDrag.ts`: `wrapper.contains(event.target)`).
+ * A press that missed would move nothing and be indistinguishable from an App
+ * refusal, so it is re-read and re-hovered up to `attempts` times, and every
+ * attempt is returned. Returns `point: null` when the clip never held the pointer.
+ */
+export async function pressPointOnClip(page, clipId, { attempts = 4, settle } = {}) {
+  const tries = [];
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const rect = await clipAtRest(page, clipId, settle);
+    if (!rect) return { point: null, tries };
+    const point = { x: rect.cx, y: rect.cy };
+    await page.mouse.move(point.x, point.y);
+    await nextFrame(page);
+    await nextFrame(page);
+    const onClip = await clipUnderPoint(page, clipId, point);
+    tries.push({ x: point.x, y: point.y, onClip });
+    if (onClip) return { point, tries };
+    await page.waitForTimeout(100);
+  }
+  return { point: null, tries };
+}
+
+/**
+ * A real pointer drag from `from` by (`dx`, `dy`) CSS px: press, `steps`
+ * interpolated moves with one animation frame between each, release. The frame
+ * between moves is what lets the App's own drag coordinator see every position
+ * on a loaded machine, where a burst of moves arrives as one.
+ */
+export async function dragFrom(page, from, { dx, dy = 0, steps = 12, settleMs = 0 } = {}) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
-  await page.mouse.move(to.x, to.y, { steps });
+  for (let step = 1; step <= steps; step += 1) {
+    await page.mouse.move(from.x + (dx * step) / steps, from.y + (dy * step) / steps);
+    await nextFrame(page);
+  }
   await page.mouse.up();
-  await page.waitForTimeout(settleMs);
+  if (settleMs) await page.waitForTimeout(settleMs);
+  return { x: from.x + dx, y: from.y + dy };
+}
+
+/**
+ * Drag the clip `dx`/`dy` CSS px with a real pointer, from its own verified
+ * centre, waiting for its box to settle again before returning. `movedBy` is the
+ * movement the App's own DOM shows, so a clamped or refused gesture reads as the
+ * shortfall it is rather than as a passed run.
+ */
+export async function dragClipBy(page, clipId, { dx, dy = 0, steps = 12, settleMs = 0, settle } = {}) {
+  const { point, tries } = await pressPointOnClip(page, clipId, { settle });
+  if (!point) throw new Error(`clip ${clipId} never held the pointer at its own centre: ${JSON.stringify(tries)}`);
+  const to = await dragFrom(page, point, { dx, dy, steps, settleMs });
+  const after = await clipAtRest(page, clipId, settle);
+  return {
+    from: point,
+    to,
+    pressTries: tries,
+    movedBy: after ? Number((after.cx - point.x).toFixed(1)) : null,
+    after,
+  };
+}
+
+/**
+ * Put the clip's own centre back on `targetCx`, by measuring the gap the App's
+ * own DOM shows and closing it with a real drag.
+ *
+ * A reset must not depend on the App's undo. This venue's Runtime refuses every
+ * `POST .../commit` (the fake Runtime's fixture has no commit route), so the
+ * App's durable history never settles, `remoteHistoryAvailable()` is false
+ * (`timelineLocalSaveHandoff.ts`) and Ctrl+Z is a no-op: a reset that trusted it
+ * would leave the clip drifting along its row until the App clamps the next
+ * gesture and the measured run moves nothing. Up to `attempts` measured closes,
+ * and every attempt is reported.
+ */
+export async function resetClip(page, clipId, targetCx, { epsilon = 2, attempts = 4, steps = 12 } = {}) {
+  const closes = [];
+  let rect = await clipAtRest(page, clipId);
+  if (!rect) return { restored: false, closes, residualPx: null };
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const dx = Number((targetCx - rect.cx).toFixed(1));
+    if (Math.abs(dx) <= epsilon) return { restored: true, closes, residualPx: dx };
+    const gesture = await dragClipBy(page, clipId, { dx, steps, settleMs: 0 });
+    closes.push({ dx, movedBy: gesture.movedBy });
+    if (!gesture.after) return { restored: false, closes, residualPx: null };
+    rect = gesture.after;
+  }
+  return { restored: false, closes, residualPx: Number((rect.cx - targetCx).toFixed(1)) };
 }
 
 const MIME_BY_EXTENSION = {
@@ -356,6 +484,125 @@ export async function fileDrop(page, point, files) {
 export function clipIds(page) {
   return page.evaluate(() => [...new Set([...document.querySelectorAll('.clip-action[data-clip-id]')]
     .map((element) => element.getAttribute('data-clip-id')).filter(Boolean))]);
+}
+
+/* ---------------------------------------------------------------------------
+ * Venue capability probes and control states.
+ *
+ * A scenario that measures a *write* (a drop, an undo, a render) must state
+ * what this venue can actually do. The fake Runtime serves no timeline document
+ * (`src/test/fakeRuntimeRouter.ts`: "It serves no timeline document") and no
+ * media route, and its fallback answers an unknown route with
+ * `404 {error:'not_found', detail:'No fake route for <path>'}`. These helpers
+ * ask the venue itself — same origin, same bearer token, same path the App uses
+ * (`src/integrations/runtime/generated.ts`) — and read the App's own controls,
+ * so a stand-in record quotes an observation rather than inferring one.
+ * ------------------------------------------------------------------------- */
+
+/** The Runtime route the App writes one timeline edit to (`generated.ts`: `commitTimeline`). */
+export function commitRoutePath(timelineId = TIMELINE_SLUG) {
+  return `/v1/projects/${PROJECT_ID}/timelines/${timelineId}/commit`;
+}
+
+/** The Runtime route the App reads a dropped file's own bytes through (`generated.ts`: `getProjectMediaSelection`). */
+export function mediaSelectionRoutePath() {
+  return `/v1/projects/${PROJECT_ID}/media-selection?asset=tf2-probe&generation_id=tf2-probe&variant_id=tf2-probe`;
+}
+
+/**
+ * Ask the venue's own Runtime for a route, exactly as the App asks for it, and
+ * return its answer: `{ method, path, status, detail }`, `detail` being the
+ * Runtime's own message. A status ≥ 400 is the venue refusing the route.
+ */
+export async function probeRuntimeRoute(env, { method = 'GET', path, body = null, idempotencyKey = 'tf2-probe' }) {
+  const headers = { Authorization: `Bearer ${env.token}` };
+  if (body) {
+    headers['Content-Type'] = 'application/json';
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+  const response = await fetch(`${env.fakeOrigin}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const text = await response.text();
+  let detail = null;
+  try {
+    const parsed = JSON.parse(text);
+    detail = parsed.detail ?? parsed.message ?? null;
+  } catch {
+    detail = text.slice(0, 200) || null;
+  }
+  return { method, path, status: response.status, detail };
+}
+
+/** The venue's answer on the App's timeline-write route (one edit committed). */
+export function probeCommitRoute(env) {
+  return probeRuntimeRoute(env, {
+    method: 'POST',
+    path: commitRoutePath(),
+    body: {
+      api_version: 1, project_id: PROJECT_ID, timeline_id: TIMELINE_SLUG,
+      base_revision_id: 'tf2-probe', base_publication_id: 'tf2-probe', commands: [],
+    },
+  });
+}
+
+/** The venue's answer on the App's media-selection route (a dropped file's own bytes). */
+export function probeMediaSelectionRoute(env) {
+  return probeRuntimeRoute(env, { method: 'GET', path: mediaSelectionRoutePath() });
+}
+
+/** Whether the venue refused a probe (status ≥ 400). */
+export function isRefused(probe) {
+  return Number(probe?.status) >= 400;
+}
+
+/**
+ * Every Runtime response this page has seen (through the dev server's
+ * `/api/runtime/v1` proxy), in order, as `{ method, path, status }`. Installed
+ * before the editor navigates, so the App's own first request is on the record.
+ */
+export function watchRuntimeResponses(page) {
+  const entries = [];
+  page.on('response', (response) => {
+    let url;
+    try {
+      url = new URL(response.url());
+    } catch {
+      return;
+    }
+    if (!url.pathname.startsWith('/api/runtime/v1/')) return;
+    entries.push({ method: response.request().method(), path: `${url.pathname}${url.search}`, status: response.status() });
+  });
+  /** The refusals (status ≥ 400) seen so far, optionally restricted to a route pattern. */
+  const refusals = (pattern = null) => entries.filter((entry) => entry.status >= 400 && (!pattern || pattern.test(entry.path)));
+  return { entries, refusals };
+}
+
+/** The Undo/Redo controls' own state, as the DOM shows it (`TimelineEditorShellToolbar.tsx`). */
+export function undoRedoState(page) {
+  return page.evaluate(() => {
+    const read = (prefix) => {
+      const element = [...document.querySelectorAll('button')]
+        .find((node) => (node.getAttribute('aria-label') || '').startsWith(prefix));
+      if (!element) return null;
+      return { label: element.getAttribute('aria-label'), title: element.getAttribute('title'), disabled: element.disabled === true };
+    };
+    return { undo: read('Undo'), redo: read('Redo') };
+  });
+}
+
+/** The Render control's own state, as the DOM shows it (`TimelineRenderControls.tsx`). */
+export function renderControlState(page) {
+  return page.evaluate(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((node) => /^Render(\s+\d+%)?$/.test((node.textContent || '').trim()) || node.getAttribute('aria-label') === 'Render');
+    const blocker = document.querySelector('[data-video-editor-render-blocker="true"]');
+    return {
+      found: button !== null,
+      label: button ? ((button.textContent || '').trim() || button.getAttribute('aria-label')) : null,
+      disabled: button ? button.disabled === true : null,
+      attributes: button ? [...button.attributes].map((attribute) => attribute.name).filter((name) => name === 'disabled' || name.startsWith('aria-disabled')) : [],
+      blocker: blocker ? ((blocker.innerText || blocker.textContent || '').trim() || null) : null,
+    };
+  });
 }
 
 /** Write a run manifest under the runner's temp dir (or the OS temp dir). */
@@ -434,10 +681,12 @@ export async function openVenue({ viewport = { width: 1600, height: 1000 }, init
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   await installRuntimeReadShims(page, env);
+  // On the record before the App's first request: the venue's own refusals.
+  const runtime = watchRuntimeResponses(page);
   if (init) await init(page);
   const opened = await openEditor(page, env.editorUrl);
   return {
-    env, browser, context, page, ...opened,
+    env, browser, context, page, runtime, ...opened,
     async close() {
       await browser.close().catch(() => {});
       await env.close().catch(() => {});

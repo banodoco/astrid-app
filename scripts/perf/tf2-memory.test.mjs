@@ -4,7 +4,7 @@
  *
  * One sustained edit loop on the small control (the seeded demo timeline) over
  * the same venue as TF-1/TF-2.1/TF-2.2 (the App's dev server plus the fake
- * Runtime). The loop is Plan 77's own clip drag, reused (`dragElement`), carried
+ * Runtime). The loop is Plan 77's own clip drag, reused (`dragClipBy`), carried
  * back and forth so the timeline ends each iteration where it began while the
  * editor keeps committing and the history keeps growing — an honest stand-in for
  * ten minutes of editing, as the card names it.
@@ -31,7 +31,7 @@
 import assert from 'node:assert/strict';
 import { test, before, after } from 'node:test';
 import {
-  clipRect, dragElement, median, openVenue, performanceMetric, seekByRuler,
+  dragClipBy, median, openVenue, performanceMetric, seekByRuler,
   rulerMap, writeManifest,
 } from './tf2-harness.mjs';
 import { scenarioEntry } from './tf2-scenarios.mjs';
@@ -71,12 +71,16 @@ async function sampleHeap(cdp) {
   return performanceMetric(cdp, 'JSHeapUsedSize');
 }
 
-/** One net-zero edit: carry the clip out and back, so the control is unchanged but the editor commits. */
+/**
+ * One net-zero edit: carry the clip out and back by the movement the App's own
+ * DOM shows, so the control ends where the iteration began even if the App
+ * clamps a gesture. The venue's Runtime refuses every commit, so the editor's
+ * own undo is a no-op here and cannot be the way back.
+ */
 async function oneEdit(page) {
-  const rect = await clipRect(page, EDIT_CLIP);
-  if (!rect) return false;
-  await dragElement(page, { x: rect.cx, y: rect.cy }, { x: rect.cx + DRAG_PX, y: rect.cy }, { steps: 4, settleMs: 0 });
-  await dragElement(page, { x: rect.cx + DRAG_PX, y: rect.cy }, { x: rect.cx, y: rect.cy }, { steps: 4, settleMs: 0 });
+  const out = await dragClipBy(page, EDIT_CLIP, { dx: DRAG_PX, steps: 4 });
+  if (out.movedBy === null) return false;
+  await dragClipBy(page, EDIT_CLIP, { dx: -out.movedBy, steps: 4 });
   return true;
 }
 

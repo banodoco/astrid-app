@@ -388,17 +388,14 @@ test('a direct return from Vision brings the inline phone action back in reach w
       drift = Math.max(drift, Math.abs(gap - offset));
       visible++;
       if (!control.contains(document.elementFromPoint(x, y))) missed++;
-      if (visible >= 3 && !sheet.getAnimations().length) break;
+      if (visible >= 3 && !sheet.closest('[data-sheet-moving]')) break;
     } while (performance.now() - start < 5000);
-    const style = getComputedStyle(sheet);
-    return { visible, missed, drift, motion: style.transitionProperty, clip: style.clipPath, y: style.translate };
+    return { visible, missed, drift, offset: sheet.getBoundingClientRect().top - edge.getBoundingClientRect().top };
   });
   expect(result.visible).toBeGreaterThanOrEqual(3);
   expect(result.missed).toBe(0);
   expect(result.drift).toBeLessThan(1);
-  expect(result.motion).toContain('--j-turn');
-  expect(result.clip).toContain('inset');
-  expect(result.y).not.toBe('none');
+  expect(Math.abs(result.offset)).toBeLessThan(1);
   await button.click();
   await expect(root).toHaveAttribute('data-audience', 'agent');
 });
@@ -4015,6 +4012,45 @@ test.describe('phone toolbar', () => {
     expect(await page.evaluate(() => document.documentElement.dataset.footerResizeLoop)).toBeUndefined();
   });
 
+  test('the opening copy travels back onto the sheet and rests at its first painted position', async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 654 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/home?experience=agent&type=compare&panel=closed');
+    const site = page.locator(main);
+    await expect(site.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+      timeout: 60_000,
+    });
+    const first = await site.evaluate(async (el) => {
+      await document.fonts.ready;
+      return el.querySelector('.j-sheet h1')!.getBoundingClientRect().top;
+    });
+    await page.getByRole('link', { name: /Next chapter/ }).tap();
+    await expect(site).toHaveAttribute('data-journey', '2');
+    await expect(site.locator('#generate .j-note')).toBeVisible();
+    await expect(site.locator('.j-sheet')).toBeHidden();
+
+    const result = await site.evaluate(async (el) => {
+      const title = el.querySelector('.j-sheet h1')!;
+      const edge = el.querySelector('.j-page-rule')!;
+      const positions = new Set<number>();
+      const start = performance.now();
+      el.querySelector<HTMLAnchorElement>('.j-page-links a:first-of-type')!.click();
+      // A transition event or an aligned end position is insufficient:
+      // WebKit can deliver start and end before painting any movement.
+      while (performance.now() - start < 8000) {
+        await new Promise(requestAnimationFrame);
+        if (el.dataset.journey !== '1' || getComputedStyle(title).visibility !== 'visible') continue;
+        const rect = title.getBoundingClientRect();
+        const top = edge.getBoundingClientRect().top;
+        if (rect.top < top && rect.top > top - 160) positions.add(Math.round(rect.top));
+        if (rect.top > top && !el.querySelector('[data-sheet-moving]')) break;
+      }
+      return { positions: positions.size, top: title.getBoundingClientRect().top };
+    });
+    expect(result.positions).toBeGreaterThanOrEqual(2);
+    expect(Math.abs(result.top - first)).toBeLessThan(1);
+  });
+
   test('the opening footer holds its first painted layout while the editor loads', async ({ page }) => {
     // At this height the summary can wrap onto an extra line while the
     // action row stays put. Check both edges of the copy as well as the bar.
@@ -4027,6 +4063,12 @@ test.describe('phone toolbar', () => {
         const elements = selectors.map(selector => document.querySelector(selector)?.getBoundingClientRect());
         if (elements.every(box => box && box.height > 0)) {
           const positions = elements.flatMap(box => [innerHeight - box!.top, innerHeight - box!.bottom]);
+          // A fallback font can move the painted glyphs even when the
+          // heading's grid box never changes height or position.
+          const text = document.createRange();
+          text.selectNodeContents(document.querySelector('.j-sheet h1')!.firstChild!);
+          const glyphs = text.getBoundingClientRect();
+          positions.push(innerHeight - glyphs.top, glyphs.width);
           first ??= positions;
           for (let i = 0; i < first.length; i++) worst = Math.max(worst, Math.abs(positions[i] - first[i]));
           if (document.fonts.status === 'loaded' && document.querySelector('.astrid-editor-stage[data-astrid-readiness="settled"]')) {
@@ -4038,9 +4080,14 @@ test.describe('phone toolbar', () => {
       }
       requestAnimationFrame(sample);
     });
-    await page.goto('/home', { waitUntil: 'domcontentloaded' });
-    await expect.poll(() => page.evaluate(() => Number(document.documentElement.dataset.footerDrift)),
+    const check = () => expect.poll(() => page.evaluate(() => Number(document.documentElement.dataset.footerDrift)),
       { timeout: 60_000 }).toBeLessThan(1.5);
+    await page.goto('/home', { waitUntil: 'domcontentloaded' });
+    await check();
+    await page.goto('/home?experience=agent&type=compare&panel=closed', { waitUntil: 'domcontentloaded' });
+    await check();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await check();
   });
 
   test('the phone editor and chapter sheet keep their size as the toolbar retracts', async ({ page, browserName }) => {

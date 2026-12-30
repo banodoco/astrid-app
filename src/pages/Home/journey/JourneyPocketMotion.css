@@ -2,12 +2,6 @@
   display: none;
 }
 
-@property --j-turn {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
-}
-
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) and (prefers-reduced-motion: no-preference) {
   /* Only the overflow of a tall introduction is free to scroll. A
      chapter change puts controls at their final hit targets immediately.
@@ -47,25 +41,13 @@
     transition-duration: 70ms;
   }
 
-  /* All four notes travel together. Even a second tap before the first
-     turn is painted keeps adjacent baselines exactly one sheet apart. */
   .astrid-public-site[data-journey] {
     --j-page-turn: 445ms cubic-bezier(0.37, 0.06, 0.2, 1);
   }
-  /* Drive the two text containers directly. WebKit can retain the
-     previous inherited value across the opening's containment boundary. */
-  .j-story,
-  .j-sheet {
-    --j-turn: 0;
-    transition: --j-turn var(--j-page-turn);
-  }
-  [data-journey='2'] :is(.j-sheet, .j-story) {
-    --j-turn: 1;
-  }
-  [data-journey='3'] :is(.j-sheet, .j-story) {
+  [data-journey='3'] .j-page-index {
     --j-turn: 2;
   }
-  :is([data-journey='4'], [data-journey='5']) :is(.j-sheet, .j-story) {
+  :is([data-journey='4'], [data-journey='5']) .j-page-index {
     --j-turn: 3;
   }
   #generate .j-note {
@@ -91,19 +73,12 @@
   .astrid-public-site:not([data-reading]) .j-chapter .j-copy {
     overflow: clip;
   }
-  .j-sheet,
-  .astrid-public-site:not([data-reading]) .j-story .j-note {
-    --j-offset: calc((var(--j-place, 0) - var(--j-turn, 0)) * 100%);
+  /* The moving type shares one clip. Once it lands, leave the text in
+     its original grid cell without a transformed layer over the rule. */
+  .astrid-public-site[data-journey]:not([data-reading]) .j-track[data-sheet-moving] :is(.j-sheet, .j-note) {
+    --j-offset: calc((var(--j-place, 0) - var(--j-turn)) * 100%);
     translate: 0 var(--j-offset);
     clip-path: inset(calc(-1 * var(--j-offset)) -8px var(--j-offset));
-    visibility: visible;
-  }
-  .astrid-public-site:not([data-reading]) .j-chapter[data-present='false'] .j-note {
-    visibility: hidden;
-  }
-  /* A reversal can leave parts of two notes in the window. Keep both
-     behind the same clip until both text containers are at rest. */
-  .astrid-public-site[data-journey]:not([data-reading]) .j-track[data-sheet-moving] :is(.j-sheet, .j-note) {
     visibility: visible;
   }
   /* The links tuck away first. On return let the brand lead the row,
@@ -150,7 +125,6 @@
         letter-spacing: 0.08em;
         text-transform: uppercase;
         color: color-mix(in oklab, var(--j-accent), var(--j-bold) 74%);
-        transition: translate var(--j-page-turn);
       }
       .j-page-index > span {
         display: flex;
@@ -159,11 +133,11 @@
         translate: 0 min(0%, (1 - var(--j-turn, 0)) * 100%);
       }
       &[data-journey='1'] .j-page-index {
-        translate: 0 calc(50% + var(--j-foot));
         visibility: hidden;
-        transition:
-          translate var(--j-page-turn),
-          visibility var(--j-page-turn);
+      }
+      .j-track[data-sheet-moving] .j-page-index {
+        translate: 0 calc(50% + (1 - clamp(0, var(--j-turn), 1)) * var(--j-foot));
+        visibility: visible;
       }
       @media (width < 375px) {
         .j-page-index {

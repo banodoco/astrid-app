@@ -21,6 +21,7 @@ import { setJourneySky } from './journeySky';
 import { createChapterPull } from './chapterPull';
 import { listenForChapterSwipes } from './chapterSwipe';
 import { createVisionTurn } from './visionTurn';
+import { useChapterSheet } from './useChapterSheet';
 import { deliverRequest, locateConversation, refitConversation, type SuggestedRequest } from './journeyLaunch';
 
 type Jump = {
@@ -1094,26 +1095,7 @@ export function useJourneyDirector(
     };
   }, [root, session, active, reduced, stepChapter]);
 
-  useLayoutEffect(() => {
-    if (!active || reduced || reading || !root.current?.hasAttribute('data-journey-from')) return;
-    const track = root.current?.querySelector<HTMLElement>('.j-track');
-    if (!track || !isStackedLayout()) return;
-    const slides = Array.from(track.querySelectorAll('.j-sheet, .j-story'))
-      .flatMap(el => el.getAnimations?.() ?? [])
-      .filter(move => 'transitionProperty' in move && move.transitionProperty === '--j-turn');
-    if (!slides.length) return;
-    // The browser shortens a reversing transition and can also defer its
-    // first frame. Follow that exact slide, including cancellation. An old
-    // completion must never hide the next turn's outgoing text.
-    track.setAttribute('data-sheet-moving', '');
-    let currentSlide = true;
-    const release = () => {
-      if (currentSlide) track.removeAttribute('data-sheet-moving');
-      currentSlide = false;
-    };
-    void Promise.allSettled(slides.map(slide => slide.finished)).then(release);
-    return release;
-  }, [root, active, reduced, reading, section]);
+  useChapterSheet(root, section, active && !reduced && !reading);
 
   // Resolve a preference change before the tray or camera can start. Keep a
   // chosen layer, comparison or paused frame. Only finish a running sequence.
@@ -1136,22 +1118,18 @@ export function useJourneyDirector(
   useEffect(() => {
     if (!active || !ready || section === 1 || section === 5 || settled) return;
     // On a busy first visit the timer can fire before WebKit paints
-    // even the first frame of the move. Keep the usual reading beat, then
-    // wait only for the strip's own transform, including a restarted one.
+    // even the first frame of the move. Give the strip and its caption
+    // time to land together before starting the next editing action.
     let frame = 0;
     const arrive = () => {
       if (current.current !== section) return;
+      const track = !reduced && root.current?.querySelector('.j-track');
       const strip = !reduced && root.current?.querySelector('.astrid-timeline-surface');
       if (
-        strip &&
-        strip
-          .getAnimations?.()
-          .some(
-            (move) =>
-              'transitionProperty' in move &&
-              move.transitionProperty === 'transform' &&
-              move.playState === 'running',
-          )
+        (track && track.hasAttribute('data-sheet-moving')) ||
+        (strip && strip.getAnimations?.().some(move =>
+          'transitionProperty' in move && move.transitionProperty === 'transform' && move.playState === 'running',
+        ))
       ) {
         frame = requestAnimationFrame(arrive);
         return;

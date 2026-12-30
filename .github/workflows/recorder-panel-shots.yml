@@ -1,0 +1,67 @@
+# Screenshots of the Recorder panel, taken on a hosted runner, so the panel can be
+# judged without building it. Nothing here deploys or publishes anything: one
+# Chromium, one artifact of PNGs, read-only permissions.
+#
+# The panel is the Agent's own pack, so the run photographs one Agent commit. On a
+# push to this branch that is `task/156/RP-11-shots`, the Agent branch holding the
+# pack under review. Re-run against a newer Agent commit with one command:
+#
+#   gh workflow run recorder-panel-shots.yml --repo banodoco/astrid-app \
+#     --ref task/156/shots -f agent_ref=<full astrid-agent commit or ref>
+name: Recorder panel shots
+
+on:
+  push:
+    branches: ["task/156/shots"]
+  workflow_dispatch:
+    inputs:
+      agent_ref:
+        description: banodoco/astrid-agent commit or ref the shots are taken from
+        required: false
+        default: task/156/RP-11-shots
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recorder-panel-shots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ASTRID_CHECKOUT: ${{ github.workspace }}/astrid-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the Agent pack the shots show
+        env:
+          AGENT_REF: ${{ inputs.agent_ref }}
+        run: |
+          ref="${AGENT_REF:-task/156/RP-11-shots}"
+          git init -q astrid-agent
+          git -C astrid-agent remote add origin https://github.com/banodoco/astrid-agent.git
+          git -C astrid-agent fetch -q --depth 1 origin "$ref"
+          git -C astrid-agent checkout -q FETCH_HEAD
+          git -C astrid-agent rev-parse HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+      - run: npm ci --legacy-peer-deps
+      - name: Install the repository's own Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Build the shots page
+        run: npx vite build --config examples/recorder-panel-shots/vite.config.ts
+      - name: Take the shots
+        run: node scripts/shots/recorder-panel-shots.mjs
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recorder-panel-shots-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/recorder-panel-shots
+          if-no-files-found: warn
+          retention-days: 30

@@ -2191,7 +2191,7 @@ test('a shallow desktop can reach the hero actions and see the entire edit', asy
   await go(page, 'generate', 2);
   await expect(page.locator('.astrid-timeline-surface')).toBeInViewport({ ratio: 0.99 });
   await go(page, 'edit', 3);
-  await expect(page.locator('.j-caption')).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator('.astrid-timeline-surface')).toBeInViewport({ ratio: 0.99 });
   await expect(page.locator('.j-rhythm')).toBeInViewport({ ratio: 0.99 });
   await go(page, 'vision', 5);
   await expect(page.locator('.j-finale-social')).toBeInViewport({ ratio: 0.99 });
@@ -2893,7 +2893,7 @@ test('the story follows the score without a transport or a soundtrack download',
   );
   await expect(page.locator('.j-history')).toHaveCount(0);
   await expect(page.locator('.j-edit')).toHaveAttribute('data-edit', '6');
-  await expect(page.locator('.j-caption .j-pocket')).toContainText('You · Held the lake · 27 s → 28 s');
+  await expect(page.locator('.j-caption')).toHaveCount(0);
   expect(audio).toEqual([]);
 });
 
@@ -3466,14 +3466,18 @@ test('the example, the floating conversation and the chapter note share a steady
   await expect(site).toHaveAttribute('data-journey', '2');
   await expect(page.locator('[data-journey-timeline]')).toHaveAttribute('data-journey-timeline', '2');
   await verify('generate');
+  const timelineBottom = () =>
+    page.locator('.astrid-timeline-surface').evaluate((el) => el.getBoundingClientRect().bottom);
+  const generateBottom = await timelineBottom();
   for (const image of await page.locator('.j-shot .j-image').all()) {
     expect((await image.boundingBox())!.height).toBeGreaterThan(45);
   }
   await go(page, 'edit', 3);
   await verify('edit');
   await expect(page.locator('.j-project')).toContainText('Beat-sync · 7 / 11 / 15 s');
-  await expect(page.locator('.j-caption .j-pocket')).toBeInViewport({ ratio: 0.99 });
-  await expect(page.locator('.j-caption .j-pocket')).toContainText('You · Held the lake · 27 s → 28 s');
+  await expect(page.locator('.j-rhythm')).toBeInViewport({ ratio: 0.99 });
+  await expect.poll(async () => Math.abs((await timelineBottom()) - generateBottom)).toBeLessThan(2);
+  await expect(page.locator('.j-caption')).toHaveCount(0);
   await page.setViewportSize({ width: 1024, height: 1366 });
   await previous.click();
   await expect(site).toHaveAttribute('data-journey', '2');

@@ -55,7 +55,7 @@ function camera(stage: HTMLElement, section: Director['section']) {
   if (!showcase) return;
   if (section === EXTEND) return stackMotion(showcase);
 
-  // The cut cursor, beat flags, caption and film share a single plane.
+  // The cut cursor, beat flags and film share a single plane.
   // Leave their horizontal scale untouched so live clip measurements
   // remain valid. The gallery can lean further over the strip.
   const gallery = stage.querySelector<HTMLElement>('.j-lakes');

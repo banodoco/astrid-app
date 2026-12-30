@@ -28,18 +28,9 @@
       --j-reopen: ready;
     }
   }
-  /* Leave room for the shadow beyond the edge. The stage is centred
-     on desktop and starts just below the header on a phone. */
   .j-stage {
-    --j-below: calc(100% + var(--j-margin) + 18svh + 64px);
     --j-out: cubic-bezier(0.42, 0, 0.48, 1);
     --j-in: cubic-bezier(0.36, 0.02, 0.21, 1);
-  }
-  @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
-    .j-stage {
-      /* The opaque sheet covers the bottom of the stage. */
-      --j-below: calc(100% + var(--j-result) + 52px);
-    }
   }
   /* These routes also serve direct jumps past the adjacent chapter. */
   .j-stack :is(.j-agent, .j-runtime) {
@@ -102,17 +93,11 @@
     --j-open: 1040ms;
     --j-close: 575ms;
   }
-  .j-edit .j-caption {
-    --park: 0 var(--j-below);
-    --wait: 675ms;
-    --j-open: 520ms;
-    --j-close: 340ms;
-  }
 
   /* Only cards that pass behind the film change depth. */
   .j-stage
     .j-illustration[data-leaving]
-    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project, .j-caption) {
+    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project) {
     --move: var(--j-open) var(--j-in) var(--wait);
     @container style(--j-reopen: ready) {
       --move: var(--j-open) var(--j-in);
@@ -130,7 +115,7 @@
   }
   .j-stage
     .j-illustration[data-leaving='true']
-    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project, .j-caption) {
+    :is(.j-agent, .j-runtime, .j-lakes, .j-rhythm, .j-project) {
     --move: var(--j-close) var(--j-out);
     translate: var(--park);
     scale: var(--depth, 1);
@@ -264,10 +249,6 @@
     --j-open: 1080ms;
     --j-in: cubic-bezier(0.39, 0, 0.24, 1);
   }
-  .j-stage[data-splice] .j-edit .j-caption {
-    --wait: 1030ms;
-    --j-open: 435ms;
-  }
   @media (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
     .astrid-landing-grid:has(.j-stage[data-splice='edit']):not([data-journey-refit])
       .astrid-surface.astrid-timeline-surface:not([data-journey-origin]) {
@@ -286,10 +267,6 @@
     .j-stage[data-splice] .j-edit :is(.j-project, .j-rhythm) {
       --wait: 200ms;
       --j-open: 1060ms;
-    }
-    .j-stage[data-splice] .j-edit .j-caption {
-      --wait: 535ms;
-      --j-open: 405ms;
     }
     .j-source-prints[data-ready] i[data-flying] {
       filter: none;

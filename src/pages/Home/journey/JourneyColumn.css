@@ -52,7 +52,7 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
     /* A fast jump can reach Vision while Agent and Runtime are still
-       parked below the editor or the edit caption is sliding down.
+       parked below the editor.
        Keep their entire travel inside the story without making a new
        scroll container for the sticky editor and the pinned wordmark. */
     overflow-y: clip;
@@ -175,12 +175,6 @@
   .j-copy h2 em {
     display: block;
     font-style: italic;
-  }
-
-  .j-stage .j-edit .j-caption {
-    top: calc(var(--j-film-end) * 100% + 13px);
-    left: 1%;
-    right: auto;
   }
 
   .j-track .j-discover {

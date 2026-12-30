@@ -162,29 +162,6 @@
   }
 
   /* The editor controls take the place of the site header. */
-  .j-edit .j-caption {
-    font: clamp(11px, 3.3vw, 15px)/1.1 system-ui;
-    top: auto;
-    bottom: 0;
-    max-width: calc(100% - 65px);
-    left: var(--j-gutter);
-    text-align: left;
-  }
-  .j-edit .j-caption .j-pocket {
-    display: inline-flex;
-    gap: 5px;
-    align-items: center;
-    font-variant-numeric: tabular-nums;
-  }
-  .j-edit .j-caption svg {
-    width: 1.1em;
-    height: 1.1em;
-    flex-shrink: 0;
-    color: var(--j-accent);
-  }
-  .j-edit .j-caption .j-full-caption {
-    display: none;
-  }
   .j-edit .j-project {
     position: absolute;
     inset: 0 var(--j-gutter) auto;
@@ -410,9 +387,6 @@
     margin-top: 7px;
     font-size: 14px;
   }
-  .j-edit .j-caption {
-    font-size: 11px;
-  }
 }
 @media (max-width: 374px) {
   .astrid-public-site[data-journey] {
@@ -497,7 +471,7 @@
 @media (width < 1400px) and ((width < 1100px) or (pointer: coarse)) {
   @container illustration (height < 136px) {
     .j-stage .j-stack :is(.j-agent, .j-runtime),
-    .j-stage .j-edit :is(.j-caption, .j-project) {
+    .j-stage .j-edit .j-project {
       display: none;
     }
   }

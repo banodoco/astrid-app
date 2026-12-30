@@ -1,12 +1,11 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { AudioLines, Check, MousePointer2 } from 'lucide-react';
-import { type Countdown, captionDelay, poseDuration, runCountdown } from './journeyMotion';
+import { AudioLines } from 'lucide-react';
+import { poseDuration } from './journeyMotion';
 import { useJourneyParallax } from './useJourneyParallax';
 import { LayerStack } from './LayerStack';
 import {
   ARRANGED_SECONDS,
   JOURNEY_DOWNBEATS,
-  ENDING_RETIME,
   ROUGH_SECONDS,
   HOLD_SECONDS,
   SCORE_SECONDS,
@@ -51,86 +50,6 @@ const Waveform = memo(function Waveform() {
   );
 });
 
-// A gesture gets one line below the strip. Keep the last beat as a
-// reference while the editor drags the picture beyond Astrid's cut.
-function editNote(step: number, shown: number) {
-  const [first, middle, last] = JOURNEY_DOWNBEATS;
-  const end = SCORE_SECONDS - HOLD_SECONDS;
-  if (step === 3 && shown < 3) return { icon: AudioLines, text: 'Astrid · Using Beat-sync' };
-  if (step === 6 && shown < 6) return { icon: AudioLines, text: `Hold the lake · ${end} s` };
-  switch (shown) {
-    case 1:
-      return {
-        icon: MousePointer2,
-        text: `You · Trimmed ${ROUGH_SECONDS - ARRANGED_SECONDS} s from lake-01`,
-      };
-    case 2:
-      return {
-        icon: Check,
-        text: `Astrid · Closed the gap · ${ARRANGED_SECONDS} s`,
-      };
-    case 3:
-      return {
-        icon: AudioLines,
-        text: `Beat-sync · ${first} / ${middle} / ${last} s`,
-        desktop: `Astrid · Cut at ${first}, ${middle} and ${last} s`,
-      };
-    case 4:
-      return {
-        icon: MousePointer2,
-        text: `You · Music 100% → ${Math.round(mixAt(shown).volume * 100)}%`,
-      };
-    case 5:
-      return {
-        icon: Check,
-        text: `Astrid · ${ENDING_RETIME.speed}× · ${mixAt(shown).fade} s crossfade`,
-        desktop: `Astrid · ${ENDING_RETIME.speed}× on the last two shots · ${mixAt(shown).fade} s crossfade`,
-      };
-    case 6:
-      return {
-        icon: MousePointer2,
-        text: `You · Held the lake · ${end} s → ${SCORE_SECONDS} s`,
-        desktop: `You · Held the shot to ${SCORE_SECONDS} s as the last note faded`,
-      };
-    default:
-      return {
-        icon: Check,
-        text: '5 lake shots on the timeline',
-        desktop: 'Light study · 5 clips from Gallery',
-      };
-  }
-}
-
-// Keep the caption in sync with the move on the timeline.
-function EditNotes({ d }: { d: Director }) {
-  const { step, paused, settled } = d;
-  // A direct jump can mount mid-edit before the actor has come onstage.
-  // Keep the preceding caption until the new gesture earns its credit.
-  const live = d.playing && !d.reduced;
-  const [record, publish] = useState(live ? Math.max(0, step - 1) : step);
-  const held = useRef<Countdown | null>(null);
-  useEffect(() => {
-    if (!live) {
-      held.current = null;
-      if (step !== record) publish(step);
-      return;
-    }
-    if (!settled || paused || step === record) return;
-    return runCountdown(held, step, captionDelay(step), () => publish(step));
-  }, [live, settled, paused, step, record]);
-
-  const { icon: Icon, text, desktop } = editNote(step, live ? record : step);
-  return (
-    <div className="j-caption">
-      <span className="j-pocket">
-        <Icon />
-        {text}
-      </span>
-      <span className="j-full-caption">{desktop ?? text}</span>
-    </div>
-  );
-}
-
 function Edit({ d, retiring }: { d: Director; retiring: boolean }) {
   const { step } = d;
   return (
@@ -143,7 +62,6 @@ function Edit({ d, retiring }: { d: Director; retiring: boolean }) {
             : <><span className="j-score-label">Beat-sync · </span>{JOURNEY_DOWNBEATS.join(' / ')} s</>}
         </span>
       </div>
-      <EditNotes key={d.take} d={d} />
       <div
         className="j-rhythm"
         style={{

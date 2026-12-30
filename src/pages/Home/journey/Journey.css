@@ -159,11 +159,7 @@
     0 3px 0 var(--astrid-line),
     0 6px 0 var(--astrid-panel),
     0 8px 0 var(--astrid-line),
-    var(--j-floor-shadow, 0 23px 34px #1c0c0066);
-}
-/* At dusk a long shadow can darken the caption below the last track. */
-.astrid-public-site[data-journey-scene='edit'][data-theme='light'] .astrid-timeline-surface {
-  --j-floor-shadow: 0 15px 26px -8px #1c0c0050;
+    0 23px 34px #1c0c0066;
 }
 /* The stack stays live. Release the extra layers once Generate or Edit settles. */
 @media (prefers-reduced-motion: no-preference) and (width >= 1100px) and ((width >= 1400px) or (not (pointer: coarse))) {
@@ -307,7 +303,6 @@
   pointer-events: auto;
 }
 .j-eyebrow,
-.j-caption,
 .j-shot span,
 .j-stage small,
 .j-stage code {

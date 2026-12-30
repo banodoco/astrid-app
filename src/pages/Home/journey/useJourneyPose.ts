@@ -29,7 +29,6 @@ export const desktopScene = {
   '--j-panel-gap': gap,
   '--j-gallery-height': panel + film - sourceFilm,
   '--j-pocket-film': pocketFilm,
-  '--j-film-end': filmTop + film,
   '--j-scene-chat': chat,
   '--j-chat-overhang': overhang,
   '--j-group-height': group,
@@ -41,14 +40,14 @@ function targets(section: Section, compact: boolean, height: number): Record<str
     // Fold the real plates behind the film. On the way back, they fan
     // out from inside the very same strip, even after a direction change.
     const sources = section === GENERATE;
-    // Reserve just the status line below the edit. The lower edge then
-    // passes behind the launcher on short and tall touch screens alike.
-    const bottom = 1 - Math.min(0.12, 32 / Math.max(1, height));
+    // Keep the lower edge behind the launcher as the film grows upward
+    // from Generate to Edit. The stage already clears the bottom sheet.
+    const bottom = 0.99;
     const top = height >= 270 ? 0.3 : 0.141;
     const timeline: Pose = !compact
       ? desktopTimeline(sources ? sourceFilm : film)
       : sources
-        ? [0.5, 0.99 - pocketFilm / 2, 0.98, pocketFilm, 0]
+        ? [0.5, bottom - pocketFilm / 2, 0.98, pocketFilm, 0]
         : [0.5, (top + bottom) / 2, 0.99, bottom - top, 0];
     const y = timeline[1];
     const pocket: Pose = [0.5, y, timeline[2] * 0.5, timeline[3] * 0.58, 0];

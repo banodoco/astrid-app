@@ -596,8 +596,8 @@
 [data-journey-paused='true'] .j-edit :is(.j-original-level, .j-note-decay) {
   animation-play-state: paused !important;
 }
-/* Keep one name pinned to the handle. Unfold the extra second as the
-   caption credits the editor, then let just the arrow withdraw. */
+/* Keep one name pinned to the handle. Unfold the extra second at
+   the end of the drag, then let just the arrow withdraw. */
 .j-pointer b {
   display: inline-block;
   vertical-align: bottom;

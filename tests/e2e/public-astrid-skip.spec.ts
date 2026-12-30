@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test.describe('desktop Vision boundary', () => {
   test.use({ hasTouch: false, isMobile: false, viewport: { width: 1440, height: 900 } });
 
-  test('a fast jump keeps the parked stack and retiring edit caption outside Vision', async ({ page }) => {
+  test('a fast jump keeps the parked stack and retiring Beat-sync panel outside Vision', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto('/home?experience=app', { waitUntil: 'domcontentloaded' });
     const root = page.locator('.astrid-public-site');
@@ -13,13 +13,13 @@ test.describe('desktop Vision boundary', () => {
         await page.locator('#edit').evaluate(el => el.scrollIntoView({ behavior: 'instant' }));
         await expect(root).toHaveAttribute('data-journey', '3');
         await expect(root).toHaveAttribute('data-journey-settled', 'true');
-        await expect(root.locator('.j-caption')).toBeInViewport();
+        await expect(root.locator('.j-rhythm')).toBeInViewport();
       }
 
       // IntersectionObserver accounts for clipping. Bounding rectangles
       // still follow the parked cards below the end of their sticky track.
       const sample = await root.evaluate(async (el, source) => {
-        const selector = source === 'edit' ? '.j-caption' : '.j-agent, .j-runtime';
+        const selector = source === 'edit' ? '.j-rhythm' : '.j-agent, .j-runtime';
         const seen = new Set<string>();
         const leaks = new Set<string>();
         const vision = el.querySelector('#vision')!;

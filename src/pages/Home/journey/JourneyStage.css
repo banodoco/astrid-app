@@ -262,7 +262,7 @@
   visibility: visible;
   animation: j-land 200ms var(--j-rise);
 }
-/* Editing rhythm and captions */
+/* Editing rhythm */
 .j-rhythm {
   transform-origin: center bottom;
   position: absolute;
@@ -274,12 +274,6 @@
   left: 1%;
   right: auto;
   width: 45%;
-}
-.j-caption {
-  position: absolute;
-  top: 95%;
-  right: 2%;
-  color: var(--j-ink);
 }
 .j-shot[data-landed='true'] span,
 .j-wave {

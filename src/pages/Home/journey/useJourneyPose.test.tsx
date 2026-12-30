@@ -154,7 +154,11 @@ it('fits changed rows in the same commit and suppresses transitions on late meas
   const transform = () => strip.style.getPropertyValue('--j-pose');
   act(() => measure());
   flush();
-  expect(strip.dataset.row).toBe('57');
+  // On a shallow touch screen only the project header sits above the
+  // strip. The rows reach the same 99% lower edge as Generate.
+  const compactHeight = 173 * (0.99 - 0.141);
+  const compactScale = (460 * 0.99) / 610;
+  expect(Number(strip.dataset.row)).toBe(Math.round((compactHeight / compactScale - 58) / 2));
 
   expanded = true;
   vi.stubGlobal('innerWidth', 1440);

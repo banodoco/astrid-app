@@ -728,19 +728,17 @@ describe('changing illustrations', () => {
       );
     }
 
-    it('starts the Beat-sync reply and caption when the actor mounts on a direct jump', () => {
+    it('starts the Beat-sync reply when the actor mounts on a direct jump', () => {
       const { container, rerender } = render(editScene(3, { settled: false }));
-      const note = container.querySelector('.j-caption .j-pocket');
       const thread = container.querySelector('.j-thread');
       advance(3500);
-      expect(note).toHaveTextContent('Using Beat-sync');
+      expect(container.querySelector('.j-edit-actors')).toBeNull();
       expect(thread).toHaveTextContent('Lining up the cuts');
       rerender(editScene(3));
       advance(1999);
-      expect(note).toHaveTextContent('Using Beat-sync');
+      expect(container.querySelector('.j-blade')).toBeInTheDocument();
       expect(thread).toHaveTextContent('Lining up the cuts');
       advance(1);
-      expect(note).toHaveTextContent('Beat-sync · 7 / 11 / 15 s');
       expect(thread).toHaveTextContent('I cut at 7, 11 and 15s');
     });
 
@@ -751,7 +749,6 @@ describe('changing illustrations', () => {
         editScene(step, { sends: Number(open), active, paused: !active });
       const { container, rerender } = render(scene(4));
       const avatar = container.querySelector('.j-chat-avatar');
-      const note = container.querySelector('.j-caption .j-pocket');
       const thread = container.querySelector('.j-thread');
       advance(650);
       if (open) expect(container.querySelector('.j-draft')).toBeInTheDocument();
@@ -763,11 +760,10 @@ describe('changing illustrations', () => {
       rerender(scene(5));
       advance(479);
       expect(thread).toHaveTextContent('Editing');
-      expect(note).not.toHaveTextContent('0.5×');
       expect(avatar?.querySelector('img')).toHaveAttribute('src', '/astrid-mink-provisional.webp');
       advance(1);
       expect(thread).toHaveTextContent('Each 4s shot now lasts 8s.');
-      expect(note).toHaveTextContent('0.5×');
+      expect(container.querySelector('.j-stretch')).toHaveTextContent('0.5×');
       expect(avatar?.querySelector('img')).toHaveAttribute('src', '/astrid-mink-provisional.webp');
       expect(avatar?.querySelector('.j-pulse')).toBeNull();
     });
@@ -775,7 +771,7 @@ describe('changing illustrations', () => {
     it('shows the completed edit immediately on a reduced-motion jump', () => {
       vi.stubGlobal('matchMedia', () => ({ matches: true }));
       const { container } = render(editScene(3, { settled: false, reduced: true }));
-      expect(container.querySelector('.j-caption .j-pocket')).toHaveTextContent('Beat-sync · 7 / 11 / 15 s');
+      expect(container.querySelector('.j-project')).toHaveTextContent('Beat-sync · 7 / 11 / 15 s');
       expect(container.querySelector('.j-thread')).toHaveTextContent('I cut at 7, 11 and 15s');
       expect(container.querySelector('.j-chat-avatar img')).toHaveAttribute('src', '/astrid-mink-provisional.webp');
     });
@@ -993,30 +989,19 @@ describe('changing illustrations', () => {
       'Each 4s shot now lasts 8s.',
     );
 
-    expect(container.querySelector('.j-edit .j-caption')).toHaveTextContent('0.5× on the last two shots');
+    expect(container.querySelector('.j-stretch')).toHaveTextContent('4s → 8s · 0.5×');
   });
 
-  it('names Astrid during Beat-sync and waits until all three cuts land before crediting the result', () => {
-    const stage = (step: number, paused = false, take = 0) => (
-      <JourneyStage director={frame(EDIT, { step, settled: true, paused, take })} />
-    );
-    const { container, rerender } = render(stage(2));
-    const note = () => container.querySelector('.j-caption .j-pocket');
-    expect(container.querySelector('.j-history')).toBeNull();
-    rerender(stage(3));
-    act(() => vi.advanceTimersByTime(500));
-    rerender(stage(3, true));
-    act(() => vi.advanceTimersByTime(3000));
-    expect(note()).toHaveTextContent('Astrid · Using Beat-sync');
-    rerender(stage(3));
-    act(() => vi.advanceTimersByTime(1499));
-    expect(note()).toHaveTextContent('Astrid · Using Beat-sync');
-    act(() => vi.advanceTimersByTime(1));
-    expect(note()).toHaveTextContent('Beat-sync · 7 / 11 / 15 s');
-    rerender(stage(6));
-    rerender(stage(0, false, 1));
-    act(() => vi.advanceTimersByTime(2000));
-    expect(note()).toHaveTextContent('5 lake shots on the timeline');
+  it('keeps the edit feedback on the timeline and out of a separate caption row', () => {
+    const stage = (step: number) => <JourneyStage director={frame(EDIT, { step, settled: true })} />;
+    const { container, rerender } = render(stage(0));
+    for (let step = 0; step <= 6; step++) {
+      rerender(stage(step));
+      act(() => vi.advanceTimersByTime(2500));
+      expect(container.querySelector('.j-history, .j-caption, .j-full-caption')).toBeNull();
+      expect(container.querySelector('.j-edit-actors')).toHaveAttribute('data-cue', String(step));
+      expect(container.querySelectorAll('.j-rhythm .j-beat')).toHaveLength(3);
+    }
   });
 
   it('restarts the entrance gesture on a second Replay during the opening hold', () => {
@@ -1042,21 +1027,18 @@ describe('changing illustrations', () => {
       );
     };
     const { container, rerender } = render(scene(5));
-    const caption = () => container.querySelector('.j-caption .j-pocket');
     expect(container.querySelector('.j-stretch')).toHaveTextContent('4s → 8s · 0.5×');
     expect(container.querySelector('.j-tail')).toBeNull();
     act(() => vi.advanceTimersByTime(900));
     const replies = container.querySelectorAll('.j-exchange');
     const count = container.querySelector('.j-unread')?.textContent;
     rerender(scene(6));
-    expect(caption()).toHaveTextContent('Hold the lake · 27 s');
     expect(container.querySelector('.j-pointer')).toHaveTextContent('You · +1 s');
     expect(container.querySelector('.j-crossfade')).toBeInTheDocument();
     expect(container.querySelector('.j-tail')).toBeInTheDocument();
-    act(() => vi.advanceTimersByTime(600));
-    expect(caption()).toHaveTextContent('You · Held the lake · 27 s → 28 s');
     act(() => vi.advanceTimersByTime(90000));
-    expect(caption()).toHaveTextContent('You · Held the lake · 27 s → 28 s');
+    expect(container.querySelector('.j-tail')).toBeInTheDocument();
+    expect(container.querySelector('.j-caption')).toBeNull();
     expect(container.querySelectorAll('.j-exchange')).toHaveLength(replies.length);
     expect(container.querySelector('.j-unread')?.textContent).toBe(count);
     expect(container.querySelector('.j-edit-actors[data-reduced=true]')).toBeNull();

@@ -1,6 +1,6 @@
 import { beatCuts } from './beatCuts';
 import { EDIT } from './JourneyContext';
-import { captionDelay, delayFor } from './journeyMotion';
+import { editResultDelay, delayFor } from './journeyMotion';
 import {
   ARRANGED_SECONDS,
   ENDING_RETIME,
@@ -39,7 +39,7 @@ export function EditActor({ step, paused, reduced, retiring }: Props) {
     cuts.current = cutting ? beatCuts(host) : null;
     host.style.setProperty('--edit-dwell', (delayFor(EDIT, step) ?? 0) + 'ms');
     const rhythm = host.parentElement?.querySelector<HTMLElement>('.j-rhythm');
-    host.parentElement?.style.setProperty('--edit-credit', captionDelay(step) + 'ms');
+    host.parentElement?.style.setProperty('--edit-credit', editResultDelay(step) + 'ms');
     host.parentElement?.style.setProperty('--edit-note', HOLD_SECONDS + 's');
 
     // During a trim the actual clip edge is the cursor's anchor. A separate

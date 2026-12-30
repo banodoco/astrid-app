@@ -18,7 +18,7 @@
       width: min(100%, 520px);
       margin: auto;
     }
-    .j-stage :is(.j-caption, .j-project, .j-shot > span) {
+    .j-stage :is(.j-project, .j-shot > span) {
       display: none;
     }
     .j-story .j-page-pin {

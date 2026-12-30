@@ -79,8 +79,7 @@ export function startAfterLead(delay: number, draw: FrameRequestCallback) {
   };
 }
 
-// The edit and its caption both stop when the reader pauses or hides the
-// tab. Resume the same step from its remaining time, never from the start.
+// Resume a paused action from the remaining time on its own clock.
 export function runCountdown(
   held: { current: Countdown | null },
   key: Countdown['key'],
@@ -96,9 +95,8 @@ export function runCountdown(
   };
 }
 
-// The pointer releases, then the caption, reply and mink acknowledge
-// the same edit. Keep the three downbeats on their two-second sequence.
-export function captionDelay(step: number) {
+// The pointer releases and the chat acknowledges the same edit.
+export function editResultDelay(step: number) {
   if (step === 2) return 1280;
   if (step === 3) return 2000;
   if (step === 5) return 1480;

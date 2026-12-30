@@ -58,6 +58,43 @@ export interface PanelClipDragProps {
   readonly onDragEnd: () => void;
 }
 
+/**
+ * One recorded video or voice-only WAV a panel hands to the project's gallery.
+ * The playhead is not moved and no clip is created: the media is catalogued
+ * for the project, exactly as a gallery import is.
+ */
+export interface PanelMediaImportRequest {
+  /**
+   * The panel's own operation id. Retrying with the same id and the same
+   * request replays the import it already made; the same id for different
+   * bytes or details is refused.
+   */
+  readonly id: string;
+  /** Stored media name, e.g. `take-3.webm`. */
+  readonly name: string;
+  /** The recorded bytes: a video container, or a WAV for voice only. */
+  readonly blob: Blob;
+  /** Length measured from the recording itself, in seconds. */
+  readonly durationSeconds: number;
+  /** Pixel size of the recording; video only. */
+  readonly width?: number;
+  readonly height?: number;
+  /** Called once while the bytes are being stored, and once when the media
+   *  settled — the same two states a gallery import reports. */
+  readonly onProgress?: (progress: PanelMediaImportProgress) => void;
+}
+
+/** How far one panel media import has got. */
+export type PanelMediaImportProgress = 'pending' | 'done';
+
+/** The stored media a panel import settled as. */
+export interface PanelMediaImportResult {
+  /** The stored media's digest, `sha256:...`, which clips and documents refer to. */
+  readonly mediaId: string;
+  readonly generationId: string;
+  readonly variantId: string;
+}
+
 /** Optional video context; a generic panel needs neither playback nor a lane. */
 export interface PanelVideoAdapter {
   readonly view: TimelineViewStore;
@@ -75,10 +112,37 @@ export interface PanelVideoAdapter {
    * dragged), or where the host has no timeline. Optional.
    */
   dragSource?(spec: PanelClipSpec): PanelClipDragProps | null;
+  /**
+   * Store a recorded video or voice-only WAV in the project's gallery and
+   * return its identity. Nothing is placed on the timeline, and nothing is
+   * imported until this is called. Refuses when the editor has left the
+   * project this panel was opened for. Optional: absent where the host has no
+   * media catalog to import into.
+   */
+  importMedia?(request: PanelMediaImportRequest): Promise<PanelMediaImportResult>;
+}
+
+/**
+ * Who and what a panel runs for, as ids the editor verified. They are opaque: compare them,
+ * store them, and never parse them. Use all three to key anything kept on this device, so
+ * one person's or project's data is never shown to another.
+ */
+export interface PanelScope {
+  /** The signed-in person (the Runtime actor). */
+  readonly person: string;
+  /** The workspace the project belongs to (the Runtime realm). */
+  readonly workspace: string;
+  /** The open project. */
+  readonly project: string;
 }
 
 /** Props supplied to a registered trusted React panel renderer. */
 export interface PanelRenderProps {
+  /**
+   * Undefined until the editor has verified all three ids, and whenever it cannot (no project,
+   * or no verified identity). Never guess a scope: without one, keep nothing on this device.
+   */
+  readonly scope?: PanelScope;
   /** Host-controlled extension settings surface, when supplied by the dock. */
   readonly settings?: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void };
   /** Host-owned full-screen mode, present only where the host offers one. Lay out from your

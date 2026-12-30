@@ -57,7 +57,7 @@ export interface ProjectTranscriptHostInput {
   repository?: ProjectTranscriptRepository;
   assets?: CreativeAssetReadSurface;
   items?: DataKindItemsHost;
-  pendingWork?: ExtensionPendingWorkService;
+  pendingWork?: Pick<ExtensionPendingWorkService, 'report'>;
   flushPendingSave?: () => Promise<unknown>;
   editability?: TimelineEditability;
   getTimelineLaneVisible?: () => boolean;

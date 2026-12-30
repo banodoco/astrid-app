@@ -61,6 +61,7 @@ const PACK_SUBSET = readJson(CHECKOUT, PACK_DIRECTORY, VECTORS.subset_path) as {
   type_names: string[];
 };
 const PACK_SCHEMA = readJson(CHECKOUT, PACK_DIRECTORY, VECTORS.schema_path);
+const PORTABLE_CASES = readJson(CHECKOUT, PACK_DIRECTORY, 'schemas', 'portable-vectors.json') as VectorCase[];
 
 /** One checker for the whole run: the pack compiles its format once and checks every example with it. */
 const PACK_CHECKER = createDocumentSchemaChecker(PACK_SCHEMA);
@@ -82,6 +83,55 @@ describe('the App applies the subset the pack publishes', () => {
     expect(DOCUMENT_SCHEMA_SUBSET.dialect).toBe(PACK_SUBSET.dialect);
     expect([...DOCUMENT_SCHEMA_SUBSET.keywords].sort()).toEqual([...PACK_SUBSET.keywords].sort());
     expect([...DOCUMENT_SCHEMA_SUBSET.typeNames].sort()).toEqual([...PACK_SUBSET.type_names].sort());
+  });
+});
+
+describe('portable schema writes', () => {
+  for (const vector of PORTABLE_CASES) {
+    it(vector.name, () => {
+      if (vector.expect === 'refused') {
+        let refusal: unknown;
+        try {
+          createDocumentSchemaChecker(vector.schema);
+        } catch (error) {
+          refusal = error;
+        }
+        if (!(refusal instanceof UnsupportedDocumentSchemaError)) {
+          throw new Error(`Expected a schema refusal, got ${String(refusal)}`);
+        }
+        expect(refusal.paths).toContain(vector.path);
+        const schema = vector.schema;
+        if (schema && typeof schema === 'object' && 'pattern' in schema) {
+          expect(refusal.message).toContain(schema.pattern);
+          expect(refusal.message).toContain('[0-9]');
+        }
+        return;
+      }
+
+      const checker = createDocumentSchemaChecker(vector.schema);
+      const submitted = JSON.stringify(vector.document);
+      const data = JSON.parse(submitted);
+      expect(checker.accepts(data)).toBe(vector.expect === 'valid');
+      const issues = checker.check(data);
+      if (vector.expect === 'valid') {
+        expect(issues).toEqual([]);
+        expect(JSON.stringify(data)).toBe(submitted);
+      } else {
+        expect(issues.map((issue) => issue.path)).toContain(vector.path);
+      }
+    });
+  }
+});
+
+describe('bundled Recorder documents', () => {
+  it('accepts every sample with the bundled script schema', () => {
+    const pack = path.join('astrid', 'packs', 'recorder');
+    const checker = createDocumentSchemaChecker(readJson(CHECKOUT, pack, 'schemas', 'script.v1.json'));
+    const samples = fs.readdirSync(path.join(CHECKOUT, pack, 'samples')).filter((name) => name.endsWith('.json'));
+    expect(samples).not.toHaveLength(0);
+    for (const sample of samples) {
+      expect(checker.check(readJson(CHECKOUT, pack, 'samples', sample)), sample).toEqual([]);
+    }
   });
 });
 

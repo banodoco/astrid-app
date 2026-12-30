@@ -2,6 +2,14 @@
   "$schema": "../../config/schemas/sdk-public-api-approvals.schema.json",
   "description": "Human-edited approvals for intentional changes to the SDK public API manifest. Entries are keyed by export name. When the manifest check detects a change, it consults this file before failing. Remove entries once the manifest baseline has been updated with --write-baseline.",
   "approvedChanges": {
+    "ExtensionPendingWork": {
+      "approvedDeclarationHash": "5a74826a32180086f5dd11232a7c9d8a707bf0151dfdf4d4712fb13f94512f16",
+      "justification": "Plan 156 RP-9: work in progress an extension registers with the words to show and a Stop, so the editor can keep Stop reachable, block project and timeline switches and warn before the page closes."
+    },
+    "PanelScope": {
+      "approvedDeclarationHash": "745953526cc9f7cf5381c578e1683f0205b52275382516301f0130768feed210",
+      "justification": "Plan 156 RP-9: the verified person, workspace and project ids a panel runs for, so anything it keeps on this device is never shown to another person or project."
+    },
     "DocumentSchemaSubset": {
       "approvedDeclarationHash": "4c9dbf5a9a3f9090d1713eaf0b01417c2b10174de83ef23d81a027e11811e29e",
       "justification": "Plan 156 K-4: a pack's panel checks its declared data format with the same schema and subset the agent applies; the subset the App assumes is published so it can be compared with the pack's own copy."
@@ -25,6 +33,22 @@
     "createDocumentSchemaChecker": {
       "approvedDeclarationHash": "85eeec7929b1e2c97308401b94ebd1ac6d1b5e00930709ad584957b5d365e013",
       "justification": "Plan 156 K-4: compiles a pack's schema into a reusable checker for panels."
+    },
+    "PanelVideoAdapter": {
+      "approvedDeclarationHash": "9fba79217595b5a6093b0be4fd952a9e87fb0099ede3416b3509c2cea616018e",
+      "justification": "Plan 156 RP-15: a panel can store a take it just recorded in the project's gallery through the host's own import path. The member is optional, so adapters that never record are unaffected."
+    },
+    "PanelMediaImportRequest": {
+      "approvedDeclarationHash": "6fe1189c4057d7088598cfbe07b8926afe2f8f52973b054cd20a61c0a72f665f",
+      "justification": "Plan 156 RP-15: one recorded video or voice-only WAV, named and identified by the panel itself so a retried import replays instead of storing the take twice."
+    },
+    "PanelMediaImportProgress": {
+      "approvedDeclarationHash": "0948080c9c08b451b71651fbb2568d03e7837f6a96f17a4b631fa85ff6c12538",
+      "justification": "Plan 156 RP-15: the two states a panel import reports — pending while the bytes are stored, done once the media settled — the same states a gallery import reports."
+    },
+    "PanelMediaImportResult": {
+      "approvedDeclarationHash": "7a302402946ab10a4f2bc3f91139ba202a10a2217922e83809547979e054a325",
+      "justification": "Plan 156 RP-15: the digest and generation a panel import settled as, so a recorder panel can name the take it has just stored."
     }
   },
   "_m2aExtractionRecord": {

@@ -92,6 +92,44 @@ function isSchemaObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// Every atom must consume one ASCII character in both UTF-16 and code-point engines.
+// Without multiline mode JavaScript's $ already requires the exact end of input.
+const PORTABLE_PATTERN = /^\^?(?:(?:[A-Za-z0-9 _:/-]|\[[A-Za-z0-9 _.:/-]+\])(?:[?*+]|\{[0-9]{1,4}(?:,[0-9]{0,4})?\})?)*\$?$/;
+
+function portablePattern(value: unknown): boolean {
+  if (typeof value !== 'string' || !PORTABLE_PATTERN.test(value)) return false;
+  try {
+    // Reject reversed ranges and repeat bounds before Ajv loses the field path.
+    new RegExp(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Check the whole JSON tree, including data under unconstrained properties and enum/const. */
+function safeNumbers(value: unknown, path = '', issues?: DocumentSchemaIssue[]): boolean {
+  if (typeof value === 'number') {
+    if (Math.abs(value) <= Number.MAX_SAFE_INTEGER) return true;
+    issues?.push({ path, message: `expected a finite number between ${-Number.MAX_SAFE_INTEGER} and ${Number.MAX_SAFE_INTEGER}` });
+    return false;
+  }
+  const array = Array.isArray(value);
+  if (!array && !isSchemaObject(value)) return true;
+
+  let safe = true;
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const child = array ? value[Number(key)] : value[key];
+    const location = !issues ? '' : array ? `${path}[${key}]` : path ? `${path}.${key}` : key;
+    if (!safeNumbers(child, location, issues)) {
+      if (!issues) return false;
+      safe = false;
+    }
+  }
+  return safe;
+}
+
 /**
  * The paths where a schema leaves the published subset; empty means the subset supports it.
  *
@@ -107,6 +145,13 @@ function subsetProblems(schema: unknown, location = ''): string[] {
       problems.push(here);
     } else if (keyword === '$schema') {
       if (value !== DOCUMENT_SCHEMA_SUBSET.dialect) problems.push(here);
+    } else if (keyword === 'pattern') {
+      if (!portablePattern(value)) {
+        throw new UnsupportedDocumentSchemaError(
+          [here],
+          `unsupported pattern ${String(value)}; use ASCII literals and explicit classes such as ^[0-9]+$ or ^[A-Za-z0-9_-]+$`,
+        );
+      }
     } else if (keyword === 'type') {
       const names = Array.isArray(value) ? value : [value];
       if (names.length === 0 || names.some((name) => typeof name !== 'string' || !DOCUMENT_SCHEMA_SUBSET.typeNames.includes(name))) {
@@ -151,6 +196,10 @@ function fieldPath(error: ErrorObject): string {
  * one compile per panel open, one check per save.
  */
 export function createDocumentSchemaChecker(schema: unknown): DocumentSchemaChecker {
+  const numbers: DocumentSchemaIssue[] = [];
+  if (!safeNumbers(schema, '', numbers)) {
+    throw new UnsupportedDocumentSchemaError(numbers.map((issue) => issue.path), numbers[0].message);
+  }
   const problems = subsetProblems(schema);
   if (problems.length > 0) throw new UnsupportedDocumentSchemaError(problems);
 
@@ -165,11 +214,17 @@ export function createDocumentSchemaChecker(schema: unknown): DocumentSchemaChec
 
   return {
     accepts(data: unknown): boolean {
-      return validate(data) === true;
+      return safeNumbers(data) && validate(data) === true;
     },
     check(data: unknown): DocumentSchemaIssue[] {
-      if (validate(data) === true) return [];
-      return (validate.errors ?? []).map((error) => ({ path: fieldPath(error), message: error.message ?? 'is not valid' }));
+      const issues: DocumentSchemaIssue[] = [];
+      safeNumbers(data, '', issues);
+      if (validate(data) !== true) {
+        for (const error of validate.errors ?? []) {
+          issues.push({ path: fieldPath(error), message: error.message ?? 'is not valid' });
+        }
+      }
+      return issues;
     },
   };
 }

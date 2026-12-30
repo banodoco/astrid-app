@@ -313,7 +313,7 @@ export function useAssetManagement({
     if (removeClipId !== undefined && prepared.mediaSelection) {
       return placeVerifiedMedia({
         prepared,
-        current,
+        currentRef: latestDataRef,
         selectedProjectId,
         selectedTrackId: getSelectedTrackId(),
         trackId,

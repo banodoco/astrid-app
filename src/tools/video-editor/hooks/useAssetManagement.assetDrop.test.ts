@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildAssetDropEdit,
-  buildPlacePreparedMediaCommand,
-} from '@/tools/video-editor/hooks/useAssetManagement';
+import { buildAssetDropEdit } from '@/tools/video-editor/hooks/useAssetManagement';
+import { buildPlacePreparedMediaCommand } from '@/tools/video-editor/hooks/preparedMediaPlacement';
 import { applyPreparedMediaCommand } from '@/tools/video-editor/commands/media';
 import {
   EXTERNAL_DROP_VISIBLE_VIDEO_FALLBACK_SECONDS,

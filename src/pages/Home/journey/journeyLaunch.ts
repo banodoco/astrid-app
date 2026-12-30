@@ -1,7 +1,10 @@
 type Box = { left: number; top: number; width: number; height: number };
-type Travel = { from: Box; to: Box; motion: Animation; finish: () => void };
+type Travel = { from: Box; to: Box; motion: Animation; finish: () => void; launcher: boolean };
 type Departure = {
   box: Box;
+  closed: boolean;
+  iconScale: number;
+  progress?: number;
   contents?: HTMLElement;
   width: number;
   height: number;
@@ -28,18 +31,90 @@ function visibleWindow(frame: HTMLElement): Box {
 function captureConversation(page: HTMLElement) {
   const frame = page.querySelector<HTMLElement>('.j-chat-frame');
   if (!frame) return;
-  const box = visibleWindow(frame);
+  const trip = trips.get(frame);
+  // When reversing a fold, retain the two full layouts and reverse the
+  // playhead. The partially clipped rectangle is neither of those layouts.
+  const box = trip?.launcher ? trip.to : visibleWindow(frame);
   if (!box.width || !box.height || box.top + box.height <= 0 || box.top >= innerHeight) return;
   const contents = frame.closest('.astrid-chat-surface')
     ? frame.querySelector<HTMLElement>('.astrid-scripted-conversation')
     : frame.closest('.j-messenger[data-open="true"]') && frame.querySelector<HTMLElement>('.j-chat-dock');
   const style = getComputedStyle(frame);
+  const closed = !!frame.closest('.j-messenger[data-open="false"]');
+  const avatar = closed && frame.querySelector('.j-chat-avatar img');
   const zoom = contents ? parseFloat(getComputedStyle(contents).zoom) || 1 : 1;
   departures.set(frame, {
     box, contents: contents ?? undefined,
+    closed,
+    iconScale: avatar ? parseFloat(getComputedStyle(avatar).scale) || 1 : 1,
+    progress: trip?.launcher ? trip.motion.effect?.getComputedTiming().progress ?? undefined : undefined,
     width: frame.offsetWidth, height: frame.offsetHeight, zoom,
     typography: contents?.classList.contains('j-chat-dock') ? chatMetrics.map(key => style.getPropertyValue(key)) : [],
   });
+}
+
+// Collapse onto the portrait before crossing the editor. Only the round
+// launcher travels the long distance. Walking this path backwards brings
+// the portrait home before the message rows unfold beneath it.
+function launcherPath(panel: Box, icon: Box, pose: (box: Box) => Keyframe) {
+  const dot = (x: number, y: number) => pose({
+    width: icon.width,
+    height: icon.height,
+    left: panel.left + (icon.left - panel.left) * x,
+    top: panel.top + (icon.top - panel.top) * y,
+  });
+  return [
+    { ...pose(panel), offset: 0, easing: 'cubic-bezier(.36, 0, .35, 1)' },
+    { ...dot(.035, .018), offset: .32, easing: 'cubic-bezier(.38, .04, .72, .53)' },
+    { ...dot(.59, .48), offset: .62, easing: 'cubic-bezier(.22, .52, .35, 1)' },
+    { ...pose(icon), offset: 1 },
+  ];
+}
+
+// Both layouts already have a portrait. Align the incoming one with the
+// outgoing one before the first paint, including the editor's CSS zoom.
+function foldTranscript(frame: HTMLElement, home: boolean, source: Departure, target: Box, timing: KeyframeAnimationOptions) {
+  const script = frame.querySelector<HTMLElement>('.astrid-scripted-conversation');
+  if (!script) return [];
+  const face = script.querySelector<HTMLElement>('[data-conversation-presentation] > div:first-child img');
+  const image = home ? face : frame.querySelector<HTMLElement>('.j-chat-avatar img');
+  const animations: Animation[] = [];
+  const rect = face?.getBoundingClientRect();
+  if (rect?.width && rect.height && image) {
+    const icon = home ? source.box : target;
+    const zoom = home ? parseFloat(getComputedStyle(script).zoom) || 1 : 1;
+    const dx = icon.width / 2 - (rect.left + rect.width / 2 - target.left);
+    const dy = icon.height / 2 - (rect.top + rect.height / 2 - target.top);
+    const portrait = home
+      ? { translate: '0px 0px', scale: 1 }
+      : { translate: `${-dx}px ${-dy}px`, scale: rect.width / icon.width };
+    const dot = home
+      ? {
+          translate: `${dx * frame.offsetWidth / target.width / zoom}px ${dy * frame.offsetHeight / target.height / zoom}px`,
+          scale: source.iconScale * icon.width / rect.width,
+        }
+      : { translate: '0px 0px', scale: parseFloat(getComputedStyle(image).scale) || 1 };
+    animations.push(image.animate([
+      { ...portrait, offset: 0 },
+      { ...dot, offset: .32 },
+      { ...dot, offset: 1 },
+    ], timing));
+  }
+  // Tuck the messages in before the rim reaches the text. Leave the
+  // portrait visible on its own, clear of the title and header divider.
+  for (const row of script.querySelectorAll('[data-conversation-presentation] > div:not(:first-child)')) {
+    animations.push(row.animate([
+      { opacity: 1, scale: 1, offset: 0 },
+      { opacity: 0, scale: .68, offset: .18 },
+      { opacity: 0, scale: .68, offset: 1 },
+    ], timing));
+  }
+  animations.push(script.animate([
+    { visibility: 'visible', offset: 0 },
+    { visibility: 'hidden', offset: .21 },
+    { visibility: 'hidden', offset: 1 },
+  ], timing));
+  return animations;
 }
 
 // Move the same window between the editor's perspective and the sticky pin.
@@ -48,13 +123,12 @@ function captureConversation(page: HTMLElement) {
 export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: boolean, animate: boolean) {
   const source = departures.get(frame);
   departures.delete(frame);
-  const previous = trips.get(frame);
-  previous?.motion.cancel();
-  previous?.finish();
+  trips.get(frame)?.finish();
   parent.appendChild(frame);
   if (!animate || !source || !frame.animate) return;
 
   const { box: from, contents } = source;
+  const launcher = home ? source.closed : !!frame.closest('.j-messenger[data-open="false"]');
   frame.dataset.travelling = home ? 'home' : 'corner';
   const box = (home ? frame : parent).getBoundingClientRect();
   const to = visibleWindow(frame);
@@ -88,14 +162,36 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
       `${Math.min(width, from.width * x) / source.width} ${Math.min(height, from.height * y) / source.height}`);
     if (home) chatMetrics.forEach((key, i) => contents.style.setProperty(key, source.typography[i]));
   }
-  const motion = frame.animate([pose(from), pose(to)], {
-    duration: home ? 660 : 590,
-    easing: 'cubic-bezier(.27, 0, .2, 1)',
-  });
+  let companions: Animation[] = [];
+  let motion: Animation;
+  if (launcher) {
+    frame.dataset.launcher = '';
+    const progress = source.progress ?? (home ? 1 : 0);
+    const duration = 620;
+    const timing: KeyframeAnimationOptions = {
+      duration,
+      direction: home ? 'reverse' : 'normal',
+      delay: -duration * (home ? 1 - progress : progress),
+      // WebKit can deliver finish a paint after the last sampled frame.
+      // Keep that endpoint until the resting styles take over together.
+      fill: 'both',
+    };
+    const icon = home ? from : to;
+    companions = foldTranscript(frame, home, source, to, timing);
+    motion = frame.animate(launcherPath(home ? to : from, icon, pose), timing);
+  } else {
+    motion = frame.animate([pose(from), pose(to)], {
+      duration: home ? 660 : 590,
+      easing: 'cubic-bezier(.27, 0, .2, 1)',
+    });
+  }
   const finish = () => {
     if (trips.get(frame)?.motion !== motion) return;
     trips.delete(frame);
     frame.removeAttribute('data-travelling');
+    frame.removeAttribute('data-launcher');
+    motion.cancel();
+    companions.forEach(animation => animation.cancel());
     if (contents) {
       contents.inert = false;
       contents.removeAttribute('data-departing');
@@ -103,7 +199,7 @@ export function moveConversation(frame: HTMLElement, parent: HTMLElement, home: 
       if (home) chatMetrics.forEach(key => contents.style.removeProperty(key));
     }
   };
-  trips.set(frame, { from, to, motion, finish });
+  trips.set(frame, { from, to, motion, finish, launcher });
   motion.onfinish = motion.oncancel = finish;
 }
 

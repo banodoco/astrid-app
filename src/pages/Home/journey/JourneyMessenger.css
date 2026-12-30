@@ -705,7 +705,19 @@
   }
 }
 .j-messenger[data-open='false'] .j-chat-frame > [data-departing] {
-  animation-delay: 235ms;
+  animation: none;
+}
+/* On the closed route only the portrait is visible during the trip.
+   The badge belongs at the corner once its button has arrived. */
+.j-chat-frame[data-launcher][data-travelling='home'] [data-conversation-presentation] > div:first-child img {
+  visibility: visible;
+}
+.j-chat-frame[data-launcher] [data-conversation-presentation] > div:not(:first-child) {
+  transform-origin: left top;
+}
+.j-chat-frame[data-launcher] .j-chat-avatar .j-pulse,
+.j-chat-frame[data-launcher] ~ .j-unread {
+  visibility: hidden;
 }
 @keyframes j-change-thread {
   to { opacity: 0; translate: 0 -7px; }
@@ -754,6 +766,9 @@
       box-shadow: none;
       overflow: visible;
       transition: none !important;
+      &:has([data-launcher]) {
+        filter: drop-shadow(0 1px 3px #21160f40) drop-shadow(0 6px 10px #21160f33);
+      }
       &::before {
         content: none;
       }

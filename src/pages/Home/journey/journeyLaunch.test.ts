@@ -32,43 +32,68 @@ function opening() {
   });
   const first = motion();
   const second = motion();
-  const animate = vi.fn<(keys: Keyframe[]) => ReturnType<typeof motion>>()
+  const animate = vi.fn<(keys: Keyframe[], options: KeyframeAnimationOptions) => ReturnType<typeof motion>>()
     .mockReturnValueOnce(first).mockReturnValueOnce(second);
   frame.animate = animate as unknown as typeof frame.animate;
   return { page, home, dock, frame, child, animate, first, second };
 }
 
-it('keeps the same window and draft, moving only its transform and crop', () => {
+it('closes around the portrait before travelling and returns along the same path', () => {
   const { page, home, dock, frame, child, animate, first } = opening();
   locateConversation(page);
   moveConversation(frame, dock, false, true);
   expect(dock.firstChild).toBe(frame);
   expect(animate).toHaveBeenCalledOnce();
-  const [start, end] = animate.mock.calls[0][0];
+  const [keys, timing] = animate.mock.calls[0];
+  const start = keys[0];
+  const end = keys.at(-1)!;
   expect(start.transform).toBe('translate(-100px, -100px) scale(1, 1)');
   expect(end.transform).toBe('translate(252px, 312px) scale(1, 1)');
-  expect(Object.keys(start).sort()).toEqual(['clipPath', 'transform']);
+  expect(timing.direction).toBe('normal');
+  expect(keys[1].offset).toBeLessThan(.4);
+  expect(keys.length).toBeGreaterThan(2);
+  for (const key of keys.slice(1)) {
+    expect(key.clipPath).toBe('inset(0px 252px 312px 0px round 24px)');
+    expect(key.transform).toContain('scale(1, 1)');
+  }
+  expect(frame.hasAttribute('data-launcher')).toBe(true);
   first.onfinish!();
+  expect(frame.hasAttribute('data-launcher')).toBe(false);
   refitConversation(page);
   moveConversation(frame, home, true, true);
   expect(home.firstElementChild).toBe(frame);
   expect(frame.querySelector('input')).toBe(child);
   expect(child.value).toBe('Unsent');
-  expect(animate.mock.calls[1][0][0].transform).toBe('translate(352px, 412px) scale(1, 1)');
+  expect(animate.mock.calls[1][0].at(-1)?.transform).toBe('translate(352px, 412px) scale(1, 1)');
+  expect(animate.mock.calls[1][1].direction).toBe('reverse');
 });
 
-it('picks up a reversal at the current crop and ignores stale completions', () => {
+it('reverses a flying launcher at the current playhead and ignores stale completions', () => {
   const { page, home, dock, frame, animate, first, second } = opening();
   locateConversation(page);
   moveConversation(frame, dock, false, true);
   refitConversation(page);
   moveConversation(frame, home, true, true);
   expect(first.cancel).toHaveBeenCalledOnce();
-  expect(animate.mock.calls[1][0][0].transform).toBe('translate(176px, 206px) scale(1, 1)');
+  const [, options] = animate.mock.calls[1];
+  expect(options.direction).toBe('reverse');
+  expect(options.delay).toBe(-Number(options.duration) / 2);
   first.onfinish!();
   expect(frame.dataset.travelling).toBe('home');
   second.onfinish!();
   expect(frame.hasAttribute('data-travelling')).toBe(false);
+});
+
+it('keeps a deliberately open conversation at window size through a reversal', () => {
+  const { page, home, dock, frame, animate } = opening();
+  dock.parentElement!.dataset.open = 'true';
+  locateConversation(page);
+  moveConversation(frame, dock, false, true);
+  expect(frame.hasAttribute('data-launcher')).toBe(false);
+  expect(animate.mock.calls[0][0]).toHaveLength(2);
+  refitConversation(page);
+  moveConversation(frame, home, true, true);
+  expect(animate.mock.calls[1][0][0].transform).toBe('translate(50px, 50px) scale(1, 1)');
 });
 
 it('places the frame directly with reduced motion or no visible source', () => {

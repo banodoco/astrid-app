@@ -43,6 +43,29 @@ test('the Agent conversation keeps one frame and one text layout on the return t
           root.setAttribute('data-test-chat-gap', 'true');
         const pic = (away ? button : face).getBoundingClientRect();
         const box = frame.getBoundingClientRect();
+        if (frame.hasAttribute('data-launcher')) {
+          const direction = away ? 'data-test-flew-out' : 'data-test-flew-home';
+          // WebKit can coalesce the entire middle of a flight into one
+          // paint. Inspect the actual animation on the moving frame in
+          // its local coordinates before the editor applies perspective.
+          if (!root.hasAttribute(direction)) {
+            const keys = frame.getAnimations().flatMap(animation =>
+              (animation.effect as KeyframeEffect).getKeyframes().filter(key => key.clipPath));
+            const flight = keys.filter(key => key.computedOffset > 0);
+            if (flight.length > 1 && flight[0].computedOffset < .4) {
+              for (const key of flight) {
+                const mask = String(key.clipPath);
+                const inset = mask.match(/inset\(0px ([\d.]+)px ([\d.]+)px 0px round ([\d.]+)px/);
+                const width = frame.clientWidth - Number(inset?.[1]);
+                const height = frame.clientHeight - Number(inset?.[2]);
+                if (!inset || width > 58 || width < 36 || Math.abs(width - height) > 3 ||
+                    Number(inset?.[3]) < width / 2 - 1)
+                  root.setAttribute('data-test-loose-window', JSON.stringify({ away, mask, width, height }));
+              }
+              root.setAttribute(direction, 'true');
+            }
+          }
+        }
         // A request sent in flight is invisible to someone who looks at
         // the conversation as the new chapter lands.
         if (away && root.getAttribute('data-journey-settled') === 'true' &&
@@ -105,6 +128,11 @@ test('the Agent conversation keeps one frame and one text layout on the return t
     }
     await expect(site).toHaveAttribute('data-journey', '1');
     await expect(site).toHaveAttribute('data-test-return-layouts', '1');
+    if (isMobile) {
+      expect(await site.getAttribute('data-test-loose-window')).toBeNull();
+      expect(await site.getAttribute('data-test-flew-out')).toBe('true');
+      expect(await site.getAttribute('data-test-flew-home')).toBe('true');
+    }
     if (!isMobile) await expect(composer).toHaveValue('Keep the final shot still');
     await expect(site.locator('.astrid-callouts > article').last()).toBeInViewport();
     expect(await site.getAttribute('data-test-chat-gap')).toBeNull();

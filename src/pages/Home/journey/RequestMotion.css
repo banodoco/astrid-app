@@ -18,6 +18,9 @@
   width: 1.5px;
   height: 1.16em;
   margin-left: 1px;
+  /* The caret paints in the gap before Send. It mustn't reserve a line
+     of its own when the final period reaches the end of the draft. */
+  margin-right: -2.5px;
   vertical-align: -0.21em;
   border-radius: 2px;
   background: var(--j-orange);

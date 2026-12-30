@@ -431,6 +431,7 @@ function InnerProvider({
   sequenceComponentCatalog,
   onSaveStatusChange,
   onPendingWorkChange,
+  onTimelineEdited,
   operationalEmitter,
   assembly,
   initialTimelineData,
@@ -440,6 +441,7 @@ function InnerProvider({
   sequenceComponentCatalog?: VideoEditorSequenceComponentCatalog | null;
   onSaveStatusChange?: (status: SaveStatus) => void;
   onPendingWorkChange?: (state: ExtensionPendingWorkState) => void;
+  onTimelineEdited?: () => void;
   operationalEmitter?: HostOwnedExtensionOperationalEmitter;
   assembly: EditorRuntimeAssembly;
   initialTimelineData?: TimelineData;
@@ -485,7 +487,8 @@ function InnerProvider({
   });
   return (
     <VideoEditorRuntimeContent assembly={assembly} sync={sync}
-      onSaveStatusChange={onSaveStatusChange} onPendingWorkChange={onPendingWorkChange} operationalEmitter={operationalEmitter}>
+      onSaveStatusChange={onSaveStatusChange} onPendingWorkChange={onPendingWorkChange} onTimelineEdited={onTimelineEdited}
+      operationalEmitter={operationalEmitter}>
       {children}
     </VideoEditorRuntimeContent>
   );
@@ -493,7 +496,7 @@ function InnerProvider({
 
 /** Shared routed/editor content; the caller owns the one runtime assembly and store. */
 export function VideoEditorRuntimeContent({
-  children, assembly, sync, onSaveStatusChange, onPendingWorkChange, operationalEmitter,
+  children, assembly, sync, onSaveStatusChange, onPendingWorkChange, onTimelineEdited, operationalEmitter,
   operationsEnabled = true,
 }: {
   children: React.ReactNode;
@@ -501,6 +504,7 @@ export function VideoEditorRuntimeContent({
   sync: ReturnType<typeof useEditorRuntimeSync>;
   onSaveStatusChange?: (status: SaveStatus) => void;
   onPendingWorkChange?: (state: ExtensionPendingWorkState) => void;
+  onTimelineEdited?: () => void;
   operationalEmitter?: HostOwnedExtensionOperationalEmitter;
   operationsEnabled?: boolean;
 }) {
@@ -523,6 +527,19 @@ export function VideoEditorRuntimeContent({
   useEffect(() => {
     onSaveStatusChange?.(chrome.saveStatus);
   }, [chrome.saveStatus, onSaveStatusChange]);
+
+  // Every new timeline document the editor holds (a local edit or an adopted remote head) is reported, so a host
+  // that was given an answer about the earlier document can tell that the answer no longer covers this one.
+  useEffect(() => {
+    if (!onTimelineEdited) return;
+    let previous = store.getState().data.data;
+    return store.subscribe(() => {
+      const next = store.getState().data.data;
+      if (next === previous) return;
+      previous = next;
+      onTimelineEdited();
+    });
+  }, [store, onTimelineEdited]);
 
   const conflictPreviouslyExhaustedRef = useRef(false);
   useEffect(() => {
@@ -924,6 +941,8 @@ export interface VideoEditorProviderProps {
   sequenceComponentCatalog?: VideoEditorSequenceComponentCatalog | null;
   onSaveStatusChange?: (status: SaveStatus) => void;
   onPendingWorkChange?: (state: ExtensionPendingWorkState) => void;
+  /** The mounted timeline document changed (a local edit or an adopted remote head). */
+  onTimelineEdited?: () => void;
   extensions?: readonly AstridExtension[];
   /** Package-state inventory entries propagated from the loader. */
   packageStateEntries?: readonly import('@/tools/video-editor/runtime/extensionSurface').PackageStateInventoryEntry[];
@@ -970,6 +989,7 @@ function VideoEditorProviderInstance({
   sequenceComponentCatalog,
   onSaveStatusChange,
   onPendingWorkChange,
+  onTimelineEdited,
   extensions,
   packageStateEntries,
   extensionStateRepository,
@@ -1229,7 +1249,7 @@ function VideoEditorProviderInstance({
       <InnerProvider
         effectCatalog={effectCatalog}
         sequenceComponentCatalog={sequenceComponentCatalog}
-        onSaveStatusChange={onSaveStatusChange} onPendingWorkChange={onPendingWorkChange}
+        onSaveStatusChange={onSaveStatusChange} onPendingWorkChange={onPendingWorkChange} onTimelineEdited={onTimelineEdited}
         operationalEmitter={extensionHostEnabled ? operationalEmitter : undefined}
         assembly={assembly}
         initialTimelineData={initialTimelineData}

@@ -441,25 +441,6 @@ export default function VideoEditorPage() {
     return () => { active = false; };
   }, [projectId, projects, runtimeDiscovery.projectsQuery.error, setSearchParams]);
 
-  // Chat, the gallery and the editor all use the same canonical project,
-  // including projects which have not created their first timeline yet.
-  const agentChatRegistry = useOptionalAgentChatRegistry();
-  const chatProjectId = selectedProject?.project_id ?? null;
-  const chatProjectSlug = selectedProject?.slug ?? null;
-  const chatProjectName = selectedProject?.name ?? null;
-  useEffect(() => {
-    if (!agentChatRegistry) return;
-    agentChatRegistry.registerProject({
-      timelineId: null,
-      editorContext: chatProjectId ? {
-        tool: "video-editor", projectId: chatProjectId, projectSlug: chatProjectSlug, projectName: chatProjectName,
-        timelineId: null, timelineName: null,
-        deepLink: typeof globalThis.location?.href === "string" ? globalThis.location.href : null,
-      } : null,
-    });
-    return agentChatRegistry.unregisterProject;
-  }, [agentChatRegistry, chatProjectId, chatProjectName, chatProjectSlug]);
-
   const [mountedSaveStatus, setMountedSaveStatus] =
     useState<SaveStatus>("saved");
   const flushTimelineSaveRef = useRef<(() => Promise<unknown>) | null>(null);
@@ -525,43 +506,6 @@ export default function VideoEditorPage() {
 
   const tourSelection = useEditorTourSelection();
   const tourHeader = tourSelection ? tourHeaderProps() : null;
-  const lastSelectedRuntimeProject = useRef<{ projectId: string } | null>(null);
-  useEffect(() => {
-    if (!canSelectRuntimeProject || !projectId || tourSelection || lastSelectedRuntimeProject.current?.projectId === projectId) return;
-    let active = true;
-    const needsSelection = () => active && timelineSelectionRef.current.projectId === projectId
-      && lastSelectedRuntimeProject.current?.projectId !== projectId;
-    const updateSelection = async () => {
-      // A prior write can change the answer to the current-selection read.
-      const pending = pendingRuntimeProjectSelection;
-      if (pending) await pending;
-      if (!needsSelection()) return;
-      const client = new AstridRuntimeClient();
-      let alreadySelected = false;
-      try {
-        alreadySelected = await client.hasSelectedWorkspaceProject(projectId);
-      } catch {
-        // Missing selections and older Runtime versions still use the selection mutation.
-      }
-      if (!needsSelection()) return;
-      const attempt = { projectId };
-      lastSelectedRuntimeProject.current = attempt;
-      if (alreadySelected) return;
-      const mutation = client.selectProject(projectId, "workspace").then(() => undefined, () => {
-        if (lastSelectedRuntimeProject.current === attempt) lastSelectedRuntimeProject.current = null;
-      }).finally(() => {
-        if (pendingRuntimeProjectSelection === mutation) pendingRuntimeProjectSelection = undefined;
-      });
-      pendingRuntimeProjectSelection = mutation;
-    };
-    const timeout = window.setTimeout(() => {
-      void updateSelection();
-    }, 500);
-    return () => {
-      active = false;
-      window.clearTimeout(timeout);
-    };
-  }, [projectId, canSelectRuntimeProject, selectorsOpen, tourSelection]);
   // Register explicit replays; first-run welcome already finished before this editor opens.
   useEditorTourHost();
   const providerSelection = tourSelection ?? userProviderSelection;
@@ -603,12 +547,18 @@ export default function VideoEditorPage() {
   // in it after the project was chosen. Whatever ends the wait — the new document, or an error, an unknown project or
   // an empty project that leaves nothing to open — therefore passes the same save guard again before it replaces the
   // document on screen, and a tripped guard puts the URL back instead of abandoning that work.
-  const leavingProject = !!mountedDocument && !tourSelection && mountedDocument.selection.projectId !== null
-    && !!projectId && mountedDocument.selection.projectId !== projectId;
-  const gateToken = !leavingProject ? null
-    : selectedDocument ? `${mountedDocument.selection.remountKey}>open:${selectedDocument.selection.remountKey}`
+  const mountedProjectId = mountedDocument?.selection.projectId ?? null;
+  const leavingProject = !!mountedDocument && !tourSelection && mountedProjectId !== null
+    && !!projectId && mountedProjectId !== projectId;
+  // The same gate guards a timeline that stops being openable in the project already open: the one on screen was
+  // archived while it was being edited, or the URL moved (Back) to an archived one. A cold page has no mounted
+  // document, so an archived URL never reaches here and is rejected without ever mounting a provider.
+  const losingTimeline = !!mountedDocument && !tourSelection && !!projectId && mountedProjectId === projectId
+    && !selectedDocument && (timelineMissing || projectMissing);
+  const gateToken = !leavingProject && !losingTimeline ? null
+    : selectedDocument ? `${mountedDocument!.selection.remountKey}>open:${selectedDocument.selection.remountKey}`
     : switchPending ? null
-    : `${mountedDocument.selection.remountKey}>release:${projectId}`;
+    : `${mountedDocument!.selection.remountKey}>release:${projectId}${losingTimeline ? `/${timelineId ?? ""}` : ""}`;
   const [passedGate, setPassedGate] = useState<string | null>(null);
   const holdingForGate = gateToken !== null && passedGate !== gateToken;
   // A switch that is put back returns to the document that never left the screen, with its own provider and its
@@ -628,6 +578,75 @@ export default function VideoEditorPage() {
     ? JSON.stringify([displayedDocument.selection.projectId, displayedDocument.selection.timelineId])
     : connectorScope;
   currentConnectorScope.current = displayedScope;
+
+  // A switch in flight keeps the document of the project on screen. Everything that follows "the open project" — the
+  // header, the chat context and the Runtime's workspace selection — stays with that document until the switch is
+  // accepted, so a project that was only chosen cannot become the selected one while another is still being edited.
+  const displayedProjectId = displayedDocument?.selection.projectId ?? null;
+  const switchInFlight = !tourSelection && displayedProjectId !== null && !!projectId && displayedProjectId !== projectId;
+  const openProject = switchInFlight
+    ? projects?.find(p => p.project_id === displayedProjectId) ?? null
+    : selectedProject;
+  const selectionProjectId = switchInFlight ? displayedProjectId : projectId;
+  const selectionProjectRef = useRef(selectionProjectId);
+  selectionProjectRef.current = selectionProjectId;
+  const canSelectProject = switchInFlight || canSelectRuntimeProject;
+
+  // Chat, the gallery and the editor all use the same canonical project,
+  // including projects which have not created their first timeline yet.
+  const agentChatRegistry = useOptionalAgentChatRegistry();
+  const chatProjectId = openProject?.project_id ?? null;
+  const chatProjectSlug = openProject?.slug ?? null;
+  const chatProjectName = openProject?.name ?? null;
+  useEffect(() => {
+    if (!agentChatRegistry) return;
+    agentChatRegistry.registerProject({
+      timelineId: null,
+      editorContext: chatProjectId ? {
+        tool: "video-editor", projectId: chatProjectId, projectSlug: chatProjectSlug, projectName: chatProjectName,
+        timelineId: null, timelineName: null,
+        deepLink: typeof globalThis.location?.href === "string" ? globalThis.location.href : null,
+      } : null,
+    });
+    return agentChatRegistry.unregisterProject;
+  }, [agentChatRegistry, chatProjectId, chatProjectName, chatProjectSlug]);
+  const lastSelectedRuntimeProject = useRef<{ projectId: string } | null>(null);
+  useEffect(() => {
+    if (!canSelectProject || !selectionProjectId || tourSelection || lastSelectedRuntimeProject.current?.projectId === selectionProjectId) return;
+    let active = true;
+    const needsSelection = () => active && selectionProjectRef.current === selectionProjectId
+      && lastSelectedRuntimeProject.current?.projectId !== selectionProjectId;
+    const updateSelection = async () => {
+      // A prior write can change the answer to the current-selection read.
+      const pending = pendingRuntimeProjectSelection;
+      if (pending) await pending;
+      if (!needsSelection()) return;
+      const client = new AstridRuntimeClient();
+      let alreadySelected = false;
+      try {
+        alreadySelected = await client.hasSelectedWorkspaceProject(selectionProjectId);
+      } catch {
+        // Missing selections and older Runtime versions still use the selection mutation.
+      }
+      if (!needsSelection()) return;
+      const attempt = { projectId: selectionProjectId };
+      lastSelectedRuntimeProject.current = attempt;
+      if (alreadySelected) return;
+      const mutation = client.selectProject(selectionProjectId, "workspace").then(() => undefined, () => {
+        if (lastSelectedRuntimeProject.current === attempt) lastSelectedRuntimeProject.current = null;
+      }).finally(() => {
+        if (pendingRuntimeProjectSelection === mutation) pendingRuntimeProjectSelection = undefined;
+      });
+      pendingRuntimeProjectSelection = mutation;
+    };
+    const timeout = window.setTimeout(() => {
+      void updateSelection();
+    }, 500);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, [selectionProjectId, canSelectProject, selectorsOpen, tourSelection]);
 
   const nativeRecovery = useNativeEditorRecovery({
     enabled: !!userProviderSelection,
@@ -705,8 +724,14 @@ export default function VideoEditorPage() {
     mountedSaveStatus === "retrying" ||
     extensionWriting;
   // What the person already agreed to give up when they chose another project: a later check of the same switch asks
-  // again only about what has got worse since.
-  const remountConsentRef = useRef<{ extension: boolean; dirty: boolean; error: boolean } | null>(null);
+  // again only about what has got worse since. An answer covers the work it was given for and nothing made after it:
+  // every edit, save-state change or draft change moves the token, and a consent from an earlier token is void.
+  const consentTokenRef = useRef(0);
+  const onTimelineEdited = useCallback(() => { consentTokenRef.current += 1; }, []);
+  useEffect(() => {
+    consentTokenRef.current += 1;
+  }, [mountedSaveStatus, extensionPendingWork, displayedDocument?.selection.remountKey]);
+  const remountConsentRef = useRef<{ token: number; extension: boolean; dirty: boolean; error: boolean } | null>(null);
   const confirmEditorRemount = useCallback((switchStarted = false) => {
     // The document being replaced is the one on screen, which a switch in progress still shows.
     if (!displayedDocument) {
@@ -721,7 +746,8 @@ export default function VideoEditorPage() {
     ) {
       return false;
     }
-    const consent = switchStarted ? remountConsentRef.current : null;
+    const recorded = switchStarted ? remountConsentRef.current : null;
+    const consent = recorded?.token === consentTokenRef.current ? recorded : null;
     if (
       extensionUnsaved && !consent?.extension &&
       !window.confirm(
@@ -740,7 +766,10 @@ export default function VideoEditorPage() {
       )
     ) return false;
     if (!switchStarted) {
-      remountConsentRef.current = { extension: extensionUnsaved, dirty: mountedSaveStatus === "dirty", error: mountedSaveStatus === "error" };
+      remountConsentRef.current = {
+        token: consentTokenRef.current, extension: extensionUnsaved,
+        dirty: mountedSaveStatus === "dirty", error: mountedSaveStatus === "error",
+      };
     }
     return true;
   }, [mountedSaveStatus, displayedDocument, extensionWriting, extensionUnsaved]);
@@ -748,8 +777,16 @@ export default function VideoEditorPage() {
   const confirmRemountRef = useRef(confirmEditorRemount);
   confirmRemountRef.current = confirmEditorRemount;
   // Runs once per outcome of a project switch, with the save state of the document still on screen at this moment.
+  // A document that was archived under the person's hands has no URL to go back to, so it simply stays on screen and
+  // is checked again whenever the work that holds it changes: its save finishing is what lets it go.
+  const heldGuard = losingTimeline ? `${mountedSaveStatus}|${extensionWriting}|${extensionUnsaved}` : "";
+  const toldGate = useRef<string | null>(null);
   useEffect(() => {
-    if (gateToken === null || !mountedDocumentRef.current) return;
+    if (gateToken === null) {
+      toldGate.current = null;
+      return;
+    }
+    if (!mountedDocumentRef.current) return;
     const held = mountedDocumentRef.current;
     const consented = confirmRemountRef.current(true);
     remountConsentRef.current = null;
@@ -760,14 +797,22 @@ export default function VideoEditorPage() {
       return;
     }
     setPassedGate(null);
-    toast.error("The editor stayed on this timeline so your changes here are kept.");
+    const url = timelineSelectionRef.current;
+    const stillNamed = url.projectId === held.selection.projectId && url.timelineId === held.selection.timelineId;
+    if (toldGate.current !== gateToken) {
+      toldGate.current = gateToken;
+      toast.error(stillNamed
+        ? "This timeline is no longer available. It stays open until your changes here are saved or discarded."
+        : "The editor stayed on this timeline so your changes here are kept.");
+    }
+    if (stillNamed) return;
     setSearchParams(current => {
       const next = new URLSearchParams(current);
       next.set("project", held.selection.projectId!);
       if (held.selection.timelineId) next.set("timeline", held.selection.timelineId); else next.delete("timeline");
       return next;
     }, { replace: true });
-  }, [gateToken, setSearchParams]);
+  }, [gateToken, heldGuard, setSearchParams]);
   useEffect(() => setFirstTimelineError(null), [projectId]);
 
   const handleSelectProject = useCallback((id: string) => {
@@ -982,13 +1027,16 @@ export default function VideoEditorPage() {
     }, { replace: true });
   }, [selectedProject, timelineId, timelines, runtimeDiscovery.timelinesQuery.error, projectId, setSearchParams]);
 
+  // While a switch is in flight the header still names the document on screen: its project and its timeline.
+  // The chosen project's own timelines are not offered until the switch is accepted.
+  const openDocument = switchInFlight ? displayedDocument!.selection : null;
   const runtimePickerProps = {
     projects: (runtimeDiscovery.projectsQuery.data ?? []).map((p) => ({
       id: p.project_id,
       name: p.name || "Untitled project",
       detail: p.slug,
     })),
-    timelines: (runtimeDiscovery.timelinesQuery.data ?? [])
+    timelines: openDocument ? [] : (runtimeDiscovery.timelinesQuery.data ?? [])
       .map((t, index) => {
         const name =
           t.name?.trim() ||
@@ -1022,18 +1070,19 @@ export default function VideoEditorPage() {
         return a.name.localeCompare(b.name);
       })
       .map(({ editTime: _editTime, ...row }) => row),
-    projectId: tourHeader ? tourHeader.projectId : projectId,
-    timelineId: tourHeader ? tourHeader.timelineId : timelineId,
+    projectId: tourHeader ? tourHeader.projectId : openDocument ? openDocument.projectId : projectId,
+    timelineId: tourHeader ? tourHeader.timelineId : openDocument ? openDocument.timelineId : timelineId,
     // The tour is not a project of the user's: its header names win and the pickers stay shut.
-    projectName: tourHeader ? tourHeader.projectName : selectedProject?.name,
-    timelineName: tourHeader ? tourHeader.timelineName : selectedTimeline?.name?.trim() || selectedTimeline?.slug,
+    projectName: tourHeader ? tourHeader.projectName : openProject?.name ?? openDocument?.projectSlug ?? undefined,
+    timelineName: tourHeader ? tourHeader.timelineName : openDocument ? openDocument.timelineName
+      : selectedTimeline?.name?.trim() || selectedTimeline?.slug,
     projectsLoading:
       runtimeDiscovery.projectsQuery.isLoading,
     // The timeline list waits on the project list; a timeline named by the URL
     // is still loading until then, never "unavailable".
-    timelinesLoading:
+    timelinesLoading: !openDocument && (
       (!!timelineId && runtimeDiscovery.projectsQuery.isLoading) ||
-      (!!selectedProject && runtimeDiscovery.timelinesQuery.isLoading),
+      (!!selectedProject && runtimeDiscovery.timelinesQuery.isLoading)),
     projectsError: runtimeDiscovery.projectsQuery.error?.message,
     timelinesError: runtimeDiscovery.timelinesQuery.error?.message,
     onSelectProject: handleSelectProject,
@@ -1088,7 +1137,7 @@ export default function VideoEditorPage() {
       onRetry={runtimePickerProps.onRetry}
       onOpenChange={runtimePickerProps.onOpenChange}
       onSelectProject={runtimePickerProps.onSelectProject}
-      selectedProject={selectedProject}
+      selectedProject={openProject}
       pickerDisabled={runtimePickerProps.disabled}
       actionsDisabled={isSwitchBlockedBySave || runtimeDiscovery.projectsQuery.isLoading || !!tourHeader?.disabled}
       onProjectCreated={() => void runtimeDiscovery.projectsQuery.refetch()}
@@ -1114,6 +1163,7 @@ export default function VideoEditorPage() {
     projectId, timelineId, projects, timelines,
     runtimeDiscovery.projectsQuery.isLoading, runtimeDiscovery.timelinesQuery.isLoading,
     runtimeDiscovery.projectsQuery.error?.message, runtimeDiscovery.timelinesQuery.error?.message,
+    openDocument?.projectId, openDocument?.timelineId,
     isSwitchBlockedBySave, extensionUnsaved, mountedSaveStatus, creatingFirstTimeline, settingPrimaryTimelineId,
     runtimeRetrying, nativeRecovery.retrying,
     tourHeader?.projectName, tourHeader?.timelineName, tourHeader?.disabled,
@@ -1173,6 +1223,7 @@ export default function VideoEditorPage() {
             userId={displayedDocument.selection.userId}
             onSaveStatusChange={setMountedSaveStatus}
             onPendingWorkChange={onPendingWorkChange}
+            onTimelineEdited={onTimelineEdited}
             extensions={resolvedExtensions}
             packageStateEntries={packageStateEntries}
             extensionStateRepository={extensionStateRepository}

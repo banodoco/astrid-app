@@ -53,6 +53,25 @@ describe('saveBarInput: the headline and the action Try again runs come from one
     expect(saveBarInput({ ...none, ...patch } as SaveBarSources)).toEqual({ kind: 'refused', headline: gone, action: 'none' });
   });
 
+  it.each([
+    ['a missing immutable revision', 'not_found: parent composition revision not found'],
+    ['a missing shot revision', 'not_found: shot revision not found'],
+    ['a missing object', 'not_found: object not found'],
+    ['a missing internal timeline revision', 'not_found: internal timeline revision not found'],
+    ['a not_found with no named subject', 'not_found: gone'],
+  ])('keeps Try again for a not_found that does not name the timeline (%s)', (_name, message) => {
+    expect(saveBarInput({ ...none, local: local('error', { error: { message } }) })).toMatchObject({ action: 'local', headline: message });
+    expect(saveBarInput({ ...none, saveError: message })).toMatchObject({ action: 'pending', headline: message });
+  });
+
+  it.each([
+    ['a typed provider error record', { local: local('error', { error: { code: 'timeline_not_found', message: 'Timeline T not found — it may have been deleted' } }) }],
+    ['the provider error name', { local: local('error', { error: { name: 'TimelineNotFoundError', message: 'anything' } }) }],
+    ['a missing project', { local: local('error', { error: { message: 'not_found: project not found' } }) }],
+  ] as const)('still says a gone timeline plainly for confirmed absence (%s)', (_name, patch) => {
+    expect(saveBarInput({ ...none, ...patch } as SaveBarSources)).toEqual({ kind: 'refused', headline: gone, action: 'none' });
+  });
+
   it('keeps every other failure on its own path', () => {
     expect(saveBarInput({ ...none, local: local('error', { error: { kind: 'unsupported_route', message: 'This version of Astrid does not support this save.' } }) }))
       .toMatchObject({ headline: 'This version of Astrid does not support this save.', action: 'local' });

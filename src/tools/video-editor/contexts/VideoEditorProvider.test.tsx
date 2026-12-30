@@ -833,6 +833,36 @@ describe('VideoEditorProvider', () => {
     expect(getShotPlacementTarget('project-001', 'shot-alpha')).toEqual({ shot_id: 'shot-alpha' });
   });
 
+  it('tells the host each time the editor holds a new timeline document, and not for any other store change', async () => {
+    const provider: DataProvider = { loadTimeline: vi.fn(), saveTimeline: vi.fn(), loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn() };
+    const onTimelineEdited = vi.fn();
+    let store!: TimelineStoreApi;
+    function Capture() {
+      store = useTimelineStoreApi();
+      return null;
+    }
+    render(<MemoryRouter><QueryClientProvider client={new QueryClient()}><AgentChatProvider>
+      <VideoEditorProvider dataProvider={provider} projectId="project-001" timelineId="document-primary" userId={null}
+        onTimelineEdited={onTimelineEdited}>
+        <Capture />
+      </VideoEditorProvider>
+    </AgentChatProvider></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(store).toBeDefined());
+    onTimelineEdited.mockClear();
+
+    const first = buildCommandTimelineData();
+    act(() => { store.getState().syncDataSlice({ ...store.getState().data, data: first, resolvedConfig: first.resolvedConfig }); });
+    expect(onTimelineEdited).toHaveBeenCalledTimes(1);
+
+    act(() => { store.getState().setFocusedPanelId('preview:main'); });
+    act(() => { store.getState().syncDataSlice({ ...store.getState().data, data: first, resolvedConfig: first.resolvedConfig }); });
+    expect(onTimelineEdited).toHaveBeenCalledTimes(1);
+
+    const second = { ...first };
+    act(() => { store.getState().syncDataSlice({ ...store.getState().data, data: second, resolvedConfig: second.resolvedConfig }); });
+    expect(onTimelineEdited).toHaveBeenCalledTimes(2);
+  });
+
   it('sends the focused panel, its live playhead and the output fps in the outgoing agent context', async () => {
     const PANEL_SIDE = 'preview:side';
     const provider: DataProvider = { loadTimeline: vi.fn(), saveTimeline: vi.fn(), loadAssetRegistry: vi.fn(), resolveAssetUrl: vi.fn() };

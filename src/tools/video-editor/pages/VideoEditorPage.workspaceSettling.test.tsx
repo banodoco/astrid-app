@@ -30,6 +30,7 @@ const harness = vi.hoisted(() => ({
   provider: null as null | {
     onSaveStatusChange: (status: string) => void;
     onPendingWorkChange: (state: { writing: boolean; unsaved: boolean }) => void;
+    onTimelineEdited: () => void;
     projectId: string | null;
     timelineId: string;
   },
@@ -134,11 +135,15 @@ vi.mock('@/tools/video-editor/components/AstridVideoEditorShell.tsx', () => ({
 }));
 vi.mock('@/shared/components/AppHeader.tsx', () => ({ AppHeader: () => <header /> }));
 vi.mock('@/shared/components/ProjectTimelineSelectors.tsx', () => ({
-  ProjectTimelinePicker: ({ onOpenChange, onSelectProject, onSelectTimeline }: {
+  ProjectTimelinePicker: ({ onOpenChange, onSelectProject, onSelectTimeline, projectId, projectName, timelineName }: {
+    projectId?: string | null;
+    projectName?: string | null;
+    timelineName?: string | null;
     onOpenChange?: (open: boolean) => void;
     onSelectProject?: (id: string) => void;
     onSelectTimeline?: (id: string) => void;
   }) => <>
+    <span data-testid="picker-header">{`${projectId ?? ''}|${projectName ?? ''}|${timelineName ?? ''}`}</span>
     <button onClick={() => onOpenChange?.(true)}>Open project picker</button>
     <button onClick={() => onSelectProject?.('project-2')}>Choose project two</button>
     <button onClick={() => onSelectTimeline?.('timeline-2')}>Choose timeline two</button>
@@ -595,6 +600,266 @@ describe('VideoEditorPage workspace settling', () => {
 
       // The second attempt is checked afresh, not waved through by the first one's outcome.
       stayedOn(open);
+    });
+  });
+
+  describe('consent is bound to the work it was given for', () => {
+    const two = [
+      { project_id: 'project-1', slug: 'project-1', name: 'Project One', metadata: {} },
+      { project_id: 'project-2', slug: 'project-2', name: 'Project Two', metadata: {} },
+    ];
+    const params = () => screen.getByTestId('search-params');
+    const rerender = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Rerender' }));
+      await act(async () => { await Promise.resolve(); });
+    };
+    /** Project one is open and dirty; the person chose project two (and agreed to discard) while it lists its timelines. */
+    function chooseTwoWhileDirty() {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      harness.mode = 'timelines';
+      harness.projectsPending = false;
+      harness.projects = two;
+      harness.timelinesByProject = {
+        'project-1': [{ timeline_id: 'timeline-1', name: 'Main', slug: 'main' }],
+        'project-2': [{ timeline_id: 'timeline-2', name: 'Rough cut', slug: 'rough-cut' }],
+      };
+      render(<PageHarness entry="/tools/video-editor?project=project-1&timeline=timeline-1" />);
+      const open = screen.getByTestId('video-editor-provider');
+      act(() => harness.provider!.onSaveStatusChange('dirty'));
+      harness.pendingProjects = new Set(['project-2']);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Choose project two' })[0]);
+      expect(confirm).toHaveBeenCalledOnce();
+      return { confirm, open };
+    }
+    const resolveTwo = async () => { harness.pendingProjects = new Set(); await rerender(); };
+
+    it('asks again when the editor was saved and then edited again during the wait (dirty, saved, dirty)', async () => {
+      const { confirm, open } = chooseTwoWhileDirty();
+      act(() => harness.provider!.onSaveStatusChange('saved'));
+      act(() => harness.provider!.onSaveStatusChange('dirty'));
+      confirm.mockReturnValueOnce(false);
+
+      await resolveTwo();
+
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(confirm).toHaveBeenLastCalledWith('You have unsaved timeline changes. Switch editors and discard them?');
+      expect(screen.getByTestId('video-editor-provider')).toBe(open);
+      expect(params()).toHaveTextContent('project=project-1');
+      expect(harness.toastError).toHaveBeenCalledOnce();
+    });
+
+    it('asks again when more edits were made while the editor stayed dirty during the wait', async () => {
+      const { confirm, open } = chooseTwoWhileDirty();
+      act(() => harness.provider!.onTimelineEdited());
+      confirm.mockReturnValueOnce(false);
+
+      await resolveTwo();
+
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('video-editor-provider')).toBe(open);
+      expect(params()).toHaveTextContent('project=project-1');
+    });
+
+    it('does not ask again when nothing changed since the person agreed', async () => {
+      const { confirm, open } = chooseTwoWhileDirty();
+
+      await resolveTwo();
+
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(screen.getByTestId('video-editor-provider')).not.toBe(open);
+      expect(params()).toHaveTextContent('project=project-2');
+    });
+  });
+
+  describe('a project that was only chosen does not take over before it is accepted', () => {
+    const two = [
+      { project_id: 'project-1', slug: 'project-1', name: 'Project One', metadata: {} },
+      { project_id: 'project-2', slug: 'project-2', name: 'Project Two', metadata: {} },
+    ];
+    const header = () => screen.getAllByTestId('picker-header').map((node) => node.textContent);
+    const rerender = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Rerender' }));
+      await act(async () => { await Promise.resolve(); });
+    };
+    function openOneAndChooseTwo() {
+      harness.mode = 'timelines';
+      harness.projectsPending = false;
+      harness.projects = two;
+      harness.timelinesByProject = {
+        'project-1': [{ timeline_id: 'timeline-1', name: 'Main', slug: 'main' }],
+        'project-2': [{ timeline_id: 'timeline-2', name: 'Rough cut', slug: 'rough-cut' }],
+      };
+      render(<PageHarness entry="/tools/video-editor?project=project-1&timeline=timeline-1" />);
+      act(() => vi.advanceTimersByTime(500));
+      expect(harness.selectProject).toHaveBeenCalledOnce();
+      expect(harness.selectProject).toHaveBeenLastCalledWith('project-1', 'workspace');
+      harness.selectProject.mockClear();
+      harness.pendingProjects = new Set(['project-2']);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Choose project two' })[0]);
+    }
+
+    it('keeps the header and the workspace selection on the open project past the selection delay, until the switch is accepted', async () => {
+      openOneAndChooseTwo();
+
+      // The URL already names project two, but its timelines have not answered: project one is still the open document.
+      expect(screen.getByTestId('search-params')).toHaveTextContent('project=project-2');
+      act(() => vi.advanceTimersByTime(5_000));
+      await act(async () => { await Promise.resolve(); });
+      expect(harness.selectProject).not.toHaveBeenCalled();
+      expect(header()).toEqual(expect.arrayContaining(['project-1|Project One|Main']));
+      expect(header().some((value) => value?.startsWith('project-2'))).toBe(false);
+
+      harness.pendingProjects = new Set();
+      await rerender();
+      expect(harness.provider).toMatchObject({ projectId: 'project-2', timelineId: 'timeline-2' });
+      expect(header().some((value) => value?.startsWith('project-1'))).toBe(false);
+      expect(header()).toEqual(expect.arrayContaining([expect.stringMatching(/^project-2\|Project Two\|/)]));
+      act(() => vi.advanceTimersByTime(500));
+      await act(async () => { await Promise.resolve(); });
+      expect(harness.selectProject).toHaveBeenCalledOnce();
+      expect(harness.selectProject).toHaveBeenLastCalledWith('project-2', 'workspace');
+    });
+
+    it('never selects the chosen project when the switch is refused', async () => {
+      openOneAndChooseTwo();
+      act(() => harness.provider!.onSaveStatusChange('saving'));
+      act(() => vi.advanceTimersByTime(5_000));
+      await act(async () => { await Promise.resolve(); });
+      expect(harness.selectProject).not.toHaveBeenCalled();
+
+      harness.pendingProjects = new Set();
+      await rerender();
+      act(() => vi.advanceTimersByTime(5_000));
+      await act(async () => { await Promise.resolve(); });
+
+      expect(screen.getByTestId('search-params')).toHaveTextContent('project=project-1');
+      expect(harness.selectProject).not.toHaveBeenCalled();
+      expect(header()).toEqual(expect.arrayContaining(['project-1|Project One|Main']));
+    });
+  });
+
+  describe('a timeline that stops being openable', () => {
+    const one = [{ project_id: 'project-1', slug: 'project-1', name: 'Project One', metadata: {} }];
+    const main = { timeline_id: 'timeline-1', name: 'Main', slug: 'main' };
+    const other = { timeline_id: 'timeline-3', name: 'Other', slug: 'other' };
+    const rerender = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Rerender' }));
+      await act(async () => { await Promise.resolve(); });
+    };
+    /** The editor shows timeline one; a later metadata poll no longer lists it, because it was archived. */
+    function archiveOpenTimeline() { harness.timelinesByProject['project-1'] = [other]; return rerender(); }
+    function openTimelineOne() {
+      harness.mode = 'timelines';
+      harness.projectsPending = false;
+      harness.projects = one;
+      harness.timelinesByProject = { 'project-1': [main, other] };
+      render(<PageHarness entry="/tools/video-editor?project=project-1&timeline=timeline-1" />);
+      return screen.getByTestId('video-editor-provider');
+    }
+
+    it('rejects a cold archived URL without ever mounting a provider', () => {
+      harness.mode = 'timelines';
+      harness.projectsPending = false;
+      harness.projects = one;
+      harness.timelinesByProject = { 'project-1': [other] };
+
+      render(<PageHarness entry="/tools/video-editor?project=project-1&timeline=timeline-1" />);
+
+      expect(screen.getByRole('heading', { name: 'Timeline not found' })).toBeInTheDocument();
+      expect(screen.queryByTestId('video-editor-provider')).toBeNull();
+      expect(harness.provider).toBeNull();
+    });
+
+    it('rejects Back onto an archived URL when that document is not the mounted one, once the mounted work is safe', async () => {
+      harness.mode = 'timelines';
+      harness.projectsPending = false;
+      harness.projects = one;
+      harness.timelinesByProject = { 'project-1': [other] };
+      render(<MemoryRouter initialEntries={['/tools/video-editor?project=project-1&timeline=timeline-1', '/tools/video-editor?project=project-1&timeline=timeline-3']} initialIndex={1}>
+        <PageWithProjectSwitch />
+      </MemoryRouter>);
+      expect(harness.provider).toMatchObject({ timelineId: 'timeline-3' });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      await act(async () => { await Promise.resolve(); });
+
+      expect(screen.getByRole('heading', { name: 'Timeline not found' })).toBeInTheDocument();
+      expect(screen.queryByTestId('video-editor-provider')).toBeNull();
+      expect(harness.provider).toMatchObject({ timelineId: 'timeline-3' });
+    });
+
+    it('puts the URL back when Back onto an archived timeline would abandon a save in flight', async () => {
+      harness.mode = 'timelines';
+      harness.projectsPending = false;
+      harness.projects = one;
+      harness.timelinesByProject = { 'project-1': [other] };
+      render(<MemoryRouter initialEntries={['/tools/video-editor?project=project-1&timeline=timeline-1', '/tools/video-editor?project=project-1&timeline=timeline-3']} initialIndex={1}>
+        <PageWithProjectSwitch />
+      </MemoryRouter>);
+      const open = screen.getByTestId('video-editor-provider');
+      act(() => harness.provider!.onSaveStatusChange('saving'));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      await act(async () => { await Promise.resolve(); });
+
+      expect(screen.getByTestId('video-editor-provider')).toBe(open);
+      expect(screen.getByTestId('search-params')).toHaveTextContent('timeline=timeline-3');
+      expect(screen.queryByRole('heading', { name: 'Timeline not found' })).toBeNull();
+    });
+
+    it.each([
+      ['a save is running', () => harness.provider!.onSaveStatusChange('saving')],
+      ['a transport retry is scheduled', () => harness.provider!.onSaveStatusChange('retrying')],
+      ['an extension write is running', () => harness.provider!.onPendingWorkChange({ writing: true, unsaved: false })],
+    ])('keeps the mounted document while %s after a poll archived it, and lets it go once that work ends', async (_name, begin) => {
+      const open = openTimelineOne();
+      act(begin);
+
+      await archiveOpenTimeline();
+
+      expect(screen.getByTestId('video-editor-provider')).toBe(open);
+      expect(screen.getByText('Editor mounted')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Timeline not found' })).toBeNull();
+      expect(harness.toastError).toHaveBeenCalledOnce();
+      // The work keeps being held through further renders, and the person is told once.
+      await rerender();
+      expect(screen.getByTestId('video-editor-provider')).toBe(open);
+      expect(harness.toastError).toHaveBeenCalledOnce();
+
+      act(() => {
+        harness.provider!.onSaveStatusChange('saved');
+        harness.provider!.onPendingWorkChange({ writing: false, unsaved: false });
+      });
+
+      expect(screen.queryByTestId('video-editor-provider')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Timeline not found' })).toBeInTheDocument();
+    });
+
+    it('lets an idle archived document go at once', async () => {
+      openTimelineOne();
+
+      await archiveOpenTimeline();
+
+      expect(screen.queryByTestId('video-editor-provider')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Timeline not found' })).toBeInTheDocument();
+      expect(harness.toastError).not.toHaveBeenCalled();
+    });
+
+    it('asks before letting an archived document with unsaved changes go, and keeps it when declined', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const open = openTimelineOne();
+      act(() => harness.provider!.onSaveStatusChange('dirty'));
+
+      await archiveOpenTimeline();
+
+      expect(confirm).toHaveBeenCalledWith('You have unsaved timeline changes. Switch editors and discard them?');
+      expect(screen.getByTestId('video-editor-provider')).toBe(open);
+
+      confirm.mockReturnValue(true);
+      act(() => harness.provider!.onSaveStatusChange('error'));
+      act(() => harness.provider!.onSaveStatusChange('dirty'));
+      expect(screen.queryByTestId('video-editor-provider')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Timeline not found' })).toBeInTheDocument();
     });
   });
 

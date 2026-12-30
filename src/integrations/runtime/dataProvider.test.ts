@@ -1018,6 +1018,38 @@ describe('verified basis loader diagnostics', () => {
     expect((error as Error).message).toContain(TIMELINE_ID);
   });
 
+  it.each([
+    ['parent composition revision', 'composition-revisions'],
+    ['shot revision', 'shots'],
+    ['internal timeline revision', 'revisions'],
+  ] as const)('keeps a missing immutable %s as the Runtime\'s own dependency error, not a missing timeline', async (name, segment) => {
+    const fixture = runtimeFixture();
+    const document = acceptedCommit({ revision_id: 'r0', publication_id: 'p0' },
+      { revision_id: 'r0', publication_id: 'p0' }, { projectId: PROJECT_ID, timelineId: TIMELINE_ID, children: true }).data.canonical_document;
+    const provider = new RuntimeDataProvider({ projectId: PROJECT_ID, transport: async (...args) => {
+      const [, path] = args;
+      const read = path.includes('/commits?') ? 'history' : path.includes('/composition-revisions/') ? 'composition-revisions'
+        : path.includes('/shots/') ? 'shots' : path.includes('/revisions/') ? 'revisions' : undefined;
+      if (!read) return fixture.transport(...args);
+      if (read === segment) return { status: 404, headers: {}, body: json({ code: 'not_found', message: `${name} not found` }) };
+      const value = read === 'history' ? { items: [], next_cursor: null, head: { revision_id: 'r0', publication_id: 'p0' } }
+        : read === 'composition-revisions' ? { ...document.parent_revision, project_id: PROJECT_ID, timeline_id: TIMELINE_ID, dependency_manifest: document.dependency_manifest }
+        : read === 'shots' ? { ...document.shot_revisions[0], project_id: PROJECT_ID, timeline_id: 'shot-1' }
+        : { ...document.internal_timeline_revisions[0], project_id: PROJECT_ID };
+      return { status: 200, headers: {}, body: json(value) };
+    } });
+
+    const error = await provider.loadTimelineCommandBasis(TIMELINE_ID).catch((thrown: unknown) => thrown);
+
+    expect(error).not.toBeInstanceOf(TimelineNotFoundError);
+    expect(error).toMatchObject({ name: 'ApiError', status: 404, message: `not_found: ${name} not found` });
+    // saveBar keeps Try again for exactly this text.
+    const { saveBarInput } = await import('@/tools/video-editor/hooks/saveBar.ts');
+    expect(saveBarInput({ local: { status: 'error', recoverableOwners: [], error: { message: (error as Error).message } }, bootstrapFailed: false,
+      recoveryDraft: null, conflictExhausted: false, schemaIncompatible: false, watchdogTripped: false, saveError: null }))
+      .toMatchObject({ action: 'local' });
+  });
+
   it.each(['not-found', 'scope', 'pair', 'closure'] as const)(
     'refuses an advertised verified head failure without falling back (%s)', async fault => {
       const fixture = runtimeFixture();

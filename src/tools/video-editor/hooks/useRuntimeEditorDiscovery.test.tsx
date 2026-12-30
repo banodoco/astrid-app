@@ -256,6 +256,28 @@ describe("native Runtime discovery", () => {
     expect(chooseRuntimeTimeline(project("a"), h.result.current.timelinesQuery.data ?? [])?.timeline_id)
       .toBe("active-cut");
   });
+  it("drops a timeline from discovery when a later metadata poll finds it archived, so the page can guard the open document", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AstridRuntimeClient.prototype, "listProjects").mockResolvedValue([project("a")]);
+    const read = vi.spyOn(AstridRuntimeClient.prototype, "listTimelines").mockResolvedValue([
+      { project_id: "a", timeline_id: "open-cut", name: "Open Cut" },
+      { project_id: "a", timeline_id: "other-cut", name: "Other Cut" },
+    ]);
+    const hook = renderHook(() => useRuntimeEditorDiscovery({
+      enabled: true, projectId: "a", open: false,
+    }), { wrapper: wrapper() });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(hook.result.current.timelinesQuery.data?.map((timeline) => timeline.timeline_id)).toEqual(["open-cut", "other-cut"]);
+      read.mockResolvedValue([
+        { project_id: "a", timeline_id: "open-cut", name: "Open Cut", archived: true },
+        { project_id: "a", timeline_id: "other-cut", name: "Other Cut" },
+      ]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(hook.result.current.timelinesQuery.data?.map((timeline) => timeline.timeline_id)).toEqual(["other-cut"]);
+    } finally { hook.unmount(); vi.useRealTimers(); }
+  });
   it("uses project metadata as primary, detects shot slugs, and recovers unnamed labels from Runtime", async () => {
     const selected = { ...project("a"), metadata: { default_timeline_id: "main-alias" } };
     expect(normalizeRuntimeEditorTimelines(selected, [

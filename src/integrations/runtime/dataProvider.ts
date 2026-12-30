@@ -943,6 +943,7 @@ export class RuntimeDataProvider implements DataProvider {
     const finishLoader = observe('loader');
     // Immutable reads are complete only when their assembled closure validates.
     const pendingReads: Array<(completed: boolean) => void> = [];
+    let dependencyRead = false;
     try {
       const requireHead = (page: HistoryPage): HistoryPage['head'] => {
         const head = page?.head;
@@ -996,6 +997,8 @@ export class RuntimeDataProvider implements DataProvider {
       if (!head?.revision_id || !head.publication_id) {
         throw new TimelineSchemaIncompatibleError('Timeline has no verified authoring history head');
       }
+      // From here on every read is an immutable dependency of the head: its 404 is not a missing timeline.
+      dependencyRead = true;
       const finishParent = observe('parent');
       pendingReads.push(finishParent);
       const parent = await this.readParentCompositionAtHead(this.projectId, timelineId, head.revision_id);
@@ -1044,7 +1047,7 @@ export class RuntimeDataProvider implements DataProvider {
     } catch (error) {
       for (const finish of pendingReads) finish(false);
       finishLoader(false);
-      throw this.toProviderError(error, timelineId);
+      throw this.toProviderError(error, timelineId, undefined, dependencyRead);
     }
   }
 
@@ -1623,9 +1626,16 @@ export class RuntimeDataProvider implements DataProvider {
     return this.client.objectContentUrl(this.findManagedAsset(candidate, false, registry).objectId);
   }
 
-  private toProviderError(error: unknown, timelineId: string, expectedVersion?: number): Error {
+  /**
+   * `dependencyRead` marks a failure from an immutable object the timeline points at (parent composition, shot or
+   * internal revision). Its 404 names that object, not the timeline, so it is passed through as the Runtime's own
+   * dependency-specific error instead of becoming the terminal "timeline not found".
+   */
+  private toProviderError(error: unknown, timelineId: string, expectedVersion?: number, dependencyRead = false): Error {
     let providerError: Error;
-    if (error instanceof TimelineSaveError || error instanceof TimelineSchemaIncompatibleError || error instanceof TimelineVersionConflictError) {
+    if (dependencyRead && error instanceof ApiError && error.status === 404) {
+      providerError = error;
+    } else if (error instanceof TimelineSaveError || error instanceof TimelineSchemaIncompatibleError || error instanceof TimelineVersionConflictError) {
       providerError = error;
     } else if (isRuntimeUnavailableFailure(error)) {
       providerError = error instanceof RuntimeUnavailableError

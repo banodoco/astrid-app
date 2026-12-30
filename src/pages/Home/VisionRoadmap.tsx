@@ -59,7 +59,7 @@ function ReleaseRow({ release, selected, onHover, onActivate }: {
       <ReleaseMark release={release} />
       <span className="astrid-roadmap-release-copy">
         <span>R{release.number} — {release.title}</span>
-        <span className="astrid-roadmap-meta">{release.kind} · {release.state === 'Final' ? 'Final brief' : 'Draft'}</span>
+        <span className="astrid-roadmap-meta">{release.kind} · {release.state === 'Final' ? 'Final brief' : release.state}</span>
       </span>
       <span className="astrid-roadmap-release-chevron" aria-hidden="true">›</span>
     </button>
@@ -93,7 +93,7 @@ function RoadmapDetails({ target, projects, selectedRelease, onReleaseHover, onR
   if (target.kind === 'release') {
     const release = target.release;
     return <>
-      <p className="astrid-roadmap-meta">Release {release.number} · {release.kind} · {release.state === 'Final' ? 'Final brief' : 'Draft'} · toward {milestone.version}</p>
+      <p className="astrid-roadmap-meta">Release {release.number} · {release.kind} · {release.state === 'Final' ? 'Final brief' : release.state} · toward {milestone.version}</p>
       <h3>{release.title}</h3>
       <ReactMarkdown>{release.highlightMarkdown}</ReactMarkdown>
       <ProjectLinks ids={release.projectIds} projects={projects} title="Included projects" />
@@ -382,9 +382,10 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
     onReleaseActivate: activateRelease,
   };
   const projectMap = new Map(projects.map(project => [project.id, project]));
-  // A roadmap stage is not a claim about the installed product's semantic version:
-  // it names the version interval the roadmap has reached (last finished milestone → next).
-  const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state === 'Final'));
+  const latest = milestones.flatMap(milestone => milestone.releases)
+    .filter(release => release.state === 'Released' && release.version).at(-1);
+  // Older feeds with no release record can only show a milestone interval.
+  const nextIndex = milestones.findIndex(item => !item.releases.some(release => release.kind !== 'patch' && release.state !== 'Draft'));
   const nextMilestone = nextIndex < 0 ? undefined : milestones[nextIndex];
   const currentStage = nextIndex < 0 ? milestones.at(-1)?.version ?? '0.0' : nextIndex === 0 ? '0.0' : milestones[nextIndex - 1].version;
 
@@ -404,7 +405,7 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
         {milestones.map((milestone, index) => {
           const target: Target = { kind: 'milestone', milestone };
           const releases = milestone.releases;
-          const complete = releases.some(release => release.kind !== 'patch' && release.state === 'Final');
+          const complete = releases.some(release => release.kind !== 'patch' && release.state !== 'Draft');
           const progress = complete ? 'complete' : milestone.version === nextMilestone?.version ? 'current' : 'future';
           return <div key={milestone.version} className="astrid-roadmap-interval" data-version={milestone.version}
             data-has-targets={milestone.targetedProjectIds.length > 0 || undefined} data-has-releases={releases.length > 0 || undefined}
@@ -463,7 +464,9 @@ export function VisionRoadmap({ milestones, projects, visible = true }: {
     </div>}
     <div className="astrid-roadmap-stage">
       <span className="astrid-roadmap-stage-label"><span aria-hidden="true" className="astrid-roadmap-stage-dot" />Current state:</span>
-      <span className="astrid-roadmap-stage-value">{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</span>
+      <span className="astrid-roadmap-stage-value">
+        {latest?.version ?? <>{currentStage}{nextMilestone && <> <span aria-hidden="true">→</span> {nextMilestone.version}</>}</>}
+      </span>
     </div>
     {open && <div ref={popover} id="astrid-roadmap-details" role="region" aria-label="Roadmap details"
       className="astrid-roadmap-popover" data-covered={!!secondary || undefined}

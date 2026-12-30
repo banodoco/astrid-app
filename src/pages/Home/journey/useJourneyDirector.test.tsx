@@ -717,6 +717,86 @@ describe('chapter playback time', () => {
     }
   });
 
+  it.each([
+    { source: 'Up', from: GENERATE, to: 1, hash: '#tour-start' },
+    { source: 'Next', from: GENERATE, to: EDIT, hash: '#edit' },
+    { source: 'card', from: 1, to: GENERATE, hash: '#generate' },
+  ] as const)('keeps the $source landing through a second contact and a toolbar resize, but yields to a drag', ({
+    source, from, to, hash,
+  }) => {
+    const initial = location.href;
+    const state = history.state;
+    const style = document.documentElement.style;
+    const previousSnap = style.scrollSnapType;
+    style.scrollSnapType = 'y mandatory';
+    vi.stubGlobal('innerWidth', 393);
+    vi.stubGlobal('innerHeight', 792);
+    vi.stubGlobal('scrollY', from === GENERATE ? 590 : 130);
+    vi.stubGlobal('scrollTo', ({ top }: ScrollToOptions) => vi.stubGlobal('scrollY', top));
+    const { root, session } = setupDirector(true);
+    const sheet = root.current.appendChild(document.createElement('div'));
+    document.body.appendChild(root.current);
+    let stride = 713;
+    chapterIds.forEach((id, i) => {
+      root.current.querySelector('#' + id)!.getBoundingClientRect = () =>
+        new DOMRect(0, stride * (i + 1) - window.scrollY, 393, stride);
+    });
+    const view = renderHook(() => useJourneyDirector(root, session, true, false, true));
+    const touch = (type: string, y?: number) => sheet.dispatchEvent(Object.assign(
+      new Event(type, { bubbles: true }),
+      { touches: y === undefined ? [] : [{ identifier: 1, clientX: 286, clientY: y }] },
+    ));
+    const scroll = (y: number) => {
+      vi.stubGlobal('scrollY', y);
+      window.dispatchEvent(new Event('scroll'));
+      advance(16);
+    };
+    try {
+      advance(32);
+      expect(view.result.current.section).toBe(from);
+      act(() => {
+        if (source === 'card') view.result.current.goToChapter(GENERATE);
+        else view.result.current.moveChapter(source === 'Up' ? -1 : 1);
+      });
+      advance(16);
+      expect(window.scrollY).toBe((to - 1) * stride);
+      // The old snap resumes after an apparently successful instant jump.
+      // Up is already disabled on the hero. A second tap hits the sheet.
+      scroll(690);
+      touch('pointerdown');
+      touch('touchstart', 752);
+      touch('touchmove', 749); // Thumb drift within a tap, not a new scroll.
+      touch('touchend');
+      scroll(to === GENERATE ? 0 : stride);
+      advance(64);
+      expect(window.scrollY).toBe((to - 1) * stride);
+      expect(view.result.current.section).toBe(to);
+      expect(location.hash).toBe(hash);
+
+      // WebKit can restore the old snap index as the toolbar slides back.
+      advance(320);
+      stride = 660;
+      vi.stubGlobal('innerHeight', 734);
+      window.dispatchEvent(new Event('resize'));
+      scroll(to === GENERATE ? 0 : stride);
+      advance(64);
+      expect(window.scrollY).toBe((to - 1) * stride);
+      expect(view.result.current.section).toBe(to);
+      touch('pointerdown');
+      touch('touchstart', 752);
+      touch('touchmove', 749);
+      touch('touchmove', 731);
+      scroll(to === GENERATE ? 0 : stride);
+      advance(2000);
+      expect(view.result.current.section).toBe(to === GENERATE ? 1 : GENERATE);
+    } finally {
+      view.unmount();
+      root.current.remove();
+      style.scrollSnapType = previousSnap;
+      history.replaceState(state, '', initial);
+    }
+  });
+
   it.each([16, 64])('keeps the second arrow through the first fling’s delayed snap after %ims', (gap) => {
     const initial = location.href;
     const state = history.state;

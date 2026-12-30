@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicAstridSite } from './PublicAstridSite';
 import { PUBLIC_ASTRID_SHARE_PAGES } from './publicAstridShare';
 
-const previewLoad = vi.hoisted(() => ({ decoded: true }));
+const previewLoad = vi.hoisted(() => ({ decoded: true, controls: true }));
 const conversationLoad = vi.hoisted(() => ({ defer: false, ready: null as null | (() => void) }));
 
 vi.mock('./PublicAstridSky.tsx', async (original) => ({
@@ -30,11 +30,13 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
       <span data-testid="selection">{selection}</span>
       <div className="astrid-editor-tilt"><div className="astrid-editor-surfaces">
         <div className="astrid-player-surface" data-astrid-preview-frame-ready={previewLoad.decoded} />
-        <div className="astrid-timeline-surface" />
+        <div className="astrid-timeline-surface"><div className="timeline-scroll" /></div>
         <div className="astrid-chat-surface" />
         <div data-astrid-inspector-ready="true" />
       </div></div>
-      <div className="astrid-preview-transport-outlet" />
+      <div className="astrid-preview-transport-outlet">
+        <div className="astrid-preview-transport">{previewLoad.controls && <button type="button">Play</button>}</div>
+      </div>
     </div>;
   } };
 });
@@ -160,6 +162,7 @@ beforeEach(() => {
 
 afterEach(() => {
   previewLoad.decoded = true;
+  previewLoad.controls = true;
   conversationLoad.defer = false;
   conversationLoad.ready = null;
   cleanup();
@@ -220,6 +223,25 @@ describe('public Site lifecycle and navigation ownership', () => {
     expect(last).not.toHaveFocus();
     expect(last).toHaveAttribute('aria-expanded', 'true');
     expect(home).not.toHaveAttribute('data-astrid-direct-entry');
+  });
+
+  it('holds a decoded picture until the playback portal and the actual track are mounted', async () => {
+    previewLoad.controls = false;
+    await mountedHome();
+    const stage = document.querySelector('.astrid-editor-stage')!;
+    expect(stage).toHaveAttribute('data-astrid-media-ready', 'true');
+    expect(stage).toHaveAttribute('data-journey-ready', 'true');
+    expect(stage).toHaveAttribute('data-revealed', 'false');
+    const timeline = stage.querySelector('.astrid-timeline-surface')!;
+    const track = timeline.querySelector('.timeline-scroll')!;
+    await act(async () => {
+      track.remove();
+      stage.querySelector('.astrid-preview-transport')!.append(document.createElement('button'));
+    });
+    expect(stage).toHaveAttribute('data-revealed', 'false');
+    await act(async () => timeline.append(track));
+    expect(stage).toHaveAttribute('data-astrid-readiness', 'settled');
+    expect(stage).toHaveAttribute('data-revealed', 'true');
   });
 
   it('reveals the editor over a still and accepts a late frame without replaying the entrance', async () => {

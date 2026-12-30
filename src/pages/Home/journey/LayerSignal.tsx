@@ -68,32 +68,36 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
       if (!origin.width || !p.width || !out.width) return;
 
       const above = out.bottom <= origin.top;
+      // The loop changes the label gutter. Apply that layout before
+      // measuring the socket, including the very first frame on WebKit.
+      svg.toggleAttribute('data-loop', above);
+      const ratio = window.devicePixelRatio || 1;
+      const align = (value: number) => above ? Math.round(value * ratio) / ratio : value;
       // In the stacked layout the request goes up the right margin.
       // Return down the opposite margin to the socket beside the name,
       // so neither line ever needs to cross a control or the other wire.
       const port = above && label ? label.getBoundingClientRect() : null;
       const m = new DOMMatrixReadOnly(getComputedStyle(plate).transform);
       const x = port
-        ? port.left - origin.left + 3
+        ? align(port.left + 3) - origin.left
         : p.left - origin.left + (p.width + plate.offsetWidth * m.m11) / 2;
       const y = port
-        ? port.top - origin.top + port.height / 2
+        ? align(port.top + port.height / 2) - origin.top
         : p.top - origin.top + (p.height + plate.offsetWidth * m.m12) / 2;
-      const workX = out.left - origin.left;
-      const workY = out.top - origin.top + (above ? out.height - 22 : out.height * 0.53);
+      const workX = align(out.left) - origin.left;
+      const workY = align(out.top + (above ? out.height - 22 : out.height * 0.53)) - origin.top;
       const margin = Math.min(7, origin.left - 6, window.innerWidth - origin.right - 6);
-      const lane = above ? -margin : (workX + x) / 2;
-      const requestLane = above ? origin.width + margin : lane;
-      const sourceY = frame.top - origin.top + (above ? frame.height / 2 : 0);
-      const sourceX = frame.left - origin.left + frame.width * (above ? 1 : 0.5);
+      const lane = above ? align(origin.left - margin) - origin.left : (workX + x) / 2;
+      const requestLane = above ? align(origin.right + margin) - origin.left : lane;
+      const sourceY = align(frame.top + (above ? frame.height / 2 : 0)) - origin.top;
+      const sourceX = align(frame.left + frame.width * (above ? 1 : 0.5)) - origin.left;
       const inputY = above ? workY : out.bottom - origin.top;
       const inputX = above
-        ? out.right - origin.left
+        ? align(out.right) - origin.left
         : open
           ? workX + out.width / 2
           : Math.max(workX + 22, Math.min(workX + out.width - 22, sourceX));
       const clear = sourceY > inputY && (!above || !open) && !chat.querySelector('[data-reading-history]');
-      svg.toggleAttribute('data-loop', above);
       svg.toggleAttribute('data-incoming', clear);
       svg.toggleAttribute('data-positioned', above ? !!port && lane < x : workX > x);
       // Only the inner sheet unfolds. Its layout frame remains the
@@ -104,7 +108,8 @@ export function LayerSignal({ index, settled, live, direct, leaving, onConnectio
         : `M${sourceX},${sourceY} L${inputX},${inputY}`;
       const outgoing = cable(workX, workY, lane, x, y);
       for (const path of svg.querySelectorAll('path')) {
-        path.setAttribute('d', path.closest('.j-incoming') ? incoming : outgoing);
+        const route = path.closest('.j-incoming') ? incoming : outgoing;
+        if (path.getAttribute('d') !== route) path.setAttribute('d', route);
       }
       // Leave both directions legible after the animation, including
       // a paused example or a visitor who prefers reduced motion.

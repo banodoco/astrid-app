@@ -638,7 +638,7 @@
     }
     .j-shot[data-featured='true'] .j-proof { box-shadow: var(--j-shot-ring); }
     .j-shot[data-denoising='true'] .j-proof {
-      background: var(--astrid-line);
+      background: var(--grain) center / 64px, var(--astrid-line);
     }
     .j-shot:has(.j-image[data-departed]) .j-proof {
       background: color-mix(in srgb, currentColor 6%, transparent);
@@ -1084,8 +1084,8 @@
   }
 }
 
-/* The compact layout retires its header. Keep the day replay beside the
-   chapter number, then hand it to the mink reaching for the star. */
+/* The chapter label itself replays the day when the header is away.
+   The closing chapter gives this control to the mink below the sky. */
 .j-pocket-day {
   display: none;
 }
@@ -1115,21 +1115,10 @@
   .j-page-links .j-pocket-day {
     left: max(0px, var(--j-gutter) - 6px);
     bottom: calc(var(--j-base) + var(--j-cap) / 2 - 22px);
-    overflow: hidden;
+    width: min(154px, calc(100% - var(--j-gutter) - 112px));
   }
-  .j-pocket-day img {
-    width: 22px;
-    height: 22px;
-    object-fit: contain;
-    image-rendering: pixelated;
-    transform: scale(2.2);
-  }
-  .j-page-index,
-  .j-note .j-eyebrow {
-    margin-left: 36px;
-  }
-  .astrid-public-site[data-reading] .j-page-links::after {
-    padding-left: 38px;
+  .j-page-links:has(.j-pocket-day:active) .j-page-index {
+    color: var(--astrid-accent);
   }
   @media (width <= 340px) {
     .j-story .j-page-index,
@@ -1141,12 +1130,6 @@
     .j-story .j-page-index,
     .j-story .j-note .j-eyebrow {
       font-size: 9px;
-    }
-  }
-  /* In the single-row landscape layout the title occupies the label slot. */
-  @media (width >= 540px) and (height <= 350px) {
-    .astrid-public-site:not([data-reading]) .j-copy .j-note {
-      padding-left: 44px;
     }
   }
 }

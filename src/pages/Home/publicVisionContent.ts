@@ -62,7 +62,8 @@ export interface PublicVisionRoadmapRelease {
   number: number;
   title: string;
   kind: 'patch' | 'minor' | 'major';
-  state: 'Draft' | 'Final';
+  state: 'Draft' | 'Final' | 'Released';
+  version?: string;
   highlightMarkdown: string;
   githubUrl: string;
   projectIds: string[];
@@ -204,7 +205,9 @@ export function parsePublicVisionContent(value: unknown): PublicVisionContent {
                 !Number.isSafeInteger(release.number) || release.number <= lastNumber ||
                 !nonempty(release.title) || !nonempty(release.highlightMarkdown) ||
                 !['patch', 'minor', 'major'].includes(String(release.kind)) ||
-                !['Draft', 'Final'].includes(String(release.state)) ||
+                !['Draft', 'Final', 'Released'].includes(String(release.state)) ||
+                (release.version !== undefined && (typeof release.version !== 'string' ||
+                  !/^\d+\.\d+\.\d+$/.test(release.version))) ||
                 !validIds(release.projectIds) ||
                 release.githubUrl !== sourceBlob + 'releases/' + release.number + '.md') return false;
             if (release.kind !== 'patch' &&

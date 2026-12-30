@@ -166,7 +166,7 @@
   }
   /* A fast reader can leave during denoising. Clear the remaining
      grain in shot order just before each picture leaves the sheet. */
-  .j-stage[data-splice='edit'] .j-grain {
+  .j-stage[data-splice='edit'] :is(.j-grain, .j-empty-frame) {
     filter: opacity(0);
     transition: filter 135ms ease-out calc(var(--i) * 90ms);
   }
@@ -249,10 +249,34 @@
   .j-shot[data-denoising='true'] > span {
     animation: j-exposing var(--exposure) linear var(--start) backwards;
   }
-  /* A still texture for queued shots, also used if a preview is unavailable. */
-  .j-grain {
-    /* Baked 64px seamless noise. All five shots reuse one decoded tile. */
+  /* Both the full frame and its phone thumbnail wait on the same exposure
+     clock as the canvas. No additional timers or animation events. */
+  .j-shot[data-denoising='true'] {
     --grain: url("./lake-grain.webp");
+  }
+  .j-empty-frame {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--astrid-panel) 84%, var(--astrid-line));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--astrid-muted) 32%, transparent);
+    color: var(--astrid-muted);
+    opacity: 0;
+    animation: j-frame-wait 1ms step-end var(--start) backwards;
+    pointer-events: none;
+  }
+  .j-shot .j-empty-frame svg {
+    width: clamp(14px, 30%, 25px);
+    height: auto;
+    padding: 0;
+    color: inherit;
+    background: none;
+    border-radius: 0;
+    opacity: 0.72;
+  }
+  .j-grain {
     position: absolute;
     inset: 0;
     opacity: 0;
@@ -271,6 +295,7 @@
   [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::before,
   [data-journey-paused='true'] .j-tray[data-framing='true'] .j-image::after,
   [data-journey-paused='true'] .j-shot-duration,
+  [data-journey-paused='true'] .j-empty-frame,
   [data-journey-paused='true'] .j-grain,
   [data-journey-paused='true'] .j-shot[data-denoising='true'] .j-image,
   [data-journey-paused='true'] .j-shot[data-denoising='true'] > span {
@@ -325,6 +350,10 @@
     color: var(--j-receipt);
     opacity: 1;
   }
+}
+@keyframes j-frame-wait {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 @keyframes j-denoise {
   from,

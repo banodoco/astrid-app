@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import { APP_ENTRY_PATH } from '@/app/entryClassification';
 import { VISION_PATH } from '../publicAstridLinks';
@@ -26,7 +26,7 @@ export { JourneyStage } from './JourneyStage';
 
 const stops = ['Astrid', ...chapters.map(({ tag }) => tag), 'The vision'];
 
-function ChapterLinks({ d, pocketMink }: { d: Director; pocketMink?: ReactNode }) {
+function ChapterLinks({ d, onPlayDay }: { d: Director; onPlayDay?: () => void }) {
   const page = d.section === 5 ? 4 : d.section;
   const previous = useRef<HTMLAnchorElement>(null);
   const next = useRef<HTMLAnchorElement>(null);
@@ -65,7 +65,9 @@ function ChapterLinks({ d, pocketMink }: { d: Director; pocketMink?: ReactNode }
               <span key={tag}>{tag}</span>
             ))}
           </div>
-          {pocketMink}
+          {onPlayDay && (
+            <button type="button" className="j-pocket-day" aria-label="Watch a day go by" title="Watch a day go by" onClick={onPlayDay} />
+          )}
           <a
             ref={previous}
             role={page === 1 ? 'link' : undefined}
@@ -93,14 +95,14 @@ function ChapterLinks({ d, pocketMink }: { d: Director; pocketMink?: ReactNode }
 
 export const JourneyStory = memo(function JourneyStory({
   director: d,
-  pocketMink,
+  onPlayDay,
   ready = true,
   retry,
   agentSeen,
   onAgentRead,
 }: {
   director: Director;
-  pocketMink?: ReactNode;
+  onPlayDay?: () => void;
   ready?: boolean;
   retry?: () => void;
   agentSeen?: boolean;
@@ -181,7 +183,7 @@ export const JourneyStory = memo(function JourneyStory({
             </section>
           );
         })}
-        <ChapterLinks d={d} pocketMink={pocketMink} />
+        <ChapterLinks d={d} onPlayDay={onPlayDay} />
       </div>
       <JourneyMessenger
         d={d}

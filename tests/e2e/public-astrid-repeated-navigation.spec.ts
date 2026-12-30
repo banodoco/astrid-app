@@ -24,6 +24,43 @@ async function landed(page: Page, id: string, section: string) {
     .toBeLessThan(2);
 }
 
+test('a second contact during a flick back to the hero keeps the next chapter links usable', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Needs native touch movement between press and release');
+  await page.setViewportSize({ width: 393, height: 792 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home');
+  await expect(page.locator('.astrid-editor-stage')).toHaveAttribute('data-astrid-readiness', 'settled', {
+    timeout: 60_000,
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const up = page.getByRole('link', { name: /Previous chapter/ });
+  const down = page.getByRole('link', { name: /Next chapter/ });
+  const site = page.locator('.astrid-public-site');
+  // Flick into Generate, then touch the same part of the sheet twice.
+  // The disabled Up target may be gone by the time the second tap hits.
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 50, y: 586 }] });
+  for (let i = 1; i <= 6; i++) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: 50, y: Math.round(586 - 388 * i / 6) }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(site).toHaveAttribute('data-journey', '2');
+  const box = (await up.boundingBox())!;
+  const tap = () => page.touchscreen.tap(Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2));
+  await tap();
+  await tap();
+  await landed(page, 'tour-start', '1');
+  await down.tap();
+  await landed(page, 'generate', '2');
+  await up.tap();
+  await landed(page, 'tour-start', '1');
+});
+
 test('the Open-source tools arrow survives a toolbar resize on a return visit', async ({
   page,
   browserName,

@@ -30,10 +30,14 @@ vi.mock('./PublicAstridMountedEditor.tsx', async () => {
       return (
         <>
           <div data-astrid-preview-frame-ready="true" />
-          <div className="astrid-timeline-surface" />
+          <div className="astrid-timeline-surface"><div className="timeline-scroll" /></div>
           <div data-astrid-inspector-ready="true" />
           {conversationHeaderAction}
-          <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
+          <div className="astrid-preview-transport-outlet">
+            <div className="astrid-preview-transport">
+              <button type="button" onClick={() => setPlaying((value) => !value)}>{playing ? 'Pause' : 'Play'}</button>
+            </div>
+          </div>
           {exposeTestHandoff && (
             <button type="button" onClick={() => {
               userSelectTimelineClip('light-study-02', { additive: false });

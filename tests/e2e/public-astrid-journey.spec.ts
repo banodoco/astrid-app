@@ -986,6 +986,34 @@ test('picture and music labels fill their own track through the edit and resize'
   expect(monitor.height).toBeGreaterThan(3 * await pictureHeight());
 });
 
+test('waiting shots show a frame until their own exposure, including the phone thumbnails', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/home?experience=app#generate', { waitUntil: 'domcontentloaded' });
+  const shots = page.locator('.j-lakes .j-shot');
+  await expect(shots).toHaveCount(5);
+  const frames = await shots.evaluateAll((items) => {
+    // Sample on either side of the actual per-shot animation delay.
+    // Avoid a race with the editor download or the OS paint cadence.
+    return items.map(shot => [...shot.querySelectorAll('.j-empty-frame')].flatMap(slot => {
+      const [wait] = slot.getAnimations();
+      if (!wait) return [];
+      wait.pause();
+      const start = Number(wait.effect!.getTiming().delay);
+      wait.currentTime = start - 1;
+      const before = getComputedStyle(slot).opacity;
+      wait.currentTime = start + 2;
+      return [{ before, after: getComputedStyle(slot).opacity, start }];
+    }));
+  });
+  const starts = frames.map(([frame]) => frame.start);
+  expect(new Set(starts).size).toBe(5);
+  for (const [i, slots] of frames.entries()) {
+    expect(slots.length).toBeGreaterThan(0);
+    for (const slot of slots) expect(slot).toEqual({ before: '1', after: '0', start: starts[i] });
+    if (i) expect(starts[i]).toBeGreaterThan(starts[i - 1]);
+  }
+});
+
 test('each lake shot leaves Gallery before exposing its own editable cell', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -3430,8 +3458,7 @@ test('the opening phone editor reveals a live picture with solid ink', async ({ 
         const { left, top, width, height } = element.getBoundingClientRect();
         return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
       };
-      // Scrub the actual CSS animations. The picture and controls are
-      // already there before the first note, including on a slow load.
+      // Phone labels stay visible throughout the three connection beats.
       const moving = stage
         .getAnimations({ subtree: true })
         .filter((motion) => motion instanceof CSSAnimation && motion.animationName.startsWith('astrid-'));
@@ -3470,7 +3497,7 @@ test('the opening phone editor reveals a live picture with solid ink', async ({ 
       mask: 'none',
       action: true,
       labels: true,
-      beats: [0, 1, 2, 3].map((n) => order.slice(0, n).sort()),
+      beats: [0, 1, 2, 3].map(() => [...order].sort()),
     });
     await expect(page.locator('.astrid-editor-tilt')).toHaveCSS('mask-image', 'none');
   }
@@ -3504,15 +3531,15 @@ test('a tap near a phone note never switches the whole page to App', async ({ pa
   await button.click();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   expect.soft(await edges()).toEqual([true, true]);
-  const copy = stage.locator('article[data-callout="tools"] p');
-  await copy.click();
+  // The sentence is now a chapter link. The illustration above it
+  // is the non-interactive part of the expanded card.
+  const illustration = stage.locator('article[data-callout="tools"] .astrid-integration-logos');
+  await illustration.click();
   await expect(stage).toHaveAttribute('data-audience', 'agent');
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   if (hasTouch) {
-    // A mobile browser can move the click to a nearby close button
-    // even if the tap lands in the middle of a line of type.
-    const line = (await copy.boundingBox())!;
-    await page.touchscreen.tap(Math.round(line.x + line.width / 2), Math.round(line.y + line.height / 2));
+    const art = (await illustration.boundingBox())!;
+    await page.touchscreen.tap(Math.round(art.x + art.width / 2), Math.round(art.y + art.height / 2));
   }
   await expect(stage).toHaveAttribute('data-audience', 'agent');
   await expect(button).toHaveAttribute('aria-expanded', 'true');
@@ -3941,7 +3968,8 @@ test('all three chapter labels share the arrow baseline on a narrow phone', asyn
     await expect(site).toHaveAttribute('data-journey', String(chapter));
     await expect(site).toHaveAttribute('data-journey-settled', 'true', { timeout: 10_000 });
     const label = site.locator('.j-page-index > span').nth(chapter - 2);
-    await expect(label).toHaveText(new RegExp('^0' + chapter + ' / '));
+    await expect(label).toHaveText(['Generate anywhere', 'Create together', 'Make it yours'][chapter - 2]);
+    await expect(site.locator('.j-page-links img')).toHaveCount(0);
     const offset = await label.evaluate((node) => {
       const center = (el: Element) => {
         const rect = el.getBoundingClientRect();

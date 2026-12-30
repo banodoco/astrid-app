@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { isStackedLayout } from '../publicAstridLayout';
+import { tapOrigin, withinTap } from '../publicAstridLinks';
 import { flushSync } from 'react-dom';
 import type { PublicAstridSkySession } from '../publicAstridSkySession';
 import { EDIT, EXTEND, GENERATE, type Chapter, type Section } from './JourneyContext';
@@ -36,6 +37,10 @@ type Landing = Jump & {
   retryAt?: number;
   deadline: number;
 };
+
+function phoneJump(move: Landing, width: number) {
+  return isStackedLayout(width) && !!(move.pressed || move.card);
+}
 
 // The final layer stays in view as Vision rises. Returning to it
 // should keep the selected tool and any remaining time.
@@ -156,7 +161,8 @@ export function useJourneyDirector(
     let dirty = false;
     let resizing = false;
     let landing: Landing | undefined;
-    let confirmed: { move: Landing; until: number } | undefined;
+    let confirmed: Landing | undefined;
+    let contactStart: ReturnType<typeof tapOrigin> | undefined;
     const page = root.current;
     const pull = reduced ? null : createChapterPull(page, queue);
     let clearRequest: (() => void) | undefined;
@@ -188,13 +194,13 @@ export function useJourneyDirector(
         return;
       }
       const resized = tops.length > 0 && viewportChanged();
-      // A compositor can resume the pre-tap fling after several quiet
-      // paints. Watch for that late scroll without polling a settled page.
-      // Any new input or viewport change ends the watch.
+      // The toolbar can resize the viewport and replay the old snap after
+      // several quiet paints. Re-measure the requested chapter on that
+      // event, without polling a settled page or extending its deadline.
       if (confirmed) {
-        if (resized || performance.now() >= confirmed.until) confirmed = undefined;
-        else if (Math.abs(window.scrollY - confirmed.move.observedY!) >= 1) {
-          landing = confirmed.move;
+        if (width !== window.innerWidth || performance.now() >= confirmed.deadline) confirmed = undefined;
+        else if (resized || Math.abs(window.scrollY - confirmed.observedY!) >= 1) {
+          landing = confirmed;
           confirmed = undefined;
         }
       }
@@ -222,7 +228,7 @@ export function useJourneyDirector(
         const expired = now >= landing.deadline;
         // A restored phone can temporarily lose its coarse-pointer layout.
         // A blocked tap still needs time to land while snap is unavailable.
-        const tapped = isStackedLayout(width) && !!(landing.pressed || landing.card);
+        const tapped = phoneJump(landing, width);
         const arrived = Math.abs(window.scrollY - top) < 1;
         // A native smooth scroll may never start, or finish at an intervening
         // snap stop. Follow it while it moves, then complete a stalled jump.
@@ -283,11 +289,7 @@ export function useJourneyDirector(
           else if (snap && !expired) {
             // Confirm the snap index for future resizes. Only an
             // interrupted snap can need further correction after that.
-            if (landing.interruptedSnap)
-              confirmed = {
-                move: landing,
-                until: Math.min(now + 250, landing.deadline),
-              };
+            if (landing.interruptedSnap) confirmed = landing;
             window.scrollTo({ top: window.scrollY, behavior: 'instant' });
           }
           landing = undefined;
@@ -585,17 +587,27 @@ export function useJourneyDirector(
       edge = key === 'Home' || key === 'End'
         ? { section: key === 'Home' ? 1 : 5, until: performance.now() + 800 }
         : undefined;
-      if (!landing && !confirmed) return;
-      // Another link may still be receiving its click. Keep the pending
-      // destination until activation, or until a touch turns into a drag.
-      if (
-        (event?.type === 'pointerdown' ||
-          event?.type === 'touchstart' ||
-          (event instanceof KeyboardEvent && event.key === 'Enter')) &&
-        event.target instanceof Element &&
-        event.target.closest('a[href^="#"]')
-      )
-        return;
+      const pending = landing ?? confirmed;
+      if (!pending) return;
+      // A second contact alone carries no scroll intent. A pinned link
+      // can already be disabled or replaced under the finger while the
+      // old snap is still moving. Let the next activation replace this
+      // jump, or hand the page to the finger on the first actual drag.
+      if (event?.target instanceof Element) {
+        const contact = event.type === 'pointerdown' || event.type === 'touchstart';
+        if (page.contains(event.target) && phoneJump(pending, width)) {
+          if (event.type === 'pointerdown') return;
+          if (event.type === 'touchstart' || event.type === 'touchmove') {
+            const touches = (event as TouchEvent).touches;
+            if (event.type === 'touchstart' && (!touches || touches.length === 1)) {
+              contactStart = touches && tapOrigin(touches[0]);
+              return;
+            }
+            if (touches?.length === 1 && withinTap(contactStart, touches[0])) return;
+          }
+        }
+        if ((contact || key === 'Enter') && event.target.closest('a[href^="#"]')) return;
+      }
       confirmed = undefined;
       if (!landing) return;
       // Clearing the example alone leaves a native scroll running underneath
@@ -609,7 +621,7 @@ export function useJourneyDirector(
       // Another arrow can land cleanly while the first tap's interrupted
       // fling is still pending. Only the newest destination may correct it.
       const now = performance.now();
-      const interruptedSnap = landing?.interruptedSnap || (confirmed && now < confirmed.until);
+      const interruptedSnap = landing?.interruptedSnap || (confirmed && now < confirmed.deadline);
       confirmed = undefined;
       landing = {
         ...options,

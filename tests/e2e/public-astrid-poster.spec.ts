@@ -88,7 +88,7 @@ test('the first player frame keeps the same width and framing through a delayed 
   expect(Math.abs(after.height - before.height)).toBeLessThan(1);
 });
 
-test('the opening shot stays in place from the shell through editor mount and video decode', async ({ page }) => {
+test('the reserved monitor reveals the opening shot together with its controls, tracks and labels', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   let mount!: () => void;
   let decode!: () => void;
@@ -132,21 +132,54 @@ test('the opening shot stays in place from the shell through editor mount and vi
         return [orange[0] ?? -1, orange.at(-1) ?? -1];
       }, strip.toString('base64'));
     };
-    const initial = await edges();
-    expect(initial[0]).toBeGreaterThan(0);
-    expect(initial[1] - initial[0]).toBeGreaterThan(box.width / 5);
-    const check = async () => {
-      const current = await edges();
-      expect(Math.abs(current[0] - initial[0])).toBeLessThanOrEqual(2);
-      expect(Math.abs(current[1] - initial[1])).toBeLessThanOrEqual(2);
-    };
+    // The loading shell has the final size, but no isolated picture.
+    await expect(monitor.locator(':scope > div').first()).toBeHidden();
+    const skeleton = stage.locator('.astrid-phone-skeleton');
+    const phone = await page.evaluate(() => matchMedia('(max-width: 640px)').matches);
+    if (phone) {
+      await expect(skeleton).toBeVisible();
+      await expect(skeleton).toHaveAttribute('aria-hidden', 'true');
+      await expect(skeleton.locator('.astrid-ghost-chip')).toHaveCount(3);
+      for (const part of ['tabs', 'track', 'launcher']) {
+        await expect(skeleton.locator(`.astrid-ghost-${part}`)).toBeVisible();
+      }
+    } else {
+      await expect(skeleton).toBeHidden();
+    }
+    await stage.evaluate(el => {
+      const probe = () => {
+        if (el.getAttribute('data-revealed') !== 'true') return requestAnimationFrame(probe);
+        const ready = (sel: string) => {
+          const node = el.querySelector(sel);
+          return !!node?.getBoundingClientRect().width && getComputedStyle(node).visibility === 'visible';
+        };
+        el.setAttribute('data-first-frame', String(
+          ready('.astrid-player-surface > div')
+          && ready('.astrid-preview-transport-outlet .astrid-preview-transport button')
+          && ready('.astrid-timeline-surface .timeline-scroll')
+          && ready('.astrid-inspector-surface')
+          && [...el.querySelectorAll('.astrid-callout[data-compact]')].every(label => getComputedStyle(label).opacity === '1')
+        ));
+      };
+      probe();
+    });
     mount();
     await expect(stage).toHaveAttribute('data-astrid-readiness', 'settled', { timeout: 45_000 });
     await expect(stage).toHaveAttribute('data-astrid-media-ready', 'false');
-    await check();
+    await expect(stage).toHaveAttribute('data-first-frame', 'true');
+    await expect(skeleton).toBeHidden();
+    const shown = (await monitor.boundingBox())!;
+    for (const key of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(shown[key] - box[key])).toBeLessThan(2);
+    }
+    const initial = await edges();
+    expect(initial[0]).toBeGreaterThan(0);
+    expect(initial[1] - initial[0]).toBeGreaterThan(box.width / 5);
     decode();
     await expect(stage).toHaveAttribute('data-astrid-media-ready', 'true', { timeout: 15_000 });
-    await check();
+    const current = await edges();
+    expect(Math.abs(current[0] - initial[0])).toBeLessThanOrEqual(2);
+    expect(Math.abs(current[1] - initial[1])).toBeLessThanOrEqual(2);
     // A native video has a slightly different colour profile in WebKit.
     // Wait for a real advance before exchanging the two paused pictures.
     const picture = monitor.locator(':scope > div').first();

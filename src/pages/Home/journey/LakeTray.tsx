@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Cpu, Play } from 'lucide-react';
+import { Cpu, Image as ImageIcon, Play } from 'lucide-react';
 import { LakeDiffusion, DENOISE_STEPS } from './LakeDiffusion';
 import type { Director } from './useJourneyDirector';
 import { stillTiming } from './journeyMotion';
@@ -103,6 +103,12 @@ export function createLakeStills() {
     };
   };
 }
+
+const emptyFrame = (
+  <span className="j-empty-frame" aria-hidden="true">
+    <ImageIcon strokeWidth={1.5} />
+  </span>
+);
 
 export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof createLakeStills> }) {
   // The reflection axis in each master, as a fraction of picture height.
@@ -236,6 +242,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                       )}
                     </i>
                   )}
+                  {denoising && i >= developed && emptyFrame}
                   {rolling && clip === i && !failed.includes(i) && (
                     <>
                       <video
@@ -265,6 +272,7 @@ export function LakeTray({ d, still }: { d: Director; still: ReturnType<typeof c
                 </div>
               </div>
               <div className="j-proof" aria-hidden="true">
+                {denoising && i >= developed && emptyFrame}
                 {i + 3 <= d.step && <Play fill="currentColor" />}
               </div>
               <span>{id}</span>

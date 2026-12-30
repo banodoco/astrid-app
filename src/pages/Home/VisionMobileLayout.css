@@ -243,3 +243,23 @@
   .astrid-vision-details[data-exterior-nav] > .astrid-vision-details-next { right: -60px; }
 }
 .astrid-vision-subject-counts > span:not([aria-hidden]) { white-space: nowrap; }
+
+/* Size each two-line headline to the space left by the actual card padding.
+   Large accessibility type can wrap again instead of being clipped. */
+.astrid-vision .astrid-vision-principles h3[data-pillar] { container-type: inline-size; }
+.astrid-pillar-title { display: block; font-size: clamp(.85rem, 13.2cqi, 1em); }
+.astrid-pillar-title > span { display: block; }
+[data-pillar="compounding-intelligence"] .astrid-pillar-title {
+  font-size: clamp(.8rem, 10.9cqi, 1em);
+  letter-spacing: -.028em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Leave the hero and the planet in place while the published content loads. */
+  .astrid-vision-goals, .astrid-vision-roadmap {
+    animation: astrid-vision-content-in 320ms ease-out;
+  }
+  @keyframes astrid-vision-content-in {
+    from { opacity: .18; }
+    to { opacity: 1; }
+  }
+}

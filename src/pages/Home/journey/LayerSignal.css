@@ -55,10 +55,18 @@
   &::after { order: -1; }
 }
 .j-cable[data-loop] .j-outgoing circle:last-of-type {
-  /* Even at peak contact the ring must fit before the first letter. */
   r: 3.75px;
-  --socket-scale: 1.2;
-  --socket-stroke: 2.5;
+}
+/* Filtering the whole SVG re-rasterizes the two stationary rails as
+   each bright tip changes the bounds of the filter on mobile Safari. */
+.j-stack .j-cable[data-loop] {
+  filter: none;
+  stroke-width: 2;
+  .j-cable-pulse {
+    stroke: #ffb268;
+    filter: none;
+    stroke-width: 5;
+  }
 }
 @container illustration (width < 348px) {
   /* Make room for the label and its new left socket on narrow phones. */
@@ -224,6 +232,11 @@
         span:nth-child(3) { animation-delay: 210ms; }
       }
     }
+    /* Keep sockets fixed while the signal moves. Animating scale around
+       a fractional SVG bounding box wobbles on high-density screens. */
+    .j-stage .j-stack .j-cable[data-loop] :is(.j-incoming, .j-outgoing) circle {
+      animation-name: j-contact;
+    }
     .j-stage .j-stack[data-withdraw='true'] {
       .j-layer-card {
         scale: 1;
@@ -250,15 +263,13 @@
   @keyframes j-wait-end {
     to { opacity: 0; visibility: hidden; }
   }
+  @keyframes j-contact {
+    from { opacity: 0; }
+    38% { opacity: 1; fill: #ffce90; stroke: #fff3d8; }
+  }
   @keyframes j-load-example {
-    from {
-      translate: 5px 0;
-      clip-path: inset(0 0 0 100% round 5px);
-    }
-    to {
-      translate: 0 0;
-      clip-path: inset(0 round 5px);
-    }
+    from { clip-path: inset(0 0 0 100% round 5px); }
+    to { clip-path: inset(0 round 5px); }
   }
   /* A second pulse follows the same live cable when the work finishes. */
   [data-live='true'] .j-cable,

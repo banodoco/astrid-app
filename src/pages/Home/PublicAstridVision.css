@@ -100,8 +100,8 @@
   grid-column: 2;
   grid-row: 3;
   align-self: end;
-  opacity: .5;
-  filter: saturate(.45);
+  opacity: .75;
+  filter: saturate(.72);
   transition: opacity 320ms ease, filter 320ms ease;
 }
 .astrid-vision-principles li { -webkit-tap-highlight-color: transparent; }

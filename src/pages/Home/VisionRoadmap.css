@@ -379,10 +379,10 @@
   border-radius: 1px;
   border: 2px solid var(--astrid-accent);
 }
-.astrid-roadmap-mark[data-state="Final"] { background: var(--roadmap-done-ink); border-color: var(--roadmap-done-ink); }
+.astrid-roadmap-mark:is([data-state="Final"], [data-state="Released"]) { background: var(--roadmap-done-ink); border-color: var(--roadmap-done-ink); }
 .astrid-roadmap-mark[data-state="Draft"] { border-color: var(--roadmap-future-ink); }
-.astrid-roadmap-release[data-state="Final"] small,
-.astrid-roadmap-release-open[data-state="Final"]:not([aria-expanded="true"]) .astrid-roadmap-release-copy {
+.astrid-roadmap-release:is([data-state="Final"], [data-state="Released"]) small,
+.astrid-roadmap-release-open:is([data-state="Final"], [data-state="Released"]):not([aria-expanded="true"]) .astrid-roadmap-release-copy {
   color: var(--roadmap-done-ink);
 }
 .astrid-roadmap-group[data-progress="future"]:not([aria-expanded="true"]) > span {
